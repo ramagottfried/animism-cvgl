@@ -1,30 +1,41 @@
 #pragma once
 
 #include "opencv2/core/utility.hpp"
+#include <string>
+#include <functional>
 
 class cvglCameraBase
 {
-
 public:
-    
-    inline bool hasCamera() { return m_opencamera; }
-    inline int getWidth() { return m_width; }
-    inline int getHeight() { return m_height; }
-    
-    bool newframe = false;
-    
+    // A virtual destructor is ESSENTIAL for any base class
+    // with virtual functions. This prevents resource leaks when a derived
+    // object is deleted via a base class pointer.
+    virtual ~cvglCameraBase() = default;
+
+    inline bool hasCamera() const { return m_opencamera; }
+    inline int getWidth() const { return m_width; }
+    inline int getHeight() const { return m_height; }
+
     inline void setProcessFrameCallback( std::function<void (cv::UMat&)> cb )
     {
         m_processFrameCallback = cb;
     }
-    
+
+    inline const std::string& getTypeName() const { return m_type; }
+
+    // These methods should all be virtual to allow for polymorphic control.
+    // We use a consistent signature for pause() across all cameras.
+    virtual void start() {}
+    virtual void stop() {}
+    virtual void pause(bool should_pause) {}
+
 protected:
-    
     std::function<void (cv::UMat&)> m_processFrameCallback;
 
     int m_width = 0;
     int m_height = 0;
-    
-    bool m_opencamera = false;
-};
 
+    bool m_opencamera = false;
+
+    std::string m_type = "none";
+};

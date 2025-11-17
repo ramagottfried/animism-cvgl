@@ -1,77 +1,81 @@
-
 #include "cvglCVCamera.hpp"
+#include <iostream>
 
 using namespace std;
 
 cvglCVCamera::cvglCVCamera(int index)
 {
-    cap.open(index); // , cv::CAP_V4L2
-    if(!cap.isOpened())  // check if we succeeded
+    cap.open(index);
+    if(!cap.isOpened())
     {
         return;
     }
-    
+
     m_opencamera = true;
-    
+    m_type = "openCV";
+
+    // It's good practice to request formats, but be aware they are not always honored.
     cap.set(cv::CAP_PROP_FPS, 30);
     cap.set(cv::CAP_PROP_FRAME_WIDTH, 1920);
     cap.set(cv::CAP_PROP_FRAME_HEIGHT, 1080);
 
-
     m_width = cap.get(cv::CAP_PROP_FRAME_WIDTH);
     m_height = cap.get(cv::CAP_PROP_FRAME_HEIGHT);
-    
-    cout << "cv cam size " << m_width << " " << m_height << endl;
 
+    cout << "cv cam size " << m_width << " " << m_height << endl;
 }
 
-// opencv camera callback
+// The virtual destructor ensures stop() is called correctly.
+cvglCVCamera::~cvglCVCamera()
+{
+    stop();
+}
+
 void cvglCVCamera::cvCamLoop()
 {
     cv::UMat _frame;
-    
-    while( cap.isOpened() && m_stop_cv_loop == false )
+
+    // The read from m_stop_cv_loop is now thread-safe.
+    while( cap.isOpened() && !m_stop_cv_loop.load() )
     {
-        if( !m_paused )
+        // The read from m_paused is also thread-safe.
+        if( !m_paused.load() )
         {
             cap >> _frame;
-            
-            /**
-                note: processFrameCallback may take ownership of Mat
-             */
-            if( m_processFrameCallback )
+
+            if( m_processFrameCallback && !_frame.empty() )
                 m_processFrameCallback( _frame );
         }
-        
+        else
+        {
+            // Avoid busy-waiting when paused
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
     }
-    
+
     cout << "cameraLoop end" << endl;
 }
 
 void cvglCVCamera::start()
 {
-    // start camear loop (on same thread here...)
+    if (m_cvCam_thread.joinable()) return; // Prevent starting multiple threads
     m_cvCam_thread = thread(&cvglCVCamera::cvCamLoop, this);
-
 }
 
 void cvglCVCamera::pause(bool state)
 {
-    m_paused = state;
+    // The write to m_paused is now thread-safe.
+    m_paused.store(state);
 }
 
 void cvglCVCamera::stop()
 {
-    cout << "stop()" << endl;
+    // The write to m_stop_cv_loop is now thread-safe.
+    m_stop_cv_loop.store(true);
 
-    // signal cv thread stop
-    m_stop_cv_loop = true;
-    
     if( m_cvCam_thread.joinable() )
         m_cvCam_thread.join();
-    
-    // close camera after join
+
     if( cap.isOpened() )
         cap.release();
 }
-

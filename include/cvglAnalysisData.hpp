@@ -52,9 +52,7 @@ struct AnalysisData
     Eigen::ArrayXd          center_y;
     Eigen::ArrayXd          centroid_x;
     Eigen::ArrayXd          centroid_y;
-    
 
-    
     Eigen::ArrayXd          size_x;
     Eigen::ArrayXd          size_y;
     Eigen::ArrayXd          parimeter;

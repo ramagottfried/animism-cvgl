@@ -5,7 +5,7 @@
 #include <string>
 #include <unordered_map>
 #include <type_traits>
-
+#include <utility> // For std::swap
 
 #define WITH_EIGEN
 
@@ -16,261 +16,171 @@
 #define OSC_BUNDLE_TYPETAG '.'
 #define OSC_TIMETAG_TYPETAG 't'
 
+// --- Helper struct to detect std::vector ---
+// This goes at the top of your file, after the includes.
+template <typename T>
+struct is_std_vector : std::false_type {};
+
+template <typename... Args>
+struct is_std_vector<std::vector<Args...>> : std::true_type {};
+
+
 class MapOSC;
 
 class OSCAtom
 {
-
 public:
-    OSCAtom(float val )         : type('f'), f_val(val) {}
-    OSCAtom(double val )        : type('d'), d_val(val) {}
-    OSCAtom(int32_t val )       : type('i'), i_val(val) {}
-    OSCAtom(int64_t val )       : type('h'), l_val(val) {}
-    OSCAtom(char val )          : type('c'), c_val(val) {}
-    OSCAtom(bool val )          : type('b'), b_val(val) {}
-    OSCAtom(const std::string val )  : type('s'), str_val(val) {}
-    OSCAtom(const char * val )  : type('s'), str_val(val) {}
-    OSCAtom(const MapOSC & val) : type('.'), map_val( std::make_unique<MapOSC>( val ) ) {}
-    OSCAtom(const OSCAtom & other);
-    ~OSCAtom(){}
+    // Make single-argument constructors explicit to prevent implicit conversions.
+    explicit OSCAtom(float val)         : type('f') { m_val.f_val = val; }
+    explicit OSCAtom(double val)        : type('d') { m_val.d_val = val; }
+    explicit OSCAtom(int32_t val)       : type('i') { m_val.i_val = val; }
+    explicit OSCAtom(int64_t val)       : type('h') { m_val.l_val = val; }
+    explicit OSCAtom(char val)          : type('c') { m_val.c_val = val; }
+    explicit OSCAtom(bool val)          : type('b') { m_val.b_val = val; }
+    // Use pass-by-value and std::move for sink arguments
+    explicit OSCAtom(std::string val)   : type('s'), str_val(std::move(val)) {}
+    explicit OSCAtom(const char* val)   : type('s'), str_val(val) {}
+    explicit OSCAtom(const MapOSC& val) : type('.'), map_val(std::make_unique<MapOSC>(val)) {}
 
-    MapOSC newMap();
+    OSCAtom(const OSCAtom& other);
+    ~OSCAtom() = default;
 
-#if defined(__APPLE__)
-    template <typename T> T get();
-#elif defined(__linux__)
+    // Add [[nodiscard]] to functions whose return value should not be ignored.
+    [[nodiscard]] MapOSC newMap() const;
+
     template <typename T>
-    T get()
-    {
-        if constexpr ( std::is_same<T, std::string>::value )
-        {
-            switch (type) {
-                case 's':
-                    return str_val;
-                case 'f':
-                    return std::to_string(f_val);
-                case 'd':
-                    return std::to_string(d_val);
-                case 'i':
-                    return std::to_string(i_val);
-                case 'h':
-                    return std::to_string(l_val);
-                case 'c':
-                    return std::to_string(c_val);
-                case 'b':
-                    return std::to_string(b_val);
-                case OSC_BUNDLE_TYPETAG:
-                   return std::string("#bundle");
-                default:
-                    return std::string("unhandled type");
-            }
-        }
-        else if constexpr ( std::is_same<T, MapOSC>::value )
-        {
-            if (type == OSC_BUNDLE_TYPETAG )
-                return *map_val;
+    [[nodiscard]] T get() const;
 
-            return newMap();
+    [[nodiscard]] inline int getInt() const { return get<int32_t>(); }
+    [[nodiscard]] inline float getFloat() const { return get<float>(); }
 
-        }
-        else
-        {
-            switch (type) {
-                case 'f':
-                    return (T)f_val;
-                case 'd':
-                    return (T)d_val;
-                case 'i':
-                    return (T)i_val;
-                case 'h':
-                    return (T)l_val;
-                case 'c':
-                    return (T)c_val;
-                case 'b':
-                    return (T)b_val;
-                case 's':
-                case OSC_BUNDLE_TYPETAG:
-                    return (T)0;
-                default:
-                    return (T)0;
-            }
-        }
-
-    }
-#endif
-
-    inline int getInt() { return (int)get<int32_t>(); }
-    inline float getFloat(){ return (float)get<float>(); }
-
-    inline  char typetag() {
-       if( type == 'b' )
-           return b_val ? 'T' : 'F';
-       else
-           return type;
+    [[nodiscard]] inline char typetag() const {
+       if (type == 'b')
+           return m_val.b_val ? 'T' : 'F';
+       return type;
     }
 
-    size_t getSizeInBytes();
+    [[nodiscard]] size_t getSizeInBytes() const;
 
 private:
-
     const char type;
 
-    union {
+    union Val {
         float f_val;
         double d_val;
         int32_t i_val;
         int64_t l_val;
         char c_val;
         bool b_val;
-
-    };
+    } m_val = {};
 
     std::unique_ptr<MapOSC> map_val;
-
     std::string str_val;
-
 };
 
 
 class OSCAtomVector
 {
-
 public:
+    OSCAtomVector() = default;
 
-    OSCAtomVector(){}
-    OSCAtomVector( std::vector< std::unique_ptr<OSCAtom> > vec );
+    // This constructor is now correctly marked explicit
+    explicit OSCAtomVector(std::vector<std::unique_ptr<OSCAtom>> vec);
 
-    OSCAtomVector( const OSCAtomVector & other );
+    OSCAtomVector(const OSCAtomVector& other);
 
-    OSCAtomVector( std::vector< OSCAtom > vec )
+    // This constructor now correctly takes a const reference
+    explicit OSCAtomVector(const std::vector<OSCAtom>& vec)
     {
-        for( auto & v : vec )
+        obj_vec.reserve(vec.size());
+        for (const auto& v : vec)
             obj_vec.emplace_back(std::make_unique<OSCAtom>(v));
     }
-    OSCAtomVector& operator=(const OSCAtomVector& other)
+
+    OSCAtomVector& operator=(OSCAtomVector other) noexcept
     {
-        if (this != &other) // not a self-assignment
-        {
-            if (obj_vec.size() != other.obj_vec.size()) // resource cannot be reused
-            {
-                for( size_t i = 0; i < other.obj_vec.size(); i++ )
-                {
-                    obj_vec.emplace_back( std::make_unique<OSCAtom>( *other.obj_vec[i] ) );
-                }
-            }
-        }
+        swap(*this, other);
         return *this;
     }
-        
-    OSCAtomVector(float val ) {   obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(double val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(int32_t val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(int64_t val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(char val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(const char * val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(const std::string& val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    OSCAtomVector(const MapOSC & val ) {obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
 
-    inline void clear(){
-        obj_vec.clear();
+    inline void clear() { obj_vec.clear(); }
+
+    // --- CORRECTED appendValue Overload Set ---
+
+    // 1. The generic "catch-all" template, now with SFINAE.
+    // This overload is now ONLY enabled if T is NOT a std::vector.
+    template <typename T,
+              typename = std::enable_if_t<!is_std_vector<std::decay_t<T>>::value>>
+    void appendValue(T&& val) {
+        obj_vec.emplace_back(std::make_unique<OSCAtom>(std::forward<T>(val)));
     }
 
-    inline void appendValue(float val ) {   obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(double val ) {  obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(int32_t val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(int64_t val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(char val ) {    obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(const char * val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(const std::string& val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(bool val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-    inline void appendValue(const MapOSC & val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>(val)); }
-
-    inline void appendValue(size_t val ) { obj_vec.emplace_back(std::make_unique<OSCAtom>((int32_t)val)); }
-
-
+    // 2. The specific overload for std::vector. This will now be chosen correctly.
     template <typename Derived>
-    void appendValue(std::vector<Derived> &val)
+    void appendValue(const std::vector<Derived>& val)
     {
-       for( auto it = val.begin(); it != val.end(); it++ )
-       {
-           appendValue(*it);
-       }
-    }
-
-    template <typename Derived>
-    void appendValue(const std::vector<Derived> &val)
-    {
-        for( auto it = val.begin(); it != val.end(); it++ )
-        {
-            appendValue(*it);
+        for( const auto& item : val ) {
+            // This recursively calls the generic appendValue for each item.
+            appendValue(item);
         }
     }
 
+    // This specific overload for size_t is still useful.
+    void appendValue(size_t val) {
+        obj_vec.emplace_back(std::make_unique<OSCAtom>(static_cast<int32_t>(val)));
+    }
 
 #ifdef WITH_EIGEN
+    // This Eigen overload is also a specific case and will work correctly.
     template <typename Derived>
     void appendValue(const Eigen::ArrayBase<Derived> &val)
     {
-        if( val.size() > 0 )
-        {
-           for( size_t i = 0; i < val.rows(); ++i)
-           {
-               appendValue( val(i) );
-           }
-        }
-    }
-
-    template <typename Derived>
-    void appendValue(Eigen::ArrayBase<Derived> &val)
-    {
-        if( val.size() > 0 )
-        {
-           for( size_t i = 0; i < val.rows(); ++i)
-           {
-               appendValue( val(i) );
-           }
-        }
+        for( Eigen::Index i = 0; i < val.size(); ++i) { appendValue( val(i) ); }
     }
 #endif
 
-
+    // ... rest of the class is unchanged ...
     template <typename T>
-    T get(size_t idx = 0) const {
-        return obj_vec[idx]->get<T>();
+    [[nodiscard]] T get(size_t idx = 0) const {
+        return obj_vec.at(idx)->get<T>();
     }
 
-    int getInt()const { return get<int>(); }
-    float getFloat()const { return get<float>(); }
+    [[nodiscard]] int getInt() const { return get<int32_t>(); }
+    [[nodiscard]] float getFloat() const { return get<float>(); }
 
-
-    char typetag(size_t idx = 0) const {
-        return obj_vec[idx]->typetag();
+    [[nodiscard]] char typetag(size_t idx = 0) const {
+        return obj_vec.at(idx)->typetag();
     }
 
-    OSCAtom& operator[](size_t idx) { return *obj_vec[idx]; }
+    [[nodiscard]] OSCAtom& operator[](size_t idx) { return *obj_vec[idx]; }
+    [[nodiscard]] const OSCAtom& operator[](size_t idx) const { return *obj_vec[idx]; }
 
-    inline const std::vector< std::unique_ptr<OSCAtom> > & getAtomVector() const { return obj_vec; }
+    [[nodiscard]] const std::vector<std::unique_ptr<OSCAtom>>& getAtomVector() const { return obj_vec; }
 
-    inline std::vector<char> typetags() const
+    [[nodiscard]] std::vector<char> typetags() const
     {
         std::vector<char> tags;
-        for( auto& it : obj_vec )
+        tags.reserve(obj_vec.size());
+        for (const auto& it : obj_vec)
         {
-            tags.emplace_back( it->typetag() );
+            tags.push_back(it->typetag());
         }
         return tags;
     }
 
-    inline void reserve(size_t size){ obj_vec.reserve(size); }
-    inline size_t size() const { return obj_vec.size(); }
+    void reserve(size_t size) { obj_vec.reserve(size); }
+    [[nodiscard]] size_t size() const { return obj_vec.size(); }
 
     void print(int tabs = 0) const;
 
+    friend void swap(OSCAtomVector& first, OSCAtomVector& second) noexcept
+    {
+        using std::swap;
+        swap(first.obj_vec, second.obj_vec);
+    }
 
 private:
-
-    std::vector< std::unique_ptr<OSCAtom> > obj_vec;
-
+    std::vector<std::unique_ptr<OSCAtom>> obj_vec;
 };
 
 
@@ -279,14 +189,10 @@ class MapOSC
 
 public:
 
-    MapOSC(){}
+    MapOSC() = default;
     MapOSC( const MapOSC & other );
-    MapOSC( long len, char * ptr ) { inputOSC(len, ptr); }
-    /*
-    MapOSC (std::unordered_map<std::string, OSCAtomVector > ){
-        printf("test");
-    }
-    */
+    explicit MapOSC( long len, char * ptr ) { inputOSC(len, ptr); }
+
     void inputOSC( long len, char * ptr );
 
     inline void addMessage(const char* address)
@@ -298,58 +204,49 @@ public:
     template <typename... Ts>
     void addMessage (const std::string& address, Ts&&... args)
     {
-     //   using expand = int[];
-
-
-        if( !address_lookup.count(address) )
-            address_lookup.emplace(address, OSCAtomVector());
-        else
-           address_lookup[address].clear();
-
-        (address_lookup[address].appendValue( std::forward<Ts>(args) ), ...);
-//        (void)expand{0, ((void)address_lookup[address].appendValue( std::forward<Ts>(args) ), 0) ... }; // (pre-c++17)
-
+        auto& msg = address_lookup[address];
+        msg.clear();
+        (msg.appendValue( std::forward<Ts>(args) ), ...);
     }
 
     template <typename... Ts>
     void addMessage (const char * address, Ts&&... args)
     {
-       // using expand = int[];
-
-        if( !address_lookup.count(address) )
-            address_lookup.emplace(address, OSCAtomVector());
-        else
-           address_lookup[address].clear();
-
-        (address_lookup[address].appendValue( std::forward<Ts>(args) ), ...);
-//        (void)expand{0, ((void)address_lookup[address].appendValue( std::forward<Ts>(args) ), 0) ... }; // (pre-c++17)
+        auto& msg = address_lookup[address];
+        msg.clear();
+        (msg.appendValue( std::forward<Ts>(args) ), ...);
     }
 
-    OSCAtomVector& operator[](std::string& addr) { return address_lookup[addr]; }
-    OSCAtomVector& operator[](const char * addr) { return address_lookup[addr]; }
+    [[nodiscard]] OSCAtomVector& operator[](const std::string& addr) { return address_lookup[addr]; }
+    [[nodiscard]] OSCAtomVector& operator[](const char * addr) { return address_lookup[addr]; }
 
-    const OSCAtomVector& at(const char * addr) const { return address_lookup.at(addr); }
+    [[nodiscard]] const OSCAtomVector& at(const char * addr) const { return address_lookup.at(addr); }
 
 
-    inline bool addressExists(const char * address) {
+    [[nodiscard]] inline bool addressExists(const char * address) const {
         return address_lookup.count(address);
     }
 
-    inline OSCAtomVector& getMessage(const char * address) {
+    [[nodiscard]] inline bool addressExists(const std::string& address) const {
+        return address_lookup.count(address);
+    }
+
+    [[nodiscard]] inline OSCAtomVector& getMessage(const char * address) {
        return address_lookup[address];
     }
 
-    std::string getSerializedString() const;
+    [[nodiscard]] std::string getSerializedString() const;
 
-    size_t getSerializedSizeInBytes() const;
+    [[nodiscard]] size_t getSerializedSizeInBytes() const;
     void serializeIntoBuffer(char *ptr, size_t size ) const;
 
     void print(int tabs = 0) const;
 
-    const std::unordered_map<std::string, OSCAtomVector >& getMap(){ return address_lookup; }
+    [[nodiscard]] const std::unordered_map<std::string, OSCAtomVector >& getMap() const { return address_lookup; }
 
+    inline void clear() { address_lookup.clear(); }
     inline void reserve(size_t n){ address_lookup.reserve(n); }
-    inline size_t size() const { return address_lookup.size(); }
+    [[nodiscard]] inline size_t size() const { return address_lookup.size(); }
 
 private:
 
@@ -358,63 +255,44 @@ private:
 };
 
 
-#if defined(__APPLE__)
+// --- Unified Template Implementation ---
 template <typename T>
-T OSCAtom::get()
+T OSCAtom::get() const
 {
-    if constexpr ( std::is_same<T, std::string>::value )
+    if constexpr ( std::is_same_v<T, std::string> )
     {
         switch (type) {
-            case 's':
-                return str_val;
-            case 'f':
-                return std::to_string(f_val);
-            case 'd':
-                return std::to_string(d_val);
-            case 'i':
-                return std::to_string(i_val);
-            case 'h':
-                return std::to_string(l_val);
-            case 'c':
-                return std::to_string(c_val);
-            case 'b':
-                return std::to_string(b_val);
-            case OSC_BUNDLE_TYPETAG:
-               return std::string("#bundle");
-            default:
-                return std::string("unhandled type");
+            case 's': return str_val;
+            case 'f': return std::to_string(m_val.f_val);
+            case 'd': return std::to_string(m_val.d_val);
+            case 'i': return std::to_string(m_val.i_val);
+            case 'h': return std::to_string(m_val.l_val);
+            case 'c': return std::to_string(m_val.c_val);
+            case 'b': return std::to_string(m_val.b_val);
+            case OSC_BUNDLE_TYPETAG: return std::string("#bundle");
+            default: return std::string("unhandled type");
         }
     }
-    else if constexpr ( std::is_same<T, MapOSC>::value )
+    else if constexpr ( std::is_same_v<T, MapOSC> )
     {
         if (type == OSC_BUNDLE_TYPETAG )
             return *map_val;
 
         return newMap();
-
     }
     else
     {
         switch (type) {
-            case 'f':
-                return (T)f_val;
-            case 'd':
-                return (T)d_val;
-            case 'i':
-                return (T)i_val;
-            case 'h':
-                return (T)l_val;
-            case 'c':
-                return (T)c_val;
-            case 'b':
-                return (T)b_val;
+            case 'f': return static_cast<T>(m_val.f_val);
+            case 'd': return static_cast<T>(m_val.d_val);
+            case 'i': return static_cast<T>(m_val.i_val);
+            case 'h': return static_cast<T>(m_val.l_val);
+            case 'c': return static_cast<T>(m_val.c_val);
+            case 'b': return static_cast<T>(m_val.b_val);
             case 's':
             case OSC_BUNDLE_TYPETAG:
-                return (T)0;
             default:
-                return (T)0;
+                return static_cast<T>(0);
         }
     }
-
 }
-#endif

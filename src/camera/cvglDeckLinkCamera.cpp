@@ -1,6 +1,7 @@
 
 #include "cvglDeckLinkCamera.hpp"
 #include <inttypes.h>
+#include <iostream>
 
 using namespace std;
 
@@ -9,7 +10,9 @@ cvglDeckLinkCamera::cvglDeckLinkCamera(int index) : m_refCount(1)
     if( index && blackmagicScan( index ) == 0 )
     {
         blackmagic = true;
-        
+
+        m_type = "blackmagic";
+
         m_thread_pool = std::make_unique<ThreadPool>(2);
 
         // lock and wait for auto-detection to update
@@ -22,7 +25,7 @@ cvglDeckLinkCamera::cvglDeckLinkCamera(int index) : m_refCount(1)
 
         m_mutex.unlock();
         init_softlock = false;
-        pause();
+        pause(true);
         
     }
     else
@@ -39,7 +42,7 @@ void cvglDeckLinkCamera::start()
     }
 }
 
-void cvglDeckLinkCamera::pause()
+void cvglDeckLinkCamera::pause(bool should_pause)
 {
     if( blackmagic && m_deckLinkInput )
     {
@@ -57,7 +60,7 @@ void cvglDeckLinkCamera::stop()
     if( m_deckLinkInput )
     {
         // Stop capture
-        pause();
+        pause(true);
 
         // Disable the video input interface
         m_deckLinkInput->DisableVideoInput();

@@ -1,0 +1,129 @@
+#include "CVAnalysis_FFI.h"
+#include "cvglAnalysisData.hpp"
+#include <iostream>
+
+// Helper to safely get the AnalysisData* from the Lua userdata object.
+static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
+    void* userdata = luaL_checkudata(L, index, "cvgl.AnalysisData");
+    return *static_cast<const AnalysisData**>(userdata);
+}
+
+// --- Lua Method Implementations ---
+
+// Special case for get_num_contours, which takes no contour_idx argument.
+static int l_analysis_get_num_contours(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    lua_pushinteger(L, data ? data->ncontours : 0);
+    return 1; // Number of return values
+}
+
+// Macro to generate the wrapper functions for properties that return a double.
+#define LUA_ANALYSIS_GETTER(name, property) \
+    static int l_analysis_get_##name(lua_State* L) { \
+        const AnalysisData* data = check_analysis_data(L); \
+        /* 1. Get the 1-based index from Lua. */ \
+        int lua_idx = luaL_checkinteger(L, 2); \
+        /* 2. Convert it to a 0-based C++ index. */ \
+        int cpp_idx = lua_idx - 1; \
+        /* 3. Perform bounds checking with the C++ index. */ \
+        if (!data || cpp_idx < 0 || cpp_idx >= data->ncontours) { \
+            lua_pushnumber(L, 0.0); \
+        } else { \
+        /* 4. Access the array with the correct 0-based index. */ \
+            lua_pushnumber(L, data->property[cpp_idx]); \
+        } \
+        return 1; \
+    }
+
+// Macro for properties that return an int.
+#define LUA_ANALYSIS_GETTER_INT(name, property) \
+    static int l_analysis_get_##name(lua_State* L) { \
+        const AnalysisData* data = check_analysis_data(L); \
+        int lua_idx = luaL_checkinteger(L, 2); \
+        int cpp_idx = lua_idx - 1; \
+        if (!data || cpp_idx < 0 || cpp_idx >= data->ncontours) { \
+            lua_pushinteger(L, 0); \
+        } else { \
+            lua_pushinteger(L, data->property[cpp_idx]); \
+        } \
+        return 1; \
+    }
+
+
+// Generate all the simple getter methods using the macros.
+LUA_ANALYSIS_GETTER_INT(parent, parent)
+LUA_ANALYSIS_GETTER(contour_area, contour_area)
+LUA_ANALYSIS_GETTER(hull_area, hull_area)
+LUA_ANALYSIS_GETTER_INT(hull_count, hull_count)
+LUA_ANALYSIS_GETTER(center_x, center_x)
+LUA_ANALYSIS_GETTER(center_y, center_y)
+LUA_ANALYSIS_GETTER(centroid_x, centroid_x)
+LUA_ANALYSIS_GETTER(centroid_y, centroid_y)
+LUA_ANALYSIS_GETTER(size_x, size_x)
+LUA_ANALYSIS_GETTER(size_y, size_y)
+LUA_ANALYSIS_GETTER(parimeter, parimeter)
+LUA_ANALYSIS_GETTER(angle, angle)
+LUA_ANALYSIS_GETTER(eccentricity, eccentricity)
+LUA_ANALYSIS_GETTER(rotrect_minor, rotrect_minor)
+LUA_ANALYSIS_GETTER(rotrect_major, rotrect_major)
+LUA_ANALYSIS_GETTER(focus, focus)
+LUA_ANALYSIS_GETTER(defect_dist_sum, defect_dist_sum)
+LUA_ANALYSIS_GETTER_INT(defect_count, defect_count)
+LUA_ANALYSIS_GETTER_INT(convex, convex)
+LUA_ANALYSIS_GETTER(elongation, elongation)
+LUA_ANALYSIS_GETTER(verticality, verticality)
+LUA_ANALYSIS_GETTER(centroid_dist, centroid_dist)
+LUA_ANALYSIS_GETTER(centroid_angle, centroid_angle)
+LUA_ANALYSIS_GETTER(defect_rel_depthweight, defect_rel_depthweight)
+LUA_ANALYSIS_GETTER(defect_rel_mean_angle, defect_rel_mean_angle)
+LUA_ANALYSIS_GETTER(elapsed_contour, elapsed_contour)
+LUA_ANALYSIS_GETTER(start_centroid_x, start_centroid_x)
+LUA_ANALYSIS_GETTER(start_centroid_y, start_centroid_y)
+LUA_ANALYSIS_GETTER(delta_centroid_x, delta_centroid_x)
+LUA_ANALYSIS_GETTER(delta_centroid_y, delta_centroid_y)
+LUA_ANALYSIS_GETTER(delta_centroid_dist, delta_centroid_dist)
+
+// A list of all methods for our AnalysisData object.
+static const struct luaL_Reg analysis_methods[] = {
+    { "get_num_contours", l_analysis_get_num_contours },
+    { "get_parent", l_analysis_get_parent },
+    { "get_contour_area", l_analysis_get_contour_area },
+    { "get_hull_area", l_analysis_get_hull_area },
+    { "get_hull_count", l_analysis_get_hull_count },
+    { "get_center_x", l_analysis_get_center_x },
+    { "get_center_y", l_analysis_get_center_y },
+    { "get_centroid_x", l_analysis_get_centroid_x },
+    { "get_centroid_y", l_analysis_get_centroid_y },
+    { "get_size_x", l_analysis_get_size_x },
+    { "get_size_y", l_analysis_get_size_y },
+    { "get_parimeter", l_analysis_get_parimeter },
+    { "get_angle", l_analysis_get_angle },
+    { "get_eccentricity", l_analysis_get_eccentricity },
+    { "get_rotrect_minor", l_analysis_get_rotrect_minor },
+    { "get_rotrect_major", l_analysis_get_rotrect_major },
+    { "get_focus", l_analysis_get_focus },
+    { "get_defect_dist_sum", l_analysis_get_defect_dist_sum },
+    { "get_defect_count", l_analysis_get_defect_count },
+    { "get_convex", l_analysis_get_convex },
+    { "get_elongation", l_analysis_get_elongation },
+    { "get_verticality", l_analysis_get_verticality },
+    { "get_centroid_dist", l_analysis_get_centroid_dist },
+    { "get_centroid_angle", l_analysis_get_centroid_angle },
+    { "get_defect_rel_depthweight", l_analysis_get_defect_rel_depthweight },
+    { "get_defect_rel_mean_angle", l_analysis_get_defect_rel_mean_angle },
+    { "get_elapsed_contour", l_analysis_get_elapsed_contour },
+    { "get_start_centroid_x", l_analysis_get_start_centroid_x },
+    { "get_start_centroid_y", l_analysis_get_start_centroid_y },
+    { "get_delta_centroid_x", l_analysis_get_delta_centroid_x },
+    { "get_delta_centroid_y", l_analysis_get_delta_centroid_y },
+    { "get_delta_centroid_dist", l_analysis_get_delta_centroid_dist },
+    { NULL, NULL } // Sentinel
+};
+
+void CVAnalysis_FFI::init(lua_State* L) {
+    luaL_newmetatable(L, "cvgl.AnalysisData");
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -2, "__index");
+    luaL_setfuncs(L, analysis_methods, 0);
+    lua_pop(L, 1);
+}

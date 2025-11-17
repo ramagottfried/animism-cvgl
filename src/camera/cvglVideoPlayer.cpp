@@ -1,135 +1,137 @@
-
 #include "cvglVideoPlayer.hpp"
+#include <iostream>
 
 using namespace std;
 
-void cvglVideoPlayer::loadFile(const string& file)
+// Constructor definitions...
+cvglVideoPlayer::cvglVideoPlayer() { m_type = "videoplayer"; }
+cvglVideoPlayer::cvglVideoPlayer(const string& file) { m_type = "videoplayer"; loadFile(file); }
+
+// The virtual destructor ensures stop() is called correctly.
+cvglVideoPlayer::~cvglVideoPlayer()
+{
+    stop();
+}
+
+bool cvglVideoPlayer::loadFile(const string &file)
 {
     cap.open(file);
-    if(!cap.isOpened())  // check if we succeeded
+    if(!cap.isOpened())
     {
-        return;
+        return false;
     }
-    
+
     m_opencamera = true;
-    
     m_width = cap.get(cv::CAP_PROP_FRAME_WIDTH);
     m_height = cap.get(cv::CAP_PROP_FRAME_HEIGHT);
     s_per_frame =  1.0 / cap.get(cv::CAP_PROP_FPS);
-    
     nFrames = cap.get(cv::CAP_PROP_FRAME_COUNT);
-    // could implement forward/backward system
+
     cout << "opened file " << file << " fps " << cap.get(cv::CAP_PROP_FPS) << " nframes " << nFrames << endl;
+    return true;
 }
 
 void cvglVideoPlayer::setFrame(size_t frameNum)
 {
-    manual_frame = frameNum;
-    /*
-    cv::UMat _frame;
-    if (frameNum >= 0 & frameNum <= nFrames)
-    {
-        cout << "trying frame " << frameNum << endl;
-        cout << " fps " << cap.get(cv::CAP_PROP_FPS) << " nframes " << cap.get(cv::CAP_PROP_FRAME_COUNT) << endl;
-
-        if( cap.isOpened() ){
-            //cap.set(cv::CAP_PROP_POS_FRAMES, frameNum);
-            cap.set(cv::CAP_PROP_POS_MSEC, 0);
-            cap >> _frame;
-
-            cout << "apparenty grabbed frame " << frameNum << " empty? " << _frame.empty() << endl;
-            m_processFrameCallback( _frame );
-        }
-               
-    }
-     */
+    // This write is now thread-safe.
+    manual_frame.store(frameNum);
 }
 
-// opencv camera callback
 void cvglVideoPlayer::cvCamLoop()
 {
     cv::UMat _frame;
-    
-    chrono::time_point<chrono::system_clock> current_time;
-    chrono::time_point<chrono::system_clock> prevTime = chrono::system_clock::now();
-    
-    while( cap.isOpened() && m_stop_cv_loop == false )
+    auto prevTime = chrono::system_clock::now();
+
+    while( cap.isOpened() && !m_stop_cv_loop.load() )
     {
-        if( !m_paused )
+        if( !m_paused.load() )
         {
-            
-            current_time = chrono::system_clock::now();
-            chrono::duration<double> elapsed_seconds = current_time-prevTime;
-            
+            auto current_time = chrono::system_clock::now();
+            chrono::duration<double> elapsed_seconds = current_time - prevTime;
+
             if( elapsed_seconds.count() >= s_per_frame )
             {
                 bool do_callback = true;
-            
-                if( manual_frame >= 0 & manual_frame <= nFrames )
+
+                // This read is now thread-safe.
+                long frame_to_set = manual_frame.load();
+                if( frame_to_set >= 0 && frame_to_set <= nFrames )
                 {
-                    //cout << "manual_frame " << manual_frame << endl;
-                    cap.set(cv::CAP_PROP_POS_FRAMES, manual_frame);
+                    cap.set(cv::CAP_PROP_POS_FRAMES, frame_to_set);
+                    manual_frame.store(-1); // Consume the manual frame request
                 }
-                
+
                 if( !cap.read(_frame) )
                 {
                     if( m_loop )
                     {
-                        cap.set(cv::CAP_PROP_POS_MSEC, 0);
-                        
+                        cap.set(cv::CAP_PROP_POS_FRAMES, 0);
                         if( !cap.read(_frame) ){
                             do_callback = false;
                             stop();
                         }
                     }
-                    else
-                    {
-                        do_callback = false;
-                    }
+                    else { do_callback = false; }
                 }
-                
-                /**
-                    note: processFrameCallback may take ownership of Mat
-                 */
-                if( do_callback && m_processFrameCallback && !m_stop_cv_loop)
+
+                if( do_callback && m_processFrameCallback && !m_stop_cv_loop.load() )
                     m_processFrameCallback( _frame );
-                
+
                 prevTime = current_time;
-             //   cout << "frame idx " << cap.get(cv::CAP_PROP_POS_FRAMES) << endl;
             }
-            
-            
         }
-        
+        else
+        {
+            // Avoid busy-waiting when paused
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
     }
-    
-    cout << "cameraLoop end" << endl;
+    cout << "videoPlayerLoop end" << endl;
 }
 
 void cvglVideoPlayer::start()
 {
-    // start camera loop (on same thread here...)
+    if (m_cvCam_thread.joinable()) return;
     m_cvCam_thread = thread(&cvglVideoPlayer::cvCamLoop, this);
-
 }
 
 void cvglVideoPlayer::pause(bool state)
 {
-    m_paused = state;
+    m_paused.store(state);
 }
 
 void cvglVideoPlayer::stop()
 {
-    cout << "stop()" << endl;
+    m_stop_cv_loop.store(true);
 
-    // signal cv thread stop
-    m_stop_cv_loop = true;
-    
     if( m_cvCam_thread.joinable() )
         m_cvCam_thread.join();
-    
-    // close camera after join
+
     if( cap.isOpened() )
         cap.release();
 }
 
+// Implementations for getCurrentFrame, getNumFrames, getFrameRate...
+double cvglVideoPlayer::getCurrentFrame()
+{
+    if( cap.isOpened() )
+        return cap.get(cv::CAP_PROP_POS_FRAMES);
+
+    return -1;
+}
+
+double cvglVideoPlayer::getNumFrames()
+{
+    if( cap.isOpened() )
+        return cap.get(cv::CAP_PROP_FRAME_COUNT);
+
+    return -1;
+}
+
+double cvglVideoPlayer::getFrameRate()
+{
+    if( cap.isOpened() )
+        return cap.get(cv::CAP_PROP_FPS);
+
+    return -1;
+}

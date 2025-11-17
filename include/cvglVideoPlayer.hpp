@@ -1,78 +1,42 @@
 #pragma once
 
-#include <iostream>
+#include "cvglCameraBase.hpp"
+#include "opencv2/highgui.hpp"
 #include <thread>
 #include <chrono>
-
-#include "opencv2/highgui.hpp"
-#include "opencv2/core/utility.hpp"
-#include "opencv2/imgcodecs.hpp"
-#include "opencv2/imgproc.hpp"
-
-#include "cvglCameraBase.hpp"
+#include <atomic> // Required for std::atomic
 
 class cvglVideoPlayer : public cvglCameraBase
 {
 public:
-    cvglVideoPlayer(){}
-    cvglVideoPlayer(const std::string& file){
-        loadFile(file);
-    }
+    cvglVideoPlayer();
+    cvglVideoPlayer(const std::string& file);
+    virtual ~cvglVideoPlayer() override;
 
-    ~cvglVideoPlayer()
-    {
-        stop();
-    }
-    
-    void cvCamLoop();
-    
-    void start();
-    void pause(bool state);
-    void stop();
-    
+    void start() override;
+    void pause(bool state) override;
+    void stop() override;
+
     void setFrame(size_t frameNum);
+    bool loadFile(const std::string &file);
 
-    void loadFile(const std::string& file);
-
-    inline double getCurrentFrame()
-    {
-        if( cap.isOpened() )
-            return cap.get(cv::CAP_PROP_POS_FRAMES);
-        else
-            return -1;
-    }
-
-    inline double getNumFrames()
-    {
-        if( cap.isOpened() )
-            return cap.get(cv::CAP_PROP_FRAME_COUNT);
-        else
-            return -1;
-    }
-
-    inline double getFrameRate()
-    {
-        if( cap.isOpened() )
-            return cap.get(cv::CAP_PROP_FPS);
-        else
-            return -1;
-    }
+    // These getters are fine as they are.
+    double getCurrentFrame();
+    double getNumFrames();
+    double getFrameRate();
 
 private:
-    
+    void cvCamLoop();
+
     cv::VideoCapture cap;
     std::thread m_cvCam_thread;
-    
-    bool m_stop_cv_loop = false;
-    
-    bool m_paused = false;
-    bool m_loop = true;
 
-    std::mutex m_mutex;
-    
-    double fps, s_per_frame;
-    size_t frameCount = 0, nFrames = 0;
-    int direction = 1;
-    
-    long manual_frame = -1; //100;
+    // Use std::atomic for all thread-shared variables.
+    std::atomic<bool> m_stop_cv_loop{false};
+    std::atomic<bool> m_paused{false};
+    std::atomic<long> manual_frame{-1};
+
+    bool m_loop = true;
+    double fps = 0.0, s_per_frame = 0.0;
+    size_t nFrames = 0;
 };

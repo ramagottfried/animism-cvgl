@@ -89,7 +89,7 @@
 
 using namespace std;
 
-size_t osc_util_getPaddedStringLen(char *s)
+inline size_t osc_util_getPaddedStringLen(char *s)
 {
     if(!s){
         return 0;
@@ -99,7 +99,7 @@ size_t osc_util_getPaddedStringLen(char *s)
     return n;
 }
 
-size_t osc_util_getPaddedStringLen(const string& s)
+inline size_t osc_util_getPaddedStringLen(const string& s)
 {
     size_t n = s.length();
     n = (n + 4) & 0xfffffffc;
@@ -107,7 +107,7 @@ size_t osc_util_getPaddedStringLen(const string& s)
 }
 
 
-size_t osc_util_getPaddingForNBytes(size_t n)
+inline size_t osc_util_getPaddingForNBytes(size_t n)
 {
     return (n + 4) & 0xfffffffc;
 }
@@ -116,48 +116,51 @@ size_t osc_util_getPaddingForNBytes(size_t n)
 /**
  OSC Atom
  */
-
-OSCAtom::OSCAtom(const OSCAtom & other) : type(other.type)
+OSCAtom::OSCAtom(const OSCAtom& other)
+: type(other.type) // First, copy the type
 {
-   switch (type) {
-
-       case 'f':
-           f_val = other.f_val;
-           break;
-       case 'd':
-           d_val = other.d_val;
-           break;
-       case 'i':
-           i_val = other.i_val;
-           break;
-       case 'h':
-           l_val = other.l_val;
-           break;
-       case 'c':
-           c_val = other.c_val;
-           break;
-       case 'b':
-           b_val = other.b_val;
-           break;
-       case 's':
-           str_val = other.str_val;
-           break;
-       case '.':
-           map_val = std::make_unique<MapOSC>( *(other.map_val) );
-           break;
-       default:
-           printf("OSCAtom unhandled type %c\n", type);
-           break;
-   }
-
-
+    // Now, copy only the active member based on the type
+    switch (type)
+    {
+        case 'f':
+            m_val.f_val = other.m_val.f_val;
+            break;
+        case 'd':
+            m_val.d_val = other.m_val.d_val;
+            break;
+        case 'i':
+            m_val.i_val = other.m_val.i_val;
+            break;
+        case 'h':
+            m_val.l_val = other.m_val.l_val;
+            break;
+        case 'c':
+            m_val.c_val = other.m_val.c_val;
+            break;
+        case 'b':
+            m_val.b_val = other.m_val.b_val;
+            break;
+        case 's':
+            // For std::string, use its copy constructor
+            str_val = other.str_val;
+            break;
+        case OSC_BUNDLE_TYPETAG:
+            // For unique_ptr, create a new MapOSC by copying the one from other
+            if (other.map_val) {
+                map_val = std::make_unique<MapOSC>(*other.map_val);
+            }
+            break;
+        default:
+            // For any other case, the default-initialized m_val is sufficient
+            break;
+    }
 }
 
-MapOSC OSCAtom::newMap(){
+MapOSC OSCAtom::newMap() const {
     return MapOSC();
 }
 
-size_t OSCAtom::getSizeInBytes()
+size_t OSCAtom::getSizeInBytes() const
 {
     switch ( type )
      {
@@ -342,7 +345,7 @@ void MapOSC::inputOSC( long len, char * ptr )
             }
         }
 
-        address_lookup.emplace( addr, move(newVec) );
+        address_lookup.emplace( addr, std::move(newVec) );
 
         _n += msg_size + 4;
     }

@@ -25,9 +25,9 @@ public:
     int blackmagicScan( int index );
     int blackmagicScanAll();
     
-    void start();
-    void pause();
-    void stop();
+    void start() override;;
+    void pause(bool should_pause) override;
+    void stop() override;
     
     
     HRESULT STDMETHODCALLTYPE QueryInterface (REFIID iid, LPVOID *ppv) override;
