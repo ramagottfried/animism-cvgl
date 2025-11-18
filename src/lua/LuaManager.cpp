@@ -1,51 +1,109 @@
 #include "LuaManager.h"
+#include "CVAnalysis_FFI.h"
+#include "MapOSC_FFI.h"
 
-// Helper function to push any object that has a C++ FFI bridge
-template<typename T>
-void push_object_to_lua(lua_State* L, const char* metatable_name, T& object)
-{
-    // Create a full userdata object to hold the pointer
-    void* userdata = lua_newuserdata(L, sizeof(T*));
-    *static_cast<T**>(userdata) = &object;
-
-    // Attach the C++-defined metatable
-    luaL_getmetatable(L, metatable_name);
-    lua_setmetatable(L, -2);
+LuaManager::LuaManager() {
+    // The manager's only job at construction is to initialize the FFIs.
+    CVAnalysis_FFI::init(m_lua_wrapper.ptr());
+    MapOSC_FFI::init(m_lua_wrapper.ptr());
 }
 
+// The pushObjectToLua template function has been moved to the header.
 
-LuaManager::LuaManager()
-{
-    lua_State* L = m_lua_wrapper.ptr();
+bool LuaManager::initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths) {
+    m_lua_wrapper.getGlobal("package");
+    m_lua_wrapper.getField("path");
+    std::string current_path = m_lua_wrapper.getString();
+    m_lua_wrapper.pop(1);
 
-    // Initialize the C++ FFI bridges that register our metatables
-    m_cvgl_ffi.init(L);
-    m_osc_ffi.init(L);
-}
-
-void LuaManager::loadScript(const std::string& script_path)
-{
-    m_lua_wrapper.loadFile(script_path);
-}
-
-void LuaManager::callFunction(const char* fnName)
-{
-    m_lua_wrapper.callFunction(fnName, 0, 0);
-}
-
-// This is now the single, unified function for calling scripts with our core objects.
-void LuaManager::callFunctionWithDataAndBundle(const char* fnName, const AnalysisData& data, MapOSC& bundle)
-{
-    lua_State* L = m_lua_wrapper.ptr();
-
-    lua_getglobal(L, fnName);
-
-    // Use the helper to push both objects with their correct metatables
-    push_object_to_lua(L, "cvgl.AnalysisData", data);
-    push_object_to_lua(L, "cvgl.MapOSC", bundle);
-
-    // Call the Lua function with 2 arguments
-    if (lua_pcall(L, 2, 0, 0) != 0) {
-        m_lua_wrapper.printError("Error calling function with data and bundle: ");
+    // Append all paths provided by the application.
+    for(const auto& path : packagePaths) {
+        current_path.append(";" + path);
     }
+
+    m_lua_wrapper.push(current_path);
+    m_lua_wrapper.setField("path");
+    m_lua_wrapper.pop(1); // Pop the 'package' table
+
+    if (m_lua_wrapper.loadFile(cueManagerScriptPath) != 0) {
+        // loadFile prints its own errors via the wrapper
+        return false;
+    }
+
+    m_lua_wrapper.getGlobal("CueManager");
+    if (m_lua_wrapper.isTable()) {
+        m_cueManagerRef = m_lua_wrapper.createRef();
+        return true;
+    } else {
+        m_lua_wrapper.printError("Global 'CueManager' table not found after loading script.");
+        m_lua_wrapper.pop(1);
+        return false;
+    }
+}
+
+void LuaManager::unref(int& ref) {
+    if (ref != LUA_NOREF) {
+        m_lua_wrapper.unref(ref);
+        ref = LUA_NOREF;
+    }
+}
+
+void LuaManager::loadCue(int cueNumber, int& initFnRef, int& updateFnRef) {
+    if (m_cueManagerRef == LUA_NOREF) return;
+
+    unref(initFnRef);
+    unref(updateFnRef);
+
+    m_lua_wrapper.getRef(m_cueManagerRef);
+    m_lua_wrapper.getField("load_cue");
+
+    // 1. Push the 'self' argument. The CueManager table is at index -2.
+    m_lua_wrapper.pushValue(-2);           // Stack: [..., CueManager, load_cue_func, CueManager]
+
+    // 2. Push the regular argument.
+    m_lua_wrapper.push(cueNumber);         // Stack: [..., CueManager, load_cue_func, CueManager, cueNumber]
+
+    if (!m_lua_wrapper.pcall(2, 1)) {
+        m_lua_wrapper.pop(1); // Pop CueManager table
+        return;
+    }
+
+    if (m_lua_wrapper.isTable()) {
+        m_lua_wrapper.getField("init");
+        if (m_lua_wrapper.isFunction()) initFnRef = m_lua_wrapper.createRef();
+        else m_lua_wrapper.pop(1);
+
+        m_lua_wrapper.getField("update");
+        if (m_lua_wrapper.isFunction()) updateFnRef = m_lua_wrapper.createRef();
+        else m_lua_wrapper.pop(1);
+    }
+    m_lua_wrapper.pop(2); // Pop module table and CueManager table
+}
+
+void LuaManager::callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& stateCache, double pieceTime) {
+    if (initFnRef == LUA_NOREF) return;
+
+    m_lua_wrapper.getRef(initFnRef);
+    pushObjectToLua(outputBundle, "cvgl.MapOSC");
+    pushObjectToLua(stateCache, "cvgl.MapOSC");
+    m_lua_wrapper.push(pieceTime);
+
+    m_lua_wrapper.pcall(3, 0);
+}
+
+void LuaManager::callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, double cueTime, double pieceTime) {
+    if (updateFnRef == LUA_NOREF) return;
+
+    m_lua_wrapper.getRef(updateFnRef);
+    pushObjectToLua(data, "cvgl.AnalysisData");
+    pushObjectToLua(bundle, "cvgl.MapOSC");
+    pushObjectToLua(stateCache, "cvgl.MapOSC");
+    m_lua_wrapper.push(cueTime);
+    m_lua_wrapper.push(pieceTime);
+
+    m_lua_wrapper.pcall(5, 0);
+}
+
+void LuaManager::printError(const std::string& functionName) {
+    m_lua_wrapper.printError(functionName.c_str());
 }

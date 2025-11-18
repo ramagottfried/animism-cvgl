@@ -97,7 +97,46 @@ public:
     int32_t serializeValueForKey( char *buf, size_t remaining_size, const char * address, int index  );
 
     void inputOSC( long len, char * ptr );
-    
+
+    // --- New High-Level API Wrappers ---
+
+    inline void getGlobal(const char* name) { lua_getglobal(L, name); }
+    inline void getField(const char* name, int tableIndex = -1) { lua_getfield(L, tableIndex, name); }
+
+    inline void push(const std::string& s) { lua_pushstring(L, s.c_str()); }
+    inline void push(double n) { lua_pushnumber(L, n); }
+    inline void push(int n) { lua_pushinteger(L, n); }
+    inline void pushValue(int index) { lua_pushvalue(L, index); }
+
+    inline void setField(const char* name, int tableIndex = -2) { lua_setfield(L, tableIndex, name); }
+
+    inline void pop(int n) { lua_pop(L, n); }
+
+    inline bool isTable(int index = -1) { return lua_istable(L, index); }
+    inline bool isFunction(int index = -1) { return lua_isfunction(L, index); }
+
+    inline std::string getString(int index = -1) { return lua_tostring(L, index); }
+
+    // Wraps lua_pcall and handles error printing automatically
+    inline bool pcall(int nargs, int nresults) {
+        if (lua_pcall(L, nargs, nresults, 0) != 0) {
+            printError("pcall failed");
+            return false;
+        }
+        return true;
+    }
+
+    // --- Registry Reference Management ---
+
+    inline int createRef() { return luaL_ref(L, LUA_REGISTRYINDEX); }
+    inline void unref(int ref) { if (ref != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, ref); }
+    inline void getRef(int ref) { lua_rawgeti(L, LUA_REGISTRYINDEX, ref); }
+
+    // --- Userdata Management ---
+    inline void* newUserdata(size_t size) { return lua_newuserdata(L, size); }
+    inline void getMetatable(const char* name) { luaL_getmetatable(L, name); }
+
+    inline void setMetatableOnUserdata() { lua_setmetatable(L, -2); }
 private:
 
     lua_State *L = NULL;

@@ -24,6 +24,13 @@ struct is_std_vector : std::false_type {};
 template <typename... Args>
 struct is_std_vector<std::vector<Args...>> : std::true_type {};
 
+// New helper to detect any Eigen array/matrix type
+template <typename T>
+struct is_eigen_type {
+    static constexpr bool value = std::is_base_of_v<Eigen::ArrayBase<std::decay_t<T>>, std::decay_t<T>> ||
+                                  std::is_base_of_v<Eigen::MatrixBase<std::decay_t<T>>, std::decay_t<T>>;
+};
+
 
 class MapOSC;
 
@@ -79,6 +86,7 @@ private:
 };
 
 
+
 class OSCAtomVector
 {
 public:
@@ -107,21 +115,23 @@ public:
 
     // --- CORRECTED appendValue Overload Set ---
 
-    // 1. The generic "catch-all" template, now with SFINAE.
-    // This overload is now ONLY enabled if T is NOT a std::vector.
+    // 1. The generic "catch-all" template, now with an expanded SFINAE guard.
+    // This overload is now ONLY enabled if T is NOT a std::vector AND NOT an Eigen type.
     template <typename T,
-              typename = std::enable_if_t<!is_std_vector<std::decay_t<T>>::value>>
+              typename = std::enable_if_t<
+                  !is_std_vector<std::decay_t<T>>::value &&
+                  !is_eigen_type<T>::value
+              >>
     void appendValue(T&& val) {
         obj_vec.emplace_back(std::make_unique<OSCAtom>(std::forward<T>(val)));
     }
 
-    // 2. The specific overload for std::vector. This will now be chosen correctly.
+    // 2. The specific overload for std::vector.
     template <typename Derived>
     void appendValue(const std::vector<Derived>& val)
     {
         for( const auto& item : val ) {
-            // This recursively calls the generic appendValue for each item.
-            appendValue(item);
+            appendValue(item); // Recursively calls the appropriate appendValue for each item
         }
     }
 
@@ -131,15 +141,16 @@ public:
     }
 
 #ifdef WITH_EIGEN
-    // This Eigen overload is also a specific case and will work correctly.
+    // 3. The specific overload for Eigen types. This will now be chosen correctly.
     template <typename Derived>
-    void appendValue(const Eigen::ArrayBase<Derived> &val)
+    void appendValue(const Eigen::ArrayBase<Derived>& val)
     {
-        for( Eigen::Index i = 0; i < val.size(); ++i) { appendValue( val(i) ); }
+        for( Eigen::Index i = 0; i < val.size(); ++i) {
+            appendValue( val(i) ); // Recursively calls the generic appendValue for each scalar
+        }
     }
 #endif
 
-    // ... rest of the class is unchanged ...
     template <typename T>
     [[nodiscard]] T get(size_t idx = 0) const {
         return obj_vec.at(idx)->get<T>();
@@ -220,8 +231,13 @@ public:
     [[nodiscard]] OSCAtomVector& operator[](const std::string& addr) { return address_lookup[addr]; }
     [[nodiscard]] OSCAtomVector& operator[](const char * addr) { return address_lookup[addr]; }
 
+    /**
+    * @brief Gets the argument vector for a given address. Throws if not found.
+    */
+    [[nodiscard]] const OSCAtomVector& at(const std::string& addr) const {
+        return address_lookup.at(addr);
+    }
     [[nodiscard]] const OSCAtomVector& at(const char * addr) const { return address_lookup.at(addr); }
-
 
     [[nodiscard]] inline bool addressExists(const char * address) const {
         return address_lookup.count(address);
@@ -248,6 +264,23 @@ public:
     inline void reserve(size_t n){ address_lookup.reserve(n); }
     [[nodiscard]] inline size_t size() const { return address_lookup.size(); }
 
+
+    /**
+     * @brief Merges another MapOSC bundle into this one.
+     * If an address exists in both bundles, the one from the 'other'
+     * bundle will overwrite the one in this bundle. This is a direct
+     * and efficient way to combine state.
+     * @param other The MapOSC bundle to merge from.
+     */
+    void merge(const MapOSC& other)
+    {
+        // This directly copies the address/argument pairs from the other map.
+        // It relies on OSCAtomVector being copyable, which it is.
+        for (const auto& [address, atom_vector] : other.address_lookup)
+        {
+            address_lookup[address] = atom_vector;
+        }
+    }
 private:
 
     std::unordered_map<std::string, OSCAtomVector > address_lookup;

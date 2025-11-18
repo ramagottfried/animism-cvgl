@@ -11,8 +11,15 @@
 
 // Include the Lua and FFI components
 #include "LuaManager.h"
-#include "cvglAnalysisData.hpp" // Defines the AnalysisData struct
+#include "LuaShowRunner.h"
+#include "cvglAnalysisData.hpp"
 #include "MapOSC.hpp"
+
+// --- FFI Initialization ---
+// Include the actual FFI headers directly. This is cleaner and safer.
+#include "MapOSC_FFI.h"
+#include "CVAnalysis_FFI.h"
+
 
 // A dummy callback function that does nothing.
 void dummyFrameProcessor(cv::UMat& mat) {
@@ -98,88 +105,101 @@ bool test_video_player_atomics() {
     return true;
 }
 
-// --- Test for Lua FFI Bridge ---
-// This test verifies that C++ can call Lua and that Lua can correctly
-// read C++ data and write to a C++ object via the FFI.
-bool test_lua_ffi_bridge() {
-    std::cout << "\n--- Running Test: Lua FFI Bridge Integration Test ---" << std::endl;
+// --- Test for LuaShowRunner ---
+// This test verifies the full stateful cueing system.
+bool test_lua_show_runner() {
+    std::cout << "\n--- Running Test: LuaShowRunner State and Cueing ---" << std::endl;
 
-    // 1. Initialize the Lua Manager on the heap.
+    // 1. Initialize LuaManager and FFIs
     auto luaManager = std::make_unique<LuaManager>();
-    luaManager->loadScript("servers/tests/lua/test_script.lua");
-    std::cout << "Lua script loaded." << std::endl;
+    // The LuaManager constructor now handles FFI init
 
-    // 2. Create and initialize dummy C++ data with multiple contours.
-    auto analysis_data = std::make_unique<AnalysisData>();
-    const size_t num_test_contours = 5; // A larger number of points to test
-    analysis_data->ncontours = num_test_contours;
-    analysis_data->contour_area.resize(num_test_contours);
-    analysis_data->center_x.resize(num_test_contours);
+    // 2. Define the application's Lua directory structure.
+    // This configuration now lives at the top level, not inside the manager.
+    std::vector<std::string> lua_paths = {
+        "lua-lib/?.lua",
+        "lua-lib/engine/?.lua",
+        "lua-lib/cues/?.lua"
+    };
 
-    // Populate with varied data so we can verify each one.
-    for (size_t i = 0; i < num_test_contours; ++i) {
-        analysis_data->contour_area[i] = 100.0 + (i * 10.0); // e.g., 100.0, 110.0, 120.0, ...
-        analysis_data->center_x[i] = 0.5 + (i * 0.05);     // e.g., 0.5, 0.55, 0.6, ...
+    // 3. Configure the cue system via the manager
+    bool success = luaManager->initializeCueSystem("lua-lib/engine/cue_manager.lua", lua_paths);
+    assert(success && "Failed to initialize Lua cue system.");
+    if (!success) return false;
+
+    // 4. Create the show runner, which is now simple to construct
+    LuaShowRunner showRunner(luaManager.get());
+
+    // 5. Run the test logic...
+    std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
+    MapOSC setupBundle;
+    setupBundle.addMessage("/cue", 1);
+    setupBundle.addMessage("/gain", 0.7);
+    showRunner.processOSC(setupBundle);
+
+    // 5. Simulate the main application loop
+    AnalysisData dummyAnalysisData;
+
+    // --- Frame 0 (Init frame) ---
+    MapOSC outputBundle_frame0;
+    showRunner.processFrame(dummyAnalysisData, outputBundle_frame0);
+    std::cout << "Frame 0 Output: ";
+    outputBundle_frame0.print();
+
+    // --- Robust Verification ---
+    // First, check if the key exists before trying to access it with .at()
+    const std::string resonance_addr = "/filter/resonance";
+    if (!outputBundle_frame0.addressExists(resonance_addr))
+    {
+        std::cerr << "FAILED (Frame 0): Key '" << resonance_addr << "' not found in output bundle. The Lua init script may have failed or is incorrect." << std::endl;
+        success = false;
+    }
+    else
+    {
+        // Key exists, now we can safely access it and check the value.
+        float expected_resonance = 0.7f;
+        float actual_resonance = outputBundle_frame0.at(resonance_addr).getFloat();
+        if (std::abs(actual_resonance - expected_resonance) > 1e-5) {
+            std::cerr << "FAILED (Frame 0): Resonance mismatch. Expected " << expected_resonance << ", got " << actual_resonance << std::endl;
+            success = false;
+        } else {
+            std::cout << "OK (Frame 0): Initial resonance is correct." << std::endl;
+        }
     }
 
-    MapOSC bundle;
+    // --- Simulate some time passing ---
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
-    // 3. Call the Lua function using the clean, high-level LuaManager API.
-    std::cout << "Calling Lua function 'test_data_to_osc'..." << std::endl;
-    luaManager->callFunctionWithDataAndBundle("test_data_to_osc", *analysis_data, bundle);
-    std::cout << "Lua function returned." << std::endl;
+    // --- Frame 1 (Update frame) ---
+    std::cout << "\n>>> Sending state update OSC command: /rate 2.0\n" << std::endl;
+    MapOSC updateBundle;
+    updateBundle.addMessage("/rate", 2.0); // Change the animation speed
+    showRunner.processOSC(updateBundle);
 
-    // 4. Verify the results in C++
-    std::cout << "Verifying results..." << std::endl;
-    bool success = true;
+    MapOSC outputBundle_frame1;
+    showRunner.processFrame(dummyAnalysisData, outputBundle_frame1);
+    std::cout << "Frame 1 Output: ";
+    outputBundle_frame1.print();
 
-    if (!bundle.addressExists("/lua/status")) {
-        std::cerr << "FAILED: OSC address '/lua/status' not found." << std::endl;
+    // The rate change will affect the calculation. We can check that the update
+    // function is producing the expected values.
+    if (outputBundle_frame1.addressExists("/filter/resonance")) {
+        std::cerr << "FAILED (Frame 1): /filter/resonance should only be in the init bundle." << std::endl;
         success = false;
     } else {
-        std::cout << "OK: Found /lua/status." << std::endl;
+        std::cout << "OK (Frame 1): /filter/resonance not present in update, as expected." << std::endl;
     }
 
-    // Loop to verify the data for each of the 5 contours.
-    for (size_t i = 0; i < num_test_contours; ++i) {
-        // Lua index is 1-based, so we check for contour 1, 2, 3, ...
-        int lua_idx = i + 1;
-
-        // Check area for the current contour
-        std::string area_address = "/lua/contour/" + std::to_string(lua_idx) + "/area";
-        if (!bundle.addressExists(area_address)) {
-            std::cerr << "FAILED: OSC address '" << area_address << "' not found." << std::endl;
-            success = false;
-        } else {
-            float expected_area = 100.0f + (i * 10.0f);
-            float actual_area = bundle[area_address].getFloat();
-            if (std::abs(actual_area - expected_area) > 1e-5) {
-                std::cerr << "FAILED: Area mismatch for contour " << lua_idx << ". Expected " << expected_area << ", got " << actual_area << std::endl;
-                success = false;
-            } else {
-                std::cout << "OK: Area for contour " << lua_idx << " is correct." << std::endl;
-            }
-        }
-
-        // Check center_x for the current contour
-        std::string center_x_address = "/lua/contour/" + std::to_string(lua_idx) + "/center_x";
-        if (!bundle.addressExists(center_x_address)) {
-            std::cerr << "FAILED: OSC address '" << center_x_address << "' not found." << std::endl;
-            success = false;
-        } else {
-            float expected_center_x = 0.5f + (i * 0.05f);
-            float actual_center_x = bundle[center_x_address].getFloat();
-            if (std::abs(actual_center_x - expected_center_x) > 1e-5) {
-                std::cerr << "FAILED: Center X mismatch for contour " << lua_idx << ". Expected " << expected_center_x << ", got " << actual_center_x << std::endl;
-                success = false;
-            } else {
-                std::cout << "OK: Center X for contour " << lua_idx << " is correct." << std::endl;
-            }
-        }
+    if (!outputBundle_frame1.addressExists("/filter/cutoff")) {
+        std::cerr << "FAILED (Frame 1): /filter/cutoff not found in update bundle." << std::endl;
+        success = false;
+    } else {
+        std::cout << "OK (Frame 1): /filter/cutoff is present, as expected." << std::endl;
     }
 
     return success;
 }
+
 
 
 int main() {
@@ -191,7 +211,7 @@ int main() {
 
     //all_tests_passed &= test_cv_camera_atomics();
     //all_tests_passed &= test_video_player_atomics();
-    all_tests_passed &= test_lua_ffi_bridge(); // Add the new test here
+    all_tests_passed &= test_lua_show_runner(); // Use the new, more comprehensive test
 
     // We can add a placeholder for the DeckLink test for when you have the hardware
     // #ifdef WITH_BLACKMAGIC

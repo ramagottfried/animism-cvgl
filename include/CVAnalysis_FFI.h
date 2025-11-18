@@ -1,10 +1,10 @@
 #pragma once
 
-#include "lua.hpp"
+// Forward declare lua_State to avoid including lua.hpp in the header
+struct lua_State;
 
-class CVAnalysis_FFI
+// Use a namespace to group the FFI initialization function.
+namespace CVAnalysis_FFI
 {
-public:
-    // The only public method needed is init, which registers the metatable.
     void init(lua_State *L);
 };

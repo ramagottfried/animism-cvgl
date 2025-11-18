@@ -1,10 +1,11 @@
 #pragma once
 
-#include "lua.hpp"
+// Forward declare lua_State to avoid including lua.hpp in the header
+struct lua_State;
 
-class MapOSC_FFI
+// Use a namespace to group the FFI initialization function.
+namespace MapOSC_FFI
 {
-public:
-    // The only public method needed is init, which registers the metatable.
+    // This is a free function within the namespace.
     void init(lua_State *L);
-};
+}

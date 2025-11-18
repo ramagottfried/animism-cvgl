@@ -23,7 +23,7 @@ void LuaWrapper::printError(const char *msg)
     
     error_cb(err);
 
-    lua_remove(L, -1); // Remove error/"msg" from stack.
+    lua_remove(L, -1); // Remove error/"msg" from stack.x
 }
 
 int LuaWrapper::loadFile(const string& filename)

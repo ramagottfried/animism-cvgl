@@ -192,7 +192,12 @@ target_link_libraries(cvgl_tests PRIVATE libcvgl)
 # These commands are tied to the 'cvgl_tests' target and run as a POST_BUILD
 # step. This guarantees that every time the executable is built, it gets the
 # latest versions of the Lua scripts it depends on.
-
+add_custom_command(TARGET cvgl_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${PROJECT_SOURCE_DIR}/src/lua/lua-lib"      # Source directory
+        "$<TARGET_FILE_DIR:cvgl_tests>/lua-lib"      # Destination directory
+        COMMENT "Copying Lua library for cvgl_tests"
+)
 
 # 2. Copy the entire directory of test scripts.
 #    The test runner loads the main script from "servers/tests/lua/test_script.lua".

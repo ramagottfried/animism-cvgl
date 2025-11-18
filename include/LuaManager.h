@@ -1,33 +1,44 @@
+// A corrected version of what your LuaManager.h should look like
 
 #pragma once
 
 #include "LuaWrapper.h"
-#include "CVAnalysis_FFI.h"
-#include "MapOSC_FFI.h"
 #include "cvglAnalysisData.hpp"
 #include "MapOSC.hpp"
+#include <string>
+#include <iostream>
+#include <vector>
+
+// Forward-declare the FFI namespaces.
+namespace CVAnalysis_FFI { void init(lua_State* L); }
+namespace MapOSC_FFI { void init(lua_State* L); }
 
 class LuaManager
 {
 public:
     LuaManager();
 
-    void loadScript(const std::string& script_path);
+    // --- High-Level API for Show Control ---
+    bool initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths);
+    void loadCue(int cueNumber, int& initFnRef, int& updateFnRef);
+    void callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& stateCache, double pieceTime);
+    void callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, double cueTime, double pieceTime);
+    void unref(int& ref);
 
-    // The new, preferred method for calling a data processing function.
-    void callFunctionWithDataAndBundle(const char* fnName, const AnalysisData& data, MapOSC& bundle);
+    // --- Core Utilities ---
+    // Template definitions must be in the header file.
+    template <typename T>
+    void pushObjectToLua(T& obj, const char* metatableName) {
+        void* userdata = m_lua_wrapper.newUserdata(sizeof(T*));
+        *static_cast<T**>(userdata) = &obj;
+        m_lua_wrapper.getMetatable(metatableName); // Pushes metatable to stack top
+        m_lua_wrapper.setMetatableOnUserdata();    // Sets it on userdata at -2 and pops it
+    }
 
-    // This function is still useful for simple, argument-less calls.
-    void callFunction(const char* fnName);
-
-    // These are now less critical but can be kept for specific use cases.
-    void callFunctionWithAnalysisData(const char* fnName, const AnalysisData& data);
-    void callFunctionWithOSCBundle(const char* fnName, MapOSC& bundle);
-
-    lua_State* getLuaState() { return m_lua_wrapper.ptr(); }
+    void printError(const std::string& functionName);
+    LuaWrapper& getWrapper() { return m_lua_wrapper; }
 
 private:
-    LuaWrapper   m_lua_wrapper;
-    CVAnalysis_FFI     m_cvgl_ffi;
-    MapOSC_FFI   m_osc_ffi;
+    LuaWrapper m_lua_wrapper;
+    int m_cueManagerRef = LUA_NOREF;
 };

@@ -1,5 +1,6 @@
 #include "CVAnalysis_FFI.h"
 #include "cvglAnalysisData.hpp"
+#include "lua.hpp"
 #include <iostream>
 
 // Helper to safely get the AnalysisData* from the Lua userdata object.
