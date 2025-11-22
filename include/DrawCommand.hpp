@@ -20,4 +20,5 @@ struct DrawCommand {
     std::optional<std::vector<cv::Point2f>> points;
     std::optional<float> width;
     std::optional<int> resolution; // for bezier
+    std::optional<bool> closed;
 };

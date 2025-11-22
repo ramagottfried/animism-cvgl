@@ -37,12 +37,15 @@ find_package(OpenGL REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 
+add_subdirectory(extern/efsw)
+
 message(STATUS "OpenCV version: ${OpenCV_VERSION}")
 message(STATUS "Eigen3 version: ${Eigen3_VERSION}")
 
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     find_library(FoundationLib CoreFoundation REQUIRED)
 endif()
+
 
 # --- Build Core Static Library (libcvgl) ---
 # This correctly grabs only the shared code from the 'src/' directory.
@@ -68,6 +71,7 @@ target_link_libraries(libcvgl PUBLIC
         ${OpenCV_LIBS}
         Eigen3::Eigen
         dl pthread # Common Unix libs
+        efsw
 )
 # --- Find LuaJIT (via Homebrew / pkg-config) ---
 find_package(PkgConfig REQUIRED)

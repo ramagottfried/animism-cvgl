@@ -1,252 +1,90 @@
-
 #include "cvglObject.hpp"
-#include "cvglProfile.hpp"
-
 #include "earcut.hpp"
 
-using namespace std;
-
-void cvglObject::newObj()
+cvglObject::cvglObject()
 {
-    m_start.emplace_back( m_vertices.size() );
-    m_tex.emplace_back( 0 );
-    m_drawTypes.emplace_back( vector<int>({GL_TRIANGLES}) );
-    m_vert_list[ m_start.back() ] = cvglPolygon();
-    
+    glGenVertexArrays(1, &m_VAO);
+    glGenBuffers(1, &m_VBO);
+    glGenBuffers(1, &m_EBO);
 }
 
-void cvglObject::newObj(int drawType)
+cvglObject::~cvglObject()
 {
-    m_start.emplace_back( m_vertices.size() );
-    m_tex.emplace_back( 0 );
-    m_drawTypes.emplace_back( vector<int>({drawType}) );
-    m_vert_list[ m_start.back() ] = cvglPolygon();
-}
-
-void cvglObject::newObj(vector<int> drawTypes)
-{
-    m_start.emplace_back( m_vertices.size() );
-    m_tex.emplace_back( 0 );
-    m_drawTypes.emplace_back( drawTypes );
-    m_vert_list[ m_start.back() ] = cvglPolygon();
-}
-
-void cvglObject::endObj()
-{
-    m_size.emplace_back( m_vertices.size() - m_start.back() );
+    glDeleteVertexArrays(1, &m_VAO);
+    glDeleteBuffers(1, &m_VBO);
+    glDeleteBuffers(1, &m_EBO);
 }
 
 void cvglObject::clear()
 {
-    m_start.clear();
-    m_size.clear();
     m_vertices.clear();
-    m_drawTypes.clear();
-    m_tex.clear();
-    
-    m_idx_start.clear();
-    m_idx.clear();
-    m_idx_size.clear();
-    
-    m_vert_list.clear();
+    m_indices.clear();
+    m_current_polygon.clear();
+    m_is_dirty = true;
 }
 
-void cvglObject::reserve(size_t n)
+void cvglObject::addVertex(const cvglVertex& v)
 {
-    m_start.reserve(n);
-    m_size.reserve(n);
-    m_vertices.reserve(n);
-    m_drawTypes.reserve(n);
-    m_tex.reserve(n);
-    
-    m_idx_start.reserve(n);
-    m_idx.reserve(n);
-    m_idx_size.reserve(n);
-    
-    m_vert_list.reserve(n);
-}
-
-void cvglObject::addVertex(cvglVertex v)
-{
-    m_vertices.emplace_back(v);
-    
-    m_vert_list[ m_start.back() ].emplace_back( std::make_tuple(v.position[0], v.position[1]) );
-
-}
-
-void cvglObject::setTextureID(GLuint texID )
-{
-    m_tex.back() = texID;
-}
-
-void cvglObject::setDrawTypes(vector<int> types)
-{
-    m_drawTypes.back() = types ;
-}
-
-size_t cvglObject::getSize(int index)
-{
-    if( m_size.size() > 0 )
-        return m_size[index];
-    else
-        return m_vertices.size();
-}
-
-void cvglObject::initStaticDraw()
-{
-    m_draw_mode = GL_STATIC_DRAW;
-    m_VAO.bind();
-    glBufferData(GL_ARRAY_BUFFER, sizeof(cvglVertex) * m_vertices.size(), m_vertices.data(), GL_STATIC_DRAW);
-    m_VAO.unbind();
-}
-
-void cvglObject::bind()
-{
-    m_VAO.bind();
-}
-
-void cvglObject::unbind()
-{
-    m_VAO.unbind();
-}
-
-
-
-void cvglObject::draw()
-{
-    if( m_draw_mode == GL_STREAM_DRAW )
-        glBufferData(GL_ARRAY_BUFFER, sizeof(cvglVertex) * m_vertices.size(), m_vertices.data(), GL_STREAM_DRAW);
-    
-    for( size_t i = 0; i < m_start.size(); ++i )
-    {
-        if( m_tex[i] )
-            glBindTexture( GL_TEXTURE_2D, m_tex[i] );
-        
-        for( size_t j = 0; j < m_drawTypes[i].size(); ++j  )
-            glDrawArrays(m_drawTypes[i][j], (int)m_start[i], (int)m_size[i]);
-        
+    m_vertices.push_back(v);
+    // For triangulation, we still need to collect points in a list
+    if (m_current_polygon.empty()) {
+        m_current_polygon.emplace_back();
     }
-    
+    m_current_polygon.back().emplace_back(v.position[0], v.position[1]);
+    m_is_dirty = true;
 }
 
-
-void cvglObject::drawSubObject( int i )
+void cvglObject::upload()
 {
-    if( m_draw_mode == GL_STREAM_DRAW )
-        glBufferData(GL_ARRAY_BUFFER, sizeof(cvglVertex) * m_vertices.size(), m_vertices.data(), GL_STREAM_DRAW);
+    if (!m_is_dirty || m_vertices.empty()) return;
 
-    if( m_tex[i] )
-        glBindTexture( GL_TEXTURE_2D, m_tex[i] );
+    // Bind the VAO to "record" the following configuration.
+    glBindVertexArray(m_VAO);
 
-    for( size_t j = 0; j < m_drawTypes[i].size(); ++j  )
-        glDrawArrays(m_drawTypes[i][j], (int)m_start[i], (int)m_size[i]);
+    // 1. Upload Vertex Data
+    glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+    glBufferData(GL_ARRAY_BUFFER, m_vertices.size() * sizeof(cvglVertex), m_vertices.data(), GL_DYNAMIC_DRAW);
 
+    // 2. Describe Vertex Layout (Attribute Pointers) - This is the crucial part
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(cvglVertex), (void*)offsetof(cvglVertex, position));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(cvglVertex), (void*)offsetof(cvglVertex, texcoord));
 
-}
-
-
-void cvglObject::draw( vector<int> drawtypes )
-{
-
-    if( m_draw_mode == GL_STREAM_DRAW )
-        glBufferData(GL_ARRAY_BUFFER, sizeof(cvglVertex) * m_vertices.size(), m_vertices.data(), GL_STREAM_DRAW);
-    
-    for( size_t i = 0; i < m_start.size(); ++i )
-    {
-        if( m_tex[i] )
-            glBindTexture( GL_TEXTURE_2D, m_tex[i] );
-        
-        for( size_t j = 0; j < drawtypes.size(); ++j  ){
-            glDrawArrays(drawtypes[j], (int)m_start[i], (int)m_size[i]);
-        }
-        
-        
+    // 3. Upload Index Data (if any from triangulation)
+    if (!m_indices.empty()) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_EBO);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_indices.size() * sizeof(GLuint), m_indices.data(), GL_DYNAMIC_DRAW);
     }
-    
+
+    // Unbind the VAO and reset the dirty flag.
+    glBindVertexArray(0);
+    m_is_dirty = false;
 }
 
-void cvglObject::draw( int drawtype )
+void cvglObject::draw(GLenum mode)
 {
+    if (m_vertices.empty()) return;
 
-    if( m_draw_mode == GL_STREAM_DRAW ){
-        glBufferData(GL_ARRAY_BUFFER, sizeof(cvglVertex) * m_vertices.size(), m_vertices.data(), GL_STREAM_DRAW);
-        
-        if( m_useElementArray && m_idx.size() > 0)
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(GLuint) * m_idx.size(), m_idx.data(), GL_STREAM_DRAW);
+    // The draw call is now simple, fast, and robust.
+    glBindVertexArray(m_VAO);
+
+    if (!m_indices.empty()) {
+        // Draw using the element buffer if we have indices
+        glDrawElements(mode, m_indices.size(), GL_UNSIGNED_INT, 0);
+    } else {
+        // Otherwise, draw the vertices directly
+        glDrawArrays(mode, 0, m_vertices.size());
     }
-    
-    for( size_t i = 0; i < m_start.size(); ++i )
-    {
-        if( m_tex[i] ){
-            glBindTexture( GL_TEXTURE_2D, m_tex[i] );
-        }
-        
-        if( m_useElementArray && m_idx.size() > 0)
-        {
-            glDrawElements(drawtype, m_idx_size[i], GL_UNSIGNED_INT, (const GLvoid *)(m_idx_start[i] * sizeof(GLuint)) );
-        }
-        else
-            glDrawArrays(drawtype, (int)m_start[i], (int)m_size[i]);
-        
-    }
-}
 
-
-void cvglObject::addVertexIndexArray( vector<GLuint> idx )
-{
-   
-    m_idx_start.emplace_back( m_idx.size() );
-    
-    const size_t start_pt = m_start.back();
-    for( const auto& n : idx )
-    {
-        m_idx.emplace_back(n + start_pt );
-    }
-    
-    m_idx_size.emplace_back( (GLuint)idx.size() );
-
-    m_useElementArray = true;
-    
-}
-
-void cvglObject::rewriteVerticesWithIds( vector<GLuint> idx )
-{
-    size_t n_verts = idx.size();
-    auto prev_size = m_vertices.size() - m_size.back();
-    m_vertices.resize(prev_size + n_verts);
-    
-    auto vert_list = m_vert_list[ m_start.back() ];
-    size_t v_idx = m_start.back();
-    
-    for( const auto& i : idx )
-    {
-        m_vertices[v_idx++] = cvglVertex({{ (float)get<0>(vert_list[i]), (float)get<1>(vert_list[i]), 0 }, {0, 0} });
-    }
-    
-    m_size.back() = n_verts;
-
-}
-
-size_t cvglObject::getVertexCount() const
-{
-    return m_vertices.size();
+    glBindVertexArray(0);
 }
 
 void cvglObject::triangulate()
 {
-    //cvglProfile timer;
+    if (m_current_polygon.empty() || m_current_polygon.back().size() < 3) return;
 
-    if( m_size.back() > 2 ){
-        
-      //  timer.markStart();
-        auto _vec = mapbox::earcut<GLuint>( vector< cvglPolygon >({ m_vert_list[ m_start.back() ] }) );
-//        cout << _vec.size() << endl;;
-        //timer.markEnd();
-
-        if( _vec.size() > 2 && _vec.size() % 3 == 0 )
-            rewriteVerticesWithIds( _vec );
-
-    }
-
+    m_indices = mapbox::earcut<GLuint>(m_current_polygon);
+    m_is_dirty = true;
+    m_current_polygon.clear(); // Clear polygon data after triangulation
 }
-

@@ -11,7 +11,11 @@
       "lua-lib/engine/?.lua",
       "lua-lib/cues/?.lua"
     ],
-    "default_cue": 1
+    "default_cue": 1,
+    "cue_directory": "./lua-lib/cues/"
+  },
+  "paths": {
+    "shader_directory": "./shaders/"
   },
   "cameras": [
     { "type": "decklink", "id": 1, "flip": 0 },

@@ -209,7 +209,9 @@ public:
         for(int i = 0; i < count; i++)
             monitors.emplace_back(monitorPtrs[i]);
     }
-    
+
+    inline size_t getWindowHeight() const { return m_wind_h; }
+
 private:
     
     GLFWwindow* m_window = nullptr;

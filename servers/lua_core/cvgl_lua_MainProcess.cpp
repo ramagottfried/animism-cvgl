@@ -27,7 +27,15 @@ bool cvgl_lua_MainProcess::init(const std::string& configPath)
 {
     if (!loadConfiguration(configPath)) return false;
     if (!setupCameraProviders()) return false;
-    if (!loadShaders()) return false;
+
+    m_renderer = std::make_unique<cvglRenderer>();
+
+    if (!m_renderer->init(m_shader_dir_path)) return false;
+
+    // You could load custom shaders for MainProcess here and register them:
+    // auto my_fx = std::make_unique<cvglShader>(...);
+    // m_renderer->registerShader("my_fx", std::move(my_fx));
+
     initObjs();
     cvglUDPServer::start();
     return true;
@@ -69,10 +77,21 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string& configPath)
     }
 
     cvglUDPServer::init(config["osc"]["receive_port"], config["osc"]["send_port"], config["osc"]["send_ip"]);
+
+    std::string cue_directory = config["lua"].value("cue_directory", "");
+
     // Read the default_cue from the config and pass it to the constructor.
     // We use .value() to safely provide a default of 0 if the key doesn't exist.
     int default_cue = config["lua"].value("default_cue", 0);
-    m_show_runner = std::make_unique<LuaShowRunner>(config["lua"]["cue_manager_script"], config["lua"]["package_paths"], default_cue);
+
+    m_shader_dir_path = config["paths"].value("shader_directory", "./shaders/");
+
+    m_show_runner = std::make_unique<LuaShowRunner>(
+        config["lua"]["cue_manager_script"],
+        config["lua"]["package_paths"],
+        cue_directory,
+        default_cue
+    );
 
     int camera_instance_id = 0;
     for (const auto& cam_config : config["cameras"])
@@ -132,7 +151,7 @@ bool cvgl_lua_MainProcess::setupCameraProviders()
     return true;
 }
 
-int cvgl_lua_MainProcess::loadShaders()
+/*int cvgl_lua_MainProcess::loadShaders()
 {
     std::string shader_path = "./shaders/";
     // FIX: We only need one shader that can sample a texture.
@@ -140,6 +159,8 @@ int cvgl_lua_MainProcess::loadShaders()
         std::cerr << "Failed to load screen shader" << std::endl;
         return 0;
     }
+
+    m_line_shader.loadShaderFiles("shaders/line/thick_line.vs", "shaders/line/thick_line.fs", "shaders/line/thick_line.gs");
 
     m_screen_shader.use();
     m_screen_shader.setInt("framebuffer_tex", 0); // Use texture unit 0
@@ -151,16 +172,16 @@ int cvgl_lua_MainProcess::loadShaders()
 
     return 1;
 }
+*/
+
 void cvgl_lua_MainProcess::initObjs()
 {
-    m_renderer = std::make_unique<cvglRenderer>();
 
     // --- Register Drawables with explicit draw order ---
     // name, style, color, enabled, is_static, draw_order
 
     // Background
     m_renderer->registerDrawable("frame", DrawingStyle::FILLED, {1,1,1,1}, true, true, 0);
-    m_renderer->updateWithQuad("frame", cv::Rect2f(-1.f, -1.f, 2.f, 2.f));     // --- Build the static geometry ONCE ---
 
     // Mid-ground overlays
     m_renderer->registerDrawable("auto_contour", DrawingStyle::FILLED, {0.25, 0.5, 1.0, 0.125}, false, false, 5);
@@ -188,13 +209,11 @@ void cvgl_lua_MainProcess::analysisToGL(const AnalysisData &analysis)
     // Dispatch analysis data to the renderer to build the dynamic geometry
     for (size_t i = 0; i < analysis.contour_idx.size(); ++i)
     {
-        m_renderer->update("auto_hull", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio());
-        cv::Point2f rectPts[4];
+        m_renderer->update("auto_hull", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);        cv::Point2f rectPts[4];
         analysis.minRect_vec[i].points(rectPts);
         std::vector<cv::Point2f> rectVec(rectPts, rectPts + 4);
-        m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio());
-
-        m_renderer->update("auto_contour", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio());
+        m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+        m_renderer->update("auto_contour", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
     }
 }
 
@@ -270,6 +289,57 @@ void cvgl_lua_MainProcess::processAnalysis(const AnalysisData& data)
     }
 
 }
+void cvgl_lua_MainProcess::processCommands()
+{
+    // This block is moved directly from the draw() method.
+    // Its only job is to update the renderer's state based on new data.
+
+    // 1. Update the C++ defined geometry using the latest analysis data.
+    analysisToGL(m_last_data);
+
+    // 2. Execute the drawing commands returned from Lua.
+    for (const auto& cmd : m_draw_commands)
+    {
+        if (cmd.command == "register_drawable") {
+            m_renderer->registerDrawable(
+                cmd.name,
+                cmd.style.value_or(DrawingStyle::LINE),
+                cmd.color.value_or(std::vector<float>{1.f, 1.f, 1.f, 1.f}),
+                cmd.enabled.value_or(true),
+                cmd.is_static.value_or(false),
+                cmd.order.value_or(15)
+            );
+            continue;
+        }
+
+        // --- Property Setters ---
+        if (cmd.enabled) m_renderer->setEnabled(cmd.name, *cmd.enabled);
+        if (cmd.color) m_renderer->setColor(cmd.name, *cmd.color);
+        if (cmd.width) m_renderer->setLineWidth(cmd.name, *cmd.width);
+        if (cmd.style) m_renderer->setStyle(cmd.name, *cmd.style);
+
+        // --- Command Handlers ---
+        if (cmd.command == "draw_line" && cmd.points) {
+            bool is_closed = cmd.closed.value_or(false);
+            std::vector<cv::Point2f> ndc_points;
+            ndc_points.reserve(cmd.points->size());
+            for (const auto& p : *cmd.points) {
+                float ndc_x = p.x * 2.f - 1.f;
+                // This formula inverts the Y-axis, making y=0 the bottom of the screen.
+                float ndc_y = p.y * 2.f - 1.f;
+                ndc_points.emplace_back(ndc_x, ndc_y);
+            }
+            m_renderer->updateNormalized(cmd.name, ndc_points, is_closed);
+        }
+        else if (cmd.command == "draw_bezier" && cmd.points) {
+            int resolution = cmd.resolution.value_or(32);
+            m_renderer->updateWithBezier(cmd.name, *cmd.points, resolution);
+        }
+    }
+
+    // 3. Reset the flag.
+    m_new_analysis_data = false;
+}
 
 void cvgl_lua_MainProcess::draw()
 {
@@ -278,59 +348,10 @@ void cvgl_lua_MainProcess::draw()
     std::unique_lock<std::mutex> lock(m_gl_lock);
     if (!context.isActive() || !objects_initialized || cvglCV::getFrame().empty()) return;
 
-    // If new data is available, process it now on the main thread.
+    // If new data is available, process it now.
     if (m_new_analysis_data.load())
     {
-
-        // 2. Update the C++ defined geometry using the latest analysis data.
-        analysisToGL(m_last_data);
-
-        // 1. Execute the drawing commands returned from Lua.
-        // --- Declarative command processing ---
-        for (const auto& cmd : m_draw_commands)
-        {
-            if (cmd.command == "register_drawable") {
-                // Register a new drawable if it doesn't already exist.
-                // Use provided values or sane defaults.
-                m_renderer->registerDrawable(
-                    cmd.name,
-                    cmd.style.value_or(DrawingStyle::LINE),
-                    cmd.color.value_or(std::vector<float>{1.f, 1.f, 1.f, 1.f}),                    cmd.enabled.value_or(true),
-                    cmd.is_static.value_or(false),
-                    cmd.order.value_or(15) // Default to mid-ground
-                );
-                continue; // Registration is a one-off action for this command table
-            }
-
-            // --- Property Setters ---
-            // These run if the key exists, regardless of the 'command' string.
-            if (cmd.enabled) {
-                m_renderer->setEnabled(cmd.name, *cmd.enabled);
-            }
-            if (cmd.color) {
-                m_renderer->setColor(cmd.name, *cmd.color);
-            }
-            if (cmd.width) {
-                m_renderer->setLineWidth(cmd.name, *cmd.width);
-            }
-
-            if (cmd.style) {
-                m_renderer->setStyle(cmd.name, *cmd.style);
-            }
-
-            // --- Command Handlers ---
-            // These handle major, ambiguous actions that require a 'command' verb.
-            if (cmd.command == "draw_line" && cmd.points) {
-                m_renderer->updateNormalized(cmd.name, *cmd.points, m_last_data.halfW, m_last_data.halfH, m_resize, context.getAspectRatio());
-            }
-            else if (cmd.command == "draw_bezier" && cmd.points) {
-                int resolution = cmd.resolution.value_or(32);
-                m_renderer->updateWithBezier(cmd.name, *cmd.points, resolution, m_last_data.halfW, m_last_data.halfH, m_resize, context.getAspectRatio());
-            }
-        }
-
-        // 3. Reset the flag.
-        m_new_analysis_data = false;
+        processCommands(); // Call the new helper function
     }
 
     context.bindDefaultFramebuffer();
@@ -343,22 +364,25 @@ void cvgl_lua_MainProcess::draw()
     }
 
     if (m_draw_frame) {
-        // 1. Update the renderer's "frame" texture with the new camera image.
+        // 1. Update the renderer's "frame" texture.
         m_renderer->setTexture("frame", cvglCV::getFrame().getMat(cv::ACCESS_READ));
 
-        // 2. Set shader uniforms that apply to all drawables.
-        m_screen_shader.use();
-        m_screen_shader.setFloat("contrast", m_contrast);
-        m_screen_shader.setFloat("brightness", m_brightness);
-        m_screen_shader.setFloat("saturation", m_saturation);
-        m_screen_shader.setFloat("gamma", m_gamma);
-        m_screen_shader.setVec4("vignette_xyr_aspect", m_vignette_xyr_aspect);
-        m_screen_shader.setFloat("vignette_fadeSize", m_vignette_fadeSize);
-        m_screen_shader.setVec2("drawRange_y", m_drawRange_y);
-        m_screen_shader.setVec2("drawRange_x", m_drawRange_x);
+        // 2. Get the screen shader and set high-level uniforms.
+        if (auto* screen_shader = m_renderer->getShader("screen"))
+        {
+            screen_shader->use();
+            screen_shader->setFloat("contrast", m_contrast);
+            screen_shader->setFloat("brightness", m_brightness);
+            screen_shader->setFloat("saturation", m_saturation);
+            screen_shader->setFloat("gamma", m_gamma);
+            screen_shader->setVec4("vignette_xyr_aspect", m_vignette_xyr_aspect);
+            screen_shader->setFloat("vignette_fadeSize", m_vignette_fadeSize);
+            screen_shader->setVec2("drawRange_y", m_drawRange_y);
+            screen_shader->setVec2("drawRange_x", m_drawRange_x);
+        }
 
         // 3. Tell the renderer to draw everything.
-        m_renderer->draw(m_screen_shader, context.getTransform());
+        m_renderer->draw(context.getTransform(), context.getWindowHeight());
     }
 
     context.drawAndPoll();

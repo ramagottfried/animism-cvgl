@@ -4,9 +4,37 @@
 #include <string>
 #include <iostream>
 
+void LuaShowRunner::CueFileWatcher::handleFileAction(
+    efsw::WatchID watchid,
+    const std::string& dir,
+    const std::string& filename,
+    efsw::Action action,
+    std::string oldFilename
+) {
+    // We only care about files being modified.
+    if (action != efsw::Actions::Modified) {
+        return;
+    }
+
+    // Check if the modified file is a .lua file
+    if (std::filesystem::path(filename).extension() != ".lua") {
+        return;
+    }
+
+    // This function runs on the watcher's thread.
+    // We just set the atomic flag to signal the main thread.
+    std::cout << "Watcher detected modification: " << filename << std::endl;
+    m_runner->m_cue_needs_reload = true;
+}
+
 // The constructor creates the wrapper and initializes the entire system.
-LuaShowRunner::LuaShowRunner(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber)
-    : m_luaWrapper(std::make_unique<LuaWrapper>()) // Create the owned LuaWrapper
+LuaShowRunner::LuaShowRunner(
+    const std::string& cueManagerScriptPath,
+    const std::vector<std::string>& packagePaths,
+    const std::string& cueDirectory,
+    int defaultCueNumber) :
+        m_luaWrapper(std::make_unique<LuaWrapper>()), // Create the owned LuaWrapper
+        m_cue_directory(cueDirectory)
 {
     m_pieceStartTime = sys_clock_t::now();
     m_cueStartTime = m_pieceStartTime;
@@ -20,9 +48,29 @@ LuaShowRunner::LuaShowRunner(const std::string& cueManagerScriptPath, const std:
     if (!success) {
         std::cerr << "FATAL: LuaShowRunner failed to initialize its Lua environment." << std::endl;
     }
+
+    if (!m_cue_directory.empty()) {
+        std::cout << "Starting event-driven file watcher for directory: " << m_cue_directory << std::endl;
+
+        // 1. Create the watcher and our listener.
+        m_file_watcher = std::make_unique<efsw::FileWatcher>();
+        m_cue_file_listener = std::make_unique<CueFileWatcher>(this);
+
+        // 2. Add the directory to watch and get a watch ID.
+        m_cue_watch_id = m_file_watcher->addWatch(m_cue_directory, m_cue_file_listener.get(), true /* recursive */);
+
+        // 3. Start watching. This spawns its own thread.
+        m_file_watcher->watch();
+    } else {
+        std::cerr << "Warning: Could not determine cue directory for file watcher." << std::endl;
+    }
 }
 
 LuaShowRunner::~LuaShowRunner() {
+
+    if (m_file_watcher && m_cue_watch_id > 0) {
+        m_file_watcher->removeWatch(m_cue_watch_id);
+    }
     // Use exchange to atomically get the value and reset the member to LUA_NOREF.
     unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
     unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
@@ -50,6 +98,12 @@ void LuaShowRunner::processOSC(const MapOSC& inputBundle) {
 
 void LuaShowRunner::processFrame(AnalysisData& data, MapOSC& osc_bundle, std::vector<DrawCommand>& draw_commands)
 {
+    if (m_cue_needs_reload.exchange(false)) {
+        std::cout << "File change detected. Reloading current cue: " << m_currentCueNumber.load() << std::endl;
+        loadCue(m_currentCueNumber.load());
+        m_cueStartTime = sys_clock_t::now(); // Reset cue timer on reload
+    }
+
     timepoint_t now = sys_clock_t::now();
     duration_t pieceTime = now - m_pieceStartTime;
     duration_t cueTime = now - m_cueStartTime;

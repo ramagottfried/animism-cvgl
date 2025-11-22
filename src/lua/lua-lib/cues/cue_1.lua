@@ -58,7 +58,8 @@ function cue.update(analysis, outputBundle, stateBundle, cueTime, pieceTime)
         points = bezier_points,
         resolution = 64,
         enabled = true,
-        width = 3.0
+        width = 13.0,
+        color = {0, 1, 1, 0.25}
     })
 
     -- --- Dynamically register and draw a line for EACH contour ---

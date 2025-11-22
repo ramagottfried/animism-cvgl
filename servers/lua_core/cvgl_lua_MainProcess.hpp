@@ -35,6 +35,8 @@ private:
     bool setupCameraProviders();
     int loadShaders();
     void initObjs();
+
+    void processCommands();
     void draw();
     // NOTE: drawShapes() is removed
 
@@ -60,9 +62,6 @@ private:
     std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
     std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
 
-    // --- GL Objects ---
-    // All individual mesh and texture pointers are removed.
-    cvglShader m_screen_shader;
 
     // --- State & Configuration ---
     std::unordered_map<int, cv::UMat> m_frames;
@@ -70,6 +69,7 @@ private:
     AnalysisData m_data;
     cvglProfile m_profile;
     std::mutex m_gl_lock, m_osc_lock;
+    std::string m_shader_dir_path;
 
     // --- Runtime Parameters ---
     std::atomic<bool> m_new_frame = false;

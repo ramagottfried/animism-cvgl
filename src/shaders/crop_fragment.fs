@@ -4,6 +4,9 @@ in vec2 Texcoord;
 out vec4 screen_outColor;
 
 uniform sampler2D framebuffer_tex;
+uniform bool is_video_frame;
+uniform float alpha_power; // <-- alpha curve control
+
 uniform vec4 vignette_xyr_aspect;
 uniform float vignette_fadeSize;
 
@@ -38,39 +41,47 @@ void main()
 
     vec4 outSamp = tex_samp; // mix(tex_samp, bw_noise_mult, noise_mix);
 
-    if( Texcoord.y < drawRange_y.x || Texcoord.y > drawRange_y.y || Texcoord.x < drawRange_x.x || Texcoord.x > drawRange_x.y )
+    if (!is_video_frame)
     {
-        outSamp = vec4(0,0,0,1);
-    }
 
-    if( vignette_xyr_aspect.z != 1 )
-    {
-       // float xfade = 0.05;
-        float rad = vignette_xyr_aspect.z;
-        float aspect = vignette_xyr_aspect.w;
-
-        float dx = vignette_xyr_aspect.x - Texcoord.x;
-        float dy = vignette_xyr_aspect.y - (Texcoord.y / aspect);
-
-        float dist = sqrt(dx*dx + dy*dy);
-
-        if( dist < rad )
-        {
-            ;
-        }
-        else if( (dist - rad) <= vignette_fadeSize )
-        {
-            float fade = 1 - (dist - rad) / vignette_fadeSize;
-
-            outSamp *= fade*fade*fade;//vec4(1, 1, 1, 1 - fade * fade * fade);
-
-        }
-        else
+        if( Texcoord.y < drawRange_y.x || Texcoord.y > drawRange_y.y || Texcoord.x < drawRange_x.x || Texcoord.x > drawRange_x.y )
         {
             outSamp = vec4(0,0,0,1);
         }
-    }
 
+        if( vignette_xyr_aspect.z != 1 )
+        {
+           // float xfade = 0.05;
+            float rad = vignette_xyr_aspect.z;
+            float aspect = vignette_xyr_aspect.w;
+
+            float dx = vignette_xyr_aspect.x - Texcoord.x;
+            float dy = vignette_xyr_aspect.y - (Texcoord.y / aspect);
+
+            float dist = sqrt(dx*dx + dy*dy);
+
+            if( dist < rad )
+            {
+                ;
+            }
+            else if( (dist - rad) <= vignette_fadeSize )
+            {
+                float fade = 1 - (dist - rad) / vignette_fadeSize;
+
+                outSamp *= fade*fade*fade;//vec4(1, 1, 1, 1 - fade * fade * fade);
+
+            }
+            else
+            {
+                outSamp = vec4(0,0,0,1);
+            }
+
+            vec4 final_color = outSamp;
+            // Apply the power curve to the alpha channel
+            final_color.a = pow(outSamp.a, alpha_power);
+            outSamp = final_color;
+        }
+    }
 
     screen_outColor = outSamp;
 
