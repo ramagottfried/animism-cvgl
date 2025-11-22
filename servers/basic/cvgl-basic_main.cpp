@@ -1,10 +1,10 @@
 
-#include "basicMainProcess.hpp"
+#include "cvgl_MainProcess.hpp"
 #include "cvglCVCamera.hpp"
 #include "cvglDeckLinkCamera.hpp"
 #include "cvglVideoPlayer.hpp"
 
-basicMainProcess app;
+cvgl_MainProcess app;
 
 using namespace std;
 

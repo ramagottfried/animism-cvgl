@@ -11,17 +11,14 @@
 #include "MapOSC.hpp"
 #include "cvglVideoPlayer.hpp"
 
-// #include "AnimismCues.hpp"
 
-
-class basicMainProcess :  public cvglCV, public cvglUDPServer
+class cvgl_MainProcess :  public cvglCV, public cvglUDPServer
 {
     
 public:
     
     // GL context
     cvglContext context;
-
     cvglShader screen_shader;
 
     // globals

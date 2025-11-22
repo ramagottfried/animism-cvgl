@@ -56,6 +56,8 @@ public:
         m_vertices[idx] = vert;
     }
 
+    size_t getVertexCount() const;
+
 private:
     cvglVAO m_VAO;
     GLuint m_draw_mode = GL_STREAM_DRAW;

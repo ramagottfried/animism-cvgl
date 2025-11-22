@@ -1,0 +1,96 @@
+// in servers/lua_core/cvgl_lua_MainProcess.hpp
+
+#pragma once
+
+#include "cvglContext.hpp"
+#include "cvglCV.hpp"
+#include "cvglUDPServer.hpp"
+#include "LuaShowRunner.h"
+#include "MapOSC.hpp"
+#include "cvglProfile.hpp"
+#include "cvglShader.hpp"
+#include "cvglRenderer.hpp"
+#include <memory>
+#include <vector>
+#include <string>
+#include <unordered_map>
+
+// Forward-declare some classes to keep the header clean
+class cvglCameraBase;
+
+class cvgl_lua_MainProcess : public cvglCV, public cvglUDPServer
+{
+public:
+    // --- Public API ---
+    bool init(const std::string& configPath);
+    void run();
+    void close();
+
+    // GL context - public for main to access
+    cvglContext context;
+
+private:
+    // --- Core Lifecycle & Setup Methods ---
+    bool loadConfiguration(const std::string& configPath);
+    bool setupCameraProviders();
+    int loadShaders();
+    void initObjs();
+    void draw();
+    // NOTE: drawShapes() is removed
+
+    // --- Input Handling (Event-driven) ---
+    void onKey(int key, int scancode, int action, int mods);
+    static void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
+
+    // --- Thread Callbacks & Processing ---
+    void processFrame(cv::UMat& frame, int camera_id);
+    void receivedBundle(MapOSC& b) override;
+    void processAnalysis(const AnalysisData& data) override;
+    void analysisToGL(const AnalysisData& analysis);
+
+    // --- Parameter & State Management ---
+    void setMainParams(MapOSC& b);
+    void setVignette(float x, float y, float r);
+    void captureFrame(int camera_id = 1, const std::string& filename = "imageCap.png");
+    inline void useCameraID(int i) { m_use_camera_id = i; }
+    MapOSC dataToMap(const AnalysisData& data);
+
+    // --- Core Components ---
+    std::unique_ptr<LuaShowRunner> m_show_runner;
+    std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
+    std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
+
+    // --- GL Objects ---
+    // All individual mesh and texture pointers are removed.
+    cvglShader m_screen_shader;
+
+    // --- State & Configuration ---
+    std::unordered_map<int, cv::UMat> m_frames;
+    std::unordered_map<int, int> m_camera_flip_map;
+    AnalysisData m_data;
+    cvglProfile m_profile;
+    std::mutex m_gl_lock, m_osc_lock;
+
+    // --- Runtime Parameters ---
+    std::atomic<bool> m_new_frame = false;
+    bool objects_initialized = false;
+    int m_use_camera_id = 0;
+    float m_resize = 1.0f;
+
+    // NOTE: All m_draw_*, m_*_rgba, and m_*_line_thickness variables are removed.
+    // The renderer now manages this state internally.
+    bool m_draw_frame = true;
+    bool m_draw_black = false;
+    bool m_contour_analysis = true;
+
+    float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;
+    glm::vec4 m_vignette_xyr_aspect;
+    float m_vignette_fadeSize = 0.5f;
+
+    glm::vec2 m_drawRange_y = glm::vec2(0.0f, 1.0f);
+    glm::vec2 m_drawRange_x = glm::vec2(0.0f, 1.0f);
+
+    std::vector<DrawCommand> m_draw_commands;
+    AnalysisData m_last_data;
+    std::atomic<bool> m_new_analysis_data = {false};
+};

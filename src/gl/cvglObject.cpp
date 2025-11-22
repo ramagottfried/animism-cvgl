@@ -227,6 +227,10 @@ void cvglObject::rewriteVerticesWithIds( vector<GLuint> idx )
 
 }
 
+size_t cvglObject::getVertexCount() const
+{
+    return m_vertices.size();
+}
 
 void cvglObject::triangulate()
 {

@@ -10,7 +10,6 @@
 #include "cvglVideoPlayer.hpp"
 
 // Include the Lua and FFI components
-#include "LuaManager.h"
 #include "LuaShowRunner.h"
 #include "cvglAnalysisData.hpp"
 #include "MapOSC.hpp"
@@ -110,27 +109,18 @@ bool test_video_player_atomics() {
 bool test_lua_show_runner() {
     std::cout << "\n--- Running Test: LuaShowRunner State and Cueing ---" << std::endl;
 
-    // 1. Initialize LuaManager and FFIs
-    auto luaManager = std::make_unique<LuaManager>();
-    // The LuaManager constructor now handles FFI init
-
-    // 2. Define the application's Lua directory structure.
-    // This configuration now lives at the top level, not inside the manager.
+    // 1. Define the application's Lua directory structure.
     std::vector<std::string> lua_paths = {
         "lua-lib/?.lua",
         "lua-lib/engine/?.lua",
         "lua-lib/cues/?.lua"
     };
 
-    // 3. Configure the cue system via the manager
-    bool success = luaManager->initializeCueSystem("lua-lib/engine/cue_manager.lua", lua_paths);
-    assert(success && "Failed to initialize Lua cue system.");
-    if (!success) return false;
+    // 2. Create the show runner. It handles all its own setup internally.
+    // This is much cleaner and more robust.
+    LuaShowRunner showRunner("lua-lib/engine/cue_manager.lua", lua_paths);
 
-    // 4. Create the show runner, which is now simple to construct
-    LuaShowRunner showRunner(luaManager.get());
-
-    // 5. Run the test logic...
+    // 3. Run the test logic...
     std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
     MapOSC setupBundle;
     setupBundle.addMessage("/cue", 1);
@@ -139,6 +129,7 @@ bool test_lua_show_runner() {
 
     // 5. Simulate the main application loop
     AnalysisData dummyAnalysisData;
+    bool success = true;
 
     // --- Frame 0 (Init frame) ---
     MapOSC outputBundle_frame0;

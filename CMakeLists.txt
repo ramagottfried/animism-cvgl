@@ -169,7 +169,7 @@ add_custom_command(TARGET zhdk POST_BUILD
 set(APP_DIR "servers/basic")
 add_executable(basic_app
         "${APP_DIR}/cvgl-basic_main.cpp"
-        "${APP_DIR}/basicMainProcess.cpp"
+        "${APP_DIR}/cvgl_MainProcess.cpp"
 )
 target_include_directories(basic_app PRIVATE "${APP_DIR}")
 target_link_libraries(basic_app PRIVATE libcvgl)
@@ -177,6 +177,42 @@ add_custom_command(TARGET basic_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
         COMMENT "Copying shaders for basic_app"
+)
+
+
+# --- Build 'lua_core' (The New Lua-driven Server) ---
+set(APP_DIR "servers/lua_core")
+add_executable(lua_core
+        "${APP_DIR}/cvgl_lua_main.cpp"
+        "${APP_DIR}/cvgl_lua_MainProcess.cpp"
+)
+target_include_directories(lua_core PRIVATE "${APP_DIR}")
+target_link_libraries(lua_core PRIVATE libcvgl)
+
+# --- Asset Copying for lua_core ---
+# This ensures all necessary files are in the build directory at runtime.
+
+# 1. Copy the shaders
+add_custom_command(TARGET lua_core POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:lua_core>/shaders/"
+        COMMENT "Copying shaders for lua_core"
+)
+
+# 2. Copy the Lua library
+add_custom_command(TARGET lua_core POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${PROJECT_SOURCE_DIR}/src/lua/lua-lib"
+        "$<TARGET_FILE_DIR:lua_core>/lua-lib"
+        COMMENT "Copying Lua library for lua_core"
+)
+
+# 3. (NEW) Copy the JSON configuration file, which is essential for the app to start.
+add_custom_command(TARGET lua_core POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+        "${PROJECT_SOURCE_DIR}/${APP_DIR}/config.json"
+        "$<TARGET_FILE_DIR:lua_core>/config.json"
+        COMMENT "Copying config.json for lua_core"
 )
 
 # --- Build Test Suite ---

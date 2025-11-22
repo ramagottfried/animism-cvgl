@@ -1,0 +1,22 @@
+{
+  "osc": {
+    "receive_port": 8888,
+    "send_port": 9999,
+    "send_ip": "127.0.0.1"
+  },
+  "lua": {
+    "cue_manager_script": "lua-lib/engine/cue_manager.lua",
+    "package_paths": [
+      "lua-lib/?.lua",
+      "lua-lib/engine/?.lua",
+      "lua-lib/cues/?.lua"
+    ],
+    "default_cue": 1
+  },
+  "cameras": [
+    { "type": "decklink", "id": 1, "flip": 0 },
+    { "type": "decklink", "id": 2, "flip": 0 },
+    { "type": "cv", "id": 0, "flip": -1 },
+    { "type": "movie", "path": "/Users/rgottfri/Documents/__rama/yarn-wire/4_moth-sun-to-end_HD.mov" }
+  ]
+}

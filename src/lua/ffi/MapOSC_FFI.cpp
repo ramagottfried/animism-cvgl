@@ -27,7 +27,16 @@ static int l_bundle_add(lua_State* L) {
         int type = lua_type(L, i);
         switch (type) {
             case LUA_TNUMBER:
+#if LUA_VERSION_NUM >= 503 // This code will only be used for Lua 5.3 and newer
+                if (lua_isinteger(L, i)) {
+                    msg.appendValue((int32_t)lua_tointeger(L, i));
+                } else {
+                    msg.appendValue((float)lua_tonumber(L, i));
+                }
+#else // This is the fallback for older versions like LuaJIT (Lua 5.1)
+                // In Lua 5.1, all numbers are doubles, so we just treat them as such.
                 msg.appendValue((float)lua_tonumber(L, i));
+#endif
                 break;
             case LUA_TSTRING:
                 msg.appendValue(lua_tostring(L, i));

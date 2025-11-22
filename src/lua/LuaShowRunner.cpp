@@ -1,67 +1,263 @@
 #include "LuaShowRunner.h"
+#include "CVAnalysis_FFI.h"
+#include "MapOSC_FFI.h"
 #include <string>
 #include <iostream>
 
-// The constructor is now trivial. It just stores the manager.
-LuaShowRunner::LuaShowRunner(LuaManager* luaManager) : m_luaManager(luaManager) {
+// The constructor creates the wrapper and initializes the entire system.
+LuaShowRunner::LuaShowRunner(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber)
+    : m_luaWrapper(std::make_unique<LuaWrapper>()) // Create the owned LuaWrapper
+{
     m_pieceStartTime = sys_clock_t::now();
     m_cueStartTime = m_pieceStartTime;
+
+    // Initialize the FFI bindings first.
+    CVAnalysis_FFI::init(m_luaWrapper->ptr());
+    MapOSC_FFI::init(m_luaWrapper->ptr());
+
+    // Now, call our own private helper to set up the cue system.
+    bool success = initializeCueSystem(cueManagerScriptPath, packagePaths, defaultCueNumber);
+    if (!success) {
+        std::cerr << "FATAL: LuaShowRunner failed to initialize its Lua environment." << std::endl;
+    }
 }
 
 LuaShowRunner::~LuaShowRunner() {
-    // The manager is now responsible for releasing references
-    if (m_luaManager) {
-        // Load atomic values into local variables that can be passed by reference.
-        int initRef = m_cueInitFunctionRef.load();
-        int updateRef = m_cueUpdateFunctionRef.load();
-
-        // The manager's unref will modify these local variables.
-        m_luaManager->unref(initRef);
-        m_luaManager->unref(updateRef);
-    }
+    // Use exchange to atomically get the value and reset the member to LUA_NOREF.
+    unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
+    unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
+    // m_luaWrapper is a unique_ptr and will be destroyed automatically.
 }
+
+// --- Public API Methods ---
 
 void LuaShowRunner::processOSC(const MapOSC& inputBundle) {
     if (inputBundle.addressExists("/cue")) {
         int newCueNumber = inputBundle.at("/cue").getInt();
-        if (newCueNumber != m_currentCueNumber.load()) { // Use .load() for reads
+        if (newCueNumber != m_currentCueNumber.load()) {
             std::cout << "Setting new Lua cue: " << newCueNumber << " (was " << m_currentCueNumber.load() << ")" << std::endl;
-
-            // Use .store() for writes
             m_currentCueNumber.store(newCueNumber);
             m_isNewCue.store(true);
             m_cueStartTime = sys_clock_t::now();
             m_stateCache.clear();
 
-            // Load the current atomic values into local variables.
-            int initRef = m_cueInitFunctionRef.load();
-            int updateRef = m_cueUpdateFunctionRef.load();
-
-            // DELEGATE to the manager. It will use the current values to unref the old
-            // functions and then populate these same local variables with the new refs.
-            m_luaManager->loadCue(m_currentCueNumber.load(), initRef, updateRef);
-
-            // Atomically store the new reference values from our modified local variables
-            // back into the class members.
-            m_cueInitFunctionRef.store(initRef);
-            m_cueUpdateFunctionRef.store(updateRef);
+            // The call is now much simpler and more direct.
+            loadCue(newCueNumber);
         }
     }
     m_stateCache.merge(inputBundle);
 }
 
-void LuaShowRunner::processFrame(AnalysisData& analysisData, MapOSC& outputBundle) {
+void LuaShowRunner::processFrame(AnalysisData& data, MapOSC& osc_bundle, std::vector<DrawCommand>& draw_commands)
+{
     timepoint_t now = sys_clock_t::now();
     duration_t pieceTime = now - m_pieceStartTime;
     duration_t cueTime = now - m_cueStartTime;
 
-    if (m_isNewCue.load()) { // Use .load() for clarity
-        // DELEGATE the init call, now passing the state cache
-        // Note: Passing atomics by value is fine, as it implicitly calls .load()
-        m_luaManager->callCueInit(m_cueInitFunctionRef, outputBundle, m_stateCache, pieceTime.count());
+    if (m_isNewCue.exchange(false)) {
+        callCueInit(m_cueInitFunctionRef.load(), osc_bundle, m_stateCache, pieceTime.count());
     }
-    m_isNewCue.store(false); // Use .store() for write
 
-    // DELEGATE the update call, now passing the state cache
-    m_luaManager->callCueUpdate(m_cueUpdateFunctionRef, analysisData, outputBundle, m_stateCache, cueTime.count(), pieceTime.count());
+    // 1. Call the update function. `osc_bundle` is modified in-place by Lua.
+    // After this call, a Lua table (our draw commands) is left on the top of the Lua stack.
+    callCueUpdate(m_cueUpdateFunctionRef.load(), data, osc_bundle, m_stateCache, cueTime.count(), pieceTime.count());
+
+    // --- This is the crucial parsing loop ---
+    // 2. We now have a Lua table at the top of the stack (index -1). We parse it into our C++ vector.
+    if (m_luaWrapper->isTable(-1))
+    {
+        m_luaWrapper->pushNil(); // Start iteration
+        while (m_luaWrapper->next(-2)) // -2 is the command table
+        {
+            // The value at -1 is a single command table (e.g., {command="set_color", ...})
+            if (m_luaWrapper->isTable(-1))
+            {
+                DrawCommand cmd;
+
+                // --- Only 'name' is mandatory. 'command' is now optional. ---
+                cmd.name = m_luaWrapper->getTableString("name", -1).value_or("");
+
+                if (!cmd.name.empty()) {
+                    // Command is now just another optional property.
+                    cmd.command = m_luaWrapper->getTableString("command", -1).value_or("");
+
+                    // Parse all other potential properties
+                    auto style_str = m_luaWrapper->getTableString("style", -1);
+                    if (style_str) {
+                        cmd.style = (*style_str == "line") ? DrawingStyle::LINE : DrawingStyle::FILLED;
+                    }
+
+                    cmd.color = getTableColor("color", -1);
+                    cmd.points = getTablePoints("points", -1);
+                    cmd.enabled = m_luaWrapper->getTableBool("enabled", -1);
+                    cmd.order = m_luaWrapper->getTableInt("order", -1);
+                    cmd.is_static = m_luaWrapper->getTableBool("is_static", -1);
+                    cmd.width = m_luaWrapper->getTableDouble("width", -1); // Also update this to getTableDouble
+                    cmd.resolution = m_luaWrapper->getTableInt("resolution", -1);
+
+                    draw_commands.push_back(cmd);
+                }
+            }
+            m_luaWrapper->pop(1); // Pop value, keep key for next iteration
+        }
+    }
+
+    // 3. Pop the return value (the draw_commands table) from the stack to clean up.
+    m_luaWrapper->pop(1);
+}
+
+
+// --- Private Helper Methods (Implementations moved from LuaManager.cpp) ---
+
+bool LuaShowRunner::initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber)
+{
+    m_luaWrapper->getGlobal("package");
+    m_luaWrapper->getField("path");
+    std::string current_path = m_luaWrapper->getString();
+    m_luaWrapper->pop(1);
+
+    for(const auto& path : packagePaths) {
+        current_path.append(";" + path);
+    }
+
+    m_luaWrapper->push(current_path);
+    m_luaWrapper->setField("path");
+    m_luaWrapper->pop(1);
+
+    if (m_luaWrapper->loadFile(cueManagerScriptPath) != 0) {
+        return false;
+    }
+
+    m_luaWrapper->getGlobal("CueManager");
+    if (m_luaWrapper->isTable()) {
+        m_cueManagerRef = m_luaWrapper->createRef();
+
+        if (defaultCueNumber > 0) {
+            std::cout << "Loading default startup cue from config: " << defaultCueNumber << std::endl;
+            m_currentCueNumber.store(defaultCueNumber);
+            m_isNewCue.store(true);
+            m_cueStartTime = sys_clock_t::now();
+            loadCue(defaultCueNumber);
+        }
+
+        return true;
+    } else {
+        m_luaWrapper->printError("Global 'CueManager' table not found");
+        m_luaWrapper->pop(1);
+        return false;
+    }
+}
+
+void LuaShowRunner::unref(int ref) { // Now takes by value
+    if (ref != LUA_NOREF) {
+        m_luaWrapper->unref(ref);
+    }
+}
+
+void LuaShowRunner::loadCue(int cueNumber) { // Now operates directly on members
+    if (m_cueManagerRef == LUA_NOREF) return;
+
+    // Atomically swap the current refs with LUA_NOREF and get the old values to unref them.
+    unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
+    unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
+
+    m_luaWrapper->getRef(m_cueManagerRef);
+    m_luaWrapper->getField("load_cue");
+    m_luaWrapper->pushValue(-2);
+    m_luaWrapper->push(cueNumber);
+
+    if (!m_luaWrapper->pcall(2, 1)) {
+        m_luaWrapper->pop(1);
+        return;
+    }
+
+    int newInitRef = LUA_NOREF;
+    int newUpdateRef = LUA_NOREF;
+
+    if (m_luaWrapper->isTable()) {
+        m_luaWrapper->getField("init");
+        if (m_luaWrapper->isFunction()) newInitRef = m_luaWrapper->createRef();
+        else m_luaWrapper->pop(1);
+
+        m_luaWrapper->getField("update");
+        if (m_luaWrapper->isFunction()) newUpdateRef = m_luaWrapper->createRef();
+        else m_luaWrapper->pop(1);
+    }
+    m_luaWrapper->pop(2);
+
+    // Atomically store the newly created refs for the other thread to see.
+    m_cueInitFunctionRef.store(newInitRef);
+    m_cueUpdateFunctionRef.store(newUpdateRef);
+}
+
+template <typename T>
+void LuaShowRunner::pushObjectToLua(T& obj, const char* metatableName) {
+    void* userdata = m_luaWrapper->newUserdata(sizeof(T*));
+    *static_cast<T**>(userdata) = &obj;
+    m_luaWrapper->getMetatable(metatableName);
+    m_luaWrapper->setMetatableOnUserdata();
+}
+
+void LuaShowRunner::callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& stateCache, double pieceTime) {
+    if (initFnRef == LUA_NOREF) return;
+    m_luaWrapper->getRef(initFnRef);
+    pushObjectToLua(outputBundle, "cvgl.MapOSC");
+    pushObjectToLua(stateCache, "cvgl.MapOSC");
+    m_luaWrapper->push(pieceTime);
+    m_luaWrapper->pcall(3, 0);
+}
+
+void LuaShowRunner::callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, double cueTime, double pieceTime) {
+    if (updateFnRef == LUA_NOREF) return;
+    m_luaWrapper->getRef(updateFnRef);
+    pushObjectToLua(data, "cvgl.AnalysisData");
+    pushObjectToLua(bundle, "cvgl.MapOSC");
+    pushObjectToLua(stateCache, "cvgl.MapOSC");
+    m_luaWrapper->push(cueTime);
+    m_luaWrapper->push(pieceTime);
+    m_luaWrapper->pcall(5, 1);
+}
+
+
+std::optional<std::vector<float>> LuaShowRunner::getTableColor(const char* key, int tableIndex) const {
+    m_luaWrapper->getField(key, tableIndex);
+    if (!m_luaWrapper->isTable()) {
+        m_luaWrapper->pop(1);
+        return std::nullopt;
+    }
+
+    std::vector<float> color_vec;
+    m_luaWrapper->pushNil(); // first key
+    while (m_luaWrapper->next(-2)) { // table is at -2
+        if (m_luaWrapper->isNumber(-1)) {
+            color_vec.push_back(m_luaWrapper->getDouble(-1));
+        }
+        m_luaWrapper->pop(1);
+    }
+    m_luaWrapper->pop(1); // pop the color table
+    return color_vec;
+}
+
+std::optional<std::vector<cv::Point2f>> LuaShowRunner::getTablePoints(const char* key, int tableIndex) const {
+    m_luaWrapper->getField(key, tableIndex);
+    if (!m_luaWrapper->isTable()) {
+        m_luaWrapper->pop(1);
+        return std::nullopt;
+    }
+
+    std::vector<cv::Point2f> points_vec;
+    m_luaWrapper->pushNil();
+    while (m_luaWrapper->next(-2)) {
+        if (m_luaWrapper->isTable(-1)) {
+            // Now we can use our own new methods recursively!
+            auto x = m_luaWrapper->getTableDouble("x", -1);
+            auto y = m_luaWrapper->getTableDouble("y", -1);
+            if (x && y) {
+                points_vec.emplace_back(static_cast<float>(*x), static_cast<float>(*y));
+            }
+        }
+        m_luaWrapper->pop(1);
+    }
+    m_luaWrapper->pop(1);
+    return points_vec;
 }

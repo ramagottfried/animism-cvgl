@@ -228,6 +228,18 @@ public:
         (msg.appendValue( std::forward<Ts>(args) ), ...);
     }
 
+    template <typename... Ts>
+    void add (const std::string& address, Ts&&... args)
+    {
+        addMessage(address, std::forward<Ts>(args)...);
+    }
+
+    template <typename... Ts>
+    void add (const char * address, Ts&&... args)
+    {
+        addMessage(address, std::forward<Ts>(args)...);
+    }
+
     [[nodiscard]] OSCAtomVector& operator[](const std::string& addr) { return address_lookup[addr]; }
     [[nodiscard]] OSCAtomVector& operator[](const char * addr) { return address_lookup[addr]; }
 

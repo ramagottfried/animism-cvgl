@@ -1,4 +1,4 @@
-#include "basicMainProcess.hpp"
+#include "cvgl_MainProcess.hpp"
 
 #include "cvglRandom.hpp"
 #include "cvglHelperFunctions.hpp"
@@ -7,7 +7,7 @@ using namespace std;
 using namespace cv;
 
 
-void basicMainProcess::initCues()
+void cvgl_MainProcess::initCues()
 {
     MapOSC bndl;
     
@@ -19,7 +19,7 @@ void basicMainProcess::initCues()
 /**
  virtual function called from UDP thread
  */
-void basicMainProcess::receivedBundle( MapOSC & b )
+void cvgl_MainProcess::receivedBundle( MapOSC & b )
 {
     unique_lock<mutex> lock_osc(m_osc_lock);
     
@@ -51,7 +51,7 @@ void basicMainProcess::receivedBundle( MapOSC & b )
 /**
  *  note: must be be set  with m_osc_lock mutex since reader is on a gl thread
  */
-void basicMainProcess::setMainParams( MapOSC & b )
+void cvgl_MainProcess::setMainParams( MapOSC & b )
 {
     for( const auto& m : b.getMap() )
     {
@@ -285,7 +285,7 @@ void basicMainProcess::setMainParams( MapOSC & b )
 }
 
 
-void basicMainProcess::setVignette(float x, float y, float r)
+void cvgl_MainProcess::setVignette(float x, float y, float r)
 {
     if( r > 0 )
     {
@@ -294,7 +294,7 @@ void basicMainProcess::setVignette(float x, float y, float r)
 }
 
 
-void basicMainProcess::captureFrame( int camera_id, const string& filename )
+void cvgl_MainProcess::captureFrame( int camera_id, const string& filename )
 {
     cv::imwrite(filename, frames[camera_id == 0 ? m_use_camera_id : camera_id]);
 }
@@ -303,7 +303,7 @@ void basicMainProcess::captureFrame( int camera_id, const string& filename )
  *  callback from camera thread
  *  wondering if maybe the camera thread is getting slowed down by the analysis
  */
-void basicMainProcess::processFrame(cv::UMat & frame, int camera_id )
+void cvgl_MainProcess::processFrame(cv::UMat & frame, int camera_id )
 {
     if( frame.empty() || !objects_initialized )
         return;
@@ -347,7 +347,7 @@ void basicMainProcess::processFrame(cv::UMat & frame, int camera_id )
 
 
         unique_lock<mutex> lock_osc(m_osc_lock);
-      // cout << " preprocessing mode " << m_use_preprocess << endl;
+        //cout << " preprocessing mode " << m_use_preprocess << endl;
 
 
         preprocess();
@@ -374,7 +374,7 @@ void basicMainProcess::processFrame(cv::UMat & frame, int camera_id )
     
 }
 
-MapOSC basicMainProcess::dataToMap(const AnalysisData& data)
+MapOSC cvgl_MainProcess::dataToMap(const AnalysisData& data)
 {
     MapOSC osc;
     
@@ -499,7 +499,7 @@ MapOSC basicMainProcess::dataToMap(const AnalysisData& data)
  *  virtual function callback called from detached openCV worker thread
  *  could add mappings here
  */
-void basicMainProcess::processAnalysis(const AnalysisData& data)
+void cvgl_MainProcess::processAnalysis(const AnalysisData& data)
 {
     // on new data, process with mixer (no osc lock?)
     MapOSC out, b;
@@ -521,7 +521,7 @@ void basicMainProcess::processAnalysis(const AnalysisData& data)
 }
 
 
-int basicMainProcess::loadShaders()
+int cvgl_MainProcess::loadShaders()
 {
     std::string shader_path = "./shaders/"; // relative to exec location (doesn't work with xcode I think)
     //std::string shader_path = "/Users/rgottfri/Documents/dev/animism-cvgl/src/shaders/"; //"/home/rama/animism-cvgl/src/";
@@ -573,7 +573,7 @@ void drawCircle(unique_ptr<cvglObject>& obj, float cx, float cy, float radius, f
  *  init function to setup VBOs for GL objects, must be called after context setup is complete
  */
 
-void basicMainProcess::initObjs()
+void cvgl_MainProcess::initObjs()
 {
 
     //glm::vec4 vignette_xyr_aspect(0.5, 0.25, 1, context.getAspectRatio() );
@@ -633,7 +633,7 @@ void basicMainProcess::initObjs()
 
 
 
-void basicMainProcess::analysisToGL(const AnalysisData &analysis)
+void cvgl_MainProcess::analysisToGL(const AnalysisData &analysis)
 {
     
     
@@ -729,7 +729,7 @@ void basicMainProcess::analysisToGL(const AnalysisData &analysis)
  */
 
 
-void basicMainProcess::draw()
+void cvgl_MainProcess::draw()
 {
 
     //cout << ">> draw LOCK" << endl;
@@ -850,7 +850,7 @@ void basicMainProcess::draw()
 }
 
 
-void basicMainProcess::drawShapes(cvglShader& shapeRenderShader)
+void cvgl_MainProcess::drawShapes(cvglShader& shapeRenderShader)
 {
     glm::mat4 transform = glm::identity<glm::mat4>(); // not screen version here...
 
