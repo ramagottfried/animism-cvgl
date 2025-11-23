@@ -14,7 +14,7 @@ static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
 // Special case for get_num_contours, which takes no contour_idx argument.
 static int l_analysis_get_num_contours(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L);
-    lua_pushinteger(L, data ? data->ncontours : 0);
+    lua_pushnumber(L, data ? data->ncontours : 0);
     return 1; // Number of return values
 }
 
@@ -43,9 +43,9 @@ static int l_analysis_get_num_contours(lua_State* L) {
         int lua_idx = luaL_checkinteger(L, 2); \
         int cpp_idx = lua_idx - 1; \
         if (!data || cpp_idx < 0 || cpp_idx >= data->ncontours) { \
-            lua_pushinteger(L, 0); \
+            lua_pushnumber(L, 0); \
         } else { \
-            lua_pushinteger(L, data->property[cpp_idx]); \
+            lua_pushnumber(L, data->property[cpp_idx]); \
         } \
         return 1; \
     }
@@ -84,8 +84,52 @@ LUA_ANALYSIS_GETTER(delta_centroid_x, delta_centroid_x)
 LUA_ANALYSIS_GETTER(delta_centroid_y, delta_centroid_y)
 LUA_ANALYSIS_GETTER(delta_centroid_dist, delta_centroid_dist)
 
+static int l_analysis_get_contour_points(lua_State* L) {
+    // 1. Get the AnalysisData* from the userdata at stack index 1.
+    const AnalysisData* data = check_analysis_data(L);
+
+    // 2. Get the contour index (as an integer) from stack index 2.
+    int contour_index = luaL_checkinteger(L, 2);
+
+    // 3. Create the table that we will return.
+    lua_newtable(L);
+    int return_table_idx = lua_gettop(L);
+
+    // --- Normalization and Population Logic ---
+    // Lua uses 1-based indexing, C++ uses 0-based.
+    if (data && contour_index >= 1 && contour_index <= data->ncontours) {
+        const auto& contour = data->contours[data->contour_idx[contour_index - 1]];
+        float full_width = 2.f * data->halfW;
+        float full_height = 2.f * data->halfH;
+
+        if (full_width > 0 && full_height > 0) {
+            for (int i = 0; i < contour.rows; ++i) {
+                // Create a table for a single point: {x = ..., y = ...}
+                lua_newtable(L);
+
+                float px = static_cast<float>(contour.at<cv::Point>(i).x);
+                float py = static_cast<float>(contour.at<cv::Point>(i).y);
+
+                // Normalize to [0, 1] range and flip Y-axis for graphics coordinates
+                lua_pushnumber(L, px / full_width);
+                lua_setfield(L, -2, "x");
+
+                lua_pushnumber(L, 1.f - (py / full_height));
+                lua_setfield(L, -2, "y");
+
+                // Add this point table to our return table at the correct index.
+                lua_rawseti(L, return_table_idx, i + 1);
+            }
+        }
+    }
+
+    // The table of points is now at the top of the stack. Return 1 to indicate one return value.
+    return 1;
+}
+
 // A list of all methods for our AnalysisData object.
 static const struct luaL_Reg analysis_methods[] = {
+    { "get_contour_points", l_analysis_get_contour_points },
     { "get_num_contours", l_analysis_get_num_contours },
     { "get_parent", l_analysis_get_parent },
     { "get_contour_area", l_analysis_get_contour_area },

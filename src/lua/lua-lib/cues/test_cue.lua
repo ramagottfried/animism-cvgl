@@ -1,28 +1,20 @@
--- File: my_piece/cues/test_cue.lua
 -- File: cues/test_cue.lua
--- A simple cue for testing purposes.
+-- A simple cue for testing, updated to the new API.
 
 local cue = {}
 
---- INIT: Runs once when the cue starts.
--- @param state The full, sanitized state table.
--- @return A table of OSC messages to send to Max.
-function cue:init(state)
-    print("[CUE_LOGIC] test_cue:init() called. Elapsed time: " .. state.elapsed)
-    local out = {}
-    out["/voice/amp"] = 0.0 -- Set initial gain
-    return out
+--- init() is called once when the cue is first loaded.
+function cue.init(outputBundle, stateBundle, pieceTime)
+    print("SUCCESS: test_cue.lua initialized with the correct API.")
+    -- You can send an initial OSC message here if you want, for example:
+    outputBundle:add("/test_cue/status", "loaded")
 end
 
---- UPDATE: Runs on every frame.
--- @param state The full, sanitized state table.
--- @return A table of OSC messages to send to Max.
-function cue:update(state)
-    -- Map the microphone 'quality' to the voice amplitude
-    local quality = state.mic["1"].quality
-    local out = {}
-    out["/voice/amp"] = quality -- Direct mapping
-    return out
+--- update() is called every frame.
+function cue.update(analysis, outputBundle, stateBundle, draw_bundle, cueTime, pieceTime)
+    -- This cue does nothing every frame, serving as a minimal baseline.
+    -- We can print something here for debugging, but it will be very noisy.
+    print("test_cue update")
 end
 
 return cue

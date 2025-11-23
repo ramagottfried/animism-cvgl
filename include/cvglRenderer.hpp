@@ -37,7 +37,7 @@ public:
     // --- Core Lifecycle ---
     bool init(const std::string& shader_dir_path);
     void draw(const glm::mat4& transform, int windowHeight);
-    void clearDynamic();
+    void clearDynamic() const;
 
     // --- Shader Management ---
     void registerShader(const std::string& name, std::unique_ptr<cvglShader> shader);

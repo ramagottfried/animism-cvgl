@@ -1,6 +1,6 @@
 #include "cvglRenderer.hpp"
 
-// --- Initialization and Shader Management (Unchanged) ---
+// --- Initialization and Shader Management ---
 bool cvglRenderer::init(const std::string& shader_dir_path)
 {
     // Ensure the path has a trailing slash for correct concatenation
@@ -9,19 +9,22 @@ bool cvglRenderer::init(const std::string& shader_dir_path)
         base_path += '/';
     }
 
-    // Load default shaders and register them by name using the full path
+    // Load default shaders and register them by name
     registerShader("screen", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "crop_fragment.fs"));
     registerShader("line", std::make_unique<cvglShader>(base_path + "thick_line.vs", base_path + "thick_line.fs", base_path + "thick_line.gs"));
+    registerShader("solid", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "solid_color.fs"));
 
     // Check if defaults loaded correctly
-    if (!getShader("screen") || !getShader("line")) {
+    if (!getShader("screen") || !getShader("line") || !getShader("solid")) {
         std::cerr << "FATAL: cvglRenderer failed to load its default shaders." << std::endl;
         return false;
     }
 
     // Set default texture unit for the default screen shader
-    getShader("screen")->use();
-    getShader("screen")->setInt("framebuffer_tex", 0);
+    if (auto* screen_shader = getShader("screen")) {
+        screen_shader->use();
+        screen_shader->setInt("framebuffer_tex", 0);
+    }
     return true;
 }
 
@@ -42,7 +45,7 @@ cvglShader* cvglRenderer::getShader(const std::string& name)
     return nullptr;
 }
 
-// --- Drawable Registration and Property Setters (Unchanged) ---
+// --- Drawable Registration and Property Setters  ---
 void cvglRenderer::registerDrawable(
     const std::string& name,
     DrawingStyle style,
@@ -56,42 +59,87 @@ void cvglRenderer::registerDrawable(
     m_drawables[name].style = style;
     m_drawables[name].color = default_color;
     m_drawables[name].enabled = enabled_by_default;
-    // THIS IS CORRECT: Set the primitive type for the draw call
     m_drawables[name].draw_mode = (style == DrawingStyle::LINE) ? GL_LINES : GL_TRIANGLES;
-    m_drawables[name].texture->setTexture(default_color);
     m_drawables[name].is_static = is_static;
     m_drawables[name].draw_order = draw_order;
 
+    // --- THE FIX: Flexible shader assignment ---
+    // 1. If the user provides a shader name, we ALWAYS respect it.
     if (!shader_name.empty()) {
         m_drawables[name].shader_name = shader_name;
     } else {
-        m_drawables[name].shader_name = (style == DrawingStyle::LINE) ? "line" : "screen";
+        // 2. If not, we provide a sensible default based on the style.
+        m_drawables[name].shader_name = (style == DrawingStyle::LINE) ? "line" : "solid";
     }
 
-    // --- Initialize the frame geometry on registration ---
+    if (m_drawables[name].shader_name == "solid") {
+        m_drawables[name].texture->setTexture(default_color);
+    }
+
     // If this is the special "frame" drawable, create its full-screen quad now.
     if (name == "frame")
     {
         Drawable& d = m_drawables.at(name);
         d.mesh->clear();
 
-        // A full-screen quad is made of two triangles (6 vertices).
-        // Positions are in NDC [-1, 1]. Texture coordinates are in [0, 1].
-        // We flip the texture's Y-coordinate (1-y) to match OpenGL's convention.
+        cvglVertex v1 = {{-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}}; // Top-Left
+        cvglVertex v2 = {{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}}; // Top-Right
+        cvglVertex v3 = {{ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}}; // Bottom-Right
+        cvglVertex v4 = {{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}}; // Bottom-Left
 
         // Triangle 1
-        d.mesh->addVertex(cvglVertex({{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}})); // Bottom-left
-        d.mesh->addVertex(cvglVertex({{ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}})); // Bottom-right
-        d.mesh->addVertex(cvglVertex({{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}})); // Top-right
+        d.mesh->addVertex(v1);
+        d.mesh->addVertex(v2);
+        d.mesh->addVertex(v3);
 
         // Triangle 2
-        d.mesh->addVertex(cvglVertex({{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}})); // Top-right
-        d.mesh->addVertex(cvglVertex({{-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}})); // Top-left
-        d.mesh->addVertex(cvglVertex({{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}})); // Bottom-left
-
+        d.mesh->addVertex(v3);
+        d.mesh->addVertex(v4);
+        d.mesh->addVertex(v1);
     }
 
     m_draw_order_dirty = true;
+}
+
+// --- The Draw Call ---
+void cvglRenderer::draw(const glm::mat4& transform, int windowHeight)
+{
+    if (m_draw_order_dirty) {
+        sortDrawables();
+    }
+
+    for (const auto* d : m_draw_order_cache)
+    {
+        if (!d->enabled || d->mesh->getVertexCount() == 0) continue;
+
+        cvglShader* current_shader = getShader(d->shader_name);
+        if (!current_shader) {
+            std::cerr << "Warning: Drawable '" << d->name << "' requested missing shader '" << d->shader_name << "'. Skipping." << std::endl;
+            continue;
+        }
+
+        current_shader->use();
+        current_shader->setMat4("transform_matrix", transform);
+
+        // --- THE FIX: Simplified, generic uniform setting ---
+        if (d->shader_name == "line") {
+            current_shader->setVec4("line_color", d->color[0], d->color[1], d->color[2], d->color[3]);
+            float height = (windowHeight > 0) ? (float)windowHeight : 720.0f;
+            float normalized_thickness = d->line_width / height;
+            current_shader->setFloat("line_thickness", normalized_thickness);
+        }
+        else if (d->shader_name == "solid") {
+            current_shader->setVec4("solid_color", d->color[0], d->color[1], d->color[2], d->color[3]);
+        }
+        else if (d->shader_name == "screen") {
+            // Any drawable using the 'screen' shader will have its texture bound.
+            d->texture->bind();
+        }
+        // You could add `else if` blocks for other custom shaders here.
+
+        d->mesh->upload();
+        d->mesh->draw(d->draw_mode);
+    }
 }
 
 void cvglRenderer::sortDrawables()
@@ -112,18 +160,24 @@ void cvglRenderer::sortDrawables()
 
 // --- Property Setters (Unchanged) ---
 void cvglRenderer::setEnabled(const std::string& name, bool is_enabled) { if (m_drawables.count(name)) m_drawables[name].enabled = is_enabled; }
-void cvglRenderer::setColor(const std::string& name, const std::vector<float>& color) { if (m_drawables.count(name)) { m_drawables[name].color = color; m_drawables[name].texture->setTexture(color); } }
+
+void cvglRenderer::setColor(const std::string& name, const std::vector<float>& color) {
+    if (m_drawables.count(name)) {
+        m_drawables[name].color = color;
+        if (m_drawables[name].shader_name == "solid") {
+            m_drawables[name].texture->setTexture(color);
+        }
+    }
+}
 void cvglRenderer::setStyle(const std::string& name, const DrawingStyle style) { if (m_drawables.count(name)) { m_drawables[name].style = style; } }
 void cvglRenderer::setLineWidth(const std::string& name, float width) { if (m_drawables.count(name)) m_drawables[name].line_width = width; }
-void cvglRenderer::clearDynamic() { for (auto& pair : m_drawables) { if (!pair.second.is_static) pair.second.mesh->clear(); } }
+void cvglRenderer::clearDynamic() const { for (auto& pair : m_drawables) { if (!pair.second.is_static) pair.second.mesh->clear(); } }
 
 void cvglRenderer::setTexture(const std::string& name, const cv::Mat& mat) {
     if (m_drawables.count(name)) {
         m_drawables[name].texture->setTexture(mat);
     }
 }
-
-// in cvglRenderer.cpp
 
 // This function now expects points that are ALREADY in NDC [-1, 1] space.
 // It no longer performs any coordinate conversion.
@@ -297,53 +351,3 @@ void cvglRenderer::update(const std::string& name, const std::vector<cvglVertex>
     }
 }
 
-// --- The Draw Call ---
-
-void cvglRenderer::draw(const glm::mat4& transform, int windowHeight)
-{
-    if (m_draw_order_dirty) {
-        sortDrawables();
-    }
-
-    for (const auto* d : m_draw_order_cache)
-    {
-        if (!d->enabled || d->mesh->getVertexCount() == 0) continue;
-
-        cvglShader* current_shader = getShader(d->shader_name);
-        if (!current_shader) {
-            std::cerr << "Warning: Drawable '" << d->name << "' requested missing shader '" << d->shader_name << "'. Skipping." << std::endl;
-            continue;
-        }
-
-        current_shader->use();
-        current_shader->setMat4("transform_matrix", transform);
-
-        if (d->shader_name == "line") {
-            current_shader->setVec4("line_color", d->color[0], d->color[1], d->color[2], d->color[3]);
-
-            // --- Use the dynamic window height ---
-            // Provide a sane fallback if height is zero to prevent division by zero.
-            float height = (windowHeight > 0) ? (float)windowHeight : 720.0f;
-            float normalized_thickness = d->line_width / height;
-            current_shader->setFloat("line_thickness", normalized_thickness);
-        }
-        else // "screen" shader or other custom shaders
-        {
-            if (d->name == "frame") {
-                current_shader->setBool("is_video_frame", true);
-            } else {
-                current_shader->setBool("is_video_frame", false);
-            }
-            current_shader->setFloat("alpha_power", 1.8f); // A better default for alpha curve
-            d->texture->bind();
-        }
-
-        // --- Use the new upload/draw pattern ---
-
-        // 1. Upload the mesh data to the GPU, but only if it's "dirty" (has changed).
-        d->mesh->upload();
-
-        // 2. Draw the mesh. The draw() method now handles its own VAO binding.
-        d->mesh->draw(d->draw_mode);
-    }
-}

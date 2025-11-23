@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <map>
 #include <efsw/efsw.hpp>
 
 class LuaShowRunner {
@@ -59,12 +60,14 @@ private:
     bool initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber);
     void loadCue(int cueNumber);
     void callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& stateCache, double pieceTime);
-    void callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, double cueTime, double pieceTime);
+    void callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, MapOSC& drawCmdBundle, double cueTime, double pieceTime);
     void unref(int ref);
     template <typename T>
     void pushObjectToLua(T& obj, const char* metatableName);
 
-private:
+    void parseDrawCommandsFromBundle(const MapOSC& bundle, std::vector<DrawCommand>& commands);
+
+
     using sys_clock_t = std::chrono::system_clock;
     using timepoint_t = std::chrono::time_point<sys_clock_t>;
     using duration_t = std::chrono::duration<double>;

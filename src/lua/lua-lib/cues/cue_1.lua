@@ -1,16 +1,17 @@
-
 local cue = {}
 
---- update() is called every frame.
--- @param analysis The live cvgl.AnalysisData object.
--- @param outputBundle The cvgl.MapOSC object to be populated.
--- @param stateBundle The persistent cvgl.MapOSC state object.
--- @param cueTime The seconds since this cue started.
--- @param pieceTime The seconds since the application started.
-function cue.update(analysis, outputBundle, stateBundle, cueTime, pieceTime)
-    local draw_commands = {}
+--- init() is called once when the cue is first loaded.
+function cue.init(outputBundle, stateBundle, pieceTime)
+    -- You can perform one-time setup here if needed.
+end
 
-    -- OSC logic for audio server
+--- update() is called every frame.
+-- It now receives a 'draw_bundle' to populate directly.
+function cue.update(analysis, outputBundle, stateBundle, draw_bundle, cueTime, pieceTime)
+
+    -- The old 'draw_commands' table is no longer needed.
+
+    -- OSC logic for audio server (unchanged)
     if cueTime < 0.5 then outputBundle:add("/vca/gain", cueTime / 0.5) end
     local sine_wave = (math.sin(cueTime * ((2 * math.pi) / 10.0)) + 1) / 2
     outputBundle:add("/filter/cutoff", sine_wave * 5000 + 200)
@@ -19,79 +20,87 @@ function cue.update(analysis, outputBundle, stateBundle, cueTime, pieceTime)
 
     -- --- Declarative control of C++ managed 'auto_hull' ---
     if num_contours > 5 then
-        table.insert(draw_commands, { name = "auto_hull", color = {0, 0, 1, 1} }) -- Blue
+        draw_bundle:add("/auto_hull/color", 0, 0, 1, 1) -- Blue
     else
-        table.insert(draw_commands, { name = "auto_hull", color = {0, 1, 0, 1} }) -- Green
+        draw_bundle:add("/auto_hull/color", 0, 1, 0, 1) -- Green
+    end
+
+    -- --- Declarative control for the filled contour ---
+    if num_contours > 0 then
+        draw_bundle:add("/auto_contour/enabled", true)
+        draw_bundle:add("/auto_contour/color", 0.25, 0.5, 1.0, 0.2)
+    else
+        draw_bundle:add("/auto_contour/enabled", false)
     end
 
     -- --- Declarative control of Lua-managed 'lua_shape' ---
     if num_contours > 1 then
         local points_table = {}
         for i = 1, num_contours do
-            local x = analysis:get_centroid_x(i)
-            local y = analysis:get_centroid_y(i)
-            table.insert(points_table, {x = x, y = y})
+            -- Flatten the points into the table: {x1, y1, x2, y2, ...}
+            table.insert(points_table, analysis:get_centroid_x(i))
+            table.insert(points_table, analysis:get_centroid_y(i))
         end
 
-        table.insert(draw_commands, {
-            command = "draw_line",
-            name = "lua_shape",
-            points = points_table,
-            enabled = true,
-            color = {1, 1, 0, 1},
-            width = 5.0
-        })
+        draw_bundle:add("/lua_shape/command", "draw_line")
+        draw_bundle:add("/lua_shape/points", unpack(points_table))
+        draw_bundle:add("/lua_shape/enabled", true)
+        draw_bundle:add("/lua_shape/color", 1, 1, 0, 1)
+        draw_bundle:add("/lua_shape/width", 5.0)
     else
-        table.insert(draw_commands, { name = "lua_shape", enabled = false })
+        draw_bundle:add("/lua_shape/enabled", false)
     end
 
     -- --- Declarative control of Lua-managed 'lua_bezier' ---
     local control_y = (math.sin(cueTime * 2.0) + 1.0) / 2.0 * 0.8 + 0.1
-    local bezier_points = {
-        {x = 0.1, y = 0.1}, {x = 0.5, y = control_y},
-        {x = 0.5, y = 1.0 - control_y}, {x = 0.9, y = 0.9}
-    }
+    -- Flatten the points for the bundle
+    local bezier_points = { 0.1, 0.1, 0.5, control_y, 0.5, 1.0 - control_y, 0.9, 0.9 }
 
-    table.insert(draw_commands, {
-        command = "draw_bezier",
-        name = "lua_bezier",
-        points = bezier_points,
-        resolution = 64,
-        enabled = true,
-        width = 13.0,
-        color = {0, 1, 1, 0.25}
-    })
+    draw_bundle:add("/lua_bezier/command", "draw_bezier")
+    draw_bundle:add("/lua_bezier/points", unpack(bezier_points))
+    draw_bundle:add("/lua_bezier/resolution", 64)
+    draw_bundle:add("/lua_bezier/enabled", true)
+    draw_bundle:add("/lua_bezier/width", 13.0)
+    draw_bundle:add("/lua_bezier/color", 0, 1, 1, 0.25)
 
     -- --- Dynamically register and draw a line for EACH contour ---
     if num_contours > 0 then
         for i = 1, num_contours do
             local line_name = string.format("contour_line_%d", i)
 
-            -- Use the generic 'get' method with a default value.
+            -- Use the generic 'get' method with a default value to register once.
             if not stateBundle:get(line_name .. "_registered", false) then
-                table.insert(draw_commands, {
-                    command = "register_drawable",
-                    name = line_name,
-                    order = 15 + i -- Stagger draw order
-                })
+                draw_bundle:add(string.format("/%s/command", line_name), "register_drawable")
+                draw_bundle:add(string.format("/%s/order", line_name), 15 + i)
                 stateBundle:add(line_name .. "_registered", true)
             end
 
-            -- This placeholder draws vertical lines. Replace with real contour points when ready.
-            local points = {{x = 0.1 * i, y = 0.1}, {x = 0.1 * i, y = 0.9}}
+            -- NOTE: This assumes the get_contour_points function has been added to the FFI.
+            -- If not, this will error.
+            local points = analysis:get_contour_points(i)
+            if points and #points > 0 then
+                local flat_points = {}
+                for _, p in ipairs(points) do
+                    table.insert(flat_points, p.x)
+                    table.insert(flat_points, p.y)
+                end
 
-            table.insert(draw_commands, {
-                command = "draw_line",
-                name = line_name,
-                points = points,
-                color = {1, i / num_contours, 0, 1}, -- Color changes with index
-                width = 2.0,
-                enabled = true
-            })
+                draw_bundle:add(string.format("/%s/command", line_name), "draw_line")
+
+                draw_bundle:add(string.format("/%s/points", line_name), flat_points)
+
+                draw_bundle:add(string.format("/%s/color", line_name), 1, i / num_contours, 0, 1)
+                draw_bundle:add(string.format("/%s/width", line_name), 2.0)
+                draw_bundle:add(string.format("/%s/enabled", line_name), true)
+                draw_bundle:add(string.format("/%s/closed", line_name), true)
+            else
+                -- If there are no points, ensure the line is disabled.
+                draw_bundle:add(string.format("/%s/enabled", line_name), false)
+            end
         end
     end
 
-    return draw_commands
+    -- No longer need to return anything.
 end
 
 return cue

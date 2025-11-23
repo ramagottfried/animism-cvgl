@@ -14,6 +14,36 @@ using namespace cv;
 using namespace std;
 using namespace Eigen;
 
+void cvglCV::swapFrameBuffers()
+{
+    // This is called by the GL thread.
+    // It acquires the lock and, if a new frame is ready, swaps the buffers.
+    std::unique_lock<std::mutex> lock(m_frame_lock);
+    if (m_frame_ready_to_swap.exchange(false))
+    {
+        std::swap(m_frame_front, m_frame_back);
+    }
+}
+
+const cv::UMat& cvglCV::getDisplayFrame() const
+{
+    // The GL thread reads from the front buffer, which it now owns.
+    return m_frame_front;
+}
+
+cv::UMat& cvglCV::getCaptureFrame()
+{
+    // The camera thread gets a reference to the back buffer to write into.
+    return m_frame_back;
+}
+
+void cvglCV::signalFrameReady()
+{
+    // The camera thread calls this (lock-free) to signal it's done writing.
+    m_frame_ready_to_swap = true;
+}
+
+
 void cvglCV::setCVParams( MapOSC & b )
 {
     unique_lock<mutex> lock(m_lock);
@@ -73,7 +103,7 @@ void cvglCV::setCVParams( MapOSC & b )
     }
 }
 
-void cvglCV::preprocess()
+cv::UMat cvglCV::preprocess()
 {
    //cout << " preprocess  " << m_use_preprocess << endl;
 
@@ -92,23 +122,24 @@ void cvglCV::preprocess()
         default:
             break;
     }
-
+    return threshold_output;
 }
 
 
 void cvglCV::preprocessBasic()
 {
-    
+    cv::UMat& current_frame = m_frame_back;
+
     // later could wrap each function with a "set to output" flag, which could be used for debugging
     // or keep these all as class members and then query them as needed..
-    if( m_img.empty() )
+    if( current_frame.empty() )
     {
         cout << "img is missing!" << endl;
         return;
     }
     
     float resize = m_resize; // avoid lock
-    cv::resize(m_img, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
+    cv::resize(current_frame, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
     cv::cvtColor(src_color_sized, src_gray, cv::COLOR_RGB2GRAY);
     
     // cout << "nchannels " << src_color_sized.channels() << endl;
@@ -145,15 +176,15 @@ void cvglCV::preprocessBasic()
 
 void cvglCV::preprocessDifference()
 {
-
-    if( m_img.empty() )
+    cv::UMat& current_frame = m_frame_back;
+    if( current_frame.empty() )
     {
         return;
     }
 
 
     float resize = m_resize; // avoid OSC lock?
-    cv::resize(m_img, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
+    cv::resize(current_frame, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
     
     if( m_prev_frame.empty() )
     {
@@ -198,8 +229,9 @@ void cvglCV::preprocessDifference()
 
 void cvglCV::preprocessCanny()
 {
-    
-    if( m_img.empty() )
+    cv::UMat& current_frame = m_frame_back;
+
+    if( current_frame.empty() )
     {
         return;
     }
@@ -207,7 +239,7 @@ void cvglCV::preprocessCanny()
     //  m_img = mat.clone();
     float resize = m_resize; // avoid lock
 
-    cv::cvtColor(m_img, src_gray, cv::COLOR_RGB2GRAY);
+    cv::cvtColor(current_frame, src_gray, cv::COLOR_RGB2GRAY);
     
    
 
@@ -300,7 +332,8 @@ cv::Mat quantizeImage(const cv::Mat& inImage, int numBits)
  */
 vector<UMat> cvglCV::colorSegmentation(const string& type)
 {
-    if( m_img.empty() )
+    cv::UMat& current_frame = m_frame_back;
+    if( current_frame.empty() )
     {
         return vector<UMat>();
     }
@@ -308,12 +341,12 @@ vector<UMat> cvglCV::colorSegmentation(const string& type)
    // Mat q = quantizeImage(m_img.getMat(ACCESS_READ), 4);
    // q.copyTo(m_img);
     float resize = m_resize; // avoid lock
-    cv::resize(m_img, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
+    cv::resize(current_frame, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
 
     UMat filtered;
     pyrMeanShiftFiltering( src_color_sized, filtered, 20, 45, 3);
 
-    filtered.copyTo(m_img);
+    filtered.copyTo(m_frame_back);
     /*
 
     float resize = m_resize; // avoid lock
@@ -394,13 +427,13 @@ void cvglCV::preprocessDenseFlow()
 {
 
    // printf("hi \n");
-
-    if( m_img.empty() )
+    cv::UMat& current_frame = m_frame_back;
+    if( current_frame.empty() )
     {
         return;
     }
 
-    cv::resize(m_img, src_color_sized, cv::Size(), m_resize, m_resize, cv::INTER_AREA);
+    cv::resize(current_frame, src_color_sized, cv::Size(), m_resize, m_resize, cv::INTER_AREA);
     cv::cvtColor(src_color_sized, src_gray, cv::COLOR_RGB2GRAY);
 
 
@@ -479,7 +512,7 @@ void cvglCV::preprocessDenseFlow()
         }
 
         cv::resize(drawing, drawing, cv::Size(), resize_scalar, resize_scalar);
-        cv::add(drawing, m_img, m_img);
+        cv::add(drawing, current_frame, current_frame);
 
         /*
         dilate( dist_mask, dist_mask, m_di_element );
@@ -586,14 +619,14 @@ void cvglCV::getFlow()
 {
     
     //printf("hi \n");
-    
-    if( m_img.empty() )
+    cv::UMat& current_frame = m_frame_back;
+    if( current_frame.empty() )
     {
         return;
     }
     
     float resize = m_resize;
-    cv::resize(m_img, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
+    cv::resize(current_frame, src_color_sized, cv::Size(), resize, resize, cv::INTER_AREA);
     cv::cvtColor(src_color_sized, src_gray, cv::COLOR_RGB2GRAY);
     
     if( m_prev_frame.empty() ){
@@ -657,7 +690,7 @@ void cvglCV::getFlow()
 
     //add(m_img, img, m_img);
 
-    img.copyTo(m_img);
+    img.copyTo(m_frame_back);
 
 
     m_prev_frame = src_gray.clone();
@@ -746,24 +779,24 @@ void cvglCV::getFlow()
     
 }
 
-AnalysisData cvglCV::analyzeContour()
+void cvglCV::analyzeContour(cv::UMat threshold_img)
 {
     AnalysisData data;
    // cout << "analyzeContour" << endl;
 
-    if( threshold_output.empty() )
+    if( threshold_img.empty() )
     {
         cout << "no image analyzeContour" << endl;
-        return data;
+        processAnalysis(std::move(data)); // Move the empty data object to signal completion        return;
     }
     
    // Mat thesh = threshold_output.getMat(ACCESS_READ);
-    findContours( threshold_output, data.contours, data.hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE, cv::Point(0, 0) );
+    findContours( threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE, cv::Point(0, 0) );
     
-    size_t npix = threshold_output.rows * threshold_output.cols;
+    size_t npix = threshold_img.rows * threshold_img.cols;
     
-    data.halfW = threshold_output.cols / 2.0f;
-    data.halfH = threshold_output.rows / 2.0f;
+    data.halfW = threshold_img.cols / 2.0f;
+    data.halfH = threshold_img.rows / 2.0f;
 
     vector< double > contour_area;
 
@@ -802,41 +835,30 @@ AnalysisData cvglCV::analyzeContour()
 
     data.frame_time = std::chrono::system_clock::now();
 
-    lock_guard<mutex> lock(m_lock);
-   
-    m_thread_pool->enqueue([this](AnalysisData _data){ analysisThread(_data);}, data);
-    
-   // thread worker(&cvglCV::analysisThread, this, data);
-    //worker.detach();
-    
-    return data;// std::move(data);
+    analysisThread(data); // We call the original function as a helper for now.
 }
 
 
-void cvglCV::analysisThread(AnalysisData data)
+void cvglCV::analysisThread(AnalysisData& data)
 {
-    unique_lock<mutex> lock(m_lock);
 
-        const AnalysisData prev_data = m_prev_data;
-        vector<int> id_used = m_id_used;
+    AnalysisData prev_data_local;
+    vector<int> id_used = m_id_used;
+    Mat src_color_sized_mat, sob_mat;
 
-        Mat src_color_sized_mat, sob_mat;
+    {
+        unique_lock<mutex> lock(m_lock);
+        // This is now the ONLY deep copy of analysis data in the main loop.
+        // It's necessary to get a snapshot of the previous frame's state.
+        prev_data_local = m_prev_data;
 
+        // We can also get the other data we need here.
+        id_used = m_id_used;
         src_color_sized.copyTo(src_color_sized_mat);
         sob.copyTo(sob_mat);
+        data.prev_id = prev_data_local.id;
+    } // The lock is released here.
 
-    /*
-    {
-        const auto now = std::chrono::system_clock::now();
-        auto duration = now.time_since_epoch();
-        auto milliseconds = chrono::duration_cast<chrono::milliseconds>(duration).count();
-        printf("frame %p beg \t%ld \n", &data, milliseconds );
-    }
-     */
-        data.prev_id = prev_data.id;
-    
-    lock.unlock();
-    
     int nchans = src_color_sized_mat.channels();
     double src_width = (double)src_color_sized_mat.size().width;
     double src_height = (double)src_color_sized_mat.size().height;
@@ -1050,7 +1072,7 @@ void cvglCV::analysisThread(AnalysisData data)
             
     // id tracking
     
-    if( prev_data.centroids.size() == 0 )
+    if( prev_data_local.centroids.size() == 0 )
     {
         data.noteOn_idx.reserve( data.centroids.size() );
 
@@ -1075,12 +1097,12 @@ void cvglCV::analysisThread(AnalysisData data)
         
         data.sustain_idx.reserve( data.centroids.size() );
         data.noteOn_idx.reserve( data.centroids.size() );
-        data.noteOff_prev_idx.reserve( prev_data.centroids.size() );
+        data.noteOff_prev_idx.reserve( prev_data_local.centroids.size() );
 
         // get delta movement between tracked contours
         
         // fist check if previous points are found
-        for( size_t j = 0; j < prev_data.centroids.size(); j++ )
+        for( size_t j = 0; j < prev_data_local.centroids.size(); j++ )
         {
             
             min = radius_max;
@@ -1090,7 +1112,7 @@ void cvglCV::analysisThread(AnalysisData data)
             for( size_t i = 0; i < data.centroids.size(); i++ )
             {
                 
-                double delta = norm(data.centroids[i] - prev_data.centroids[j]);
+                double delta = norm(data.centroids[i] - prev_data_local.centroids[j]);
                 
                 // if within range and if not yet assigned, do assignment
                 if( delta <= radius_max && data.id[i] == -1 )
@@ -1112,13 +1134,13 @@ void cvglCV::analysisThread(AnalysisData data)
             if( closest_idx > -1 )
             {
                 // selected a closest match index
-                data.id[closest_idx] = prev_data.id[j];
-                data.id_idx.emplace( prev_data.id[j], closest_idx );
+                data.id[closest_idx] = prev_data_local.id[j];
+                data.id_idx.emplace( prev_data_local.id[j], closest_idx );
             }
             else
             {
                 // not found, so fee the id slot
-                id_used[ prev_data.id[j] ] = 0;
+                id_used[ prev_data_local.id[j] ] = 0;
                 data.noteOff_prev_idx.emplace_back(j);
                 /*
                 std::cout << "\n note off id " << prev_data.id[j] << " idx " << j << std::endl;
@@ -1170,14 +1192,19 @@ void cvglCV::analysisThread(AnalysisData data)
     // >> should now be possible to do deltas between data, using id_idx to look up index based on tracked ids
     
 
-    analysisTracking(data, prev_data);
+    analysisTracking(data, prev_data_local);
         
-    processAnalysis(data);
+    // 1. First, update m_prev_data for the *next* frame.
+    //    We do this with a copy, as `data` is still needed.
+    {
+        unique_lock<mutex> lock(m_lock);
+        m_prev_data = data;
+        m_id_used = id_used;
+    }
 
-    lock.lock();
-    m_prev_data = data;
-    m_id_used = id_used;
-    lock.unlock();
+    // 2. Now, efficiently MOVE the completed data to the rendering pipeline.
+    //    This avoids a copy and transfers ownership.
+    processAnalysis(std::move(data));
 
     /*
     {

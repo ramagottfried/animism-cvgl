@@ -2,6 +2,12 @@
 
 #pragma once
 
+#include <future>
+#include <memory>
+#include <vector>
+#include <string>
+#include <unordered_map>
+
 #include "cvglContext.hpp"
 #include "cvglCV.hpp"
 #include "cvglUDPServer.hpp"
@@ -10,10 +16,7 @@
 #include "cvglProfile.hpp"
 #include "cvglShader.hpp"
 #include "cvglRenderer.hpp"
-#include <memory>
-#include <vector>
-#include <string>
-#include <unordered_map>
+
 
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
@@ -36,7 +39,6 @@ private:
     int loadShaders();
     void initObjs();
 
-    void processCommands();
     void draw();
     // NOTE: drawShapes() is removed
 
@@ -47,7 +49,7 @@ private:
     // --- Thread Callbacks & Processing ---
     void processFrame(cv::UMat& frame, int camera_id);
     void receivedBundle(MapOSC& b) override;
-    void processAnalysis(const AnalysisData& data) override;
+    void processAnalysis(AnalysisData data) override;
     void analysisToGL(const AnalysisData& analysis);
 
     // --- Parameter & State Management ---
@@ -65,6 +67,8 @@ private:
 
     // --- State & Configuration ---
     std::unordered_map<int, cv::UMat> m_frames;
+    std::future<void> m_analysis_future; // Add this to manage the async task
+
     std::unordered_map<int, int> m_camera_flip_map;
     AnalysisData m_data;
     cvglProfile m_profile;
@@ -90,7 +94,20 @@ private:
     glm::vec2 m_drawRange_y = glm::vec2(0.0f, 1.0f);
     glm::vec2 m_drawRange_x = glm::vec2(0.0f, 1.0f);
 
+
+    struct AnalysisResults {
+        AnalysisData data;
+        std::vector<DrawCommand> commands;
+    };
+    AnalysisResults m_analysis_results_front; // For GL thread
+    AnalysisResults m_analysis_results_back;  // For Analysis thread
+    std::atomic<bool> m_new_analysis_ready_to_swap = {false};
+
+    void processCommands(const AnalysisResults& results);
+
+    /*
     std::vector<DrawCommand> m_draw_commands;
     AnalysisData m_last_data;
     std::atomic<bool> m_new_analysis_data = {false};
+    */
 };

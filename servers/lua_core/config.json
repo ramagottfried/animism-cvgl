@@ -11,7 +11,7 @@
       "lua-lib/engine/?.lua",
       "lua-lib/cues/?.lua"
     ],
-    "default_cue": 1,
+    "default_cue": 2,
     "cue_directory": "./lua-lib/cues/"
   },
   "paths": {
@@ -20,7 +20,7 @@
   "cameras": [
     { "type": "decklink", "id": 1, "flip": 0 },
     { "type": "decklink", "id": 2, "flip": 0 },
-    { "type": "cv", "id": 0, "flip": -1 },
+    { "type": "cv", "id": 0, "flip": 1 },
     { "type": "movie", "path": "/Users/rgottfri/Documents/__rama/yarn-wire/4_moth-sun-to-end_HD.mov" }
   ]
 }

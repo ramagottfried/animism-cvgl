@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <glm/gtx/string_cast.hpp>
 
 using json = nlohmann::json;
 
@@ -31,10 +32,6 @@ bool cvgl_lua_MainProcess::init(const std::string& configPath)
     m_renderer = std::make_unique<cvglRenderer>();
 
     if (!m_renderer->init(m_shader_dir_path)) return false;
-
-    // You could load custom shaders for MainProcess here and register them:
-    // auto my_fx = std::make_unique<cvglShader>(...);
-    // m_renderer->registerShader("my_fx", std::move(my_fx));
 
     initObjs();
     cvglUDPServer::start();
@@ -79,11 +76,7 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string& configPath)
     cvglUDPServer::init(config["osc"]["receive_port"], config["osc"]["send_port"], config["osc"]["send_ip"]);
 
     std::string cue_directory = config["lua"].value("cue_directory", "");
-
-    // Read the default_cue from the config and pass it to the constructor.
-    // We use .value() to safely provide a default of 0 if the key doesn't exist.
     int default_cue = config["lua"].value("default_cue", 0);
-
     m_shader_dir_path = config["paths"].value("shader_directory", "./shaders/");
 
     m_show_runner = std::make_unique<LuaShowRunner>(
@@ -101,18 +94,22 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string& configPath)
             #ifdef WITH_BLACKMAGIC
             m_camera_providers.push_back(std::make_shared<cvglDeckLinkCamera>(cam_config["id"]));
             m_camera_flip_map[camera_instance_id] = cam_config.value("flip", 0);
+            camera_instance_id++;
             #endif
         } else if (type == "cv") {
             m_camera_providers.push_back(std::make_shared<cvglCVCamera>(cam_config["id"]));
             m_camera_flip_map[camera_instance_id] = cam_config.value("flip", 0);
+            cout << "flip for cv cam " << m_camera_flip_map[camera_instance_id] << endl;
+            camera_instance_id++;
         } else if (type == "movie") {
             auto player = std::make_shared<cvglVideoPlayer>();
             if (player->loadFile(cam_config["path"])) {
                 m_camera_providers.push_back(player);
                 m_camera_flip_map[camera_instance_id] = cam_config.value("flip", 0);
+                // FIX: Only increment if the load was successful
+                camera_instance_id++;
             }
         }
-        camera_instance_id++;
     }
     return true;
 }
@@ -151,49 +148,16 @@ bool cvgl_lua_MainProcess::setupCameraProviders()
     return true;
 }
 
-/*int cvgl_lua_MainProcess::loadShaders()
-{
-    std::string shader_path = "./shaders/";
-    // FIX: We only need one shader that can sample a texture.
-    if (!m_screen_shader.loadShaderFiles(shader_path + "vertex.vs", shader_path + "crop_fragment.fs")) {
-        std::cerr << "Failed to load screen shader" << std::endl;
-        return 0;
-    }
-
-    m_line_shader.loadShaderFiles("shaders/line/thick_line.vs", "shaders/line/thick_line.fs", "shaders/line/thick_line.gs");
-
-    m_screen_shader.use();
-    m_screen_shader.setInt("framebuffer_tex", 0); // Use texture unit 0
-    setVignette(0.5, 0.5, 1); // Set a default vignette
-    m_screen_shader.setVec4("vignette_xyr_aspect", m_vignette_xyr_aspect);
-    m_screen_shader.setFloat("vignette_fadeSize", m_vignette_fadeSize);
-    m_screen_shader.setVec2("drawRange_y", m_drawRange_y);
-    m_screen_shader.setVec2("drawRange_x", m_drawRange_x);
-
-    return 1;
-}
-*/
-
 void cvgl_lua_MainProcess::initObjs()
 {
-
-    // --- Register Drawables with explicit draw order ---
-    // name, style, color, enabled, is_static, draw_order
-
-    // Background
-    m_renderer->registerDrawable("frame", DrawingStyle::FILLED, {1,1,1,1}, true, true, 0);
-
-    // Mid-ground overlays
+    // Register Drawables with explicit draw order
+    m_renderer->registerDrawable("frame", DrawingStyle::FILLED, {1,1,1,1}, true, true, 0, "screen");
+    m_renderer->registerDrawable("textured_contour", DrawingStyle::FILLED, {1,1,1,1}, false, false, 6, "screen");
     m_renderer->registerDrawable("auto_contour", DrawingStyle::FILLED, {0.25, 0.5, 1.0, 0.125}, false, false, 5);
-
-    // Foreground overlays
     m_renderer->registerDrawable("auto_hull",    DrawingStyle::LINE,   {1.0, 0.0, 1.0, 1.0},   true, false, 10);
     m_renderer->registerDrawable("auto_minrect", DrawingStyle::LINE,   {1.0, 1.0, 1.0, 0.9},   true, false, 11);
-
     m_renderer->registerDrawable("lua_shape", DrawingStyle::LINE, {1.0, 1.0, 0.0, 1.0}, true, false, 15);
     m_renderer->registerDrawable("lua_bezier", DrawingStyle::LINE, {0.0, 1.0, 1.0, 1.0}, true, false, 16);
-
-    // Top-most elements
     m_renderer->registerDrawable("defects", DrawingStyle::FILLED, {1.0, 1.0, 0.0, 0.5},   false, false, 20);
 
     objects_initialized = true;
@@ -203,17 +167,32 @@ void cvgl_lua_MainProcess::initObjs()
 
 void cvgl_lua_MainProcess::analysisToGL(const AnalysisData &analysis)
 {
-    // Only clear the dynamic geometry.
     m_renderer->clearDynamic();
 
-    // Dispatch analysis data to the renderer to build the dynamic geometry
     for (size_t i = 0; i < analysis.contour_idx.size(); ++i)
     {
-        m_renderer->update("auto_hull", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);        cv::Point2f rectPts[4];
+        m_renderer->update("auto_hull", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+        cv::Point2f rectPts[4];
         analysis.minRect_vec[i].points(rectPts);
         std::vector<cv::Point2f> rectVec(rectPts, rectPts + 4);
         m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
-        m_renderer->update("auto_contour", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+        m_renderer->update("auto_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+
+        if (m_frames.count(1) && !m_frames[1].empty())
+        {
+            m_renderer->setTexture("textured_contour", m_frames[1].getMat(cv::ACCESS_READ));
+            m_renderer->update("textured_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+            m_renderer->setEnabled("textured_contour", true);
+        }
+        else
+        {
+            m_renderer->setEnabled("textured_contour", false);
+        }
+    }
+
+    if (analysis.contour_idx.empty())
+    {
+        m_renderer->setEnabled("textured_contour", false);
     }
 }
 
@@ -230,29 +209,39 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat& frame, int camera_id)
 
     if (camera_id == m_use_camera_id)
     {
-        cv::UMat processed_frame;
-        frame.copyTo(processed_frame);
+        // --- NO LOCKS NEEDED HERE ---
+        // 1. Get a reference to the back buffer.
+        cv::UMat& capture_frame = cvglCV::getCaptureFrame();
 
-        if (m_camera_flip_map.count(camera_id) && m_camera_flip_map[camera_id] != 0) {
-            cv::flip(frame, processed_frame, m_camera_flip_map[camera_id]);
+        // 2. Process the frame into the back buffer.
+        if (m_camera_flip_map.count(camera_id) && m_camera_flip_map[camera_id] != 0)
+        {
+            cv::flip(frame, capture_frame, m_camera_flip_map[camera_id]);
+        }
+        else
+        {
+            frame.copyTo(capture_frame);
         }
 
-        cvglCV::setFrame(processed_frame);
-        m_new_frame = true;
+        // --- FIX: The Correct, Synchronized Data Handoff ---
 
-        if (m_contour_analysis) {
-            //cout << " preprocessing mode " << m_use_preprocess << endl;
+        // 1. Create a stable data snapshot on the camera thread.
+        cv::UMat threshold_snapshot = cvglCV::preprocess();
 
-            cvglCV::preprocess();
-            m_data = cvglCV::analyzeContour();
+        // 2. Signal that the video frame is ready for swapping.
+        cvglCV::signalFrameReady();
+        m_new_frame = true; // Wake up the GL thread.
 
-            /*
-            if(m_data.ncontours > 0)
+        // 3. Launch the analysis, MOVING the snapshot into the background thread.
+        if (m_contour_analysis)
+        {
+            if (!m_analysis_future.valid() || m_analysis_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
             {
-                cout << "Contours found: " << m_data.ncontours << endl;
+                m_analysis_future = std::async(std::launch::async, [this, img = std::move(threshold_snapshot)]() mutable {
+                    // The lambda now owns its own copy of the data.
+                    cvglCV::analyzeContour(std::move(img));
+                });
             }
-            */
-            processAnalysis(m_data);
         }
     }
 }
@@ -264,41 +253,40 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC& b)
     setMainParams(b);
     setCVParams(b);
 }
-void cvgl_lua_MainProcess::processAnalysis(const AnalysisData& data)
+
+void cvgl_lua_MainProcess::processAnalysis(AnalysisData data)
 {
     MapOSC output_bundle;
-    // 1. Create the vector to hold our commands.
     std::vector<DrawCommand> draw_commands;
 
     {
         std::unique_lock<std::mutex> lock(m_osc_lock);
-        // 2. Call the NEW processFrame overload, passing the vector to be filled.
+        // NOTE: We have to cast away const here because the Lua wrapper wasn't written
+        // with const-correctness in mind. This is a pre-existing issue.
         m_show_runner->processFrame(const_cast<AnalysisData&>(data), output_bundle, draw_commands);
     }
 
-    // Send OSC bundles as before
+
+    setMainParams(output_bundle);
+    setCVParams(output_bundle);
     cvglUDPServer::sendBundle(output_bundle);
-    //cvglUDPServer::sendBundle(dataToMap(data));
 
-    // --- Safely hand off the results to the main rendering thread ---
-    {
-        std::unique_lock<std::mutex> lock(m_gl_lock);
-        m_draw_commands = std::move(draw_commands); // Efficiently move the commands
-        m_last_data = data;                               // Copy the latest analysis data
-        m_new_analysis_data = true;                       // Signal that new data is ready
-    }
+    // --- NO LOCKS NEEDED HERE ---
+    // 1. Move the received data directly into the back buffer. This is very fast.
+    m_analysis_results_back.data = std::move(data);
+    m_analysis_results_back.commands = std::move(draw_commands);
 
+    // 2. Signal that the back buffer is ready for swapping (lock-free).
+    m_new_analysis_ready_to_swap = true;
 }
-void cvgl_lua_MainProcess::processCommands()
-{
-    // This block is moved directly from the draw() method.
-    // Its only job is to update the renderer's state based on new data.
 
+void cvgl_lua_MainProcess::processCommands(const AnalysisResults& results)
+{
     // 1. Update the C++ defined geometry using the latest analysis data.
-    analysisToGL(m_last_data);
+    analysisToGL(results.data);
 
     // 2. Execute the drawing commands returned from Lua.
-    for (const auto& cmd : m_draw_commands)
+    for (const auto& cmd : results.commands)
     {
         if (cmd.command == "register_drawable") {
             m_renderer->registerDrawable(
@@ -312,20 +300,17 @@ void cvgl_lua_MainProcess::processCommands()
             continue;
         }
 
-        // --- Property Setters ---
         if (cmd.enabled) m_renderer->setEnabled(cmd.name, *cmd.enabled);
         if (cmd.color) m_renderer->setColor(cmd.name, *cmd.color);
         if (cmd.width) m_renderer->setLineWidth(cmd.name, *cmd.width);
         if (cmd.style) m_renderer->setStyle(cmd.name, *cmd.style);
 
-        // --- Command Handlers ---
         if (cmd.command == "draw_line" && cmd.points) {
             bool is_closed = cmd.closed.value_or(false);
             std::vector<cv::Point2f> ndc_points;
             ndc_points.reserve(cmd.points->size());
             for (const auto& p : *cmd.points) {
                 float ndc_x = p.x * 2.f - 1.f;
-                // This formula inverts the Y-axis, making y=0 the bottom of the screen.
                 float ndc_y = p.y * 2.f - 1.f;
                 ndc_points.emplace_back(ndc_x, ndc_y);
             }
@@ -336,23 +321,29 @@ void cvgl_lua_MainProcess::processCommands()
             m_renderer->updateWithBezier(cmd.name, *cmd.points, resolution);
         }
     }
-
-    // 3. Reset the flag.
-    m_new_analysis_data = false;
 }
 
 void cvgl_lua_MainProcess::draw()
 {
     if (!m_new_frame.load()) return;
 
-    std::unique_lock<std::mutex> lock(m_gl_lock);
-    if (!context.isActive() || !objects_initialized || cvglCV::getFrame().empty()) return;
-
-    // If new data is available, process it now.
-    if (m_new_analysis_data.load())
+    // --- A SINGLE, BRIEF, LOCKED SWAP AT THE START OF THE FRAME ---
     {
-        processCommands(); // Call the new helper function
-    }
+        std::unique_lock<std::mutex> lock(m_gl_lock);
+
+        // Swap video frame buffers
+        cvglCV::swapFrameBuffers();
+
+        // Swap analysis result buffers if new data is ready
+        if (m_new_analysis_ready_to_swap.exchange(false)) {
+            std::swap(m_analysis_results_front, m_analysis_results_back);
+        }
+    } // --- LOCK IS RELEASED. ALL THREADS ARE NOW FREE. ---
+
+    // The GL thread now owns m_analysis_results_front and can process it without blocking anyone.
+    processCommands(m_analysis_results_front);
+
+    if (!context.isActive() || !objects_initialized) return;
 
     context.bindDefaultFramebuffer();
     context.clear();
@@ -364,13 +355,17 @@ void cvgl_lua_MainProcess::draw()
     }
 
     if (m_draw_frame) {
-        // 1. Update the renderer's "frame" texture.
-        m_renderer->setTexture("frame", cvglCV::getFrame().getMat(cv::ACCESS_READ));
+        // --- NO LOCK NEEDED FOR TEXTURE UPDATE ---
+        // We are reading from the front buffer, which is now local to this thread.
+        const cv::UMat& display_frame = cvglCV::getDisplayFrame();
+        if (!display_frame.empty()) {
+            m_renderer->setTexture("frame", display_frame.getMat(cv::ACCESS_READ));
+        }
 
-        // 2. Get the screen shader and set high-level uniforms.
         if (auto* screen_shader = m_renderer->getShader("screen"))
         {
             screen_shader->use();
+            screen_shader->setBool("is_video_frame", true);
             screen_shader->setFloat("contrast", m_contrast);
             screen_shader->setFloat("brightness", m_brightness);
             screen_shader->setFloat("saturation", m_saturation);
@@ -381,7 +376,6 @@ void cvgl_lua_MainProcess::draw()
             screen_shader->setVec2("drawRange_x", m_drawRange_x);
         }
 
-        // 3. Tell the renderer to draw everything.
         m_renderer->draw(context.getTransform(), context.getWindowHeight());
     }
 
@@ -411,18 +405,14 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC& b)
                 m_drawRange_y.y = val.get<float>(1);
             }
         }
-        // --- Renderer-based parameter handling ---
         else if (addr == "/contour/enable") { m_renderer->setEnabled("auto_contour", val.getInt() > 0); }
         else if (addr == "/contour/color") { m_renderer->setColor("auto_contour", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
-
         else if (addr == "/hull/enable") { m_renderer->setEnabled("auto_hull", val.getInt() > 0); }
         else if (addr == "/hull/color") { m_renderer->setColor("auto_hull", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
         else if (addr == "/hull/width") { m_renderer->setLineWidth("auto_hull", val.getFloat()); }
-
         else if (addr == "/minrect/enable") { m_renderer->setEnabled("auto_minrect", val.getInt() > 0); }
         else if (addr == "/minrect/color") { m_renderer->setColor("auto_minrect", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
         else if (addr == "/minrect/width") { m_renderer->setLineWidth("auto_minrect", val.getFloat()); }
-
         else if (addr == "/defects/enable") { m_renderer->setEnabled("auto_defects", val.getInt() > 0); }
         else if (addr == "/defects/color") { m_renderer->setColor("auto_defects", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
     }
@@ -454,7 +444,7 @@ void cvgl_lua_MainProcess::setVignette(float x, float y, float r)
 {
     if( r > 0 )
     {
-        m_vignette_xyr_aspect = glm::vec4(1.f - x, y / context.getAspectRatio(), r / context.getAspectRatio(), context.getAspectRatio() );
+        m_vignette_xyr_aspect = glm::vec4(x, y / context.getAspectRatio(), r / context.getAspectRatio(), context.getAspectRatio() );
     }
 }
 
@@ -466,7 +456,6 @@ void cvgl_lua_MainProcess::captureFrame( int camera_id, const std::string& filen
         std::cout << "Captured frame to " << filename << std::endl;
     }
 }
-
 
 MapOSC cvgl_lua_MainProcess::dataToMap(const AnalysisData& data)
 {
@@ -487,6 +476,5 @@ MapOSC cvgl_lua_MainProcess::dataToMap(const AnalysisData& data)
     osc.addMessage("/parent", data.parent);
     osc.addMessage("/defect/count", data.defect_count);
     osc.addMessage("/hull/count", data.hull_count);
-    // Add any other data points you need to send via OSC
     return osc;
 }
