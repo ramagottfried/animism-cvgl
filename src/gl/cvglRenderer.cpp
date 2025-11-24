@@ -1,29 +1,23 @@
 #include "cvglRenderer.hpp"
+#include "cvglStandardObject.h" // Include the concrete object types
+#include "cvglLineObject.h"
 
-// --- Initialization and Shader Management ---
+// --- Core Lifecycle & Shader Management ---
+// This part is mostly correct, so we'll keep it as is.
 bool cvglRenderer::init(const std::string& shader_dir_path)
 {
-    // Ensure the path has a trailing slash for correct concatenation
     std::string base_path = shader_dir_path;
     if (!base_path.empty() && base_path.back() != '/') {
         base_path += '/';
     }
-
-    // Load default shaders and register them by name
     registerShader("screen", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "crop_fragment.fs"));
     registerShader("line", std::make_unique<cvglShader>(base_path + "thick_line.vs", base_path + "thick_line.fs", base_path + "thick_line.gs"));
     registerShader("solid", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "solid_color.fs"));
+    registerShader("line_extrude", std::make_unique<cvglShader>(base_path + "line_extrude.vs", base_path + "solid_color.fs"));
 
-    // Check if defaults loaded correctly
-    if (!getShader("screen") || !getShader("line") || !getShader("solid")) {
-        std::cerr << "FATAL: cvglRenderer failed to load its default shaders." << std::endl;
+    if (!getShader("screen") || !getShader("line") || !getShader("solid") || !getShader("line_extrude")) {
+        std::cerr << "FATAL: cvglRenderer failed to load one or more default shaders." << std::endl;
         return false;
-    }
-
-    // Set default texture unit for the default screen shader
-    if (auto* screen_shader = getShader("screen")) {
-        screen_shader->use();
-        screen_shader->setInt("framebuffer_tex", 0);
     }
     return true;
 }
@@ -39,13 +33,15 @@ void cvglRenderer::registerShader(const std::string& name, std::unique_ptr<cvglS
 
 cvglShader* cvglRenderer::getShader(const std::string& name)
 {
-    if (m_shaders.count(name)) {
-        return m_shaders.at(name).get();
+    auto it = m_shaders.find(name);
+    if (it != m_shaders.end()) {
+        return it->second.get();
     }
     return nullptr;
 }
 
-// --- Drawable Registration and Property Setters  ---
+
+// --- Drawable Management (The Factory) ---
 void cvglRenderer::registerDrawable(
     const std::string& name,
     DrawingStyle style,
@@ -55,92 +51,262 @@ void cvglRenderer::registerDrawable(
     int draw_order,
     const std::string& shader_name)
 {
-    m_drawables[name].name = name;
-    m_drawables[name].style = style;
-    m_drawables[name].color = default_color;
-    m_drawables[name].enabled = enabled_by_default;
-    m_drawables[name].draw_mode = (style == DrawingStyle::LINE) ? GL_LINES : GL_TRIANGLES;
-    m_drawables[name].is_static = is_static;
-    m_drawables[name].draw_order = draw_order;
+    Drawable& d = m_drawables[name];
+    d.name = name;
+    d.style = style;
+    d.color = default_color;
+    d.enabled = enabled_by_default;
+    d.draw_mode = (style == DrawingStyle::LINE) ? GL_LINES : GL_TRIANGLES;
+    d.is_static = is_static;
+    d.draw_order = draw_order;
+    d.line_width = 1.0f;
 
-    // --- THE FIX: Flexible shader assignment ---
-    // 1. If the user provides a shader name, we ALWAYS respect it.
-    if (!shader_name.empty()) {
-        m_drawables[name].shader_name = shader_name;
+    d.shader_name = shader_name.empty() ? ((style == DrawingStyle::LINE) ? "line" : "solid") : shader_name;
+
+    // === FACTORY LOGIC ===
+    // Create the correct concrete mesh object based on the shader.
+    if (d.shader_name == "line_extrude") {
+        d.mesh = std::make_unique<cvglLineObject>();
+        d.draw_mode = GL_TRIANGLE_STRIP; // This shader requires a triangle strip
     } else {
-        // 2. If not, we provide a sensible default based on the style.
-        m_drawables[name].shader_name = (style == DrawingStyle::LINE) ? "line" : "solid";
+        d.mesh = std::make_unique<cvglStandardObject>();
+        d.draw_mode = (style == DrawingStyle::LINE) ? GL_LINES : GL_TRIANGLES;
     }
+    // =====================
 
-    if (m_drawables[name].shader_name == "solid") {
-        m_drawables[name].texture->setTexture(default_color);
-    }
-
-    // If this is the special "frame" drawable, create its full-screen quad now.
+    // Special case for the full-screen quad used for video frames
     if (name == "frame")
     {
-        Drawable& d = m_drawables.at(name);
-        d.mesh->clear();
-
-        cvglVertex v1 = {{-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}}; // Top-Left
-        cvglVertex v2 = {{ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}}; // Top-Right
-        cvglVertex v3 = {{ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}}; // Bottom-Right
-        cvglVertex v4 = {{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}}; // Bottom-Left
-
-        // Triangle 1
-        d.mesh->addVertex(v1);
-        d.mesh->addVertex(v2);
-        d.mesh->addVertex(v3);
-
-        // Triangle 2
-        d.mesh->addVertex(v3);
-        d.mesh->addVertex(v4);
-        d.mesh->addVertex(v1);
+        if (auto* standard_mesh = dynamic_cast<cvglStandardObject*>(d.mesh.get()))
+        {
+            standard_mesh->addVertex({-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}); // Top-Left
+            standard_mesh->addVertex({ 1.0f,  1.0f, 0.0f}, {1.0f, 0.0f}); // Top-Right
+            standard_mesh->addVertex({ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}); // Bottom-Right
+            standard_mesh->addVertex({ 1.0f, -1.0f, 0.0f}, {1.0f, 1.0f}); // Bottom-Right
+            standard_mesh->addVertex({-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f}); // Bottom-Left
+            standard_mesh->addVertex({-1.0f,  1.0f, 0.0f}, {0.0f, 0.0f}); // Top-Left
+            standard_mesh->upload(); // Upload the static geometry once
+        }
     }
-
     m_draw_order_dirty = true;
 }
 
-// --- The Draw Call ---
-void cvglRenderer::draw(const glm::mat4& transform, int windowHeight)
+void cvglRenderer::draw(const glm::mat4& transform, float aspectRatio, int windowHeight)
 {
     if (m_draw_order_dirty) {
         sortDrawables();
     }
-
+    // --- PERFORMANCE FIX: All std::cout calls have been removed from this loop ---
     for (const auto* d : m_draw_order_cache)
     {
-        if (!d->enabled || d->mesh->getVertexCount() == 0) continue;
+        if (!d->enabled || !d->mesh || d->mesh->getVertexCount() == 0) continue;
 
-        cvglShader* current_shader = getShader(d->shader_name);
-        if (!current_shader) {
-            std::cerr << "Warning: Drawable '" << d->name << "' requested missing shader '" << d->shader_name << "'. Skipping." << std::endl;
+        if (d->style == DrawingStyle::FILLED && d->mesh->getIndexCount() == 0 && d->name != "frame") {
             continue;
         }
+
+        cvglShader* current_shader = getShader(d->shader_name);
+        if (!current_shader) continue;
 
         current_shader->use();
         current_shader->setMat4("transform_matrix", transform);
 
-        // --- THE FIX: Simplified, generic uniform setting ---
-        if (d->shader_name == "line") {
-            current_shader->setVec4("line_color", d->color[0], d->color[1], d->color[2], d->color[3]);
-            float height = (windowHeight > 0) ? (float)windowHeight : 720.0f;
-            float normalized_thickness = d->line_width / height;
-            current_shader->setFloat("line_thickness", normalized_thickness);
+        if (d->shader_name == "line_extrude") {
+            current_shader->setVec4("solid_color", d->color[0], d->color[1], d->color[2], d->color[3]);
+            float normalized_thickness = d->line_width / ((float)windowHeight / 2.0f);
+            current_shader->setFloat("line_width", normalized_thickness);
+            current_shader->setFloat("aspect_ratio", aspectRatio);
         }
         else if (d->shader_name == "solid") {
             current_shader->setVec4("solid_color", d->color[0], d->color[1], d->color[2], d->color[3]);
         }
         else if (d->shader_name == "screen") {
-            // Any drawable using the 'screen' shader will have its texture bound.
             d->texture->bind();
         }
-        // You could add `else if` blocks for other custom shaders here.
+        else if (d->shader_name == "line") {
+            current_shader->setVec4("line_color", d->color[0], d->color[1], d->color[2], d->color[3]);
+            float normalized_thickness = d->line_width / ((float)windowHeight / 2.0f);
+            current_shader->setFloat("line_width", normalized_thickness);
+            current_shader->setFloat("aspect_ratio", aspectRatio);
+        }
 
-        d->mesh->upload();
         d->mesh->draw(d->draw_mode);
     }
 }
+
+// --- Geometry Updaters (Decoupled and Specialized) ---
+
+void cvglRenderer::updateNormalized(const std::string& name, const std::vector<cv::Point2f>& ndc_points, bool closed)
+{
+    auto it = m_drawables.find(name);
+    if (it == m_drawables.end()) return;
+    Drawable& d = it->second;
+    if (!d.enabled || !d.mesh) return;
+
+    // Safely downcast to the standard object to call its specific methods
+    if (auto* standard_mesh = dynamic_cast<cvglStandardObject*>(d.mesh.get()))
+    {
+        //standard_mesh->clear();
+        if (d.style == DrawingStyle::LINE) {
+            if (ndc_points.size() < 2) return;
+            for (size_t i = 0; i < ndc_points.size() - 1; ++i) {
+                standard_mesh->addVertex({ndc_points[i].x, ndc_points[i].y, 0.f}, {0.f, 0.f});
+                standard_mesh->addVertex({ndc_points[i+1].x, ndc_points[i+1].y, 0.f}, {0.f, 0.f});
+            }
+            if (closed) {
+                standard_mesh->addVertex({ndc_points.back().x, ndc_points.back().y, 0.f}, {0.f, 0.f});
+                standard_mesh->addVertex({ndc_points.front().x, ndc_points.front().y, 0.f}, {0.f, 0.f});
+            }
+        } else { // FILLED
+            for (const auto& p : ndc_points) {
+                standard_mesh->addVertex({p.x, p.y, 0.0f}, {0.0f, 0.0f});
+            }
+            standard_mesh->triangulate();
+        }
+ //       standard_mesh->upload(); // Upload the new data to the GPU
+    }
+}
+
+void cvglRenderer::updateWithThickLine(const std::string& name, const std::vector<cv::Point2f>& ndc_points, bool closed)
+{
+    auto it = m_drawables.find(name);
+    if (it == m_drawables.end() || ndc_points.size() < 2) return;
+    Drawable& d = it->second;
+    if (!d.enabled || !d.mesh) return;
+
+    std::vector<LineVertex> vertices;
+    vertices.reserve(ndc_points.size() * 2 + (closed ? 2 : 0));
+
+    for (size_t i = 0; i < ndc_points.size(); ++i) {
+        glm::vec2 current = { ndc_points[i].x, ndc_points[i].y };
+        glm::vec2 prev = (i > 0) ? glm::vec2{ndc_points[i-1].x, ndc_points[i-1].y} : current;
+        glm::vec2 next = (i < ndc_points.size() - 1) ? glm::vec2{ndc_points[i+1].x, ndc_points[i+1].y} : current;
+
+        if (closed) {
+            prev = (i == 0) ? glm::vec2{ndc_points.back().x, ndc_points.back().y} : glm::vec2{ndc_points[i-1].x, ndc_points[i-1].y};
+            next = (i == ndc_points.size() - 1) ? glm::vec2{ndc_points.front().x, ndc_points.front().y} : glm::vec2{ndc_points[i+1].x, ndc_points[i+1].y};
+        }
+        vertices.push_back({ prev, current, next, -1.0f });
+        vertices.push_back({ prev, current, next,  1.0f });
+    }
+    if (closed && !vertices.empty()) { // Close the loop for triangle strip
+        vertices.push_back(vertices[0]);
+        vertices.push_back(vertices[1]);
+    }
+
+    // Safely downcast to call the specialized upload method
+    if (auto* line_mesh = dynamic_cast<cvglLineObject*>(d.mesh.get())) {
+        line_mesh->addVertices(vertices);
+    }
+}
+
+void cvglRenderer::uploadAllDynamic()
+{
+    for (auto const& [name, d] : m_drawables) {
+        if (!d.is_static && d.mesh) {
+            d.mesh->upload();
+        }
+    }
+}
+
+// --- Delegating Updaters ---
+// These functions convert data and then call one of the core updaters above.
+
+void cvglRenderer::update(const std::string& name, const std::vector<cv::Point2f>& points, float half_w, float half_h, float resize_factor, /* float aspect_ratio, */ bool closed)
+{
+    auto it = m_drawables.find(name);
+    if (it == m_drawables.end() || !it->second.mesh) return;
+    Drawable& d = it->second;
+
+    std::vector<cv::Point2f> ndc_points;
+    ndc_points.reserve(points.size());
+    const float frame_width = half_w * 2.0f;
+    const float frame_height = half_h * 2.0f;
+
+    for(const auto& p : points) {
+        float ndc_x = (p.x / frame_width) * 2.f - 1.f;
+        float ndc_y = 1.f - (p.y / frame_height) * 2.f; // Invert Y
+        ndc_points.emplace_back(ndc_x, ndc_y);
+    }
+
+    // 3. Dispatch to the correct specialized updater based on the mesh type.
+    //    This makes the renderer robust and flexible.
+    if (dynamic_cast<cvglLineObject*>(d.mesh.get()))
+    {
+        this->updateWithThickLine(name, ndc_points, closed);
+    }
+    else if (dynamic_cast<cvglStandardObject*>(d.mesh.get()))
+    {
+        this->updateNormalized(name, ndc_points, closed);
+    }
+}
+
+void cvglRenderer::update(const std::string& name, const cv::Mat& points, float half_w, float half_h, float resize_factor, /* float aspect_ratio, */ bool closed)
+{
+    if (points.empty()) return;
+    std::vector<cv::Point2f> pixel_points;
+    pixel_points.reserve(points.total());
+    for (int i = 0; i < points.total(); ++i) {
+        pixel_points.push_back(points.at<cv::Point2f>(i));
+    }
+    // Remove the argument from the call to the other update function.
+    this->update(name, pixel_points, half_w, half_h, resize_factor, closed);
+}
+
+
+void cvglRenderer::updateWithQuad(const std::string& name, const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)
+{
+    auto it = m_drawables.find(name);
+    if (it == m_drawables.end()) return;
+    Drawable& d = it->second;
+    if (!d.enabled || !d.mesh) return;
+
+    if (auto* standard_mesh = dynamic_cast<cvglStandardObject*>(d.mesh.get()))
+    {
+        standard_mesh->clear();
+        float left = normalized_rect.x * 2.0f - 1.0f;
+        float right = (normalized_rect.x + normalized_rect.width) * 2.0f - 1.0f;
+        float top = 1.0f - (normalized_rect.y * 2.0f);
+        float bottom = 1.0f - ((normalized_rect.y + normalized_rect.height) * 2.0f);
+
+        float u1 = tex_coords.x, v1 = tex_coords.y;
+        float u2 = tex_coords.x + tex_coords.width, v2 = tex_coords.y + tex_coords.height;
+
+        standard_mesh->addVertex({left, bottom, 0.0f}, {u1, v2});
+        standard_mesh->addVertex({right, bottom, 0.0f}, {u2, v2});
+        standard_mesh->addVertex({right, top, 0.0f}, {u2, v1});
+        standard_mesh->addVertex({right, top, 0.0f}, {u2, v1});
+        standard_mesh->addVertex({left, top, 0.0f}, {u1, v1});
+        standard_mesh->addVertex({left, bottom, 0.0f}, {u1, v2});
+        standard_mesh->upload();
+    }
+}
+
+void cvglRenderer::updateWithBezier(const std::string& name, const std::vector<cv::Point2f>& control_points, int resolution)
+{
+    if (control_points.size() != 4) return;
+    std::vector<cv::Point2f> ndc_points;
+    ndc_points.reserve(resolution + 1);
+    for (int i = 0; i <= resolution; ++i) {
+        float t = static_cast<float>(i) / static_cast<float>(resolution);
+        float one_minus_t = 1.0f - t;
+        cv::Point2f p = (one_minus_t * one_minus_t * one_minus_t) * control_points[0] +
+                      (3.0f * one_minus_t * one_minus_t * t) * control_points[1] +
+                      (3.0f * one_minus_t * t * t) * control_points[2] +
+                      (t * t * t) * control_points[3];
+        ndc_points.emplace_back(p.x * 2.f - 1.f, p.y * 2.f - 1.f);
+    }
+    this->updateNormalized(name, ndc_points, false);
+}
+
+
+// --- Property Setters & Helpers ---
+void cvglRenderer::setEnabled(const std::string& name, bool is_enabled) { if (m_drawables.count(name)) m_drawables[name].enabled = is_enabled; }
+void cvglRenderer::setColor(const std::string& name, const std::vector<float>& color) { if (m_drawables.count(name)) m_drawables[name].color = color; }
+void cvglRenderer::setStyle(const std::string& name, const DrawingStyle style) { if (m_drawables.count(name)) m_drawables[name].style = style; }
+void cvglRenderer::setLineWidth(const std::string& name, float width) { if (m_drawables.count(name)) m_drawables[name].line_width = width; }
+void cvglRenderer::setTexture(const std::string& name, const cv::Mat& mat) { if (m_drawables.count(name)) m_drawables[name].texture->setTexture(mat); }
+void cvglRenderer::clearDynamic() const { for (auto const& [name, d] : m_drawables) { if (!d.is_static && d.mesh) d.mesh->clear(); } }
 
 void cvglRenderer::sortDrawables()
 {
@@ -149,205 +315,8 @@ void cvglRenderer::sortDrawables()
     for (auto& pair : m_drawables) {
         m_draw_order_cache.push_back(&pair.second);
     }
-
-    std::sort(m_draw_order_cache.begin(), m_draw_order_cache.end(),
-        [](const Drawable* a, const Drawable* b) {
-            return a->draw_order < b->draw_order;
-        });
-
+    std::sort(m_draw_order_cache.begin(), m_draw_order_cache.end(), [](const Drawable* a, const Drawable* b) {
+        return a->draw_order < b->draw_order;
+    });
     m_draw_order_dirty = false;
 }
-
-// --- Property Setters (Unchanged) ---
-void cvglRenderer::setEnabled(const std::string& name, bool is_enabled) { if (m_drawables.count(name)) m_drawables[name].enabled = is_enabled; }
-
-void cvglRenderer::setColor(const std::string& name, const std::vector<float>& color) {
-    if (m_drawables.count(name)) {
-        m_drawables[name].color = color;
-        if (m_drawables[name].shader_name == "solid") {
-            m_drawables[name].texture->setTexture(color);
-        }
-    }
-}
-void cvglRenderer::setStyle(const std::string& name, const DrawingStyle style) { if (m_drawables.count(name)) { m_drawables[name].style = style; } }
-void cvglRenderer::setLineWidth(const std::string& name, float width) { if (m_drawables.count(name)) m_drawables[name].line_width = width; }
-void cvglRenderer::clearDynamic() const { for (auto& pair : m_drawables) { if (!pair.second.is_static) pair.second.mesh->clear(); } }
-
-void cvglRenderer::setTexture(const std::string& name, const cv::Mat& mat) {
-    if (m_drawables.count(name)) {
-        m_drawables[name].texture->setTexture(mat);
-    }
-}
-
-// This function now expects points that are ALREADY in NDC [-1, 1] space.
-// It no longer performs any coordinate conversion.
-void cvglRenderer::updateNormalized(
-    const std::string& name,
-    const std::vector<cv::Point2f>& ndc_points,
-    bool closed)
-{
-    // --- Guard Clauses ---
-    if (!m_drawables.count(name) || ndc_points.empty()) return;
-    Drawable& d = m_drawables.at(name);
-    if (!d.enabled) return;
-
-    // --- Geometry Generation ---
-    if (d.style == DrawingStyle::LINE)
-    {
-        if (ndc_points.size() < 2) return;
-        for (size_t i = 0; i < ndc_points.size() - 1; ++i)
-        {
-            const auto& p1 = ndc_points[i];
-            const auto& p2 = ndc_points[i+1];
-            d.mesh->addVertex(cvglVertex({{p1.x, p1.y, 0.f}, {0.f, 0.f}}));
-            d.mesh->addVertex(cvglVertex({{p2.x, p2.y, 0.f}, {0.f, 0.f}}));
-        }
-        if (closed && ndc_points.size() > 1)
-        {
-            const auto& p_last = ndc_points.back();
-            const auto& p_first = ndc_points.front();
-            d.mesh->addVertex(cvglVertex({{p_last.x, p_last.y, 0.f}, {0.f, 0.f}}));
-            d.mesh->addVertex(cvglVertex({{p_first.x, p_first.y, 0.f}, {0.f, 0.f}}));
-        }
-    }
-    else // FILLED
-    {
-        for (const auto& p : ndc_points) {
-            d.mesh->addVertex(cvglVertex({{p.x, p.y, 0.0f}, {0.0f, 0.0f}}));
-        }
-        d.mesh->triangulate();
-    }
-}
-
-// This function (for analysis data) now converts directly to NDC,
-// preserving the Y-axis orientation relative to the video frame.
-void cvglRenderer::update(
-    const std::string& name,
-    const std::vector<cv::Point2f>& points,
-    float half_w,
-    float half_h,
-    float resize_factor,
-    float aspect_ratio,
-    bool closed)
-{
-    std::vector<cv::Point2f> ndc_points;
-    ndc_points.reserve(points.size());
-    const float frame_width = half_w * 2.0f;
-    const float frame_height = half_h * 2.0f;
-
-    for(const auto& p : points) {
-        float ndc_x = (p.x / frame_width) * 2.f - 1.f;
-        // This formula keeps y=0 at the top of the screen.
-        float ndc_y = 1.f - (p.y / frame_height) * 2.f;
-        ndc_points.emplace_back(ndc_x, ndc_y);
-    }
-    // Call the new, simpler updateNormalized
-    this->updateNormalized(name, ndc_points, closed);
-}
-
-// This function (for Lua Bezier curves) now converts directly to NDC,
-// inverting the Y-axis to match the Lua coordinate system.
-void cvglRenderer::updateWithBezier(
-    const std::string& name,
-    const std::vector<cv::Point2f>& control_points,
-    int resolution)
-{
-    if (control_points.size() != 4) return;
-
-    std::vector<cv::Point2f> ndc_points;
-    ndc_points.reserve(resolution + 1);
-
-    for (int i = 0; i <= resolution; ++i)
-    {
-        float t = static_cast<float>(i) / static_cast<float>(resolution);
-        float one_minus_t = 1.0f - t;
-
-        // Cubic Bezier formula
-        cv::Point2f p = (one_minus_t * one_minus_t * one_minus_t) * control_points[0] +
-                      (3.0f * one_minus_t * one_minus_t * t) * control_points[1] +
-                      (3.0f * one_minus_t * t * t) * control_points[2] +
-                      (t * t * t) * control_points[3];
-
-        // Convert the generated [0,1] point to NDC, inverting Y
-        float ndc_x = p.x * 2.f - 1.f;
-        float ndc_y = p.y * 2.f - 1.f; // This formula makes y=0 the bottom of the screen
-        ndc_points.emplace_back(ndc_x, ndc_y);
-    }
-
-    // A Bezier curve is an open line, so 'closed' is always false.
-    this->updateNormalized(name, ndc_points, false);
-}
-
-// Also update the other update overloads to match the new pattern
-void cvglRenderer::update(
-    const std::string& name,
-    const cv::Mat& points,
-    float half_w,
-    float half_h,
-    float resize_factor,
-    float aspect_ratio,
-    bool closed)
-{
-    if (!m_drawables.count(name) || points.empty()) return;
-
-    std::vector<cv::Point2f> pixel_points;
-    pixel_points.reserve(points.total());
-     for (int i = 0; i < points.total(); ++i) {
-        pixel_points.push_back(points.at<cv::Point2f>(i));
-    }
-    // Delegate to the main update function which now handles the correct conversion
-    this->update(name, pixel_points, half_w, half_h, resize_factor, aspect_ratio, closed);
-}
-
-// You can likely remove the updateNormalized(cv::Mat) overload now,
-// as it's no longer used and adds complexity. If you keep it, it would also
-// need to be updated to convert to NDC.
-
-
-
-// This function allows for drawing pre-defined textured quads.
-void cvglRenderer::updateWithQuad(const std::string& name, const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)
-{
-    if (!m_drawables.count(name)) return;
-
-    Drawable& d = m_drawables.at(name);
-    if (!d.enabled) return;
-
-    // Convert normalized [0,1] rect to NDC [-1,1]
-    float left = normalized_rect.x * 2.0f - 1.0f;
-    float right = (normalized_rect.x + normalized_rect.width) * 2.0f - 1.0f;
-    // Invert Y for OpenGL coordinate system
-    float top = 1.0f - (normalized_rect.y * 2.0f);
-    float bottom = 1.0f - ((normalized_rect.y + normalized_rect.height) * 2.0f);
-
-    // Get texture coordinates
-    float u1 = tex_coords.x;
-    float v1 = tex_coords.y;
-    float u2 = tex_coords.x + tex_coords.width;
-    float v2 = tex_coords.y + tex_coords.height;
-
-    // Triangle 1
-    d.mesh->addVertex(cvglVertex({{left, bottom, 0.0f}, {u1, v2}}));
-    d.mesh->addVertex(cvglVertex({{right, bottom, 0.0f}, {u2, v2}}));
-    d.mesh->addVertex(cvglVertex({{right, top, 0.0f}, {u2, v1}}));
-
-    // Triangle 2
-    d.mesh->addVertex(cvglVertex({{right, top, 0.0f}, {u2, v1}}));
-    d.mesh->addVertex(cvglVertex({{left, top, 0.0f}, {u1, v1}}));
-    d.mesh->addVertex(cvglVertex({{left, bottom, 0.0f}, {u1, v2}}));
-}
-
-// This is a "power-user" function to directly add raw vertex data.
-void cvglRenderer::update(const std::string& name, const std::vector<cvglVertex>& vertices)
-{
-    if (!m_drawables.count(name)) return;
-
-    Drawable& d = m_drawables.at(name);
-    if (!d.enabled) return;
-
-    for (const auto& vertex : vertices)
-    {
-        d.mesh->addVertex(vertex);
-    }
-}
-

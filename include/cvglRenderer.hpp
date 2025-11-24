@@ -1,24 +1,25 @@
 #pragma once
 
-#include "cvglObject.hpp"
+#include "cvglObjectBase.h" // The abstract base class for all renderable meshes
 #include "cvglTexture.hpp"
 #include "cvglShader.hpp"
-#include "cvglHelperFunctions.hpp"
-#include "cvglConversions.hpp"
-
+#include <glm/glm.hpp>
+#include <opencv2/opencv.hpp>
 #include <string>
 #include <vector>
 #include <unordered_map>
 #include <memory>
 
+// Defines the rendering style for standard objects (lines vs. filled polygons)
 enum class DrawingStyle {
     FILLED,
     LINE
 };
 
+// A struct holding all state for a single renderable entity.
 struct Drawable {
     std::string name;
-    std::unique_ptr<cvglObject> mesh;
+    std::unique_ptr<cvglObjectBase> mesh; // Polymorphic pointer to the mesh object
     std::unique_ptr<cvglTexture> texture;
     bool enabled = false;
     std::vector<float> color;
@@ -29,15 +30,17 @@ struct Drawable {
     int draw_order = 0;
     std::string shader_name;
 
-    Drawable() : mesh(std::make_unique<cvglObject>()), texture(std::make_unique<cvglTexture>()) {}
+    // The mesh is initialized to nullptr and created by the renderer's factory method.
+    Drawable() : mesh(nullptr), texture(std::make_unique<cvglTexture>()) {}
 };
 
 class cvglRenderer {
 public:
     // --- Core Lifecycle ---
     bool init(const std::string& shader_dir_path);
-    void draw(const glm::mat4& transform, int windowHeight);
+    void draw(const glm::mat4& transform, float aspectRatio, int windowHeight);
     void clearDynamic() const;
+    void uploadAllDynamic();
 
     // --- Shader Management ---
     void registerShader(const std::string& name, std::unique_ptr<cvglShader> shader);
@@ -70,7 +73,6 @@ public:
         float half_w,
         float half_h,
         float resize_factor,
-        float aspect_ratio,
         bool closed
     );
 
@@ -81,34 +83,36 @@ public:
         float half_w,
         float half_h,
         float resize_factor,
-        float aspect_ratio,
         bool closed
     );
 
-    // For pre-converted NDC data (the new "base" updater)
+    // For pre-converted NDC data (the "base" updater for standard objects)
     void updateNormalized(
         const std::string& name,
         const std::vector<cv::Point2f>& ndc_points,
         bool closed
     );
 
-    // For Lua-driven Bezier curves
+    // For high-performance thick lines using the vertex extrusion shader
+    void updateWithThickLine(
+        const std::string& name,
+        const std::vector<cv::Point2f>& ndc_points,
+        bool closed
+    );
+
+    // For Lua-driven Bezier curves (delegates to updateNormalized)
     void updateWithBezier(
         const std::string& name,
         const std::vector<cv::Point2f>& control_points,
         int resolution
     );
 
-    // For drawing textured quads
+    // For drawing textured quads (delegates to cvglStandardObject)
     void updateWithQuad(
         const std::string& name,
         const cv::Rect2f& normalized_rect,
         const cv::Rect2f& tex_coords = cv::Rect2f(0.f, 0.f, 1.f, 1.f)
     );
-
-    // For power-users wanting to add raw vertex data
-    void update(const std::string& name, const std::vector<cvglVertex>& vertices);
-
 
 private:
     void sortDrawables();
@@ -116,7 +120,7 @@ private:
     std::unordered_map<std::string, std::unique_ptr<cvglShader>> m_shaders;
     std::unordered_map<std::string, Drawable> m_drawables;
 
-    std::vector<Drawable*> m_draw_order_cache;
+    // Cache for sorted drawables to avoid re-sorting every frame
+    std::vector<const Drawable*> m_draw_order_cache;
     bool m_draw_order_dirty = false;
-
 };

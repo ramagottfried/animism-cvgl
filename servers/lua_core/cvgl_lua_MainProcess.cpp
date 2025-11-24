@@ -154,7 +154,7 @@ void cvgl_lua_MainProcess::initObjs()
     m_renderer->registerDrawable("frame", DrawingStyle::FILLED, {1,1,1,1}, true, true, 0, "screen");
     m_renderer->registerDrawable("textured_contour", DrawingStyle::FILLED, {1,1,1,1}, false, false, 6, "screen");
     m_renderer->registerDrawable("auto_contour", DrawingStyle::FILLED, {0.25, 0.5, 1.0, 0.125}, false, false, 5);
-    m_renderer->registerDrawable("auto_hull",    DrawingStyle::LINE,   {1.0, 0.0, 1.0, 1.0},   true, false, 10);
+    m_renderer->registerDrawable("auto_hull", DrawingStyle::LINE, {1.0, 0.0, 1.0, 1.0}, true, false, 10, "line_extrude");
     m_renderer->registerDrawable("auto_minrect", DrawingStyle::LINE,   {1.0, 1.0, 1.0, 0.9},   true, false, 11);
     m_renderer->registerDrawable("lua_shape", DrawingStyle::LINE, {1.0, 1.0, 0.0, 1.0}, true, false, 15);
     m_renderer->registerDrawable("lua_bezier", DrawingStyle::LINE, {0.0, 1.0, 1.0, 1.0}, true, false, 16);
@@ -171,17 +171,28 @@ void cvgl_lua_MainProcess::analysisToGL(const AnalysisData &analysis)
 
     for (size_t i = 0; i < analysis.contour_idx.size(); ++i)
     {
-        m_renderer->update("auto_hull", analysis.hullP_vec[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+        // --- High-Quality Hull Rendering ---
+        const cv::Mat& hull_mat = analysis.hullP_vec[i];
+        std::vector<cv::Point2f> hull_points;
+        hull_points.reserve(hull_mat.total());
+
+        for(int j = 0; j < hull_mat.total(); ++j) {
+            hull_points.push_back(hull_mat.at<cv::Point2f>(j));
+        }
+
+        m_renderer->update("auto_hull", hull_points, analysis.halfW, analysis.halfH, m_resize, true);
+
+        // --- Standard Rendering for Other Shapes ---
         cv::Point2f rectPts[4];
         analysis.minRect_vec[i].points(rectPts);
         std::vector<cv::Point2f> rectVec(rectPts, rectPts + 4);
-        m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
-        m_renderer->update("auto_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+        m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, true);
+        m_renderer->update("auto_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
 
         if (m_frames.count(1) && !m_frames[1].empty())
         {
             m_renderer->setTexture("textured_contour", m_frames[1].getMat(cv::ACCESS_READ));
-            m_renderer->update("textured_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, context.getAspectRatio(), true);
+            m_renderer->update("textured_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
             m_renderer->setEnabled("textured_contour", true);
         }
         else
@@ -195,6 +206,7 @@ void cvgl_lua_MainProcess::analysisToGL(const AnalysisData &analysis)
         m_renderer->setEnabled("textured_contour", false);
     }
 }
+
 
 // --- Thread Callbacks & Processing ---
 
@@ -345,6 +357,8 @@ void cvgl_lua_MainProcess::draw()
 
     if (!context.isActive() || !objects_initialized) return;
 
+    m_renderer->uploadAllDynamic();
+
     context.bindDefaultFramebuffer();
     context.clear();
 
@@ -376,7 +390,7 @@ void cvgl_lua_MainProcess::draw()
             screen_shader->setVec2("drawRange_x", m_drawRange_x);
         }
 
-        m_renderer->draw(context.getTransform(), context.getWindowHeight());
+        m_renderer->draw(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
     }
 
     context.drawAndPoll();
