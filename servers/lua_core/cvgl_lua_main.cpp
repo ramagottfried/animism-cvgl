@@ -25,7 +25,7 @@ int main(int argc, char* argv[])
     app.run();
 
     // 3. Clean up.
-    app.close();
+    app.stop();
 
     return 0;
 }

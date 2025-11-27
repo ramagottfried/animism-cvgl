@@ -18,16 +18,21 @@
 #include <fstream>
 #include <iostream>
 #include <glm/gtx/string_cast.hpp>
+#include "RendererTags.h"
 
 using json = nlohmann::json;
 
 using namespace std;
+using namespace cvgl;
 // --- Public API Implementation ---
 
 bool cvgl_lua_MainProcess::init(const std::string& configPath)
 {
     if (!loadConfiguration(configPath)) return false;
     if (!setupCameraProviders()) return false;
+
+    initMainParamHandlers();
+    initCVParamHandlers();
 
     m_renderer = std::make_unique<cvglRenderer>();
 
@@ -46,7 +51,7 @@ void cvgl_lua_MainProcess::run()
     }
 }
 
-void cvgl_lua_MainProcess::close()
+void cvgl_lua_MainProcess::stop()
 {
     for (auto& cam : m_camera_providers)
     {
@@ -151,14 +156,14 @@ bool cvgl_lua_MainProcess::setupCameraProviders()
 void cvgl_lua_MainProcess::initObjs()
 {
     // Register Drawables with explicit draw order
-    m_renderer->registerDrawable("frame", DrawingStyle::FILLED, {1,1,1,1}, true, true, 0, "screen");
-    m_renderer->registerDrawable("textured_contour", DrawingStyle::FILLED, {1,1,1,1}, false, false, 6, "screen");
-    m_renderer->registerDrawable("auto_contour", DrawingStyle::FILLED, {0.25, 0.5, 1.0, 0.125}, false, false, 5);
-    m_renderer->registerDrawable("auto_hull", DrawingStyle::LINE, {1.0, 0.0, 1.0, 1.0}, true, false, 10, "line_extrude");
-    m_renderer->registerDrawable("auto_minrect", DrawingStyle::LINE,   {1.0, 1.0, 1.0, 0.9},   true, false, 11);
-    m_renderer->registerDrawable("lua_shape", DrawingStyle::LINE, {1.0, 1.0, 0.0, 1.0}, true, false, 15);
-    m_renderer->registerDrawable("lua_bezier", DrawingStyle::LINE, {0.0, 1.0, 1.0, 1.0}, true, false, 16);
-    m_renderer->registerDrawable("defects", DrawingStyle::FILLED, {1.0, 1.0, 0.0, 0.5},   false, false, 20);
+    m_renderer->registerDrawable(tag::Frame, DrawingStyle::FILLED, {1,1,1,1}, true, true, 0, tag::Screen);
+    m_renderer->registerDrawable(tag::TexturedContour, DrawingStyle::FILLED, {1,1,1,1}, false, false, 6, tag::Screen);
+    m_renderer->registerDrawable(tag::AutoContour, DrawingStyle::FILLED, {0.25, 0.5, 1.0, 0.125}, false, false, 5);
+    m_renderer->registerDrawable(tag::AutoHull, DrawingStyle::LINE, {1.0, 0.0, 1.0, 1.0}, true, false, 10, tag::LineExtrude);
+    m_renderer->registerDrawable(tag::AutoMinRect, DrawingStyle::LINE,   {1.0, 1.0, 1.0, 0.9}, true, false, 11, tag::LineExtrude);
+    m_renderer->registerDrawable(tag::LuaShape, DrawingStyle::LINE, {1.0, 1.0, 0.0, 1.0}, true, false, 15);
+    m_renderer->registerDrawable(tag::LuaBezier, DrawingStyle::LINE, {0.0, 1.0, 1.0, 1.0}, true, false, 16);
+    m_renderer->registerDrawable(tag::Defects, DrawingStyle::FILLED, {1.0, 1.0, 0.0, 0.5}, false, false, 20);
 
     objects_initialized = true;
     context.clearColor(0, 0, 0, 1);
@@ -180,30 +185,30 @@ void cvgl_lua_MainProcess::analysisToGL(const AnalysisData &analysis)
             hull_points.push_back(hull_mat.at<cv::Point2f>(j));
         }
 
-        m_renderer->update("auto_hull", hull_points, analysis.halfW, analysis.halfH, m_resize, true);
+        m_renderer->update(tag::AutoHull, hull_points, analysis.halfW, analysis.halfH, m_resize, true);
 
         // --- Standard Rendering for Other Shapes ---
         cv::Point2f rectPts[4];
         analysis.minRect_vec[i].points(rectPts);
         std::vector<cv::Point2f> rectVec(rectPts, rectPts + 4);
-        m_renderer->update("auto_minrect", rectVec, analysis.halfW, analysis.halfH, m_resize, true);
-        m_renderer->update("auto_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
+        m_renderer->update(tag::AutoMinRect, rectVec, analysis.halfW, analysis.halfH, m_resize, true);
+        m_renderer->update(tag::AutoContour, analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
 
         if (m_frames.count(1) && !m_frames[1].empty())
         {
-            m_renderer->setTexture("textured_contour", m_frames[1].getMat(cv::ACCESS_READ));
-            m_renderer->update("textured_contour", analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
-            m_renderer->setEnabled("textured_contour", true);
+            m_renderer->setTexture(tag::TexturedContour, m_frames[1].getMat(cv::ACCESS_READ));
+            m_renderer->update(tag::TexturedContour, analysis.contours[i], analysis.halfW, analysis.halfH, m_resize, true);
+            m_renderer->setEnabled(tag::TexturedContour, true);
         }
         else
         {
-            m_renderer->setEnabled("textured_contour", false);
+            m_renderer->setEnabled(tag::TexturedContour, false);
         }
     }
 
     if (analysis.contour_idx.empty())
     {
-        m_renderer->setEnabled("textured_contour", false);
+        m_renderer->setEnabled(tag::TexturedContour, false);
     }
 }
 
@@ -403,33 +408,40 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC& b)
 {
     for (const auto& [addr, val] : b.getMap())
     {
-        if (addr == "/video/enable") m_draw_frame = val.getInt() > 0;
-        else if (addr == "/analysis/resize") m_resize = val.getFloat();
-        else if (addr == "/video/black") m_draw_black = val.getInt() > 0;
-        else if (addr == "/use/camera") useCameraID(val.getInt());
-        else if (addr == "/brightness") m_brightness = val.getFloat();
-        else if (addr == "/contrast") m_contrast = val.getFloat();
-        else if (addr == "/saturation") m_saturation = val.getFloat();
-        else if (addr == "/gamma") m_gamma = val.getFloat();
-        else if (addr == "/vignette/xyr") setVignette(val.get<float>(0), val.get<float>(1), val.get<float>(2));
-        else if (addr == "/vignette/fadeSize") m_vignette_fadeSize = val.getFloat();
-        else if (addr == "/camera/cutoff") {
-            if (val.size() == 2) {
-                m_drawRange_y.x = val.get<float>(0);
-                m_drawRange_y.y = val.get<float>(1);
-            }
+        // Find the handler in our map (O(1) average time).
+        auto it = m_param_handlers.find(addr);
+        if (it != m_param_handlers.end())
+        {
+            // If found, call the associated lambda function.
+            it->second(val);
         }
-        else if (addr == "/contour/enable") { m_renderer->setEnabled("auto_contour", val.getInt() > 0); }
-        else if (addr == "/contour/color") { m_renderer->setColor("auto_contour", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
-        else if (addr == "/hull/enable") { m_renderer->setEnabled("auto_hull", val.getInt() > 0); }
-        else if (addr == "/hull/color") { m_renderer->setColor("auto_hull", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
-        else if (addr == "/hull/width") { m_renderer->setLineWidth("auto_hull", val.getFloat()); }
-        else if (addr == "/minrect/enable") { m_renderer->setEnabled("auto_minrect", val.getInt() > 0); }
-        else if (addr == "/minrect/color") { m_renderer->setColor("auto_minrect", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
-        else if (addr == "/minrect/width") { m_renderer->setLineWidth("auto_minrect", val.getFloat()); }
-        else if (addr == "/defects/enable") { m_renderer->setEnabled("auto_defects", val.getInt() > 0); }
-        else if (addr == "/defects/color") { m_renderer->setColor("auto_defects", cvgl::getRGBA(const_cast<OSCAtomVector &>(val))); }
     }
+}
+
+void cvgl_lua_MainProcess::initMainParamHandlers()
+{
+    m_param_handlers["/video/enable"] = [this](const auto& v){ m_draw_frame = v.getInt() > 0; };
+    m_param_handlers["/analysis/resize"] = [this](const auto& v){ m_resize = v.getFloat(); };
+    m_param_handlers["/video/black"] = [this](const auto& v){ m_draw_black = v.getInt() > 0; };
+    m_param_handlers["/use/camera"] = [this](const auto& v){ useCameraID(v.getInt()); };
+    m_param_handlers["/brightness"] = [this](const auto& v){ m_brightness = v.getFloat(); };
+    m_param_handlers["/contrast"] = [this](const auto& v){ m_contrast = v.getFloat(); };
+    m_param_handlers["/saturation"] = [this](const auto& v){ m_saturation = v.getFloat(); };
+    m_param_handlers["/gamma"] = [this](const auto& v){ m_gamma = v.getFloat(); };
+    m_param_handlers["/vignette/xyr"] = [this](const auto& v){ setVignette(v.template get<float>(0), v.template get<float>(1), v.template get<float>(2)); };
+    m_param_handlers["/vignette/fadeSize"] = [this](const auto& v){ m_vignette_fadeSize = v.getFloat(); };
+    m_param_handlers["/camera/cutoff"] = [this](const auto& v){ if (v.size() == 2) { m_drawRange_y.x = v.template get<float>(0); m_drawRange_y.y = v.template get<float>(1); } };
+
+    m_param_handlers["/contour/enable"] = [this](const auto& v){ m_renderer->setEnabled(tag::AutoContour, v.getInt() > 0); };
+    m_param_handlers["/contour/color"] = [this](const auto& v){ m_renderer->setColor(tag::AutoContour, cvgl::getRGBA(const_cast<OSCAtomVector&>(v))); };
+    m_param_handlers["/hull/enable"] = [this](const auto& v){ m_renderer->setEnabled(tag::AutoHull, v.getInt() > 0); };
+    m_param_handlers["/hull/color"] = [this](const auto& v){ m_renderer->setColor(tag::AutoHull, cvgl::getRGBA(const_cast<OSCAtomVector&>(v))); };
+    m_param_handlers["/hull/width"] = [this](const auto& v){ m_renderer->setLineWidth(tag::AutoHull, v.getFloat()); };
+    m_param_handlers["/minrect/enable"] = [this](const auto& v){ m_renderer->setEnabled(tag::AutoMinRect, v.getInt() > 0); };
+    m_param_handlers["/minrect/color"] = [this](const auto& v){ m_renderer->setColor(tag::AutoMinRect, cvgl::getRGBA(const_cast<OSCAtomVector&>(v))); };
+    m_param_handlers["/minrect/width"] = [this](const auto& v){ m_renderer->setLineWidth(tag::AutoMinRect, v.getFloat()); };
+    m_param_handlers["/defects/enable"] = [this](const auto& v){ m_renderer->setEnabled(tag::Defects, v.getInt() > 0); };
+    m_param_handlers["/defects/color"] = [this](const auto& v){ m_renderer->setColor(tag::Defects, cvgl::getRGBA(const_cast<OSCAtomVector&>(v))); };
 }
 
 void cvgl_lua_MainProcess::KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods)

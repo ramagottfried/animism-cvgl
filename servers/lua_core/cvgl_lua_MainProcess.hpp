@@ -16,6 +16,7 @@
 #include "cvglProfile.hpp"
 #include "cvglShader.hpp"
 #include "cvglRenderer.hpp"
+#include "MapOSC.hpp"
 
 
 // Forward-declare some classes to keep the header clean
@@ -27,7 +28,7 @@ public:
     // --- Public API ---
     bool init(const std::string& configPath);
     void run();
-    void close();
+    void stop();
 
     // GL context - public for main to access
     cvglContext context;
@@ -36,7 +37,6 @@ private:
     // --- Core Lifecycle & Setup Methods ---
     bool loadConfiguration(const std::string& configPath);
     bool setupCameraProviders();
-    int loadShaders();
     void initObjs();
 
     void draw();
@@ -58,6 +58,12 @@ private:
     void captureFrame(int camera_id = 1, const std::string& filename = "imageCap.png");
     inline void useCameraID(int i) { m_use_camera_id = i; }
     MapOSC dataToMap(const AnalysisData& data);
+
+
+    // The map that will replace the if/else if chain
+    using ParamHandler = std::function<void(const OSCAtomVector&)>;
+    std::unordered_map<std::string, ParamHandler> m_param_handlers;
+    void initMainParamHandlers();
 
     // --- Core Components ---
     std::unique_ptr<LuaShowRunner> m_show_runner;

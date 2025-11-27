@@ -121,7 +121,6 @@ protected:
     cv::UMat m_frame_back;  // For the Camera thread to write to
     std::atomic<bool> m_frame_ready_to_swap = {false};
 
-
     AnalysisData m_prev_data;
 
     cv::UMat m_prev_frame;
@@ -160,4 +159,10 @@ protected:
 
     std::vector<int> m_id_used;
 
+    void initCVParamHandlers();
+
+private:
+
+    using CVParamHandler = std::function<void(const OSCAtomVector&)>;
+    std::unordered_map<std::string, CVParamHandler> m_cv_param_handlers;
 };

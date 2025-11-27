@@ -44,62 +44,60 @@ void cvglCV::signalFrameReady()
 }
 
 
-void cvglCV::setCVParams( MapOSC & b )
+void cvglCV::initCVParamHandlers()
+{
+    m_cv_param_handlers["/use/preprocess"] = [this](const auto& m) {
+        int setProcessIDX = m.template get<int>();
+        if (setProcessIDX != m_use_preprocess) {
+            m_use_preprocess = setProcessIDX;
+            m_prev_frame.release();
+            m_prev_frame = UMat();
+            cout << "setting preprocess to " << m_use_preprocess << endl;
+        }
+    };
+
+    m_cv_param_handlers["/invert"] = [this](const auto& m) { m_invert = m.getInt() > 0; };
+    m_cv_param_handlers["/thresh"] = [this](const auto& m) { m_thresh = m.getFloat(); };
+    m_cv_param_handlers["/parentsonly"] = [this](const auto& m) { m_parents_only = m.getInt() > 0; };
+    m_cv_param_handlers["/canny/min"] = [this](const auto& m) { m_canny_min = m.getFloat(); };
+    m_cv_param_handlers["/canny/max"] = [this](const auto& m) { m_canny_max = m.getFloat(); };
+
+    // Handler for both /size/min and /min_size
+    auto minSizeHandler = [this](const auto& m) {
+        m_minsize = m.getFloat();
+        cout << "received minsize " << m_minsize << endl;
+    };
+    m_cv_param_handlers["/size/min"] = minSizeHandler;
+    m_cv_param_handlers["/min_size"] = minSizeHandler;
+
+    // Handler for both /size/max and /max_size
+    auto maxSizeHandler = [this](const auto& m) { m_maxsize = m.getFloat(); };
+    m_cv_param_handlers["/size/max"] = maxSizeHandler;
+    m_cv_param_handlers["/max_size"] = maxSizeHandler;
+
+    // Handler for both /gauss/sigma and /gauss_sigma
+    auto gaussHandler = [this](const auto& m) {
+        m_gauss_sigma = m.getInt();
+        m_gauss_ksize = (m_gauss_sigma * 5) | 1; // Bitwise OR 1 ensures it's always odd
+    };
+    m_cv_param_handlers["/gauss/sigma"] = gaussHandler;
+    m_cv_param_handlers["/gauss_sigma"] = gaussHandler;
+}
+
+
+void cvglCV::setCVParams(MapOSC& b)
 {
     unique_lock<mutex> lock(m_lock);
 
-    for( auto& msg : b.getMap() )
+    for (const auto& [addr, atom_vec] : b.getMap())
     {
-        const string& addr = msg.first;
-        const OSCAtomVector& m = msg.second;
-        if( addr == "/use/preprocess" )
+        // Find the handler in our map (O(1) average time).
+        auto it = m_cv_param_handlers.find(addr);
+        if (it != m_cv_param_handlers.end())
         {
-            int setProcessIDX = m.get<int>();
-            if( setProcessIDX != m_use_preprocess )
-            {
-                m_use_preprocess = setProcessIDX;
-                m_prev_frame.release();
-                m_prev_frame = UMat();
-                cout << "setting preprocess to " << m_use_preprocess << " " << setProcessIDX << endl;
-
-            }
-
+            // If found, call the associated lambda function.
+            it->second(atom_vec);
         }
-        else if( addr == "/invert" )
-        {
-            m_invert = m.getInt() > 0;
-        }
-        else if( addr == "/thresh" )
-        {
-            m_thresh = m.getFloat();
-        }
-        else if( addr == "/parentsonly" )
-        {
-            m_parents_only = m.getInt() > 0;
-        }
-        else if( addr == "/canny/min" )
-        {
-            m_canny_min = m.getFloat();
-        }
-        else if( addr == "/canny/max" )
-        {
-            m_canny_max = m.getFloat();
-        }
-        else if( addr == "/size/min" || addr == "/min_size")
-        {
-            m_minsize = m.getFloat();
-            cout << "recieved " << m_minsize << endl;
-        }
-        else if( addr == "/size/max" || addr == "/max_size")
-        {
-            m_maxsize = m.getFloat();
-        }
-        else if( addr == "/gauss/sigma" || addr == "/gauss_sigma" )
-        {
-            m_gauss_sigma = m.getInt();
-            m_gauss_ksize = (m_gauss_sigma*5)|1;
-        }
-        
     }
 }
 

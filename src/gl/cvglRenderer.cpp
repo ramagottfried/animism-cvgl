@@ -1,6 +1,9 @@
 #include "cvglRenderer.hpp"
 #include "cvglStandardObject.h" // Include the concrete object types
 #include "cvglLineObject.h"
+#include "RendererTags.h"
+
+using namespace cvgl;
 
 // --- Core Lifecycle & Shader Management ---
 // This part is mostly correct, so we'll keep it as is.
@@ -10,12 +13,12 @@ bool cvglRenderer::init(const std::string& shader_dir_path)
     if (!base_path.empty() && base_path.back() != '/') {
         base_path += '/';
     }
-    registerShader("screen", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "crop_fragment.fs"));
-    registerShader("line", std::make_unique<cvglShader>(base_path + "thick_line.vs", base_path + "thick_line.fs", base_path + "thick_line.gs"));
-    registerShader("solid", std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "solid_color.fs"));
-    registerShader("line_extrude", std::make_unique<cvglShader>(base_path + "line_extrude.vs", base_path + "solid_color.fs"));
+    registerShader(tag::Screen, std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "crop_fragment.fs"));
+    registerShader(tag::Line, std::make_unique<cvglShader>(base_path + "thick_line.vs", base_path + "thick_line.fs", base_path + "thick_line.gs"));
+    registerShader(tag::Solid, std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "solid_color.fs"));
+    registerShader(tag::LineExtrude, std::make_unique<cvglShader>(base_path + "line_extrude.vs", base_path + "solid_color.fs"));
 
-    if (!getShader("screen") || !getShader("line") || !getShader("solid") || !getShader("line_extrude")) {
+    if (!getShader(tag::Screen) || !getShader(tag::Line) || !getShader(tag::Solid) || !getShader(tag::LineExtrude)) {
         std::cerr << "FATAL: cvglRenderer failed to load one or more default shaders." << std::endl;
         return false;
     }
@@ -61,11 +64,11 @@ void cvglRenderer::registerDrawable(
     d.draw_order = draw_order;
     d.line_width = 1.0f;
 
-    d.shader_name = shader_name.empty() ? ((style == DrawingStyle::LINE) ? "line" : "solid") : shader_name;
+    d.shader_name = shader_name.empty() ? ((style == DrawingStyle::LINE) ? tag::Line : tag::Solid) : shader_name;
 
     // === FACTORY LOGIC ===
     // Create the correct concrete mesh object based on the shader.
-    if (d.shader_name == "line_extrude") {
+    if (d.shader_name == tag::LineExtrude) {
         d.mesh = std::make_unique<cvglLineObject>();
         d.draw_mode = GL_TRIANGLE_STRIP; // This shader requires a triangle strip
     } else {
@@ -111,19 +114,19 @@ void cvglRenderer::draw(const glm::mat4& transform, float aspectRatio, int windo
         current_shader->use();
         current_shader->setMat4("transform_matrix", transform);
 
-        if (d->shader_name == "line_extrude") {
+        if (d->shader_name == tag::LineExtrude) {
             current_shader->setVec4("solid_color", d->color[0], d->color[1], d->color[2], d->color[3]);
             float normalized_thickness = d->line_width / ((float)windowHeight / 2.0f);
             current_shader->setFloat("line_width", normalized_thickness);
             current_shader->setFloat("aspect_ratio", aspectRatio);
         }
-        else if (d->shader_name == "solid") {
+        else if (d->shader_name == tag::Solid) {
             current_shader->setVec4("solid_color", d->color[0], d->color[1], d->color[2], d->color[3]);
         }
-        else if (d->shader_name == "screen") {
+        else if (d->shader_name == tag::Screen) {
             d->texture->bind();
         }
-        else if (d->shader_name == "line") {
+        else if (d->shader_name == tag::Line) {
             current_shader->setVec4("line_color", d->color[0], d->color[1], d->color[2], d->color[3]);
             float normalized_thickness = d->line_width / ((float)windowHeight / 2.0f);
             current_shader->setFloat("line_width", normalized_thickness);
