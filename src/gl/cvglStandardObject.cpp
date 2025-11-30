@@ -1,99 +1,117 @@
 #include "cvglStandardObject.h"
 #include "earcut.hpp"
+#include <tuple>
 
-void cvglStandardObject::clear()
-{
-    m_vertices.clear();
-    m_indices.clear();
-    m_current_polygon.clear();
-    m_is_dirty = true;
+cv::Point2f getBezierPoint(const std::vector<cv::Point2f>& points, float t);
 
-    // Reset the counts in the base class as well
-    m_vertex_count = 0;
-    m_index_count = 0;
-}
+ void cvglStandardObject::addVertex(const glm::vec3& pos, const glm::vec2& tex)
+ { m_vertices.emplace_back(pos, tex); }
 
-void cvglStandardObject::addVertex(const glm::vec3& pos, const glm::vec2& tex)
-{
-    m_vertices.push_back({pos, tex});
+void cvglStandardObject::addVertex(const Vertex& v)
+ {
+     m_vertices.push_back(v);
+ }
 
-    // For triangulation, we still need to collect points in a list
-    if (m_current_polygon.empty()) {
-        m_current_polygon.emplace_back();
+ void cvglStandardObject::clear()
+ {
+     m_vertices.clear();
+     m_indices.clear();
+ }
+
+ void cvglStandardObject::upload()
+ {
+     m_vertex_count = m_vertices.size();
+     m_index_count = m_indices.size();
+
+     if (m_vertex_count == 0) return;
+
+     glBindVertexArray(m_VAO);
+
+     glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
+     glBufferData(GL_ARRAY_BUFFER, m_vertices.size() * sizeof(Vertex), m_vertices.data(), GL_DYNAMIC_DRAW);
+
+     if (m_index_count > 0) {
+         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_EBO);
+         glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_indices.size() * sizeof(uint32_t), m_indices.data(), GL_DYNAMIC_DRAW);
+     }
+
+     glEnableVertexAttribArray(0);
+     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, position));
+     glEnableVertexAttribArray(1);
+     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, texcoord));
+
+     glDisableVertexAttribArray(2);
+     glDisableVertexAttribArray(3);
+ }
+
+ void cvglStandardObject::triangulate(const std::vector<std::vector<glm::vec2>>& polygon, uint32_t index_offset)
+ {
+     if (polygon.empty() || polygon.back().size() < 3) {
+         return;
+     }
+ 
+    // Convert the glm::vec2 polygon into the std::tuple format that earcut expects.
+    std::vector<std::vector<std::tuple<double, double>>> polygon_for_earcut;
+    for (const auto& shell : polygon) {
+        std::vector<std::tuple<double, double>> converted_shell;
+        converted_shell.reserve(shell.size());
+        for (const auto& p : shell) {
+            converted_shell.emplace_back(p.x, p.y);
+        }
+        polygon_for_earcut.push_back(std::move(converted_shell));
     }
-    m_current_polygon.back().push_back({(double)pos[0], (double)pos[1]}); // New
-    m_is_dirty = true;
-}
+ 
+     std::vector<uint32_t> local_indices = mapbox::earcut<uint32_t>(polygon_for_earcut);
 
-// The upload function now uses the correct sizeof and offsetof
-void cvglStandardObject::upload()
+     if (!local_indices.empty())
+     {
+         m_indices.reserve(m_indices.size() + local_indices.size());
+         for (uint32_t local_index : local_indices)
+         {
+             m_indices.push_back(local_index + index_offset);
+         }
+     }
+ }
+
+void cvglStandardObject::update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed)
+ {
+    // This method should only ADD geometry. The Scene is responsible for clearing
+    // the object once per frame via the public clear() method.
+    // clear();
+     float frame_width = half_w * 2.f;
+     float frame_height = half_h * 2.f;
+
+     for (const auto& points : polygons) {
+         if (points.size() < 3) continue;
+
+         uint32_t index_offset = m_vertices.size();
+
+         std::vector<std::vector<glm::vec2>> polygon_for_triangulation;
+         std::vector<glm::vec2> shell;
+         for(const auto& p : points) {
+             float ndc_x = (p.x / frame_width) * 2.f - 1.f;
+             float ndc_y = 1.f - (p.y / frame_height) * 2.f; // Invert Y
+             addVertex({ndc_x, ndc_y, 0.0f}, {p.x / frame_width, p.y / frame_height});
+             shell.push_back({ndc_x, ndc_y});
+         }
+         polygon_for_triangulation.push_back(shell);
+
+         triangulate(polygon_for_triangulation, index_offset);
+     }
+ }
+
+void cvglStandardObject::updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)
 {
-    if (!m_is_dirty || m_vertices.empty()) return;
+    clear();
+    float x = normalized_rect.x;
+    float y = normalized_rect.y;
+    float w = normalized_rect.width;
+    float h = normalized_rect.height;
 
-    // Update the public-facing vertex count in the base class
-    m_vertex_count = m_vertices.size();
+    addVertex({x,     y,     0.0f}, {tex_coords.x, tex_coords.y});
+    addVertex({x + w, y,     0.0f}, {tex_coords.x + tex_coords.width, tex_coords.y});
+    addVertex({x,     y + h, 0.0f}, {tex_coords.x, tex_coords.y + tex_coords.height});
+    addVertex({x + w, y + h, 0.0f}, {tex_coords.x + tex_coords.width, tex_coords.y + tex_coords.height});
 
-    // Bind the VAO to "record" the following configuration.
-    glBindVertexArray(m_VAO);
-
-    // 1. Upload Vertex Data
-    glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
-    glBufferData(GL_ARRAY_BUFFER, m_vertices.size() * sizeof(posTexVertex), m_vertices.data(), GL_DYNAMIC_DRAW);
-
-    // 2. Describe Vertex Layout (Attribute Pointers)
-    // This layout is specific to the `posTexVertex` struct.
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(posTexVertex), (void*)offsetof(posTexVertex, position));
-
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(posTexVertex), (void*)offsetof(posTexVertex, texcoord));
-
-    // --- THE PERFORMANCE & VISIBILITY FIX ---
-    // Remove the expensive glGetIntegerv loop.
-    // To ensure this object is self-contained, explicitly disable the attributes
-    // used by other object types. This is a robust and performant solution.
-    glDisableVertexAttribArray(2);
-    glDisableVertexAttribArray(3);
-
-    // 3. Upload Index Data (if any from triangulation)
-    if (!m_indices.empty()) {
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_EBO);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_indices.size() * sizeof(GLuint), m_indices.data(), GL_DYNAMIC_DRAW);
-//        m_index_count = m_indices.size(); // Update index count
-    } else {
-        // Explicitly reset the index count and unbind the EBO from the VAO's state.
-        // This prevents the object from incorrectly trying to use glDrawElements
-        // when it should be using glDrawArrays.
-        //m_index_count = 0;
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-    }
-
-    // Unbind the VAO and reset the dirty flag.
-    glBindVertexArray(0);
-    m_is_dirty = false;
-}
-
-void cvglStandardObject::triangulate()
-{
-    if (m_current_polygon.empty() || m_current_polygon.back().size() < 3) {
-        // Add a check to see if we're skipping due to lack of points
-       // if(!m_current_polygon.empty())
-       //     std::cout << "[DEBUG] triangulate: Skipping, not enough points (" << m_current_polygon.back().size() << ")\n";
-        return;
-    }
-
-    /*
-    // --- THE DEBUG CHECK ---
-    // Let's see what earcut is actually doing.
-    std::cout << "[DEBUG] triangulate: Attempting to triangulate polygon with " << m_current_polygon.back().size() << " points.\n";
-    m_indices = mapbox::earcut<GLuint>(m_current_polygon);
-    std::cout << "[DEBUG] triangulate: earcut generated " << m_indices.size() << " indices.\n";
-    // --- END DEBUG CHECK ---
-    */
-
-    // Update the public-facing index count in the base class
-    m_index_count = m_indices.size();
-
-    m_is_dirty = true;
-    m_current_polygon.clear(); // Clear polygon data after triangulation
+    m_indices = {0, 1, 2, 1, 3, 2}; // Standard quad indices
 }

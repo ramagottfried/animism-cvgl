@@ -2,6 +2,8 @@ local cue = {}
 
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
+    print("hello from cue 1")
+
     -- You can perform one-time setup here if needed.
 end
 

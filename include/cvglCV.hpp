@@ -25,8 +25,9 @@
         go through the CV path and clean up a bit
         consider which parts should be part of the class (data-wise) and which parts should be more stateless
  */
+#include "IControllable.hpp"
 
-class cvglCV
+class cvglCV : public IControllable
 {
     
 public:
@@ -39,32 +40,30 @@ public:
         printf("cv optimization %i\n", cv::useOptimized() );
     }
     
-    cv::UMat preprocess();
+    cv::UMat preprocess(const cv::UMat& input_frame);
+
     void analyzeContour(cv::UMat threshold_img);
 
-    void preprocessBasic();
-    void preprocessDifference();
-    void preprocessCanny();
-    void preprocessDenseFlow();
+    // NEW: Update all helpers to accept the input frame.
+    void preprocessBasic(const cv::UMat& input_frame);
+    void preprocessDifference(const cv::UMat& input_frame);
+    void preprocessCanny(const cv::UMat& input_frame);
+    void preprocessDenseFlow(const cv::UMat& input_frame);
+
 
     std::vector<cv::UMat> colorSegmentation(const std::string& type = "kmeans");
 
     void getFlow();
 
+    void analysisThread(AnalysisData& data);
+    void analysisTracking(AnalysisData& data, const AnalysisData& prev_data);
 
     /**
         called from worker thread, when m_data has been set
      */
-    virtual void processAnalysis(AnalysisData data) {}
+    virtual void processMapping(AnalysisData data) {}
+    virtual void processGeometry(AnalysisData& data) {}
 
-    /*
-     *  implement in sub-class for callback to process CV bundle before output
-     *
-     */
-    virtual void processAnalysisBundle(MapOSC &bndl) {}
-
-    void analysisThread(AnalysisData& data);
-    void analysisTracking(AnalysisData& data, const AnalysisData& prev_data);
 
     std::vector<PixStats> getStatsChar( const cv::Mat& src, const cv::Mat& sobel, const cv::Mat& mask, const cv::Rect& roi);
     std::vector<PixStats> getStatsFloat( const cv::Mat& src, const cv::Mat& sobel, const cv::Mat& mask, const cv::Rect& roi);
@@ -75,7 +74,7 @@ public:
     void signalFrameReady();
 
     // setters
-    void setCVParams( MapOSC & b );
+    std::vector<Parameter> getParameters() override;
 
     inline void gaussSigma(int k)
     {
@@ -126,12 +125,12 @@ protected:
     cv::UMat m_prev_frame;
     cv::UMat src_color_sized, threshold_output, src_gray, src_blur_gray, sob, flow;
 
-    float m_resize = 0.75; // { (512. / 1920), (512. / 1080.) };
+    float m_resize = 1; // { (512. / 1920), (512. / 1080.) };
 
     bool m_invert = false;
     double m_thresh = 102;
     float m_minsize = 0.00;
-    float m_maxsize = 0.9;
+    float m_maxsize = 0.59;
     bool m_parents_only = 0;
     double m_track_radius = 0.2;
 
@@ -159,10 +158,5 @@ protected:
 
     std::vector<int> m_id_used;
 
-    void initCVParamHandlers();
-
 private:
-
-    using CVParamHandler = std::function<void(const OSCAtomVector&)>;
-    std::unordered_map<std::string, CVParamHandler> m_cv_param_handlers;
 };

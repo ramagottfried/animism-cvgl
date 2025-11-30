@@ -17,6 +17,11 @@
 
 //#include "opencv2/core/utility.hpp"
 
+struct RenderContext {
+    float aspectRatio;
+    int windowHeight;
+};
+
 class cvglContext
 {
 public:
@@ -146,13 +151,16 @@ public:
 
     inline double getAspectRatio(){ return m_aspectRatio; }
 
+    RenderContext getRenderContext() const;
+
     void bindDefaultFramebuffer()
     {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
         glEnable(GL_BLEND);
-       // glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        // --- FIX: Use standard alpha blending to match the rest of the app ---
+        // This was previously set to (GL_ONE, GL_ONE_MINUS_SRC_ALPHA), which is for pre-multiplied alpha.
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
 
     }

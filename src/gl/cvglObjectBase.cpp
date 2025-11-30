@@ -40,3 +40,4 @@ void cvglObjectBase::draw(GLenum mode)
 
     glBindVertexArray(0);
 }
+

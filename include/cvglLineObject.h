@@ -17,6 +17,10 @@ public:
 
     void addVertices(const std::vector<LineVertex>& vertices);
 
+    // --- Geometry Update Interface ---
+    void update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
+
+
 private:
     std::vector<LineVertex> m_vertices;
     bool m_is_dirty = true;

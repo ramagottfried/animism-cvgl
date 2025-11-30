@@ -43,10 +43,12 @@ void cvglCV::signalFrameReady()
     m_frame_ready_to_swap = true;
 }
 
-
-void cvglCV::initCVParamHandlers()
+std::vector<Parameter> cvglCV::getParameters()
 {
-    m_cv_param_handlers["/use/preprocess"] = [this](const auto& m) {
+    std::vector<Parameter> params;
+
+    params.push_back({"/use/preprocess", "Set CV preprocessing mode (0-3).", [this](const auto& m) {
+        std::unique_lock<std::mutex> lock(m_lock);
         int setProcessIDX = m.template get<int>();
         if (setProcessIDX != m_use_preprocess) {
             m_use_preprocess = setProcessIDX;
@@ -54,79 +56,65 @@ void cvglCV::initCVParamHandlers()
             m_prev_frame = UMat();
             cout << "setting preprocess to " << m_use_preprocess << endl;
         }
-    };
+    }});
 
-    m_cv_param_handlers["/invert"] = [this](const auto& m) { m_invert = m.getInt() > 0; };
-    m_cv_param_handlers["/thresh"] = [this](const auto& m) { m_thresh = m.getFloat(); };
-    m_cv_param_handlers["/parentsonly"] = [this](const auto& m) { m_parents_only = m.getInt() > 0; };
-    m_cv_param_handlers["/canny/min"] = [this](const auto& m) { m_canny_min = m.getFloat(); };
-    m_cv_param_handlers["/canny/max"] = [this](const auto& m) { m_canny_max = m.getFloat(); };
+    params.push_back({"/invert", "Invert the threshold image.", [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_invert = m.getInt() > 0; }});
+    params.push_back({"/thresh", "Set the threshold value.", [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_thresh = m.getFloat(); }});
+    params.push_back({"/parentsonly", "Only find parent contours.", [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_parents_only = m.getInt() > 0; }});
+    params.push_back({"/canny/min", "Set Canny min threshold.", [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_canny_min = m.getFloat(); }});
+    params.push_back({"/canny/max", "Set Canny max threshold.", [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_canny_max = m.getFloat(); }});
 
-    // Handler for both /size/min and /min_size
     auto minSizeHandler = [this](const auto& m) {
+        std::unique_lock<std::mutex> lock(m_lock);
         m_minsize = m.getFloat();
         cout << "received minsize " << m_minsize << endl;
     };
-    m_cv_param_handlers["/size/min"] = minSizeHandler;
-    m_cv_param_handlers["/min_size"] = minSizeHandler;
+    params.push_back({"/size/min", "Set minimum contour area.", minSizeHandler});
+    params.push_back({"/min_size", "Alias for /size/min.", minSizeHandler});
 
-    // Handler for both /size/max and /max_size
-    auto maxSizeHandler = [this](const auto& m) { m_maxsize = m.getFloat(); };
-    m_cv_param_handlers["/size/max"] = maxSizeHandler;
-    m_cv_param_handlers["/max_size"] = maxSizeHandler;
+    auto maxSizeHandler = [this](const auto& m) { std::unique_lock<std::mutex> lock(m_lock); m_maxsize = m.getFloat(); };
+    params.push_back({"/size/max", "Set maximum contour area.", maxSizeHandler});
+    params.push_back({"/max_size", "Alias for /size/max.", maxSizeHandler});
 
-    // Handler for both /gauss/sigma and /gauss_sigma
     auto gaussHandler = [this](const auto& m) {
+        std::unique_lock<std::mutex> lock(m_lock);
         m_gauss_sigma = m.getInt();
         m_gauss_ksize = (m_gauss_sigma * 5) | 1; // Bitwise OR 1 ensures it's always odd
     };
-    m_cv_param_handlers["/gauss/sigma"] = gaussHandler;
-    m_cv_param_handlers["/gauss_sigma"] = gaussHandler;
+    params.push_back({"/gauss/sigma", "Set Gaussian blur sigma.", gaussHandler});
+    params.push_back({"/gauss_sigma", "Alias for /gauss/sigma.", gaussHandler});
+
+    return params;
 }
 
-
-void cvglCV::setCVParams(MapOSC& b)
+cv::UMat cvglCV::preprocess(const cv::UMat& input_frame)
 {
-    unique_lock<mutex> lock(m_lock);
-
-    for (const auto& [addr, atom_vec] : b.getMap())
-    {
-        // Find the handler in our map (O(1) average time).
-        auto it = m_cv_param_handlers.find(addr);
-        if (it != m_cv_param_handlers.end())
-        {
-            // If found, call the associated lambda function.
-            it->second(atom_vec);
-        }
-    }
-}
-
-cv::UMat cvglCV::preprocess()
-{
-   //cout << " preprocess  " << m_use_preprocess << endl;
-
     switch (m_use_preprocess) {
         case 0:
-            preprocessBasic(); // basic image contours
+            preprocessBasic(input_frame); // Pass the frame down
             break;
         case 1:
-            preprocessDifference(); // delta based movement
+            preprocessDifference(input_frame); // Pass the frame down
             break;
         case 2:
-            preprocessCanny(); // edge contours
+            preprocessCanny(input_frame); // Pass the frame down
             break;
         case 3:
-            preprocessDenseFlow(); // dense optical flow (better for image)
+            preprocessDenseFlow(input_frame); // Pass the frame down
         default:
             break;
     }
+    // This still returns the member variable, which is fine since only
+    // one thread (the camera thread) is ever calling this function.
     return threshold_output;
 }
 
 
-void cvglCV::preprocessBasic()
+void cvglCV::preprocessBasic(const cv::UMat& input_frame)
 {
-    cv::UMat& current_frame = m_frame_back;
+    // OLD: cv::UMat& current_frame = m_frame_back;
+    // NEW: Use the argument directly. It's const, so it's safe.
+    const cv::UMat& current_frame = input_frame;
 
     // later could wrap each function with a "set to output" flag, which could be used for debugging
     // or keep these all as class members and then query them as needed..
@@ -172,9 +160,9 @@ void cvglCV::preprocessBasic()
 }
 
 
-void cvglCV::preprocessDifference()
+void cvglCV::preprocessDifference(const cv::UMat& input_frame)
 {
-    cv::UMat& current_frame = m_frame_back;
+    const cv::UMat& current_frame = input_frame;
     if( current_frame.empty() )
     {
         return;
@@ -225,9 +213,10 @@ void cvglCV::preprocessDifference()
 
 }
 
-void cvglCV::preprocessCanny()
+
+void cvglCV::preprocessCanny(const cv::UMat& input_frame)
 {
-    cv::UMat& current_frame = m_frame_back;
+    const cv::UMat& current_frame = input_frame;
 
     if( current_frame.empty() )
     {
@@ -421,11 +410,9 @@ vector<UMat> cvglCV::colorSegmentation(const string& type)
 }
 
 
-void cvglCV::preprocessDenseFlow()
+void cvglCV::preprocessDenseFlow(const cv::UMat& input_frame)
 {
-
-   // printf("hi \n");
-    cv::UMat& current_frame = m_frame_back;
+    const cv::UMat& current_frame = input_frame;
     if( current_frame.empty() )
     {
         return;
@@ -777,63 +764,90 @@ void cvglCV::getFlow()
     
 }
 
+// in /Users/rgottfri/Documents/dev/animism-cvgl/src/cv/cvglCV.cpp
+
 void cvglCV::analyzeContour(cv::UMat threshold_img)
 {
-    AnalysisData data;
-   // cout << "analyzeContour" << endl;
-
-    if( threshold_img.empty() )
-    {
-        cout << "no image analyzeContour" << endl;
-        processAnalysis(std::move(data)); // Move the empty data object to signal completion        return;
+    if (threshold_img.empty()) {
+        // Ensure we still signal an empty frame to clear old overlays
+        AnalysisData empty_data;
+        processGeometry(empty_data);
+        return;
     }
-    
-   // Mat thesh = threshold_output.getMat(ACCESS_READ);
-    findContours( threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE, cv::Point(0, 0) );
-    
-    size_t npix = threshold_img.rows * threshold_img.cols;
-    
+
+    AnalysisData data;
+
+    findContours(threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
+
     data.halfW = threshold_img.cols / 2.0f;
     data.halfH = threshold_img.rows / 2.0f;
 
-    vector< double > contour_area;
-
-    for( size_t i = 0; i < data.contours.size(); i++ )
+    // --- Fast loop for essential geometry ---
+    vector<double> contour_area_vec;
+    for (size_t i = 0; i < data.contours.size(); i++)
     {
-        double contour_a = contourArea( data.contours[i] ) / npix;
-        
-        if( (contour_a < m_minsize) || (contour_a > m_maxsize ) || ((m_parents_only && (data.hierarchy[i][3] != -1))) )
+        double area = contourArea(data.contours[i]) / (double)(threshold_img.rows * threshold_img.cols);
+        if ((area < m_minsize) || (area > m_maxsize) || ((m_parents_only && (data.hierarchy[i][3] != -1))))
             continue;
-        
-        contour_area.emplace_back(contour_a);
+
+        contour_area_vec.emplace_back(area);
         data.contour_idx.emplace_back(i);
-        
-        // hull
+
         Mat hullP, hullI;
         cv::RotatedRect minRect;
         vector<Vec4i> defects;
-        
-        cvgl::minAreaRectHull( data.contours[i], minRect, hullP, hullI );
-        
-        
-        size_t hullI_size = hullI.rows * hullI.cols;
-        if( hullI_size > 3 )
-            cvgl::convexityDefects( data.contours[i], hullI, defects );
-        
-        data.hullP_vec.emplace_back( hullP );
-        data.hullI_vec.emplace_back( hullI );
-        data.defects_vec.emplace_back( defects );
+
+        cvgl::minAreaRectHull(data.contours[i], minRect, hullP, hullI);
+
+        size_t hullI_size = hullI.total();
+        if (hullI_size > 3)
+            cvgl::convexityDefects(data.contours[i], hullI, defects);
+
+        data.hullP_vec.emplace_back(hullP);
+        data.hullI_vec.emplace_back(hullI);
+        data.defects_vec.emplace_back(defects);
         data.minRect_vec.emplace_back(minRect);
-        
     }
-    
-    
+
     data.initSizeFromIdx();
-    data.contour_area = Eigen::Map<Eigen::ArrayXd, Eigen::Aligned>(contour_area.data(), contour_area.size());
+
+
+
+    // --- FIX: Perform a safe, deep copy to eliminate the dangling pointer ---
+    // The previous use of Eigen::Map created a view into the temporary `contour_area_vec`,
+    // which was destroyed when this function returned. This created a dangling pointer
+    // that would corrupt the heap on subsequent frames.
+    //
+    // This new approach is robust: we explicitly resize the destination Eigen array
+    // and then perform a direct memory copy. This guarantees that the AnalysisData
+    // object owns its own memory and is safe to pass between threads.
+    if (!contour_area_vec.empty())
+    {
+        data.contour_area.resize(contour_area_vec.size());
+        memcpy(data.contour_area.data(), contour_area_vec.data(), contour_area_vec.size() * sizeof(double));
+    }
+    else
+    {
+        data.contour_area.resize(0);
+    }
 
     data.frame_time = std::chrono::system_clock::now();
 
-    analysisThread(data); // We call the original function as a helper for now.
+    // --- Make a safe, deep copy for the slow path BEFORE launching the thread ---
+    AnalysisData data_for_mapping = data;
+
+    // --- SLOW PATH ---
+    // Launch the expensive analysis, moving the *copy* into the lambda.
+    m_thread_pool->enqueue([this, data_for_mapping = std::move(data_for_mapping)]() mutable {
+        // This thread now has its own unique data object.
+        analysisThread(data_for_mapping);
+        processMapping(data_for_mapping);
+    });
+
+    // --- FAST PATH ---
+    // Immediately process the original geometry data for rendering.
+    // This function will also make its own copy, but now it's safe.
+    processGeometry(data);
 }
 
 
@@ -862,212 +876,225 @@ void cvglCV::analysisThread(AnalysisData& data)
     double src_height = (double)src_color_sized_mat.size().height;
     double npix = src_width * src_height;
 
-    data.centroids.reserve( data.ncontours );
+    data.centroids.resize( data.ncontours );
     
     const bool float_mat = src_color_sized_mat.depth() == CV_32F || src_color_sized_mat.depth() == CV_64F;
 
+    std::vector<std::future<void>> futures;
+    futures.reserve(data.ncontours);
+
     for( size_t i = 0; i < data.ncontours; i++ )
     {
-        const Mat& contour = data.contours[ data.contour_idx[i] ];
-        
-        
-        Mat contour_mask = Mat::zeros( src_color_sized_mat.size(), CV_8UC1 );
-        drawContours(contour_mask, data.contours, data.contour_idx[i], Scalar(255), FILLED);
-        
-        cv::Rect boundRect = boundingRect( contour );
-        
+        futures.emplace_back(
+            m_thread_pool->enqueue([this, &data, &src_color_sized_mat, &sob_mat, i, nchans, src_width, src_height, npix, float_mat]() {
+                const Mat& contour = data.contours[ data.contour_idx[i] ];
 
-        vector<PixStats> stats;
-        if( float_mat )
-            stats = getStatsFloat( src_color_sized_mat, sob_mat, contour_mask, boundRect );
-        else
-            stats = getStatsChar( src_color_sized_mat, sob_mat, contour_mask, boundRect );
+                Mat contour_mask = Mat::zeros( src_color_sized_mat.size(), CV_8UC1 );
+                drawContours(contour_mask, data.contours, data.contour_idx[i], Scalar(255), FILLED);
 
-        if (m_use_preprocess != 3 && m_color_mode == 2 && stats.size() == 4) {
-            stats[0].mean *= 0.3921568627; // 100/255 to sacle to 0-100
-            stats[1].mean -= 128;
-            stats[2].mean -= 128;
-// scale std? add std? to stats?
-            
-            /* will have to deal with this from the plastisphere scripts
-             
-             if( bound(/pix/l/mean),
-               progn(
-                 /pix/l/mean *= 0.3921568627, # 100/255
-                 /pix/a/mean -= 128,
-                 /pix/b/mean -= 128,
-                 /pix/l/std = sqrt(/pix/l/var) * 0.3921568627,
-                 /pix/a/std = sqrt(/pix/a/var),
-                 /pix/b/std = sqrt(/pix/b/var),
+                cv::Rect boundRect = boundingRect( contour );
 
-                 /pix/l/max = /pix/l/mean + /pix/l/std,
-                 /pix/a/max = /pix/a/mean + /pix/a/std,
-                 /pix/b/max = /pix/b/mean + /pix/b/std
 
-               )
-             )
-             */
-        }
-        
-        data.pix_channel_stats[i] = stats;
+                vector<PixStats> stats;
+                if( float_mat )
+                    stats = getStatsFloat( src_color_sized_mat, sob_mat, contour_mask, boundRect );
+                else
+                    stats = getStatsChar( src_color_sized_mat, sob_mat, contour_mask, boundRect );
 
-        data.focus(i) = stats[ src_color_sized_mat.channels() ].variance;
-        
-        data.parent(i) = data.hierarchy[ data.contour_idx[i] ][3] ;
-        data.parimeter(i) = arcLength(contour, true) ;
-        
-        cv::RotatedRect& minRect = data.minRect_vec[i];
-        
-        double hh = minRect.size.height / src_height;
-        double ww = minRect.size.width / src_width;
-        
-        double major = max(hh, ww);
-        double minor = min(hh, ww);
-        
-        data.rotrect_minor(i) = minor;
-        data.rotrect_major(i) = major;
-        
-        double centerx = minRect.center.x;
-        double centery = minRect.center.y;
-        
-        data.center_x(i) =  centerx / src_width ;
-        data.center_y(i) =  1. - (centery / src_height) ;
-        
-        double _a = major / 2.;
-        double _b = minor / 2.;
-        double ecc = sqrt(1 - pow(_b/_a, 2));
-        
-        data.eccentricity(i) =  ecc ;
-        
-        
-        double r_angle = minRect.angle;
-        double out_angle = 0.0;
-        if( minRect.size.height > minRect.size.width )
-        {
-            out_angle = -r_angle + 90.0;
-        }
-        else
-        {
-            out_angle = -r_angle;
-        }
-        
-        data.angle(i) = out_angle ;
-        
-        
-        data.size_x(i) =  boundRect.width / src_width ;
-        data.size_y(i) =  boundRect.height / src_height ;
-        
-        double ctrdx = -1;
-        double ctrdy = -1;
-        
-        Moments moms = moments( contour );
-        
-        // Hu momemnts
-        double hu[7];
-        HuMoments(moms, hu);
-        
-        //  obj.contourPts.addMessage( "/hu", vector<double>(hu, hu+7) );
-        
-        if( moms.m00 != 0.0 )
-        {
-            ctrdx = moms.m10 / moms.m00;
-            ctrdy = moms.m01 / moms.m00;
-            
-        }
-        
-        double scaled_centroidX = ctrdx / src_width;
-        double scaled_centroidY = 1. - (ctrdy / src_height);
-        
-        data.centroids.emplace_back(cv::Point2f(scaled_centroidX, scaled_centroidY));
-        
-        data.centroid_x(i) =  scaled_centroidX ;
-        data.centroid_y(i) =  scaled_centroidY ;
-        
-        // centroids.push_back( Point2f(ctrdx, ctrdy) );
-        
-        data.convex(i) = cvgl::isContourConvex( contour ) ;
-        
-        
-        Mat convexcontour;
-        approxPolyDP( data.hullP_vec[i], convexcontour, 0.001, true);
-        
-        data.hull_area(i) =  contourArea(convexcontour) / npix ;
-        
-        data.defect_count(i) =  (int)data.defects_vec[i].size() ;
-        
-        data.hull_count(i) =  (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols ;
-        
-        
-        double graph_centroid_x = cvgl::scale( data.centroid_x(i), 0., 1., -1., 1.);
-        double graph_centroid_y = cvgl::scale( data.centroid_y(i), 0., 1., -1., 1.);
+                if (m_use_preprocess != 3 && m_color_mode == 2 && stats.size() == 4) {
+                    stats[0].mean *= 0.3921568627; // 100/255 to sacle to 0-100
+                    stats[1].mean -= 128;
+                    stats[2].mean -= 128;
+        // scale std? add std? to stats?
 
-        data.centroid_dist(i) = sqrt( graph_centroid_x*graph_centroid_x + graph_centroid_y*graph_centroid_y );
-        data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_y ) * 57.2957795131;
-        
-        double aspect = src_width / src_height;
-        
-        data.elongation(i) = (data.size_x(i) * aspect) / data.size_y(i);
-        data.verticality(i) = sin( data.angle(i) * 0.01745329252);
-        
-        double dist_sum = 0;
-//        vector<Vec4i>::iterator d =  data.defects_vec[i].begin();
-//        vector<Vec4i>::iterator d_end =  data.defects_vec[i].end();
+                    /* will have to deal with this from the plastisphere scripts
 
-   //     std::cout << "defects " << data.defects_vec[i].size() << "\n";
+                     if( bound(/pix/l/mean),
+                       progn(
+                         /pix/l/mean *= 0.3921568627, # 100/255
+                         /pix/a/mean -= 128,
+                         /pix/b/mean -= 128,
+                         /pix/l/std = sqrt(/pix/l/var) * 0.3921568627,
+                         /pix/a/std = sqrt(/pix/a/var),
+                         /pix/b/std = sqrt(/pix/b/var),
 
-        ArrayXd defect_x(data.defects_vec[i].size());
-        ArrayXd defect_y(data.defects_vec[i].size());
-        ArrayXd defect_depth(data.defects_vec[i].size());
-        
-       // cout << "rows " << data.contours[i].rows << " columns " <<  data.contours[i].cols << " depth " << (data.contours[i].depth() == CV_32S) << endl;
-        size_t n_defects = data.defects_vec[i].size();
+                         /pix/l/max = /pix/l/mean + /pix/l/std,
+                         /pix/a/max = /pix/a/mean + /pix/a/std,
+                         /pix/b/max = /pix/b/mean + /pix/b/std
 
-        for( size_t j = 0; j < n_defects; ++j )
-        {
-            Vec4i& v = data.defects_vec[i][j];
-            
-            if( v[2] < data.contours[i].rows ) // TO DO: WHY IS THIS HAPPENING must figure out and fix, but at least this fixes the crash hopefully
-            {
-                cv::Point2i * ptFar = data.contours[i].ptr<cv::Point2i>( v[2] );
+                       )
+                     )
+                     */
+                }
 
-                defect_x(j) = (double)ptFar->x / src_width;
-                defect_y(j) = (double)ptFar->y / src_height;
-                defect_depth(j) = (double)v[3] / 256.;
-                
-                dist_sum += defect_depth(j);
-            }
-            else
-            {
-                // cout << "defect index " << v[2] << " contour size " << data.contours[i].size << " rows " << data.contours[i].rows << endl;
-            }
-                
-        }
-        
-        ArrayXd rel_x = defect_x - data.centroid_x(i);
-        ArrayXd rel_y = defect_y - data.centroid_y(i);
-        ArrayXd defect_theta =  rel_y.binaryExpr(rel_x, [](double a, double b) { return std::atan2(a,b);} );
-        if( dist_sum > 0 )
-        {
-            ArrayXd defect_depthweight = defect_depth / dist_sum;
-            
-            ArrayXd defect_w_x = ( defect_depthweight * defect_theta.sin() );
-            ArrayXd defect_w_y = ( defect_depthweight * defect_theta.cos() );
+                data.pix_channel_stats[i] = stats;
 
-            data.defect_rel_mean_angle(i) = std::atan2( defect_w_x.sum(),  defect_w_y.sum() ) * 57.2957795131;
-            data.defect_rel_depthweight(i) = defect_depthweight.mean();
-            data.defect_dist_sum(i) = dist_sum;
-        }
-        else
-        {
-            data.defect_rel_mean_angle(i) = 0;
-            data.defect_rel_depthweight(i) = 0;
-            data.defect_dist_sum(i) = 0;
-        }
-        
-        
+                data.focus(i) = stats[ src_color_sized_mat.channels() ].variance;
+
+                data.parent(i) = data.hierarchy[ data.contour_idx[i] ][3] ;
+                data.parimeter(i) = arcLength(contour, true) ;
+
+                cv::RotatedRect& minRect = data.minRect_vec[i];
+
+                double hh = minRect.size.height / src_height;
+                double ww = minRect.size.width / src_width;
+
+                double major = max(hh, ww);
+                double minor = min(hh, ww);
+
+                data.rotrect_minor(i) = minor;
+                data.rotrect_major(i) = major;
+
+                double centerx = minRect.center.x;
+                double centery = minRect.center.y;
+
+                data.center_x(i) =  centerx / src_width ;
+                data.center_y(i) =  1. - (centery / src_height) ;
+
+                double _a = major / 2.;
+                double _b = minor / 2.;
+                double ecc = sqrt(1 - pow(_b/_a, 2));
+
+                data.eccentricity(i) =  ecc ;
+
+
+                double r_angle = minRect.angle;
+                double out_angle = 0.0;
+                if( minRect.size.height > minRect.size.width )
+                {
+                    out_angle = -r_angle + 90.0;
+                }
+                else
+                {
+                    out_angle = -r_angle;
+                }
+
+                data.angle(i) = out_angle ;
+
+
+                data.size_x(i) =  boundRect.width / src_width ;
+                data.size_y(i) =  boundRect.height / src_height ;
+
+                double ctrdx = -1;
+                double ctrdy = -1;
+
+                Moments moms = moments( contour );
+
+                // Hu momemnts
+                double hu[7];
+                HuMoments(moms, hu);
+
+                //  obj.contourPts.addMessage( "/hu", vector<double>(hu, hu+7) );
+
+                if( moms.m00 != 0.0 )
+                {
+                    ctrdx = moms.m10 / moms.m00;
+                    ctrdy = moms.m01 / moms.m00;
+
+                }
+
+                double scaled_centroidX = ctrdx / src_width;
+                double scaled_centroidY = 1. - (ctrdy / src_height);
+
+                data.centroids[i] = cv::Point2f(scaled_centroidX, scaled_centroidY);
+
+                data.centroid_x(i) =  scaled_centroidX ;
+                data.centroid_y(i) =  scaled_centroidY ;
+
+                // centroids.push_back( Point2f(ctrdx, ctrdy) );
+
+                data.convex(i) = cvgl::isContourConvex( contour ) ;
+
+
+                Mat convexcontour;
+                approxPolyDP( data.hullP_vec[i], convexcontour, 0.001, true);
+
+                data.hull_area(i) =  contourArea(convexcontour) / npix ;
+
+                data.defect_count(i) =  (int)data.defects_vec[i].size() ;
+
+                data.hull_count(i) =  (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols ;
+
+
+                double graph_centroid_x = cvgl::scale( data.centroid_x(i), 0., 1., -1., 1.);
+                double graph_centroid_y = cvgl::scale( data.centroid_y(i), 0., 1., -1., 1.);
+
+                data.centroid_dist(i) = sqrt( graph_centroid_x*graph_centroid_x + graph_centroid_y*graph_centroid_y );
+                data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_y ) * 57.2957795131;
+
+                double aspect = src_width / src_height;
+
+                data.elongation(i) = (data.size_x(i) * aspect) / data.size_y(i);
+                data.verticality(i) = sin( data.angle(i) * 0.01745329252);
+
+                double dist_sum = 0;
+        //        vector<Vec4i>::iterator d =  data.defects_vec[i].begin();
+        //        vector<Vec4i>::iterator d_end =  data.defects_vec[i].end();
+
+           //     std::cout << "defects " << data.defects_vec[i].size() << "\n";
+
+                ArrayXd defect_x(data.defects_vec[i].size());
+                ArrayXd defect_y(data.defects_vec[i].size());
+                ArrayXd defect_depth(data.defects_vec[i].size());
+
+               // cout << "rows " << data.contours[i].rows << " columns " <<  data.contours[i].cols << " depth " << (data.contours[i].depth() == CV_32S) << endl;
+                size_t n_defects = data.defects_vec[i].size();
+
+                for( size_t j = 0; j < n_defects; ++j )
+                {
+                    Vec4i& v = data.defects_vec[i][j];
+
+                    if( v[2] < contour.rows )
+                    {
+                        // The pointer access must also be on the correct contour.
+                        // Use a const pointer as the contour is const.
+                        const cv::Point2i* ptFar = contour.ptr<const cv::Point2i>( v[2] );
+
+                        defect_x(j) = (double)ptFar->x / src_width;
+                        defect_y(j) = (double)ptFar->y / src_height;
+                        defect_depth(j) = (double)v[3] / 256.;
+
+                        dist_sum += defect_depth(j);
+                    }
+                    else
+                    {
+                        // This case indicates a problem if it's ever hit, but the check
+                        // should now prevent the out-of-bounds access.
+                        defect_x(j) = 0;
+                        defect_y(j) = 0;
+                        defect_depth(j) = 0;
+                    }
+
+                }
+
+                ArrayXd rel_x = defect_x - data.centroid_x(i);
+                ArrayXd rel_y = defect_y - data.centroid_y(i);
+                ArrayXd defect_theta =  rel_y.binaryExpr(rel_x, [](double a, double b) { return std::atan2(a,b);} );
+                if( dist_sum > 0 )
+                {
+                    ArrayXd defect_depthweight = defect_depth / dist_sum;
+
+                    ArrayXd defect_w_x = ( defect_depthweight * defect_theta.sin() );
+                    ArrayXd defect_w_y = ( defect_depthweight * defect_theta.cos() );
+
+                    data.defect_rel_mean_angle(i) = std::atan2( defect_w_x.sum(),  defect_w_y.sum() ) * 57.2957795131;
+                    data.defect_rel_depthweight(i) = defect_depthweight.mean();
+                    data.defect_dist_sum(i) = dist_sum;
+                }
+                else
+                {
+                    data.defect_rel_mean_angle(i) = 0;
+                    data.defect_rel_depthweight(i) = 0;
+                    data.defect_dist_sum(i) = 0;
+                }
+            })
+        );
     }
-    
-            
+
+    for (auto& f : futures) {
+        f.get();
+    }
+
     // id tracking
     
     if( prev_data_local.centroids.size() == 0 )
@@ -1202,7 +1229,7 @@ void cvglCV::analysisThread(AnalysisData& data)
 
     // 2. Now, efficiently MOVE the completed data to the rendering pipeline.
     //    This avoids a copy and transfers ownership.
-    processAnalysis(std::move(data));
+    //processAnalysis(std::move(data));
 
     /*
     {
@@ -1510,5 +1537,3 @@ vector<PixStats> cvglCV::getStatsFloat( const Mat& src, const Mat& sobel, const 
     return stats;
 
 }
-
-

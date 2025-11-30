@@ -1,31 +1,40 @@
 #pragma once
-#include <iostream>
+
 #include <vector>
 #include <glad/glad.h>
+#include <glm/glm.hpp>
+#include <opencv2/opencv.hpp>
 
+/**
+ * @class cvglObjectBase
+ * @brief The base class for all renderable mesh objects.
+ *
+ * This class manages the low-level OpenGL handles (VAO, VBO, EBO) and provides
+ * a virtual interface for geometry updates and drawing.
+ */
 class cvglObjectBase
 {
 public:
     cvglObjectBase();
-    virtual ~cvglObjectBase(); // CRITICAL: Destructor must be virtual for polymorphism.
+    virtual ~cvglObjectBase();
 
+    // --- Core GPU Interaction & Info ---
     virtual void upload() = 0;
-    virtual void clear() = 0;
-
-    // --- Common GPU Interaction ---
+    virtual void clear() = 0; // Every object must be clearable.
     void draw(GLenum mode);
     size_t getVertexCount() const { return m_vertex_count; }
     size_t getIndexCount() const { return m_index_count; }
 
+    // --- Unified Geometry Update Interface ---
+    // Every concrete mesh object MUST implement this method. It is the single
+    // entry point for updating geometry from pixel-space coordinates.
+    virtual void update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed) = 0;
+
 protected:
-    // Common OpenGL handles shared by all subclasses
     GLuint m_VAO = 0;
     GLuint m_VBO = 0;
     GLuint m_EBO = 0;
 
-    // Counts are managed by subclasses but used by the base draw() call
     size_t m_vertex_count = 0;
     size_t m_index_count = 0;
-
-
 };

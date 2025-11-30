@@ -17,6 +17,7 @@
 #include "cvglShader.hpp"
 #include "cvglRenderer.hpp"
 #include "MapOSC.hpp"
+#include "cvglScene.hpp"
 
 
 // Forward-declare some classes to keep the header clean
@@ -40,7 +41,7 @@ private:
     void initObjs();
 
     void draw();
-    // NOTE: drawShapes() is removed
+    std::atomic<bool> m_has_received_first_frame = {false};
 
     // --- Input Handling (Event-driven) ---
     void onKey(int key, int scancode, int action, int mods);
@@ -49,8 +50,31 @@ private:
     // --- Thread Callbacks & Processing ---
     void processFrame(cv::UMat& frame, int camera_id);
     void receivedBundle(MapOSC& b) override;
-    void processAnalysis(AnalysisData data) override;
-    void analysisToGL(const AnalysisData& analysis);
+    void processMapping(AnalysisData data) override;
+
+    struct AnalysisResults {
+        AnalysisData data;
+        std::vector<std::vector<cv::Point2f>> hull_verts;
+        std::vector<std::vector<cv::Point2f>> minrect_verts;
+        std::vector<std::vector<cv::Point2f>> contour_verts;
+    };
+
+    AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
+    AnalysisResults m_analysis_results_back;  // For Analysis thread (Geometry)
+    std::mutex m_analysis_lock; // Dedicated mutex for the analysis results buffers.
+    std::atomic<bool> m_new_analysis_ready_to_swap = {false};
+
+
+   // void processCommands(const AnalysisResults& results, const std::vector<DrawCommand>& commands);
+
+    MapOSC m_unified_bundle_front; // For GL thread
+    MapOSC m_unified_bundle_back;  // For Analysis thread
+    std::mutex m_bundle_lock;      // Dedicated mutex for the bundle
+    std::atomic<bool> m_new_bundle_ready_to_swap = {false};
+
+    void processGeometry(AnalysisData& data) override;
+
+    void analysisToGL(const AnalysisResults& analysis);
 
     // --- Parameter & State Management ---
     void setMainParams(MapOSC& b);
@@ -69,11 +93,9 @@ private:
     std::unique_ptr<LuaShowRunner> m_show_runner;
     std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
     std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
-
+    std::unique_ptr<cvglScene> m_scene;
 
     // --- State & Configuration ---
-    std::unordered_map<int, cv::UMat> m_frames;
-    std::future<void> m_analysis_future; // Add this to manage the async task
 
     std::unordered_map<int, int> m_camera_flip_map;
     AnalysisData m_data;
@@ -85,7 +107,6 @@ private:
     std::atomic<bool> m_new_frame = false;
     bool objects_initialized = false;
     int m_use_camera_id = 0;
-    float m_resize = 1.0f;
 
     // NOTE: All m_draw_*, m_*_rgba, and m_*_line_thickness variables are removed.
     // The renderer now manages this state internally.
@@ -101,19 +122,4 @@ private:
     glm::vec2 m_drawRange_x = glm::vec2(0.0f, 1.0f);
 
 
-    struct AnalysisResults {
-        AnalysisData data;
-        std::vector<DrawCommand> commands;
-    };
-    AnalysisResults m_analysis_results_front; // For GL thread
-    AnalysisResults m_analysis_results_back;  // For Analysis thread
-    std::atomic<bool> m_new_analysis_ready_to_swap = {false};
-
-    void processCommands(const AnalysisResults& results);
-
-    /*
-    std::vector<DrawCommand> m_draw_commands;
-    AnalysisData m_last_data;
-    std::atomic<bool> m_new_analysis_data = {false};
-    */
 };

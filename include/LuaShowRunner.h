@@ -22,7 +22,7 @@ public:
         int defaultCueNumber);
     ~LuaShowRunner();
 
-    void processFrame(AnalysisData& data, MapOSC& osc_bundle, std::vector<DrawCommand>& draw_commands);
+    void processFrame(AnalysisData& data, MapOSC& osc_bundle);
 
     void processOSC(const MapOSC& inputBundle);
 
@@ -60,13 +60,10 @@ private:
     bool initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber);
     void loadCue(int cueNumber);
     void callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& stateCache, double pieceTime);
-    void callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, MapOSC& drawCmdBundle, double cueTime, double pieceTime);
+    void callCueUpdate(int updateFnRef, AnalysisData &data, MapOSC &output_bundle, MapOSC &stateCache, double cueTime, double pieceTime);
     void unref(int ref);
     template <typename T>
     void pushObjectToLua(T& obj, const char* metatableName);
-
-    void parseDrawCommandsFromBundle(const MapOSC& bundle, std::vector<DrawCommand>& commands);
-
 
     using sys_clock_t = std::chrono::system_clock;
     using timepoint_t = std::chrono::time_point<sys_clock_t>;

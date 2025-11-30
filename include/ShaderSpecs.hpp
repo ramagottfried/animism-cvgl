@@ -1,0 +1,231 @@
+#pragma once
+
+#include "IControllable.hpp"
+#include "ShaderSpec.hpp"
+#include "cvglConversions.hpp"
+#include <glm/glm.hpp>
+
+/**
+ * @file ShaderSpecs.hpp
+ * @brief Contains concrete implementations of ShaderSpec.
+ *
+ * Each class here is a self-contained blueprint for a single shader program,
+ * defining its name, its uniform names, its source files, and the structure
+ * of the uniform data it requires.
+ */
+
+// A namespace for uniforms that are common to all shader programs
+struct common_uniform {
+    inline static constexpr const char* TransformMatrix = "transform_matrix";
+};
+
+// --- Definition for the "solid" shader ---
+class SolidShaderSpec : public ShaderSpec {
+public:
+    // Defines all the canonical names associated with this shader.
+    struct tag {
+        inline static constexpr const char* Name = "solid";
+        struct uniform {
+            inline static constexpr const char* Color = "solid_color";
+        };
+    };
+
+    // Defines the data contract for this specific shader.
+    struct Attributes : public ShaderSpec::Attributes {
+        glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    };
+
+    const char* getName() const override { return tag::Name; }
+
+    std::unique_ptr<cvglShader> createShader(const std::string& base_path) const override {
+        return std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "solid_color.fs");
+    }
+
+    std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override {
+        return std::make_unique<Attributes>();
+    }
+
+    void setupUniforms(cvglShader* shader, ShaderSpec::Attributes* attributes, const RenderContext& context) const override {
+        if (auto* attrs = static_cast<Attributes*>(attributes))
+        {
+            shader->setVec4(tag::uniform::Color, attrs->color);
+        }
+    }
+
+    std::vector<ParameterDef> getParameterDefs() const override {
+        std::vector<ParameterDef> defs;
+        defs.push_back({"color", "Set solid color (RGBA).", [](void* attrs_untyped) {
+            return [attrs_untyped](const OSCAtomVector& v) {
+                if (auto* attrs = static_cast<Attributes*>(attrs_untyped)) {
+                    auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector&>(v));
+                    if(rgba.size() == 4) attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
+                }
+            };
+        }});
+        return defs;
+    }
+};
+
+// --- Definition for the "screen" shader ---
+class ScreenShaderSpec : public ShaderSpec {
+public:
+    // Defines all the canonical names associated with this shader.
+    struct tag {
+        inline static constexpr const char* Name = "screen";
+        struct uniform {
+            inline static constexpr const char* IsVideo = "is_video_frame";
+            inline static constexpr const char* Contrast = "contrast";
+            inline static constexpr const char* Brightness = "brightness";
+            inline static constexpr const char* Saturation = "saturation";
+            inline static constexpr const char* Gamma = "gamma";
+            inline static constexpr const char* VignetteXYR = "vignette_xyr_aspect";
+            inline static constexpr const char* VignetteFade = "vignette_fadeSize";
+            inline static constexpr const char* DrawRangeY = "drawRange_y";
+            inline static constexpr const char* DrawRangeX = "drawRange_x";
+            inline static constexpr const char* Texture = "framebuffer_tex";
+        };
+    };
+
+    // Defines the data contract for this specific shader.
+    struct Attributes : public ShaderSpec::Attributes {
+        bool is_video_frame = true;
+        float contrast = 1.f;
+        float brightness = 0.f;
+        float saturation = 1.f;
+        float gamma = 1.f;
+        glm::vec4 vignette_xyr_aspect{0.0f};
+        float vignette_fadeSize = 0.5f;
+        glm::vec2 drawRange_y{0.0f, 1.0f};
+        glm::vec2 drawRange_x{0.0f, 1.0f};
+    };
+
+    const char* getName() const override { return tag::Name; }
+
+    std::unique_ptr<cvglShader> createShader(const std::string& base_path) const override {
+        return std::make_unique<cvglShader>(base_path + "basic_vertex.vs", base_path + "crop_fragment.fs");
+    }
+
+    std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override {
+        return std::make_unique<Attributes>();
+    }
+
+    void setupUniforms(cvglShader* shader, ShaderSpec::Attributes* attributes, const RenderContext& context) const override {
+        if (auto* attrs = static_cast<Attributes*>(attributes))
+        {
+            shader->setBool(tag::uniform::IsVideo, attrs->is_video_frame);
+            shader->setFloat(tag::uniform::Contrast, attrs->contrast);
+            shader->setFloat(tag::uniform::Brightness, attrs->brightness);
+            shader->setFloat(tag::uniform::Saturation, attrs->saturation);
+            shader->setFloat(tag::uniform::Gamma, attrs->gamma);
+            
+            glm::vec4 vignette_params = attrs->vignette_xyr_aspect;
+            vignette_params.w = context.aspectRatio; // Inject aspect ratio
+            shader->setVec4(tag::uniform::VignetteXYR, vignette_params);
+            
+            shader->setFloat(tag::uniform::VignetteFade, attrs->vignette_fadeSize);
+            shader->setVec2(tag::uniform::DrawRangeY, attrs->drawRange_y);
+            shader->setVec2(tag::uniform::DrawRangeX, attrs->drawRange_x);
+            shader->setInt(tag::uniform::Texture, 0);
+        }
+    }
+
+    std::vector<ParameterDef> getParameterDefs() const override {
+        std::vector<ParameterDef> defs;
+        defs.push_back({"brightness", "Adjusts screen brightness.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->brightness = v.getFloat();
+            };
+        }});
+        defs.push_back({"contrast", "Adjusts screen contrast.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->contrast = v.getFloat();
+            };
+        }});
+        defs.push_back({"saturation", "Adjusts screen saturation.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->saturation = v.getFloat();
+            };
+        }});
+        defs.push_back({"gamma", "Adjusts screen gamma.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->gamma = v.getFloat();
+            };
+        }});
+        defs.push_back({"vignette/xyr", "Set vignette position and radius.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                // Corrected if-statement syntax
+                if (auto* attrs = static_cast<Attributes*>(attrs_untyped); attrs && v.size() >= 3) {
+                    attrs->vignette_xyr_aspect = {v.template get<float>(0), v.template get<float>(1), v.template get<float>(2), 0.f};
+                }
+            };
+        }});
+        defs.push_back({"vignette/fadeSize", "Set vignette fade size.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->vignette_fadeSize = v.getFloat();
+            };
+        }});
+
+        return defs;
+    }
+};
+
+// --- Definition for the "line_extrude" shader ---
+class LineExtrudeShaderSpec : public ShaderSpec {
+public:
+    struct tag {
+        inline static constexpr const char* Name = "line_extrude";
+        struct uniform {
+            inline static constexpr const char* Color = "solid_color"; // This shader uses the same uniform name
+            inline static constexpr const char* LineWidth = "line_width";
+            inline static constexpr const char* AspectRatio = "aspect_ratio";
+        };
+    };
+
+    // This shader needs its own attributes to handle line width.
+    struct Attributes : public ShaderSpec::Attributes {
+        glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+        float width = 1.0f;
+    };
+
+    const char* getName() const override { return tag::Name; }
+
+    std::unique_ptr<cvglShader> createShader(const std::string& base_path) const override {
+        return std::make_unique<cvglShader>(base_path + "line_extrude.vs", base_path + "solid_color.fs");
+    }
+
+    std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override {
+        return std::make_unique<Attributes>();
+    }
+
+    void setupUniforms(cvglShader* shader, ShaderSpec::Attributes* attributes, const RenderContext& context) const override {
+        if (auto* attrs = static_cast<Attributes*>(attributes))
+        {
+            // --- DEBUGGING: Print the values being sent to the line shader ---
+            std::cout << "LineExtrude: width=" << attrs->width << " color=(" << attrs->color.r << "," << attrs->color.g << "," << attrs->color.b << ")" << std::endl;
+
+            shader->setVec4(tag::uniform::Color, attrs->color);
+
+            float normalized_thickness = attrs->width / ((float)context.windowHeight / 2.0f);
+            shader->setFloat(tag::uniform::LineWidth, normalized_thickness);
+            shader->setFloat(tag::uniform::AspectRatio, context.aspectRatio);
+        }
+    }
+
+    std::vector<ParameterDef> getParameterDefs() const override {
+        std::vector<ParameterDef> defs;
+        defs.push_back({"color", "Set line color (RGBA).", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)){
+                    auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector&>(v));
+                    if(rgba.size() == 4) attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
+                }
+            };
+        }});
+        defs.push_back({"width", "Set line width.", [](void* attrs_untyped){
+            return [attrs_untyped](const OSCAtomVector& v){
+                if(auto* attrs = static_cast<Attributes*>(attrs_untyped)) attrs->width = v.getFloat();
+            };
+        }});
+        return defs;
+    }
+};

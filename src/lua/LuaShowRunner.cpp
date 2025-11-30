@@ -96,7 +96,7 @@ void LuaShowRunner::processOSC(const MapOSC& inputBundle) {
     m_stateCache.merge(inputBundle);
 }
 
-void LuaShowRunner::processFrame(AnalysisData& data, MapOSC& osc_bundle, std::vector<DrawCommand>& draw_commands)
+void LuaShowRunner::processFrame(AnalysisData& data, MapOSC& output_bundle)
 {
     if (m_cue_needs_reload.exchange(false)) {
         std::cout << "File change detected. Reloading current cue: " << m_currentCueNumber.load() << std::endl;
@@ -109,71 +109,16 @@ void LuaShowRunner::processFrame(AnalysisData& data, MapOSC& osc_bundle, std::ve
     duration_t cueTime = now - m_cueStartTime;
 
     if (m_isNewCue.exchange(false)) {
-        callCueInit(m_cueInitFunctionRef.load(), osc_bundle, m_stateCache, pieceTime.count());
+        // The init function now also uses the unified output bundle
+        callCueInit(m_cueInitFunctionRef.load(), output_bundle, m_stateCache, pieceTime.count());
     }
 
-    // 1. Create a dedicated bundle for Lua to fill with draw commands.
-    MapOSC draw_cmd_bundle;
+    // Call the update function. Lua will fill the `output_bundle` with ALL commands.
+    callCueUpdate(m_cueUpdateFunctionRef.load(), data, output_bundle, m_stateCache, cueTime.count(), pieceTime.count());
 
-    // 2. Call the update function with the correct signature.
-    callCueUpdate(m_cueUpdateFunctionRef.load(), data, osc_bundle, m_stateCache, draw_cmd_bundle, cueTime.count(), pieceTime.count());
-
-    // 3. Parse the bundle efficiently in C++.
-    parseDrawCommandsFromBundle(draw_cmd_bundle, draw_commands);
+    // The parsing logic is now completely gone from this class.
 }
 
-void LuaShowRunner::parseDrawCommandsFromBundle(const MapOSC& bundle, std::vector<DrawCommand>& commands)
-{
-    // Use a map to group properties by drawable name.
-    std::map<std::string, DrawCommand> cmd_map;
-
-    for (const auto& [address, atoms] : bundle.getMap()) {
-        std::string addr_str(address);
-        // Address format is expected to be "/drawable_name/property"
-        size_t first_slash = addr_str.find('/', 1);
-        if (first_slash == std::string::npos) continue;
-
-        std::string name = addr_str.substr(1, first_slash - 1);
-        std::string property = addr_str.substr(first_slash + 1);
-
-        // operator[] will create the entry if it doesn't exist.
-        DrawCommand& cmd = cmd_map[name];
-        cmd.name = name; // Set the name on creation.
-
-        // --- Parse properties based on the address ---
-        // Check size to avoid exceptions on empty atom vectors
-        if (atoms.size() == 0) continue;
-
-        if (property == "command") cmd.command = atoms.get<std::string>(0);
-        else if (property == "enabled") cmd.enabled = atoms.get<bool>(0);
-        else if (property == "closed") cmd.closed = atoms.get<bool>(0);
-        else if (property == "width") cmd.width = atoms.get<float>(0);
-        else if (property == "resolution") cmd.resolution = atoms.get<int32_t>(0);
-        else if (property == "order") cmd.order = atoms.get<int32_t>(0);
-        else if (property == "style") {
-            std::string style_str = atoms.get<std::string>(0);
-            if (style_str == "line") cmd.style = DrawingStyle::LINE;
-            else if (style_str == "filled") cmd.style = DrawingStyle::FILLED;
-        }
-        else if (property == "color" && atoms.size() >= 4) {
-            cmd.color = { atoms.get<float>(0), atoms.get<float>(1), atoms.get<float>(2), atoms.get<float>(3) };
-        }
-        else if (property == "points" && atoms.size() >= 2) {
-            std::vector<cv::Point2f> points;
-            points.reserve(atoms.size() / 2);
-            for (size_t i = 0; i < atoms.size(); i += 2) {
-                points.emplace_back(atoms.get<float>(i), atoms.get<float>(i + 1));
-            }
-            cmd.points = points;
-        }
-    }
-
-    // Now, transfer the completed commands from the map to the final vector.
-    commands.reserve(commands.size() + cmd_map.size());
-    for (const auto& [name, cmd] : cmd_map) {
-        commands.push_back(cmd);
-    }
-}
 
 bool LuaShowRunner::initializeCueSystem(const std::string& cueManagerScriptPath, const std::vector<std::string>& packagePaths, int defaultCueNumber)
 {
@@ -273,18 +218,16 @@ void LuaShowRunner::callCueInit(int initFnRef, MapOSC& outputBundle, MapOSC& sta
     m_luaWrapper->pcall(3, 0);
 }
 
-void LuaShowRunner::callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& bundle, MapOSC& stateCache, MapOSC& drawCmdBundle, double cueTime, double pieceTime) {
+void LuaShowRunner::callCueUpdate(int updateFnRef, AnalysisData& data, MapOSC& output_bundle, MapOSC& stateCache, double cueTime, double pieceTime) {
     if (updateFnRef == LUA_NOREF) return;
     m_luaWrapper->getRef(updateFnRef);
     pushObjectToLua(data, "cvgl.AnalysisData");
-    pushObjectToLua(bundle, "cvgl.MapOSC");
+    pushObjectToLua(output_bundle, "cvgl.MapOSC"); // Lua writes all commands here
     pushObjectToLua(stateCache, "cvgl.MapOSC");
-    pushObjectToLua(drawCmdBundle, "cvgl.MapOSC"); // Push the new bundle
     m_luaWrapper->push(cueTime);
     m_luaWrapper->push(pieceTime);
-    m_luaWrapper->pcall(6, 0); // Now 6 arguments, and 0 return values.
+    m_luaWrapper->pcall(5, 0); // Now 5 arguments
 }
-
 
 std::optional<std::vector<float>> LuaShowRunner::getTableColor(const char* key, int tableIndex) const {
     m_luaWrapper->getField(key, tableIndex);

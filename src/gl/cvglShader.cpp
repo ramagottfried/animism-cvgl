@@ -4,9 +4,43 @@
 using namespace std;
 
 
+cvglShader::cvglShader(const std::string& vertex_file_path, const std::string& fragment_file_path)
+: cvglShader(vertex_file_path, fragment_file_path, "")
+{}
+
 cvglShader::cvglShader(const std::string& vertex_file_path, const std::string& fragment_file_path, const std::string& geometry_file_path)
 {
     loadShaderFiles(vertex_file_path, fragment_file_path, geometry_file_path);
+}
+
+cvglShader::cvglShader(cvglShader&& other) noexcept
+    : m_shaderProgram(other.m_shaderProgram),
+      freeShader(other.freeShader),
+      uniforms(std::move(other.uniforms))
+{
+    // Leave the moved-from object in a valid but inert state
+    other.m_shaderProgram = 0;
+    other.freeShader = false;
+}
+
+cvglShader& cvglShader::operator=(cvglShader&& other) noexcept
+{
+    if (this != &other) {
+        // Release our own resource if we have one
+        if (m_shaderProgram && freeShader) {
+            glDeleteProgram(m_shaderProgram);
+        }
+
+        // Pilfer the resources from the other object
+        m_shaderProgram = other.m_shaderProgram;
+        freeShader = other.freeShader;
+        uniforms = std::move(other.uniforms);
+
+        // Leave the moved-from object in a valid but inert state
+        other.m_shaderProgram = 0;
+        other.freeShader = false;
+    }
+    return *this;
 }
 
 int cvglShader::loadShaderFiles(const std::string& vertex_file_path, const std::string& fragment_file_path, const std::string& geometry_file_path)
@@ -25,26 +59,8 @@ int cvglShader::loadShaderFiles(const std::string& vertex_file_path, const std::
     }
 
     // Pass nullptr if the geometry source is empty. This is key.
-    if( loadShaders( vertex_src.c_str(), fragment_src.c_str(), geometry_src.empty() ? nullptr : geometry_src.c_str() ) )
-    {
-        use();
-        return 1;
-    }
-
-    return 0;
-}
-
-// The other overloads now delegate to the primary one.
-int cvglShader::loadShaderFiles(const char * vertex_file_path, const char * fragment_file_path)
-{
-    // Delegate to the std::string version with an empty geometry path
-    return loadShaderFiles(std::string(vertex_file_path), std::string(fragment_file_path), std::string(""));
-}
-
-int cvglShader::loadShaderFiles(const string& vertex_file_path, const string& fragment_file_path)
-{
-    // Delegate to the 3-file version with an empty geometry path
-    return loadShaderFiles(vertex_file_path, fragment_file_path, std::string(""));
+    loadShaders( vertex_src.c_str(), fragment_src.c_str(), geometry_src.empty() ? nullptr : geometry_src.c_str() );
+    return m_shaderProgram != 0;
 }
 
 GLuint cvglShader::compileShader(GLenum type, const char* source, const char* type_str)
@@ -167,24 +183,29 @@ int cvglShader::loadShaders(const char * vertex_src, const char * fragment_src, 
         glDeleteShader(geometryShader);
     }
 
-    // --- Uniform Introspection (unchanged) ---
-    glUseProgram(m_shaderProgram);
-    GLint i;
-    GLint count = 0;
-    GLint size;
-    GLenum type;
-    const GLsizei bufSize = 28;
-    GLchar name[bufSize];
-    GLsizei length;
-
-    glGetProgramiv(m_shaderProgram, GL_ACTIVE_UNIFORMS, &count);
-    for( i = 0; i < count; i++ )
-    {
-        glGetActiveUniform(m_shaderProgram, (GLuint)i, bufSize, &length, &size, &type, name);
-        std::cout << m_shaderProgram << " uniform " << i << " location " << glGetUniformLocation(m_shaderProgram, name) << " type " << getGLUniformTypeName(type) << " name " << name << std::endl;
-        uniforms[name] = glGetUniformLocation(m_shaderProgram, name); // Store location, not index
-    }
-    std::cout << "uniforms size " << uniforms.size() << endl;
+    // After a successful link, cache all the uniform locations.
+    cacheUniforms();
 
     return 1;
+}
+
+void cvglShader::cacheUniforms()
+{
+    uniforms.clear();
+    GLint count;
+    glGetProgramiv(m_shaderProgram, GL_ACTIVE_UNIFORMS, &count);
+
+    GLchar name[maxNameLength];
+    GLint size;
+    GLenum type;
+
+    for (GLint i = 0; i < count; i++)
+    {
+        GLsizei length;
+        glGetActiveUniform(m_shaderProgram, (GLuint)i, maxNameLength, &length, &size, &type, name);
+        GLuint location = glGetUniformLocation(m_shaderProgram, name);
+        uniforms[name] = location;
+        // --- DEBUGGING: Print address, ID, and uniform info ---
+        std::cout << "Caching for Shader Obj: " << this << "\tID: " << m_shaderProgram << "\tUniform: " << name << "\tLocation: " << location << std::endl;
+    }
 }

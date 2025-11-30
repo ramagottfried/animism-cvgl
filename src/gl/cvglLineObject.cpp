@@ -26,6 +26,49 @@ void cvglLineObject::addVertices(const std::vector<LineVertex>& vertices)
     m_vertices.insert(m_vertices.end(), vertices.begin(), vertices.end());
     m_is_dirty = true;
 }
+ void cvglLineObject::update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed)
+ {
+    // This method should only ADD geometry. The Scene is responsible for clearing
+    // the object once per frame via the public clear() method.
+
+     for (const auto& points : polygons)
+     {
+         if (points.size() < 2) continue;
+
+         std::vector<LineVertex> generated_vertices;
+         generated_vertices.reserve(points.size() * 2);
+
+         for (size_t i = 0; i < points.size(); ++i)
+         {
+             const cv::Point2f& p_curr_cv = points[i];
+             const cv::Point2f& p_prev_cv = (i > 0) ? points[i - 1] : p_curr_cv;
+             const cv::Point2f& p_next_cv = (i < points.size() - 1) ? points[i + 1] : p_curr_cv;
+
+             glm::vec2 p_prev( ((p_prev_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_prev_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_curr( ((p_curr_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_curr_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_next( ((p_next_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_next_cv.y * resize_factor)) / half_h );
+
+             generated_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
+             generated_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
+         }
+
+         if (closed && points.size() > 1)
+         {
+             const auto& p_last_cv = points.back();
+             const auto& p_first_cv = points.front();
+             const auto& p_second_cv = points[1];
+
+             glm::vec2 p_last( ((p_last_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_last_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_first( ((p_first_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_first_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_second( ((p_second_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_second_cv.y * resize_factor)) / half_h );
+
+             generated_vertices.push_back({p_last, p_first, p_second, 1.0f});
+             generated_vertices.push_back({p_last, p_first, p_second, -1.0f});
+         }
+         addVertices(generated_vertices);
+     }
+ }
+
 
 void cvglLineObject::upload()
 {

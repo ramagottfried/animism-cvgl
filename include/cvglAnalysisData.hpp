@@ -100,17 +100,21 @@ struct AnalysisData
     std::vector< std::chrono::time_point<std::chrono::system_clock> > start_time;
     
     std::chrono::time_point<std::chrono::system_clock> frame_time;
-    
+
     void initSizeFromIdx()
     {
         size_t n = contour_idx.size();
         ncontours = n;
-        
-       // id.reserve(n); // set to -1 in analysis function
-        id_idx.reserve( n );
-        
+
+        // --- Resize all std::vector members ---
+        id_idx.reserve( n ); // Reserve is fine here as it's populated with emplace
         start_time.resize( n );
-        
+        pix_channel_stats.resize(n);
+        centroids.resize(n); // This was missing and is critical for the parallel thread
+
+        // --- Resize all Eigen::Array members ---
+        // This ensures every array has the correct size before any thread
+        // attempts to write to it.
         parent.resize(n);
         contour_area.resize(n);
         hull_area.resize(n);
@@ -119,7 +123,6 @@ struct AnalysisData
         center_y.resize(n);
         centroid_x.resize(n);
         centroid_y.resize(n);
-
         size_x.resize(n);
         size_y.resize(n);
         parimeter.resize(n);
@@ -131,31 +134,32 @@ struct AnalysisData
         defect_dist_sum.resize(n);
         defect_count.resize(n);
         convex.resize(n);
-        
         elongation.resize(n);
         verticality.resize(n);
         centroid_dist.resize(n);
         centroid_angle.resize(n);
-        /*
-        defect_rel_x.resize(n);
-        defect_rel_y.resize(n);
-        defect_rel_angle.resize(n);
-         */
         defect_rel_depthweight.resize(n);
-         
         defect_rel_mean_angle.resize(n);
-        
-        delta_centroid_x = Eigen::ArrayXd::Zero(n);
-        delta_centroid_y = Eigen::ArrayXd::Zero(n);
-        delta_centroid_dist = Eigen::ArrayXd::Zero(n);
-        
+
+        // --- FIX: Explicitly resize all tracking-related arrays ---
+        // Previously, these were initialized via assignment, which is less robust.
+        // Explicitly resizing them here makes the initialization strategy uniform
+        // and guarantees they are correctly sized.
+        delta_centroid_x.resize(n);
+        delta_centroid_y.resize(n);
+        delta_centroid_dist.resize(n);
         start_centroid_x.resize(n);
         start_centroid_y.resize(n);
-        elapsed_contour = Eigen::ArrayXd::Zero(n);
-        
-        // add pixel data here
-        pix_channel_stats.resize(n);
+        elapsed_contour.resize(n);
+
+        // --- Clear containers that are built during the tracking stage ---
+        // These don't need resizing, but should be cleared to ensure a clean state.
+        id.clear();
+        noteOn_idx.clear();
+        sustain_idx.clear();
+        noteOff_prev_idx.clear();
     }
+
 
     MapOSC getOSC() const;
 

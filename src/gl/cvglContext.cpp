@@ -83,6 +83,11 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     
     glfwWindowHint(GLFW_SAMPLES, 4);
 
+    // --- FIX: Request an 8-bit alpha channel for the framebuffer ---
+    // This is crucial for transparency to work. Without it, the window's
+    // drawing surface has no alpha component, and all alpha from shaders is discarded.
+    glfwWindowHint(GLFW_ALPHA_BITS, 8);
+
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GL_TRUE);
 
@@ -143,6 +148,11 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     // hide cursor
     glfwSetInputMode(m_window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
 
+    // --- FIX: Disable Depth Testing for 2D Rendering ---
+    // For 2D rendering with controlled draw order, the depth test is not needed
+    // and can interfere with alpha blending. It can cause fragments to be
+    // discarded before the blending stage, making them appear opaque.
+    glDisable(GL_DEPTH_TEST);
     
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -160,4 +170,9 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     
     cout << "initializing gl with size " << width << " " << height << " " << m_window << endl;
     
+}
+
+RenderContext cvglContext::getRenderContext() const
+{
+    return {static_cast<float>(m_aspectRatio), static_cast<int>(m_wind_h)};
 }
