@@ -1,5 +1,6 @@
 #pragma once
 
+
 #include "opencv2/core/utility.hpp"
 #include <Eigen/Dense>
 #include <unordered_map>
@@ -165,3 +166,14 @@ struct AnalysisData
 
 };
 
+/**
+ * @struct AnalysisResults
+ * @brief A container for geometry data processed from a CV analysis pass,
+ * ready to be consumed by the Scene.
+ */
+struct AnalysisResults {
+    AnalysisData data;
+    std::vector<std::vector<cv::Point2f>> hull_verts;
+    std::vector<std::vector<cv::Point2f>> minrect_verts;
+    std::vector<std::vector<cv::Point2f>> contour_verts;
+};

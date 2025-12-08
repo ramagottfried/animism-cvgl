@@ -201,7 +201,7 @@ public:
         if (auto* attrs = static_cast<Attributes*>(attributes))
         {
             // --- DEBUGGING: Print the values being sent to the line shader ---
-            std::cout << "LineExtrude: width=" << attrs->width << " color=(" << attrs->color.r << "," << attrs->color.g << "," << attrs->color.b << ")" << std::endl;
+            //std::cout << "LineExtrude: width=" << attrs->width << " color=(" << attrs->color.r << "," << attrs->color.g << "," << attrs->color.b << ")" << std::endl;
 
             shader->setVec4(tag::uniform::Color, attrs->color);
 

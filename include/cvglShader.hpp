@@ -100,7 +100,7 @@ public:
     void setVec4(const std::string &name, const glm::vec4 &value) const
     {
         // --- DEBUGGING: Print address and uniform being set ---
-        std::cout << "Setting uniform on Shader Obj: " << this->getProgram() << "\tName: " << name << std::endl;
+        //std::cout << "Setting uniform on Shader Obj: " << this->getProgram() << "\tName: " << name << std::endl;
         auto it = uniforms.find(name);
         if (it != uniforms.end()) glUniform4fv(it->second, 1, &value[0]);
     }

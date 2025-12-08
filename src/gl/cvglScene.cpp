@@ -55,9 +55,6 @@ void cvglScene::uploadAllStatic() {
 
  void cvglScene::render(const glm::mat4& transform, float aspectRatio, int windowHeight)
  {
-    clearDynamic();
-    uploadAllDynamic();
-
      if (m_draw_order_dirty) {
          sortDrawables();
      }
@@ -161,6 +158,8 @@ void cvglScene::setEnabled(const std::string& name, bool is_enabled)
 
  void cvglScene::setTexture(const std::string& name, const cv::Mat& mat) { if (m_drawables.count(name)) m_drawables[name].texture->setTexture(mat); }
 
+void cvglScene::clearDynamic() const { for (auto const& [name, d] : m_drawables) { if (!d.is_static && d.mesh) d.mesh->clear(); } }
+
  void cvglScene::uploadAllDynamic() { for (auto const& [name, d] : m_drawables) { if (!d.is_static && d.mesh) d.mesh->upload(); } }
 
  void cvglScene::updateGeometry(const std::string& name, const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed)
@@ -173,6 +172,8 @@ void cvglScene::setEnabled(const std::string& name, bool is_enabled)
 
 void cvglScene::updateFromAnalysis(const AnalysisResults& results, float resize_factor)
 {
+    clearDynamic();
+
     float half_w = results.data.halfW;
     float half_h = results.data.halfH;
 
@@ -201,6 +202,8 @@ void cvglScene::updateFromAnalysis(const AnalysisResults& results, float resize_
     {
         setEnabled(object::TexturedContour, false);
     }
+
+    uploadAllDynamic();
 }
 
  void cvglScene::updateWithQuad(const std::string& name, const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)

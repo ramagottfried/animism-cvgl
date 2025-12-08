@@ -18,6 +18,8 @@
 #include "cvglRenderer.hpp"
 #include "MapOSC.hpp"
 #include "cvglScene.hpp"
+#include "cvglAnalysisData.hpp"
+
 
 
 // Forward-declare some classes to keep the header clean
@@ -52,20 +54,10 @@ private:
     void receivedBundle(MapOSC& b) override;
     void processMapping(AnalysisData data) override;
 
-    struct AnalysisResults {
-        AnalysisData data;
-        std::vector<std::vector<cv::Point2f>> hull_verts;
-        std::vector<std::vector<cv::Point2f>> minrect_verts;
-        std::vector<std::vector<cv::Point2f>> contour_verts;
-    };
-
     AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
     AnalysisResults m_analysis_results_back;  // For Analysis thread (Geometry)
     std::mutex m_analysis_lock; // Dedicated mutex for the analysis results buffers.
     std::atomic<bool> m_new_analysis_ready_to_swap = {false};
-
-
-   // void processCommands(const AnalysisResults& results, const std::vector<DrawCommand>& commands);
 
     MapOSC m_unified_bundle_front; // For GL thread
     MapOSC m_unified_bundle_back;  // For Analysis thread

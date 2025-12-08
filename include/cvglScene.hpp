@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <opencv2/opencv.hpp>
 #include "cvglConversions.hpp"
-
+#include "cvglAnalysisData.hpp"
 
  /**
   * @class cvglScene
@@ -63,6 +63,9 @@ public:
     void updateFromAnalysis(const AnalysisResults& results, float resize_factor);
      void uploadAllStatic();
      void uploadAllDynamic();
+
+    void clearDynamic() const;
+
     void updateGeometry(const std::string& name, const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed = false);
     void updateWithQuad(const std::string& name, const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords = cv::Rect2f(0.f, 0.f, 1.f, 1.f));
     void updateWithBezier(const std::string& name, const std::vector<cv::Point2f>& control_points, int resolution, float half_w, float half_h, float resize_factor);
