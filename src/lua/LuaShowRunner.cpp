@@ -6,6 +6,45 @@
 #include <iostream>
 #include <string>
 
+// Embedded cue manager script - no external file dependency
+static const char *CUE_MANAGER_SCRIPT = R"lua(
+CueManager = {}
+CueManager.cue_order = nil
+
+function CueManager:load_cue(index)
+  -- Get cue order filename from global (set by C++) or use default
+  local order_file = CVGL_CUE_ORDER_FILE or "set-cue-order"
+  
+  -- Reload order file each time for hot-swap capability
+  package.loaded[order_file] = nil
+  local ok, order = pcall(require, order_file)
+  if ok and type(order) == "table" then
+    self.cue_order = order
+  else
+    print("WARNING: Could not load " .. order_file .. ".lua: " .. tostring(order))
+  end
+  
+  if not self.cue_order or not self.cue_order[index] then
+    print("ERROR: No cue at index " .. index)
+    return nil
+  end
+  
+  local cue_name = self.cue_order[index]
+  print("Loading cue: " .. index .. " -> " .. cue_name)
+  
+  -- Clear cache for hot-reload
+  package.loaded[cue_name] = nil
+  local ok2, mod = pcall(require, cue_name)
+  if ok2 and type(mod) == "table" then
+    return mod
+  end
+  print("ERROR loading cue: " .. tostring(mod))
+  return nil
+end
+
+return CueManager
+)lua";
+
 void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const std::string &dir,
                                                      const std::string &filename,
                                                      efsw::Action action, std::string oldFilename)
@@ -22,6 +61,14 @@ void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, cons
     return;
   }
 
+  // Check if it's a midi mapping file - warn about restart
+  if (dir.find("/midi") != std::string::npos || dir.find("\\midi") != std::string::npos)
+  {
+    std::cerr << "\033[1;33m[MIDI MAPPING CHANGED] " << filename
+              << " - Restart app to apply changes\033[0m" << std::endl;
+    return; // Don't trigger cue reload for midi files
+  }
+
   // This function runs on the watcher's thread.
   // We just set the atomic flag to signal the main thread.
   std::cout << "Watcher detected modification: " << filename << std::endl;
@@ -29,12 +76,13 @@ void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, cons
 }
 
 // The constructor creates the wrapper and initializes the entire system.
-LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
-                             const std::vector<std::string> &packagePaths,
-                             const std::string &cueDirectory, int defaultCueNumber, int clockRate,
+LuaShowRunner::LuaShowRunner(const std::vector<std::string> &packagePaths,
+                             const std::string &cueDirectory, const std::string &cueOrderFile,
+                             int defaultCueNumber, int clockRate,
                              const std::vector<std::string> &midiDevices)
     : m_luaWrapper(std::make_unique<LuaWrapper>()), // Create the owned LuaWrapper
-      m_cue_directory(cueDirectory)
+      m_cue_directory(cueDirectory),
+      m_cue_order_file(cueOrderFile.empty() ? "set-cue-order" : cueOrderFile)
 {
   m_pieceStartTime = sys_clock_t::now();
   m_cueStartTime = m_pieceStartTime;
@@ -51,10 +99,11 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
   }
 
   // Now, call our own private helper to set up the cue system.
-  bool success = initializeCueSystem(cueManagerScriptPath, packagePaths, defaultCueNumber);
+  bool success = initializeCueSystem(packagePaths, defaultCueNumber);
   if (!success)
   {
-    std::cerr << "FATAL: LuaShowRunner failed to initialize its Lua environment." << std::endl;
+    std::cerr << "\033[1;31mFATAL: LuaShowRunner failed to initialize cue system.\033[0m"
+              << std::endl;
   }
 
   if (clockRate > 0)
@@ -64,14 +113,13 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
 
   if (!m_cue_directory.empty())
   {
-    std::cout << "Starting event-driven file watcher for directory: " << m_cue_directory
-              << std::endl;
+    std::cout << "Starting event-driven file watcher for: " << m_cue_directory << std::endl;
 
     // 1. Create the watcher and our listener.
     m_file_watcher = std::make_unique<efsw::FileWatcher>();
     m_cue_file_listener = std::make_unique<CueFileWatcher>(this);
 
-    // 2. Add the directory to watch and get a watch ID.
+    // 2. Add cue directory to watch
     m_cue_watch_id =
         m_file_watcher->addWatch(m_cue_directory, m_cue_file_listener.get(), true /* recursive */);
 
@@ -98,18 +146,123 @@ LuaShowRunner::~LuaShowRunner()
   // m_luaWrapper is a unique_ptr and will be destroyed automatically.
 }
 
+void LuaShowRunner::loadMidiMap(const std::string &luaFilePath)
+{
+  m_midiParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
+}
+
+void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
+{
+  m_keyboardParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
+}
+
+bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
+{
+  auto action = m_keyboardParser.processKey(glfwKey, mods);
+  if (!action.has_value())
+    return false;
+
+  const auto &act = action.value();
+
+  if (act.action == "cue" && act.intValue.has_value())
+  {
+    int newCue = act.intValue.value();
+    std::cout << "Keyboard: Setting cue to " << newCue << std::endl;
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    m_currentCueNumber.store(newCue);
+    m_isNewCue.store(true);
+    m_cueStartTime = sys_clock_t::now();
+    m_stateCache.clear();
+    loadCue(newCue);
+    return true;
+  }
+  else if (act.action == "cue_next")
+  {
+    int newCue = m_currentCueNumber.load() + 1;
+    std::cout << "Keyboard: Cue next -> " << newCue << std::endl;
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    m_currentCueNumber.store(newCue);
+    m_isNewCue.store(true);
+    m_cueStartTime = sys_clock_t::now();
+    m_stateCache.clear();
+    loadCue(newCue);
+    return true;
+  }
+  else if (act.action == "cue_prev")
+  {
+    int newCue = std::max(1, m_currentCueNumber.load() - 1);
+    std::cout << "Keyboard: Cue prev -> " << newCue << std::endl;
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    m_currentCueNumber.store(newCue);
+    m_isNewCue.store(true);
+    m_cueStartTime = sys_clock_t::now();
+    m_stateCache.clear();
+    loadCue(newCue);
+    return true;
+  }
+  else if (act.action == "reload_cue")
+  {
+    std::cout << "Keyboard: Reloading current cue" << std::endl;
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    loadCue(m_currentCueNumber.load());
+    return true;
+  }
+
+  return false;
+}
+
 // --- Public API Methods ---
 
 void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  // Build MIDI event bundle
-  MapOSC midi_event;
-  std::vector<int> bytes;
-  for (auto b : msg.bytes)
-    bytes.push_back(static_cast<int>(b));
-  midi_event.addMessage("/midi", bytes);
+  // Parse MIDI bytes to named values bundle
+  MapOSC midi_event = m_midiParser.parse(msg.bytes);
+
+  // Check for action (e.g., "/cue +1")
+  std::string action = m_midiParser.getAction(msg.bytes);
+  if (!action.empty())
+  {
+    // Parse action as OSC-style command
+    // For now, handle /cue specially
+    if (action.find("/cue") == 0)
+    {
+      // Parse value after /cue
+      std::string valueStr = action.substr(5); // Skip "/cue "
+      if (!valueStr.empty())
+      {
+        int delta = 0;
+        if (valueStr[0] == '+' || valueStr[0] == '-')
+        {
+          // Relative: +1 or -1
+          delta = std::stoi(valueStr);
+          int newCue = m_currentCueNumber.load() + delta;
+          if (newCue >= 1)
+          {
+            std::cout << "MIDI action: cue " << m_currentCueNumber.load() << " -> " << newCue
+                      << std::endl;
+            m_currentCueNumber.store(newCue);
+            m_isNewCue.store(true);
+            m_cueStartTime = sys_clock_t::now();
+            m_stateCache.clear();
+            loadCue(newCue);
+          }
+        }
+        else
+        {
+          // Absolute: "5"
+          int newCue = std::stoi(valueStr);
+          std::cout << "MIDI action: cue = " << newCue << std::endl;
+          m_currentCueNumber.store(newCue);
+          m_isNewCue.store(true);
+          m_cueStartTime = sys_clock_t::now();
+          m_stateCache.clear();
+          loadCue(newCue);
+        }
+      }
+    }
+  }
 
   // Get a snapshot of the latest analysis data (lock-free)
   auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
@@ -172,8 +325,7 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
   driveCueTick(empty_event, data, output_bundle, "frame");
 }
 
-bool LuaShowRunner::initializeCueSystem(const std::string &cueManagerScriptPath,
-                                        const std::vector<std::string> &packagePaths,
+bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packagePaths,
                                         int defaultCueNumber)
 {
   m_luaWrapper->getGlobal("package");
@@ -186,12 +338,25 @@ bool LuaShowRunner::initializeCueSystem(const std::string &cueManagerScriptPath,
     current_path.append(";" + path);
   }
 
+  // Add cue directory for set-cue-order.lua and other project-level scripts
+  if (!m_cue_directory.empty())
+  {
+    current_path.append(";" + m_cue_directory + "/?.lua");
+  }
+
   m_luaWrapper->push(current_path);
   m_luaWrapper->setField("path");
   m_luaWrapper->pop(1);
 
-  if (m_luaWrapper->loadFile(cueManagerScriptPath) != 0)
+  // Set the cue order file global for Lua to use
+  m_luaWrapper->push(m_cue_order_file);
+  lua_setglobal(m_luaWrapper->ptr(), "CVGL_CUE_ORDER_FILE");
+
+  // Load embedded cue manager script
+  if (luaL_dostring(m_luaWrapper->ptr(), CUE_MANAGER_SCRIPT) != 0)
   {
+    std::cerr << "\033[1;31mFATAL: Failed to load embedded CueManager script\033[0m" << std::endl;
+    std::cerr << lua_tostring(m_luaWrapper->ptr(), -1) << std::endl;
     return false;
   }
 
@@ -228,7 +393,7 @@ void LuaShowRunner::unref(int ref)
 }
 
 void LuaShowRunner::loadCue(int cueNumber)
-{ // Now operates directly on members
+{
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
   if (m_cueManagerRef == LUA_NOREF)
@@ -239,11 +404,9 @@ void LuaShowRunner::loadCue(int cueNumber)
   unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
 
-  // on_midi ref removed
-
-  m_luaWrapper->getRef(m_cueManagerRef);
-  m_luaWrapper->getField("load_cue");
-  m_luaWrapper->push(m_cueManagerRef); // self
+  m_luaWrapper->getRef(m_cueManagerRef); // Push CueManager table
+  m_luaWrapper->getField("load_cue");    // Get the load_cue method
+  m_luaWrapper->getRef(m_cueManagerRef); // Push self (CueManager table again)
   m_luaWrapper->push(cueNumber);
 
   // Expect 1 return value: the cue module table

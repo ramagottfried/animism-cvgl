@@ -5,21 +5,20 @@
     "send_ip": "127.0.0.1"
   },
   "lua": {
-    "cue_manager_script": "lua-lib/engine/cue_manager.lua",
     "package_paths": [
-      "./lua-lib/?.lua",
-      "./lua-lib/lib/?.lua",
       "lua-lib/?.lua",
-      "lua-lib/engine/?.lua",
-      "lua-lib/cues/?.lua"
+      "lua-lib/lib/?.lua",
+      "lua-lib/engine/?.lua"
     ],
     "default_cue": 2,
-    "cue_directory": "./lua-lib/cues/",
+    "cue_directory": "./",
+    "cue_order_file": "set-cue-order",
+    "keyboard_map": "keyboard_map.lua",
     "clock_rate": 1000
   },
-  "midi": [
-    "nanoKONTROL2"
-  ],
+  "midi": {
+    "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
+  },
   "paths": {
     "shader_directory": "./shaders/"
   },

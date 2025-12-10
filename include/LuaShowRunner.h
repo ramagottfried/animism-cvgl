@@ -1,9 +1,11 @@
 #pragma once
 
 #include "DrawCommand.hpp"
+#include "KeyboardParser.h"
 #include "LuaWrapper.h"
 #include "MapOSC.hpp"
 #include "MidiManager.h"
+#include "MidiParser.h"
 #include "cvglAnalysisData.hpp"
 #include <atomic>
 #include <chrono>
@@ -20,15 +22,24 @@ class LuaShowRunner
 {
 public:
   // The public API remains clean and simple.
-  explicit LuaShowRunner(const std::string &cueManagerScriptPath,
-                         const std::vector<std::string> &packagePaths,
-                         const std::string &cueDirectory, int defaultCueNumber, int clockRate = 0,
+  explicit LuaShowRunner(const std::vector<std::string> &packagePaths,
+                         const std::string &cueDirectory, const std::string &cueOrderFile,
+                         int defaultCueNumber, int clockRate = 0,
                          const std::vector<std::string> &midiDevices = {});
   ~LuaShowRunner();
 
   void processFrame(AnalysisData &data, MapOSC &osc_bundle);
 
   void processOSC(const MapOSC &inputBundle);
+
+  // Load MIDI mapping from Lua file
+  void loadMidiMap(const std::string &luaFilePath);
+
+  // Load keyboard mapping from Lua file
+  void loadKeyboardMap(const std::string &luaFilePath);
+
+  // Process key press event, returns true if action was triggered
+  bool processKeyPress(int glfwKey, int mods);
 
   std::optional<std::vector<float>> getTableColor(const char *key, int tableIndex = -1) const;
   std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
@@ -62,11 +73,10 @@ private:
   efsw::WatchID m_cue_watch_id;
   std::atomic<bool> m_cue_needs_reload = false;
   std::string m_cue_directory;
+  std::string m_cue_order_file;
 
-  // --- Private Helper Methods (Signatures updated for direct member access)
-  // ---
-  bool initializeCueSystem(const std::string &cueManagerScriptPath,
-                           const std::vector<std::string> &packagePaths, int defaultCueNumber);
+  // --- Private Helper Methods ---
+  bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   void loadCue(int cueNumber);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
@@ -97,8 +107,12 @@ private:
   // Lock-free cache of the latest analysis data for timer/osc threads
   std::shared_ptr<const AnalysisData> m_cachedAnalysisData = std::make_shared<AnalysisData>();
 
-  // Integrated MIDI Manager
+  // Integrated MIDI Manager and Parser
   MidiManager m_midiManager;
+  MidiParser m_midiParser;
+
+  // Keyboard parser
+  KeyboardParser m_keyboardParser;
 
   // Threading and Timing
   mutable std::recursive_mutex m_luaLock; // Protects Lua state
