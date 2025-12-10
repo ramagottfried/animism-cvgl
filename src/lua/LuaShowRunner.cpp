@@ -8,17 +8,14 @@
 
 void LuaShowRunner::CueFileWatcher::handleFileAction(
     efsw::WatchID watchid, const std::string &dir, const std::string &filename,
-    efsw::Action action, std::string oldFilename)
-{
+    efsw::Action action, std::string oldFilename) {
   // We only care about files being modified.
-  if (action != efsw::Actions::Modified)
-  {
+  if (action != efsw::Actions::Modified) {
     return;
   }
 
   // Check if the modified file is a .lua file
-  if (std::filesystem::path(filename).extension() != ".lua")
-  {
+  if (std::filesystem::path(filename).extension() != ".lua") {
     return;
   }
 
@@ -36,8 +33,7 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
                              const std::vector<std::string> &midiDevices)
     : m_luaWrapper(
           std::make_unique<LuaWrapper>()), // Create the owned LuaWrapper
-      m_cue_directory(cueDirectory)
-{
+      m_cue_directory(cueDirectory) {
   m_pieceStartTime = sys_clock_t::now();
   m_cueStartTime = m_pieceStartTime;
 
@@ -45,28 +41,24 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
   CVAnalysis_FFI::init(m_luaWrapper->ptr());
   MapOSC_FFI::init(m_luaWrapper->ptr());
   // Configure MIDI devices directly in the manager
-  if (!midiDevices.empty())
-  {
+  if (!midiDevices.empty()) {
     m_midiManager.openPorts(midiDevices);
   }
 
   // Now, call our own private helper to set up the cue system.
   bool success =
       initializeCueSystem(cueManagerScriptPath, packagePaths, defaultCueNumber);
-  if (!success)
-  {
+  if (!success) {
     std::cerr
         << "FATAL: LuaShowRunner failed to initialize its Lua environment."
         << std::endl;
   }
 
-  if (clockRate > 0)
-  {
+  if (clockRate > 0) {
     startTimer(clockRate);
   }
 
-  if (!m_cue_directory.empty())
-  {
+  if (!m_cue_directory.empty()) {
     std::cout << "Starting event-driven file watcher for directory: "
               << m_cue_directory << std::endl;
 
@@ -80,20 +72,16 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
 
     // 3. Start watching. This spawns its own thread.
     m_file_watcher->watch();
-  }
-  else
-  {
+  } else {
     std::cerr << "Warning: Could not determine cue directory for file watcher."
               << std::endl;
   }
 }
 
-LuaShowRunner::~LuaShowRunner()
-{
+LuaShowRunner::~LuaShowRunner() {
   stopTimer();
 
-  if (m_file_watcher && m_cue_watch_id > 0)
-  {
+  if (m_file_watcher && m_cue_watch_id > 0) {
     m_file_watcher->removeWatch(m_cue_watch_id);
   }
   // Use exchange to atomically get the value and reset the member to LUA_NOREF.
@@ -104,15 +92,12 @@ LuaShowRunner::~LuaShowRunner()
 
 // --- Public API Methods ---
 
-void LuaShowRunner::processOSC(const MapOSC &inputBundle)
-{
+void LuaShowRunner::processOSC(const MapOSC &inputBundle) {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  if (inputBundle.addressExists("/cue"))
-  {
+  if (inputBundle.addressExists("/cue")) {
     int newCueNumber = inputBundle.at("/cue").getInt();
-    if (newCueNumber != m_currentCueNumber.load())
-    {
+    if (newCueNumber != m_currentCueNumber.load()) {
       std::cout << "Setting new Lua cue: " << newCueNumber << " (was "
                 << m_currentCueNumber.load() << ")" << std::endl;
       m_currentCueNumber.store(newCueNumber);
@@ -125,11 +110,9 @@ void LuaShowRunner::processOSC(const MapOSC &inputBundle)
     }
   }
 
-  // Pass OSC directly to cue logic
-  // We need dummy data for analysis/output in this context?
-  // Or do we assume OSC updates affect stateCache directly?
-  // Using dummies for now. Ideally we share or reuse.
-  AnalysisData dummyData;
+  // Get a snapshot of the latest analysis data (lock-free)
+  auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+  AnalysisData localData = *analysisSnapshot; // Copy for non-const ref
   MapOSC dummyOutput;
 
   timepoint_t now = sys_clock_t::now();
@@ -142,23 +125,24 @@ void LuaShowRunner::processOSC(const MapOSC &inputBundle)
   // copy it or cast.
   MapOSC event = inputBundle; // Copy
 
-  callCueUpdate(m_cueUpdateFunctionRef.load(), event, dummyData, dummyOutput,
+  callCueUpdate(m_cueUpdateFunctionRef.load(), event, localData, dummyOutput,
                 m_stateCache, cueTime.count(), pieceTime.count(), "osc");
 
   // Send output if logic generated any
-  if (m_oscSender && !dummyOutput.getMap().empty())
-  {
+  if (m_oscSender && !dummyOutput.getMap().empty()) {
     m_oscSender(dummyOutput);
   }
   m_stateCache.merge(inputBundle);
 }
 
-void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
-{
+void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle) {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  if (m_cue_needs_reload.exchange(false))
-  {
+  // Cache the analysis data atomically for timer/osc threads (lock-free access)
+  std::atomic_store(&m_cachedAnalysisData,
+                    std::make_shared<const AnalysisData>(data));
+
+  if (m_cue_needs_reload.exchange(false)) {
     std::cout << "File change detected. Reloading current cue: "
               << m_currentCueNumber.load() << std::endl;
     loadCue(m_currentCueNumber.load());
@@ -169,8 +153,7 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
   duration_t pieceTime = now - m_pieceStartTime;
   duration_t cueTime = now - m_cueStartTime;
 
-  if (m_isNewCue.exchange(false))
-  {
+  if (m_isNewCue.exchange(false)) {
     callCueInit(m_cueInitFunctionRef.load(), output_bundle, m_stateCache,
                 pieceTime.count());
   }
@@ -178,8 +161,7 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
   // 1. Poll MIDI and drive "midi" events
   {
     auto messages = m_midiManager.getMessages();
-    for (const auto &msg : messages)
-    {
+    for (const auto &msg : messages) {
       MapOSC midi_event_bundle;
       std::vector<int> bytes;
       for (auto b : msg.bytes)
@@ -200,15 +182,13 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
 
 bool LuaShowRunner::initializeCueSystem(
     const std::string &cueManagerScriptPath,
-    const std::vector<std::string> &packagePaths, int defaultCueNumber)
-{
+    const std::vector<std::string> &packagePaths, int defaultCueNumber) {
   m_luaWrapper->getGlobal("package");
   m_luaWrapper->getField("path");
   std::string current_path = m_luaWrapper->getString();
   m_luaWrapper->pop(1);
 
-  for (const auto &path : packagePaths)
-  {
+  for (const auto &path : packagePaths) {
     current_path.append(";" + path);
   }
 
@@ -216,18 +196,15 @@ bool LuaShowRunner::initializeCueSystem(
   m_luaWrapper->setField("path");
   m_luaWrapper->pop(1);
 
-  if (m_luaWrapper->loadFile(cueManagerScriptPath) != 0)
-  {
+  if (m_luaWrapper->loadFile(cueManagerScriptPath) != 0) {
     return false;
   }
 
   m_luaWrapper->getGlobal("CueManager");
-  if (m_luaWrapper->isTable())
-  {
+  if (m_luaWrapper->isTable()) {
     m_cueManagerRef = m_luaWrapper->createRef();
 
-    if (defaultCueNumber > 0)
-    {
+    if (defaultCueNumber > 0) {
       std::cout << "Loading default startup cue from config: "
                 << defaultCueNumber << std::endl;
       m_currentCueNumber.store(defaultCueNumber);
@@ -237,25 +214,20 @@ bool LuaShowRunner::initializeCueSystem(
     }
 
     return true;
-  }
-  else
-  {
+  } else {
     m_luaWrapper->printError("Global 'CueManager' table not found");
     m_luaWrapper->pop(1);
     return false;
   }
 }
 
-void LuaShowRunner::unref(int ref)
-{ // Now takes by value
-  if (ref != LUA_NOREF)
-  {
+void LuaShowRunner::unref(int ref) { // Now takes by value
+  if (ref != LUA_NOREF) {
     m_luaWrapper->unref(ref);
   }
 }
 
-void LuaShowRunner::loadCue(int cueNumber)
-{ // Now operates directly on members
+void LuaShowRunner::loadCue(int cueNumber) { // Now operates directly on members
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
   if (m_cueManagerRef == LUA_NOREF)
@@ -274,35 +246,27 @@ void LuaShowRunner::loadCue(int cueNumber)
   m_luaWrapper->push(cueNumber);
 
   // Expect 1 return value: the cue module table
-  if (!m_luaWrapper->pcall(2, 1))
-  {
+  if (!m_luaWrapper->pcall(2, 1)) {
     // Error is printed by LuaWrapper::pcall
     return;
   }
 
   // Stack: [cue_module_table]
 
-  if (m_luaWrapper->isTable())
-  {
+  if (m_luaWrapper->isTable()) {
     // Get Update
     m_luaWrapper->getField("update");
-    if (m_luaWrapper->isFunction())
-    {
+    if (m_luaWrapper->isFunction()) {
       m_cueUpdateFunctionRef = m_luaWrapper->createRef();
-    }
-    else
-    {
+    } else {
       m_luaWrapper->pop(1);
     }
 
     // Get Init
     m_luaWrapper->getField("init");
-    if (m_luaWrapper->isFunction())
-    {
+    if (m_luaWrapper->isFunction()) {
       m_cueInitFunctionRef = m_luaWrapper->createRef();
-    }
-    else
-    {
+    } else {
       m_luaWrapper->pop(1);
     }
   }
@@ -316,8 +280,7 @@ void LuaShowRunner::loadCue(int cueNumber)
 }
 
 template <typename T>
-void LuaShowRunner::pushObjectToLua(T &obj, const char *metatableName)
-{
+void LuaShowRunner::pushObjectToLua(T &obj, const char *metatableName) {
   void *userdata = m_luaWrapper->newUserdata(sizeof(T *));
   *static_cast<T **>(userdata) = &obj;
   m_luaWrapper->getMetatable(metatableName);
@@ -325,8 +288,7 @@ void LuaShowRunner::pushObjectToLua(T &obj, const char *metatableName)
 }
 
 void LuaShowRunner::callCueInit(int initFnRef, MapOSC &outputBundle,
-                                MapOSC &stateCache, double pieceTime)
-{
+                                MapOSC &stateCache, double pieceTime) {
   if (initFnRef == LUA_NOREF)
     return;
   m_luaWrapper->getRef(initFnRef);
@@ -339,8 +301,7 @@ void LuaShowRunner::callCueInit(int initFnRef, MapOSC &outputBundle,
 void LuaShowRunner::callCueUpdate(int updateFnRef, MapOSC &event,
                                   AnalysisData &data, MapOSC &output_bundle,
                                   MapOSC &stateCache, double cueTime,
-                                  double pieceTime, const std::string &source)
-{
+                                  double pieceTime, const std::string &source) {
   if (updateFnRef == LUA_NOREF)
     return;
   m_luaWrapper->getRef(updateFnRef);
@@ -355,21 +316,17 @@ void LuaShowRunner::callCueUpdate(int updateFnRef, MapOSC &event,
 }
 
 std::optional<std::vector<float>>
-LuaShowRunner::getTableColor(const char *key, int tableIndex) const
-{
+LuaShowRunner::getTableColor(const char *key, int tableIndex) const {
   m_luaWrapper->getField(key, tableIndex);
-  if (!m_luaWrapper->isTable())
-  {
+  if (!m_luaWrapper->isTable()) {
     m_luaWrapper->pop(1);
     return std::nullopt;
   }
 
   std::vector<float> color_vec;
-  m_luaWrapper->pushNil(); // first key
-  while (m_luaWrapper->next(-2))
-  { // table is at -2
-    if (m_luaWrapper->isNumber(-1))
-    {
+  m_luaWrapper->pushNil();         // first key
+  while (m_luaWrapper->next(-2)) { // table is at -2
+    if (m_luaWrapper->isNumber(-1)) {
       color_vec.push_back(m_luaWrapper->getDouble(-1));
     }
     m_luaWrapper->pop(1);
@@ -379,26 +336,21 @@ LuaShowRunner::getTableColor(const char *key, int tableIndex) const
 }
 
 std::optional<std::vector<cv::Point2f>>
-LuaShowRunner::getTablePoints(const char *key, int tableIndex) const
-{
+LuaShowRunner::getTablePoints(const char *key, int tableIndex) const {
   m_luaWrapper->getField(key, tableIndex);
-  if (!m_luaWrapper->isTable())
-  {
+  if (!m_luaWrapper->isTable()) {
     m_luaWrapper->pop(1);
     return std::nullopt;
   }
 
   std::vector<cv::Point2f> points_vec;
   m_luaWrapper->pushNil();
-  while (m_luaWrapper->next(-2))
-  {
-    if (m_luaWrapper->isTable(-1))
-    {
+  while (m_luaWrapper->next(-2)) {
+    if (m_luaWrapper->isTable(-1)) {
       // Now we can use our own new methods recursively!
       auto x = m_luaWrapper->getTableDouble("x", -1);
       auto y = m_luaWrapper->getTableDouble("y", -1);
-      if (x && y)
-      {
+      if (x && y) {
         points_vec.emplace_back(static_cast<float>(*x), static_cast<float>(*y));
       }
     }
@@ -408,8 +360,7 @@ LuaShowRunner::getTablePoints(const char *key, int tableIndex) const
   return points_vec;
 }
 
-void LuaShowRunner::startTimer(int rate)
-{
+void LuaShowRunner::startTimer(int rate) {
   stopTimer();
   if (rate <= 0)
     return;
@@ -419,20 +370,16 @@ void LuaShowRunner::startTimer(int rate)
   std::cout << "Lua Timer started at " << rate << " Hz" << std::endl;
 }
 
-void LuaShowRunner::stopTimer()
-{
+void LuaShowRunner::stopTimer() {
   m_timerRunning = false;
-  if (m_timerThread.joinable())
-  {
+  if (m_timerThread.joinable()) {
     m_timerThread.join();
   }
 }
 
-void LuaShowRunner::timerLoop()
-{
+void LuaShowRunner::timerLoop() {
   double interval = 1.0 / m_clockRate;
-  while (m_timerRunning)
-  {
+  while (m_timerRunning) {
     auto start = std::chrono::steady_clock::now();
 
     {
@@ -444,28 +391,21 @@ void LuaShowRunner::timerLoop()
       duration_t pieceTime = now - m_pieceStartTime;
       duration_t cueTime = now - m_cueStartTime;
 
-      // We need dummy data/output for correct signature
-      // Using whatever is in buffer or new?
-      // Let's create temp ones.
-      AnalysisData dummyData; // Or use cached?
-      // CAUTION: analysis data is usually passed IN.
-      // If we pass an empty one, the cue logic must handle it.
-      // Ideally we'd pass the LAST KNOWN analysis data.
-      // But we don't store it here.
-      // For now, let's pass a safe dummy.
+      // Get a snapshot of the latest analysis data (lock-free)
+      auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+      AnalysisData localData = *analysisSnapshot; // Copy for non-const ref
 
-      MapOSC dummyOutput;
-      MapOSC dummyEvent; // Empty event for timer tick
+      MapOSC timerOutput;
+      MapOSC emptyEvent; // Empty event for timer tick
 
       // Run Logic (updates state cache)
-      callCueUpdate(m_cueUpdateFunctionRef.load(), dummyEvent, dummyData,
-                    dummyOutput, m_stateCache, cueTime.count(),
+      callCueUpdate(m_cueUpdateFunctionRef.load(), emptyEvent, localData,
+                    timerOutput, m_stateCache, cueTime.count(),
                     pieceTime.count(), "timer");
 
       // Send output if we have a sender and there's data
-      if (m_oscSender && !dummyOutput.getMap().empty())
-      {
-        m_oscSender(dummyOutput);
+      if (m_oscSender && !timerOutput.getMap().empty()) {
+        m_oscSender(timerOutput);
       }
     }
 
@@ -474,20 +414,17 @@ void LuaShowRunner::timerLoop()
     double sleepTime = interval - elapsed.count();
 
     // Hybrid sleep/spin for precision
-    if (sleepTime > 0)
-    {
+    if (sleepTime > 0) {
       auto target_time = start + std::chrono::duration<double>(interval);
 
       // If we have plenty of time (> 2ms), sleep partially
-      if (sleepTime > 0.002)
-      {
+      if (sleepTime > 0.002) {
         std::this_thread::sleep_for(
             std::chrono::duration<double>(sleepTime - 0.001));
       }
 
       // Spin for the remainder
-      while (std::chrono::steady_clock::now() < target_time)
-      {
+      while (std::chrono::steady_clock::now() < target_time) {
         // Busy wait
         std::this_thread::yield();
       }

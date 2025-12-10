@@ -91,6 +91,10 @@ private:
   timepoint_t m_cueStartTime;
   MapOSC m_stateCache;
 
+  // Lock-free cache of the latest analysis data for timer/osc threads
+  std::shared_ptr<const AnalysisData> m_cachedAnalysisData =
+      std::make_shared<AnalysisData>();
+
   // Integrated MIDI Manager
   MidiManager m_midiManager;
 
