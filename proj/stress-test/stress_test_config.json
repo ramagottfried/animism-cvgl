@@ -1,0 +1,30 @@
+{
+    "osc": {
+        "receive_port": 8888,
+        "send_port": 9999,
+        "send_ip": "127.0.0.1"
+    },
+    "lua": {
+        "cue_manager_script": "../../src/lua/lua-lib/engine/cue_manager.lua",
+        "package_paths": [
+            "../../src/lua/lua-lib/?.lua",
+            "../../src/lua/lua-lib/lib/?.lua",
+            "../../src/lua/lua-lib/engine/?.lua"
+        ],
+        "cue_directory": "../../src/lua/lua-lib/cues/",
+        "default_cue": 100,
+        "clock_rate": 1000
+    },
+    "midi": [
+        "IAC Driver Bus 1"
+    ],
+    "cameras": [
+        {
+            "id": 0,
+            "type": "dummy"
+        }
+    ],
+    "paths": {
+        "shader_directory": "../../src/shaders/"
+    }
+}

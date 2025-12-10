@@ -62,6 +62,17 @@ list(APPEND CORE_SOURCES "${GLAD_DIR}/src/glad.c")
 # We still exclude the DeckLink source by default; it's added back conditionally.
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*cvglDeckLinkCamera\\.cpp$")
 
+# --- RtMidi Dependency ---
+include(FetchContent)
+FetchContent_Declare(
+    rtmidi
+    GIT_REPOSITORY https://github.com/thestk/rtmidi.git
+    GIT_TAG        6.0.0
+)
+# RtMidi options (disable build of test/interactive to save time)
+set(RTMIDI_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(rtmidi)
+
 add_library(libcvgl STATIC ${CORE_SOURCES})
 
 # --- Link Core Dependencies to libcvgl ---
@@ -79,6 +90,7 @@ target_link_libraries(libcvgl PUBLIC
         Eigen3::Eigen
         dl pthread # Common Unix libs
         efsw
+        rtmidi
 )
 # --- Find LuaJIT (via Homebrew / pkg-config) ---
 find_package(PkgConfig REQUIRED)
@@ -144,51 +156,55 @@ endif()
 # We now define each executable explicitly to ensure correctness, as their
 # source file names and structures are unique.
 
-# --- Build 'cvgl' (The Animism App) ---
-set(APP_DIR "servers/animism")
-file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
-add_executable(cvgl
-        "${APP_DIR}/cvgl_main.cpp"
-        "${APP_DIR}/cvglMainProcess.cpp"
-        ${CUE_FILES}
-)
-target_include_directories(cvgl PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
-target_link_libraries(cvgl PRIVATE libcvgl)
-add_custom_command(TARGET cvgl POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
-        COMMENT "Copying shaders for cvgl"
-)
+option(BUILD_LEGACY_APPS "Build legacy applications (cvgl, zhdk, basic)" OFF)
 
-# --- Build 'zhdk' ---
-set(APP_DIR "servers/zhdk")
-file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
-add_executable(zhdk
-        "${APP_DIR}/zhdk_main.cpp"
-        "${APP_DIR}/zhdkMainProcess.cpp"
-        ${CUE_FILES}
-)
-target_include_directories(zhdk PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
-target_link_libraries(zhdk PRIVATE libcvgl)
-add_custom_command(TARGET zhdk POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
-        COMMENT "Copying shaders for zhdk"
-)
+if(BUILD_LEGACY_APPS)
+    # --- Build 'cvgl' (The Animism App) ---
+    set(APP_DIR "servers/animism")
+    file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
+    add_executable(cvgl
+            "${APP_DIR}/cvgl_main.cpp"
+            "${APP_DIR}/cvglMainProcess.cpp"
+            ${CUE_FILES}
+    )
+    target_include_directories(cvgl PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
+    target_link_libraries(cvgl PRIVATE libcvgl)
+    add_custom_command(TARGET cvgl POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
+            COMMENT "Copying shaders for cvgl"
+    )
 
-# --- Build 'basic_app' ---
-set(APP_DIR "servers/basic")
-add_executable(basic_app
-        "${APP_DIR}/cvgl-basic_main.cpp"
-        "${APP_DIR}/cvgl_MainProcess.cpp"
-)
-target_include_directories(basic_app PRIVATE "${APP_DIR}")
-target_link_libraries(basic_app PRIVATE libcvgl)
-add_custom_command(TARGET basic_app POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
-        COMMENT "Copying shaders for basic_app"
-)
+    # --- Build 'zhdk' ---
+    set(APP_DIR "servers/zhdk")
+    file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
+    add_executable(zhdk
+            "${APP_DIR}/zhdk_main.cpp"
+            "${APP_DIR}/zhdkMainProcess.cpp"
+            ${CUE_FILES}
+    )
+    target_include_directories(zhdk PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
+    target_link_libraries(zhdk PRIVATE libcvgl)
+    add_custom_command(TARGET zhdk POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
+            COMMENT "Copying shaders for zhdk"
+    )
+
+    # --- Build 'basic_app' ---
+    set(APP_DIR "servers/basic")
+    add_executable(basic_app
+            "${APP_DIR}/cvgl-basic_main.cpp"
+            "${APP_DIR}/cvgl_MainProcess.cpp"
+    )
+    target_include_directories(basic_app PRIVATE "${APP_DIR}")
+    target_link_libraries(basic_app PRIVATE libcvgl)
+    add_custom_command(TARGET basic_app POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
+            COMMENT "Copying shaders for basic_app"
+    )
+endif()
 
 
 # --- Build 'lua_core' (The New Lua-driven Server) ---
@@ -211,26 +227,37 @@ add_custom_command(TARGET lua_core POST_BUILD
 )
 
 # 2. Copy the Lua library
-add_custom_command(TARGET lua_core POST_BUILD
+# 2. Copy the Lua library (Always Update)
+# Using a custom target ensures this runs on every build, picking up script changes
+# without requiring a C++ recompile.
+add_custom_target(update_lua_assets ALL
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${PROJECT_SOURCE_DIR}/src/lua/lua-lib"
+        "${PROJECT_SOURCE_DIR}/lua-lib"
         "$<TARGET_FILE_DIR:lua_core>/lua-lib"
-        COMMENT "Copying Lua library for lua_core"
+        COMMENT "Updating Lua library for lua_core"
 )
+add_dependencies(lua_core update_lua_assets)
 
-# 3. (NEW) Copy the JSON configuration file, which is essential for the app to start.
-add_custom_command(TARGET lua_core POST_BUILD
+# 3. (NEW) Copy the JSON configuration file (Always Update)
+add_custom_target(update_config_json ALL
         COMMAND ${CMAKE_COMMAND} -E copy
         "${PROJECT_SOURCE_DIR}/${APP_DIR}/config.json"
         "$<TARGET_FILE_DIR:lua_core>/config.json"
-        COMMENT "Copying config.json for lua_core"
+        COMMENT "Updating config.json for lua_core"
 )
+add_dependencies(lua_core update_config_json)
 
 # --- Build Test Suite ---
 # This creates a separate executable for running tests on our library components.
 add_executable(cvgl_tests
         "servers/tests/test_main.cpp"
 )
+
+# --- Build MIDI Discovery Tool ---
+add_executable(midi_probe
+        "servers/tools/midi_probe.cpp"
+)
+target_link_libraries(midi_probe PRIVATE rtmidi)
 
 # The test suite needs to link against our core library to access its components.
 target_link_libraries(cvgl_tests PRIVATE libcvgl)
@@ -241,7 +268,7 @@ target_link_libraries(cvgl_tests PRIVATE libcvgl)
 # latest versions of the Lua scripts it depends on.
 add_custom_command(TARGET cvgl_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${PROJECT_SOURCE_DIR}/src/lua/lua-lib"      # Source directory
+        "${PROJECT_SOURCE_DIR}/lua-lib"      # Source directory
         "$<TARGET_FILE_DIR:cvgl_tests>/lua-lib"      # Destination directory
         COMMENT "Copying Lua library for cvgl_tests"
 )

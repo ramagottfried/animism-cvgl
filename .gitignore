@@ -5,3 +5,6 @@ build
 .idea
 cmake-*
 .cache
+.agent
+.vscode
+build-release
