@@ -2,18 +2,20 @@
 
 #include "RtMidi.h"
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
-struct MidiMessage {
+struct MidiMessage
+{
   std::vector<unsigned char> bytes;
   double timeStamp;
 };
 
-class MidiManager {
+class MidiManager
+{
 public:
   MidiManager();
   ~MidiManager();
@@ -36,9 +38,15 @@ public:
   // Thread-safe: returns a queue of messages received since last call
   std::deque<MidiMessage> getMessages();
 
+  // Direct callback handler for low-latency processing
+  using MidiHandler = std::function<void(const MidiMessage &)>;
+  void setHandler(MidiHandler handler)
+  {
+    m_handler = handler;
+  }
+
 private:
-  static void midiCallback(double deltatime,
-                           std::vector<unsigned char> *message, void *userData);
+  static void midiCallback(double deltatime, std::vector<unsigned char> *message, void *userData);
 
   // We now hold multiple RtMidiIn instances, one per open port
   std::vector<std::unique_ptr<RtMidiIn>> m_inputs;
@@ -46,4 +54,7 @@ private:
   // Internal queue and mutex
   std::deque<MidiMessage> m_messageQueue;
   std::mutex m_mutex;
+
+  // Direct callback handler (called from MIDI thread)
+  MidiHandler m_handler;
 };

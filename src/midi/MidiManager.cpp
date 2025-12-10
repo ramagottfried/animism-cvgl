@@ -2,26 +2,40 @@
 #include <algorithm>
 #include <iostream>
 
-MidiManager::MidiManager() {}
+MidiManager::MidiManager()
+{
+}
 
-MidiManager::~MidiManager() { closePorts(); }
+MidiManager::~MidiManager()
+{
+  closePorts();
+}
 
 // Note: We use a temporary instance for listing to keep it static/clean
-std::vector<std::string> MidiManager::listPorts() {
+std::vector<std::string> MidiManager::listPorts()
+{
   std::vector<std::string> portNames;
   RtMidiIn *midiIn = nullptr;
-  try {
+  try
+  {
     midiIn = new RtMidiIn();
-  } catch (RtMidiError &error) {
+  }
+  catch (RtMidiError &error)
+  {
     error.printMessage();
     return portNames;
   }
 
   unsigned int nPorts = midiIn->getPortCount();
-  for (unsigned int i = 0; i < nPorts; i++) {
-    try {
+
+  for (unsigned int i = 0; i < nPorts; i++)
+  {
+    try
+    {
       portNames.push_back(midiIn->getPortName(i));
-    } catch (RtMidiError &error) {
+    }
+    catch (RtMidiError &error)
+    {
       error.printMessage();
     }
   }
@@ -29,7 +43,8 @@ std::vector<std::string> MidiManager::listPorts() {
   return portNames;
 }
 
-bool MidiManager::openPorts(const std::vector<std::string> &deviceNames) {
+bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
+{
   bool anyOpened = false;
 
   // First, list all available ports to match against
@@ -37,24 +52,32 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames) {
   RtMidiIn probe;
   unsigned int nPorts = probe.getPortCount();
 
-  for (const auto &name : deviceNames) {
+  for (const auto &name : deviceNames)
+  {
     int portIndex = -1;
     std::string foundName;
 
-    for (unsigned int i = 0; i < nPorts; i++) {
-      try {
+    for (unsigned int i = 0; i < nPorts; i++)
+    {
+      try
+      {
         std::string pname = probe.getPortName(i);
-        if (pname.find(name) != std::string::npos) {
+        if (pname.find(name) != std::string::npos)
+        {
           portIndex = i;
           foundName = pname;
           break;
         }
-      } catch (...) {
+      }
+      catch (...)
+      {
       }
     }
 
-    if (portIndex >= 0) {
-      try {
+    if (portIndex >= 0)
+    {
+      try
+      {
         auto midiIn = std::make_unique<RtMidiIn>();
         midiIn->openPort(portIndex);
         midiIn->setCallback(&MidiManager::midiCallback, this);
@@ -62,20 +85,26 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames) {
         m_inputs.push_back(std::move(midiIn));
         std::cout << "MidiManager: Opened port: " << foundName << std::endl;
         anyOpened = true;
-      } catch (RtMidiError &error) {
+      }
+      catch (RtMidiError &error)
+      {
         error.printMessage();
       }
-    } else {
-      std::cerr << "\033[1;31mMidiManager: Device not found: " << name
-                << "\033[0m" << std::endl;
+    }
+    else
+    {
+      std::cerr << "\033[1;31mMidiManager: Device not found: " << name << "\033[0m" << std::endl;
     }
   }
   return anyOpened;
 }
 
-void MidiManager::closePorts() {
-  for (auto &input : m_inputs) {
-    if (input->isPortOpen()) {
+void MidiManager::closePorts()
+{
+  for (auto &input : m_inputs)
+  {
+    if (input->isPortOpen())
+    {
       input->cancelCallback();
       input->closePort();
     }
@@ -83,16 +112,17 @@ void MidiManager::closePorts() {
   m_inputs.clear();
 }
 
-std::deque<MidiMessage> MidiManager::getMessages() {
+std::deque<MidiMessage> MidiManager::getMessages()
+{
   std::lock_guard<std::mutex> lock(m_mutex);
   std::deque<MidiMessage> messages = std::move(m_messageQueue);
   m_messageQueue.clear();
   return messages;
 }
 
-void MidiManager::midiCallback(double timeStamp,
-                               std::vector<unsigned char> *message,
-                               void *userData) {
+void MidiManager::midiCallback(double timeStamp, std::vector<unsigned char> *message,
+                               void *userData)
+{
   auto *manager = static_cast<MidiManager *>(userData);
   if (!manager || !message || message->empty())
     return;
@@ -101,6 +131,13 @@ void MidiManager::midiCallback(double timeStamp,
   msg.bytes = *message;
   msg.timeStamp = timeStamp;
 
+  // Direct callback for low-latency processing
+  if (manager->m_handler)
+  {
+    manager->m_handler(msg);
+  }
+  // Fallback to queue if no handler set
+  else
   {
     std::lock_guard<std::mutex> lock(manager->m_mutex);
     manager->m_messageQueue.push_back(msg);

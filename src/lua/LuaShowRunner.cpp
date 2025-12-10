@@ -46,6 +46,8 @@ LuaShowRunner::LuaShowRunner(const std::string &cueManagerScriptPath,
   if (!midiDevices.empty())
   {
     m_midiManager.openPorts(midiDevices);
+    // Register direct callback for low-latency MIDI processing
+    m_midiManager.setHandler([this](const MidiMessage &msg) { processMidiMessage(msg); });
   }
 
   // Now, call our own private helper to set up the cue system.
@@ -98,6 +100,31 @@ LuaShowRunner::~LuaShowRunner()
 
 // --- Public API Methods ---
 
+void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+  // Build MIDI event bundle
+  MapOSC midi_event;
+  std::vector<int> bytes;
+  for (auto b : msg.bytes)
+    bytes.push_back(static_cast<int>(b));
+  midi_event.addMessage("/midi", bytes);
+
+  // Get a snapshot of the latest analysis data (lock-free)
+  auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+  AnalysisData localData = *analysisSnapshot;
+  MapOSC output;
+
+  driveCueTick(midi_event, localData, output, "midi");
+
+  // Send output if logic generated any
+  if (m_oscSender && !output.getMap().empty())
+  {
+    m_oscSender(output);
+  }
+}
+
 void LuaShowRunner::processOSC(const MapOSC &inputBundle)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
@@ -113,34 +140,22 @@ void LuaShowRunner::processOSC(const MapOSC &inputBundle)
       m_isNewCue.store(true);
       m_cueStartTime = sys_clock_t::now();
       m_stateCache.clear();
-
-      // The call is now much simpler and more direct.
       loadCue(newCueNumber);
     }
   }
 
   // Get a snapshot of the latest analysis data (lock-free)
   auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-  AnalysisData localData = *analysisSnapshot; // Copy for non-const ref
-  MapOSC dummyOutput;
+  AnalysisData localData = *analysisSnapshot;
+  MapOSC output;
+  MapOSC event = inputBundle; // Copy for non-const ref
 
-  timepoint_t now = sys_clock_t::now();
-  duration_t pieceTime = now - m_pieceStartTime;
-  duration_t cueTime = now - m_cueStartTime;
-
-  // We pass 'inputBundle' as the 'event'
-  // MapOSC is const here, but callCueUpdate takes non-const ref?
-  // MapOSC doesn't have const-correct accessors for everything fully, but let's
-  // copy it or cast.
-  MapOSC event = inputBundle; // Copy
-
-  callCueUpdate(m_cueUpdateFunctionRef.load(), event, localData, dummyOutput, m_stateCache,
-                cueTime.count(), pieceTime.count(), "osc");
+  driveCueTick(event, localData, output, "osc");
 
   // Send output if logic generated any
-  if (m_oscSender && !dummyOutput.getMap().empty())
+  if (m_oscSender && !output.getMap().empty())
   {
-    m_oscSender(dummyOutput);
+    m_oscSender(output);
   }
   m_stateCache.merge(inputBundle);
 }
@@ -149,46 +164,12 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  // Cache the analysis data atomically for timer/osc threads (lock-free access)
+  // Cache the analysis data atomically for timer/osc/midi threads (lock-free access)
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
 
-  if (m_cue_needs_reload.exchange(false))
-  {
-    std::cout << "File change detected. Reloading current cue: " << m_currentCueNumber.load()
-              << std::endl;
-    loadCue(m_currentCueNumber.load());
-    m_cueStartTime = sys_clock_t::now(); // Reset cue timer on reload
-  }
-
-  timepoint_t now = sys_clock_t::now();
-  duration_t pieceTime = now - m_pieceStartTime;
-  duration_t cueTime = now - m_cueStartTime;
-
-  if (m_isNewCue.exchange(false))
-  {
-    callCueInit(m_cueInitFunctionRef.load(), output_bundle, m_stateCache, pieceTime.count());
-  }
-
-  // 1. Poll MIDI and drive "midi" events
-  {
-    auto messages = m_midiManager.getMessages();
-    for (const auto &msg : messages)
-    {
-      MapOSC midi_event_bundle;
-      std::vector<int> bytes;
-      for (auto b : msg.bytes)
-        bytes.push_back(static_cast<int>(b));
-      midi_event_bundle.addMessage("/midi", bytes);
-
-      callCueUpdate(m_cueUpdateFunctionRef.load(), midi_event_bundle, data, output_bundle,
-                    m_stateCache, cueTime.count(), pieceTime.count(), "midi");
-    }
-  }
-
-  // 2. Drive "frame" event
+  // Drive "frame" event (includes hot reload, init check, time calc)
   MapOSC empty_event;
-  callCueUpdate(m_cueUpdateFunctionRef.load(), empty_event, data, output_bundle, m_stateCache,
-                cueTime.count(), pieceTime.count(), "frame");
+  driveCueTick(empty_event, data, output_bundle, "frame");
 }
 
 bool LuaShowRunner::initializeCueSystem(const std::string &cueManagerScriptPath,
@@ -344,6 +325,33 @@ void LuaShowRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &
   m_luaWrapper->pcall(7, 0); // Now 7 arguments
 }
 
+void LuaShowRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
+                                 const std::string &source)
+{
+  // 1. Hot reload check (file watcher triggered)
+  if (m_cue_needs_reload.exchange(false))
+  {
+    std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
+    loadCue(m_currentCueNumber.load());
+    m_cueStartTime = sys_clock_t::now();
+  }
+
+  // 2. Time calculations
+  timepoint_t now = sys_clock_t::now();
+  duration_t pieceTime = now - m_pieceStartTime;
+  duration_t cueTime = now - m_cueStartTime;
+
+  // 3. Cue init (runs once after cue change)
+  if (m_isNewCue.exchange(false))
+  {
+    callCueInit(m_cueInitFunctionRef.load(), output, m_stateCache, pieceTime.count());
+  }
+
+  // 4. Cue update
+  callCueUpdate(m_cueUpdateFunctionRef.load(), event, data, output, m_stateCache, cueTime.count(),
+                pieceTime.count(), source);
+}
+
 std::optional<std::vector<float>> LuaShowRunner::getTableColor(const char *key,
                                                                int tableIndex) const
 {
@@ -427,23 +435,16 @@ void LuaShowRunner::timerLoop()
 
     {
       std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-      // Check cue needs reload here too? Ideally yes, but let's leave it to
-      // frame loop for now or duplicate logic.
-
-      timepoint_t now = sys_clock_t::now();
-      duration_t pieceTime = now - m_pieceStartTime;
-      duration_t cueTime = now - m_cueStartTime;
 
       // Get a snapshot of the latest analysis data (lock-free)
       auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-      AnalysisData localData = *analysisSnapshot; // Copy for non-const ref
+      AnalysisData localData = *analysisSnapshot;
 
       MapOSC timerOutput;
-      MapOSC emptyEvent; // Empty event for timer tick
+      MapOSC emptyEvent;
 
-      // Run Logic (updates state cache)
-      callCueUpdate(m_cueUpdateFunctionRef.load(), emptyEvent, localData, timerOutput, m_stateCache,
-                    cueTime.count(), pieceTime.count(), "timer");
+      // Drive tick (includes hot reload, init check, time calc, update)
+      driveCueTick(emptyEvent, localData, timerOutput, "timer");
 
       // Send output if we have a sender and there's data
       if (m_oscSender && !timerOutput.getMap().empty())

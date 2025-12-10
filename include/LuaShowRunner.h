@@ -16,13 +16,13 @@
 #include <thread>
 #include <vector>
 
-class LuaShowRunner {
+class LuaShowRunner
+{
 public:
   // The public API remains clean and simple.
   explicit LuaShowRunner(const std::string &cueManagerScriptPath,
                          const std::vector<std::string> &packagePaths,
-                         const std::string &cueDirectory, int defaultCueNumber,
-                         int clockRate = 0,
+                         const std::string &cueDirectory, int defaultCueNumber, int clockRate = 0,
                          const std::vector<std::string> &midiDevices = {});
   ~LuaShowRunner();
 
@@ -30,20 +30,23 @@ public:
 
   void processOSC(const MapOSC &inputBundle);
 
-  std::optional<std::vector<float>> getTableColor(const char *key,
-                                                  int tableIndex = -1) const;
-  std::optional<std::vector<cv::Point2f>>
-  getTablePoints(const char *key, int tableIndex = -1) const;
+  std::optional<std::vector<float>> getTableColor(const char *key, int tableIndex = -1) const;
+  std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
+                                                         int tableIndex = -1) const;
 
-  void setOSCSender(std::function<void(MapOSC &)> sender) {
+  void setOSCSender(std::function<void(MapOSC &)> sender)
+  {
     m_oscSender = sender;
   }
 
 private:
-  class CueFileWatcher : public efsw::FileWatchListener {
+  class CueFileWatcher : public efsw::FileWatchListener
+  {
   public:
     // Explicitly bind this listener to its parent LuaShowRunner.
-    explicit CueFileWatcher(LuaShowRunner *runner) : m_runner(runner) {}
+    explicit CueFileWatcher(LuaShowRunner *runner) : m_runner(runner)
+    {
+    }
 
     // This is the callback that efsw will execute on its own thread.
     void handleFileAction(efsw::WatchID watchid, const std::string &dir,
@@ -63,14 +66,14 @@ private:
   // --- Private Helper Methods (Signatures updated for direct member access)
   // ---
   bool initializeCueSystem(const std::string &cueManagerScriptPath,
-                           const std::vector<std::string> &packagePaths,
-                           int defaultCueNumber);
+                           const std::vector<std::string> &packagePaths, int defaultCueNumber);
   void loadCue(int cueNumber);
-  void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
-                   double pieceTime);
-  void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data,
-                     MapOSC &output_bundle, MapOSC &stateCache, double cueTime,
-                     double pieceTime, const std::string &source);
+  void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
+  void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
+                     MapOSC &stateCache, double cueTime, double pieceTime,
+                     const std::string &source);
+  void driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output, const std::string &source);
+  void processMidiMessage(const MidiMessage &msg);
   void unref(int ref);
   template <typename T> void pushObjectToLua(T &obj, const char *metatableName);
 
@@ -92,8 +95,7 @@ private:
   MapOSC m_stateCache;
 
   // Lock-free cache of the latest analysis data for timer/osc threads
-  std::shared_ptr<const AnalysisData> m_cachedAnalysisData =
-      std::make_shared<AnalysisData>();
+  std::shared_ptr<const AnalysisData> m_cachedAnalysisData = std::make_shared<AnalysisData>();
 
   // Integrated MIDI Manager
   MidiManager m_midiManager;
