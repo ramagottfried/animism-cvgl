@@ -13,11 +13,13 @@
     "default_cue": 2,
     "cue_directory": "./",
     "cue_order_file": "set-cue-order",
-    "keyboard_map": "keyboard_map.lua",
     "clock_rate": 1000
   },
-  "midi": {
-    "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
+  "ui": {
+    "keyboard": "lua-lib/keyboard/keyboard_map.lua",
+    "midi": {
+      "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
+    }
   },
   "paths": {
     "shader_directory": "./shaders/"

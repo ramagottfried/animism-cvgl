@@ -76,7 +76,46 @@ The architecture is built on several key software engineering principles:
 
 ## 3. Key Data Flows
 
-### a. Data Flow: Rendering a Frame
+### a. Data Flow: Parameter Discovery (Startup)
+
+This flow shows how controllable parameters are collected at startup:
+
+```
+[MainProcess::initMainParamHandlers()]
+ |
+ +--> Create list of IControllable subsystems:
+ |     - m_scene (cvglScene)
+ |     - this (cvglCV via inheritance)
+ |
+ +--> for each IControllable:
+       |
+       +--> [getParameters()]
+            |
+            +-- [cvglCV::getParameters()]
+            |    |
+            |    +--> Returns: /use/preprocess, /threshold, /size/min, /gauss/sigma, etc.
+            |
+            +-- [cvglScene::getParameters()]
+                 |
+                 +--> for each Drawable in m_drawables:
+                 |     |
+                 |     +--> Find its ShaderSpec (e.g., LineExtrudeShaderSpec)
+                 |     |
+                 |     +--> [spec->getParameterDefs()]
+                 |          |
+                 |          +--> Returns: { "color", "width", ... } with setter factories
+                 |     |
+                 |     +--> Build full address: "/" + obj_name + "/" + param
+                 |          e.g., "/hull/color", "/hull/width"
+                 |
+                 +--> Add object-level params: /contour/enable, /hull/enable, etc.
+ |
+ +--> All params collected into m_param_handlers (unordered_map<address, setter>)
+```
+
+**Result:** A single O(1) lookup dispatches any OSC address to its handler.
+
+### b. Data Flow: Rendering a Frame
 
 This flow describes the sequence of calls to render a single frame.
 
@@ -102,7 +141,7 @@ This flow describes the sequence of calls to render a single frame.
                 | 7. mesh->draw()                                         // The mesh draws itself
 ```
 
-### b. Data Flow: Handling an OSC Message (e.g., `/hull/width`)
+### c. Data Flow: Handling an OSC Message (e.g., `/hull/width`)
 
 This flow describes how a parameter change is processed.
 
@@ -134,3 +173,187 @@ The architecture is designed to be easily extensible. To add a completely new sh
 4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`.
 
 The rest of the system (`MainProcess`, `Renderer`, OSC handling) will automatically discover and use the new shader without any further modification.
+
+---
+
+## 5. Project Configuration & Cue System
+
+### a. Project Structure
+
+Projects are stored in `proj/<project-name>/` directories. Each project contains:
+
+```
+proj/my-show/
+├── config.json          # Main configuration file
+├── set-cue-order.lua    # Ordered list of cue names (hot-reloadable)
+├── cue_1.lua            # Individual cue files
+├── cue_2.lua
+├── shaders/             # Project-specific shaders (optional)
+└── assets/              # Project-specific assets (optional)
+```
+
+### b. Configuration (`config.json`)
+
+The main configuration file defines all runtime settings:
+
+```json
+{
+  "osc": {
+    "receive_port": 8888,
+    "send_port": 9999,
+    "send_ip": "127.0.0.1"
+  },
+  "lua": {
+    "package_paths": ["lua-lib/?.lua", "lua-lib/lib/?.lua"],
+    "default_cue": 1,
+    "cue_directory": "./",
+    "cue_order_file": "set-cue-order",
+    "clock_rate": 1000
+  },
+  "ui": {
+    "keyboard": "lua-lib/keyboard/keyboard_map.lua",
+    "midi": {
+      "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
+    }
+  },
+  "paths": {
+    "shader_directory": "./shaders/"
+  },
+  "cameras": [...]
+}
+```
+
+**Key sections:**
+- **`lua`**: Lua runtime settings, package paths, cue configuration
+- **`ui`**: Input device mappings (keyboard, MIDI controllers)
+- **`cameras`**: Camera/video source configuration
+- **`osc`**: Network communication settings
+
+### c. Cue System Architecture
+
+The cue system is managed by `LuaShowRunner` with an embedded `CueManager`:
+
+```
+[LuaShowRunner] 
+ |
+ +-> [Embedded CueManager (Lua)]
+ |    |
+ |    +-> load_cue(index)
+ |         |
+ |         +-> require("set-cue-order")  // Hot-reloadable
+ |         +-> cue_name = order[index]
+ |         +-> require(cue_name)         // Hot-reloadable
+ |
+ |
+ +-> [Drivers] 
+ |    |
+ |    +-> [Timer Thread] (periodic) ------+
+ |    |                                   |
+ |    +-> [Main Loop] (per frame) --------+---> driveCueTick() -> cue:update()
+ |    |                                   |
+ |    +-> [Event Handlers] (OSC/MIDI) ----+
+ |
+ +-> [File Watcher]
+      |
+      +-> Watches cue_directory for changes
+      +-> Triggers m_cue_needs_reload flag
+```
+
+**Cue Order File (`set-cue-order.lua`):**
+```lua
+return {
+  "cue_1",    -- Index 1
+  "cue_2",    -- Index 2
+  "intro",    -- Index 3 (can use any name)
+}
+```
+
+**Cue File Structure:**
+```lua
+-- cue_1.lua
+local cue = {}
+
+function cue.init(outputBundle, stateBundle, pieceTime)
+  -- Called once when cue starts
+  return { ["/some/param"] = 0.5 }
+end
+
+function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
+  -- Called every frame/tick/event
+  -- 'output' is a MapOSC object to write commands to
+  output:add("/output/param", value)
+end
+
+return cue
+```
+
+---
+
+## 6. Input Mapping System
+
+### a. Keyboard Mappings
+
+Keyboard shortcuts are defined in Lua configuration files:
+
+```lua
+-- keyboard_map.lua
+return {
+  [1] = { action = "cue", value = 1 },
+  [2] = { action = "cue", value = 2 },
+  ["="] = { action = "cue_next" },
+  ["-"] = { action = "cue_prev" },
+  r = { action = "reload_cue" },
+}
+```
+
+**Supported actions:**
+- `cue` (with `value`) - Jump to specific cue number
+- `cue_next` - Advance to next cue
+- `cue_prev` - Go to previous cue
+- `reload_cue` - Reload current cue from disk
+
+### b. MIDI Mappings
+
+MIDI controllers are mapped via Lua configuration:
+
+```lua
+-- nanoKONTROL2.lua
+return {
+  channels = {
+    [1] = {
+      cc = {
+        [0] = { type = "fader", name = "fader_1" },
+        [16] = { type = "knob", name = "knob_1" },
+        [32] = { type = "button", name = "solo_1", action = "/cue +1" },
+      }
+    }
+  }
+}
+```
+
+**Key concepts:**
+- Multiple devices supported simultaneously
+- Each device maps to a Lua configuration file
+- CC values become `/midi/<name>` OSC messages
+- `action` field triggers OSC commands directly
+
+---
+
+## 7. Lua Library Structure (`lua-lib/`)
+
+The shared Lua library provides utilities and input mappings:
+
+```
+lua-lib/
+├── lib/              # Utility modules
+│   ├── easing.lua    # Animation easing functions
+│   ├── utils.lua     # General utilities
+│   └── ...
+├── keyboard/         # Keyboard mapping configs
+│   └── keyboard_map.lua
+├── midi/             # MIDI device mapping configs  
+│   └── nanoKONTROL2.lua
+└── main.lua          # Legacy entry point (deprecated)
+```
+
+**Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.

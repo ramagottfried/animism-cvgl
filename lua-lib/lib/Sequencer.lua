@@ -31,6 +31,8 @@ end
 function Sequencer:init()
     self.sortedTimes = getSortedTimes(self.times)
     lib_vector.setMetatable(self.times)
+    self.last_idx = 1
+    self.last_time = -1
 end
 
 --- Finds the index of the event just before or at the given time.
@@ -63,33 +65,50 @@ local function getPhase(a,b,t)
     return (t-a) / (b-a)
 end
 
---- Gets the event data for a given index and time, calculating phase.
+--- Gets the event data for a given index and time, calculating phase without deep compying.
+---@param _idx number The index in the `sortedTimes` array.
+---@param t number The current time for phase calculation.s
+---@return table|{val: table, phase: number}|nil The event data, possibly with phase information.
+function Sequencer:getEventsFast(_idx, t)
+    local seq_time = self.sortedTimes[_idx]
+    local event = self.times[seq_time] 
+    
+    if type(event) == 'table' then
+        -- Fast path: single event with duration
+        if event.dur ~= nil then
+             -- No table creation if we can avoid it, but we need to return phase
+             -- We return a lightweight wrapper to avoid modifying the original event
+             return {
+                val = event,
+                phase = getPhase(seq_time, seq_time + event.dur, t)
+             }
+        elseif self.sortedTimes[_idx+1] ~= nil then
+             -- Calculate phase to next event
+             return {
+                val = event,
+                phase = getPhase(seq_time, self.sortedTimes[_idx+1], t)
+             }
+        end
+    end
+
+    return event
+end
+
+--- Gets the event data for a given index and time, calculating phase (Legacy DeepCopy version).
 ---@param _idx number The index in the `sortedTimes` array.
 ---@param t number The current time for phase calculation.s
 ---@return table|{val: table, phase: number}|nil The event data, possibly with phase information.
 function Sequencer:getEvents(_idx, t)
     local seq_time = self.sortedTimes[_idx]
     local event = lib_table.deepCopy(self.times[seq_time])
-    -- if event is table (actually should always be a table)
-    -- then check for dur keyword and calc phase
-    -- if not then calc phase to next point
-
-    -- for dur method would need to iterate whole table from 0 to time query point to accumulate events
-    -- hit test starting from zero
-
-    -- check for multiple durations in event (e.g. a chord)
-    -- requires duration to calculate phase
-    -- maybe better to make this a different type of lookup? or different type of sequence?
-
+    
     if type(event) == 'table' then
-        -- ipairs for list of bundles
         if #event > 0 then
             for i,v in ipairs(event) do
                 if type(v) == 'table' then
                     if v.dur ~= nil then
                         v.phase = getPhase(seq_time, seq_time + v.dur, t)
                         v.idx = i
-                        -- what about a list of objects, but not with duration? does that makes sense?
                     end
                 end
             end
@@ -110,6 +129,46 @@ function Sequencer:getEvents(_idx, t)
 
     return event
 end
+
+--- High-performance stateful update for 1000Hz polling.
+--- Uses internal state (last_idx) to avoid O(N) lookup.
+---@param t number The current time.
+---@return {idx: number, event: table}|nil
+function Sequencer:update(t)
+    -- Reset if time went backwards (looping)
+    if t < self.last_time then
+        self.last_idx = 1
+    end
+    self.last_time = t
+
+    local n = #self.sortedTimes
+    if n == 0 then return nil end
+
+    -- Check if we haven't started yet
+    if t < self.sortedTimes[1] then
+        return nil 
+    end
+
+    -- Fast forward index if needed (e.g. slight time jump or catch up)
+    while self.last_idx < n and t >= self.sortedTimes[self.last_idx + 1] do
+        self.last_idx = self.last_idx + 1
+    end
+    
+    -- Also handle case where we might have jumped backwards significantly but not t < last_time logic? 
+    -- (Unlikely in standard playback, but safe to check if current index is ahead of time)
+    while self.last_idx > 1 and t < self.sortedTimes[self.last_idx] do
+         self.last_idx = self.last_idx - 1
+    end
+
+    -- Get event without allocation overhead if possible
+    local event = self:getEventsFast(self.last_idx, t)
+    
+    return {
+        idx = self.last_idx,
+        event = event
+    }
+end
+
 
 --- Looks up and interpolates between events at a given time.
 ---@param t number The lookup time.
@@ -217,7 +276,7 @@ function Sequencer:triggerLoopLock(mapping, t)
     if self.lock_loop == 1 then
         local loop_dur = self:duration() * self.loop_scalar
         local scaled_t = elapsed_t / loop_dur
-
+        
         -- If the loop has completed, reset and return nil.
         if scaled_t > 1 then
             self.lock_loop = 0
@@ -244,9 +303,9 @@ function Sequencer:lookupInterpTimeClipRetrigger(elapsed, easeFn, force_retrigge
     end
 
     event = self:lookupInterpClipTime(elapsed - self.start_time, easeFn)
-
+    
     if not event then self.retrigger = true end
-
+    
     return event
 end
 
@@ -302,6 +361,9 @@ function Sequencer:new(o)
     self.loop_start_time = 0
     self.retrigger = true
     self.start_time = 0
+    
+    self.last_idx = 1
+    self.last_time = -1
 
     return self
 end
@@ -336,7 +398,7 @@ function Sequencer:phraseLangLookup(phase, phrase, langDef, args)
             idx = char_idx
         }
     end
-
+    
     return {
         err = "?"
     }

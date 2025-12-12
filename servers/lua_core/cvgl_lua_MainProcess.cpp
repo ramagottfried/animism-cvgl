@@ -102,9 +102,9 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
 
   std::vector<std::string> midiDevices;
   std::unordered_map<std::string, std::string> midiMappings;
-  if (config.contains("midi") && config["midi"].is_object())
+  if (config.contains("ui") && config["ui"].contains("midi") && config["ui"]["midi"].is_object())
   {
-    for (auto &[device, mapPath] : config["midi"].items())
+    for (auto &[device, mapPath] : config["ui"]["midi"].items())
     {
       midiDevices.push_back(device);
       if (mapPath.is_string())
@@ -117,34 +117,76 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
   // Helper to rebase paths:
   // 1. Try relative to project root.
   // 2. If valid there, use it.
-  // 3. Else, try relative to repo root (parent of build dir).
+  // 3. Else, try relative to repo root (derived from project root ../..).
   // 4. Else, return original (relative to CWD/executable).
-  auto rebase = [&](std::string p)
+  auto rebase = [&](std::string p) -> std::string
   {
     if (p.empty() || m_project_root.empty())
       return p;
+
+    // Handle wildcards for existence check by stripping them
+    std::string check_path = p;
+    bool has_wildcard = false;
+    size_t wildcard_pos = p.find('?');
+    if (wildcard_pos != std::string::npos)
+    {
+      has_wildcard = true;
+      // Strip from the last slash before the wildcard
+      size_t last_slash = p.rfind('/', wildcard_pos);
+      if (last_slash != std::string::npos)
+      {
+        check_path = p.substr(0, last_slash);
+      }
+      else
+      {
+        check_path = "."; // Current dir
+      }
+    }
+
     fs::path path(p);
+    fs::path check_fs_path(check_path);
+
     if (path.is_relative())
     {
+      // 1. Try Project Root
       fs::path projected = fs::path(m_project_root) / path;
-      // If it exists in project, prefer it.
-      if (fs::exists(projected))
+      fs::path projected_check = fs::path(m_project_root) / check_fs_path;
+
+      if (fs::exists(projected_check))
       {
         return projected.string();
       }
+
       // Special case: if it involves 'cues', we likely WANT it to be projected
       // even if empty (new project)
       if (p.find("cues") != std::string::npos)
       {
         return projected.string();
       }
-      // Try repo root (parent of build directory) for global paths like lua-lib
-      fs::path cwd = fs::current_path();
-      fs::path repo_root = cwd.parent_path();
-      fs::path global_path = repo_root / path;
-      if (fs::exists(global_path))
+
+      // 2. Try Repo Root (Project Root / ../..)
+      // proj/basic-test -> proj -> root
+      fs::path proj_root_fs(m_project_root);
+      if (proj_root_fs.has_parent_path() && proj_root_fs.parent_path().has_parent_path())
       {
-        return global_path.string();
+        fs::path repo_root = proj_root_fs.parent_path().parent_path();
+        fs::path global_path = repo_root / path;
+        fs::path global_check = repo_root / check_fs_path;
+
+        if (fs::exists(global_check))
+        {
+          return global_path.string();
+        }
+      }
+
+      // Fallback: Try CWD parent (old logic) if repo root calc failed
+      fs::path cwd = fs::current_path();
+      fs::path repo_root_cwd = cwd.parent_path();
+      fs::path global_path_cwd = repo_root_cwd / path;
+      fs::path global_check_cwd = repo_root_cwd / check_fs_path;
+      if (fs::exists(global_check_cwd))
+      {
+        return global_path_cwd.string();
       }
     }
     return p;
@@ -206,9 +248,9 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
   }
 
   // Load keyboard mapping from config
-  if (config["lua"].contains("keyboard_map"))
+  if (config.contains("ui") && config["ui"].contains("keyboard"))
   {
-    std::string keyboardMapPath = rebase(config["lua"]["keyboard_map"].get<std::string>());
+    std::string keyboardMapPath = rebase(config["ui"]["keyboard"].get<std::string>());
     std::cout << "Loading keyboard mapping from " << keyboardMapPath << std::endl;
     m_show_runner->loadKeyboardMap(keyboardMapPath);
   }
@@ -310,7 +352,15 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       processed_display_frame = frame;
     }
 
-    // 2. Create the analysis snapshot from this local data. No locks are
+    // 2. Apply any pending CV settings from cue init before preprocessing
+    // This ensures new cue's CV params take effect for this frame's analysis
+    if (m_show_runner && m_show_runner->hasPendingCVSettings())
+    {
+      MapOSC cvSettings = m_show_runner->consumePendingCVSettings();
+      setMainParams(cvSettings);
+    }
+
+    // 3. Create the analysis snapshot from this local data. No locks are
     // needed.
     cv::UMat threshold_snapshot = cvglCV::preprocess(processed_display_frame);
 
@@ -550,8 +600,10 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   // --- Service Discovery ---
   // Create a list of all subsystems that provide controllable parameters.
   std::vector<IControllable *> controllables;
+
   if (m_scene)
     controllables.push_back(m_scene.get());
+
   controllables.push_back(this); // For CV params, since MainProcess inherits cvglCV
 
   // Discover all parameters from all subsystems and collect them.

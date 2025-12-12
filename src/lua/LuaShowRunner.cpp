@@ -2,7 +2,6 @@
 #include "CVAnalysis_FFI.h"
 #include "MapOSC_FFI.h"
 #include "MidiManager.h"
-#include "cvglHelperFunctions.hpp"
 #include <iostream>
 #include <string>
 
@@ -143,6 +142,7 @@ LuaShowRunner::~LuaShowRunner()
   // Use exchange to atomically get the value and reset the member to LUA_NOREF.
   unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
+  unref(m_cueCloseFunctionRef.exchange(LUA_NOREF));
   // m_luaWrapper is a unique_ptr and will be destroyed automatically.
 }
 
@@ -399,10 +399,27 @@ void LuaShowRunner::loadCue(int cueNumber)
   if (m_cueManagerRef == LUA_NOREF)
     return;
 
+  // Call close on the current cue before switching (if it exists)
+  int closeRef = m_cueCloseFunctionRef.load();
+  if (closeRef != LUA_NOREF)
+  {
+    timepoint_t now = sys_clock_t::now();
+    duration_t pieceTime = now - m_pieceStartTime;
+    MapOSC closeOutput;
+    callCueClose(closeRef, closeOutput, m_stateCache, pieceTime.count());
+
+    // Send any output from close callback
+    if (m_oscSender && !closeOutput.getMap().empty())
+    {
+      m_oscSender(closeOutput);
+    }
+  }
+
   // Atomically swap the current refs with LUA_NOREF and get the old values
   // to unref them.
   unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
+  unref(m_cueCloseFunctionRef.exchange(LUA_NOREF));
 
   m_luaWrapper->getRef(m_cueManagerRef); // Push CueManager table
   m_luaWrapper->getField("load_cue");    // Get the load_cue method
@@ -441,6 +458,17 @@ void LuaShowRunner::loadCue(int cueNumber)
     {
       m_luaWrapper->pop(1);
     }
+
+    // Get Close (optional)
+    m_luaWrapper->getField("close");
+    if (m_luaWrapper->isFunction())
+    {
+      m_cueCloseFunctionRef = m_luaWrapper->createRef();
+    }
+    else
+    {
+      m_luaWrapper->pop(1);
+    }
   }
 
   // Pop the cue module table
@@ -465,6 +493,26 @@ void LuaShowRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &sta
   if (initFnRef == LUA_NOREF)
     return;
   m_luaWrapper->getRef(initFnRef);
+  pushObjectToLua(outputBundle, "cvgl.MapOSC");
+  pushObjectToLua(stateCache, "cvgl.MapOSC");
+  m_luaWrapper->push(pieceTime);
+  m_luaWrapper->pcall(3, 0);
+
+  // Store all init output to pending buffer
+  // They will be applied before the next frame's preprocess via setMainParams
+  // which routes to CV/main handlers as appropriate
+  {
+    std::lock_guard<std::mutex> lock(m_pendingCVLock);
+    m_pendingCVSettings.merge(outputBundle);
+  }
+}
+
+void LuaShowRunner::callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache,
+                                 double pieceTime)
+{
+  if (closeFnRef == LUA_NOREF)
+    return;
+  m_luaWrapper->getRef(closeFnRef);
   pushObjectToLua(outputBundle, "cvgl.MapOSC");
   pushObjectToLua(stateCache, "cvgl.MapOSC");
   m_luaWrapper->push(pieceTime);
@@ -639,4 +687,18 @@ void LuaShowRunner::timerLoop()
       }
     }
   }
+}
+
+bool LuaShowRunner::hasPendingCVSettings()
+{
+  std::lock_guard<std::mutex> lock(m_pendingCVLock);
+  return !m_pendingCVSettings.getMap().empty();
+}
+
+MapOSC LuaShowRunner::consumePendingCVSettings()
+{
+  std::lock_guard<std::mutex> lock(m_pendingCVLock);
+  MapOSC result = std::move(m_pendingCVSettings);
+  m_pendingCVSettings.clear();
+  return result;
 }

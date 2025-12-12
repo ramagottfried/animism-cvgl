@@ -45,6 +45,11 @@ public:
   std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
                                                          int tableIndex = -1) const;
 
+  // Check if there are pending CV settings from cue init
+  bool hasPendingCVSettings();
+  // Consume and return pending CV settings (thread-safe)
+  MapOSC consumePendingCVSettings();
+
   void setOSCSender(std::function<void(MapOSC &)> sender)
   {
     m_oscSender = sender;
@@ -75,10 +80,19 @@ private:
   std::string m_cue_directory;
   std::string m_cue_order_file;
 
+  // Library watching
+  std::vector<std::string> m_package_paths;
+  std::vector<efsw::WatchID> m_lib_watch_ids;
+
+  std::mutex m_dirty_lock;
+  std::vector<std::string> m_dirty_modules;
+
   // --- Private Helper Methods ---
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   void loadCue(int cueNumber);
+  std::string resolveModuleFromPath(const std::string &filepath);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
+  void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
                      MapOSC &stateCache, double cueTime, double pieceTime,
                      const std::string &source);
@@ -98,11 +112,16 @@ private:
   int m_cueManagerRef = LUA_NOREF;
   std::atomic<int> m_cueInitFunctionRef = LUA_NOREF;
   std::atomic<int> m_cueUpdateFunctionRef = LUA_NOREF;
+  std::atomic<int> m_cueCloseFunctionRef = LUA_NOREF;
   std::atomic<int> m_currentCueNumber = 0;
   std::atomic<bool> m_isNewCue = false;
   timepoint_t m_pieceStartTime;
   timepoint_t m_cueStartTime;
   MapOSC m_stateCache;
+
+  // Pending CV settings from init, applied before next frame analysis
+  MapOSC m_pendingCVSettings;
+  std::mutex m_pendingCVLock;
 
   // Lock-free cache of the latest analysis data for timer/osc threads
   std::shared_ptr<const AnalysisData> m_cachedAnalysisData = std::make_shared<AnalysisData>();

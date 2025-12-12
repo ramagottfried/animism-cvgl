@@ -59,6 +59,20 @@ endif()
 file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
 list(APPEND CORE_SOURCES "${GLAD_DIR}/src/glad.c")
 
+# --- Embed Shaders ---
+# Generates include/EmbeddedShaders.h from src/shaders
+set(EMBEDDED_SHADERS_H "${INCLUDE_DIR}/EmbeddedShaders.h")
+add_custom_command(
+    OUTPUT ${EMBEDDED_SHADERS_H}
+    COMMAND ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh "${EMBEDDED_SHADERS_H}" "${SOURCE_DIR}/shaders"
+    DEPENDS ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    COMMENT "Generating EmbeddedShaders.h"
+)
+# Ensure the header is generated before building the library
+# We add it to content of the library sources to force generation
+list(APPEND CORE_SOURCES ${EMBEDDED_SHADERS_H})
+
 # We still exclude the DeckLink source by default; it's added back conditionally.
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*cvglDeckLinkCamera\\.cpp$")
 
@@ -219,24 +233,9 @@ target_link_libraries(lua_core PRIVATE libcvgl)
 # --- Asset Copying for lua_core ---
 # This ensures all necessary files are in the build directory at runtime.
 
-# 1. Copy the shaders
-add_custom_command(TARGET lua_core POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:lua_core>/shaders/"
-        COMMENT "Copying shaders for lua_core"
-)
 
-# 2. Copy the Lua library
-# 2. Copy the Lua library (Always Update)
-# Using a custom target ensures this runs on every build, picking up script changes
-# without requiring a C++ recompile.
-add_custom_target(update_lua_assets ALL
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${PROJECT_SOURCE_DIR}/lua-lib"
-        "$<TARGET_FILE_DIR:lua_core>/lua-lib"
-        COMMENT "Updating Lua library for lua_core"
-)
-add_dependencies(lua_core update_lua_assets)
+
+
 
 # 3. (NEW) Copy the JSON configuration file (Always Update)
 add_custom_target(update_config_json ALL
