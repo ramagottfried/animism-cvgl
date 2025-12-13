@@ -3,17 +3,18 @@ local cue = {}
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
     print("hello from cue 1")
+    outputBundle:add("/lua_bezier/enable", 1)
+    outputBundle:add("/hull/enabled", true)
 
     -- You can perform one-time setup here if needed.
 end
 
 --- update() is called every frame.
 -- It now receives a 'draw_bundle' to populate directly.
-function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cueTime, pieceTime, source)
+function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
     
     -- Only run visual logic on frame updates
     if source == "frame" then
-        -- The old 'draw_commands' table is no longer needed.
 
         -- OSC logic for audio server (unchanged)
         if cueTime < 0.5 then outputBundle:add("/vca/gain", cueTime / 0.5) end
@@ -22,19 +23,19 @@ function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cue
 
         local num_contours = analysis:get_num_contours()
 
-        -- --- Declarative control of C++ managed 'auto_hull' ---
+        -- --- Declarative control of C++ managed 'hull' ---
         if num_contours > 5 then
-            draw_bundle:add("/auto_hull/color", 0, 0, 1, 1) -- Blue
+            outputBundle:add("/hull/color", 0, 0, 1, 1) -- Blue
         else
-            draw_bundle:add("/auto_hull/color", 0, 1, 0, 1) -- Green
+            outputBundle:add("/hull/color", 0, 1, 0, 1) -- Green
         end
 
         -- --- Declarative control for the filled contour ---
         if num_contours > 0 then
-            draw_bundle:add("/auto_contour/enabled", true)
-            draw_bundle:add("/auto_contour/color", 0.25, 0.5, 1.0, 0.2)
+            outputBundle:add("/contour/enabled", true)
+            outputBundle:add("/contour/color", 0.25, 0.5, 1.0, 0.2)
         else
-            draw_bundle:add("/auto_contour/enabled", false)
+            outputBundle:add("/contour/enabled", false)
         end
 
         -- --- Declarative control of Lua-managed 'lua_shape' ---
@@ -46,13 +47,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cue
                 table.insert(points_table, analysis:get_centroid_y(i))
             end
 
-            draw_bundle:add("/lua_shape/command", "draw_line")
-            draw_bundle:add("/lua_shape/points", unpack(points_table))
-            draw_bundle:add("/lua_shape/enabled", true)
-            draw_bundle:add("/lua_shape/color", 1, 1, 0, 1)
-            draw_bundle:add("/lua_shape/width", 5.0)
+            outputBundle:add("/lua_shape/points", unpack(points_table))
+            outputBundle:add("/lua_shape/enable", 1)
+            outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
         else
-            draw_bundle:add("/lua_shape/enabled", false)
+            outputBundle:add("/lua_shape/enable", 0)
         end
 
         -- --- Declarative control of Lua-managed 'lua_bezier' ---
@@ -60,12 +59,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cue
         -- Flatten the points for the bundle
         local bezier_points = { 0.1, 0.1, 0.5, control_y, 0.5, 1.0 - control_y, 0.9, 0.9 }
 
-        draw_bundle:add("/lua_bezier/command", "draw_bezier")
-        draw_bundle:add("/lua_bezier/points", unpack(bezier_points))
-        draw_bundle:add("/lua_bezier/resolution", 64)
-        draw_bundle:add("/lua_bezier/enabled", true)
-        draw_bundle:add("/lua_bezier/width", 13.0)
-        draw_bundle:add("/lua_bezier/color", 0, 1, 1, 0.25)
+        outputBundle:add("/lua_bezier/points", unpack(bezier_points))
+        outputBundle:add("/lua_bezier/resolution", 64)
+        outputBundle:add("/lua_bezier/color", 0, 1, 1, 0.25)
+        outputBundle:add("/lua_bezier/width", 2)
 
         -- --- Dynamically register and draw a line for EACH contour ---
         if num_contours > 0 then
@@ -74,8 +71,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cue
 
                 -- Use the generic 'get' method with a default value to register once.
                 if not stateBundle:get(line_name .. "_registered", false) then
-                    draw_bundle:add(string.format("/%s/command", line_name), "register_drawable")
-                    draw_bundle:add(string.format("/%s/order", line_name), 15 + i)
+                    outputBundle:add(string.format("/%s/command", line_name), "register_drawable")
+                    outputBundle:add(string.format("/%s/order", line_name), 15 + i)
                     stateBundle:add(line_name .. "_registered", true)
                 end
 
@@ -89,17 +86,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, draw_bundle, cue
                         table.insert(flat_points, p.y)
                     end
 
-                    draw_bundle:add(string.format("/%s/command", line_name), "draw_line")
+                    outputBundle:add(string.format("/%s/command", line_name), "draw_line")
 
-                    draw_bundle:add(string.format("/%s/points", line_name), flat_points)
+                    outputBundle:add(string.format("/%s/points", line_name), flat_points)
 
-                    draw_bundle:add(string.format("/%s/color", line_name), 1, i / num_contours, 0, 1)
-                    draw_bundle:add(string.format("/%s/width", line_name), 2.0)
-                    draw_bundle:add(string.format("/%s/enabled", line_name), true)
-                    draw_bundle:add(string.format("/%s/closed", line_name), true)
+                    outputBundle:add(string.format("/%s/color", line_name), 1, i / num_contours, 0, 1)
+                    outputBundle:add(string.format("/%s/width", line_name), 2.0)
+                    outputBundle:add(string.format("/%s/enabled", line_name), true)
+                    outputBundle:add(string.format("/%s/closed", line_name), true)
                 else
                     -- If there are no points, ensure the line is disabled.
-                    draw_bundle:add(string.format("/%s/enabled", line_name), false)
+                    outputBundle:add(string.format("/%s/enabled", line_name), false)
                 end
             end
         end

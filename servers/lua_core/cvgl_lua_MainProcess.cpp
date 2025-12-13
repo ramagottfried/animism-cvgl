@@ -535,6 +535,9 @@ void cvgl_lua_MainProcess::draw()
     }
 
     m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
+
+    // Apply any pending Lua-driven geometry updates
+    m_scene->applyLuaGeometry();
   }
 
   // --- ALWAYS RENDER A FRAME ---

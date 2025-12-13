@@ -36,7 +36,12 @@ endif()
 # --- Define Core Directories ---
 set(INCLUDE_DIR "${PROJECT_SOURCE_DIR}/include")
 set(SOURCE_DIR "${PROJECT_SOURCE_DIR}/src")
-set(GLAD_DIR "${PROJECT_SOURCE_DIR}/../glad") # Assumes glad is a sibling directory
+
+# --- GLAD (pre-generated OpenGL 4.1 Core loader) ---
+# Files are in extern/glad-files (generated once, committed to repo)
+set(GLAD_DIR "${PROJECT_SOURCE_DIR}/extern/glad-files")
+add_library(glad STATIC "${GLAD_DIR}/src/glad.c")
+target_include_directories(glad PUBLIC "${GLAD_DIR}/include")
 
 # --- Find Core Dependencies ---
 find_package(glfw3 3.3 REQUIRED)
@@ -57,7 +62,7 @@ endif()
 # --- Build Core Static Library (libcvgl) ---
 # This correctly grabs only the shared code from the 'src/' directory.
 file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
-list(APPEND CORE_SOURCES "${GLAD_DIR}/src/glad.c")
+# GLAD is now included via target_link_libraries below
 
 # --- Embed Shaders ---
 # Generates include/EmbeddedShaders.h from src/shaders
@@ -92,12 +97,12 @@ add_library(libcvgl STATIC ${CORE_SOURCES})
 # --- Link Core Dependencies to libcvgl ---
 target_include_directories(libcvgl PUBLIC
         ${INCLUDE_DIR}
-        ${GLAD_DIR}/include
         ${OpenCV_INCLUDE_DIRS}
         ${Eigen3_INCLUDE_DIRS}
 )
 
 target_link_libraries(libcvgl PUBLIC
+        glad
         glfw
         OpenGL::GL
         ${OpenCV_LIBS}
