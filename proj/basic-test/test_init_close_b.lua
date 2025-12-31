@@ -7,10 +7,19 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print(">>> TEST CUE B INIT: Setting preprocess mode 2 (canny)")
     awaiting_first_frame = true
     
-    -- Set CV preprocessing mode - applied before next frame's analysis
-    outputBundle:add("/use/preprocess", 2)
-    outputBundle:add("/canny/min", 50)
-    outputBundle:add("/canny/max", 150)
+    outputBundle:set({
+        ["/use/preprocess"] = 2,
+        ["/canny/min"] = 30,
+        ["/canny/max"] = 100,
+        ["/gauss/sigma"] = 1,
+        ["/threshold"] = 10,
+        ["/mask/enable"] = 1,
+        ["/mask/invert"] = 0,
+        ["/mask/color"] = {1, 0, 1, 0.8},
+        ["/hull/enable"] = 0,
+        ["/contour/enable"] = 0,
+        ["/minrect/enable"] = 0
+    })
 end
 
 function cue.close(outputBundle, stateBundle, pieceTime)
@@ -31,10 +40,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
     if source == "frame" then
         -- Magenta hull for test cue B
-        outputBundle:add("/hull/color", 1, 0, 1, 1)
-        outputBundle:add("/hull/enable", true)
-        outputBundle:add("/contour/enable", true)
-        outputBundle:add("/contour/color", 1, 0.5, 0, 0.3)
+
+
+        --print(analysis:get_num_contours() )
+
     end
 end
 

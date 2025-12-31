@@ -213,6 +213,19 @@ bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
 
 // --- Public API Methods ---
 
+LuaShowRunner::timepoint_t LuaShowRunner::getCueStartTime() const
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  return m_cueStartTime;
+}
+
+bool LuaShowRunner::isNewCue() const
+{
+  return m_isNewCue.load();
+}
+
+// --- Public API Methods ---
+
 void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
@@ -267,14 +280,17 @@ void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
   // Get a snapshot of the latest analysis data (lock-free)
   auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
   AnalysisData localData = *analysisSnapshot;
-  MapOSC output;
+  // Use shared members to prevent dangling pointers in Lua
+  m_sharedSafeEvent = midi_event; // Copy constructed/assigned
+  m_sharedSafeOutput.clear();
+  m_sharedSafeAnalysisData = localData;
 
-  driveCueTick(midi_event, localData, output, "midi");
+  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "midi");
 
   // Send output if logic generated any
-  if (m_oscSender && !output.getMap().empty())
+  if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
   {
-    m_oscSender(output);
+    m_oscSender(m_sharedSafeOutput);
   }
 }
 
@@ -300,15 +316,17 @@ void LuaShowRunner::processOSC(const MapOSC &inputBundle)
   // Get a snapshot of the latest analysis data (lock-free)
   auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
   AnalysisData localData = *analysisSnapshot;
-  MapOSC output;
-  MapOSC event = inputBundle; // Copy for non-const ref
+  // Use shared members
+  m_sharedSafeEvent = inputBundle;
+  m_sharedSafeOutput.clear();
+  m_sharedSafeAnalysisData = localData;
 
-  driveCueTick(event, localData, output, "osc");
+  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "osc");
 
   // Send output if logic generated any
-  if (m_oscSender && !output.getMap().empty())
+  if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
   {
-    m_oscSender(output);
+    m_oscSender(m_sharedSafeOutput);
   }
   m_stateCache.merge(inputBundle);
 }
@@ -317,12 +335,30 @@ void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
+  // Cross-Cue Consistency Check:
+  // If this frame was captured BEFORE the current cue started loading, it contains
+  // analysis data from the PREVIOUS cue configuration. We must drop it to prevent
+  // "wrong analysis frame" glitches.
+  if (data.frame_time < m_cueStartTime)
+  {
+    // Optional: debug print?
+    // std::cout << "Dropping stale analysis frame." << std::endl;
+    return;
+  }
+
   // Cache the analysis data atomically for timer/osc/midi threads (lock-free access)
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
 
   // Drive "frame" event (includes hot reload, init check, time calc)
-  MapOSC empty_event;
-  driveCueTick(empty_event, data, output_bundle, "frame");
+  // Drive "frame" event (includes hot reload, init check, time calc)
+  m_sharedSafeEvent.clear(); // empty frame event
+  m_sharedSafeOutput.clear();
+  m_sharedSafeAnalysisData = data; // Copy current frame data to safe storage
+
+  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "frame");
+
+  // Copy output back to the caller's bundle
+  output_bundle = m_sharedSafeOutput;
 }
 
 bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packagePaths,
@@ -399,11 +435,18 @@ void LuaShowRunner::loadCue(int cueNumber)
   if (m_cueManagerRef == LUA_NOREF)
     return;
 
+  // Save old timestamp in case cue loading fails
+  auto oldCueStartTime = m_cueStartTime;
+
+  // Immediately mark as new cue to block stale GL updates during loading
+  m_isNewCue = true;
+  m_cueStartTime = sys_clock_t::now();
+
   // Call close on the current cue before switching (if it exists)
   int closeRef = m_cueCloseFunctionRef.load();
   if (closeRef != LUA_NOREF)
   {
-    timepoint_t now = sys_clock_t::now();
+    timepoint_t now = m_cueStartTime; // Use the captured time
     duration_t pieceTime = now - m_pieceStartTime;
     MapOSC closeOutput;
     callCueClose(closeRef, closeOutput, m_stateCache, pieceTime.count());
@@ -429,7 +472,9 @@ void LuaShowRunner::loadCue(int cueNumber)
   // Expect 1 return value: the cue module table
   if (!m_luaWrapper->pcall(2, 1))
   {
-    // Error is printed by LuaWrapper::pcall
+    // Cue loading failed - restore old timestamp so geometry isn't marked stale
+    m_cueStartTime = oldCueStartTime;
+    m_isNewCue = false;
     return;
   }
 
@@ -474,9 +519,7 @@ void LuaShowRunner::loadCue(int cueNumber)
   // Pop the cue module table
   m_luaWrapper->pop(1);
 
-  // Reset timestamps
-  m_cueStartTime = sys_clock_t::now();
-  m_isNewCue = true;
+  // Reset timestamps (moved to start of function)
 }
 
 template <typename T> void LuaShowRunner::pushObjectToLua(T &obj, const char *metatableName)
@@ -651,16 +694,18 @@ void LuaShowRunner::timerLoop()
       auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
       AnalysisData localData = *analysisSnapshot;
 
-      MapOSC timerOutput;
-      MapOSC emptyEvent;
+      // Use shared members to prevent dangling pointers from stack
+      m_sharedSafeEvent.clear();
+      m_sharedSafeOutput.clear();
+      m_sharedSafeAnalysisData = localData;
 
       // Drive tick (includes hot reload, init check, time calc, update)
-      driveCueTick(emptyEvent, localData, timerOutput, "timer");
+      driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "timer");
 
       // Send output if we have a sender and there's data
-      if (m_oscSender && !timerOutput.getMap().empty())
+      if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
       {
-        m_oscSender(timerOutput);
+        m_oscSender(m_sharedSafeOutput);
       }
     }
 

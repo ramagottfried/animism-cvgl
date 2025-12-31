@@ -65,6 +65,35 @@ void cvgl_lua_MainProcess::stop()
   cvglUDPServer::close();
 }
 
+cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
+{
+  // 1. STOP CAMERAS FIRST.
+  // We must explicitly call stop() to force the threads to join.
+  // Merely clearing the vector might not destroy the objects if external references exist (e.g. in
+  // main).
+  for (auto &cam : m_camera_providers)
+  {
+    if (cam)
+      cam->stop();
+  }
+  m_camera_providers.clear();
+
+  // 2. STOP THREAD POOL.
+  // Now that no new frames are coming in, we can safely shutdown the
+  // analysis thread pool. Any in-flight analysis tasks will finish.
+  // They might try to call processMapping, which accesses m_show_runner.
+  // m_show_runner is still alive here (destroyed after this body).
+
+  if (m_thread_pool)
+  {
+    m_thread_pool.reset(); // Destructor joins threads
+  }
+  if (m_contour_thread_pool)
+  {
+    m_contour_thread_pool.reset();
+  }
+}
+
 // --- Core Lifecycle & Setup Methods ---
 
 bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
@@ -352,7 +381,12 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       processed_display_frame = frame;
     }
 
-    // 2. Apply any pending CV settings from cue init before preprocessing
+    // 2. Capture timestamp FIRST, before any processing that could race with cue switch.
+    // This ensures frames captured before a cue switch are correctly identified as stale,
+    // even if the pending settings are consumed afterward.
+    auto frame_timestamp = std::chrono::system_clock::now();
+
+    // 3. Apply any pending CV settings from cue init before preprocessing
     // This ensures new cue's CV params take effect for this frame's analysis
     if (m_show_runner && m_show_runner->hasPendingCVSettings())
     {
@@ -360,8 +394,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       setMainParams(cvSettings);
     }
 
-    // 3. Create the analysis snapshot from this local data. No locks are
-    // needed.
+    // 4. Create the analysis snapshot from this local data.
     cv::UMat threshold_snapshot = cvglCV::preprocess(processed_display_frame);
 
     // 3. Perform the single, fast, synchronized handoff to the CV back buffer.
@@ -377,8 +410,9 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 
     if (m_contour_analysis)
     {
-      m_thread_pool->enqueue([this, img = std::move(threshold_snapshot)]() mutable
-                             { cvglCV::analyzeContour(std::move(img)); });
+      m_thread_pool->enqueue(
+          [this, img = std::move(threshold_snapshot), ts = frame_timestamp]() mutable
+          { cvglCV::analyzeContour(std::move(img), ts); });
     }
   }
 }
@@ -393,10 +427,43 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
 {
   AnalysisResults results_for_gl;
 
+  // Cross-Cue Consistency Check (Visuals):
+  // Ensure we don't flash stale geometry (e.g. Canny edges) from a previous cue.
+  if (m_show_runner)
+  {
+    // Helper to push empty geometry and signal swap
+    auto clearStaleGeometry = [this]()
+    {
+      std::unique_lock<std::mutex> lock(m_analysis_lock);
+      m_analysis_results_back = AnalysisResults{};
+      m_new_analysis_ready_to_swap = true;
+    };
+
+    // 1. If we are in the middle of a cue switch (Init hasn't run yet)
+    if (m_show_runner->isNewCue())
+    {
+      clearStaleGeometry();
+      return;
+    }
+
+    // 2. If Init ran, but new CV settings (e.g. Canny/Basic) haven't been applied yet
+    if (m_show_runner->hasPendingCVSettings())
+    {
+      clearStaleGeometry();
+      return;
+    }
+
+    // 3. If settings are applied, but this specific frame was captured BEFORE the switch
+    auto cueStartTime = m_show_runner->getCueStartTime();
+    if (data.frame_time < cueStartTime)
+    {
+      clearStaleGeometry();
+      return;
+    }
+  }
+
   // This is the fast geometry preparation loop
   results_for_gl.hull_verts.reserve(data.contour_idx.size());
-  results_for_gl.minrect_verts.reserve(data.contour_idx.size());
-  results_for_gl.contour_verts.reserve(data.contour_idx.size());
 
   for (size_t i = 0; i < data.contour_idx.size(); ++i)
   {
@@ -518,6 +585,16 @@ void cvgl_lua_MainProcess::draw()
     }
   }
 
+  // CHECK STALENESS ON EVERY DRAW CALL, not just when there's a new frame.
+  // This prevents flash on draw calls that happen between frame arrivals.
+  if (m_show_runner)
+  {
+    auto cueStartTime = m_show_runner->getCueStartTime();
+    auto epochTime = std::chrono::time_point<std::chrono::system_clock>{};
+    m_geometry_is_stale = (m_analysis_results_front.data.frame_time == epochTime ||
+                           m_analysis_results_front.data.frame_time < cueStartTime);
+  }
+
   if (m_new_frame.exchange(false))
   {
     // 1. Swap video frame buffer (already correctly locked).
@@ -534,7 +611,17 @@ void cvgl_lua_MainProcess::draw()
       std::swap(m_analysis_results_front, m_analysis_results_back);
     }
 
-    m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
+    // 3. Update geometry based on staleness (already checked above)
+    if (m_geometry_is_stale)
+    {
+      // Clear stale geometry - don't render old analysis with new cue settings
+      m_scene->clearDynamic();
+      m_scene->uploadAllDynamic();
+    }
+    else
+    {
+      m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
+    }
 
     // Apply any pending Lua-driven geometry updates
     m_scene->applyLuaGeometry();
@@ -569,6 +656,37 @@ void cvgl_lua_MainProcess::draw()
     if (!display_frame.empty())
     {
       m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
+    }
+
+    // Handle mask texture based on geometry freshness
+    if (!m_geometry_is_stale)
+    {
+      // Geometry is fresh - re-enable mask if we disabled it due to staleness
+      if (m_mask_disabled_for_staleness)
+      {
+        m_scene->setEnabled(cvglScene::object::Mask, true);
+        m_mask_disabled_for_staleness = false;
+      }
+
+      // Update mask texture if mask is enabled
+      if (m_scene->isMaskEnabled())
+      {
+        cv::UMat display_output;
+        cvglCV::getDisplayOutput(display_output);
+        if (!display_output.empty())
+        {
+          m_scene->setTexture(cvglScene::object::Mask, display_output.getMat(cv::ACCESS_READ));
+        }
+      }
+    }
+    else
+    {
+      // Geometry is stale - temporarily disable mask to prevent flash
+      if (m_scene->isMaskEnabled())
+      {
+        m_scene->setEnabled(cvglScene::object::Mask, false);
+        m_mask_disabled_for_staleness = true;
+      }
     }
 
     m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());

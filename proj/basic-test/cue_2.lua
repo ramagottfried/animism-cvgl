@@ -17,6 +17,17 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     -- This cue has no special one-time setup.
     prevTime = pieceTime
     print("Minimal Test Cue Initialized 2.")
+    outputBundle:set({
+        ["/use/preprocess"] = 0,
+        ["/gauss/sigma"] = 5,  -- smaller blur to preserve edges
+        ["/threshold"] = 100,
+        ["/mask/enable"] = 1,
+        ["/mask/color"] = {1, 0, 1, 0.3},
+        ["/mask/invert"] = 1,
+        ["/hull/enable"] = 1,    -- Explicitly re-enable in case previous cue disabled it
+        ["/minrect/enable"] = 1  -- Explicitly re-enable
+    })
+
 end
 
 --- update() is called every frame.
@@ -67,7 +78,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
         -- --- Declarative control for the C++ managed filled contour ---
         -- This enables or disables the filled contour based on presence.
-        outputBundle:add("/contour/enable", true)
+        outputBundle:add("/contour/enable", 0)
         outputBundle:add("/contour/color", 0, 1, 1, 0.1)
 
 

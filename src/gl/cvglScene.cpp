@@ -47,9 +47,14 @@ bool cvglScene::init(const std::string &shader_dir_path)
   registerDrawable(object::Defects, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
                    {1.0, 1.0, 0.0, 0.5}, false, false, 20);
 
+  // Mask overlay for threshold/canny visualization (textured fullscreen quad)
+  registerDrawable(object::Mask, DrawingStyle::FILLED, MaskOverlayShaderSpec::tag::Name,
+                   {1.0, 0.0, 1.0, 0.8}, false, true, 5); // draw after frame, before contours
+
   // 6. Create geometry for static objects
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
   updateWithQuad(object::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+  updateWithQuad(object::Mask, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
 
   uploadAllStatic();
 
@@ -83,6 +88,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[SolidShaderSpec::tag::Name] = std::make_unique<SolidShaderSpec>();
   m_shader_specs[ScreenShaderSpec::tag::Name] = std::make_unique<ScreenShaderSpec>();
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
+  m_shader_specs[MaskOverlayShaderSpec::tag::Name] = std::make_unique<MaskOverlayShaderSpec>();
 }
 
 bool cvglScene::loadShaders(const std::string &shader_dir_path)
@@ -187,6 +193,28 @@ void cvglScene::setLineWidth(const std::string &name, float width)
   }
 }
 
+float cvglScene::getMaskInvert() const
+{
+  if (m_drawables.count(object::Mask))
+  {
+    const Drawable &d = m_drawables.at(object::Mask);
+    if (d.shader_name == MaskOverlayShaderSpec::tag::Name)
+    {
+      return static_cast<MaskOverlayShaderSpec::Attributes *>(d.attributes.get())->invert;
+    }
+  }
+  return 0.0f;
+}
+
+bool cvglScene::isMaskEnabled() const
+{
+  if (m_drawables.count(object::Mask))
+  {
+    return m_drawables.at(object::Mask).enabled;
+  }
+  return false;
+}
+
 void cvglScene::setTexture(const std::string &name, const cv::Mat &mat)
 {
   if (m_drawables.count(name))
@@ -244,23 +272,9 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
 
   // By default, update and enable the solid-colored contour
   updateGeometry(object::AutoContour, results.contour_verts, half_w, half_h, resize_factor, true);
-  setEnabled(object::AutoContour, true);
+  // Note: Don't force-enable here - let OSC control it via /contour/enable
 
-  // This logic for showing the textured contour would be controlled by an OSC parameter
-  // that sets a member variable on the Scene. For now, we'll keep it simple.
-  bool show_textured_contour = !m_drawables.at(object::AutoContour).enabled;
-
-  if (show_textured_contour && !results.contour_verts.empty())
-  {
-    setEnabled(object::AutoContour, false); // Hide the solid one
-    updateGeometry(object::TexturedContour, results.contour_verts, half_w, half_h, resize_factor,
-                   true);
-    setEnabled(object::TexturedContour, true);
-  }
-  else
-  {
-    setEnabled(object::TexturedContour, false);
-  }
+  // Note: TexturedContour fallback removed - control purely via OSC parameters
 
   uploadAllDynamic();
 }
@@ -340,6 +354,8 @@ std::vector<Parameter> cvglScene::getParameters()
   final_params.push_back({"/defects/enable", "Enable/disable convexity defects.",
                           [this](const auto &v)
                           { this->setEnabled(object::Defects, v.getInt() > 0); }});
+  final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", [this](const auto &v)
+                          { this->setEnabled(object::Mask, v.getInt() > 0); }});
 
   // --- Lua-driven drawable handlers ---
   // lua_shape

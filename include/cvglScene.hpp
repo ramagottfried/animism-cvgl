@@ -27,6 +27,7 @@ public:
   struct object
   {
     static constexpr const char *Frame = "frame";
+    static constexpr const char *Mask = "mask";
     static constexpr const char *TexturedContour = "textured_contour";
     static constexpr const char *AutoContour = "auto_contour";
     static constexpr const char *AutoHull = "auto_hull";
@@ -54,6 +55,8 @@ public:
   void setEnabled(const std::string &name, bool is_enabled);
   void setColor(const std::string &name, const std::vector<float> &color);
   void setLineWidth(const std::string &name, float width);
+  float getMaskInvert() const; // Query current mask invert state
+  bool isMaskEnabled() const;  // Query if mask is enabled
 
   void setTexture(const std::string &name, const cv::Mat &mat);
 

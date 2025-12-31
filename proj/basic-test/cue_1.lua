@@ -3,9 +3,16 @@ local cue = {}
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
     print("hello from cue 1")
-    outputBundle:add("/lua_bezier/enable", 1)
-    outputBundle:add("/hull/enabled", true)
-
+    
+    outputBundle:set({
+        ["/lua_bezier/enable"] = 1,
+        ["/use/preprocess"] = 0,
+        ["/gauss/sigma"] = 5,  
+        ["/threshold"] = 100,
+        ["/mask/enable"] = 0,
+        ["/hull/enable"] = 1,    
+        ["/minrect/enable"] = 1  
+    })
     -- You can perform one-time setup here if needed.
 end
 
@@ -32,10 +39,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
         -- --- Declarative control for the filled contour ---
         if num_contours > 0 then
-            outputBundle:add("/contour/enabled", true)
+            outputBundle:add("/contour/enable", true)
             outputBundle:add("/contour/color", 0.25, 0.5, 1.0, 0.2)
         else
-            outputBundle:add("/contour/enabled", false)
+            outputBundle:add("/contour/enable", false)
         end
 
         -- --- Declarative control of Lua-managed 'lua_shape' ---
@@ -47,7 +54,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 table.insert(points_table, analysis:get_centroid_y(i))
             end
 
-            outputBundle:add("/lua_shape/points", unpack(points_table))
+            outputBundle:add("/lua_shape/points", points_table)
             outputBundle:add("/lua_shape/enable", 1)
             outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
         else
@@ -92,7 +99,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
                     outputBundle:add(string.format("/%s/color", line_name), 1, i / num_contours, 0, 1)
                     outputBundle:add(string.format("/%s/width", line_name), 2.0)
-                    outputBundle:add(string.format("/%s/enabled", line_name), true)
+                    outputBundle:add(string.format("/%s/enable", line_name), true)
                     outputBundle:add(string.format("/%s/closed", line_name), true)
                 else
                     -- If there are no points, ensure the line is disabled.

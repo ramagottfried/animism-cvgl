@@ -303,3 +303,81 @@ public:
     return defs;
   }
 };
+
+// --- Definition for the "mask_overlay" shader ---
+class MaskOverlayShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "mask_overlay";
+    struct uniform
+    {
+      inline static constexpr const char *MaskColor = "mask_color";
+      inline static constexpr const char *MaskTex = "mask_tex";
+      inline static constexpr const char *MaskInvert = "mask_invert";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    float invert{0.0f}; // 0.0 = normal, 1.0 = inverted
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("mask_overlay.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext &context) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setVec4(tag::uniform::MaskColor, attrs->color);
+      shader->setInt(tag::uniform::MaskTex, 0);
+      shader->setFloat(tag::uniform::MaskInvert, attrs->invert);
+    }
+  }
+
+  std::vector<ParameterDef> getParameterDefs() const override
+  {
+    std::vector<ParameterDef> defs;
+    defs.push_back({"color", "Set mask overlay color (RGBA).", [](void *attrs_untyped)
+                    {
+                      return [attrs_untyped](const OSCAtomVector &v)
+                      {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                        {
+                          auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector &>(v));
+                          if (rgba.size() == 4)
+                            attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
+                        }
+                      };
+                    }});
+    defs.push_back({"invert", "Invert the mask display (0=normal, 1=inverted).",
+                    [](void *attrs_untyped)
+                    {
+                      return [attrs_untyped](const OSCAtomVector &v)
+                      {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                        {
+                          attrs->invert = v.getFloat();
+                        }
+                      };
+                    }});
+    return defs;
+  }
+};

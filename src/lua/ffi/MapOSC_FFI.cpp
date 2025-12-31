@@ -7,7 +7,8 @@
 #include <iostream>
 
 // Helper to safely get the MapOSC* from the Lua userdata object.
-static MapOSC *check_maposc_bundle(lua_State *L, int index = 1) {
+static MapOSC *check_maposc_bundle(lua_State *L, int index = 1)
+{
   void *userdata = luaL_checkudata(L, index, "cvgl.MapOSC");
   return *static_cast<MapOSC **>(userdata);
 }
@@ -16,11 +17,13 @@ static MapOSC *check_maposc_bundle(lua_State *L, int index = 1) {
  * @brief The 'add' method. Lua usage: bundle:add("/address", value1, value2,
  * ...)
  */
-static int l_bundle_add(lua_State *L) {
+static int l_bundle_add(lua_State *L)
+{
   // 1. Get the bundle and address.
   MapOSC *bundle = check_maposc_bundle(L);
   const char *address = luaL_checkstring(L, 2);
-  if (!bundle || !address) {
+  if (!bundle || !address)
+  {
     return luaL_error(L, "Invalid bundle or address passed to add()");
   }
 
@@ -29,18 +32,25 @@ static int l_bundle_add(lua_State *L) {
   int n_stack_args = lua_gettop(L); // Total number of items on the stack.
 
   // 3. Loop through all value arguments (from index 3 to top).
-  for (int i = 3; i <= n_stack_args; ++i) {
+  for (int i = 3; i <= n_stack_args; ++i)
+  {
     int type = lua_type(L, i);
-    switch (type) {
-    case LUA_TNUMBER: {
+    switch (type)
+    {
+    case LUA_TNUMBER:
+    {
       // Use lua_tonumber and manually check if it's an integer for LuaJIT.
       double num = lua_tonumber(L, i);
-      if (num == static_cast<double>(static_cast<int32_t>(num))) {
+      if (num == static_cast<double>(static_cast<int32_t>(num)))
+      {
         atoms.appendValue(static_cast<int32_t>(num));
-      } else {
+      }
+      else
+      {
         atoms.appendValue(static_cast<float>(num));
       }
-    } break;
+    }
+    break;
     case LUA_TSTRING:
       atoms.appendValue(std::string(lua_tostring(L, i)));
       break;
@@ -52,8 +62,10 @@ static int l_bundle_add(lua_State *L) {
       // If we get a table, iterate through it assuming it's an array of
       // numbers.
       lua_pushnil(L); // first key for lua_next
-      while (lua_next(L, i) != 0) {
-        if (lua_isnumber(L, -1)) {
+      while (lua_next(L, i) != 0)
+      {
+        if (lua_isnumber(L, -1))
+        {
           atoms.appendValue(static_cast<float>(lua_tonumber(L, -1)));
         }
         lua_pop(L, 1); // pop value, leave key for next iteration
@@ -74,11 +86,110 @@ static int l_bundle_add(lua_State *L) {
 }
 
 /**
+ * @brief The 'set' method. Sets multiple OSC messages from a Lua table.
+ * Lua usage: bundle:set({ ["/address1"] = value1, ["/address2"] = {v1, v2} })
+ */
+static int l_bundle_set(lua_State *L)
+{
+  MapOSC *bundle = check_maposc_bundle(L);
+  if (!bundle)
+  {
+    return luaL_error(L, "Invalid bundle passed to set()");
+  }
+
+  // Check that argument 2 is a table
+  if (!lua_istable(L, 2))
+  {
+    return luaL_error(L, "set() requires a table argument");
+  }
+
+  // Iterate through the table
+  lua_pushnil(L); // First key
+  while (lua_next(L, 2) != 0)
+  {
+    // Key is at index -2, value at index -1
+    if (!lua_isstring(L, -2))
+    {
+      lua_pop(L, 1); // Pop value, continue
+      continue;
+    }
+
+    const char *address = lua_tostring(L, -2);
+    OSCAtomVector atoms;
+
+    int value_type = lua_type(L, -1);
+    switch (value_type)
+    {
+    case LUA_TNUMBER:
+    {
+      double num = lua_tonumber(L, -1);
+      if (num == static_cast<double>(static_cast<int32_t>(num)))
+      {
+        atoms.appendValue(static_cast<int32_t>(num));
+      }
+      else
+      {
+        atoms.appendValue(static_cast<float>(num));
+      }
+    }
+    break;
+    case LUA_TSTRING:
+      atoms.appendValue(std::string(lua_tostring(L, -1)));
+      break;
+    case LUA_TBOOLEAN:
+      atoms.appendValue(static_cast<bool>(lua_toboolean(L, -1)));
+      break;
+    case LUA_TTABLE:
+      // Value is an array of values
+      lua_pushnil(L);
+      while (lua_next(L, -2) != 0)
+      {
+        if (lua_isnumber(L, -1))
+        {
+          double num = lua_tonumber(L, -1);
+          if (num == static_cast<double>(static_cast<int32_t>(num)))
+          {
+            atoms.appendValue(static_cast<int32_t>(num));
+          }
+          else
+          {
+            atoms.appendValue(static_cast<float>(num));
+          }
+        }
+        else if (lua_isstring(L, -1))
+        {
+          atoms.appendValue(std::string(lua_tostring(L, -1)));
+        }
+        else if (lua_isboolean(L, -1))
+        {
+          atoms.appendValue(static_cast<bool>(lua_toboolean(L, -1)));
+        }
+        lua_pop(L, 1);
+      }
+      break;
+    default:
+      break;
+    }
+
+    if (atoms.size() > 0)
+    {
+      (*bundle)[address] = atoms;
+    }
+
+    lua_pop(L, 1); // Pop value, keep key for next iteration
+  }
+
+  return 0;
+}
+
+/**
  * @brief The 'clear' method. Lua usage: bundle:clear()
  */
-static int l_bundle_clear(lua_State *L) {
+static int l_bundle_clear(lua_State *L)
+{
   MapOSC *bundle = check_maposc_bundle(L);
-  if (bundle) {
+  if (bundle)
+  {
     bundle->clear();
   }
   return 0;
@@ -88,12 +199,16 @@ static int l_bundle_clear(lua_State *L) {
  * @brief Checks if an address exists in the bundle.
  * Lua usage: exists = bundle:exists("/address")
  */
-static int l_bundle_exists(lua_State *L) {
+static int l_bundle_exists(lua_State *L)
+{
   MapOSC *bundle = check_maposc_bundle(L);
   const char *address = luaL_checkstring(L, 2);
-  if (bundle) {
+  if (bundle)
+  {
     lua_pushboolean(L, bundle->addressExists(address));
-  } else {
+  }
+  else
+  {
     lua_pushboolean(L, 0);
   }
   return 1;
@@ -103,25 +218,30 @@ static int l_bundle_exists(lua_State *L) {
  * @brief A generic getter that returns atoms for an address, with an optional
  * default.
  */
-static int l_bundle_get(lua_State *L) {
+static int l_bundle_get(lua_State *L)
+{
   int n_args = lua_gettop(L);
   MapOSC *bundle = check_maposc_bundle(L);
   const char *address = luaL_checkstring(L, 2);
 
   // Case 1: The address exists in the bundle.
-  if (bundle && bundle->addressExists(address)) {
+  if (bundle && bundle->addressExists(address))
+  {
     const OSCAtomVector &msg = bundle->at(address);
     size_t msgSize = msg.size();
 
-    if (msgSize == 0) {
+    if (msgSize == 0)
+    {
       lua_pushnil(L);
       return 1;
     }
 
     // Helper lambda to push a single atom to Lua stack
-    auto pushAtom = [&](const OSCAtom &atom) {
+    auto pushAtom = [&](const OSCAtom &atom)
+    {
       char type = atom.typetag();
-      switch (type) {
+      switch (type)
+      {
       case 'f':
         lua_pushnumber(L, atom.get<float>());
         break;
@@ -150,14 +270,16 @@ static int l_bundle_get(lua_State *L) {
 
     // Hybrid approach:
     // 1. If single value, return it directly.
-    if (msgSize == 1) {
+    if (msgSize == 1)
+    {
       pushAtom(msg[0]);
       return 1;
     }
 
     // 2. If multiple values, return a table.
     lua_newtable(L); // Push new table
-    for (size_t i = 0; i < msgSize; ++i) {
+    for (size_t i = 0; i < msgSize; ++i)
+    {
       lua_pushinteger(L, i + 1); // Key (1-based index)
       pushAtom(msg[i]);          // Value
       lua_settable(L, -3);       // table[key] = value
@@ -166,7 +288,8 @@ static int l_bundle_get(lua_State *L) {
   }
 
   // Case 2 & 3 (default value handling)
-  if (n_args >= 3) {
+  if (n_args >= 3)
+  {
     lua_pushvalue(L, 3);
     return 1;
   }
@@ -179,6 +302,7 @@ static int l_bundle_get(lua_State *L) {
 static const struct luaL_Reg bundle_methods[] = {
     // Setters
     {"add", l_bundle_add},
+    {"set", l_bundle_set},
     {"clear", l_bundle_clear},
     // Getters
     {"exists", l_bundle_exists},
@@ -187,7 +311,8 @@ static const struct luaL_Reg bundle_methods[] = {
 };
 
 // The main initialization function that sets up the Lua environment.
-void MapOSC_FFI::init(lua_State *L) {
+void MapOSC_FFI::init(lua_State *L)
+{
   luaL_newmetatable(L, "cvgl.MapOSC");
   lua_pushvalue(L, -1);
   lua_setfield(L, -2, "__index");

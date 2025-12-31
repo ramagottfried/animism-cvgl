@@ -45,10 +45,19 @@ public:
   std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
                                                          int tableIndex = -1) const;
 
+  bool isNewCue() const;
+
+  // Check if there are pending CV settings from cue init
   // Check if there are pending CV settings from cue init
   bool hasPendingCVSettings();
   // Consume and return pending CV settings (thread-safe)
   MapOSC consumePendingCVSettings();
+
+  using sys_clock_t = std::chrono::system_clock;
+  using timepoint_t = std::chrono::time_point<sys_clock_t>;
+  using duration_t = std::chrono::duration<double>;
+
+  timepoint_t getCueStartTime() const;
 
   void setOSCSender(std::function<void(MapOSC &)> sender)
   {
@@ -101,10 +110,6 @@ private:
   void unref(int ref);
   template <typename T> void pushObjectToLua(T &obj, const char *metatableName);
 
-  using sys_clock_t = std::chrono::system_clock;
-  using timepoint_t = std::chrono::time_point<sys_clock_t>;
-  using duration_t = std::chrono::duration<double>;
-
   // The ShowRunner now OWNS the LuaWrapper directly.
   std::unique_ptr<LuaWrapper> m_luaWrapper;
 
@@ -132,6 +137,14 @@ private:
 
   // Keyboard parser
   KeyboardParser m_keyboardParser;
+
+  // Safe Shared Storage for Lua Callbacks
+  // These members prevent "dangling pointer" crashes if Lua code improperly retains
+  // references to arguments (event, output, data) across frames.
+  MapOSC m_sharedSafeEvent;
+  MapOSC m_sharedSafeOutput;
+  // Note: AnalysisData can be large, but we need a stable copy for Lua safety.
+  AnalysisData m_sharedSafeAnalysisData;
 
   // Threading and Timing
   mutable std::recursive_mutex m_luaLock; // Protects Lua state

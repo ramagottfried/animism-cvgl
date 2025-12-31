@@ -8,8 +8,16 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     awaiting_first_frame = true
     
     -- Set CV preprocessing mode - applied before next frame's analysis
-    outputBundle:add("/use/preprocess", 0)
-    outputBundle:add("/threshold", 100)
+    outputBundle:set({
+        ["/lua_bezier/enable"] = 0,
+        ["/use/preprocess"] = 0,
+        ["/gauss/sigma"] = 5,  
+        ["/threshold"] = 100,
+        ["/mask/enable"] = 0,
+        ["/hull/enable"] = 1,    
+        ["/minrect/enable"] = 1  
+    })
+
 end
 
 function cue.close(outputBundle, stateBundle, pieceTime)
@@ -31,8 +39,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     if source == "frame" then
         -- Blue hull for test cue A
         outputBundle:add("/hull/color", 0, 0.5, 1, 1)
-        outputBundle:add("/hull/enable", true)
-        outputBundle:add("/contour/enable", true)
         outputBundle:add("/contour/color", 0.2, 0.4, 0.8, 0.3)
     end
 end

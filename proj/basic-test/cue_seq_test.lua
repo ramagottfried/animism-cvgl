@@ -14,8 +14,18 @@ local my_seq = Sequencer:new({
     }
 })
 
-function cue.init(output, state, pieceTime)
+function cue.init(outputBundle, stateBundle, pieceTime)
     print("Sequencer Test Cue Initialized")
+    
+    outputBundle:set({
+        ["/lua_bezier/enable"] = 0,
+        ["/use/preprocess"] = 0,
+        ["/gauss/sigma"] = 5,  
+        ["/threshold"] = 100,
+        ["/mask/enable"] = 0,
+        ["/hull/enable"] = 1,    
+        ["/minrect/enable"] = 1  
+    })
     -- Ensure efficient lookup state is reset if needed (though :new does this)
     my_seq:init()
 end

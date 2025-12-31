@@ -22,12 +22,14 @@
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
 
-class cvgl_lua_MainProcess : public cvglCV, public cvglUDPServer {
+class cvgl_lua_MainProcess : public cvglCV, public cvglUDPServer
+{
 public:
   // --- Public API ---
   bool init(const std::string &projectRoot, const std::string &configPath);
   void run();
   void stop();
+  ~cvgl_lua_MainProcess();
 
   // GL context - public for main to access
   cvglContext context;
@@ -43,8 +45,7 @@ private:
 
   // --- Input Handling (Event-driven) ---
   void onKey(int key, int scancode, int action, int mods);
-  static void KeyCallback(GLFWwindow *window, int key, int scancode, int action,
-                          int mods);
+  static void KeyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
   // --- Thread Callbacks & Processing ---
   void processFrame(cv::UMat &frame, int camera_id);
@@ -53,8 +54,7 @@ private:
 
   AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
   AnalysisResults m_analysis_results_back;  // For Analysis thread (Geometry)
-  std::mutex
-      m_analysis_lock; // Dedicated mutex for the analysis results buffers.
+  std::mutex m_analysis_lock;               // Dedicated mutex for the analysis results buffers.
   std::atomic<bool> m_new_analysis_ready_to_swap = {false};
 
   MapOSC m_unified_bundle_front; // For GL thread
@@ -69,9 +69,11 @@ private:
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);
   void setVignette(float x, float y, float r);
-  void captureFrame(int camera_id = 1,
-                    const std::string &filename = "imageCap.png");
-  inline void useCameraID(int i) { m_use_camera_id = i; }
+  void captureFrame(int camera_id = 1, const std::string &filename = "imageCap.png");
+  inline void useCameraID(int i)
+  {
+    m_use_camera_id = i;
+  }
   MapOSC dataToMap(const AnalysisData &data);
 
   // The map that will replace the if/else if chain
@@ -82,8 +84,7 @@ private:
   // --- Core Components ---
   std::unique_ptr<LuaShowRunner> m_show_runner;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
-  std::unique_ptr<cvglRenderer>
-      m_renderer; // The renderer now manages everything
+  std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
   std::unique_ptr<cvglScene> m_scene;
 
   // --- State & Configuration ---
@@ -105,6 +106,8 @@ private:
   bool m_draw_frame = true;
   bool m_draw_black = false;
   bool m_contour_analysis = true;
+  bool m_geometry_is_stale = true;            // Track stale geometry for mask/overlay sync
+  bool m_mask_disabled_for_staleness = false; // Track if we disabled mask due to staleness
 
   float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;
   glm::vec4 m_vignette_xyr_aspect;
