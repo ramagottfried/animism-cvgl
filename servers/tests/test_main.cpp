@@ -1,9 +1,12 @@
+#include "json.hpp"
 #include <cassert> // For assertions
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <random>
 #include <thread>
+using json = nlohmann::json;
 
 // Include the headers for the classes we want to test
 #include "cvglCVCamera.hpp"
@@ -122,16 +125,41 @@ bool test_lua_show_runner()
 {
   std::cout << "\n--- Running Test: LuaShowRunner State and Cueing ---" << std::endl;
 
-  // 1. Define the application's Lua directory structure.
-  std::vector<std::string> lua_paths = {"lua-lib/?.lua", "lua-lib/engine/?.lua",
-                                        "lua-lib/cues/?.lua"};
+  // 1. Load configuration
+  std::ifstream f("test_config.json");
+  if (!f.is_open())
+  {
+    std::cerr << "FAILED: Could not open test_config.json. Ensure it is in the working directory."
+              << std::endl;
+    return false;
+  }
 
-  // 2. Create the show runner. It handles all its own setup internally.
-  // This is much cleaner and more robust.
-  // 2. Create the show runner. It handles all its own setup internally.
-  // This is much cleaner and more robust.
-  // Args: package_paths, cue_dir, cue_order_file, default_cue, clock_rate, midi_devices
-  LuaShowRunner showRunner(lua_paths, "lua-lib/cues/", "", 99, 0, {});
+  json config;
+  try
+  {
+    config = json::parse(f);
+  }
+  catch (json::parse_error &e)
+  {
+    std::cerr << "FAILED: JSON parse error: " << e.what() << std::endl;
+    return false;
+  }
+
+  std::vector<std::string> lua_paths;
+  if (config["lua"].contains("package_paths"))
+  {
+    for (const auto &p : config["lua"]["package_paths"])
+    {
+      lua_paths.push_back(p.get<std::string>());
+    }
+  }
+
+  std::string cue_dir = config["lua"].value("cue_directory", "fixtures/");
+  std::string cue_order = config["lua"].value("cue_order_file", "set-cue-order");
+  int default_cue = config["lua"].value("default_cue", 1);
+
+  // 2. Create the show runner
+  LuaShowRunner showRunner(lua_paths, cue_dir, cue_order, default_cue, 0, {});
 
   // 3. Run the test logic...
   std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
@@ -140,8 +168,13 @@ bool test_lua_show_runner()
   setupBundle.addMessage("/gain", 0.7);
   showRunner.processOSC(setupBundle);
 
+  // Wait a bit for cue load and time progression
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
   // 5. Simulate the main application loop
   AnalysisData dummyAnalysisData;
+  dummyAnalysisData.frame_time =
+      std::chrono::system_clock::now(); // Fix: Prevent staleness check failure
   bool success = true;
 
   // --- Frame 0 (Init frame) ---
@@ -151,21 +184,29 @@ bool test_lua_show_runner()
   outputBundle_frame0.print();
 
   // --- Robust Verification ---
-  // First, check if the key exists before trying to access it with .at()
+  // The 'init' function runs during the first tick, which happened during processOSC.
+  // The output from 'init' is stored in pendingCVSettings.
+  MapOSC pendingSettings = showRunner.consumePendingCVSettings();
   const std::string resonance_addr = "/filter/resonance";
-  if (!outputBundle_frame0.addressExists(resonance_addr))
+
+  if (!pendingSettings.addressExists(resonance_addr))
   {
     std::cerr << "FAILED (Frame 0): Key '" << resonance_addr
-              << "' not found in output bundle. The Lua init script may have "
+              << "' not found in pending settings. The Lua init script may have "
                  "failed or is incorrect."
               << std::endl;
+    // Debug print keys
+    std::cerr << "Available keys in pending: ";
+    for (auto &p : pendingSettings.getMap())
+      std::cerr << p.first << " ";
+    std::cerr << std::endl;
     success = false;
   }
   else
   {
     // Key exists, now we can safely access it and check the value.
     float expected_resonance = 0.7f;
-    float actual_resonance = outputBundle_frame0.at(resonance_addr).getFloat();
+    float actual_resonance = pendingSettings.at(resonance_addr).getFloat();
     if (std::abs(actual_resonance - expected_resonance) > 1e-5)
     {
       std::cerr << "FAILED (Frame 0): Resonance mismatch. Expected " << expected_resonance
@@ -174,7 +215,8 @@ bool test_lua_show_runner()
     }
     else
     {
-      std::cout << "OK (Frame 0): Initial resonance is correct." << std::endl;
+      std::cout << "OK (Frame 0): Initial resonance is correct (found in pending settings)."
+                << std::endl;
     }
   }
 
@@ -188,6 +230,7 @@ bool test_lua_show_runner()
   showRunner.processOSC(updateBundle);
 
   MapOSC outputBundle_frame1;
+  dummyAnalysisData.frame_time = std::chrono::system_clock::now(); // Update time for next frame
   showRunner.processFrame(dummyAnalysisData, outputBundle_frame1);
   std::cout << "Frame 1 Output: ";
   outputBundle_frame1.print();
@@ -219,6 +262,63 @@ bool test_lua_show_runner()
   return success;
 }
 
+bool test_timetags()
+{
+  std::cout << "\n--- Running Test: OSC Timetag Verification ---" << std::endl;
+  bool success = true;
+
+  // 1. Verify OSC_TIME_IMMEDIATE value
+  if (OSC_TIME_IMMEDIATE != 1ULL)
+  {
+    std::cerr << "FAILED: OSC_TIME_IMMEDIATE is not 1." << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: OSC_TIME_IMMEDIATE is 1." << std::endl;
+  }
+
+  // 2. Verify Timetag Generation
+  uint64_t now = MapOSC::computeTimetag(0.0);
+  uint64_t later = MapOSC::computeTimetag(1.0);
+
+  // High 32 bits = seconds. Difference should be roughly 1 second * 2^32.
+  // Actually, just check that later > now.
+  if (later <= now)
+  {
+    std::cerr << "FAILED: computeTimetag(1.0) <= computeTimetag(0.0)" << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: Timetag increases with time/offset." << std::endl;
+  }
+
+  // 3. Verify Serialization/Deserialization
+  MapOSC bundle;
+  uint64_t expectedTag = MapOSC::computeTimetag(0.5);
+  bundle.setTimetag(expectedTag);
+  bundle.addMessage("/test", 123);
+
+  std::string serialized = bundle.getSerializedString();
+
+  MapOSC deserialized(serialized.size(), (char *)serialized.data());
+  uint64_t actualTag = deserialized.getTimetag();
+
+  if (actualTag != expectedTag)
+  {
+    std::cerr << "FAILED: Timetag mismatch after serialization." << std::endl;
+    std::cerr << "Expected: " << expectedTag << ", Got: " << actualTag << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: Timetag preserved through serialization." << std::endl;
+  }
+
+  return success;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -230,6 +330,7 @@ int main()
   // all_tests_passed &= test_cv_camera_atomics();
   // all_tests_passed &= test_video_player_atomics();
   all_tests_passed &= test_lua_show_runner(); // Use the new, more comprehensive test
+  all_tests_passed &= test_timetags();        // Verify timetag functionality
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

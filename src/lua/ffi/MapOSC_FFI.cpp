@@ -298,6 +298,52 @@ static int l_bundle_get(lua_State *L)
   return 1;
 }
 
+/**
+ * @brief Sets the bundle timetag. usage: bundle:setTimetag(value)
+ */
+static int l_bundle_setTimetag(lua_State *L)
+{
+  MapOSC *bundle = check_maposc_bundle(L);
+  if (bundle)
+  {
+    double val = luaL_checknumber(L, 2);
+    // Cast to uint64_t. Precision loss acceptable for high numbers?
+    // User is aware of 53-bit double precision limit.
+    bundle->setTimetag(static_cast<uint64_t>(val));
+  }
+  return 0;
+}
+
+/**
+ * @brief Gets the bundle timetag. usage: val = bundle:getTimetag()
+ */
+static int l_bundle_getTimetag(lua_State *L)
+{
+  MapOSC *bundle = check_maposc_bundle(L);
+  if (bundle)
+  {
+    lua_pushnumber(L, static_cast<double>(bundle->getTimetag()));
+  }
+  else
+  {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
+/**
+ * @brief Computes a timetag with offset. usage: val = bundle:computeTimetag(offset)
+ */
+static int l_computeTimetag(lua_State *L)
+{
+  // This is a static helper, so we don't strictly need the bundle instance,
+  // but it's called as a method usually. We ignore self.
+  double offset = luaL_optnumber(L, 2, 0.0);
+  uint64_t tag = MapOSC::computeTimetag(offset);
+  lua_pushnumber(L, static_cast<double>(tag));
+  return 1;
+}
+
 // A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg bundle_methods[] = {
     // Setters
@@ -307,6 +353,9 @@ static const struct luaL_Reg bundle_methods[] = {
     // Getters
     {"exists", l_bundle_exists},
     {"get", l_bundle_get},
+    {"setTimetag", l_bundle_setTimetag},
+    {"getTimetag", l_bundle_getTimetag},
+    {"computeTimetag", l_computeTimetag},
     {NULL, NULL} // Sentinel
 };
 

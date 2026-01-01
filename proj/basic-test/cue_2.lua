@@ -43,10 +43,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     if source == "midi" then
         print("MIDI Event Received!")
         if event:exists("/midi") then
-             -- We need to see how to access the arguments.
-             -- Assuming bound 'get' returns the first arg, or we can use a loop if available?
-             -- The MapOSC wrapper might have 'getArgs' or similar?
-             -- Inspecting MapOSC_FFI might be needed if this fails, but let's try basic print first.
              local midi_msg = event:get("/midi")
              -- Hybrid return: >1 args returns a table
              if type(midi_msg) == "table" then

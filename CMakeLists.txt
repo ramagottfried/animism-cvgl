@@ -285,3 +285,19 @@ add_custom_command(TARGET cvgl_tests POST_BUILD
         "$<TARGET_FILE_DIR:cvgl_tests>/servers/tests/lua" # Destination directory
         COMMENT "Copying Lua test scripts for cvgl_tests"
 )
+
+# 3. Copy test fixtures
+add_custom_command(TARGET cvgl_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${PROJECT_SOURCE_DIR}/servers/tests/fixtures"
+        "$<TARGET_FILE_DIR:cvgl_tests>/fixtures"
+        COMMENT "Copying test fixtures for cvgl_tests"
+)
+
+# 4. Copy test configuration
+add_custom_command(TARGET cvgl_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+        "${PROJECT_SOURCE_DIR}/servers/tests/test_config.json"
+        "$<TARGET_FILE_DIR:cvgl_tests>/test_config.json"
+        COMMENT "Copying test config for cvgl_tests"
+)

@@ -1,0 +1,13 @@
+{
+    "lua": {
+        "cue_directory": "fixtures",
+        "cue_order_file": "set-cue-order",
+        "default_cue": 1,
+        "package_paths": [
+            "lua-lib/?.lua",
+            "lua-lib/engine/?.lua",
+            "lua-lib/cues/?.lua",
+            "fixtures/?.lua"
+        ]
+    }
+}

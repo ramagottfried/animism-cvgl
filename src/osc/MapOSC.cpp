@@ -1,4 +1,5 @@
 #include "MapOSC.hpp"
+#include <chrono>
 
 /**
  libo utills
@@ -11,30 +12,23 @@
 #define OSC_ID OSC_IDENTIFIER
 #define OSC_ID_SIZE OSC_IDENTIFIER_SIZE
 
+#define OSC_BYTE_SWAP16(x) ((((x) & 0xff00) >> 8) | (((x) & 0x00ff) << 8))
 
+#define OSC_BYTE_SWAP32(x)                                                                         \
+  ((((x) & 0xff000000) >> 24) | (((x) & 0x00ff0000) >> 8) | (((x) & 0x0000ff00) << 8) |            \
+   (((x) & 0x000000ff) << 24))
 
-#define OSC_BYTE_SWAP16(x) \
-    ((((x) & 0xff00) >> 8) | \
-     (((x) & 0x00ff) << 8))
+#define OSC_BYTE_SWAP64(x)                                                                         \
+  ((((x) & 0xff00000000000000LL) >> 56) | (((x) & 0x00ff000000000000LL) >> 40) |                   \
+   (((x) & 0x0000ff0000000000LL) >> 24) | (((x) & 0x000000ff00000000LL) >> 8) |                    \
+   (((x) & 0x00000000ff000000LL) << 8) | (((x) & 0x0000000000ff0000LL) << 24) |                    \
+   (((x) & 0x000000000000ff00LL) << 40) | (((x) & 0x00000000000000ffLL) << 56))
 
-#define OSC_BYTE_SWAP32(x) \
-    ((((x) & 0xff000000) >> 24) | \
-     (((x) & 0x00ff0000) >> 8) | \
-     (((x) & 0x0000ff00) << 8) | \
-     (((x) & 0x000000ff) << 24))
-
-#define OSC_BYTE_SWAP64(x) \
-    ((((x) & 0xff00000000000000LL) >> 56) | \
-     (((x) & 0x00ff000000000000LL) >> 40) | \
-     (((x) & 0x0000ff0000000000LL) >> 24) | \
-     (((x) & 0x000000ff00000000LL) >> 8)  | \
-     (((x) & 0x00000000ff000000LL) << 8)  | \
-     (((x) & 0x0000000000ff0000LL) << 24) | \
-     (((x) & 0x000000000000ff00LL) << 40) | \
-     (((x) & 0x00000000000000ffLL) << 56))
-
-#define OSC_BYTE_SWAP128(x) \
-    (uint128_t){OSC_BYTE_SWAP64(((x).l2)), OSC_BYTE_SWAP64(((x).l1))}
+#define OSC_BYTE_SWAP128(x)                                                                        \
+  (uint128_t)                                                                                      \
+  {                                                                                                \
+    OSC_BYTE_SWAP64(((x).l2)), OSC_BYTE_SWAP64(((x).l1))                                           \
+  }
 
 #ifdef BYTE_ORDER
 #define OSC_BYTE_ORDER BYTE_ORDER
@@ -91,477 +85,528 @@ using namespace std;
 
 inline size_t osc_util_getPaddedStringLen(char *s)
 {
-    if(!s){
-        return 0;
-    }
-    size_t n = strlen(s);
-    n = (n + 4) & 0xfffffffc;
-    return n;
+  if (!s)
+  {
+    return 0;
+  }
+  size_t n = strlen(s);
+  n = (n + 4) & 0xfffffffc;
+  return n;
 }
 
-inline size_t osc_util_getPaddedStringLen(const string& s)
+inline size_t osc_util_getPaddedStringLen(const string &s)
 {
-    size_t n = s.length();
-    n = (n + 4) & 0xfffffffc;
-    return n;
+  size_t n = s.length();
+  n = (n + 4) & 0xfffffffc;
+  return n;
 }
-
 
 inline size_t osc_util_getPaddingForNBytes(size_t n)
 {
-    return (n + 4) & 0xfffffffc;
+  return (n + 4) & 0xfffffffc;
 }
-
 
 /**
  OSC Atom
  */
-OSCAtom::OSCAtom(const OSCAtom& other)
-: type(other.type) // First, copy the type
+OSCAtom::OSCAtom(const OSCAtom &other) : type(other.type) // First, copy the type
 {
-    // Now, copy only the active member based on the type
-    switch (type)
+  // Now, copy only the active member based on the type
+  switch (type)
+  {
+  case 'f':
+    m_val.f_val = other.m_val.f_val;
+    break;
+  case 'd':
+    m_val.d_val = other.m_val.d_val;
+    break;
+  case 'i':
+    m_val.i_val = other.m_val.i_val;
+    break;
+  case 'h':
+    m_val.l_val = other.m_val.l_val;
+    break;
+  case OSC_TIMETAG_TYPETAG:
+    m_val.t_val = other.m_val.t_val;
+    break;
+  case 'c':
+    m_val.c_val = other.m_val.c_val;
+    break;
+  case 'b':
+    m_val.b_val = other.m_val.b_val;
+    break;
+  case 's':
+    // For std::string, use its copy constructor
+    str_val = other.str_val;
+    break;
+  case OSC_BUNDLE_TYPETAG:
+    // For unique_ptr, create a new MapOSC by copying the one from other
+    if (other.map_val)
     {
-        case 'f':
-            m_val.f_val = other.m_val.f_val;
-            break;
-        case 'd':
-            m_val.d_val = other.m_val.d_val;
-            break;
-        case 'i':
-            m_val.i_val = other.m_val.i_val;
-            break;
-        case 'h':
-            m_val.l_val = other.m_val.l_val;
-            break;
-        case 'c':
-            m_val.c_val = other.m_val.c_val;
-            break;
-        case 'b':
-            m_val.b_val = other.m_val.b_val;
-            break;
-        case 's':
-            // For std::string, use its copy constructor
-            str_val = other.str_val;
-            break;
-        case OSC_BUNDLE_TYPETAG:
-            // For unique_ptr, create a new MapOSC by copying the one from other
-            if (other.map_val) {
-                map_val = std::make_unique<MapOSC>(*other.map_val);
-            }
-            break;
-        default:
-            // For any other case, the default-initialized m_val is sufficient
-            break;
+      map_val = std::make_unique<MapOSC>(*other.map_val);
     }
+    break;
+  default:
+    // For any other case, the default-initialized m_val is sufficient
+    break;
+  }
 }
 
-MapOSC OSCAtom::newMap() const {
-    return MapOSC();
+MapOSC OSCAtom::newMap() const
+{
+  return MapOSC();
 }
 
 size_t OSCAtom::getSizeInBytes() const
 {
-    switch ( type )
-     {
-         case 'f':
-         case 'c':
-         case 'i':
-            return 4;
-         case 'd':
-         case 'h':
-            return 8;
-         case 's':
-         {
-            size_t len = str_val.length();
-            size_t plen = osc_util_getPaddingForNBytes(len);
-            return plen;
-         }
-         case OSC_BUNDLE_TYPETAG:
-             return map_val->getSerializedSizeInBytes() + 4;
-         default:
-             return 0;
-    }
+  switch (type)
+  {
+  case 'f':
+  case 'c':
+  case 'i':
+    return 4;
+  case 'd':
+  case 'h':
+  case OSC_TIMETAG_TYPETAG:
+    return 8;
+  case 's':
+  {
+    size_t len = str_val.length();
+    size_t plen = osc_util_getPaddingForNBytes(len);
+    return plen;
+  }
+  case OSC_BUNDLE_TYPETAG:
+    return map_val->getSerializedSizeInBytes() + 4;
+  default:
+    return 0;
+  }
 }
-
 
 /**
  OSCAtomVector
 */
 
-OSCAtomVector::OSCAtomVector( std::vector< std::unique_ptr<OSCAtom> > vec )
+OSCAtomVector::OSCAtomVector(std::vector<std::unique_ptr<OSCAtom>> vec)
 {
-    for( size_t i = 0; i < vec.size(); i++ )
-    {
-        obj_vec.emplace_back( std::make_unique<OSCAtom>( *vec[i] ) );
-    }
+  for (size_t i = 0; i < vec.size(); i++)
+  {
+    obj_vec.emplace_back(std::make_unique<OSCAtom>(*vec[i]));
+  }
 }
 
-OSCAtomVector::OSCAtomVector( const OSCAtomVector & other )
+OSCAtomVector::OSCAtomVector(const OSCAtomVector &other)
 {
-    for( size_t i = 0; i < other.obj_vec.size(); i++ )
-    {
-        obj_vec.emplace_back( std::make_unique<OSCAtom>( *other.obj_vec[i] ) );
-    }
+  for (size_t i = 0; i < other.obj_vec.size(); i++)
+  {
+    obj_vec.emplace_back(std::make_unique<OSCAtom>(*other.obj_vec[i]));
+  }
 }
-
 
 /**
  MapOSC
  */
 
-MapOSC::MapOSC( const MapOSC & other )
+MapOSC::MapOSC(const MapOSC &other)
 {
-    for( auto & it : other.address_lookup )
-    {
-        address_lookup.emplace(it.first, OSCAtomVector( it.second ) );
-    }
+  for (auto &it : other.address_lookup)
+  {
+    address_lookup.emplace(it.first, OSCAtomVector(it.second));
+  }
 }
 
-
-void MapOSC::inputOSC( long len, char * ptr )
+void MapOSC::inputOSC(long len, char *ptr)
 {
 
-    // MapOSC is a bundle, so we can add elements directly
-    // buf substr is crashing now, maybe because of the internal null chars, not sure yet
+  // MapOSC is a bundle, so we can add elements directly
+  // buf substr is crashing now, maybe because of the internal null chars, not sure yet
 
-    string buf(ptr, len);
-    long _n = OSC_HEADER_SIZE;
+  string buf(ptr, len);
 
-    while( _n < len )
+  // Parse Bundle Timetag (bytes 8-15)
+  if (len >= 16)
+  {
+    m_timetag = ntoh64(*((uint64_t *)(ptr + 8)));
+  }
+
+  long _n = OSC_HEADER_SIZE;
+
+  while (_n < len)
+  {
+    size_t msg_size = ntoh32(*((int32_t *)(ptr + _n)));
+
+    size_t addr_start = _n + 4;
+    size_t addr_end = buf.find_first_of('\0', addr_start);
+    string addr = buf.substr(addr_start, addr_end - addr_start);
+
+    size_t typetags_start = addr_start + osc_util_getPaddedStringLen(addr);
+    size_t typetags_end = buf.find_first_of('\0', typetags_start);
+    string typetags = buf.substr(typetags_start, typetags_end - typetags_start);
+
+    size_t data_start = typetags_start + osc_util_getPaddedStringLen(typetags);
+    size_t bytes_to_next = 0;
+
+    size_t natoms = typetags.length() - 1;
+
+    //    printf("typetagstart %ld tags %s natoms %ld datastart %ld\n", typetags_start,
+    //    typetags.c_str(), natoms, data_start);
+
+    OSCAtomVector newVec; // = make_unique<OSCAtomVector>();
+    newVec.reserve(natoms);
+
+    char *dataPtr = ptr + data_start;
+
+    for (size_t i = 0; i < natoms; i++)
     {
-        size_t msg_size = ntoh32(*((int32_t *)(ptr + _n)));
+      dataPtr += bytes_to_next;
 
-        size_t addr_start = _n + 4;
-        size_t addr_end = buf.find_first_of('\0', addr_start);
-        string addr = buf.substr(addr_start, addr_end-addr_start);
+      switch (typetags[i + 1])
+      {
+      case 'f':
+      {
+        uint32_t ui_ptr = ntoh32(*((uint32_t *)(dataPtr)));
+        newVec.appendValue(*((float *)&ui_ptr));
+        bytes_to_next = 4;
+      }
+      break;
+      case 'd':
+      {
+        uint64_t ui_ptr = ntoh64(*((uint64_t *)(dataPtr)));
+        double d = *((double *)&ui_ptr);
+        newVec.appendValue(d);
+        bytes_to_next = 8;
+      }
+      break;
+      case 'i':
+      {
+        newVec.appendValue((int32_t)ntoh32(*((int32_t *)(dataPtr))));
+        bytes_to_next = 4;
+      }
+      break;
+      case 'h':
+        newVec.appendValue((int64_t)ntoh64(*((int64_t *)(dataPtr))));
+        bytes_to_next = 8;
+        break;
+      case OSC_TIMETAG_TYPETAG:
+      {
+        uint64_t val = ntoh64(*((uint64_t *)(dataPtr)));
+        newVec.appendValue(val);
+        bytes_to_next = 8;
+      }
+      break;
+      case 's':
+      {
+        size_t str_start = dataPtr - ptr;
+        size_t str_end = buf.find_first_of('\0', str_start);
+        string str = buf.substr(str_start, str_end - str_start);
+        newVec.appendValue(str);
+        bytes_to_next = osc_util_getPaddedStringLen(str);
+      }
+      break;
+      case 'c':
+        newVec.appendValue((char)ntoh32(*((int32_t *)(dataPtr))));
+        bytes_to_next = 4;
+        break;
+        //                    case 'C':
+        //                        osc_atom_u_setUInt8(atom_u, osc_atom_s_getUInt8(a));
+        //                        break;
+        //                    case 'u':
+        //                        osc_atom_u_setInt16(atom_u, osc_atom_s_getInt16(a));
+        //                        break;
+        //                    case 'U':
+        //                        osc_atom_u_setUInt16(atom_u, osc_atom_s_getUInt16(a));
+        //                        break;
 
-
-        size_t typetags_start = addr_start + osc_util_getPaddedStringLen(addr);
-        size_t typetags_end = buf.find_first_of('\0', typetags_start);
-        string typetags = buf.substr(typetags_start, typetags_end-typetags_start);
-
-        size_t data_start = typetags_start + osc_util_getPaddedStringLen(typetags);
-        size_t bytes_to_next = 0;
-
-        size_t natoms = typetags.length() - 1;
-
-    //    printf("typetagstart %ld tags %s natoms %ld datastart %ld\n", typetags_start, typetags.c_str(), natoms, data_start);
-
-
-        OSCAtomVector newVec;// = make_unique<OSCAtomVector>();
-        newVec.reserve( natoms );
-
-        char * dataPtr = ptr + data_start;
-
-
-        for( size_t i = 0; i < natoms; i++)
-        {
-            dataPtr += bytes_to_next;
-
-            switch ( typetags[i+1] )
-            {
-                case 'f':
-                {
-                    uint32_t ui_ptr = ntoh32(*((uint32_t *)(dataPtr)));
-                    newVec.appendValue( *((float *)&ui_ptr) );
-                    bytes_to_next = 4;
-                }
-                break;
-                case 'd':
-                {
-                    uint64_t ui_ptr = ntoh64(*((uint64_t *)(dataPtr)));
-                    double d = *((double *)&ui_ptr);
-                    newVec.appendValue( d );
-                    bytes_to_next = 8;
-                }
-                break;
-                case 'i':
-                {
-                    newVec.appendValue( (int32_t)ntoh32(*((int32_t *)(dataPtr))) );
-                    bytes_to_next = 4;
-                }
-                break;
-                case 'h':
-                    newVec.appendValue( (int64_t)ntoh64(*((int64_t *)(dataPtr))) );
-                    bytes_to_next = 8;
-                break;
-                case 's':
-                    {
-                        size_t str_start = dataPtr - ptr;
-                        size_t str_end = buf.find_first_of('\0', str_start);
-                        string str = buf.substr(str_start, str_end - str_start);
-                        newVec.appendValue( str );
-                        bytes_to_next = osc_util_getPaddedStringLen(str);
-                    }
-                    break;
-                case 'c':
-                    newVec.appendValue((char)ntoh32(*((int32_t *)(dataPtr))));
-                    bytes_to_next = 4;
-                    break;
-//                    case 'C':
-//                        osc_atom_u_setUInt8(atom_u, osc_atom_s_getUInt8(a));
-//                        break;
-//                    case 'u':
-//                        osc_atom_u_setInt16(atom_u, osc_atom_s_getInt16(a));
-//                        break;
-//                    case 'U':
-//                        osc_atom_u_setUInt16(atom_u, osc_atom_s_getUInt16(a));
-//                        break;
-
-//                    case 'I':
-//                        osc_atom_u_setUInt32(atom_u, osc_atom_s_getUInt32(a));
-//                        break;
-//                    case 'H':
-//                        osc_atom_u_setUInt64(atom_u, osc_atom_s_getUInt64(a));
-//                        break;
-                case 'T':
-                    newVec.appendValue( true );
-                    break;
-                case 'F':
-                    newVec.appendValue( false );
-                    break;
-                case 'N':
-                    newVec.appendValue( false );
-                    break;
-                case OSC_BUNDLE_TYPETAG:
-                    newVec.appendValue( MapOSC( (long)ntoh32(*((int32_t *)(dataPtr))),
-                                                 dataPtr + 4 ));
-                    break;
-//                    case OSC_TIMETAG_TYPETAG:
-//                        {
-//                            osc_atom_u_setTimetag(atom_u, osc_atom_s_getTimetag(a));
-//                        }
-//                        break;
-//                    case 'b':
-//                        osc_atom_u_setBlob(atom_u, a->data);
-//                        break;
-//                    case OSC_BUNDLE_TYPETAG:
-//                        return getBundle() == src.getBundle();
-                default:
-                    printf("unhandled input %ld type %c %d\n", i, typetags[i], typetags[i] );
-                break;
-
-            }
-        }
-
-        address_lookup.emplace( addr, std::move(newVec) );
-
-        _n += msg_size + 4;
+        //                    case 'I':
+        //                        osc_atom_u_setUInt32(atom_u, osc_atom_s_getUInt32(a));
+        //                        break;
+        //                    case 'H':
+        //                        osc_atom_u_setUInt64(atom_u, osc_atom_s_getUInt64(a));
+        //                        break;
+      case 'T':
+        newVec.appendValue(true);
+        break;
+      case 'F':
+        newVec.appendValue(false);
+        break;
+      case 'N':
+        newVec.appendValue(false);
+        break;
+      case OSC_BUNDLE_TYPETAG:
+        newVec.appendValue(MapOSC((long)ntoh32(*((int32_t *)(dataPtr))), dataPtr + 4));
+        break;
+        //                    case OSC_TIMETAG_TYPETAG:
+        //                        {
+        //                            osc_atom_u_setTimetag(atom_u, osc_atom_s_getTimetag(a));
+        //                        }
+        //                        break;
+        //                    case 'b':
+        //                        osc_atom_u_setBlob(atom_u, a->data);
+        //                        break;
+        //                    case OSC_BUNDLE_TYPETAG:
+        //                        return getBundle() == src.getBundle();
+      default:
+        printf("unhandled input %ld type %c %d\n", i, typetags[i], typetags[i]);
+        break;
+      }
     }
-}
 
+    address_lookup.emplace(addr, std::move(newVec));
+
+    _n += msg_size + 4;
+  }
+}
 
 size_t MapOSC::getSerializedSizeInBytes() const
 {
-    if( !size() )
-        return 0;
+  if (!size())
+    return 0;
 
-    size_t _n = OSC_HEADER_SIZE;
+  size_t _n = OSC_HEADER_SIZE;
 
-    // iterate messages in map
-    for (auto& it : address_lookup)
+  // iterate messages in map
+  for (auto &it : address_lookup)
+  {
+    _n += 4;
+    _n += osc_util_getPaddedStringLen((char *)it.first.c_str());
+    _n += osc_util_getPaddingForNBytes(it.second.size() + 1);
+
+    for (auto &at : it.second.getAtomVector())
     {
-        _n += 4;
-        _n += osc_util_getPaddedStringLen( (char *)it.first.c_str() );
-        _n += osc_util_getPaddingForNBytes( it.second.size() + 1 );
-
-        for( auto& at : it.second.getAtomVector() )
-        {
-            _n += at->getSizeInBytes();
-        }
-
+      _n += at->getSizeInBytes();
     }
+  }
 
-    return _n;
+  return _n;
 }
 
-
-
-size_t serializeVector( char *buf, size_t remaining_size, const char * address, const vector< unique_ptr<OSCAtom> >& vec )
+size_t serializeVector(char *buf, size_t remaining_size, const char *address,
+                       const vector<unique_ptr<OSCAtom>> &vec)
 {
-    size_t _n = 0;
-    size_t addresslen = strlen(address);
-    size_t padded_address_len = osc_util_getPaddingForNBytes(addresslen);
-    size_t padded_typetag_len = osc_util_getPaddingForNBytes(vec.size() + 1);
-    size_t num_bytes_before_data = 4 + padded_address_len + padded_typetag_len;
+  size_t _n = 0;
+  size_t addresslen = strlen(address);
+  size_t padded_address_len = osc_util_getPaddingForNBytes(addresslen);
+  size_t padded_typetag_len = osc_util_getPaddingForNBytes(vec.size() + 1);
+  size_t num_bytes_before_data = 4 + padded_address_len + padded_typetag_len;
 
-    if(remaining_size < num_bytes_before_data){
-        return 0;
-    }
-    _n += num_bytes_before_data;
+  if (remaining_size < num_bytes_before_data)
+  {
+    return 0;
+  }
+  _n += num_bytes_before_data;
 
-    char *ptr = buf;
-    memset(ptr, '\0', num_bytes_before_data);
-    ptr += 4;
+  char *ptr = buf;
+  memset(ptr, '\0', num_bytes_before_data);
+  ptr += 4;
 
-    memcpy(ptr, address, addresslen);
-    ptr += padded_address_len;
+  memcpy(ptr, address, addresslen);
+  ptr += padded_address_len;
 
-    char *ttptr = ptr;
-    ptr += padded_typetag_len;
-    *ttptr++ = ',';
+  char *ttptr = ptr;
+  ptr += padded_typetag_len;
+  *ttptr++ = ',';
 
-    for( auto& at : vec)
+  for (auto &at : vec)
+  {
+    /*
+   if( !(ttptr < (buf + n) ) )
+   {
+       printf("pointer out of range? %ld size(%ld) \n", n, sizeof(ttptr) );
+       break; // throw error probably
+
+   }
+    */
+
+    *ttptr++ = at->typetag();
+    ptr = buf + _n;
+
+    switch (at->typetag())
     {
-        /*
-       if( !(ttptr < (buf + n) ) )
-       {
-           printf("pointer out of range? %ld size(%ld) \n", n, sizeof(ttptr) );
-           break; // throw error probably
-
-       }
-        */
-
-        *ttptr++ = at->typetag();
-        ptr = buf + _n;
-
-        switch (at->typetag()) {
-            case 'f':
-            {
-                float f = at->get<float>();
-                *((int32_t *)ptr) = hton32(*((int32_t *)(&f)));
-                _n += 4;
-            }
-                break;
-            case 'd':
-            {
-                double d = at->get<double>();
-                *((int64_t *)ptr) = hton64(*((int64_t *)(&d)));
-                _n += 8;
-            }
-                break;
-            case 'c':
-            {
-                char c = at->get<char>();
-                *((int32_t *)ptr) = hton32(c);
-                _n += 4;
-            }
-                break;
-            case 'i':
-            {
-                int32_t i = at->get<int32_t>();
-                *((int32_t *)ptr) = hton32(i);
-                _n += 4;
-            }
-                break;
-            case 'h':
-            {
-                int64_t l = at->get<int64_t>();
-                *((int64_t *)ptr) = hton64(l);
-                _n += 8;
-            }
-                break;
-            case 's':
-            {
-                const string& str = at->get<std::string>().c_str();
-                size_t len = str.length();
-                size_t plen = osc_util_getPaddingForNBytes(len);
-                memset(ptr, '\0', plen);
-                memcpy(ptr, str.c_str(), len);
-                _n += plen;
-            }
-                break;
-            case OSC_BUNDLE_TYPETAG:
-            {
-                const MapOSC& map = at->get<MapOSC>();
-
-                size_t sub_map_size = map.getSerializedSizeInBytes();
-
-                memset(ptr, '\0', sub_map_size + 4 );
-                *((int32_t *)ptr) = hton32((int32_t)sub_map_size);
-
-                char * buf_ptr = (char *)malloc(sub_map_size);
-                map.serializeIntoBuffer(buf_ptr, sub_map_size);
-
-                memcpy(ptr + 4, buf_ptr, sub_map_size);
-
-                free(buf_ptr);
-
-                _n += sub_map_size + 4;
-
-            }
-                break;
-            default:
-                break;
-        }
-
+    case 'f':
+    {
+      float f = at->get<float>();
+      *((int32_t *)ptr) = hton32(*((int32_t *)(&f)));
+      _n += 4;
     }
+    break;
+    case 'd':
+    {
+      double d = at->get<double>();
+      *((int64_t *)ptr) = hton64(*((int64_t *)(&d)));
+      _n += 8;
+    }
+    break;
+    case 'c':
+    {
+      char c = at->get<char>();
+      *((int32_t *)ptr) = hton32(c);
+      _n += 4;
+    }
+    break;
+    case 'i':
+    {
+      int32_t i = at->get<int32_t>();
+      *((int32_t *)ptr) = hton32(i);
+      _n += 4;
+    }
+    break;
+    case 'h':
+    {
+      int64_t l = at->get<int64_t>();
+      *((int64_t *)ptr) = hton64(l);
+      _n += 8;
+    }
+    break;
+    case OSC_TIMETAG_TYPETAG:
+    {
+      uint64_t t = at->get<uint64_t>();
+      *((uint64_t *)ptr) = hton64(t);
+      _n += 8;
+    }
+    break;
+    case 's':
+    {
+      const string &str =
+          at->get<std::string>(); // Removed .c_str() here as get<std::string>() returns a const ref
+      size_t len = str.length();
+      size_t plen = osc_util_getPaddingForNBytes(len);
+      memset(ptr, '\0', plen);
+      memcpy(ptr, str.c_str(), len);
+      _n += plen;
+    }
+    break;
+    case OSC_BUNDLE_TYPETAG:
+    {
+      const MapOSC &map = at->get<MapOSC>();
 
-    *((int32_t *)buf) = hton32((int32_t)_n - 4);
+      size_t sub_map_size = map.getSerializedSizeInBytes();
 
-    return _n;
+      memset(ptr, '\0', sub_map_size + 4);
+      *((int32_t *)ptr) = hton32((int32_t)sub_map_size);
+
+      char *buf_ptr = (char *)malloc(sub_map_size);
+      map.serializeIntoBuffer(buf_ptr, sub_map_size);
+
+      memcpy(ptr + 4, buf_ptr, sub_map_size);
+
+      free(buf_ptr);
+
+      _n += sub_map_size + 4;
+    }
+    break;
+    default:
+      break;
+    }
+  }
+
+  *((int32_t *)buf) = hton32((int32_t)_n - 4);
+
+  return _n;
 }
 
-
-void MapOSC::serializeIntoBuffer(char *ptr, size_t size ) const
+void MapOSC::serializeIntoBuffer(char *ptr, size_t size) const
 {
-    size_t _n = 0;
+  size_t _n = 0;
 
-    memset(ptr, '\0', size);
-    memcpy(ptr, OSC_EMPTY_HEADER, OSC_HEADER_SIZE);
-    _n += OSC_HEADER_SIZE;
+  memset(ptr, '\0', size);
+  memcpy(ptr, OSC_IDENTIFIER, OSC_IDENTIFIER_SIZE);
 
-    for (auto& it : address_lookup )
-    {
-        _n += serializeVector(  ptr + _n,
-                                size - _n,
-                                it.first.c_str(), //address
-                                it.second.getAtomVector() //vec
-                              );
-    }
+  // Write Bundle Timetag
+  *((uint64_t *)(ptr + 8)) = hton64(m_timetag);
 
-   // printf("_n %ld \n", _n);
+  _n += OSC_HEADER_SIZE;
 
+  for (auto &it : address_lookup)
+  {
+    _n += serializeVector(ptr + _n, size - _n,
+                          it.first.c_str(),         // address
+                          it.second.getAtomVector() // vec
+    );
+  }
+
+  // printf("_n %ld \n", _n);
 }
 
 std::string MapOSC::getSerializedString() const
 {
-    size_t len = getSerializedSizeInBytes();
+  size_t len = getSerializedSizeInBytes();
 
-    string buf;
-    buf.resize(len);
+  string buf;
+  buf.resize(len);
 
-    serializeIntoBuffer(buf.data(), len);
+  serializeIntoBuffer(buf.data(), len);
 
-    return buf;
+  return buf;
 }
 
+uint64_t MapOSC::computeTimetag(double offsetSeconds)
+{
+  using namespace std::chrono;
+
+  // 1. Get current time since epoch (Jan 1 1970)
+  auto now = system_clock::now();
+
+  // 2. Add offset
+  if (offsetSeconds != 0.0)
+  {
+    // Convert double seconds to duration
+    auto offsetDuration = duration_cast<system_clock::duration>(duration<double>(offsetSeconds));
+    now += offsetDuration;
+  }
+
+  // 3. Convert to NTP time
+  // NTP Epoch is Jan 1 1900. Unix Epoch is Jan 1 1970.
+  // Difference is 2,208,988,800 seconds.
+  const uint64_t NTP_OFFSET_SECONDS = 2208988800ULL;
+
+  auto durationSinceEpoch = now.time_since_epoch();
+  auto secondsSinceEpoch = duration_cast<seconds>(durationSinceEpoch);
+  auto fractionalSeconds = durationSinceEpoch - secondsSinceEpoch;
+
+  uint64_t ntpSeconds = secondsSinceEpoch.count() + NTP_OFFSET_SECONDS;
+
+  // Convert fractional part (usually nanoseconds for system_clock) to 32-bit fraction
+  // 2^32 = 4294967296
+  // fraction = (fractional_part_in_ns * 2^32) / 1,000,000,000
+
+  double fractionalPart = duration_cast<duration<double>>(fractionalSeconds).count();
+  uint32_t ntpFraction = (uint32_t)(fractionalPart * 4294967296.0);
+
+  return (ntpSeconds << 32) | ntpFraction;
+}
 
 void OSCAtomVector::print(int tabs) const
 {
-    for( size_t i = 0; i < obj_vec.size(); i++ )
+  for (size_t i = 0; i < obj_vec.size(); i++)
+  {
+    if (obj_vec[i]->typetag() == OSC_BUNDLE_TYPETAG)
     {
-        if( obj_vec[i]->typetag() == OSC_BUNDLE_TYPETAG )
-        {
-            printf("{\n");
-            obj_vec[i]->get<MapOSC>().print(tabs+1);
+      printf("{\n");
+      obj_vec[i]->get<MapOSC>().print(tabs + 1);
 
-            for( int t = 0; t < tabs; t++)
-                printf("\t");
+      for (int t = 0; t < tabs; t++)
+        printf("\t");
 
-            printf("}");
-        } else {
-            printf( "%s\t", obj_vec[i]->get<string>().c_str() );
-        }
+      printf("}");
     }
+    else
+    {
+      printf("%s\t", obj_vec[i]->get<string>().c_str());
+    }
+  }
 
-    printf("\n");
+  printf("\n");
 }
-
-
 
 void MapOSC::print(int tabs) const
 {
-    for( auto & it : address_lookup )
-    {
-        for( int i = 0; i < tabs; i++ )
-            printf("\t");
+  for (auto &it : address_lookup)
+  {
+    for (int i = 0; i < tabs; i++)
+      printf("\t");
 
-        printf("%s :\t", it.first.c_str() );
-        it.second.print(tabs);
-    }
+    printf("%s :\t", it.first.c_str());
+    it.second.print(tabs);
+  }
 
-    printf("\n");
+  printf("\n");
 }
-
