@@ -2,11 +2,14 @@
 #include "CVAnalysis_FFI.h"
 #include "MapOSC_FFI.h"
 #include "MidiManager.h"
+#include "SuperColliderManager.hpp"
+#include "SuperColliderManager_FFI.h"
 #include <iostream>
 #include <string>
 
 // Embedded cue manager script - no external file dependency
 static const char *CUE_MANAGER_SCRIPT = R"lua(
+
 CueManager = {}
 CueManager.cue_order = nil
 
@@ -75,13 +78,14 @@ void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, cons
 }
 
 // The constructor creates the wrapper and initializes the entire system.
-LuaShowRunner::LuaShowRunner(const std::vector<std::string> &packagePaths,
+LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
+                             const std::vector<std::string> &packagePaths,
                              const std::string &cueDirectory, const std::string &cueOrderFile,
-                             int defaultCueNumber, int clockRate,
+                             int defaultCueNumber, int defaultClockRate,
                              const std::vector<std::string> &midiDevices)
     : m_luaWrapper(std::make_unique<LuaWrapper>()), // Create the owned LuaWrapper
-      m_cue_directory(cueDirectory),
-      m_cue_order_file(cueOrderFile.empty() ? "set-cue-order" : cueOrderFile)
+      m_scManager(scManager), m_cue_directory(cueDirectory), m_cue_order_file(cueOrderFile),
+      m_package_paths(packagePaths), m_clockRate(defaultClockRate)
 {
   m_pieceStartTime = sys_clock_t::now();
   m_cueStartTime = m_pieceStartTime;
@@ -89,6 +93,14 @@ LuaShowRunner::LuaShowRunner(const std::vector<std::string> &packagePaths,
   // Initialize the FFI bindings first.
   CVAnalysis_FFI::init(m_luaWrapper->ptr());
   MapOSC_FFI::init(m_luaWrapper->ptr());
+
+  // Initialize SuperColliderManager FFI and global 'sc' object
+  if (scManager)
+  {
+    SuperColliderManager_FFI::init(m_luaWrapper->ptr());
+    pushObjectToLua(*scManager, "cvgl.SuperColliderManager");
+    lua_setglobal(m_luaWrapper->ptr(), "sc");
+  }
   // Configure MIDI devices directly in the manager
   if (!midiDevices.empty())
   {
@@ -105,9 +117,9 @@ LuaShowRunner::LuaShowRunner(const std::vector<std::string> &packagePaths,
               << std::endl;
   }
 
-  if (clockRate > 0)
+  if (m_clockRate > 0)
   {
-    startTimer(clockRate);
+    startTimer(m_clockRate);
   }
 
   if (!m_cue_directory.empty())
@@ -148,11 +160,13 @@ LuaShowRunner::~LuaShowRunner()
 
 void LuaShowRunner::loadMidiMap(const std::string &luaFilePath)
 {
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   m_midiParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
 }
 
 void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
 {
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   m_keyboardParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
 }
 
@@ -706,6 +720,12 @@ void LuaShowRunner::timerLoop()
       if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
       {
         m_oscSender(m_sharedSafeOutput);
+      }
+
+      // Run Janitor for SuperCollider Resource Cleanup
+      if (m_scManager)
+      {
+        m_scManager->runJanitor();
       }
     }
 

@@ -1,0 +1,383 @@
+#include "SuperColliderManager.hpp"
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+
+SuperColliderManager::SuperColliderManager()
+{
+  // Allocate map for ids [2000, 10000] -> size is 8001
+  idAllocationMap.resize((10000 - 2000) + 1, false);
+
+  // Allocate map for buffers [512, 1023] -> size is 512
+  // We use this range to avoid conflicts with default SC buffers (1024 total)
+  // while checking if we can use the upper half.
+  bufferAllocationMap.resize((1023 - 512) + 1, false);
+}
+
+int SuperColliderManager::getNextId()
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  int startId = currentId;
+  int attempts = 0;
+  // Safety break to prevent infinite loops if 100% full
+  int maxAttempts = idAllocationMap.size();
+
+  // Simple rollover search
+  while (idAllocationMap[currentId - 2000])
+  {
+    currentId++;
+    if (currentId > maxId)
+      currentId = 2000;
+
+    attempts++;
+    if (attempts >= maxAttempts)
+    {
+      std::cerr << "[SuperColliderManager] FATAL: ID Pool 100% Full! Returning valid ID but "
+                   "collision imminent."
+                << std::endl;
+      break;
+    }
+  }
+
+  // Found free spot (or forced)
+  idAllocationMap[currentId - 2000] = true;
+  int allocatedId = currentId;
+
+  // Advance for next call
+  currentId++;
+  if (currentId > maxId)
+    currentId = 2000;
+
+  return allocatedId;
+}
+
+std::pair<int, bool> SuperColliderManager::getOrCreatePersistentID(const std::string &name)
+{
+  auto it = persistentNodes.find(name);
+  if (it != persistentNodes.end())
+  {
+    return {it->second, false};
+  }
+
+  // Create new using normal allocator (which marks it used)
+  int id = getNextId();
+  persistentNodes[name] = id;
+  return {id, true};
+}
+
+float SuperColliderManager::getPersistentValue(const std::string &key, float defaultValue)
+{
+  auto it = persistentValues.find(key);
+  if (it != persistentValues.end())
+  {
+    return it->second;
+  }
+  return defaultValue;
+}
+
+void SuperColliderManager::setPersistentValue(const std::string &key, float value)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  persistentValues[key] = value;
+}
+
+float SuperColliderManager::nextRingID(const std::string &key, float minVal, float maxVal)
+{
+  float current = getPersistentValue(key, minVal);
+
+  // Update for next time
+  float next = current + 1.0f;
+  if (next >= maxVal)
+  {
+    next = minVal;
+  }
+  setPersistentValue(key, next);
+
+  return current;
+}
+
+void SuperColliderManager::registerNode(int id, const std::string &type, int durationMs)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  activeNodes[id] = {id, type, std::chrono::steady_clock::now(),
+                     std::chrono::milliseconds(durationMs)};
+}
+
+// -----------------------------------------------------------------------------
+// HELPER: Private implementation of onNodeEnd logic (NO LOCKING)
+// This is called by:
+// 1. processInputBundle -> onNodeEnd (public) -> needs lock
+// 2. runJanitor -> collects IDs with lock -> calls onNodeEnd (public) -> needs lock
+// Wait, if I make onNodeEnd lock, I don't need a private helper if I don't call it recursively.
+// runJanitor collects IDs (lock), unlocks, then calls onNodeEnd (lock). SAFE.
+// signalNodeEnd calls onNodeEnd (lock). SAFE.
+// processInputBundle calls onNodeEnd (lock). SAFE.
+// So onNodeEnd just needs to lock and do the work.
+
+// The issue was the previous failed edit left dangling braces and code fragments.
+// I will rewrite onNodeEnd and runJanitor cleanly.
+
+void SuperColliderManager::onNodeEnd(int id)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+
+  if (id < 2000 || id > maxId)
+    return;
+
+  // 1. Remove from active janitor list (if it was ephemeral)
+  activeNodes.erase(id);
+
+  // 2. Check if this was a persistent node (reverse lookup)
+  for (auto it = persistentNodes.begin(); it != persistentNodes.end();)
+  {
+    if (it->second == id)
+    {
+      it = persistentNodes.erase(it);
+      break;
+    }
+    else
+    {
+      ++it;
+    }
+  }
+
+  // 3. Mark as free in allocation map
+  idAllocationMap[id - 2000] = false;
+
+  // 4. Free any owned resources (Buffers)
+  auto resIt = nodeResources.find(id);
+  if (resIt != nodeResources.end())
+  {
+    for (int bufId : resIt->second)
+    {
+      if (bufId >= 512 && bufId <= maxBufferId)
+      {
+        bufferAllocationMap[bufId - 512] = false;
+        // std::cout << "Auto-freed linked buffer: " << bufId << " for node " << id << std::endl;
+      }
+    }
+    nodeResources.erase(resIt);
+  }
+}
+
+void SuperColliderManager::runJanitor()
+{
+  auto now = std::chrono::steady_clock::now();
+  // Allow a 500ms safety buffer before assuming a packet was lost
+  auto safetyBuffer = std::chrono::milliseconds(500);
+
+  std::vector<int> expiredIds;
+
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (const auto &pair : activeNodes)
+    {
+      if (now > (pair.second.startTime + pair.second.expectedDuration + safetyBuffer))
+      {
+        expiredIds.push_back(pair.first);
+      }
+    }
+  }
+
+  for (int id : expiredIds)
+  {
+    // onNodeEnd handles removing from activeNodes, freeing ID, and freeing resources
+    // It locks internally, so we are safe (and no deadlock since we released lock above)
+    onNodeEnd(id);
+  }
+}
+
+int SuperColliderManager::allocBuffer(int ownerNodeID)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  int attempts = 0;
+  int maxAttempts = bufferAllocationMap.size();
+
+  // Simple rollover search
+  while (bufferAllocationMap[currentBufferId - 512])
+  {
+    currentBufferId++;
+    if (currentBufferId > maxBufferId)
+      currentBufferId = 512;
+
+    attempts++;
+    if (attempts >= maxAttempts)
+    {
+      std::cerr << "[SuperColliderManager] FATAL: Buffer Pool 100% Full!" << std::endl;
+      return -1; // Error
+    }
+  }
+
+  // Found free spot
+  bufferAllocationMap[currentBufferId - 512] = true;
+  int allocatedBufId = currentBufferId;
+
+  // Link to owner
+  nodeResources[ownerNodeID].push_back(allocatedBufId);
+
+  // Advance
+  currentBufferId++;
+  if (currentBufferId > maxBufferId)
+    currentBufferId = 512;
+
+  return allocatedBufId;
+}
+
+void SuperColliderManager::processInputBundle(const MapOSC &bundle)
+{
+  // Inspect input for SuperCollider notifications
+  if (bundle.addressExists("/n_end"))
+  {
+    const auto &args = bundle.getMap().at("/n_end");
+
+    if (args.size() > 0)
+    {
+      int nodeID = 0;
+      char type = args[0].typetag();
+
+      if (type == 'i' || type == 'h')
+        nodeID = args[0].getInt();
+      else if (type == 'f' || type == 'd')
+        nodeID = (int)args[0].getFloat();
+
+      if (nodeID > 0)
+      {
+        // Lock needed since onNodeEnd is public & modifies shared state
+        std::lock_guard<std::mutex> lock(managerMutex);
+        onNodeEnd(nodeID);
+      }
+    }
+  }
+}
+
+size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char> &buffer)
+{
+  buffer.clear();
+
+  // 1. Collect /sc/ messages
+  std::vector<std::pair<std::string, OSCAtomVector>> scMessages;
+  uint64_t scTimetag = OSC_TIME_IMMEDIATE;
+
+  // We must iterate a copy of keys or manage erasure carefully.
+  // Iterating and generating a list of keys to remove is safer.
+  std::vector<std::string> keysToRemove;
+
+  for (const auto &pair : bundle.getMap())
+  {
+    const std::string &addr = pair.first;
+    if (addr.rfind("/sc/", 0) == 0) // Starts with /sc/
+    {
+      if (addr == "/sc/sc_timetag")
+      {
+        if (pair.second.size() > 0)
+        {
+          // Check type.
+          // Ideally getInt64 or similar. MapOSC stores timetags as uint64 but Lua passes numbers
+          // (double). If passed as number from Lua:
+          if (pair.second[0].typetag() == 'd')
+            scTimetag = (uint64_t)pair.second[0].get<double>();
+          else if (pair.second[0].typetag() == 'h')
+            scTimetag = pair.second[0].get<int64_t>();
+          else if (pair.second[0].typetag() == 't')
+            scTimetag = pair.second[0].get<uint64_t>();
+          else if (pair.second[0].typetag() == 'f')
+            scTimetag = (uint64_t)pair.second[0].get<float>();
+        }
+      }
+      else
+      {
+        scMessages.push_back(pair);
+      }
+      keysToRemove.push_back(addr);
+    }
+  }
+
+  if (scMessages.empty())
+    return 0;
+
+  // Remove from original bundle
+  for (const auto &key : keysToRemove)
+  {
+    bundle.removeMessage(key);
+  }
+
+  // 2. Sort messages by key (Prefix Order)
+  std::sort(scMessages.begin(), scMessages.end(),
+            [](const std::pair<std::string, OSCAtomVector> &a,
+               const std::pair<std::string, OSCAtomVector> &b) { return a.first < b.first; });
+
+  // 3. Serialize to Raw Buffer
+  size_t estimatedSize = 16 + (scMessages.size() * 128); // Conservative estimate
+  buffer.resize(estimatedSize);
+
+  char *ptr = buffer.data();
+  size_t currentOffset = 0;
+
+  // Header "#bundle\0"
+  const char *oscId = "#bundle";
+  memcpy(ptr + currentOffset, oscId, 8);
+  currentOffset += 8;
+
+  // Timetag
+  *((uint64_t *)(ptr + currentOffset)) = MapOSC::hostToNet64(scTimetag);
+  currentOffset += 8;
+
+  // Messages
+  for (const auto &pair : scMessages)
+  {
+    std::string realAddr;
+    size_t lastSlash = pair.first.rfind('/');
+    if (lastSlash != std::string::npos && lastSlash > 3)
+      realAddr = pair.first.substr(lastSlash);
+    else
+      realAddr = pair.first.substr(3);
+
+    // Ensure buffer capacity
+    if (buffer.size() - currentOffset < 4096)
+    {
+      size_t newSize = buffer.size() * 2;
+      buffer.resize(newSize);
+      ptr = buffer.data(); // Re-acquire ptr after resize
+    }
+
+    size_t written = MapOSC::serializeMessage(ptr + currentOffset, buffer.size() - currentOffset,
+                                              realAddr.c_str(), pair.second);
+    currentOffset += written;
+  }
+
+  buffer.resize(currentOffset);
+  return currentOffset;
+}
+
+uint64_t SuperColliderManager::getImmediateTag()
+{
+  return OSC_TIME_IMMEDIATE;
+}
+
+size_t SuperColliderManager::getActiveNodeCount() const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  return activeNodes.size();
+}
+
+std::vector<char> SuperColliderManager::createNotifyMessage(bool reg)
+{
+  MapOSC notifyMsg;
+  notifyMsg.setTimetag(OSC_TIME_IMMEDIATE);
+  notifyMsg.addMessage("/notify", reg ? 1 : 0);
+
+  std::vector<char> buffer(notifyMsg.getSerializedSizeInBytes());
+  notifyMsg.serializeIntoBuffer(buffer.data(), buffer.size());
+  return buffer;
+}
+
+std::vector<char> SuperColliderManager::createGroupFreeAllMessage(int groupID)
+{
+  MapOSC freeAllMsg;
+  freeAllMsg.setTimetag(OSC_TIME_IMMEDIATE);
+  freeAllMsg.addMessage("/g_freeAll", groupID);
+
+  std::vector<char> buffer(freeAllMsg.getSerializedSizeInBytes());
+  freeAllMsg.serializeIntoBuffer(buffer.data(), buffer.size());
+  return buffer;
+}

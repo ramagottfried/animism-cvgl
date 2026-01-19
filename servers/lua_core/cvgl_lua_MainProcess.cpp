@@ -12,15 +12,16 @@
 
 // Camera provider headers
 #include "cvglCVCamera.hpp"
-#include "cvglVideoPlayer.hpp"
-#ifdef WITH_BLACKMAGIC
 #include "cvglDeckLinkCamera.hpp"
-#endif
+#include "cvglVideoPlayer.hpp"
 
+#include "SuperColliderManager_FFI.h"
+
+#include <algorithm>
 #include <fstream>
 #include <glm/gtx/string_cast.hpp>
 #include <iostream>
-
+#include <vector>
 using json = nlohmann::json;
 
 #include <filesystem>
@@ -44,6 +45,15 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   initMainParamHandlers();
   cvglUDPServer::start();
+
+  // Send /notify to SuperCollider to register for notifications (like /n_end)
+  std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(true);
+  cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_sc_ip, m_sc_port);
+
+  // ROBUST STARTUP: Clear Default Group (1) to remove zombie nodes from previous crashes
+  std::vector<char> freeAllBuf = m_sc_manager.createGroupFreeAllMessage(1);
+  cvglUDPServer::sendRawBufferTo(freeAllBuf.data(), freeAllBuf.size(), m_sc_ip, m_sc_port);
+
   return true;
 }
 
@@ -57,6 +67,11 @@ void cvgl_lua_MainProcess::run()
 
 void cvgl_lua_MainProcess::stop()
 {
+  // Send /notify 0 (bye) to deregister from SuperCollider
+  // This prevents "too many users" errors on the server if we restart frequently
+  std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(false);
+  cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_sc_ip, m_sc_port);
+
   for (auto &cam : m_camera_providers)
   {
     if (cam)
@@ -118,6 +133,12 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
 
   cvglUDPServer::init(config["osc"]["receive_port"], config["osc"]["send_port"],
                       config["osc"]["send_ip"]);
+
+  // SuperCollider Config
+  if (config["osc"].contains("sc_port"))
+    m_sc_port = config["osc"]["sc_port"];
+  if (config["osc"].contains("sc_ip"))
+    m_sc_ip = config["osc"]["sc_ip"];
 
   std::string cue_directory = config["lua"].value("cue_directory", "");
   int default_cue = config["lua"].value("default_cue", 0);
@@ -253,8 +274,10 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
   }
 
   // Create the show runner
-  m_show_runner = std::make_unique<LuaShowRunner>(package_paths, cue_directory, cue_order_file,
-                                                  default_cue, clockRate, midiDevices);
+  // Create the show runner
+  m_show_runner =
+      std::make_unique<LuaShowRunner>(&m_sc_manager, package_paths, cue_directory, cue_order_file,
+                                      default_cue, clockRate, midiDevices);
 
   // Wire up the OSC output from Timer Thread
   m_show_runner->setOSCSender(
@@ -262,11 +285,25 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
       {
         if (!bundle.getMap().empty())
         {
-          cvglUDPServer::sendBundle(bundle); // Thread-safe? UDPServer usually is.
-          // cvglUDPServer uses sendto which is generally thread-safe on modern OS.
-          // Ideally we'd queue it, but direct send is likely fine for low volume.
+          // 1. Process outgoing SC messages locally (Timer thread)
+          std::vector<char> scBuffer;
+          if (m_sc_manager.processSCMessages(bundle, scBuffer) > 0)
+          {
+            // Send directly to SuperCollider
+            cvglUDPServer::sendRawBufferTo(scBuffer.data(), scBuffer.size(), m_sc_ip, m_sc_port);
+          }
+
+          // 2. Send remaining messages to default output (GUI/Other)
+          if (!bundle.getMap().empty())
+          {
+            cvglUDPServer::sendBundle(bundle);
+          }
         }
       });
+
+  // Wire up Janitor to Timer Thread (runs at clock rate, e.g., 1000Hz)
+  // This ensures buffer cleanup happens periodically regardless of frame rate or analysis thread.
+  // m_show_runner->setTickCallback([this]() { m_sc_manager.runJanitor(); });
 
   // Load MIDI mappings from Lua files
   for (const auto &[device, mapPath] : midiMappings)
@@ -420,6 +457,10 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
 {
   std::unique_lock<std::mutex> lock(m_osc_lock);
+
+  // Inspect input for SuperCollider notifications
+  m_sc_manager.processInputBundle(b);
+
   m_show_runner->processOSC(b);
 }
 
@@ -505,9 +546,21 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
     m_show_runner->processFrame(const_cast<AnalysisData &>(data), output_bundle);
   }
 
-  // output_bundle.print();
+  // --- OSC Routing for SuperCollider ---
 
-  // Send OSC immediately
+  // 1. Run Janitor to cleanup expired nodes/buffers
+  m_sc_manager.runJanitor();
+
+  // 2. Process outgoing messages
+  std::vector<char> scBuffer;
+  if (m_sc_manager.processSCMessages(output_bundle, scBuffer) > 0)
+  {
+    // Send to configured SuperCollider port
+    // std::cout << "Sending SC Bundle (" << scBuffer.size() << " bytes) to " << m_sc_ip << ":" <<
+    // m_sc_port << std::endl;
+    cvglUDPServer::sendRawBufferTo(scBuffer.data(), scBuffer.size(), m_sc_ip, m_sc_port);
+  }
+
   setMainParams(output_bundle);
   cvglUDPServer::sendBundle(output_bundle);
 }

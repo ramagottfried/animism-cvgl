@@ -1,0 +1,148 @@
+#include "SuperColliderManager_FFI.h"
+#include "SuperColliderManager.hpp"
+#include <iostream>
+
+// Helper to access the manager from Lua userdata
+static SuperColliderManager *check_sc_manager(lua_State *L, int index = 1)
+{
+  void *userdata = luaL_checkudata(L, index, "cvgl.SuperColliderManager");
+  return *static_cast<SuperColliderManager **>(userdata);
+}
+
+static int l_sc_verify(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  if (mgr)
+    std::cout << "SuperColliderManager verified" << std::endl;
+  else
+    std::cout << "SuperColliderManager NOT verified" << std::endl;
+  return 0;
+}
+
+static int l_sc_nextID(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int id = mgr->getNextId();
+
+  // Check for optional arguments: nextID(type, duration)
+  // Only register if BOTH type and duration are provided.
+  // If user calls nextID("type") or nextID(), we do NOT register (untracked/infinite).
+  if (lua_gettop(L) >= 3)
+  {
+    const char *type = luaL_checkstring(L, 2);
+    // luaL_checkinteger throws if not integer, but we want to allow nil/missing for 3rd arg?
+    // But we are in if (gettop >= 3), so 3rd arg exists.
+    int duration = luaL_checkinteger(L, 3);
+    mgr->registerNode(id, type, duration);
+  }
+  // If only 2 args, we do nothing (no default registration)
+
+  lua_pushinteger(L, id);
+  return 1;
+}
+
+static int l_sc_timestamp(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  double offset = luaL_optnumber(L, 2, 0.0);
+  uint64_t ts = mgr->getTimestamp(offset);
+  // Push as number (double) since Lua 5.1/JIT doesn't support uint64 well.
+  // Precision loss is possible but standard for these environments.
+  lua_pushnumber(L, static_cast<double>(ts));
+  return 1;
+}
+
+static int l_sc_immediate(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  lua_pushnumber(L, static_cast<double>(mgr->getImmediateTag()));
+  return 1;
+}
+
+static int l_sc_register(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+
+  int id = luaL_checkinteger(L, 2);
+  const char *type = luaL_checkstring(L, 3);
+  int duration = luaL_checkinteger(L, 4);
+
+  mgr->registerNode(id, type, duration);
+  return 0;
+}
+
+static int l_sc_persistent(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *name = luaL_checkstring(L, 2);
+
+  std::pair<int, bool> result = mgr->getOrCreatePersistentID(name);
+
+  lua_pushinteger(L, result.first);
+  lua_pushboolean(L, result.second);
+  return 2;
+}
+
+static int l_sc_get(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *key = luaL_checkstring(L, 2);
+  float def = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+
+  float val = mgr->getPersistentValue(key, def);
+  lua_pushnumber(L, val);
+  return 1;
+}
+
+static int l_sc_set(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *key = luaL_checkstring(L, 2);
+  float val = static_cast<float>(luaL_checknumber(L, 3));
+
+  mgr->setPersistentValue(key, val);
+  return 0;
+}
+
+static int l_sc_nextRingID(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *key = luaL_checkstring(L, 2);
+  float minVal = static_cast<float>(luaL_checknumber(L, 3));
+  float maxVal = static_cast<float>(luaL_checknumber(L, 4));
+
+  float val = mgr->nextRingID(key, minVal, maxVal);
+  lua_pushnumber(L, val);
+  return 1;
+}
+
+static int l_sc_allocBuffer(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int nodeID = luaL_checkinteger(L, 2);
+
+  int bufID = mgr->allocBuffer(nodeID);
+  lua_pushinteger(L, bufID);
+  return 1;
+}
+
+static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
+                                             {"nextID", l_sc_nextID},
+                                             {"timestamp", l_sc_timestamp},
+                                             {"immediate", l_sc_immediate},
+                                             {"register", l_sc_register},
+                                             {"persistentID", l_sc_persistent},
+                                             {"get", l_sc_get},
+                                             {"set", l_sc_set},
+                                             {"nextRingID", l_sc_nextRingID},
+                                             {"allocBuffer", l_sc_allocBuffer},
+                                             {NULL, NULL}};
+
+void SuperColliderManager_FFI::init(lua_State *L)
+{
+  luaL_newmetatable(L, "cvgl.SuperColliderManager");
+  lua_pushvalue(L, -1);
+  lua_setfield(L, -2, "__index");
+  luaL_setfuncs(L, sc_methods, 0);
+  lua_pop(L, 1);
+}

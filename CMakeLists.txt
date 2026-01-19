@@ -61,6 +61,7 @@ endif()
 
 # --- Build Core Static Library (libcvgl) ---
 # This correctly grabs only the shared code from the 'src/' directory.
+# (Note: GLOB_RECURSE doesn't always catch new files without re-running cmake)
 file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
 # GLAD is now included via target_link_libraries below
 
@@ -262,6 +263,21 @@ add_executable(midi_probe
         "servers/tools/midi_probe.cpp"
 )
 target_link_libraries(midi_probe PRIVATE rtmidi)
+
+# --- Build Camera Discovery Tool ---
+add_executable(camera_probe
+        "servers/tools/camera_probe.mm"
+)
+target_include_directories(camera_probe PUBLIC 
+    ${OpenCV_INCLUDE_DIRS}
+)
+target_link_libraries(camera_probe PRIVATE 
+    ${OpenCV_LIBS}
+    "-framework Foundation"
+    "-framework AVFoundation"
+    "-framework CoreMedia"
+    "-framework CoreVideo"
+)
 
 # The test suite needs to link against our core library to access its components.
 target_link_libraries(cvgl_tests PRIVATE libcvgl)

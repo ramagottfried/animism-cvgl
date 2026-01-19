@@ -15,17 +15,177 @@ using json = nlohmann::json;
 // Include the Lua and FFI components
 #include "LuaShowRunner.h"
 #include "MapOSC.hpp"
+#include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
 
 // --- FFI Initialization ---
 // Include the actual FFI headers directly. This is cleaner and safer.
 #include "CVAnalysis_FFI.h"
+#include "LuaWrapper.h"
 #include "MapOSC_FFI.h"
+#include "SuperColliderManager_FFI.h"
 
 // A dummy callback function that does nothing.
 void dummyFrameProcessor(cv::UMat &mat)
 {
   // This function is intentionally empty for testing.
+}
+
+bool test_supercollider_manager()
+{
+  std::cout << "\n--- Running Test: SuperColliderManager Verification ---" << std::endl;
+  bool success = true;
+
+  SuperColliderManager scm;
+
+  // 1. Verify ID Generation
+  int id1 = scm.getNextId();
+  int id2 = scm.getNextId();
+  if (id2 != id1 + 1)
+  {
+    std::cerr << "FAILED: ID generation is not incremental." << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: ID generation is incremental." << std::endl;
+  }
+
+  // 2. Verify Node Registration & Janitor
+  scm.registerNode(id1, "sine", 100); // 100ms duration
+  if (scm.getActiveNodeCount() != 1)
+  {
+    std::cerr << "FAILED: Node count incorrectly reported after registration." << std::endl;
+    success = false;
+  }
+
+  // Simulate time passing > 100ms + buffer? No, let's just check manual cleanup first.
+  scm.onNodeEnd(id1);
+  if (scm.getActiveNodeCount() != 0)
+  {
+    std::cerr << "FAILED: Node count incorrect after onNodeEnd." << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: Node lifecycle (register -> end) works." << std::endl;
+  }
+
+  // 3. Verify Janitor logic
+  int id3 = scm.getNextId();
+  scm.registerNode(id3, "kick", 10);                           // 10ms short life
+  std::this_thread::sleep_for(std::chrono::milliseconds(600)); // Wait > 500ms safety buffer
+
+  scm.runJanitor();
+  if (scm.getActiveNodeCount() != 0)
+  {
+    std::cerr << "FAILED: Janitor did not clean up expired node." << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: Janitor cleanup works." << std::endl;
+  }
+
+  // 4. Verify Timestamps
+  uint64_t ts = scm.getTimestamp(0.0);
+  if (ts == 0)
+  {
+    std::cerr << "FAILED: Timestamp generation returned 0." << std::endl;
+    success = false;
+  }
+
+  if (scm.getImmediateTag() != 1)
+  {
+    std::cerr << "FAILED: Immediate tag is not 1." << std::endl;
+    success = false;
+  }
+
+  return success;
+}
+
+// Helper for FFI test
+template <typename T> void pushObjectToLua(LuaWrapper &lua, T &obj, const char *metatableName)
+{
+  void *userdata = lua.newUserdata(sizeof(T *));
+  *static_cast<T **>(userdata) = &obj;
+  lua.getMetatable(metatableName);
+  lua.setMetatableOnUserdata();
+}
+
+bool test_supercollider_ffi()
+{
+  std::cout << "\n--- Running Test: SuperColliderManager FFI ---" << std::endl;
+  bool success = true;
+
+  SuperColliderManager mgr;
+  LuaWrapper lua;
+
+  // Init FFI
+  SuperColliderManager_FFI::init(lua.ptr());
+
+  // Register global 'sc'
+  pushObjectToLua(lua, mgr, "cvgl.SuperColliderManager");
+  lua_setglobal(lua.ptr(), "sc");
+
+  // Test 1: nextID
+  // mgr.reset(); // No reset available, default start is 2000
+  lua.evalString("return sc:nextID()");
+  if (!lua.isNumber(-1))
+  {
+    std::cerr << "FAILED: sc:nextID() did not return a number" << std::endl;
+    success = false;
+  }
+  else
+  {
+    int id = lua.getInt(-1);
+    if (id != 2000)
+    {
+      std::cerr << "FAILED: sc:nextID() expected 2000, got " << id << std::endl;
+      success = false;
+    }
+  }
+  lua.pop(1);
+
+  // Test 2: timestamp
+  lua.evalString("return sc:timestamp(0.1)");
+  if (!lua.isNumber(-1))
+  {
+    std::cerr << "FAILED: sc:timestamp() did not return a number" << std::endl;
+    success = false;
+  }
+  else
+  {
+    double ts = lua.getDouble(-1);
+    if (ts < 1000000.0)
+    {
+      std::cerr << "FAILED: sc:timestamp() returned suspicious value: " << ts << std::endl;
+      success = false;
+    }
+  }
+  lua.pop(1);
+
+  // Test 3: immediate
+  lua.evalString("return sc:immediate()");
+  if (!lua.isNumber(-1))
+  {
+    std::cerr << "FAILED: sc:immediate() did not return a number" << std::endl;
+    success = false;
+  }
+  else
+  {
+    double imm = lua.getDouble(-1);
+    if (imm != 1.0)
+    {
+      std::cerr << "FAILED: sc:immediate() expected 1.0, got " << imm << std::endl;
+      success = false;
+    }
+  }
+  lua.pop(1);
+
+  if (success)
+    std::cout << "OK: SuperColliderManager FFI tests passed." << std::endl;
+  return success;
 }
 
 // --- Test for cvglCVCamera ---
@@ -158,8 +318,10 @@ bool test_lua_show_runner()
   std::string cue_order = config["lua"].value("cue_order_file", "set-cue-order");
   int default_cue = config["lua"].value("default_cue", 1);
 
+  SuperColliderManager scm;
+
   // 2. Create the show runner
-  LuaShowRunner showRunner(lua_paths, cue_dir, cue_order, default_cue, 0, {});
+  LuaShowRunner showRunner(&scm, lua_paths, cue_dir, cue_order, default_cue, 0, {});
 
   // 3. Run the test logic...
   std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
@@ -319,6 +481,71 @@ bool test_timetags()
   return success;
 }
 
+bool test_manual_bundle_construction()
+{
+  std::cout << "\n--- Running Test: Manual Bundle Construction ---" << std::endl;
+  bool success = true;
+
+  // 1. Setup simulated data
+  MapOSC bundle;
+  bundle.addMessage("/sc/01/s_new", 100);
+  bundle.addMessage("/sc/02/s_new", 200);
+  // Add timetag
+  // MapOSC doesn't easily let us add a timetag message with a double that gets read as uint64
+  // unless we mimic the Lua behavior or just trust the default.
+  // For the test, let's skip explicit timetag message and rely on default immediate or check logic
+  // separately. Actually, let's add it to verify extraction. We need to add a double that
+  // represents our uint64 if that's what the logic expects? Logic: if (typetag == 'd') scTimetag =
+  // (uint64_t)atom.getFloat(); So:
+  bundle.addMessage("/sc/sc_timetag", (double)123456789.0);
+
+  // 2. Call Manager
+  SuperColliderManager scm;
+  std::vector<char> buffer;
+  scm.processSCMessages(bundle, buffer);
+
+  // 3. Verification
+  // Check Header
+  if (strncmp(buffer.data(), "#bundle", 8) != 0)
+  {
+    std::cerr << "FAILED: Bundle header invalid." << std::endl;
+    success = false;
+  }
+
+  // Check Timetag (network order!)
+  // Note: double 123456789.0 -> uint64 123456789
+  uint64_t expectedTag = 123456789;
+  uint64_t tagInBuf = *((uint64_t *)(buffer.data() + 8));
+  if (tagInBuf != MapOSC::hostToNet64(expectedTag))
+  {
+    std::cerr << "FAILED: Timetag mismatch. Got: " << MapOSC::hostToNet64(tagInBuf)
+              << " Expected: " << expectedTag << std::endl;
+    success = false;
+  }
+
+  // Check Messages
+  std::string bufStr(buffer.data(), buffer.size());
+  int count = 0;
+  size_t pos = 0;
+  while ((pos = bufStr.find("/s_new", pos)) != std::string::npos)
+  {
+    count++;
+    pos += 6;
+  }
+
+  if (count != 2)
+  {
+    std::cerr << "FAILED: Expected 2 occurrences of /s_new, found " << count << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: Correctly generated multiple /s_new messages." << std::endl;
+  }
+
+  return success;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -329,8 +556,11 @@ int main()
 
   // all_tests_passed &= test_cv_camera_atomics();
   // all_tests_passed &= test_video_player_atomics();
-  all_tests_passed &= test_lua_show_runner(); // Use the new, more comprehensive test
-  all_tests_passed &= test_timetags();        // Verify timetag functionality
+  all_tests_passed &= test_lua_show_runner();            // Use the new, more comprehensive test
+  all_tests_passed &= test_timetags();                   // Verify timetag functionality
+  all_tests_passed &= test_supercollider_manager();      // Verify SuperColliderManager
+  all_tests_passed &= test_supercollider_ffi();          // Verify SC FFI
+  all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

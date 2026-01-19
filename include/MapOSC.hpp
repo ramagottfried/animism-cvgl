@@ -298,6 +298,11 @@ public:
     addMessage(address, std::forward<Ts>(args)...);
   }
 
+  void removeMessage(const std::string &addr)
+  {
+    address_lookup.erase(addr);
+  }
+
   [[nodiscard]] OSCAtomVector &operator[](const std::string &addr)
   {
     return address_lookup[addr];
@@ -376,6 +381,15 @@ public:
   }
 
   static uint64_t computeTimetag(double offsetSeconds = 0.0);
+
+  /**
+   * @brief Manually serializes a single OSC message into a buffer (including size header).
+   * Useful for constructing bundles with duplicate addresses (which MapOSC's map forbids).
+   */
+  static size_t serializeMessage(char *buf, size_t remaining_size, const char *address,
+                                 const OSCAtomVector &atoms);
+
+  static uint64_t hostToNet64(uint64_t val);
 
   void setTimetag(uint64_t tt)
   {

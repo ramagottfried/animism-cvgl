@@ -2,7 +2,9 @@
   "osc": {
     "receive_port": 8888,
     "send_port": 9999,
-    "send_ip": "127.0.0.1"
+    "send_ip": "127.0.0.1",
+    "sc_port": 57450,
+    "sc_ip": "127.0.0.1"
   },
   "lua": {
     "package_paths": [

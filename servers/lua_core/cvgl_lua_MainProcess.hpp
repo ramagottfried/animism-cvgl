@@ -10,6 +10,7 @@
 
 #include "LuaShowRunner.h"
 #include "MapOSC.hpp"
+#include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
@@ -81,8 +82,13 @@ private:
   std::unordered_map<std::string, ParamHandler> m_param_handlers;
   void initMainParamHandlers();
 
+  // SuperCollider Configuration
+  SuperColliderManager m_sc_manager;
+
   // --- Core Components ---
   std::unique_ptr<LuaShowRunner> m_show_runner;
+  int m_sc_port = 57110;
+  std::string m_sc_ip = "127.0.0.1";
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
   std::unique_ptr<cvglScene> m_scene;

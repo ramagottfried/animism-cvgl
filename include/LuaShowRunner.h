@@ -18,13 +18,16 @@
 #include <thread>
 #include <vector>
 
+class SuperColliderManager; // Forward declaration
+
 class LuaShowRunner
 {
 public:
   // The public API remains clean and simple.
-  explicit LuaShowRunner(const std::vector<std::string> &packagePaths,
+  explicit LuaShowRunner(SuperColliderManager *scManager,
+                         const std::vector<std::string> &packagePaths,
                          const std::string &cueDirectory, const std::string &cueOrderFile,
-                         int defaultCueNumber, int clockRate = 0,
+                         int defaultCueNumber, int defaultClockRate = 0,
                          const std::vector<std::string> &midiDevices = {});
   ~LuaShowRunner();
 
@@ -150,8 +153,11 @@ private:
   mutable std::recursive_mutex m_luaLock; // Protects Lua state
   std::thread m_timerThread;
   std::function<void(MapOSC &)> m_oscSender;
+  std::function<void()> m_tickCallback;
   std::atomic<bool> m_timerRunning = false;
   int m_clockRate = 0; // 0 = disabled
+
+  SuperColliderManager *m_scManager = nullptr;
 
   void timerLoop();
   void startTimer(int rate);

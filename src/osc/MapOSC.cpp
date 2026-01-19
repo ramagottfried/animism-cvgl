@@ -379,13 +379,13 @@ size_t MapOSC::getSerializedSizeInBytes() const
   return _n;
 }
 
-size_t serializeVector(char *buf, size_t remaining_size, const char *address,
-                       const vector<unique_ptr<OSCAtom>> &vec)
+size_t MapOSC::serializeMessage(char *buf, size_t remaining_size, const char *address,
+                                const OSCAtomVector &atoms)
 {
   size_t _n = 0;
   size_t addresslen = strlen(address);
   size_t padded_address_len = osc_util_getPaddingForNBytes(addresslen);
-  size_t padded_typetag_len = osc_util_getPaddingForNBytes(vec.size() + 1);
+  size_t padded_typetag_len = osc_util_getPaddingForNBytes(atoms.size() + 1);
   size_t num_bytes_before_data = 4 + padded_address_len + padded_typetag_len;
 
   if (remaining_size < num_bytes_before_data)
@@ -396,7 +396,7 @@ size_t serializeVector(char *buf, size_t remaining_size, const char *address,
 
   char *ptr = buf;
   memset(ptr, '\0', num_bytes_before_data);
-  ptr += 4;
+  ptr += 4; // Skip size int
 
   memcpy(ptr, address, addresslen);
   ptr += padded_address_len;
@@ -405,68 +405,61 @@ size_t serializeVector(char *buf, size_t remaining_size, const char *address,
   ptr += padded_typetag_len;
   *ttptr++ = ',';
 
-  for (auto &at : vec)
+  // Iterate over OSCAtomVector directly
+  for (size_t i = 0; i < atoms.size(); ++i)
   {
-    /*
-   if( !(ttptr < (buf + n) ) )
-   {
-       printf("pointer out of range? %ld size(%ld) \n", n, sizeof(ttptr) );
-       break; // throw error probably
+    const OSCAtom &at = atoms[i];
+    *ttptr++ = at.typetag();
 
-   }
-    */
+    // Safety check? (existing code commented it out)
 
-    *ttptr++ = at->typetag();
-    ptr = buf + _n;
-
-    switch (at->typetag())
+    switch (at.typetag())
     {
     case 'f':
     {
-      float f = at->get<float>();
+      float f = at.get<float>();
       *((int32_t *)ptr) = hton32(*((int32_t *)(&f)));
       _n += 4;
     }
     break;
     case 'd':
     {
-      double d = at->get<double>();
+      double d = at.get<double>();
       *((int64_t *)ptr) = hton64(*((int64_t *)(&d)));
       _n += 8;
     }
     break;
     case 'c':
     {
-      char c = at->get<char>();
+      char c = at.get<char>();
       *((int32_t *)ptr) = hton32(c);
       _n += 4;
     }
     break;
     case 'i':
     {
-      int32_t i = at->get<int32_t>();
-      *((int32_t *)ptr) = hton32(i);
+      int32_t val = at.get<int32_t>();
+      *((int32_t *)ptr) = hton32(val);
       _n += 4;
     }
     break;
     case 'h':
     {
-      int64_t l = at->get<int64_t>();
+      int64_t l = at.get<int64_t>();
       *((int64_t *)ptr) = hton64(l);
       _n += 8;
     }
     break;
     case OSC_TIMETAG_TYPETAG:
     {
-      uint64_t t = at->get<uint64_t>();
+      uint64_t t = at.get<uint64_t>();
       *((uint64_t *)ptr) = hton64(t);
       _n += 8;
     }
     break;
     case 's':
     {
-      const string &str =
-          at->get<std::string>(); // Removed .c_str() here as get<std::string>() returns a const ref
+      const string &str = at.get<std::string>();
       size_t len = str.length();
       size_t plen = osc_util_getPaddingForNBytes(len);
       memset(ptr, '\0', plen);
@@ -476,8 +469,7 @@ size_t serializeVector(char *buf, size_t remaining_size, const char *address,
     break;
     case OSC_BUNDLE_TYPETAG:
     {
-      const MapOSC &map = at->get<MapOSC>();
-
+      const MapOSC &map = at.get<MapOSC>();
       size_t sub_map_size = map.getSerializedSizeInBytes();
 
       memset(ptr, '\0', sub_map_size + 4);
@@ -487,7 +479,6 @@ size_t serializeVector(char *buf, size_t remaining_size, const char *address,
       map.serializeIntoBuffer(buf_ptr, sub_map_size);
 
       memcpy(ptr + 4, buf_ptr, sub_map_size);
-
       free(buf_ptr);
 
       _n += sub_map_size + 4;
@@ -496,11 +487,19 @@ size_t serializeVector(char *buf, size_t remaining_size, const char *address,
     default:
       break;
     }
+
+    ptr = buf + _n; // Advance ptr based on _n accumulation
   }
 
   *((int32_t *)buf) = hton32((int32_t)_n - 4);
 
   return _n;
+}
+
+uint64_t MapOSC::hostToNet64(uint64_t val)
+{
+  // Use the macro defined in this file
+  return OSC_BYTE_SWAP64(val);
 }
 
 void MapOSC::serializeIntoBuffer(char *ptr, size_t size) const
@@ -517,9 +516,9 @@ void MapOSC::serializeIntoBuffer(char *ptr, size_t size) const
 
   for (auto &it : address_lookup)
   {
-    _n += serializeVector(ptr + _n, size - _n,
-                          it.first.c_str(),         // address
-                          it.second.getAtomVector() // vec
+    _n += MapOSC::serializeMessage(ptr + _n, size - _n,
+                                   it.first.c_str(), // address
+                                   it.second         // OSCAtomVector
     );
   }
 
