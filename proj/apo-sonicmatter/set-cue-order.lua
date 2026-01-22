@@ -1,0 +1,7 @@
+-- File: cues/set-cue-order.lua
+-- Defines the order of all available cues for the piece.
+
+return {
+    --"test_cue", -- Cue 1: A minimal cue for baseline performance testing.
+    "apo-cue",     -- Cue 1: The full, complex cue with dynamic drawing.
+}

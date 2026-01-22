@@ -12,7 +12,11 @@
 
 // Camera provider headers
 #include "cvglCVCamera.hpp"
+
+#ifdef WITH_BLACKMAGIC
 #include "cvglDeckLinkCamera.hpp"
+#endif
+
 #include "cvglVideoPlayer.hpp"
 
 #include "SuperColliderManager_FFI.h"
@@ -796,6 +800,15 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
                         [this](const auto &v) { m_draw_black = v.getInt() > 0; }});
   all_params.push_back({"/use/camera", "Switch to a different camera source by ID.",
                         [this](const auto &v) { useCameraID(v.getInt()); }});
+  all_params.push_back({"/video/movie/frame", "Set frame number for the active video player.",
+                        [this](const auto &v) {
+                          if (m_use_camera_id < m_camera_providers.size()) {
+                            if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
+                                    m_camera_providers[m_use_camera_id])) {
+                              player->setFrame(v.getInt());
+                            }
+                          }
+                        }});
 
   // Now, build the fast lookup map for the dispatcher from the collected
   // parameters.
