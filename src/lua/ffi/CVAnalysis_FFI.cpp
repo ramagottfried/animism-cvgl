@@ -127,8 +127,27 @@ static int l_analysis_get_contour_points(lua_State* L) {
     return 1;
 }
 
-// A list of all methods for our AnalysisData object.
+// Helper to get MapOSC* from Lua (copied from MapOSC_FFI.cpp logic)
+static MapOSC* get_maposc_from_lua(lua_State* L, int index) {
+    void* userdata = luaL_checkudata(L, index, "cvgl.MapOSC");
+    return *static_cast<MapOSC**>(userdata);
+}
+
+// Method to populate an OSC bundle with the full analysis data
+static int l_analysis_populate_bundle(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L, 1);
+    MapOSC* bundle = get_maposc_from_lua(L, 2);
+    
+    if (data && bundle) {
+        // Efficiently merge C++ analysis data into the destination bundle
+        bundle->merge(data->getOSC());
+    }
+    return 0;
+}
+
+// A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg analysis_methods[] = {
+    { "populate_bundle", l_analysis_populate_bundle },
     { "get_contour_points", l_analysis_get_contour_points },
     { "get_num_contours", l_analysis_get_num_contours },
     { "get_parent", l_analysis_get_parent },
