@@ -334,8 +334,11 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
 #ifdef WITH_BLACKMAGIC
       m_camera_providers.push_back(std::make_shared<cvglDeckLinkCamera>(cam_config["id"]));
       m_camera_flip_map[camera_instance_id] = cam_config.value("flip", 0);
-      camera_instance_id++;
+#else
+      std::cout << "Warning: Decklink camera (index " << camera_instance_id << ") skipped (WITH_BLACKMAGIC not defined)." << std::endl;
+      m_camera_providers.push_back(nullptr); // Placeholder to preserve ID alignment
 #endif
+      camera_instance_id++;
     }
     else if (type == "cv")
     {
@@ -351,9 +354,19 @@ bool cvgl_lua_MainProcess::loadConfiguration(const std::string &configPath)
       {
         m_camera_providers.push_back(player);
         m_camera_flip_map[camera_instance_id] = cam_config.value("flip", 0);
-        // FIX: Only increment if the load was successful
-        camera_instance_id++;
       }
+      else
+      {
+        std::cerr << "Error: Failed to load movie " << cam_config["path"] << ". Inserting placeholder." << std::endl;
+        m_camera_providers.push_back(nullptr);
+      }
+      camera_instance_id++;
+    }
+    else
+    {
+       std::cout << "Warning: Unknown camera type '" << type << "' at index " << camera_instance_id << ". Inserting placeholder." << std::endl;
+       m_camera_providers.push_back(nullptr);
+       camera_instance_id++;
     }
   }
   return true;
@@ -462,9 +475,14 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
 {
   std::unique_lock<std::mutex> lock(m_osc_lock);
 
-  // Inspect input for SuperCollider notifications
+  // 1. Process System Parameters immediately (e.g. /thresh, /size/min)
+  // This allows direct control even if Lua logic doesn't explicitly pass them through.
+  setMainParams(b);
+
+  // 2. Inspect input for SuperCollider notifications
   m_sc_manager.processInputBundle(b);
 
+  // 3. Pass to Lua logic
   m_show_runner->processOSC(b);
 }
 
@@ -507,7 +525,6 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
     }
   }
 
-  // This is the fast geometry preparation loop
   results_for_gl.hull_verts.reserve(data.contour_idx.size());
 
   for (size_t i = 0; i < data.contour_idx.size(); ++i)
@@ -522,7 +539,7 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
     results_for_gl.hull_verts.push_back(std::move(hull_points));
 
     cv::Point2f rectPts[4];
-    data.minRect_vec[i].points(rectPts);
+    data.minRect_vec[i].points(rectPts); // minRect is already Point2f
     results_for_gl.minrect_verts.emplace_back(rectPts, rectPts + 4);
 
     results_for_gl.contour_verts.push_back(data.contours[data.contour_idx[i]]);
@@ -795,6 +812,8 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   all_params.push_back({"/video/enable", "Enable/disable video frame rendering.",
                         [this](const auto &v) { m_draw_frame = v.getInt() > 0; }});
   all_params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
+                        [this](const auto &v) { m_resize = v.getFloat(); }});
+  all_params.push_back({"/resize_scale", "Alias for /analysis/resize.",
                         [this](const auto &v) { m_resize = v.getFloat(); }});
   all_params.push_back({"/video/black", "Render a black screen.",
                         [this](const auto &v) { m_draw_black = v.getInt() > 0; }});

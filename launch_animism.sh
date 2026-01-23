@@ -1,7 +1,13 @@
 #!/bin/bash
 
+DEFAULT_NAME="apo-basic-send"
+
+PROJECT_NAME=${1:-$DEFAULT_NAME}
+
 # Get the directory of this script (project root)
 PROJECT_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+
+PROJ_DIR="$PROJECT_ROOT/proj/$PROJECT_NAME"
 
 # Possible locations for the executable
 PATHS=(
@@ -29,8 +35,6 @@ fi
 # --- New Launch Logic ---
 
 # 1. Determine Project Name (default: basic-test)
-PROJECT_NAME=${1:-basic-test}
-PROJ_DIR="$PROJECT_ROOT/proj/$PROJECT_NAME"
 
 if [ ! -d "$PROJ_DIR" ]; then
     echo "Error: Project directory not found: $PROJ_DIR"

@@ -61,6 +61,12 @@ void cvglVideoPlayer::cvCamLoop()
                     manual_frame.store(-1); // Consume the manual frame request
                 }
 
+                // Create a FRESH UMat for each frame to avoid OpenCL race conditions
+                // when the previous frame is still being processed/uploaded by another thread.
+                // Do NOT reuse _frame across iterations without explicit release/ensure logic.
+                _frame.release(); 
+                _frame = cv::UMat();
+
                 if( !cap.read(_frame) )
                 {
                     if( m_loop )

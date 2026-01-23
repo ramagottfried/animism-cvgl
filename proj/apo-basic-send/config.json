@@ -28,14 +28,8 @@
   },
   "cameras": [
     {
-      "type": "decklink",
-      "id": 1,
-      "flip": 0
-    },
-    {
-      "type": "decklink",
-      "id": 2,
-      "flip": 0
+      "type": "dummy_placeholder",
+      "id": 0
     },
     {
       "type": "cv",

@@ -67,6 +67,7 @@ std::vector<Parameter> cvglCV::getParameters()
   auto threshHandler = [this](const auto &m)
   {
     m_thresh = m.getFloat();
+    cout << "received thresh " << m_thresh << endl;
   };
   params.push_back({"/thresh", "Set the threshold value.", threshHandler});
   params.push_back({"/threshold", "Alias for /thresh.", threshHandler});
@@ -105,6 +106,11 @@ std::vector<Parameter> cvglCV::getParameters()
   };
   params.push_back({"/gauss/sigma", "Set Gaussian blur sigma.", gaussHandler});
   params.push_back({"/gauss_sigma", "Alias for /gauss/sigma.", gaussHandler});
+
+  // New aliases matching common Lua usage
+  params.push_back({"/track_radius", "Set tracking radius.", [this](const auto &m) { m_track_radius = m.getFloat(); }});
+  params.push_back({"/erosion", "Set erosion size.", [this](const auto &m) { erosionSize(m.getInt()); }});
+  params.push_back({"/dilation", "Set dilation size.", [this](const auto &m) { diationSize(m.getInt()); }});
 
   return params;
 }

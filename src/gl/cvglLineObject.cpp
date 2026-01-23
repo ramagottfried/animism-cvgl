@@ -44,9 +44,9 @@ void cvglLineObject::addVertices(const std::vector<LineVertex>& vertices)
              const cv::Point2f& p_prev_cv = (i > 0) ? points[i - 1] : p_curr_cv;
              const cv::Point2f& p_next_cv = (i < points.size() - 1) ? points[i + 1] : p_curr_cv;
 
-             glm::vec2 p_prev( ((p_prev_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_prev_cv.y * resize_factor)) / half_h );
-             glm::vec2 p_curr( ((p_curr_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_curr_cv.y * resize_factor)) / half_h );
-             glm::vec2 p_next( ((p_next_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_next_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_prev( (p_prev_cv.x - half_w) / half_w, (half_h - p_prev_cv.y) / half_h );
+             glm::vec2 p_curr( (p_curr_cv.x - half_w) / half_w, (half_h - p_curr_cv.y) / half_h );
+             glm::vec2 p_next( (p_next_cv.x - half_w) / half_w, (half_h - p_next_cv.y) / half_h );
 
              generated_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
              generated_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
@@ -58,9 +58,9 @@ void cvglLineObject::addVertices(const std::vector<LineVertex>& vertices)
              const auto& p_first_cv = points.front();
              const auto& p_second_cv = points[1];
 
-             glm::vec2 p_last( ((p_last_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_last_cv.y * resize_factor)) / half_h );
-             glm::vec2 p_first( ((p_first_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_first_cv.y * resize_factor)) / half_h );
-             glm::vec2 p_second( ((p_second_cv.x * resize_factor) - half_w) / half_w, (half_h - (p_second_cv.y * resize_factor)) / half_h );
+             glm::vec2 p_last( (p_last_cv.x - half_w) / half_w, (half_h - p_last_cv.y) / half_h );
+             glm::vec2 p_first( (p_first_cv.x - half_w) / half_w, (half_h - p_first_cv.y) / half_h );
+             glm::vec2 p_second( (p_second_cv.x - half_w) / half_w, (half_h - p_second_cv.y) / half_h );
 
              generated_vertices.push_back({p_last, p_first, p_second, 1.0f});
              generated_vertices.push_back({p_last, p_first, p_second, -1.0f});
