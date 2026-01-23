@@ -1,5 +1,6 @@
 #pragma once
 #include <iostream>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -143,23 +144,26 @@ protected:
   cv::UMat src_color_sized, threshold_output, src_gray, src_blur_gray, sob, flow;
   cv::UMat display_output; // Dedicated output for GL visualization (separate from analysis)
 
-  float m_resize = 1; // { (512. / 1920), (512. / 1080.) };
 
-  bool m_invert = false;
-  double m_thresh = 102;
-  float m_minsize = 0.00;
-  float m_maxsize = 0.59;
-  bool m_parents_only = 0;
+
+  std::atomic<float> m_resize{1}; // { (512. / 1920), (512. / 1080.) };
+
+  std::atomic<bool> m_invert{false};
+  std::atomic<double> m_thresh{102};
+  std::atomic<float> m_minsize{0.00};
+  std::atomic<float> m_maxsize{0.59};
+  std::atomic<bool> m_parents_only{0};
   double m_track_radius = 0.2;
 
-  int m_color_mode = 2;
-  int m_use_preprocess = 0;
+  int m_color_mode = 2; // Not frequently changed? Or should be atomic too?
+  std::atomic<int> m_use_preprocess{0};
+  std::atomic<bool> m_reset_preprocess{false};
 
-  float m_canny_min = 0;
-  float m_canny_max = 30;
+  std::atomic<float> m_canny_min{0};
+  std::atomic<float> m_canny_max{30};
 
-  int m_gauss_sigma = 5;
-  int m_gauss_ksize = m_gauss_sigma * 5;
+  std::atomic<int> m_gauss_sigma{5};
+  std::atomic<int> m_gauss_ksize{25};
   cv::Mat m_er_element = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(1, 1), cv::Point(0, 0));
   cv::Mat m_di_element = getStructuringElement(cv::MORPH_RECT, cv::Size(1, 1), cv::Point(0, 0));
 

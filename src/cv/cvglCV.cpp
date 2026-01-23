@@ -50,51 +50,41 @@ std::vector<Parameter> cvglCV::getParameters()
   params.push_back(
       {"/use/preprocess", "Set CV preprocessing mode (0-3).", [this](const auto &m)
        {
-         std::unique_lock<std::mutex> lock(m_lock);
          int setProcessIDX = m.template get<int>();
          if (setProcessIDX != m_use_preprocess)
          {
            m_use_preprocess = setProcessIDX;
-           m_prev_frame.release();
-           m_prev_frame = UMat();
-           display_output =
-               cv::UMat(); // Clear visualization output when switching modes safe under lock
+           m_reset_preprocess = true; // Signal reset; actual clearing happens in preprocess() on Camera thread
            cout << "setting preprocess to " << m_use_preprocess << endl;
          }
        }});
 
   params.push_back({"/invert", "Invert the threshold image.", [this](const auto &m)
                     {
-                      std::unique_lock<std::mutex> lock(m_lock);
                       m_invert = m.getInt() > 0;
                     }});
 
   auto threshHandler = [this](const auto &m)
   {
-    std::unique_lock<std::mutex> lock(m_lock);
     m_thresh = m.getFloat();
   };
   params.push_back({"/thresh", "Set the threshold value.", threshHandler});
   params.push_back({"/threshold", "Alias for /thresh.", threshHandler});
   params.push_back({"/parentsonly", "Only find parent contours.", [this](const auto &m)
                     {
-                      std::unique_lock<std::mutex> lock(m_lock);
                       m_parents_only = m.getInt() > 0;
                     }});
   params.push_back({"/canny/min", "Set Canny min threshold.", [this](const auto &m)
                     {
-                      std::unique_lock<std::mutex> lock(m_lock);
                       m_canny_min = m.getFloat();
                     }});
   params.push_back({"/canny/max", "Set Canny max threshold.", [this](const auto &m)
                     {
-                      std::unique_lock<std::mutex> lock(m_lock);
                       m_canny_max = m.getFloat();
                     }});
 
   auto minSizeHandler = [this](const auto &m)
   {
-    std::unique_lock<std::mutex> lock(m_lock);
     m_minsize = m.getFloat();
     cout << "received minsize " << m_minsize << endl;
   };
@@ -103,7 +93,6 @@ std::vector<Parameter> cvglCV::getParameters()
 
   auto maxSizeHandler = [this](const auto &m)
   {
-    std::unique_lock<std::mutex> lock(m_lock);
     m_maxsize = m.getFloat();
   };
   params.push_back({"/size/max", "Set maximum contour area.", maxSizeHandler});
@@ -111,9 +100,8 @@ std::vector<Parameter> cvglCV::getParameters()
 
   auto gaussHandler = [this](const auto &m)
   {
-    std::unique_lock<std::mutex> lock(m_lock);
     m_gauss_sigma = m.getInt();
-    m_gauss_ksize = (m_gauss_sigma * 5) | 1; // Bitwise OR 1 ensures it's always odd
+    m_gauss_ksize = (m_gauss_sigma.load() * 5) | 1; // Atomic read
   };
   params.push_back({"/gauss/sigma", "Set Gaussian blur sigma.", gaussHandler});
   params.push_back({"/gauss_sigma", "Alias for /gauss/sigma.", gaussHandler});
@@ -123,6 +111,14 @@ std::vector<Parameter> cvglCV::getParameters()
 
 cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 {
+  if (m_reset_preprocess.exchange(false))
+  {
+      // Safe to clear here as this runs on the Camera thread which owns m_prev_frame
+      m_prev_frame.release();
+      m_prev_frame = UMat();
+      display_output.release();
+      display_output = UMat();
+  }
   switch (m_use_preprocess)
   {
   case 0:

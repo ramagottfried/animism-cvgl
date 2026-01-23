@@ -105,7 +105,8 @@ private:
   // --- Runtime Parameters ---
   std::atomic<bool> m_new_frame = false;
   bool objects_initialized = false;
-  int m_use_camera_id = 0;
+  
+  std::atomic<int> m_use_camera_id{0};
 
   // NOTE: All m_draw_*, m_*_rgba, and m_*_line_thickness variables are removed.
   // The renderer now manages this state internally.

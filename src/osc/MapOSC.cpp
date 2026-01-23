@@ -1,5 +1,6 @@
 #include "MapOSC.hpp"
 #include <chrono>
+#include <cstring>
 
 /**
  libo utills
@@ -225,14 +226,19 @@ void MapOSC::inputOSC(long len, char *ptr)
   // Parse Bundle Timetag (bytes 8-15)
   if (len >= 16)
   {
-    m_timetag = ntoh64(*((uint64_t *)(ptr + 8)));
+    // Safe unaligned read
+    uint64_t net_val;
+    memcpy(&net_val, ptr + 8, 8);
+    m_timetag = ntoh64(net_val);
   }
 
   long _n = OSC_HEADER_SIZE;
 
   while (_n < len)
   {
-    size_t msg_size = ntoh32(*((int32_t *)(ptr + _n)));
+    int32_t net_size;
+    memcpy(&net_size, ptr + _n, 4);
+    size_t msg_size = ntoh32(net_size);
 
     size_t addr_start = _n + 4;
     size_t addr_end = buf.find_first_of('\0', addr_start);
@@ -263,14 +269,18 @@ void MapOSC::inputOSC(long len, char *ptr)
       {
       case 'f':
       {
-        uint32_t ui_ptr = ntoh32(*((uint32_t *)(dataPtr)));
+        uint32_t ui_ptr;
+        memcpy(&ui_ptr, dataPtr, 4);
+        ui_ptr = ntoh32(ui_ptr);
         newVec.appendValue(*((float *)&ui_ptr));
         bytes_to_next = 4;
       }
       break;
       case 'd':
       {
-        uint64_t ui_ptr = ntoh64(*((uint64_t *)(dataPtr)));
+        uint64_t ui_ptr;
+        memcpy(&ui_ptr, dataPtr, 8);
+        ui_ptr = ntoh64(ui_ptr);
         double d = *((double *)&ui_ptr);
         newVec.appendValue(d);
         bytes_to_next = 8;
@@ -278,17 +288,25 @@ void MapOSC::inputOSC(long len, char *ptr)
       break;
       case 'i':
       {
-        newVec.appendValue((int32_t)ntoh32(*((int32_t *)(dataPtr))));
+        int32_t val;
+        memcpy(&val, dataPtr, 4);
+        newVec.appendValue((int32_t)ntoh32(val));
         bytes_to_next = 4;
       }
       break;
       case 'h':
-        newVec.appendValue((int64_t)ntoh64(*((int64_t *)(dataPtr))));
+      {
+        int64_t val;
+        memcpy(&val, dataPtr, 8);
+        newVec.appendValue((int64_t)ntoh64(val));
         bytes_to_next = 8;
-        break;
+      }
+      break;
       case OSC_TIMETAG_TYPETAG:
       {
-        uint64_t val = ntoh64(*((uint64_t *)(dataPtr)));
+        uint64_t val;
+        memcpy(&val, dataPtr, 8);
+        val = ntoh64(val);
         newVec.appendValue(val);
         bytes_to_next = 8;
       }
@@ -303,9 +321,13 @@ void MapOSC::inputOSC(long len, char *ptr)
       }
       break;
       case 'c':
-        newVec.appendValue((char)ntoh32(*((int32_t *)(dataPtr))));
+      {
+        int32_t val;
+        memcpy(&val, dataPtr, 4);
+        newVec.appendValue((char)ntoh32(val));
         bytes_to_next = 4;
-        break;
+      }
+      break;
         //                    case 'C':
         //                        osc_atom_u_setUInt8(atom_u, osc_atom_s_getUInt8(a));
         //                        break;
@@ -332,8 +354,12 @@ void MapOSC::inputOSC(long len, char *ptr)
         newVec.appendValue(false);
         break;
       case OSC_BUNDLE_TYPETAG:
-        newVec.appendValue(MapOSC((long)ntoh32(*((int32_t *)(dataPtr))), dataPtr + 4));
-        break;
+      {
+        int32_t blob_len;
+        memcpy(&blob_len, dataPtr, 4);
+        newVec.appendValue(MapOSC((long)ntoh32(blob_len), dataPtr + 4));
+      }
+      break;
         //                    case OSC_TIMETAG_TYPETAG:
         //                        {
         //                            osc_atom_u_setTimetag(atom_u, osc_atom_s_getTimetag(a));

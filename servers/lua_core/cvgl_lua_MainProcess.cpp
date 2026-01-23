@@ -802,10 +802,12 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
                         [this](const auto &v) { useCameraID(v.getInt()); }});
   all_params.push_back({"/video/movie/frame", "Set frame number for the active video player.",
                         [this](const auto &v) {
-                          if (m_use_camera_id < m_camera_providers.size()) {
+                          int cam_id = m_use_camera_id.load();
+                          if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
                             if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
-                                    m_camera_providers[m_use_camera_id])) {
-                              player->setFrame(v.getInt());
+                                    m_camera_providers[cam_id])) {
+                              int frame = std::max(0, v.getInt());
+                              player->setFrame(static_cast<size_t>(frame));
                             }
                           }
                         }});

@@ -393,8 +393,9 @@ void cvglUDPServer::loop()
   //  socklen_t fromlen = sizeof(from);
 
   printf("starting loop (buffersize %ld)\n", m_max_buf_size);
-
-  char buf[m_max_buf_size];
+  
+  // Use heap allocation for large buffers to avoid stack overflow
+  std::vector<char> buf(m_max_buf_size);
 
   fd_set readfds;
   struct timeval timeout;
@@ -416,7 +417,7 @@ void cvglUDPServer::loop()
           cout << "set selected" << endl;
       */
 
-      size_t read = recvfrom(m_recv_fd, buf, m_max_buf_size, 0, NULL, NULL);
+      size_t read = recvfrom(m_recv_fd, buf.data(), m_max_buf_size, 0, NULL, NULL);
       // cout << " read " << read << endl;
 
       if (read)
@@ -431,7 +432,7 @@ void cvglUDPServer::loop()
                         cout << endl;
         */
         MapOSC o;
-        o.inputOSC(read, buf);
+        o.inputOSC(read, buf.data());
         receivedBundle(o);
       }
     }
