@@ -31,6 +31,7 @@ public:
     static constexpr const char *TexturedContour = "textured_contour";
     static constexpr const char *AutoContour = "auto_contour";
     static constexpr const char *AutoHull = "auto_hull";
+    static constexpr const char *AutoHullFilled = "auto_hull_filled";
     static constexpr const char *AutoMinRect = "auto_min_rect";
     static constexpr const char *LuaShape = "lua_shape";
     static constexpr const char *LuaBezier = "lua_bezier";

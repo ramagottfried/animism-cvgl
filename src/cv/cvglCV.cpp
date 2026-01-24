@@ -67,7 +67,6 @@ std::vector<Parameter> cvglCV::getParameters()
   auto threshHandler = [this](const auto &m)
   {
     m_thresh = m.getFloat();
-    cout << "received thresh " << m_thresh << endl;
   };
   params.push_back({"/thresh", "Set the threshold value.", threshHandler});
   params.push_back({"/threshold", "Alias for /thresh.", threshHandler});
@@ -928,6 +927,8 @@ void cvglCV::analysisThread(AnalysisData &data)
           drawContours(contour_mask, data.contours, data.contour_idx[i], Scalar(255), FILLED);
 
           cv::Rect boundRect = boundingRect(contour);
+          // Clamp rect to image bounds to prevent OOB access
+          boundRect &= cv::Rect(0, 0, src_color_sized_mat.cols, src_color_sized_mat.rows);
 
           vector<PixStats> stats;
           if (float_mat)

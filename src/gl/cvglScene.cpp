@@ -38,6 +38,8 @@ bool cvglScene::init(const std::string &shader_dir_path)
                    {1., 0.5, 1.0, 0.2}, false, false, 5);
   registerDrawable(object::AutoHull, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {1.0, 0.0, 1.0, 1.0}, true, false, 10);
+  registerDrawable(object::AutoHullFilled, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
+                   {1.0, 0.0, 1.0, 0.3}, true, false, 9); // Draw filled hull behind outline (order 9 < 10)
   registerDrawable(object::AutoMinRect, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {1.0, 1.0, 1.0, 0.9}, true, false, 11);
   registerDrawable(object::LuaShape, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
@@ -266,6 +268,7 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   for (size_t i = 0; i < results.hull_verts.size(); ++i)
   {
     updateGeometry(object::AutoHull, {results.hull_verts[i]}, half_w, half_h, resize_factor, true);
+    updateGeometry(object::AutoHullFilled, {results.hull_verts[i]}, half_w, half_h, resize_factor, true);
     updateGeometry(object::AutoMinRect, {results.minrect_verts[i]}, half_w, half_h, resize_factor,
                    true);
   }
@@ -329,6 +332,8 @@ std::vector<Parameter> cvglScene::getParameters()
           base_address = "contour";
         if (obj_name == object::AutoHull)
           base_address = "hull";
+        if (obj_name == object::AutoHullFilled)
+          base_address = "hull/filled";
         if (obj_name == object::AutoMinRect)
           base_address = "minrect";
         if (obj_name == object::Defects)
@@ -348,6 +353,11 @@ std::vector<Parameter> cvglScene::getParameters()
                           { this->setEnabled(object::AutoContour, v.getInt() > 0); }});
   final_params.push_back({"/hull/enable", "Enable/disable convex hull.", [this](const auto &v)
                           { this->setEnabled(object::AutoHull, v.getInt() > 0); }});
+
+  // Alias for filled hull enable, explicitly added here for clarity, though auto-gen might cover it if setter factory supports bools generically?
+  // Actually, the generic loop handles shader params (color, width), but 'enable' is on the Scene/Drawable itself.
+  final_params.push_back({"/hull/filled/enable", "Enable/disable filled convex hull.", [this](const auto &v)
+                          { this->setEnabled(object::AutoHullFilled, v.getInt() > 0); }});
   final_params.push_back({"/minrect/enable", "Enable/disable minimum area rectangle.",
                           [this](const auto &v)
                           { this->setEnabled(object::AutoMinRect, v.getInt() > 0); }});

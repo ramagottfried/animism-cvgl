@@ -28,8 +28,12 @@
   },
   "cameras": [
     {
-      "type": "dummy_placeholder",
-      "id": 0
+      "type": "dummy_placeholder"
+    },
+    {
+      "type": "cv",
+      "id": 1,
+      "flip": 1
     },
     {
       "type": "cv",
