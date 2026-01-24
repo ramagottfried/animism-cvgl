@@ -1,6 +1,5 @@
 #include "cvglScene.hpp"
-#include "ShaderSpecs.hpp"
-#include "cvglHelperFunctions.hpp"
+#include "StandardShaderSpecs.hpp"
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
 #include <algorithm>

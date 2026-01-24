@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DEFAULT_NAME="apo-basic-send"
+DEFAULT_NAME="basic-test" #apo-basic-send
 
 PROJECT_NAME=${1:-$DEFAULT_NAME}
 

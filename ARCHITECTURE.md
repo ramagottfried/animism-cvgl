@@ -167,7 +167,7 @@ This flow describes how a parameter change is processed.
 
 The architecture is designed to be easily extensible. To add a completely new shader with new controllable parameters, you only need to:
 
-1.  Create a new `MyNewShaderSpec` class in `ShaderSpecs.hpp`, inheriting from `ShaderSpec`.
+1.  Create a new `MyNewShaderSpec` class in `StandardShaderSpecs.hpp`, inheriting from `ShaderSpec`.
 2.  Implement its `createShader`, `createAttributes`, `setupUniforms`, and `getParameterDefs` methods.
 3.  Add it to the `m_shader_specs` map in `cvglScene::defineShaderSpecs`.
 4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`.

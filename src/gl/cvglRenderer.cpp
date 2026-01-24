@@ -1,5 +1,5 @@
 #include "cvglRenderer.hpp"
- #include "ShaderSpecs.hpp"
+ #include "StandardShaderSpecs.hpp"
 
  bool cvglRenderer::init()
  {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "opencv2/core/utility.hpp"
 #include "cvglObject.hpp"
 #include "MapOSC.hpp"
 
@@ -34,5 +33,22 @@ namespace cvgl
     std::vector<float> getRGBA( OSCAtomVector& msg );
    
     
+
+    template<typename T>
+    std::vector<T> matToVector(const cv::Mat& mat)
+    {
+        std::vector<T> vec;
+        if(mat.empty()) return vec;
+        
+        vec.reserve(mat.total());
+        if(mat.isContinuous()) {
+             vec.assign((T*)mat.datastart, (T*)mat.dataend);
+        } else {
+             for(int i=0; i<mat.rows; ++i) {
+                 vec.insert(vec.end(), mat.ptr<T>(i), mat.ptr<T>(i)+mat.cols);
+             }
+        }
+        return vec;
+    }
 }
 

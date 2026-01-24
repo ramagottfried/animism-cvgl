@@ -398,12 +398,7 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
   for (size_t i = 0; i < data.contour_idx.size(); ++i)
   {
     const cv::Mat &hull_mat = data.hullP_vec[i];
-    std::vector<cv::Point2f> hull_points;
-    hull_points.reserve(hull_mat.total());
-    for (int j = 0; j < hull_mat.total(); ++j)
-    {
-      hull_points.push_back(hull_mat.at<cv::Point2f>(j));
-    }
+    std::vector<cv::Point2f> hull_points = cvgl::matToVector<cv::Point2f>(hull_mat);
     results_for_gl.hull_verts.push_back(std::move(hull_points));
 
     cv::Point2f rectPts[4];

@@ -1,13 +1,12 @@
 #pragma once
 
 #include "EmbeddedShaders.h"
-#include "IControllable.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
 #include <glm/glm.hpp>
 
 /**
- * @file ShaderSpecs.hpp
+ * @file StandardShaderSpecs.hpp
  * @brief Contains concrete implementations of ShaderSpec.
  *
  * Each class here is a self-contained blueprint for a single shader program,

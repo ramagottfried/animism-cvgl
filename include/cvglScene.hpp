@@ -3,12 +3,9 @@
 #include "Drawable.hpp"
 #include "IControllable.hpp"
 #include "ShaderSpec.hpp"
-#include "ShaderSpecs.hpp"
 #include "cvglAnalysisData.hpp"
-#include "cvglConversions.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglShader.hpp"
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
