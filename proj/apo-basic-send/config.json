@@ -15,7 +15,7 @@
     "default_cue": 1,
     "cue_directory": "./",
     "cue_order_file": "set-cue-order",
-    "clock_rate": 1000
+    "clock_rate": 0
   },
   "ui": {
     "keyboard": "lua-lib/keyboard/keyboard_map.lua",

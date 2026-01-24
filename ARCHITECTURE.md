@@ -6,45 +6,46 @@ This document outlines the architecture of the rendering engine, focusing on the
 
 The architecture is built on several key software engineering principles:
 
-*   **Separation of Concerns:** Each class has a single, well-defined responsibility.
-    *   `cvgl_lua_MainProcess`: Handles application logic, user input, and network I/O (OSC).
-    *   `cvglScene`: Manages the state of all renderable objects and acts as a high-level API for the `MainProcess`.
+***Separation of Concerns:** Each class has a single, well-defined responsibility.
+    *   `cvgl_lua_MainProcess`: Handles application lifecycle and owns the `LuaShowRunner`.
+    *   `LuaShowRunner`: The central engine that coordinates the `cvglScene`, Lua scripting, audio, and input.
+    *   `cvglScene`: Manages the state of all renderable objects and acts as a high-level API.
     *   `cvglRenderer`: A stateless "worker" responsible only for executing OpenGL draw commands.
+    *   `SuperColliderManager`: Manages the SuperCollider server state, including ID allocation and resource cleanup.
     *   `ShaderSpec`: An "expert" blueprint that encapsulates all knowledge about a specific shader program.
 
-*   **Data-Driven Design:** The system is configured through data rather than hardcoded logic. `Drawable` objects are defined by `ShaderSpec` blueprints, and their state is held in simple `Attributes` structs.
+* **Data-Driven Design:** The system is configured through data rather than hardcoded logic. `Drawable` objects are defined by `ShaderSpec` blueprints, and their state is held in simple `Attributes` structs.
 
-*   **Polymorphism:** A common base class, `cvglObjectBase`, provides a unified interface for different types of geometry (e.g., standard triangulated meshes, extruded lines). This allows the `Scene` and `Renderer` to handle them without needing to know the specific concrete type.
+* **Polymorphism:** A common base class, `cvglObjectBase`, provides a unified interface for different types of geometry (e.g., standard triangulated meshes, extruded lines). This allows the `Scene` and `Renderer` to handle them without needing to know the specific concrete type.
 
-*   **Service Discovery:** The `IControllable` and `ParameterDef` pattern creates a self-documenting system where subsystems can "advertise" their controllable parameters. This decouples the `MainProcess` from the implementation details of the `Scene` and `cvglCV` modules.
+* **Service Discovery:** The `IControllable` and `ParameterDef` pattern creates a self-documenting system where subsystems can "advertise" their controllable parameters. This decouples the `MainProcess` from the implementation details of the `Scene` and `cvglCV` modules.
+
+* **Audio State Consistency:** The `SuperColliderManager` maintains synchronization between the C++ application and the SuperCollider server. It employs a "Janitor" system to automatically track and clean up nodes and buffers, ensuring that resources are freed even if network packets are lost or the script logic is complex.
 
 ## 2. Key Components & Responsibilities
 
 ### a. `cvgl_lua_MainProcess` - The Application Controller
 
-*   **Responsibility:** To act as the high-level "director" of the application. It is the only component that should have knowledge of external inputs like OSC, user input, and camera feeds.
-*   **Key Interactions:**
-    *   **Owns** the `cvglScene` and `cvglContext`.
-    *   In its `init` phase, it **discovers** all controllable parameters from its subsystems (`Scene`, `CV`) by calling `getParameters()` on them and builds a central dispatcher map (`m_param_handlers`).
-    *   In its `draw` loop, it performs two high-level actions:
-        1.  `m_scene->updateFromAnalysis(...)`: Hands off the latest CV results to the `Scene`.
-        2.  `m_scene->render(...)`: Tells the `Scene` to draw the current frame.
-    *   It translates incoming OSC messages into calls on the appropriate handler function from its dispatcher map.
+* **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `LuaShowRunner`, and the main loop.
+* **Key Interactions:**
+    * **Owns** the `LuaShowRunner`, `cvglContext`, and `cvglScene`.
+    *   Forwards GLFW input events to the `LuaShowRunner`.
+    *   In the draw loop, it delegates the logic to `LuaShowRunner::processFrame()`.
 
 ### b. `cvglScene` - The World Model
 
-*   **Responsibility:** To manage the state of everything that can be rendered. It is the single source of truth for the "world" and provides a high-level API for the `MainProcess`.
-*   **Key Interactions:**
-    *   **Owns** the `cvglRenderer`, all `Drawable` objects, all `ShaderSpec` blueprints, and all `cvglShader` programs.
-    *   **`init()`:** Creates the `Renderer`, defines the `ShaderSpec`s, loads the shaders, and registers all the `Drawable` objects that will exist in the world (e.g., `frame`, `auto_contour`, `auto_hull`).
-    *   **`updateFromAnalysis()`:** Encapsulates the logic for updating the scene based on CV data. It clears old dynamic geometry, loops through analysis results, calls `updateGeometry` on the appropriate `Drawable` objects, and finally calls `uploadAllDynamic()`.
-    *   **`render()`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order and passes them to the `Renderer`.
-    *   **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by querying the `ShaderSpec`s and adding its own object-level controls (like `/contour/enable`).
+* **Responsibility:** To manage the state of everything that can be rendered. It is the single source of truth for the "world" and provides a high-level API for the `MainProcess`.
+* **Key Interactions:**
+    * **Owns** the `cvglRenderer`, all `Drawable` objects, all `ShaderSpec` blueprints, and all `cvglShader` programs.
+    * **`init()`:** Creates the `Renderer`, defines the `ShaderSpec`s, loads the shaders, and registers all the `Drawable` objects that will exist in the world (e.g., `frame`, `auto_contour`, `auto_hull`).
+    * **`updateFromAnalysis()`:** Encapsulates the logic for updating the scene based on CV data. It clears old dynamic geometry, loops through analysis results, calls `updateGeometry` on the appropriate `Drawable` objects, and finally calls `uploadAllDynamic()`.
+    * **`render()`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order and passes them to the `Renderer`.
+    * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by querying the `ShaderSpec`s and adding its own object-level controls (like `/contour/enable`).
 
 ### c. `cvglRenderer` - The Stateless Worker
 
-*   **Responsibility:** To be a pure, stateless "worker" that takes a list of objects and draws them. It has **no knowledge** of specific shader types, uniform names, or application logic.
-*   **Key Interactions:**
+* **Responsibility:** To be a pure, stateless "worker" that takes a list of objects and draws them. It has **no knowledge** of specific shader types, uniform names, or application logic.
+* **Key Interactions:**
     *   Its `draw()` method receives a list of `Drawable` objects, a map of `ShaderSpec`s, and the current `RenderContext`.
     *   It iterates through the drawables and performs a simple, generic loop for each one:
         1.  Gets the correct `cvglShader` program.
@@ -57,20 +58,35 @@ The architecture is built on several key software engineering principles:
 
 ### d. The `ShaderSpec` Hierarchy - The Experts
 
-*   **Responsibility:** Each concrete `ShaderSpec` (e.g., `SolidShaderSpec`, `LineExtrudeShaderSpec`) is the "expert" on a single shader program. It acts as a self-contained blueprint.
-*   **Key Interactions:**
-    *   **`createShader()`:** Knows the file paths for its vertex and fragment shaders.
-    *   **`createAttributes()`:** Knows the structure of the uniform data its shader requires and provides a factory to create it.
-    *   **`setupUniforms()`:** This is the most critical method. It knows the exact names and data types of its uniforms. It takes a generic `Attributes*` pointer, safely casts it to its own concrete `Attributes` type, and makes the specific `shader->set...()` calls.
-    *   **`getParameterDefs()`:** Advertises the OSC-controllable parameters for its shader (e.g., `color`, `width`), providing the address fragment, description, and the "setter factory" logic.
+* **Responsibility:** Each concrete `ShaderSpec` (e.g., `SolidShaderSpec`, `LineExtrudeShaderSpec`) is the "expert" on a single shader program. It acts as a self-contained blueprint.
+* **Key Interactions:**
+    * **`createShader()`:** Knows the file paths for its vertex and fragment shaders.
+    * **`createAttributes()`:** Knows the structure of the uniform data its shader requires and provides a factory to create it.
+    * **`setupUniforms()`:** This is the most critical method. It knows the exact names and data types of its uniforms. It takes a generic `Attributes*` pointer, safely casts it to its own concrete `Attributes` type, and makes the specific `shader->set...()` calls.
+    * **`getParameterDefs()`:** Advertises the OSC-controllable parameters for its shader (e.g., `color`, `width`), providing the address fragment, description, and the "setter factory" logic.
 
 ### e. The `cvglObject` Hierarchy - The Geometry Containers
 
-*   **Responsibility:** To manage the vertices and indices for a piece of geometry and handle its upload to the GPU.
-*   **Key Interactions:**
+* **Responsibility:** To manage the vertices and indices for a piece of geometry and handle its upload to the GPU.
+* **Key Interactions:**
     *   The `cvglObjectBase` class defines the polymorphic interface, most importantly the pure virtual `update()` method.
     *   `cvglStandardObject` implements `update()` to handle batches of polygons, perform triangulation using `earcut`, and manage both vertex and index buffers.
     *   `cvglLineObject` implements `update()` to handle batches of polygons (usually just one for a single hull) and generate the extruded vertices required by the `line_extrude.vs` shader.
+
+### f. `LuaShowRunner` - The Engine
+* **Responsibility:** To drive the show logic by executing Lua scripts, handling input (MIDI, OSC, Keyboard), and managing the "Cue" lifecycle.
+* **Key Interactions:**
+    * **`driveCueTick()`:** The central heartbeat. It prepares a "Bundle" of inputs (Analysis, OSC, MIDI), calls the current Lua cue's `update()` function, and then processes the output commands (e.g., sending OSC to SuperCollider or updating the `Scene`).
+    * **Resource Management:** It integrates the `SuperColliderManager` to ensure audio resources are allocated and freed correctly during cue transitions.
+    * **Hot Reloading:** Watches the filesystem and automatically reloads Lua cues when they change.
+
+### g. `SuperColliderManager` - The Audio Guardian
+* **Responsibility:** To abstract the SuperCollider server state and provide safe resource management.
+* **Key Features:**
+    * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
+    * **Buffer Pool:** Manages a pool of Buffer numbers.
+    * **The Janitor:** A background mechanism that tracks the "expected duration" of ephemeral audio nodes. If a node exceeds its life expectancy, the Janitor automatically sends a free command, preventing "stuck" synths.
+    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc.get_id()`, `sc.alloc_buffer()`) without managing the state themselves.
 
 ---
 
@@ -224,10 +240,39 @@ The main configuration file defines all runtime settings:
 ```
 
 **Key sections:**
-- **`lua`**: Lua runtime settings, package paths, cue configuration
-- **`ui`**: Input device mappings (keyboard, MIDI controllers)
-- **`cameras`**: Camera/video source configuration
-- **`osc`**: Network communication settings
+- **`osc`**: Network communication settings `receive_port`, `send_port`, `send_ip`.
+- **`lua`**:
+    - `package_paths`: List of paths to search for Lua modules (replaces standard `package.path`).
+    - `cue_directory`: Path identifying the project roots.
+    - `clock_rate`: Frequency of the internal high-precision timer (Hz).
+- **`ui`**: Input device mappings.
+    - `midi`: Array of device names (e.g., `["nanoKONTROL2"]`). These MUST match the names found by `midi_probe`.
+- **`cameras`**: Array of video sources.
+    - `type: "cv"`: Standard webcam (OpenCV VideoCapture). Use `camera_probe` to find the correct `id`.
+    - `type: "decklink"`: Blackmagic capture card.
+    - `type: "movie"`: Video file path for testing.
+
+## 8. Hardware Discovery Tools
+
+Since hardware device IDs can change (especially webcams and MIDI ports), the project includes two CLI tools to query the system.
+
+### a. `midi_probe`
+Run this tool to list all connected MIDI input devices and their port names.
+* **Usage:** `./midi_probe`
+* **Output:** `[0] nanoKONTROL2 SLIDER/KNOB`
+* **Action:** Copy the exact name string into your `config.json` under `midi` array.
+
+### b. `camera_probe`
+Run this tool to list all available video capture devices compatible with OpenCV/AVFoundation.
+* **Usage:** `./camera_probe`
+* **Output:**
+    ```
+    Device 0: FaceTime HD Camera
+    Device 1: USB Camera
+    ...
+    [Index 0]: AVAILABLE (FaceTime HD Camera) Resolution: 1280 x 720
+    ```
+* **Action:** Use the numeric index (e.g., `1`) in your `config.json` cameras list (`"id": 1`).
 
 ### c. Cue System Architecture
 
@@ -287,13 +332,34 @@ end
 return cue
 ```
 
+### d. Lua Timing & Input Sources
+
+The `cue.update` function receives precise timing information and an event source identifier.
+
+**Function Signature:**
+```lua
+function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
+```
+
+**Timing Variables:**
+* **`pieceTime` (seconds):** The total time elapsed since the application started. This is monotonic and commonly used for global synchronization.
+* **`cueTime` (seconds):** The time elapsed since the *current cue* was loaded. This resets to 0.0 whenever a new cue is triggered or reloaded. It is perfect for scheduling localized animations or envelopes.
+
+**Event Sources (`source`):**
+The `update` function is called multiple times per "tick" from different contexts. The `source` argument tells you why it was called:
+* **`"frame"`**: Called once per video render loop (approx 60fps). Use this for visual updates.
+* **`"midi"`**: Called immediately when a MIDI message is received.
+* **`"osc"`**: Called immediately when an OSC message is received.
+* **`"timer"`**: Called by the high-precision internal timer thread (if enabled). Use this for tight musical timing that shouldn't fluctuate with frame rate.
+```
+
 ---
 
 ## 6. Input Mapping System
 
-### a. Keyboard Mappings
+### a. Keyboard Mappings (`KeyboardParser`)
 
-Keyboard shortcuts are defined in Lua configuration files:
+Keyboard shortcuts are defined in Lua configuration files and parsed by the C++ `KeyboardParser`:
 
 ```lua
 -- keyboard_map.lua
@@ -312,9 +378,9 @@ return {
 - `cue_prev` - Go to previous cue
 - `reload_cue` - Reload current cue from disk
 
-### b. MIDI Mappings
+### b. MIDI Mappings (`MidiParser`)
 
-MIDI controllers are mapped via Lua configuration:
+MIDI controllers are mapped via Lua configuration and handled by the C++ `MidiParser`. The parser converts raw MIDI bytes into structured OSC-like messages (`/midi/cc`, `/midi/note`) before passing them to the Lua engine.
 
 ```lua
 -- nanoKONTROL2.lua
