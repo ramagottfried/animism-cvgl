@@ -585,52 +585,7 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
   setMainParams(output_bundle);
   cvglUDPServer::sendBundle(output_bundle);
 }
-/*
-void cvgl_lua_MainProcess::processCommands(const AnalysisResults& results, const
-std::vector<DrawCommand>& commands)
-{
-    // 2. Execute the drawing commands returned from Lua.
-    for (const auto& cmd : commands)
-    {
-        if (cmd.command == "register_drawable") {
-            m_renderer->registerDrawable(
-                cmd.name,
-                cmd.style.value_or(DrawingStyle::LINE),
-                cmd.color.value_or(std::vector<float>{1.f, 1.f, 1.f, 1.f}),
-                cmd.enabled.value_or(true),
-                cmd.is_static.value_or(false),
-                cmd.order.value_or(15)
-            );
-            continue;
-        }
 
-        if (cmd.enabled) m_renderer->setEnabled(cmd.name, *cmd.enabled);
-        if (cmd.color) m_renderer->setColor(cmd.name, *cmd.color);
-        if (cmd.width) m_renderer->setLineWidth(cmd.name, *cmd.width);
-        if (cmd.style) m_renderer->setStyle(cmd.name, *cmd.style);
-
-        if (cmd.command == "draw_line" && cmd.points) {
-            bool is_closed = cmd.closed.value_or(false);
-            std::vector<cv::Point2f> ndc_points;
-            ndc_points.reserve(cmd.points->size());
-            for (const auto& p : *cmd.points) {
-                float ndc_x = p.x * 2.f - 1.f;
-                float ndc_y = p.y * 2.f - 1.f;
-                ndc_points.emplace_back(ndc_x, ndc_y);
-            }
-            m_renderer->updateNormalized(cmd.name, ndc_points, is_closed);
-        }
-        else if (cmd.command == "draw_bezier" && cmd.points) {
-            int resolution = cmd.resolution.value_or(32);
-            m_renderer->updateWithBezier(cmd.name, *cmd.points, resolution);
-        }
-    }
-
-    // 1. Update the C++ defined geometry using the latest analysis data.
-    analysisToGL(results);
-
-}
-*/
 
 void cvgl_lua_MainProcess::draw()
 {

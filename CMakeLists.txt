@@ -64,6 +64,7 @@ endif()
 # (Note: GLOB_RECURSE doesn't always catch new files without re-running cmake)
 file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
 # GLAD is now included via target_link_libraries below
+# Note: Utility_FFI.cpp is included via glob
 
 # --- Embed Shaders ---
 # Generates include/EmbeddedShaders.h from src/shaders

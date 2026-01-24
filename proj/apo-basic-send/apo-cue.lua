@@ -2,7 +2,7 @@ local cue = {}
 
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
-    print("basic cue, only sending osc to max")
+    printc("green", "basic cue, only sending osc to max")
     -- You can perform one-time setup here if needed.
 end
 

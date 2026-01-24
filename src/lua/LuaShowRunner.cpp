@@ -4,6 +4,7 @@
 #include "MidiManager.h"
 #include "SuperColliderManager.hpp"
 #include "SuperColliderManager_FFI.h"
+#include "Utility_FFI.h"
 #include <iostream>
 #include <string>
 
@@ -93,6 +94,7 @@ LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
   // Initialize the FFI bindings first.
   CVAnalysis_FFI::init(m_luaWrapper->ptr());
   MapOSC_FFI::init(m_luaWrapper->ptr());
+  Utility_FFI::init(m_luaWrapper->ptr());
 
   // Initialize SuperColliderManager FFI and global 'sc' object
   if (scManager)
