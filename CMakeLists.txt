@@ -233,6 +233,8 @@ set(APP_DIR "servers/lua_core")
 add_executable(lua_core
         "${APP_DIR}/cvgl_lua_main.cpp"
         "${APP_DIR}/cvgl_lua_MainProcess.cpp"
+        "${APP_DIR}/ConfigLoader.cpp"
+        "${APP_DIR}/CameraFactory.cpp"
 )
 target_include_directories(lua_core PRIVATE "${APP_DIR}")
 target_link_libraries(lua_core PRIVATE libcvgl)

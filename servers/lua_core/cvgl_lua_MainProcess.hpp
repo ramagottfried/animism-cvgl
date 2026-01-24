@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -17,7 +16,6 @@
 #include "cvglProfile.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"
-#include "cvglShader.hpp"
 #include "cvglUDPServer.hpp"
 
 // Forward-declare some classes to keep the header clean
@@ -37,10 +35,6 @@ public:
 
 private:
   // --- Core Lifecycle & Setup Methods ---
-  bool loadConfiguration(const std::string &configPath);
-  bool setupCameraProviders();
-  void initObjs();
-
   void draw();
   std::atomic<bool> m_has_received_first_frame = {false};
 
@@ -75,7 +69,6 @@ private:
   {
     m_use_camera_id = i;
   }
-  MapOSC dataToMap(const AnalysisData &data);
 
   // The map that will replace the if/else if chain
   using ParamHandler = std::function<void(const OSCAtomVector &)>;
