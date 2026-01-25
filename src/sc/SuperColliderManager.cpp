@@ -99,6 +99,7 @@ float SuperColliderManager::nextRingID(const std::string &key, float minVal, flo
 void SuperColliderManager::registerNode(int id, const std::string &type, int durationMs)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
+  //std::cout << "[SC Job] Registered Node " << id << " (" << type << ") for " << durationMs << "ms" << std::endl;
   activeNodes[id] = {id, type, std::chrono::steady_clock::now(),
                      std::chrono::milliseconds(durationMs)};
 }

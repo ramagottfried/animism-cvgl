@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DEFAULT_NAME="apo-basic-send" #apo-basic-send
+DEFAULT_NAME="sc-dev" #apo-basic-send
 
 PROJECT_NAME=${1:-$DEFAULT_NAME}
 

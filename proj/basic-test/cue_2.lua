@@ -1,8 +1,5 @@
-local status, lib = pcall(require, "lib.utils")
-if not status then
-    print("Error loading lib.utils: " .. tostring(lib))
-    lib = nil
-end
+local lib = require("lib.utils")
+
 
 local cue = {}
 
