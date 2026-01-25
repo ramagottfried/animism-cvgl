@@ -2,65 +2,47 @@
 
 (
 
-// setting here so that the config file is consistent otherwise it gets generated randomly
-m = Server(\myServer, NetAddr("127.0.0.1", 58009)); 
+var udp_port = 58009; // << make sure this matches the config.json
+
+// 1. Clean up Language-side Hooks
+ServerTree.removeAll;
+
+// 2. Handle Server Object Registry (Fixing the Warning)
+// If it exists, we reuse it. If not, we create it.
+if(Server.named.includesKey(\myServer)) {
+    m = Server.named[\myServer];
+    "Found existing server instance.".postln;
+} {
+    m = Server(\myServer, NetAddr("127.0.0.1", udp_port));
+    "Created new server instance.".postln;
+};
+
 m.dumpOSC(0);
-m.plotTree;
-m.meter;
-m.options.numAudioBusChannels;
-m.options.numOutputBusChannels; // hardware output channels
-m.options.numInputBusChannels; // hardware input channels
+
+// Hardware Options
+m.options.numAudioBusChannels = 128; // Ensure enough buses
+m.options.numOutputBusChannels = 2; // hardware output channels
+m.options.numInputBusChannels = 2; // hardware input channels
 
 m.waitForBoot({
+    // Strict Cleanup
+    m.freeAll;
+    m.sync;
 
     // Load the library file relative to this document
-    // NOTE: In the IDE, resolveRelative works. If running line-by-line, ensure path is correct.
-    // We use executeFile for flat files or string loading.
-    var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
-    
-    if(File.exists(libPath), {
-        libPath.load; // Executes the file, populating ~seqLib
-    }, {
-        "Library file not found!".error;
-    });
-    
-
-    // 1.4. Prepare Null Buffer (Buffer 0)
-    // We allocate and zero this buffer to serve as a safe default.
-    // on reload it will free and reallocate
-    m.sendMsg(\b_alloc, 0, 128, 1);
-    
-    //m.bufferAllocator.debug; // Prints the internal array state
-
-    // CRITICAL: Ensure sclang client allocator knows Buffer 0 is taken.
-    // We ask for 1 buffer. 
-    // - If we get 0, we keep it (marking it used). 
-    // - If we get >0, it means 0 was ALREADY used by client, so we free the new one.
-    //   (This handles re-running the script safely).
-    
-    // Scoping check to a block so 'check' var doesn't leak
+    // scoped for sc var at tope of fn rule
     {
-        var check = m.bufferAllocator.alloc(1);
-        if(check != 0) {
-            m.bufferAllocator.free(check);
-            "Buffer 0 was already reserved in client allocator.".postln;
-        } {
-            "Buffer 0 successfully reserved in client allocator.".postln;
-        };
+        var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
+        if(File.exists(libPath), {
+            libPath.load; // Executes the file, populating ~seqLib
+        }, {
+            "Library file not found!".error;
+        });
     }.value;
     m.sync;
 
-    // 1.5. Prepare Buffer Pool (IDs 512-1023) 
-    // We allocate them on the server so Lua can fill them on-demand.
-    // NOTE: We do not reserve these in the client allocator because it fills from 0.
-    // Unless we use > 512 dynamic buffers, we are safe.
-    (512..1023).do { |id|
-        m.sendMsg(\b_alloc, id, 128, 1);
-    };
-    m.sync; 
+    // Synth Defs
 
-
-    // 2. PHASOR SYNTH (New Feature)
     SynthDef(\phasorSynth, {
         arg out=0,
             freqTimeBuf, freqValBuf, freqSlideBuf,
@@ -95,8 +77,50 @@ m.waitForBoot({
         Out.ar(out, sig!2);
     }).add;
     
-    m.sync;
+    SynthDef(\reverb, {
+        arg out=0, in=0, roomSize=0.5, damping=0.5, mix=0.5;
+        var sig;
+        sig = In.ar(in, 2);
+        sig = FreeVerb.ar(sig, roomSize, damping, mix);
+        Out.ar(out, sig);
+    }).add;
     
+    m.sync;
+
+    // Bus Routing
+
+
+
+
+
+    // Buffer Setup for Envelopes
+
+    // 1. Prepare Null Buffer (Buffer 0) for default envelope
+    // on reload it will free and reallocate
+    m.sendMsg(\b_alloc, 0, 128, 1);
+    // Ensure sclang client allocator knows Buffer 0 is taken.
+    {
+        var check = m.bufferAllocator.alloc(1);
+        if(check != 0) {
+            m.bufferAllocator.free(check);
+            "Buffer 0 was already reserved in client allocator.".postln;
+        } {
+            "Buffer 0 successfully reserved in client allocator.".postln;
+        };
+    }.value;
+    //m.bufferAllocator.debug; // Prints the internal array state
+    m.sync;
+
+    // Prepare Buffer Pool (IDs 512-1023) 
+    // We allocate them on the server so Lua can fill them on-demand.
+    // note: sclang does not know about these buffers,
+    // but unless we use > 512 dynamic buffers, it should be safe.
+    (512..1023).do { |id|
+        m.sendMsg(\b_alloc, id, 128, 1);
+    };
+    m.sync; 
+
+    m.plotTree;
     "Ready.".postln;
 });
 )
