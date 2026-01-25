@@ -1,4 +1,5 @@
 local sc_lib = require("lib.sc")
+local id_bus_defs = require("sc_id_bus_defs")
 
 local cue = {}
 
@@ -22,7 +23,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 name = "phasorSynth",
                 args = {
                     freqTimeBuf = {0.0, 0.2},
-                    freqValBuf = {400, 800},
+                    freqValBuf = {400, 1500},
                     freqSlideBuf = {1.0, 0.0},
                     
                     ampTimeBuf = {0.0, 0.2},
@@ -34,7 +35,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     aScale = 1,
                     aOffset = 0,
                     
-                    dur = 2.0
+                    dur = 0.1,
+                    out = id_bus_defs.reverb.inBus
                 }
             })
         end
@@ -43,9 +45,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
              sc_lib.spawn(outputBundle, {
                 name = "phasorSynth",
                 args = {
-                    fOffset = 440,
-                    aOffset = 0.125,
-                    dur = 1.0
+                    fOffset = 1000,
+                    aOffset = 0.5,
+                    dur = 0.01,
+                    out = id_bus_defs.reverb.inBus
                 }
             })
         end

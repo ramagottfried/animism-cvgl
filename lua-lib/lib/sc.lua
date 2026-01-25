@@ -126,30 +126,9 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
     end
 end
 
--- Buffer Pool
-function M.init_pool(output, start_id, count, size)
-    print("[sc.lua] Initializing Buffer Pool: " .. start_id .. " to " .. (start_id + count - 1))
-    for i = 0, count - 1 do
-        local id = start_id + i
-        output:add(prefix("/b_alloc"), id, size, 1)
-    end
-end
-
--- Get next buffer from pool and fill it
-function M.get_pool_buffer(output, data)
-    -- Use C++ ring counter "buf_pool" range [0, 100)
-    -- We assume the pool is init at 0-99
-    local buf_id = sc:nextRingID("buf_pool", 0, 100)
-    
-    -- Fill it immediately
-    M.set_buffer(output, buf_id, data)
-    return buf_id
-end
-
--- Spawn a synth
 -- Buffer Pool Configuration
 local pool_start = 512 
-local pool_end = 1024
+local pool_end = 1024 -- Exclusive upper bound (1024 -> IDs 512..1023)
 
 -- Configure the ID range for the automation pool (buffers must be pre-allocated on Server!)
 function M.configure_pool(start_id, count)
@@ -166,6 +145,31 @@ function M.get_pool_buffer(output, data)
     return buf_id
 end
 
+-- Helper to process arguments and buffer pools (Shared logic)
+-- Helper to process arguments and buffer pools (Shared logic)
+function M.process_args(osc_bundle, args, target_map)
+    if not args then return false end
+    
+    local has_args = false
+    for k, v in pairs(args) do
+        if type(v) == "table" then
+            -- Use Buffer Pool for inline tables to avoid async allocation race
+            local buf_id = M.get_pool_buffer(osc_bundle, v)
+            if buf_id then
+                target_map[k] = buf_id
+                has_args = true
+            else
+                print("[sc.lua] Failed to get pool buffer for arg: " .. k)
+            end
+        else
+            -- Simple Number or String
+            target_map[k] = v
+            has_args = true
+        end
+    end
+    return has_args
+end
+
 function M.spawn(output, params)
     local synth_name = params.name or "default"
     
@@ -179,7 +183,6 @@ function M.spawn(output, params)
             janitor_duration = 1000 -- Default
         end
     end
-    --print("[sc.lua] Spawning synth '" .. synth_name .. "' with duration: " .. janitor_duration .. "ms")
 
     -- 2. Get Node ID
     local node_id = params.node_id
@@ -189,28 +192,10 @@ function M.spawn(output, params)
 
     local final_args = {}
     
-    -- Helper to process a single argument value
-    local function process_value(k, v)
-        if type(v) == "table" then
-            -- Use Buffer Pool for inline tables to avoid async allocation race
-            local buf_id = M.get_pool_buffer(output, v)
-            if buf_id then
-                final_args[k] = buf_id
-            else
-                print("[sc.lua] Failed to get pool buffer for arg: " .. k)
-            end
-        else
-            -- Simple Number or String
-            final_args[k] = v
-        end
-    end
-
-    if params.args then
-        for k, v in pairs(params.args) do 
-            process_value(k, v)
-        end
-    end
-    
+    -- Use shared helper to populate final_args map
+    -- We pass final_args as the "output" map for this mode
+    M.process_args(output, params.args, final_args)
+        
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then
         for k, v in pairs(params.buffers) do
@@ -225,17 +210,60 @@ function M.spawn(output, params)
     -- /s_new, name, id, action, target, [args...]
     local s_new_msg = { prefix("/s_new"), synth_name, node_id, params.action or 0, params.group_id or 1 }
     
-    --print("[sc.lua] Building /s_new for Node " .. node_id .. ":")
     -- adding s_new synth args
     for k, v in pairs(final_args) do
-        --print("    " .. k .. " = " .. tostring(v))
         table.insert(s_new_msg, k)
         table.insert(s_new_msg, v)
     end
     
     output:add(unpack(s_new_msg))
 
+    return node_id
+end
 
+--- Sets control parameters for a persistent node.
+-- Can use explicit node_id or resolve by name (if C++ mapping exists).
+-- @param output (userdata) MapOSC bundle
+-- @param params (table) { name="synthName", node_id=2000, args={...} }
+function M.set_persistent(output, params)
+    local node_id = params.node_id
+    
+    -- If no explicit ID, try to resolve by name
+    if not node_id and params.name then
+        -- Returns id, is_new
+        node_id = sc:persistentID(params.name)
+    end
+
+    if not node_id then 
+        print("[sc.lua] Error: M.set_persistent requires 'node_id' or 'name'")
+        return 
+    end
+
+    local set_msg = { prefix("/n_set"), node_id }
+    local has_args = false
+
+    if params.args then
+        for k, v in pairs(params.args) do
+            if type(v) == "table" then
+                -- Pool Buffer
+                local buf_id = M.get_pool_buffer(output, v)
+                if buf_id then
+                    table.insert(set_msg, k)
+                    table.insert(set_msg, buf_id)
+                    has_args = true
+                end
+            else
+                table.insert(set_msg, k)
+                table.insert(set_msg, v)
+                has_args = true
+            end
+        end
+    end
+
+    if has_args then
+        output:add(unpack(set_msg))
+    end
+    
     return node_id
 end
 

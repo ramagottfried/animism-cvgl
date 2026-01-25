@@ -4,6 +4,15 @@
 
 var udp_port = 58009; // << make sure this matches the config.json
 
+var id_bus_defs = (
+    reverb: (
+        id: 2000, 
+        inBus: 100, 
+        outBus: 0, 
+        chans: 2
+    )
+);
+
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
 
@@ -16,17 +25,20 @@ if(Server.named.includesKey(\myServer)) {
     m = Server(\myServer, NetAddr("127.0.0.1", udp_port));
     "Created new server instance.".postln;
 };
+Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
+
 
 m.dumpOSC(0);
 
 // Hardware Options
-m.options.numAudioBusChannels = 128; // Ensure enough buses
+m.options.numAudioBusChannels = 1024; // Ensure enough buses
 m.options.numOutputBusChannels = 2; // hardware output channels
 m.options.numInputBusChannels = 2; // hardware input channels
 
+
 m.waitForBoot({
     // Strict Cleanup
-    m.freeAll;
+    m.freeAll; // removes any previous instances
     m.sync;
 
     // Load the library file relative to this document
@@ -76,9 +88,9 @@ m.waitForBoot({
         
         Out.ar(out, sig!2);
     }).add;
-    
+
     SynthDef(\reverb, {
-        arg out=0, in=0, roomSize=0.5, damping=0.5, mix=0.5;
+        arg out=0, in=100, roomSize=0.5, damping=0.5, mix=0.5;
         var sig;
         sig = In.ar(in, 2);
         sig = FreeVerb.ar(sig, roomSize, damping, mix);
@@ -88,7 +100,24 @@ m.waitForBoot({
     m.sync;
 
     // Bus Routing
+    /*
+    master out -> 0-1 stereo
+    reverb in -> 2-3 stereo
+    */
+    // persistent processes
 
+    // 2. Persistent Processes (Reverb)
+    // We use a fixed Node ID (2000) so Lua can control it blindly without knowing the dynamic ID.
+    ~reverb = Synth.basicNew(\reverb, m, id_bus_defs[\reverb][\id]);
+    m.sendBundle(nil, ~reverb.newMsg(0, [
+        \out, id_bus_defs[\reverb][\outBus],
+        \in, id_bus_defs[\reverb][\inBus],
+        \roomSize, 0.5,
+        \damping, 0.5,
+        \mix, 0.5
+    ], \addToTail)); // Add to Tail of Root Node (Group 0)
+    
+    m.sync;
 
 
 
@@ -124,7 +153,6 @@ m.waitForBoot({
     "Ready.".postln;
 });
 )
-
 
 
 ~bSlideTime = Buffer.sendCollection(m, [0.5, 0.5]); 
