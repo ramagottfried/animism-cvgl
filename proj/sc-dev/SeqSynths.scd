@@ -1,12 +1,17 @@
-/*
-============================================================================
-Main: Using the Separated Library
-============================================================================
-*/
+
 
 (
-// 1. BOOT & LOAD LIBRARY
-s.waitForBoot({
+
+// setting here so that the config file is consistent otherwise it gets generated randomly
+m = Server(\myServer, NetAddr("127.0.0.1", 58009)); 
+m.dumpOSC(0);
+m.plotTree;
+m.meter;
+m.options.numAudioBusChannels;
+m.options.numOutputBusChannels; // hardware output channels
+m.options.numInputBusChannels; // hardware input channels
+
+m.waitForBoot({
 
     // Load the library file relative to this document
     // NOTE: In the IDE, resolveRelative works. If running line-by-line, ensure path is correct.
@@ -19,13 +24,41 @@ s.waitForBoot({
         "Library file not found!".error;
     });
     
+
+    // 1.4. Prepare Null Buffer (Buffer 0)
+    // We allocate and zero this buffer to serve as a safe default.
+    // on reload it will free and reallocate
+    m.sendMsg(\b_alloc, 0, 128, 1);
+    
+    //m.bufferAllocator.debug; // Prints the internal array state
+
+    // CRITICAL: Ensure sclang client allocator knows Buffer 0 is taken.
+    // We ask for 1 buffer. 
+    // - If we get 0, we keep it (marking it used). 
+    // - If we get >0, it means 0 was ALREADY used by client, so we free the new one.
+    //   (This handles re-running the script safely).
+    
+    // Scoping check to a block so 'check' var doesn't leak
+    {
+        var check = m.bufferAllocator.alloc(1);
+        if(check != 0) {
+            m.bufferAllocator.free(check);
+            "Buffer 0 was already reserved in client allocator.".postln;
+        } {
+            "Buffer 0 successfully reserved in client allocator.".postln;
+        };
+    }.value;
+    m.sync;
+
     // 1.5. Prepare Buffer Pool (IDs 512-1023) 
     // We allocate them on the server so Lua can fill them on-demand.
-    // 512 buffers * 128 frames is small memory footprint.
+    // NOTE: We do not reserve these in the client allocator because it fills from 0.
+    // Unless we use > 512 dynamic buffers, we are safe.
     (512..1023).do { |id|
-        s.sendMsg(\b_alloc, id, 128, 1);
+        m.sendMsg(\b_alloc, id, 128, 1);
     };
-    s.sync; 
+    m.sync; 
+
 
     // 2. PHASOR SYNTH (New Feature)
     SynthDef(\phasorSynth, {
@@ -44,13 +77,6 @@ s.waitForBoot({
         // A. Driver (Phasor/Sweep)
         driver = ~seqLib.makePhasorDriver(dur, loop, t_trig);
         
-        // DEBUG: Check buffer lookup manually
-        IndexInBetween.ar(freqTimeBuf, driver.phase);//.poll(10, label: "FreqIdx");
-        
-        // DEBUG: Check what is actually IN the buffer at index 0 and 1
-        BufRd.ar(1, freqTimeBuf, DC.ar(0), loop:0, interpolation:1);//.poll(10, label: "Buf@0");
-        BufRd.ar(1, freqTimeBuf, DC.ar(1), loop:0, interpolation:1);//.poll(10, label: "Buf@1");
-        
         // B. Params (Breakpoint Envelopes)
         freqSig = ~seqLib.makeXYParam(driver, freqTimeBuf, freqValBuf, freqSlideBuf, 
             scale: fScale, offset: fOffset);
@@ -63,28 +89,25 @@ s.waitForBoot({
         // Apply Amplitude Envelope
         sig = sig * ampSig;
         
-        // DEBUG POLL
-
         // Master Gate (Auto-free over done)
         sig = sig * EnvGen.ar(Env.asr(0.001, 1, 0.01), gate: driver.gate, doneAction: 2);
         
         Out.ar(out, sig!2);
     }).add;
     
-    s.sync;
+    m.sync;
     
     "Ready.".postln;
 });
 )
 
-s.dumpOSC(1);
 
-// --- B. PHASOR STYLE (New) ---
-~bSlideTime = Buffer.sendCollection(s, [0.5, 0.5]); 
-~bTimeTri = Buffer.sendCollection(s, [0.0, 1.0]);
-~bFreqTri = Buffer.sendCollection(s, [200, 800]);
-~bAmpTri  = Buffer.sendCollection(s, [0.25, 0.5]);
-// 1. One Shot (Triangle Blip - 1 second)
+
+~bSlideTime = Buffer.sendCollection(m, [0.5, 0.5]); 
+~bTimeTri = Buffer.sendCollection(m, [0.0, 1.0]);
+~bFreqTri = Buffer.sendCollection(m, [200, 800]);
+~bAmpTri  = Buffer.sendCollection(m, [0.25, 0.5]);
+
 x = Synth(\phasorSynth, [
     \freqTimeBuf, ~bTimeTri, \freqValBuf, ~bFreqTri, \freqSlideBuf, ~bSlideTime,
     \ampTimeBuf, ~bTimeTri, \ampValBuf, ~bAmpTri, \ampSlideBuf, ~bSlideTime,

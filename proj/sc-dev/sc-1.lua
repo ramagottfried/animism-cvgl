@@ -38,6 +38,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 }
             })
         end
+        if count % 30 == 0 then -- Wait 2s for pool alloc to settle
+             
+             sc_lib.spawn(outputBundle, {
+                name = "phasorSynth",
+                args = {
+                    fOffset = 440,
+                    aOffset = 0.125,
+                    dur = 1.0
+                }
+            })
+        end
         count = count + 1
     end
 
