@@ -115,48 +115,129 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         // Check bounds for NEXT frame
         ImVec2 winPos = ImGui::GetWindowPos();
         ImVec2 winSize = ImGui::GetWindowSize();
+        // ImVec2 displaySize = ImGui::GetIO().DisplaySize; // already declared above (line 99)
         
-        bool clipped = false;
-        float newX = winPos.x;
-        float newY = winPos.y;
+        // Only enforce constraints if the DISPLAY size changes (window resize/monitor switch)
+        // OR if it's the very first run.
+        // This prevents fighting the user if they move the window themselves.
+        bool displayResized = (displaySize.x != m_last_display_size.x || displaySize.y != m_last_display_size.y);
+        
+        if (displayResized && m_last_display_size.x != -1) {
+             bool clipped = false;
+             float newX = winPos.x;
+             float newY = winPos.y;
 
-        // Stick to Right Edge if clipped
-        if (winPos.x + winSize.x > displaySize.x) {
-            newX = std::max(0.0f, displaySize.x - winSize.x);
-            clipped = true;
-        }
-        // Stick to Bottom Edge if clipped
-        if (winPos.y + winSize.y > displaySize.y) {
-            newY = std::max(0.0f, displaySize.y - winSize.y);
-            clipped = true;
-        }
-        // Stick to Left/Top if off-screen (Rescue)
-        if (winPos.x < 0) { newX = 20; clipped = true; }
-        if (winPos.y < 0) { newY = 20; clipped = true; }
+             // Stick to Right Edge if clipped
+             if (winPos.x + winSize.x > displaySize.x) {
+                 newX = std::max(0.0f, displaySize.x - winSize.x);
+                 clipped = true;
+             }
+             // Stick to Bottom Edge if clipped
+             if (winPos.y + winSize.y > displaySize.y) {
+                 newY = std::max(0.0f, displaySize.y - winSize.y);
+                 clipped = true;
+             }
+             // Stick to Left/Top if off-screen (Rescue)
+             if (winPos.x < 0) { newX = 20; clipped = true; }
+             if (winPos.y < 0) { newY = 20; clipped = true; }
 
-        if (clipped) {
-            target_pos = ImVec2(newX, newY);
+             if (clipped) {
+                 target_pos = ImVec2(newX, newY);
+             }
         }
+        
+        // Update state
+        m_last_display_size = displaySize;
+
+        // --- Controls ---
+        ImGui::Checkbox("Show Object Labels", &m_show_labels);
+        ImGui::SameLine();
+        ImGui::Checkbox("Auto-Fit Y-Range", &m_autofit_y);
+        ImGui::Separator();
+        
+        float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
+        ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", frame_time_ms, ImGui::GetIO().Framerate);
 
         // --- Data Update Loop (Independent of UI visibility) ---
-        // Iterate over monitored addresses to update plot history
+        
+        // 1. Extract IDs if present for mapping indices to persistent IDs
+        std::vector<int> current_ids;
+        if (bundle.addressExists("/ids")) {
+            const OSCAtomVector& idVal = bundle.getMessage("/ids");
+            for(size_t i=0; i<idVal.size(); ++i) {
+                if (idVal.typetag(i) == 'i') current_ids.push_back(idVal[i].getInt());
+                else if (idVal.typetag(i) == 'f') current_ids.push_back((int)idVal[i].getFloat()); // Just in case
+            }
+        }
+        
+        // --- Object Labels Overlay ---
+        if (m_show_labels && !current_ids.empty()) {
+            // Try to find center or centroid
+            const OSCAtomVector* xVal = nullptr;
+            const OSCAtomVector* yVal = nullptr;
+            
+            if (bundle.addressExists("/center/x") && bundle.addressExists("/center/y")) {
+                xVal = &bundle.getMessage("/center/x");
+                yVal = &bundle.getMessage("/center/y");
+            } else if (bundle.addressExists("/centroid/x") && bundle.addressExists("/centroid/y")) {
+                xVal = &bundle.getMessage("/centroid/x");
+                yVal = &bundle.getMessage("/centroid/y");
+            }
+            
+            if (xVal && yVal && xVal->size() == current_ids.size() && yVal->size() == current_ids.size()) {
+                ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+                ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+                
+                for(size_t i = 0; i < current_ids.size(); ++i) {
+                     float x = (*xVal)[i].getFloat();
+                     float y = 1.0f - (*yVal)[i].getFloat();
+                     
+                     // Assume normalized [0,1]. Flip Y if needed? Usually ImGui Y is top-down. 
+                     // CV usually is top-down too. 
+                     // But if X/Y are not normalized, this will be wrong. 
+                     // Given getPlotRange assumes 0-1 for center/x, we assume normalized.
+                     
+                     float screenX = x * displaySize.x;
+                     float screenY = y * displaySize.y;
+                     
+                     int id = current_ids[i];
+                     char label[32];
+                     snprintf(label, sizeof(label), "ID: %d", id);
+                     
+                     drawList->AddText(ImGui::GetFont(), 24.0f, ImVec2(screenX, screenY), IM_COL32(255, 255, 0, 255), label);
+                }
+            }
+        }
+
+        // 2. Iterate over monitored addresses
         for(const auto& addr : m_monitored_addresses) {
-            // Check if address exists in current bundle
             if (bundle.addressExists(addr)) {
                  const OSCAtomVector& val = bundle.getMessage(addr.c_str());
+                 
+                 // Heuristic: If sizes match, use ID mapping
+                 bool use_ids = (!current_ids.empty() && val.size() == current_ids.size());
+
                  for(size_t i=0; i < val.size(); ++i) {
                      char t = val.typetag(i);
                      if (t == 'f' || t == 'd' || t == 'i') {
-                         std::string key = (val.size() == 1) ? addr : (addr + "[" + std::to_string(i) + "]");
                          
+                         // Generate Key: Use ID if available, else Index
+                         std::string suffix;
+                         int objID = -1;
+                         
+                         if (use_ids) {
+                             objID = current_ids[i];
+                             suffix = "[ID:" + std::to_string(objID) + "]";
+                         } else {
+                             // If no ID, we can treat index as a pseudo-ID for sorting if we wanted, 
+                             // but let's keep it clean.
+                             suffix = (val.size() == 1) ? "" : ("[" + std::to_string(i) + "]");
+                             objID = (int)i; // Fallback to index as ID
+                         }
+                         
+                         std::string key = addr + suffix;
                          float v = val[i].getFloat();
-                         
-                         // Heuristic max range
-                         float maxRange = 1.0f;
-                         if (addr.find("area") != std::string::npos) maxRange = 50000.0f;
-                         if (addr.find("size") != std::string::npos) maxRange = 50000.0f;
-                         
-                         updatePlotData(key, v, 0.0f, maxRange);
+                         updatePlotData(key, v, 0.0f, 1.0f, objID, addr);
                      }
                  }
             }
@@ -175,9 +256,6 @@ void cvglGUI::drawInspector(MapOSC& bundle)
               ++it;
          }
 
-        float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
-        ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", frame_time_ms, ImGui::GetIO().Framerate);
-        
         if(ImGui::CollapsingHeader("Raw OSC Data", ImGuiTreeNodeFlags_DefaultOpen)) {
             // Use 3 columns: Address, Plot Controls, Value
             if (ImGui::BeginTable("OSC Table", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
@@ -215,9 +293,13 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.7f, 0.2f, 1.0f));
                         if (ImGui::SmallButton(("Stop##" + addr).c_str())) {
                             m_monitored_addresses.erase(addr);
-                            // Cleanup plots: remove exact match or array children
+                            // Cleanup plots: remove exact match or array children (Index or ID style)
                             for (auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
-                                if (it->first == addr || it->first.find(addr + "[") == 0) {
+                                // Match "addr" OR "addr[..."
+                                bool match = (it->first == addr) || 
+                                             (it->first.size() > addr.size() && it->first.substr(0, addr.size()) == addr && it->first[addr.size()] == '[');
+                                
+                                if (match) {
                                     it = m_plot_history.erase(it);
                                 } else {
                                     ++it;
@@ -257,22 +339,78 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         
         // --- 2. Live Plots ---
         if(ImGui::CollapsingHeader("Live Plots", ImGuiTreeNodeFlags_DefaultOpen)) {
-             // Iterate through active plots
-             // We need to use a separate list of keys to avoid iterator invalidation 
-             // if we decided to delete while iterating (though Stop button is above).
-             // PlotData update happens in the table loop above. Here we just draw.
-             
+             // Iterate through active plots in sorted order (by ID)
+             std::vector<std::string> plotKeys;
              for(auto& [key, pd] : m_plot_history) {
-                  float minV = *std::min_element(std::begin(pd.values), std::end(pd.values));
-                  float maxV = *std::max_element(std::begin(pd.values), std::end(pd.values));
-                  
-                  // Auto-scale with some padding
-                  float scaleMin = minV;
-                  float scaleMax = maxV;
-                  if (scaleMax - scaleMin < 0.001f) { scaleMax += 0.5f; scaleMin -= 0.5f; } // Prevent flatline errors
+                 plotKeys.push_back(key);
+             }
 
-                  std::string label = key + " [" + std::to_string(pd.values[(pd.offset - 1 + PLOT_HISTORY_SIZE) % PLOT_HISTORY_SIZE]) + "]";
-                  ImGui::PlotLines(label.c_str(), pd.values, PLOT_HISTORY_SIZE, pd.offset, nullptr, scaleMin, scaleMax, ImVec2(0, 80.0f));
+             // Custom Sort: Base Address asc, then ID asc (using stored metadata)
+             std::sort(plotKeys.begin(), plotKeys.end(), [this](const std::string& a, const std::string& b) {
+                 const auto& pdA = m_plot_history.at(a);
+                 const auto& pdB = m_plot_history.at(b);
+                 
+                 // 1. Compare cached Base Address
+                 if (pdA.baseAddress != pdB.baseAddress) {
+                     return pdA.baseAddress < pdB.baseAddress;
+                 }
+                 
+                 // 2. Same base, compare stored objectIDs
+                 return pdA.objectID < pdB.objectID;
+             });
+
+             for(const auto& key : plotKeys) {
+                  PlotData& pd = m_plot_history[key];
+                  
+                  float scaleMin = 0.0f;
+                  float scaleMax = 1.0f;
+
+                  if (m_autofit_y) {
+                      // Dynamic Mode: Scan the circular buffer for current min/max
+                      // This allows zooming in on small signals and adapting to changes
+                      float localMin = FLT_MAX;
+                      float localMax = -FLT_MAX;
+                      
+                      for(int i=0; i<PLOT_HISTORY_SIZE; ++i) {
+                          float v = pd.values[i];
+                          if (v < localMin) localMin = v;
+                          if (v > localMax) localMax = v;
+                      }
+                      
+                      // Add 10% padding
+                      float range = localMax - localMin;
+                      if (range < 0.001f) range = 0.1f; // Prevent flat line zoom-in to infinity
+                      
+                      scaleMin = localMin - range * 0.1f;
+                      scaleMax = localMax + range * 0.1f;
+                  } else {
+                      // Stable Mode: Latch to the Preset Range, but Expand if signal goes outside.
+                      scaleMin = pd.min; // Preset Min
+                      scaleMax = pd.max; // Preset Max
+                      
+                      // Expand if history exceeds preset
+                      if (pd.global_min < scaleMin) scaleMin = pd.global_min;
+                      if (pd.global_max > scaleMax) scaleMax = pd.global_max;
+                      
+                      // Safety padding if range is zero
+                      if (scaleMax - scaleMin < 0.001f) { scaleMax += 0.5f; scaleMin -= 0.5f; }
+                  }
+
+                  float currentVal = pd.values[(pd.offset - 1 + PLOT_HISTORY_SIZE) % PLOT_HISTORY_SIZE];
+
+                  // Construct label with stats
+                  // Refactored to display stats on a second line to prevent truncation
+                  ImGui::Text("%s", key.c_str());
+                  
+                  // Use a slightly dimmed color for stats
+                  ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(180, 180, 180, 255));
+                  ImGui::Text("Cur: %.3f | Min: %.3f | Max: %.3f", currentVal, pd.global_min, pd.global_max);
+                  ImGui::PopStyleColor();
+
+                  // Plot with hidden label "##Key" so it doesn't duplicate the text
+                  std::string hiddenLabel = "##" + key;
+                  ImGui::PlotLines(hiddenLabel.c_str(), pd.values, PLOT_HISTORY_SIZE, pd.offset,
+                                   nullptr, scaleMin, scaleMax, ImVec2(0, 80.0f));
              }
              
              if (m_plot_history.empty()) {
@@ -284,12 +422,71 @@ void cvglGUI::drawInspector(MapOSC& bundle)
     }
 }
 
-void cvglGUI::updatePlotData(const std::string& key, float value, float minHint, float maxHint)
+// Helper to determine stable plot ranges based on OSC address
+static void getPlotRange(const std::string& addr, float& outMin, float& outMax) {
+    // Default: 0..1 (Safe for most normalized CV data)
+    outMin = 0.0f;
+    outMax = 1.0f;
+
+    // --- Normalized [0, 1] ---
+    if (addr.find("/area") != std::string::npos || 
+        addr.find("/eccentricity") != std::string::npos ||
+        addr.find("/elongation") != std::string::npos ||
+        addr.find("/verticality") != std::string::npos || 
+        addr.find("/focus") != std::string::npos ||
+        addr.find("/centroid/x") != std::string::npos || 
+        addr.find("/centroid/y") != std::string::npos || 
+        addr.find("/center/x") != std::string::npos || 
+        addr.find("/center/y") != std::string::npos ||
+        addr.find("/isconvex") != std::string::npos ||
+        addr.find("/convex") != std::string::npos) 
+    {
+        outMin = 0.0f; outMax = 1.0f;
+        return;
+    }
+
+    // --- Angles [0, 180/360] ---
+    if (addr.find("/angle") != std::string::npos) {
+        outMin = 0.0f; outMax = 360.0f; // Safe upper bound
+        return;
+    }
+
+    // --- Counts [0, 10+] ---
+    if (addr.find("/count") != std::string::npos) {
+        outMin = 0.0f; outMax = 10.0f;
+        return;
+    }
+    
+    // --- Large / Unknown (Pixels, etc.) ---
+    if (addr.find("/parimeter") != std::string::npos || 
+        addr.find("/dist") != std::string::npos )
+    {
+        outMin = 0.0f; outMax = 1000.0f; // Arbitrary starts, will expand
+        return;
+    }
+}
+
+void cvglGUI::updatePlotData(const std::string& key, float value, float minHint, float maxHint, int objectID, const std::string& baseAddress)
 {
     PlotData& pd = m_plot_history[key];
     pd.values[pd.offset] = value;
     pd.offset = (pd.offset + 1) % PLOT_HISTORY_SIZE;
-    pd.min = minHint;
-    pd.max = maxHint;
+    
+    // Store metadata
+    if (objectID != -1) pd.objectID = objectID;
+    if (!baseAddress.empty()) pd.baseAddress = baseAddress;
+
+    // Use the preset logic if minHint/maxHint are default, or override them
+    // Actually, we should just use our new helper to set the "Base" range if not set
+    // But updatePlotData takes hints. Let's just calculate presets here.
+    float pMin, pMax;
+    getPlotRange(key, pMin, pMax);
+    
+    pd.min = pMin;
+    pd.max = pMax;
     pd.last_update_frame = m_frame_count;
+    
+    // Update global stable ranges
+    if (value < pd.global_min) pd.global_min = value;
+    if (value > pd.global_max) pd.global_max = value;
 }

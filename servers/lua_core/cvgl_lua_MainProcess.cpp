@@ -646,6 +646,11 @@ void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
     case GLFW_KEY_C:
       captureFrame(m_use_camera_id);
       break;
+    case GLFW_KEY_A:
+      if (mods & GLFW_MOD_SUPER) {
+          m_gui.m_show_inspector = !m_gui.m_show_inspector;
+      }
+      break;
     case GLFW_KEY_F:
       context.enterFullScreen();
       break;
