@@ -16,7 +16,9 @@
 #include "cvglProfile.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"
+#include "cvglScene.hpp"
 #include "cvglUDPServer.hpp"
+#include "cvglGUI.hpp"
 
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
@@ -115,4 +117,8 @@ private:
 
   glm::vec2 m_drawRange_y = glm::vec2(0.0f, 1.0f);
   glm::vec2 m_drawRange_x = glm::vec2(0.0f, 1.0f);
+
+  // --- ImGui State ---
+  cvglGUI m_gui; // The new GUI manager
 };
+

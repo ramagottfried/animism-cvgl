@@ -139,6 +139,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   std::vector<char> freeAllBuf = m_sc_manager.createGroupFreeAllMessage(1);
   cvglUDPServer::sendRawBufferTo(freeAllBuf.data(), freeAllBuf.size(), m_sc_ip, m_sc_port);
 
+  m_gui.init(context.getWindow());
+
   return true;
 }
 
@@ -245,6 +247,7 @@ void cvgl_lua_MainProcess::stop()
       cam->stop();
   }
   cvglUDPServer::close();
+  m_gui.shutdown();
 }
 
 cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
@@ -447,6 +450,17 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
 
   setMainParams(output_bundle);
   cvglUDPServer::sendBundle(output_bundle);
+
+  // --- Handoff to GUI (Producer) ---
+  {
+      // Create a combined bundle for the GUI: Raw Analysis Data + Lua Output
+      MapOSC gui_bundle = data.getOSC();
+      gui_bundle.merge(output_bundle); 
+
+      std::unique_lock<std::mutex> lock(m_bundle_lock);
+      m_unified_bundle_back = std::move(gui_bundle); 
+  }
+  m_new_bundle_ready_to_swap = true;
 }
 
 
@@ -502,6 +516,16 @@ void cvgl_lua_MainProcess::draw()
       // Lock ONLY for the duration of the swap operation.
       std::unique_lock<std::mutex> lock(m_analysis_lock);
       std::swap(m_analysis_results_front, m_analysis_results_back);
+    }
+
+    // 2b. Swap OSC Bundle for GUI (Consumer)
+    if (m_new_bundle_ready_to_swap.exchange(false)) 
+    {
+         std::unique_lock<std::mutex> lock(m_bundle_lock);
+         // std::swap is explicit for MapOSC if we want, or just assignment if swap not specialized?
+         // MapOSC has unordered_map member, default std::swap should move the map efficiently.
+         using std::swap;
+         swap(m_unified_bundle_front, m_unified_bundle_back);
     }
 
     // 3. Update geometry based on staleness (already checked above)
@@ -582,8 +606,13 @@ void cvgl_lua_MainProcess::draw()
       }
     }
 
-    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
   }
+
+  m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+
+  m_gui.beginFrame();
+  m_gui.drawInspector(m_unified_bundle_front);
+  m_gui.render();
 
   context.drawAndPoll();
   // m_new_frame = false;
@@ -651,5 +680,6 @@ void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filena
     std::cout << "Captured frame to " << filename << std::endl;
   }
 }
+
 
 

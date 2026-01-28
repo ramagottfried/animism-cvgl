@@ -62,7 +62,10 @@ endif()
 # --- Build Core Static Library (libcvgl) ---
 # This correctly grabs only the shared code from the 'src/' directory.
 # (Note: GLOB_RECURSE doesn't always catch new files without re-running cmake)
-file(GLOB_RECURSE CORE_SOURCES "src/*.cpp")
+file(GLOB_RECURSE CORE_SOURCES 
+    "src/*.cpp"
+    "src/ui/*.cpp" # Ensure UI sources are picked up (glob recursive usually handles this, but being explicit doesn't hurt if src structure changes)
+)
 # GLAD is now included via target_link_libraries below
 # Note: Utility_FFI.cpp is included via glob
 
@@ -94,6 +97,27 @@ FetchContent_Declare(
 set(RTMIDI_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(rtmidi)
 
+# --- ImGui Dependency ---
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        docking
+)
+FetchContent_MakeAvailable(imgui)
+
+add_library(imgui STATIC
+    "${imgui_SOURCE_DIR}/imgui.cpp"
+    "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+    "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+    "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+    "${imgui_SOURCE_DIR}/imgui_demo.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp"
+)
+target_include_directories(imgui PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
+target_link_libraries(imgui PUBLIC glfw OpenGL::GL)
+
+
 add_library(libcvgl STATIC ${CORE_SOURCES})
 
 # --- Link Core Dependencies to libcvgl ---
@@ -112,6 +136,7 @@ target_link_libraries(libcvgl PUBLIC
         dl pthread # Common Unix libs
         efsw
         rtmidi
+        imgui
 )
 # --- Find LuaJIT (via Homebrew / pkg-config) ---
 find_package(PkgConfig REQUIRED)
