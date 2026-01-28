@@ -148,6 +148,7 @@ endif()
 # --- Handle Conditional Blackmagic SDK Dependency ---
 if(WITH_BLACKMAGIC)
     message(STATUS "Blackmagic support enabled")
+    target_compile_definitions(libcvgl PUBLIC WITH_BLACKMAGIC)
     # This path might need adjustment based on where you cloned the SDK
     set(DECKLINK_SDK_ROOT "${PROJECT_SOURCE_DIR}/../Blackmagic DeckLink SDK 12.4")
 

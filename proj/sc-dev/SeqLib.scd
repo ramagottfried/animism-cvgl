@@ -112,6 +112,52 @@ Separated Logic for Includes
     },
 
     // -------------------------------------------------------------
+    // 5. OUTPUT ROUTING
+    // -------------------------------------------------------------
+    makeOutput: { |self, sig, out, send1Bus, send1Amt=0, send2Bus, send2Amt=0|
+        // 1. Main Output
+        Out.ar(out, sig);
+        
+        // 2. Send 1
+        Out.ar(send1Bus, sig * send1Amt);
+        
+        // 3. Send 2
+        Out.ar(send2Bus, sig * send2Amt);
+    },
+
+    /**
+     * Buffer-Based Routing
+     * @param routeBuf: Buffer containing [bus0, amp0, bus1, amp1, ...]
+     * @param numSends: Number of sends to iterate (fixed at compile time).
+     */
+    makeOutputBuff: { |self, sig, routeBuf, numSends=4|
+        numSends.do { |i|
+            var baseIdx = i * 2;
+            var bus = Index.kr(routeBuf, baseIdx);
+            var amp = Index.kr(routeBuf, baseIdx + 1);
+            
+            // Optimization: We could use Select/Gate to avoid sending to 0 if amp is 0,
+            // but Out.ar adds to the bus, and adding 0 is cheap.
+            Out.ar(bus, sig * amp);
+        };
+    },
+    /**
+     * Buffer-Based Routing (Separated Map)
+     * @param sig: Audio signal
+     * @param ampBuf: Buffer containing [amp0, amp1, ...]
+     * @param busBuf: Buffer containing [bus0, bus1, ...] (The "Map")
+     * @param numSends: Number of sends to iterate (fixed at compile time).
+     */
+    makeOutputMapped: { |self, sig, ampBuf, busBuf, numSends=4|
+        numSends.do { |i|
+            var bus = Index.kr(busBuf, i);
+            var amp = Index.kr(ampBuf, i);
+            Out.ar(bus, sig * amp);
+        };
+    },
+
+
+    // -------------------------------------------------------------
     // 5. SYNTHDEF LOADER HELPER
     // -------------------------------------------------------------
     // You can add standard synthdefs here, or just use this file for the functions.

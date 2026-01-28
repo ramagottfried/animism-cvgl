@@ -44,6 +44,15 @@ local function is_multichannel(t)
     return type(t) == "table" and #t > 0 and type(t[1]) == "table"
 end
 
+-- Helper to pad a table to a specific length with zeros
+function M.pad_to(t, len)
+    local padded = {}
+    for i = 1, len do
+        padded[i] = t[i] or 0.0
+    end
+    return padded
+end
+
 -- Helper to interleave channels
 local function interleave(source)
     local num_ch = #source

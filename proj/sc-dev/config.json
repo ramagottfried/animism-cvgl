@@ -31,9 +31,9 @@
       "type": "dummy_placeholder"
     },
     {
-      "type": "cv",
+      "type": "decklink",
       "id": 1,
-      "flip": 1
+      "flip": 0
     },
     {
       "type": "cv",

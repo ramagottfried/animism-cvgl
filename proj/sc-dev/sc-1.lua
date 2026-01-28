@@ -32,11 +32,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     
                     fScale = 1,
                     fOffset = 0,
-                    aScale = 1,
+                    aScale = 0.5,
                     aOffset = 0,
                     
                     dur = 0.1,
-                    out = id_bus_defs.reverb.inBus
+                                        
+                    -- Routing: Direct Main Out + Aux Sends
+                    -- Aux Levels (Mapped to Global: Main, Reverb, Aux2, Aux3, Aux4)
+                    auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0.5 })
                 }
             })
         end
@@ -48,7 +51,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     fOffset = 1000,
                     aOffset = 0.5,
                     dur = 0.01,
-                    out = id_bus_defs.reverb.inBus
+                                        
+                    -- Reverb Heavy (Main=0, Verb=1.0)
+                    auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=1.0 })
                 }
             })
         end

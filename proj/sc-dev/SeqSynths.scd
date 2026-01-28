@@ -2,16 +2,9 @@
 
 (
 
-var udp_port = 58009; // << make sure this matches the config.json
+/** Server setup **/
 
-var id_bus_defs = (
-    reverb: (
-        id: 2000, 
-        inBus: 100, 
-        outBus: 0, 
-        chans: 2
-    )
-);
+var udp_port = 58009; // << make sure this matches the config.json
 
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
@@ -27,13 +20,60 @@ if(Server.named.includesKey(\myServer)) {
 };
 Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 
-
+// Debugging
 m.dumpOSC(0);
 
-// Hardware Options
+// Audio Bus Setup
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
-m.options.numOutputBusChannels = 2; // hardware output channels
-m.options.numInputBusChannels = 2; // hardware input channels
+
+// Hardware IO
+var nOuts = m.options.numOutputBusChannels; // hardware output channels
+var nIns = m.options.numInputBusChannels; // hardware input channels
+
+
+
+
+
+/** Bus and Node ID definitions **/ 
+
+// set persistent node and bus ids for synths
+// be sure to mirror this in sc_id_bus_defs.lua
+// also be sure that the bus numbers take into account the number of channels of the synths
+// and that the min bus number is greater that the hardware IO channel count
+var id_bus_defs = (
+    reverb: (
+        id: 2000, 
+        inBus: 100,
+        inChans: 2,
+        outBus: 0, 
+        outChans: 2
+    ),
+    delay: (
+        id: 2001, 
+        inBus: 102,
+        inChans: 2,
+        outBus: 0, 
+        outChans: 2
+    )
+);
+
+
+// Define Send Bus IDs (Order Matters for Lua Map)
+// 1. Main Output (0)
+// 2. FX Returns (from id_bus_defs)
+// 3. Spares (Manual)
+
+var sendIDs = [
+    0, // Main Out
+    id_bus_defs.reverb.inBus, // 100
+    id_bus_defs.delay.inBus,  // 102
+    104, // Spare 1 (102 + 2 chans = 104)
+    106  // Spare 2
+];
+
+
+
+
 
 
 m.waitForBoot({
@@ -53,6 +93,12 @@ m.waitForBoot({
     }.value;
     m.sync;
 
+    // 4. Global Aux Bus Map
+    // Defines the destination of the Sends.
+    // Must be allocated BEFORE SynthDefs if we want to bake the ID as a default.
+    ~bAuxBusMap = Buffer.sendCollection(m, sendIDs);
+    m.sync;
+
     // Synth Defs
 
     SynthDef(\phasorSynth, {
@@ -63,7 +109,13 @@ m.waitForBoot({
             ampTimeBuf, ampValBuf, ampSlideBuf,
             aScale=1, aOffset=0,
             
-            dur=1, loop=0, t_trig=1;
+            dur=1, loop=0, t_trig=1,
+            
+            // Output Routing (Separated)
+            // Default to Global Map
+            auxBusBuf = ~bAuxBusMap.bufnum, 
+            auxAmpBuf; // Buffer holding Send Levels
+            
             
 
         var driver, freqSig, ampSig, sig;
@@ -86,7 +138,13 @@ m.waitForBoot({
         // Master Gate (Auto-free over done)
         sig = sig * EnvGen.ar(Env.asr(0.001, 1, 0.01), gate: driver.gate, doneAction: 2);
         
+        // D. Output Routing
+        // 1. Direct Main Output (Efficient)
         Out.ar(out, sig!2);
+        
+        // 2. Mapped Aux Sends
+        // Fixed Loop Size based on Global Map
+        ~seqLib.makeOutputMapped(sig!2, auxAmpBuf, auxBusBuf, sendIDs.size);
     }).add;
 
     SynthDef(\reverb, {
@@ -99,15 +157,11 @@ m.waitForBoot({
     
     m.sync;
 
-    // Bus Routing
-    /*
-    master out -> 0-1 stereo
-    reverb in -> 2-3 stereo
-    */
-    // persistent processes
 
-    // 2. Persistent Processes (Reverb)
-    // We use a fixed Node ID (2000) so Lua can control it blindly without knowing the dynamic ID.
+    // persistent processes
+    // We use a fixed Node IDs so Lua can control it blindly without knowing the dynamic ID.
+    // set in id_bus_defs
+
     ~reverb = Synth.basicNew(\reverb, m, id_bus_defs[\reverb][\id]);
     m.sendBundle(nil, ~reverb.newMsg(0, [
         \out, id_bus_defs[\reverb][\outBus],
@@ -115,8 +169,9 @@ m.waitForBoot({
         \roomSize, 0.5,
         \damping, 0.5,
         \mix, 0.5
-    ], \addToTail)); // Add to Tail of Root Node (Group 0)
+    ], \addToTail));
     
+
     m.sync;
 
 
@@ -160,11 +215,24 @@ m.waitForBoot({
 ~bFreqTri = Buffer.sendCollection(m, [200, 800]);
 ~bAmpTri  = Buffer.sendCollection(m, [0.25, 0.5]);
 
+// Routing Presets (Just Amps) matches sendIDs.size (5)
+~sw_dry  = Buffer.sendCollection(m, 0!sendIDs.size);     // No Sends
+~sw_verb = Buffer.sendCollection(m, [1.0, 0.5, 0, 0, 0]); // Main + Reverb
+
+
 x = Synth(\phasorSynth, [
     \freqTimeBuf, ~bTimeTri, \freqValBuf, ~bFreqTri, \freqSlideBuf, ~bSlideTime,
     \ampTimeBuf, ~bTimeTri, \ampValBuf, ~bAmpTri, \ampSlideBuf, ~bSlideTime,
-    \dur, 0.25, \loop, 0
+    \dur, 0.25, \loop, 0,
+    \out, 0,
+    \auxBusBuf, ~bAuxBusMap, // Global Bus Map
+    \auxAmpBuf, ~sw_dry      // Per-voice Send Levels
 ]);
+
+
+
+
+
 
 // 2. Looping (Siren - 0.5 seconds)
 x = Synth(\phasorSynth, [
