@@ -6,7 +6,8 @@ using namespace cv;
 using namespace std;
 
 ProcessorDenseFlow::ProcessorDenseFlow() {
-    m_dense_flow = FarnebackOpticalFlow::create();
+    m_dense_flow = DISOpticalFlow::create(DISOpticalFlow::PRESET_ULTRAFAST);
+    m_current_preset = 0;
     updateKernels();
 }
 
@@ -38,14 +39,28 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     if (m_erosion_size > 0) erode(blur, blur, m_er_element);
     if (m_dilation_size > 0) dilate(blur, blur, m_di_element);
 
-    // CRITICAL LEGACY MATCH:
-    // Legacy code did: src_blur_gray = src_gray; BEFORE flow calc.
-    // resetting the blur. Meaning flow was calculated on RAW GRAY.
-    // To match performance exactly:
-    cv::UMat flow_input = gray; // Use raw gray
+    // Use blurred image for better flow stability
+    cv::UMat flow_input = blur;
     
-    if (m_prev_frame.empty()) {
+    // Handle Preset Change
+    int desired_preset = m_preset.load();
+    if (desired_preset != m_current_preset) {
+        if (m_dense_flow) {
+            // Re-create to apply preset
+            m_dense_flow = DISOpticalFlow::create(desired_preset);
+            m_current_preset = desired_preset;
+            // Also need to reset history usually for DIS?
+            m_prev_frame.release(); 
+        }
+    }
+    
+    // Fix Crash: Resolution Change detection
+    if (m_prev_frame.empty() || m_prev_frame.size() != flow_input.size()) {
         m_prev_frame = flow_input.clone();
+        // Cannot compute flow on first frame or size mismatch
+        // Initialize output with black/zeros matching size
+        output = UMat::zeros(flow_input.size(), CV_8U);
+        m_display_output = output;
         return;
     }
 

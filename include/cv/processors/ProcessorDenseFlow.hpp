@@ -18,6 +18,15 @@ public:
     std::vector<Parameter> getParameters() override{
         std::vector<Parameter> params;
         
+        params.push_back({
+            "/flow/preset", "DIS Preset (0: Ultrafast, 1: Fast, 2: Medium).", 
+            [this](const auto& v) { 
+                int p = v.getInt();
+                if(p < 0) p = 0; if(p > 2) p = 2;
+                m_preset = p;
+            },
+            ParamType::INT, nullptr, [this]() { return m_preset.load(); }, 0.0f, 2.0f
+        });
 
         params.push_back({
             "/gauss/sigma", "Set Gaussian blur sigma.", 
@@ -57,7 +66,7 @@ public:
     }
 
 private:
-    cv::Ptr<cv::DenseOpticalFlow> m_dense_flow;
+    cv::Ptr<cv::DISOpticalFlow> m_dense_flow;
     
     cv::UMat m_prev_frame;
     cv::UMat m_resized;
@@ -75,6 +84,8 @@ private:
     // Params
     std::atomic<bool> m_invert{false};
     std::atomic<double> m_thresh{30.0}; // Flow magnitude threshold
+    std::atomic<int> m_preset{0}; // 0 = Ultrafast
+    int m_current_preset = -1; // Internal tracking to trigger update
     
     // Blur for input
     std::atomic<int> m_gauss_sigma{3};
