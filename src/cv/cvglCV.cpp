@@ -117,18 +117,17 @@ std::pair<cv::UMat, cv::UMat> cvglCV::preprocess(const cv::UMat &input_frame)
         // Pass the ALREADY RESIZED image to the processor.
         proc->process(resized_input, output);
 
-        // Update display output (what the user sees in Inspector)
+        // Update display output (what the user sees in Inspector / Mask)
         cv::UMat disp = proc->getDisplayImage();
         
         if(!disp.empty()) {
-            setDisplayOutput(disp);
-            display_ret = disp; // Return this for the main view
-        } else {
-            display_ret = resized_input; // Fallback
+            setMaskFrame(disp);
         }
-    } else {
-        display_ret = resized_input; // No processor, show input
     }
+    
+    // Always return the FULL RESOLUTION input frame for the main video display.
+    // The processor output is routed to the Mask/Inspector via setDisplayOutput.
+    display_ret = input_frame;
     
     return {output, display_ret};
 }
@@ -634,40 +633,44 @@ void cvglCV::analysisTracking(AnalysisData &data, const AnalysisData &prev_data)
   }
 }
 
-void cvglCV::getDisplayOutput(cv::OutputArray out)
+// --- Mask Frame Management ---
+// Used for displaying the processor's output (e.g. threshold, flow) as a mask overlay
+
+void cvglCV::getMaskFrame(cv::OutputArray out)
 {
   std::lock_guard<std::mutex> lock(m_lock);
-  if (!display_output.empty())
+  if (!m_mask_frame.empty())
   {
-    display_output.copyTo(out);
+    m_mask_frame.copyTo(out);
   }
 }
 
-void cvglCV::setDisplayOutput(const cv::UMat &input)
+void cvglCV::setMaskFrame(const cv::UMat &input)
 {
   std::lock_guard<std::mutex> lock(m_lock);
   if (input.empty())
     return;
 
+  // Convert to 3-channel BGR for consistent texture upload
   if (input.channels() == 1)
   {
-    cv::cvtColor(input, display_output, cv::COLOR_GRAY2BGR);
+    cv::cvtColor(input, m_mask_frame, cv::COLOR_GRAY2BGR);
   }
   else if (input.channels() == 3)
   {
-    input.copyTo(display_output);
+    input.copyTo(m_mask_frame);
   }
   else if (input.channels() == 4)
   {
-    cv::cvtColor(input, display_output, cv::COLOR_BGRA2BGR);
+    cv::cvtColor(input, m_mask_frame, cv::COLOR_BGRA2BGR);
   }
 }
 
-void cvglCV::setDisplayOutput(const cv::Mat &input)
+void cvglCV::setMaskFrame(const cv::Mat &input)
 {
   if (input.empty())
     return;
   cv::UMat umat;
   input.copyTo(umat);
-  setDisplayOutput(umat); // Calling the UMat overload which handles locking
+  setMaskFrame(umat); // Calling the UMat overload which handles locking
 }

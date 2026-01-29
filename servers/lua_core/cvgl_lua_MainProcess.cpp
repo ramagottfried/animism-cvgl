@@ -622,55 +622,57 @@ void cvgl_lua_MainProcess::draw()
   else if (m_scene)
   {
     if (m_draw_frame)
-  {
-    // --- NO LOCK NEEDED FOR TEXTURE UPDATE ---
-    // We are reading from the front buffer, which is now local to this thread.
-    const cv::UMat &display_frame = cvglCV::getDisplayFrame();
-    if (!display_frame.empty())
     {
-      // static int draw_count = 0;
-      // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " << display_frame.size() << std::endl;
-      m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
-    } else {
-        // static int empty_count = 0;
-        // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" << std::endl;
-    }
-
-    // Handle mask texture based on geometry freshness
-    if (!m_geometry_is_stale)
-    {
-      // Geometry is fresh - re-enable mask if we disabled it due to staleness
-      if (m_mask_disabled_for_staleness)
+      // --- NO LOCK NEEDED FOR TEXTURE UPDATE ---
+      // We are reading from the front buffer, which is now local to this thread.
+      const cv::UMat &display_frame = cvglCV::getDisplayFrame();
+      if (!display_frame.empty())
       {
-        m_scene->setEnabled(cvglScene::object::Mask, true);
-        m_mask_disabled_for_staleness = false;
+        // static int draw_count = 0;
+        // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " << display_frame.size() << std::endl;
+        m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
+      } else {
+          // static int empty_count = 0;
+          // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" << std::endl;
       }
 
-      // Update mask texture if mask is enabled
-      if (m_scene->isMaskEnabled())
+      // Handle mask texture based on geometry freshness
+      if (!m_geometry_is_stale)
       {
-        cv::UMat display_output;
-        cvglCV::getDisplayOutput(display_output);
-        if (!display_output.empty())
+        // Geometry is fresh - re-enable mask if we disabled it due to staleness
+        if (m_mask_disabled_for_staleness)
         {
-          m_scene->setTexture(cvglScene::object::Mask, display_output.getMat(cv::ACCESS_READ));
+          m_scene->setEnabled(cvglScene::object::Mask, true);
+          m_mask_disabled_for_staleness = false;
+        }
+
+        // Update mask texture if mask is enabled
+        if (m_scene->isMaskEnabled())
+        {
+          cv::UMat mask_frame_local;
+          cvglCV::getMaskFrame(mask_frame_local);
+          if (!mask_frame_local.empty())
+          {
+            m_scene->setTexture(cvglScene::object::Mask, mask_frame_local.getMat(cv::ACCESS_READ));
+          }
         }
       }
-    }
-    else
-    {
-      // Geometry is stale - temporarily disable mask to prevent flash
-      if (m_scene->isMaskEnabled())
+      else
       {
-        m_scene->setEnabled(cvglScene::object::Mask, false);
-        m_mask_disabled_for_staleness = true;
+        // Geometry is stale - temporarily disable mask to prevent flash
+        if (m_scene->isMaskEnabled())
+        {
+          m_scene->setEnabled(cvglScene::object::Mask, false);
+          m_mask_disabled_for_staleness = true;
+        }
       }
+
     }
 
-  }
-
-  if (m_scene)
-    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+    if (m_scene){
+      m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+    }
+    
   } // End of !m_draw_black
 
   m_gui.beginFrame();

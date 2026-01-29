@@ -37,7 +37,7 @@ public:
   cvglCV(); // Defined in cpp
 
   cv::UMat m_frame_back, m_frame_front;
-  cv::UMat display_output;
+  cv::UMat m_mask_frame;
   // src_color_sized, sob removed (handled by Processor internally)
 
   // Mutex for swapping/accessing buffers
@@ -55,10 +55,10 @@ public:
   cv::UMat &getCaptureFrame();
   void signalFrameReady();
 
-  // Display Output Management
-  void setDisplayOutput(const cv::UMat &input);
-  void setDisplayOutput(const cv::Mat &input);
-  void getDisplayOutput(cv::OutputArray out);
+  // Mask Frame Access (Used for Mask Texture)
+  void setMaskFrame(const cv::UMat &input);
+  void setMaskFrame(const cv::Mat &input);
+  void getMaskFrame(cv::OutputArray out);
 
   // Allow GUI to inspect active processor
   ICVProcessor* getActiveProcessor() const { return m_active_processor; }

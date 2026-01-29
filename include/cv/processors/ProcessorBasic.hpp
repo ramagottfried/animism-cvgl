@@ -12,8 +12,7 @@ public:
     void process(const cv::UMat& input, cv::UMat& output) override;
     void getPixStats(AnalysisData& data) override;
     std::string getName() const override { return "Standard"; }
-    // cv::UMat getDisplayImage() const override { return m_threshold_output; }
-    cv::UMat getDisplayImage() const override { return cv::UMat(); } // Default to showing video input, not threshold
+    cv::UMat getDisplayImage() const override { return m_threshold_output; }
 
     
     std::vector<Parameter> getParameters() override
