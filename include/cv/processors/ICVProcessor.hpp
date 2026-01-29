@@ -1,0 +1,53 @@
+#pragma once
+
+#include "IControllable.hpp"
+#include "cvglAnalysisData.hpp"
+#include <opencv2/core.hpp>
+#include <string>
+
+/**
+ * @class ICVProcessor
+ * @brief Interface for computer vision preprocessing strategies.
+ * 
+ * Each processor implements a specific algorithm (Standard, Background Diff, Canny, Optical Flow)
+ * and manages its own parameters and state.
+ */
+class ICVProcessor : public IControllable {
+public:
+    virtual ~ICVProcessor() = default;
+
+    /**
+     * @brief Apply the processing algorithm to the input frame.
+     * @param input The raw input frame (usually grayscale or color, depending on needs).
+     * @param output The processed frame (usually binary or grayscale) ready for contour analysis.
+     */
+    virtual void process(const cv::UMat& input, cv::UMat& output) = 0;
+
+    /**
+     * @brief Calculate pixel statistics for the detected contours.
+     * @param data The AnalysisData structure containing contour information to be populated.
+     */
+    virtual void getPixStats(AnalysisData& data) = 0;
+
+    /**
+     * @brief Get the unique name of this processor (e.g. "Basic", "Difference").
+     */
+    virtual std::string getName() const = 0;
+
+    /**
+     * @brief Optional reset for stateful processors (e.g. background subtraction).
+     */
+    virtual void reset() {}
+
+    /**
+     * @brief Get the image to be displayed in the GUI (e.g. thresholded view).
+     */
+    virtual cv::UMat getDisplayImage() const { return cv::UMat(); }
+
+protected:
+    /**
+     * @brief Helper to calculate pixel statistics across multiple layers.
+     * This replaces the old generic getStats function.
+     */
+    static void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
+};

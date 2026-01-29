@@ -62,54 +62,40 @@ MapOSC AnalysisData::getOSC() const
     osc.addMessage("/noteOff/prev/idx", noteOff_prev_idx);
 
 
-    vector<int> idx(ncontours);
-    vector<double> pix_0_mean(ncontours);
-    vector<double> pix_1_mean(ncontours);
-    vector<double> pix_2_mean(ncontours);
-
-    vector<double> pix_0_var(ncontours);
-    vector<double> pix_1_var(ncontours);
-    vector<double> pix_2_var(ncontours);
-
-    vector<double> pix_0_max(ncontours);
-    vector<double> pix_1_max(ncontours);
-    vector<double> pix_2_max(ncontours);
-
-    vector<double> pix_0_std(ncontours);
-    vector<double> pix_1_std(ncontours);
-    vector<double> pix_2_std(ncontours);
-
-    for( size_t i=0; i<ncontours; i++)
-    {
-        idx[i] = i;
-        pix_0_mean[i] = pix_channel_stats[i][0].mean;
-        pix_1_mean[i] = pix_channel_stats[i][1].mean;
-        pix_2_mean[i] = pix_channel_stats[i][2].mean;
-        pix_0_var[i] = pix_channel_stats[i][0].variance;
-        pix_1_var[i] = pix_channel_stats[i][1].variance;
-        pix_2_var[i] = pix_channel_stats[i][2].variance;
-        pix_0_max[i] = pix_channel_stats[i][0].max;
-        pix_1_max[i] = pix_channel_stats[i][1].max;
-        pix_2_max[i] = pix_channel_stats[i][2].max;
-
-        pix_0_std[i] = sqrt(pix_0_var[i]) * 0.3921568627;
-        pix_1_std[i] = sqrt(pix_1_var[i]);
-        pix_2_std[i] = sqrt(pix_2_var[i]);
-    }
-
+    std::vector<int> idx(ncontours);
+    for(size_t i=0; i<ncontours; ++i) idx[i] = (int)i;
     osc.addMessage("/idx", idx);
 
-    osc.addMessage("/pix/l/mean", pix_0_mean );
-    osc.addMessage("/pix/a/mean", pix_1_mean );
-    osc.addMessage("/pix/b/mean", pix_2_mean );
-
-    osc.addMessage("/pix/l/mean", pix_0_var );
-    osc.addMessage("/pix/a/mean", pix_1_var );
-    osc.addMessage("/pix/b/mean", pix_2_var );
-
-    osc.addMessage("/pix/l/std", pix_0_std );
-    osc.addMessage("/pix/a/std", pix_1_std );
-    osc.addMessage("/pix/b/std", pix_2_std );
+    // Dynamic Layer Stats
+    for(size_t k = 0; k < layer_names.size(); ++k) {
+        std::string name = layer_names[k];
+        
+        std::vector<double> means(ncontours);
+        std::vector<double> vars(ncontours);
+        // std::vector<double> mins(ncontours);
+        std::vector<double> maxs(ncontours);
+        std::vector<double> stds(ncontours);
+        
+        for(size_t i = 0; i < ncontours; ++i) {
+            if(k < pix_channel_stats[i].size()) {
+                const auto& s = pix_channel_stats[i][k];
+                means[i] = s.mean;
+                vars[i] = s.variance;
+                maxs[i] = s.max;
+                stds[i] = std::sqrt(s.variance);
+            } else {
+                means[i] = 0;
+                vars[i] = 0;
+                maxs[i] = 0;
+                stds[i] = 0;
+            }
+        }
+        
+        osc.addMessage("/pix/" + name + "/mean", means);
+        osc.addMessage("/pix/" + name + "/var", vars);
+        osc.addMessage("/pix/" + name + "/max", maxs);
+        osc.addMessage("/pix/" + name + "/std", stds);
+    }
 
 
     return osc;

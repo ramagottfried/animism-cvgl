@@ -38,6 +38,7 @@ struct AnalysisData
   // vector 2: stats for each input channel
   // note: a focus channel is added for the focus mean for each contour
   std::vector<std::vector<PixStats>> pix_channel_stats;
+  std::vector<std::string> layer_names; // Names of the analysis layers (e.g. "red", "flow_x")
 
   std::vector<cv::Point2f> centroids;
 

@@ -10,10 +10,25 @@
  * @brief Describes a single, OSC-controllable parameter, linking its
  * address, a description, and the function to set its value.
  */
+enum class ParamType {
+    FLOAT,
+    INT,
+    BOOL,
+    TRIGGER
+};
+
 struct Parameter {
     std::string address;
     std::string description;
     std::function<void(const OSCAtomVector&)> setter;
+    
+    // UI Metadata
+    ParamType type = ParamType::FLOAT;
+    std::function<float()> getter_float; // For FLOAT/BOOL
+    std::function<int()> getter_int;     // For INT
+    
+    float min_val = 0.0f;
+    float max_val = 1.0f;
 };
 
 /**

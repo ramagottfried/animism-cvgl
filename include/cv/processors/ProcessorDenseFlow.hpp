@@ -1,0 +1,72 @@
+#pragma once
+
+#include "ICVProcessor.hpp"
+#include <opencv2/video/tracking.hpp>
+#include <atomic>
+
+class ProcessorDenseFlow : public ICVProcessor {
+public:
+    ProcessorDenseFlow();
+    ~ProcessorDenseFlow() override = default;
+
+    void process(const cv::UMat& input, cv::UMat& output) override;
+    void getPixStats(AnalysisData& data) override;
+    std::string getName() const override { return "DenseFlow"; }
+    cv::UMat getDisplayImage() const override { return m_display_output; }
+    void reset() override;
+
+    std::vector<Parameter> getParameters() override{
+        std::vector<Parameter> params;
+        
+
+        params.push_back({
+            "/thresh", "Set Flow Magnitude Threshold.", 
+            [this](const auto& v) { m_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 50.0f
+        });
+            
+        params.push_back({
+            "/gauss/sigma", "Set Gaussian blur sigma.", 
+            [this](const auto& v) { 
+                m_gauss_sigma = v.getInt(); 
+                m_gauss_ksize = m_gauss_sigma * 5; 
+            },
+            ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
+        });
+
+        return params;
+    }
+
+private:
+    cv::Ptr<cv::DenseOpticalFlow> m_dense_flow;
+    
+    cv::UMat m_prev_frame;
+    cv::UMat m_resized;
+    
+    // output for contour analysis
+    cv::UMat m_threshold_output;
+
+    // display / internal
+    cv::UMat m_display_output;
+    
+    // pixel stats channels
+    cv::UMat m_flow;
+    cv::UMat m_sob; 
+    
+    // Params
+    std::atomic<bool> m_invert{false};
+    std::atomic<double> m_thresh{30.0}; // Flow magnitude threshold
+    
+    // Blur for input
+    std::atomic<int> m_gauss_sigma{3};
+    std::atomic<int> m_gauss_ksize{15};
+    
+    // Morph
+    cv::Mat m_er_element;
+    cv::Mat m_di_element;
+    int m_erosion_size = 0;
+    int m_dilation_size = 0;
+    
+    void updateKernels();
+};

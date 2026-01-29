@@ -62,6 +62,9 @@ private:
   void processGeometry(AnalysisData &data) override;
 
   void analysisToGL(const AnalysisResults &analysis);
+  
+  // Implementation of IControllable
+  std::vector<Parameter> getParameters() override;
 
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);

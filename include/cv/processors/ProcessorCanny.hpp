@@ -1,0 +1,82 @@
+#pragma once
+
+#include "ICVProcessor.hpp"
+#include <opencv2/imgproc.hpp>
+#include <atomic>
+
+class ProcessorCanny : public ICVProcessor {
+public:
+    ProcessorCanny();
+    ~ProcessorCanny() override = default;
+
+    void process(const cv::UMat& input, cv::UMat& output) override;
+    void getPixStats(AnalysisData& data) override;
+    
+    std::string getName() const override { return "Canny"; }
+    cv::UMat getDisplayImage() const override { return m_edge_output; }
+    std::vector<Parameter> getParameters() override {
+        std::vector<Parameter> params;
+        
+
+        params.push_back({
+            "/canny/min", "Set Canny min threshold.", 
+            [this](const auto& v) { m_min_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return m_min_thresh.load(); }, nullptr, 0.0f, 255.0f
+        });
+            
+        params.push_back({
+            "/canny/max", "Set Canny max threshold.", 
+            [this](const auto& v) { m_max_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return m_max_thresh.load(); }, nullptr, 0.0f, 255.0f
+        });
+
+        params.push_back({
+            "/thresh", "Set post-Canny threshold.", 
+            [this](const auto& v) { m_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 255.0f
+        });
+
+        params.push_back({
+            "/invert", "Invert input.", 
+            [this](const auto& v) { m_invert = v.getInt() > 0; },
+            ParamType::BOOL,
+            [this]() { return m_invert.load() ? 1.0f : 0.0f; }
+        });
+            
+        params.push_back({
+            "/gauss/sigma", "Set Gaussian blur sigma.", 
+            [this](const auto& v) { 
+                m_gauss_sigma = v.getInt(); 
+                m_gauss_ksize = m_gauss_sigma * 5; 
+            },
+            ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
+        });
+        
+        return params;
+    }
+
+private:
+    // output for contour analysis
+    cv::UMat m_threshold_output;
+
+    // display / internal
+    cv::UMat m_edge_output;
+    
+    // pixel stats channels
+    cv::UMat m_resized;
+    
+    cv::Mat m_er_element;
+    // Parameters
+    // Legacy Canny used shared params for logic AFTER Canny (Blur->Thresh)
+    std::atomic<float> m_min_thresh{50.0f};
+    std::atomic<float> m_max_thresh{150.0f};
+    
+    std::atomic<bool> m_invert{false}; // Legacy invert happens on src_gray
+    std::atomic<double> m_thresh{100.0}; // Threshold after Canny
+    
+    std::atomic<int> m_gauss_sigma{5};
+    std::atomic<int> m_gauss_ksize{25};
+};

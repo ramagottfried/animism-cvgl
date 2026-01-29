@@ -28,6 +28,10 @@ using json = nlohmann::json;
 using namespace std;
 using namespace cvgl;
 
+#ifdef BOOL
+#undef BOOL
+#endif
+
 // --- Core Lifecycle & Setup Methods ---
 
 
@@ -140,6 +144,16 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   cvglUDPServer::sendRawBufferTo(freeAllBuf.data(), freeAllBuf.size(), m_sc_ip, m_sc_port);
 
   m_gui.init(context.getWindow());
+  
+  // Populate Config Info for GUI
+  m_gui.setConfig(appConfig);
+  
+  // Register GUI Controllables (Must be done in Main Thread)
+  m_gui.setCV(this); 
+  m_gui.registerControllable("Main / CV", this);
+  if (m_scene) {
+      m_gui.registerControllable("Scene / Shaders", m_scene.get());
+  }
 
   return true;
 }
@@ -158,6 +172,52 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
       it->second(val);
     }
   }
+}
+
+std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
+{
+    // 1. Get Base CV Parameters
+    std::vector<Parameter> params = cvglCV::getParameters();
+
+    // 2. Add Main Process Parameters
+    params.push_back({"/video/enable", "Enable/disable video frame rendering.",
+                      [this](const auto &v) { m_draw_frame = v.getInt() > 0; },
+                      ParamType::BOOL,
+                      [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+
+    params.push_back({"/analysis/resize", "Set the CV analysis resize factor. (Alias: /resize_scale)",
+                      [this](const auto &v) { m_resize = v.getFloat(); },
+                      ParamType::FLOAT,
+                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+
+    params.push_back({"/video/black", "Render a black screen.",
+                      [this](const auto &v) { m_draw_black = v.getInt() > 0; },
+                      ParamType::BOOL,
+                      [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+
+    float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
+    params.push_back({"/use/camera", "Switch to a different camera source by ID.",
+                      [this](const auto &v) { useCameraID(v.getInt()); },
+                      ParamType::INT,
+                      nullptr,
+                      [this]() { return m_use_camera_id.load(); }, 0.0f, max_cam_id});
+
+    params.push_back({"/video/movie/frame", "Set frame number for the active video player.",
+                      [this](const auto &v) {
+                        int cam_id = m_use_camera_id.load();
+                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
+                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
+                                  m_camera_providers[cam_id])) {
+                            int frame = std::max(0, v.getInt());
+                            player->setFrame(static_cast<size_t>(frame));
+                          }
+                        }
+                      },
+                      ParamType::INT,
+                      nullptr,
+                      [](){ return 0; }, 0.0f, 10000.0f});
+
+    return params;
 }
 
 void cvgl_lua_MainProcess::initMainParamHandlers()
@@ -181,29 +241,6 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     auto params = controllable->getParameters();
     all_params.insert(all_params.end(), params.begin(), params.end());
   }
-
-  // Add handlers that are specific to MainProcess itself.
-  all_params.push_back({"/video/enable", "Enable/disable video frame rendering.",
-                        [this](const auto &v) { m_draw_frame = v.getInt() > 0; }});
-  all_params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
-                        [this](const auto &v) { m_resize = v.getFloat(); }});
-  all_params.push_back({"/resize_scale", "Alias for /analysis/resize.",
-                        [this](const auto &v) { m_resize = v.getFloat(); }});
-  all_params.push_back({"/video/black", "Render a black screen.",
-                        [this](const auto &v) { m_draw_black = v.getInt() > 0; }});
-  all_params.push_back({"/use/camera", "Switch to a different camera source by ID.",
-                        [this](const auto &v) { useCameraID(v.getInt()); }});
-  all_params.push_back({"/video/movie/frame", "Set frame number for the active video player.",
-                        [this](const auto &v) {
-                          int cam_id = m_use_camera_id.load();
-                          if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
-                            if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
-                                    m_camera_providers[cam_id])) {
-                              int frame = std::max(0, v.getInt());
-                              player->setFrame(static_cast<size_t>(frame));
-                            }
-                          }
-                        }});
 
   // Now, build the fast lookup map for the dispatcher from the collected
   // parameters.
@@ -332,17 +369,35 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       setMainParams(cvSettings);
     }
 
-    // 4. Create the analysis snapshot from this local data.
-    cv::UMat threshold_snapshot = cvglCV::preprocess(processed_display_frame);
+    // 4. Preprocess (Unlocked - heavy work)
+    // Returns {Analysis Threshold, Display Image}
+    // We do NOT need to lock frame_lock here because preprocess calculates new images
+    // and does not touch m_frame_back directly anymore.
+    auto pre_result = cvglCV::preprocess(processed_display_frame);
+    
+    cv::UMat threshold_snapshot = pre_result.first;
+    cv::UMat display_snapshot = pre_result.second;
 
-    // 3. Perform the single, fast, synchronized handoff to the CV back buffer.
-    {
-      std::unique_lock<std::mutex> lock(m_frame_lock); // Accessing protected member from cvglCV
-      m_frame_back = processed_display_frame;
+    // 5. Update Back Buffer (Locked - fast)
+    
+    // Prepare the final display frame outside the lock
+    cv::UMat final_display_frame;
+    if (display_snapshot.channels() == 1) {
+         cv::cvtColor(display_snapshot, final_display_frame, cv::COLOR_GRAY2BGR);
+    } else if (!display_snapshot.empty()) {
+         final_display_frame = display_snapshot;
+    } else {
+         final_display_frame = processed_display_frame;
     }
 
-    // 4. Signal other threads and launch analysis. This happens after the lock
-    // is released.
+    {
+        std::unique_lock<std::mutex> lock(m_frame_lock);
+        // Fast pointer swap/assignment
+        m_frame_back = final_display_frame;
+    }
+    
+    cvglCV::signalFrameReady();
+    m_new_frame = true;
     cvglCV::signalFrameReady();
     m_new_frame = true;
 
@@ -548,31 +603,37 @@ void cvgl_lua_MainProcess::draw()
   // This part now runs every single loop, ensuring a smooth display
   // even if the camera stutters. It uses the last-known good data.
 
-  if (!context.isActive() || !m_scene)
+  if (!context.isActive())
   {
     // Still need to poll events even if not drawing.
     context.drawAndPoll();
     return;
   }
+  
+  // NOTE: m_scene check moved inside generic render block below to prevent skipping GUI
 
   context.bindDefaultFramebuffer();
   context.clear();
 
   if (m_draw_black)
   {
-    context.drawAndPoll();
-    m_new_frame = false;
-    return;
+     // Skip scene rendering, but continue to GUI
   }
-
-  if (m_draw_frame)
+  else if (m_scene)
+  {
+    if (m_draw_frame)
   {
     // --- NO LOCK NEEDED FOR TEXTURE UPDATE ---
     // We are reading from the front buffer, which is now local to this thread.
     const cv::UMat &display_frame = cvglCV::getDisplayFrame();
     if (!display_frame.empty())
     {
+      // static int draw_count = 0;
+      // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " << display_frame.size() << std::endl;
       m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
+    } else {
+        // static int empty_count = 0;
+        // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" << std::endl;
     }
 
     // Handle mask texture based on geometry freshness
@@ -608,7 +669,9 @@ void cvgl_lua_MainProcess::draw()
 
   }
 
-  m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+  if (m_scene)
+    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+  } // End of !m_draw_black
 
   m_gui.beginFrame();
   m_gui.drawInspector(m_unified_bundle_front);

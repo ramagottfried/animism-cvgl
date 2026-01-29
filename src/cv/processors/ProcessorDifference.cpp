@@ -1,0 +1,115 @@
+#include "cv/processors/ProcessorDifference.hpp"
+#include <opencv2/imgproc.hpp>
+
+using namespace cv;
+using namespace std;
+
+ProcessorDifference::ProcessorDifference() {
+    updateKernels();
+}
+
+void ProcessorDifference::reset() {
+    m_prev_frame.release();
+}
+
+void ProcessorDifference::updateKernels() {
+    m_er_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * m_erosion_size + 1, 2 * m_erosion_size + 1), Point(m_erosion_size, m_erosion_size));
+    m_di_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * m_dilation_size + 1, 2 * m_dilation_size + 1), Point(m_dilation_size, m_dilation_size));
+}
+
+void ProcessorDifference::process(const UMat& input, UMat& output) {
+    if (input.empty()) return;
+
+    input.copyTo(m_resized);
+    
+    if (m_prev_frame.empty()) {
+        m_prev_frame = m_resized.clone();
+        // Return blank or current? User wants diff, so first frame has no diff.
+        output = UMat::zeros(m_resized.size(), CV_8UC1);
+        m_threshold_output = output; 
+        return;
+    }
+    
+    // Legacy Logic: subtract(prev, current)
+    // Note: this is directional/signed (clamped to 0).
+    // Use member m_diff
+    absdiff(m_resized, m_prev_frame, m_diff);
+    
+    // Update prev frame with CURRENT frame (for next iteration)
+    m_prev_frame = m_resized.clone();
+    
+    // Convert diff to local gray for processing
+    cv::UMat gray;
+    cvtColor(m_diff, gray, COLOR_RGB2GRAY);
+    
+    // Invert?
+    if (m_invert.load()) {
+        bitwise_not(gray, gray);
+    }
+    
+    // Color Space Conversion for Stats (on m_resized)
+    switch (m_color_mode) {
+    case 1:
+        cvtColor(m_resized, m_resized, COLOR_BGR2HLS_FULL);
+        break;
+    case 2:
+        cvtColor(m_resized, m_resized, COLOR_BGR2Lab);
+        break;
+    default:
+        break;
+    }
+    
+    // Blur
+    int k = m_gauss_ksize.load();
+    if (k % 2 == 0) k++; 
+    GaussianBlur(gray, gray, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
+
+    // Morphology
+    // Morphology
+    if (m_erosion_size > 0) erode(gray, gray, m_er_element);
+    if (m_dilation_size > 0) dilate(gray, gray, m_di_element);
+    
+    // Threshold
+    threshold(gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
+    
+    // Sobel
+    Sobel(gray, m_sob, CV_32F, 1, 1);
+
+    output = m_threshold_output;
+}
+
+void ProcessorDifference::getPixStats(AnalysisData& data) {
+    if (m_resized.empty()) return;
+
+    std::vector<cv::UMat> layers;
+    std::vector<std::string> names;
+    
+    // Split color image
+    std::vector<cv::UMat> channels;
+    cv::split(m_resized, channels);
+    
+    // Assign names based on color mode
+    if (m_color_mode == 0) { // BGR
+        names = {"b", "g", "r"};
+    } else if (m_color_mode == 1) { // HLS
+        names = {"h", "l", "s"};
+    } else { // Lab (default)
+        // Lab channel order in OpenCV is L, a, b
+        names = {"l", "a", "b"};
+    }
+    
+    // Add color channels
+    for(size_t i=0; i<channels.size(); ++i) {
+        layers.push_back(channels[i]);
+    }
+    
+    if (!m_sob.empty()) {
+        layers.push_back(m_sob);
+        names.push_back("sobel");
+    }
+    
+    measureStats(data, layers, names);
+}
+

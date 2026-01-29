@@ -1,6 +1,7 @@
 #include "cvglGUI.hpp"
 #include <iostream>
 #include <algorithm> // for sort
+#include "cvglCV.hpp" // For cvglCV and IControllable (ParamType)
 
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
@@ -55,6 +56,40 @@ void cvglGUI::shutdown()
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
         m_initialized = false;
+    }
+}
+
+void cvglGUI::setConfig(const AppConfig& config) 
+{ 
+    m_config = config; 
+    
+    m_parsed_cameras.clear();
+    int c_idx = 0;
+    for (const auto& element : m_config.camera_configs) {
+        CameraEntry info;
+        info.id = c_idx++;
+        
+        if (element.contains("name")) info.name = element["name"].get<std::string>();
+        if (element.contains("type")) info.type = element["type"].get<std::string>();
+        if (element.contains("id")) info.hw_id = element["id"].get<int>();
+        if (element.contains("path")) info.path = element["path"].get<std::string>();
+        
+        // Fallback Name Generation
+        if (info.name.empty()) {
+            if (info.type == "decklink") {
+                info.name = "DeckLink " + std::to_string(info.hw_id);
+            } else if (info.type == "cv") {
+                info.name = "OpenCV " + std::to_string(info.hw_id);
+            } else if (info.type == "movie") {
+                std::string p = info.path;
+                size_t lastSep = p.find_last_of("/\\");
+                info.name = (lastSep != std::string::npos) ? p.substr(lastSep + 1) : p;
+            } else {
+                info.name = info.type;
+            }
+        }
+        
+        m_parsed_cameras.push_back(info);
     }
 }
 
@@ -148,6 +183,110 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         
         // Update state
         m_last_display_size = displaySize;
+
+        // --- Parameter Sections ---
+        ImGui::SeparatorText("Parameters");
+        
+        auto drawParams = [this](const std::vector<Parameter>& params) {
+            for (const auto& p : params) {
+                // Use address as unique ID label
+                // User requested using OSC names for display labels
+                std::string label = p.address + "##" + p.address;
+                
+                if (p.type == ParamType::FLOAT) {
+                    if (p.getter_float) {
+                        float val = p.getter_float();
+                        if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
+                            OSCAtomVector args;
+                            args.appendValue(val);
+                            p.setter(args);
+                        }
+                    }
+                } else if (p.type == ParamType::INT) {
+                    if (p.getter_int) {
+                        int val = p.getter_int();
+                        
+                        // Special Handling for Camera Selection: Show Name
+                        if (p.address == "/use/camera") {
+                            // Debug: Check config size
+                            // static bool printed = false;
+                            // if (!printed) { std::cout << "GUI Config Cameras: " << m_parsed_cameras.size() << std::endl; printed = true; }
+
+                            std::string camName = "Unknown";
+                            bool found = false;
+                            if (!m_parsed_cameras.empty()) {
+                                for(const auto& c : m_parsed_cameras) {
+                                    if (c.id == val) { camName = c.name; found = true; break; }
+                                }
+                            }
+                            
+                            // Construct format string: "Value [Name]"
+                            char fmtBuf[64];
+                            snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
+
+                            // 1. Draw Slider with custom format
+                            if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
+                                 OSCAtomVector args;
+                                 args.appendValue(val);
+                                 p.setter(args);
+                            }
+                        } 
+                        else {
+                            // Standard Int Slider
+                            if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
+                                 OSCAtomVector args;
+                                 args.appendValue(val);
+                                 p.setter(args);
+                            }
+                        }
+                    }
+                } else if (p.type == ParamType::BOOL) {
+                    if (p.getter_float) {
+                        bool bVal = p.getter_float() > 0.5f;
+                        if (ImGui::Checkbox(label.c_str(), &bVal)) {
+                             OSCAtomVector args;
+                             args.appendValue(bVal ? 1.0f : 0.0f);
+                             p.setter(args);
+                        }
+                    }
+                }
+                
+                if (ImGui::IsItemHovered() && !p.description.empty()) {
+                    ImGui::SetTooltip("%s (%s)", p.description.c_str(), p.address.c_str());
+                }
+            }
+        };
+
+        // 1. Registered Sections (Main, Scene, etc.)
+        for(const auto& section : m_sections) {
+            if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                drawParams(section.ctrl->getParameters());
+            }
+        }
+
+        // 2. Active Processor (Dynamic)
+        if (m_cv && m_cv->getActiveProcessor()) {
+            if (ImGui::CollapsingHeader("Active Processor", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ICVProcessor* proc = m_cv->getActiveProcessor();
+                ImGui::TextDisabled("%s", proc->getName().c_str());
+                drawParams(proc->getParameters());
+            }
+        }
+        
+        // 3. Configuration & Info
+        if (ImGui::CollapsingHeader("Configuration")) {
+            ImGui::Text("OSC In: %d", m_config.osc_receive_port);
+            ImGui::Text("OSC Out: %s:%d", m_config.osc_send_ip.c_str(), m_config.osc_send_port);
+            ImGui::Text("SC Out: %s:%d", m_config.sc_ip.c_str(), m_config.sc_port);
+            
+            ImGui::Separator();
+            ImGui::TextDisabled("Cameras:");
+            for(const auto& cam : m_parsed_cameras) {
+                 ImGui::Text("[%d] %s (%s)", cam.id, cam.name.c_str(), cam.type.c_str());
+            }
+        }
+
+        ImGui::Separator();
 
         // --- Controls ---
         ImGui::Checkbox("Show Object Labels", &m_show_labels);
@@ -448,6 +587,16 @@ static void getPlotRange(const std::string& addr, float& outMin, float& outMax) 
     // --- Angles [0, 180/360] ---
     if (addr.find("/angle") != std::string::npos) {
         outMin = 0.0f; outMax = 360.0f; // Safe upper bound
+        return;
+    }
+
+    // --- Pixel Stats [0, 255] ---
+    if (addr.find("/pix/") != std::string::npos) {
+        // Most channels (R,G,B, L,A,B, S) are 0-255 in 8-bit.
+        // H is 0-180 but 0-255 covers it.
+        // Sobel/Flow might be float and smaller/larger, but 255 is a reasonable start
+        // compared to 0-1.
+        outMin = 0.0f; outMax = 255.0f;
         return;
     }
 

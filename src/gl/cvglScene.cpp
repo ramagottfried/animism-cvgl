@@ -341,35 +341,73 @@ std::vector<Parameter> cvglScene::getParameters()
 
         std::string address = "/" + base_address + "/" + def.address;
 
+        // Skip manually defined parameters to avoid invalid duplicates without type/getters
+        if (address == "/mask/invert") continue; 
+
         auto final_setter = def.setter_factory(drawable.attributes.get());
         final_params.push_back({address, def.description, final_setter});
       }
     }
   }
 
-  // Add handlers that are not tied to a specific shader, but to the object itself
-  final_params.push_back({"/contour/enable", "Enable/disable auto contour.", [this](const auto &v)
-                          { this->setEnabled(object::AutoContour, v.getInt() > 0); }});
-  final_params.push_back({"/hull/enable", "Enable/disable convex hull.", [this](const auto &v)
-                          { this->setEnabled(object::AutoHull, v.getInt() > 0); }});
+  // Add handlers handle that are not tied to a specific shader, but to the object itself
+  // We use [this] capture for getters and setters.
+  
+  final_params.push_back({"/contour/enable", "Enable/disable auto contour.", 
+                          [this](const auto &v) { this->setEnabled(object::AutoContour, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::AutoContour) ? (m_drawables.at(object::AutoContour).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
 
-  // Alias for filled hull enable, explicitly added here for clarity, though auto-gen might cover it if setter factory supports bools generically?
-  // Actually, the generic loop handles shader params (color, width), but 'enable' is on the Scene/Drawable itself.
-  final_params.push_back({"/hull/filled/enable", "Enable/disable filled convex hull.", [this](const auto &v)
-                          { this->setEnabled(object::AutoHullFilled, v.getInt() > 0); }});
+  final_params.push_back({"/hull/enable", "Enable/disable convex hull.", 
+                          [this](const auto &v) { this->setEnabled(object::AutoHull, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::AutoHull) ? (m_drawables.at(object::AutoHull).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+
+
+  final_params.push_back({"/hull/filled/enable", "Enable/disable filled convex hull.", 
+                          [this](const auto &v) { this->setEnabled(object::AutoHullFilled, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::AutoHullFilled) ? (m_drawables.at(object::AutoHullFilled).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+                          
   final_params.push_back({"/minrect/enable", "Enable/disable minimum area rectangle.",
-                          [this](const auto &v)
-                          { this->setEnabled(object::AutoMinRect, v.getInt() > 0); }});
+                          [this](const auto &v) { this->setEnabled(object::AutoMinRect, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::AutoMinRect) ? (m_drawables.at(object::AutoMinRect).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+                          
   final_params.push_back({"/defects/enable", "Enable/disable convexity defects.",
-                          [this](const auto &v)
-                          { this->setEnabled(object::Defects, v.getInt() > 0); }});
-  final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", [this](const auto &v)
-                          { this->setEnabled(object::Mask, v.getInt() > 0); }});
-
-  // --- Lua-driven drawable handlers ---
-  // lua_shape
-  final_params.push_back({"/lua_shape/enable", "Enable/disable lua shape.", [this](const auto &v)
-                          { this->setEnabled(object::LuaShape, v.getInt() > 0); }});
+                          [this](const auto &v) { this->setEnabled(object::Defects, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::Defects) ? (m_drawables.at(object::Defects).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+                          
+  final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", 
+                          [this](const auto &v) { this->setEnabled(object::Mask, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::Mask) ? (m_drawables.at(object::Mask).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+                          
+  final_params.push_back({"/mask/invert", "Invert the mask display (0=normal, 1=inverted).",
+                          [this](const auto &v) {
+                               // This needs to set the uniform on the mask attributes
+                               if (m_drawables.count(object::Mask) && m_drawables.at(object::Mask).shader_name == MaskOverlayShaderSpec::tag::Name) {
+                                   auto* attr = static_cast<MaskOverlayShaderSpec::Attributes *>(m_drawables.at(object::Mask).attributes.get());
+                                   attr->invert = v.getInt() > 0 ? 1.0f : 0.0f;
+                               }
+                          },
+                          ParamType::BOOL,
+                          [this]() { return getMaskInvert(); },
+                          nullptr, 0.0f, 1.0f});
+                          
+  // Lua Drawables
+  final_params.push_back({"/lua_shape/enable", "Enable/disable lua shape.", 
+                          [this](const auto &v) { this->setEnabled(object::LuaShape, v.getInt() > 0); },
+                          ParamType::BOOL,
+                          [this]() { return m_drawables.count(object::LuaShape) ? (m_drawables.at(object::LuaShape).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
   final_params.push_back(
       {"/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).", [this](const auto &v)
        {

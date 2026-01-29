@@ -17,7 +17,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/mask/invert"] = 0,
         ["/mask/color"] = {1, 0, 1, 0.8},
         ["/hull/enable"] = 0,
-        ["/contour/enable"] = 0,
+        ["/contour/enable"] = 1,
         ["/minrect/enable"] = 0
     })
 end

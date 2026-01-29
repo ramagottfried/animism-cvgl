@@ -181,6 +181,57 @@ static const struct luaL_Reg analysis_methods[] = {
     { "get_delta_centroid_x", l_analysis_get_delta_centroid_x },
     { "get_delta_centroid_y", l_analysis_get_delta_centroid_y },
     { "get_delta_centroid_dist", l_analysis_get_delta_centroid_dist },
+    
+    // Dynamic Layer Accessors
+    { "get_num_layers", [](lua_State* L) -> int {
+        const AnalysisData* data = check_analysis_data(L);
+        lua_pushinteger(L, data ? (int)data->layer_names.size() : 0);
+        return 1;
+    }},
+    { "get_layer_name", [](lua_State* L) -> int {
+        const AnalysisData* data = check_analysis_data(L);
+        int idx = luaL_checkinteger(L, 2) - 1;
+        if(data && idx >= 0 && idx < data->layer_names.size()) {
+            lua_pushstring(L, data->layer_names[idx].c_str());
+        } else {
+            lua_pushnil(L);
+        }
+        return 1;
+    }},
+    { "get_layer_stat_mean", [](lua_State* L) -> int {
+        const AnalysisData* data = check_analysis_data(L);
+        int l_idx = luaL_checkinteger(L, 2) - 1;
+        int c_idx = luaL_checkinteger(L, 3) - 1;
+        double val = 0;
+        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
+            val = data->pix_channel_stats[c_idx][l_idx].mean;
+        }
+        lua_pushnumber(L, val);
+        return 1;
+    }},
+    { "get_layer_stat_var", [](lua_State* L) -> int {
+        const AnalysisData* data = check_analysis_data(L);
+        int l_idx = luaL_checkinteger(L, 2) - 1;
+        int c_idx = luaL_checkinteger(L, 3) - 1;
+        double val = 0;
+        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
+            val = data->pix_channel_stats[c_idx][l_idx].variance;
+        }
+        lua_pushnumber(L, val);
+        return 1;
+    }},
+    { "get_layer_stat_max", [](lua_State* L) -> int {
+        const AnalysisData* data = check_analysis_data(L);
+        int l_idx = luaL_checkinteger(L, 2) - 1;
+        int c_idx = luaL_checkinteger(L, 3) - 1;
+        double val = 0;
+        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
+            val = data->pix_channel_stats[c_idx][l_idx].max;
+        }
+        lua_pushnumber(L, val);
+        return 1;
+    }},
+    
     { NULL, NULL } // Sentinel
 };
 

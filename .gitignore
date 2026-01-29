@@ -8,3 +8,9 @@ cmake-*
 .agent
 .vscode
 build-release
+CMakeFiles
+_deps
+CMakeCache.txt
+Makefile
+install_manifest.txt
+compile_commands.json
