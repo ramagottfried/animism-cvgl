@@ -20,19 +20,37 @@ public:
         
 
         params.push_back({
-            "/thresh", "Set Flow Magnitude Threshold.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 50.0f
-        });
-            
-        params.push_back({
             "/gauss/sigma", "Set Gaussian blur sigma.", 
             [this](const auto& v) { 
                 m_gauss_sigma = v.getInt(); 
                 m_gauss_ksize = m_gauss_sigma * 5; 
             },
             ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
+        });
+
+        params.push_back({
+            "/erosion", "Set erosion size.", 
+            [this](const auto& v) { 
+                m_erosion_size = v.getInt(); 
+                updateKernels(); 
+            },
+            ParamType::INT, nullptr, [this]() { return m_erosion_size; }, 0.0f, 10.0f
+        });
+            
+        params.push_back({
+            "/dilation", "Set dilation size.", 
+            [this](const auto& v) { 
+                m_dilation_size = v.getInt(); 
+                updateKernels(); 
+            },
+            ParamType::INT, nullptr, [this]() { return m_dilation_size; }, 0.0f, 10.0f
+        });
+
+        params.push_back({
+            "/thresh", "Set Flow Magnitude Threshold.", 
+            [this](const auto& v) { m_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 50.0f
         });
 
         return params;

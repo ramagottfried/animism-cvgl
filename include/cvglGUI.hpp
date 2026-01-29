@@ -40,6 +40,31 @@ public:
     void registerControllable(const std::string& name, class IControllable* ctrl) {
         m_sections.push_back({name, ctrl});
     }
+    
+    // Custom Callback for inserting app-specific UI into the Config section
+    void registerConfigCallback(std::function<void()> cb) { m_custom_config_draw = cb; }
+
+    // Camera Status for Display
+    struct CameraStatus {
+        std::string name;
+        int width = 0;
+        int height = 0;
+        bool found = false;
+        bool active = false;
+        int id = 0;
+    };
+    std::vector<CameraStatus> m_camera_statuses;
+    // Camera Runtime Info (Pushed from Main Process)
+    struct CameraRuntimeParams {
+        int id = 0;
+        int width = 0;
+        int height = 0;
+        bool active = false;
+        bool found = false;
+    };
+    void updateCameraStatus(const std::vector<CameraRuntimeParams>& runtime);
+
+    // Public State (Flags)
 
     // Public State (Flags)
     bool m_show_inspector = true; 
@@ -52,8 +77,8 @@ private:
 
     // Configuration Store
     AppConfig m_config;
-    
-    // Parsed Camera List (Internal)
+
+    // Parsed Camera List (Internal for Slider Labels)
     struct CameraEntry {
         int id;
         std::string name;
@@ -97,4 +122,6 @@ private:
 
     // CV Reference for Active Processor Access
     class cvglCV* m_cv = nullptr;
+    
+    std::function<void()> m_custom_config_draw;
 };

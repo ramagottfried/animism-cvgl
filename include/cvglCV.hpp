@@ -81,6 +81,7 @@ public:
 
   // setters
   std::vector<Parameter> getParameters() override;
+  std::vector<Parameter> getStrategyParams();
 
   inline size_t imageSize()
   {

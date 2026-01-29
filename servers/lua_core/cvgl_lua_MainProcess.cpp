@@ -149,11 +149,38 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_gui.setConfig(appConfig);
   
   // Register GUI Controllables (Must be done in Main Thread)
-  m_gui.setCV(this); 
-  m_gui.registerControllable("Main / CV", this);
+  m_gui.setCV(this);
+  
+  // 1. Register Main Control Params (Setup + Strategy Selection)
+  m_gui.registerControllable("Main", this);
+
+  // 2. Register CV Analysis Params (Tracking, Filtering)
+  // Use adapter to access the analysis parameters from cvglCV base
+  m_analysis_ctrl.param_cb = [this](){ return cvglCV::getParameters(); };
+  m_gui.registerControllable("CV Analysis", &m_analysis_ctrl);
   if (m_scene) {
       m_gui.registerControllable("Scene / Shaders", m_scene.get());
   }
+  
+  // Custom GUI Camera List
+  // Sync Camera Status to GUI (Send only runtime info, GUI handles names)
+  std::vector<cvglGUI::CameraRuntimeParams> camStatuses;
+  for (size_t i = 0; i < m_camera_providers.size(); ++i) {
+      cvglGUI::CameraRuntimeParams st;
+      st.id = (int)i;
+      
+      bool hasProvidor = (m_camera_providers[i] != nullptr);
+      if (hasProvidor) {
+           st.found = m_camera_providers[i]->hasCamera();
+           st.width = m_camera_providers[i]->getWidth();
+           st.height = m_camera_providers[i]->getHeight();
+           st.active = st.found; 
+      } else {
+           st.found = false;
+      }
+      camStatuses.push_back(st);
+  }
+  m_gui.updateCameraStatus(camStatuses);
 
   return true;
 }
@@ -176,25 +203,9 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
 
 std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
 {
-    // 1. Get Base CV Parameters
-    std::vector<Parameter> params = cvglCV::getParameters();
-
-    // 2. Add Main Process Parameters
-    params.push_back({"/video/enable", "Enable/disable video frame rendering.",
-                      [this](const auto &v) { m_draw_frame = v.getInt() > 0; },
-                      ParamType::BOOL,
-                      [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
-
-    params.push_back({"/analysis/resize", "Set the CV analysis resize factor. (Alias: /resize_scale)",
-                      [this](const auto &v) { m_resize = v.getFloat(); },
-                      ParamType::FLOAT,
-                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
-
-    params.push_back({"/video/black", "Render a black screen.",
-                      [this](const auto &v) { m_draw_black = v.getInt() > 0; },
-                      ParamType::BOOL,
-                      [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
-
+    std::vector<Parameter> params;
+    
+    // 1. Input Source Control
     float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
     params.push_back({"/use/camera", "Switch to a different camera source by ID.",
                       [this](const auto &v) { useCameraID(v.getInt()); },
@@ -217,6 +228,27 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                       nullptr,
                       [](){ return 0; }, 0.0f, 10000.0f});
 
+    // 2. Global Toggles
+    params.push_back({"/video/enable", "Enable/disable video frame rendering.",
+                      [this](const auto &v) { m_draw_frame = v.getInt() > 0; },
+                      ParamType::BOOL,
+                      [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+
+    params.push_back({"/video/black", "Render a black screen.",
+                      [this](const auto &v) { m_draw_black = v.getInt() > 0; },
+                      ParamType::BOOL,
+                      [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+
+    // 3. Analysis Configuration
+    params.push_back({"/analysis/resize", "Set the CV analysis resize factor. (Alias: /resize_scale)",
+                      [this](const auto &v) { m_resize = v.getFloat(); },
+                      ParamType::FLOAT,
+                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+
+    // 4. Strategy Selection (from Base)
+    std::vector<Parameter> strat = cvglCV::getStrategyParams();
+    params.insert(params.end(), strat.begin(), strat.end());
+
     return params;
 }
 
@@ -233,7 +265,8 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   if (m_scene)
     controllables.push_back(m_scene.get());
 
-  controllables.push_back(this); // For CV params, since MainProcess inherits cvglCV
+  controllables.push_back(this); // Main Params + Strategy Params
+  controllables.push_back(&m_analysis_ctrl); // CV Analysis Params
 
   // Discover all parameters from all subsystems and collect them.
   for (auto *controllable : controllables)

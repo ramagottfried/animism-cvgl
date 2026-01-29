@@ -93,6 +93,41 @@ void cvglGUI::setConfig(const AppConfig& config)
     }
 }
 
+void cvglGUI::updateCameraStatus(const std::vector<CameraRuntimeParams>& runtime)
+{
+    m_camera_statuses.clear();
+    
+    // We expect runtime indices to match config indices generally
+    // But we'll iterate up to the max of both
+    size_t count = std::max(runtime.size(), m_parsed_cameras.size());
+    
+    for(size_t i = 0; i < count; ++i) {
+        CameraStatus st;
+        st.id = (int)i;
+        
+        // 1. Get Static Name from Config (if available)
+        if (i < m_parsed_cameras.size()) {
+            st.name = m_parsed_cameras[i].name;
+        } else {
+            st.name = "Unknown Camera";
+        }
+        
+        // 2. Get Runtime Info (if available)
+        if (i < runtime.size()) {
+            const auto& r = runtime[i];
+            st.width = r.width;
+            st.height = r.height;
+            st.active = r.active;
+            st.found = r.found;
+        } else {
+            st.found = false;
+            st.active = false;
+        }
+        
+        m_camera_statuses.push_back(st);
+    }
+}
+ 
 void cvglGUI::beginFrame()
 {
     if (!m_initialized) return;
@@ -257,32 +292,52 @@ void cvglGUI::drawInspector(MapOSC& bundle)
             }
         };
 
-        // 1. Registered Sections (Main, Scene, etc.)
-        for(const auto& section : m_sections) {
-            if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                drawParams(section.ctrl->getParameters());
-            }
-        }
-
-        // 2. Active Processor (Dynamic)
-        if (m_cv && m_cv->getActiveProcessor()) {
-            if (ImGui::CollapsingHeader("Active Processor", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ICVProcessor* proc = m_cv->getActiveProcessor();
-                ImGui::TextDisabled("%s", proc->getName().c_str());
-                drawParams(proc->getParameters());
-            }
-        }
-        
-        // 3. Configuration & Info
-        if (ImGui::CollapsingHeader("Configuration")) {
+        // 1. Configuration & Info
+        if (ImGui::CollapsingHeader("Configuration", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::Text("OSC In: %d", m_config.osc_receive_port);
             ImGui::Text("OSC Out: %s:%d", m_config.osc_send_ip.c_str(), m_config.osc_send_port);
             ImGui::Text("SC Out: %s:%d", m_config.sc_ip.c_str(), m_config.sc_port);
             
             ImGui::Separator();
+            // Start Camera List (Populated via callback for live status)
+
+            ImGui::Separator();
+            // Start Camera List (Built-in)
             ImGui::TextDisabled("Cameras:");
-            for(const auto& cam : m_parsed_cameras) {
-                 ImGui::Text("[%d] %s (%s)", cam.id, cam.name.c_str(), cam.type.c_str());
+             for (const auto& cam : m_camera_statuses) {
+                if (cam.found) {
+                    // White for active/found
+                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "%d: %s (%dx%d)", 
+                        cam.id, cam.name.c_str(), cam.width, cam.height);
+                } else {
+                    // Gray for missing
+                    ImGui::TextDisabled("%d: %s (Not Found)", cam.id, cam.name.c_str());
+                }
+            }
+
+            if (m_custom_config_draw) {
+                ImGui::Separator();
+                m_custom_config_draw();
+            }
+        }
+
+        // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
+        for(const auto& section : m_sections) {
+            
+            // Draw the section
+            if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                drawParams(section.ctrl->getParameters());
+            }
+
+            // INJECT Active Processor immediately after "Main"
+            // This ensures order: Main -> Active Processor -> CV Analysis (which comes next in registration)
+            // Note: Registration order in MainProcess must be Main, then CV Analysis.
+            if (section.name == "Main" && m_cv && m_cv->getActiveProcessor()) {
+                 if (ImGui::CollapsingHeader("Active Processor", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ICVProcessor* proc = m_cv->getActiveProcessor();
+                    ImGui::TextDisabled("%s", proc->getName().c_str());
+                    drawParams(proc->getParameters());
+                }
             }
         }
 
@@ -395,7 +450,7 @@ void cvglGUI::drawInspector(MapOSC& bundle)
               ++it;
          }
 
-        if(ImGui::CollapsingHeader("Raw OSC Data", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if(ImGui::CollapsingHeader("Raw OSC Data")) {
             // Use 3 columns: Address, Plot Controls, Value
             if (ImGui::BeginTable("OSC Table", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
                 ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch);
@@ -477,7 +532,7 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         }
         
         // --- 2. Live Plots ---
-        if(ImGui::CollapsingHeader("Live Plots", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if(ImGui::CollapsingHeader("Live Plots")) {
              // Iterate through active plots in sorted order (by ID)
              std::vector<std::string> plotKeys;
              for(auto& [key, pd] : m_plot_history) {

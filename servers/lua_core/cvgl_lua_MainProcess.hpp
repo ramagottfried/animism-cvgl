@@ -63,8 +63,22 @@ private:
 
   void analysisToGL(const AnalysisResults &analysis);
   
-  // Implementation of IControllable
+
+  // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> getParameters() override;
+
+  // Helper for registering separate sections
+  struct LambdaControllable : public IControllable {
+      std::function<std::vector<Parameter>()> param_cb;
+      LambdaControllable(std::function<std::vector<Parameter>()> cb) : param_cb(cb) {}
+      LambdaControllable() = default;
+      std::vector<Parameter> getParameters() override {
+          if (param_cb) return param_cb();
+          return {};
+      }
+  };
+  
+  LambdaControllable m_analysis_ctrl; // For "CV Analysis" Section
 
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);

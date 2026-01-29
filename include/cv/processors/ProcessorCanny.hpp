@@ -19,6 +19,13 @@ public:
         
 
         params.push_back({
+            "/invert", "Invert input.", 
+            [this](const auto& v) { m_invert = v.getInt() > 0; },
+            ParamType::BOOL,
+            [this]() { return m_invert.load() ? 1.0f : 0.0f; }
+        });
+
+        params.push_back({
             "/canny/min", "Set Canny min threshold.", 
             [this](const auto& v) { m_min_thresh = v.getFloat(); },
             ParamType::FLOAT,
@@ -33,26 +40,19 @@ public:
         });
 
         params.push_back({
-            "/thresh", "Set post-Canny threshold.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 255.0f
-        });
-
-        params.push_back({
-            "/invert", "Invert input.", 
-            [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOL,
-            [this]() { return m_invert.load() ? 1.0f : 0.0f; }
-        });
-            
-        params.push_back({
             "/gauss/sigma", "Set Gaussian blur sigma.", 
             [this](const auto& v) { 
                 m_gauss_sigma = v.getInt(); 
                 m_gauss_ksize = m_gauss_sigma * 5; 
             },
             ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
+        });
+
+        params.push_back({
+            "/thresh", "Set post-Canny threshold.", 
+            [this](const auto& v) { m_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 255.0f
         });
         
         return params;

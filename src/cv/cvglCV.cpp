@@ -70,12 +70,12 @@ void cvglCV::signalFrameReady()
   m_frame_ready_to_swap = true;
 }
 
-std::vector<Parameter> cvglCV::getParameters()
+std::vector<Parameter> cvglCV::getStrategyParams()
 {
   std::vector<Parameter> params;
-
   params.push_back(
-      {"/use/preprocess", "Set CV preprocessing mode (0-3).", [this](const auto &m) { 
+      {"/use/preprocess", "Set CV preprocessing mode (0-3).", 
+      [this](const auto &m) { 
         int mode = m.getInt();
         if (mode < 0) mode = 0;
         if (mode > 3) mode = 3;
@@ -87,9 +87,39 @@ std::vector<Parameter> cvglCV::getParameters()
            case 2: m_active_processor = (m_processors.size() > 2) ? m_processors[2].get() : nullptr; break;
            case 3: m_active_processor = (m_processors.size() > 3) ? m_processors[3].get() : nullptr; break;
         }
-      }});
+      },
+      ::ParamType::INT, // Type
+      nullptr,        // Getter Float
+      [this](){ return m_use_preprocess.load(); }, // Getter Int
+      0.0f, 3.0f // Min/Max
+      });
+  return params;
+}
 
-  params.push_back({"/track_radius", "Set tracking radius.", [this](const auto &m) { m_track_radius = m.getFloat(); }});
+std::vector<Parameter> cvglCV::getParameters()
+{
+  std::vector<Parameter> params;
+
+  params.push_back({"/track_radius", "Set tracking radius.", 
+    [this](const auto &m) { m_track_radius = m.getFloat(); },
+    ::ParamType::FLOAT,
+    [this](){ return (float)m_track_radius; }, nullptr,
+    0.0f, 1.0f // Min/Max
+  });
+
+  params.push_back({"/min_size", "Set min contour area (0-1).", 
+    [this](const auto &m) { m_minsize = m.getFloat(); },
+    ::ParamType::FLOAT,
+    [this](){ return (float)m_minsize; }, nullptr,
+    0.0f, 1.0f 
+  });
+
+  params.push_back({"/max_size", "Set max contour area (0-1).", 
+    [this](const auto &m) { m_maxsize = m.getFloat(); },
+    ::ParamType::FLOAT,
+    [this](){ return (float)m_maxsize; }, nullptr,
+    0.0f, 1.0f 
+  });
 
   return params;
 }

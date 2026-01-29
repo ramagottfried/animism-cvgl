@@ -51,22 +51,23 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
         bitwise_not(src_gray, src_gray);
     }
     
-    // 3. Blur
+    // 3. Sobel (for focus measurement)
+    Sobel(src_gray, m_sob, CV_32F, 1, 1);
+
+    // 4. Blur
     cv::UMat src_blur_gray;
     int k = m_gauss_ksize.load();
     if (k % 2 == 0) k++; // Ensure odd
     GaussianBlur(src_gray, src_blur_gray, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
     
-    // 4. Morphology
+    // 5. Morphology
     if (m_erosion_size > 0) erode(src_blur_gray, src_blur_gray, m_er_element);
     if (m_dilation_size > 0) dilate(src_blur_gray, src_blur_gray, m_di_element);
     
-    // 5. Threshold
+    // 6. Threshold
     threshold(src_blur_gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
     
-    // 6. Sobel (Legacy required this for stats)
-    Sobel(src_gray, m_sob, CV_32F, 1, 1);
-
+    
     // Output
     // If output is requested (actually usually output IS threshold_output)
     // The calling code expects the BINARY image for contours.

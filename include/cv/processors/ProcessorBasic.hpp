@@ -18,16 +18,15 @@ public:
     std::vector<Parameter> getParameters() override
     {
         std::vector<Parameter> params;
-    
-        // Type, Getter, Min, Max
+
         params.push_back({
-            "/thresh", 
-            "Set the threshold value.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); },
+            "/analysis/color_mode", 
+            "Set color space (0=BGR, 1=HLS, 2=Lab)", 
+            [this](const auto& v) { m_color_mode = v.getInt(); },
+            ParamType::INT,
             nullptr,
-            0.0f, 255.0f
+            [this]() { return m_color_mode; },
+            0.0f, 2.0f
         });
 
         params.push_back({
@@ -37,7 +36,7 @@ public:
             ParamType::BOOL,
             [this]() { return m_invert.load() ? 1.0f : 0.0f; }
         });
-            
+
         params.push_back({
             "/gauss/sigma", 
             "Set Gaussian blur sigma.", 
@@ -76,16 +75,15 @@ public:
             [this]() { return m_dilation_size; },
             0.0f, 10.0f
         });
-            
 
         params.push_back({
-            "/analysis/color_mode", 
-            "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-            [this](const auto& v) { m_color_mode = v.getInt(); },
-            ParamType::INT,
+            "/thresh", 
+            "Set the threshold value.", 
+            [this](const auto& v) { m_thresh = v.getFloat(); },
+            ParamType::FLOAT,
+            [this]() { return (float)m_thresh.load(); },
             nullptr,
-            [this]() { return m_color_mode; },
-            0.0f, 2.0f
+            0.0f, 255.0f
         });
         
         return params;

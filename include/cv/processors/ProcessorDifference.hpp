@@ -19,6 +19,27 @@ public:
         
 
         params.push_back({
+            "/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", 
+            [this](const auto& v) { m_color_mode = v.getInt(); },
+            ParamType::INT, nullptr, [this]() { return m_color_mode; }, 0.0f, 2.0f
+        });
+
+        params.push_back({
+            "/invert", "Invert the mask.", 
+            [this](const auto& v) { m_invert = v.getInt() > 0; },
+            ParamType::BOOL, [this]() { return m_invert.load() ? 1.0f : 0.0f; }
+        });
+
+        params.push_back({
+            "/gauss/sigma", "Set Gaussian blur sigma.", 
+            [this](const auto& v) { 
+                m_gauss_sigma = v.getInt(); 
+                m_gauss_ksize = m_gauss_sigma * 5; 
+            },
+            ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
+        });
+
+        params.push_back({
             "/erosion", "Set erosion size.", 
             [this](const auto& v) { 
                 m_erosion_size = v.getInt(); 
@@ -34,18 +55,6 @@ public:
                 updateKernels(); 
             },
             ParamType::INT, nullptr, [this]() { return m_dilation_size; }, 0.0f, 10.0f
-        });
-        
-        params.push_back({
-            "/invert", "Invert the mask.", 
-            [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOL, [this]() { return m_invert.load() ? 1.0f : 0.0f; }
-        });
-            
-        params.push_back({
-            "/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-            [this](const auto& v) { m_color_mode = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_color_mode; }, 0.0f, 2.0f
         });
         
         params.push_back({
