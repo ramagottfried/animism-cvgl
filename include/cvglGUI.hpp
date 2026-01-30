@@ -88,6 +88,10 @@ private:
     };
     std::vector<CameraEntry> m_parsed_cameras;
 
+    // State for String Input
+    std::unordered_map<std::string, std::string> m_string_buffers;
+    std::string m_active_string_param_addr;
+
     // ImGui plotting buffers (Ring Buffers)
     static const int PLOT_HISTORY_SIZE = 90; // 90 Frames
     struct PlotData {

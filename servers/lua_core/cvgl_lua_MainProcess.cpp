@@ -364,7 +364,7 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   m_sc_manager.processInputBundle(b);
 
   // 3. Pass to Lua logic
-  m_show_runner->processOSC(b);
+  m_show_runner->oscToLua(b);
 }
 
 
@@ -518,7 +518,7 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
   {
     std::unique_lock<std::mutex> lock(m_osc_lock);
     // ShowRunner calls Lua cue
-    m_show_runner->processFrame(const_cast<AnalysisData &>(data), output_bundle);
+    m_show_runner->frameDataToLua(const_cast<AnalysisData &>(data), output_bundle);
   }
 
   // --- OSC Routing for SuperCollider ---

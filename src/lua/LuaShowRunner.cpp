@@ -310,7 +310,7 @@ void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
   }
 }
 
-void LuaShowRunner::processOSC(const MapOSC &inputBundle)
+void LuaShowRunner::oscToLua(const MapOSC &inputBundle)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
@@ -347,7 +347,7 @@ void LuaShowRunner::processOSC(const MapOSC &inputBundle)
   m_stateCache.merge(inputBundle);
 }
 
-void LuaShowRunner::processFrame(AnalysisData &data, MapOSC &output_bundle)
+void LuaShowRunner::frameDataToLua(AnalysisData &data, MapOSC &output_bundle)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 

@@ -15,6 +15,7 @@
 #include "cv/processors/ProcessorDifference.hpp"
 #include "cv/processors/ProcessorCanny.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
+#include "cv/processors/ProcessorTextureSynthesis.hpp"
 
 using namespace cv;
 using namespace std;
@@ -36,6 +37,7 @@ cvglCV::cvglCV() : m_id_used(m_maxIDs)
   m_processors.push_back(std::make_unique<ProcessorDifference>());
   m_processors.push_back(std::make_unique<ProcessorCanny>());
   m_processors.push_back(std::make_unique<ProcessorDenseFlow>());
+  m_processors.push_back(std::make_unique<ProcessorTextureSynthesis>());
 
   // Set default active processor
   m_active_processor = m_processors[0].get();
@@ -78,7 +80,7 @@ std::vector<Parameter> cvglCV::getStrategyParams()
       [this](const auto &m) { 
         int mode = m.getInt();
         if (mode < 0) mode = 0;
-        if (mode > 3) mode = 3;
+        if (mode > 4) mode = 4;
         m_use_preprocess = mode;
         // Logic to switch active processor
         switch(mode) {
@@ -86,12 +88,13 @@ std::vector<Parameter> cvglCV::getStrategyParams()
            case 1: m_active_processor = (m_processors.size() > 1) ? m_processors[1].get() : nullptr; break;
            case 2: m_active_processor = (m_processors.size() > 2) ? m_processors[2].get() : nullptr; break;
            case 3: m_active_processor = (m_processors.size() > 3) ? m_processors[3].get() : nullptr; break;
+           case 4: m_active_processor = (m_processors.size() > 4) ? m_processors[4].get() : nullptr; break;
         }
       },
       ::ParamType::INT, // Type
       nullptr,        // Getter Float
       [this](){ return m_use_preprocess.load(); }, // Getter Int
-      0.0f, 3.0f // Min/Max
+      0.0f, 4.0f // Min/Max
       });
   return params;
 }

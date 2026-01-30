@@ -70,12 +70,12 @@ public:
   /**
       called from worker thread, when m_data has been set
    */
-  virtual void processMapping(AnalysisData data)
-  {
-  }
-  virtual void processGeometry(AnalysisData &data)
-  {
-  }
+
+  // overridden in MainProcess where the data is used for Lua and OSC
+  virtual void processMapping(AnalysisData data){}
+
+  // overridden in MainProcess where the GL objects are located
+  virtual void processGeometry(AnalysisData &data){}
 
   // getStats methods removed (replaced by ICVProcessor::getPixStats)
 

@@ -14,7 +14,8 @@ enum class ParamType {
     FLOAT,
     INT,
     BOOL,
-    TRIGGER
+    TRIGGER,
+    STRING
 };
 
 struct Parameter {
@@ -26,9 +27,28 @@ struct Parameter {
     ParamType type = ParamType::FLOAT;
     std::function<float()> getter_float; // For FLOAT/BOOL
     std::function<int()> getter_int;     // For INT
+    std::function<std::string()> getter_string; // For STRING
     
     float min_val = 0.0f;
     float max_val = 1.0f;
+
+    Parameter() = default;
+
+    // Legacy/Numerics Constructor
+    Parameter(std::string a, std::string d, std::function<void(const OSCAtomVector&)> s,
+              ParamType t = ParamType::FLOAT,
+              std::function<float()> gf = nullptr,
+              std::function<int()> gi = nullptr,
+              float min = 0.0f,
+              float max = 1.0f)
+        : address(a), description(d), setter(s), type(t), getter_float(gf), getter_int(gi), min_val(min), max_val(max) {}
+
+    // String Constructor
+    Parameter(std::string a, std::string d, std::function<void(const OSCAtomVector&)> s,
+              ParamType t,
+              std::function<float()> gf,
+              std::function<std::string()> gs)
+        : address(a), description(d), setter(s), type(t), getter_float(gf), getter_string(gs) {}
 };
 
 /**

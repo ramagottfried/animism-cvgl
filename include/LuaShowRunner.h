@@ -31,9 +31,9 @@ public:
                          const std::vector<std::string> &midiDevices = {});
   ~LuaShowRunner();
 
-  void processFrame(AnalysisData &data, MapOSC &osc_bundle);
+  void frameDataToLua(AnalysisData &data, MapOSC &osc_bundle);
 
-  void processOSC(const MapOSC &inputBundle);
+  void oscToLua(const MapOSC &inputBundle);
 
   // Load MIDI mapping from Lua file
   void loadMidiMap(const std::string &luaFilePath);

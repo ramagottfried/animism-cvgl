@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
+#include "misc/cpp/imgui_stdlib.h"
 
 // We need to include GLFW to access GLFWwindow definition if needed, 
 // but often just the forward declaration in header + pointer here is enough 
@@ -282,6 +283,33 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                              OSCAtomVector args;
                              args.appendValue(bVal ? 1.0f : 0.0f);
                              p.setter(args);
+                        }
+                    }
+                } else if (p.type == ParamType::STRING) {
+                    if (p.getter_string) {
+                        std::string& buf = m_string_buffers[p.address];
+                        
+                        // Sync buffer from source if we are NOT currently editing it
+                        bool is_active = (m_active_string_param_addr == p.address);
+                        if (!is_active) {
+                            buf = p.getter_string();
+                        }
+                        
+                        // Use EnterReturnsTrue to confirm value
+                        // We attach a "##" label to InputText so it doesn't show the label twice (param label is usually enough?)
+                        // Actually SliderXXX shows label. InputText needs label.
+                        if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                            OSCAtomVector args;
+                            args.appendValue(buf);
+                            p.setter(args);
+                        }
+                        
+                        // Track Active State to prevent overwriting while typing
+                        if (ImGui::IsItemActive()) {
+                             m_active_string_param_addr = p.address;
+                        } else if (m_active_string_param_addr == p.address) {
+                            // Only clear if we were the one active
+                             m_active_string_param_addr = "";
                         }
                     }
                 }

@@ -328,7 +328,7 @@ bool test_lua_show_runner()
   MapOSC setupBundle;
   setupBundle.addMessage("/cue", 1);
   setupBundle.addMessage("/gain", 0.7);
-  showRunner.processOSC(setupBundle);
+  showRunner.oscToLua(setupBundle);
 
   // Wait a bit for cue load and time progression
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -341,7 +341,7 @@ bool test_lua_show_runner()
 
   // --- Frame 0 (Init frame) ---
   MapOSC outputBundle_frame0;
-  showRunner.processFrame(dummyAnalysisData, outputBundle_frame0);
+  showRunner.frameDataToLua(dummyAnalysisData, outputBundle_frame0);
   std::cout << "Frame 0 Output: ";
   outputBundle_frame0.print();
 
@@ -389,11 +389,11 @@ bool test_lua_show_runner()
   std::cout << "\n>>> Sending state update OSC command: /rate 2.0\n" << std::endl;
   MapOSC updateBundle;
   updateBundle.addMessage("/rate", 2.0); // Change the animation speed
-  showRunner.processOSC(updateBundle);
+  showRunner.oscToLua(updateBundle);
 
   MapOSC outputBundle_frame1;
   dummyAnalysisData.frame_time = std::chrono::system_clock::now(); // Update time for next frame
-  showRunner.processFrame(dummyAnalysisData, outputBundle_frame1);
+  showRunner.frameDataToLua(dummyAnalysisData, outputBundle_frame1);
   std::cout << "Frame 1 Output: ";
   outputBundle_frame1.print();
 

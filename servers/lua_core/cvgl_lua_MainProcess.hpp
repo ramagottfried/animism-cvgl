@@ -38,16 +38,25 @@ public:
 private:
   // --- Core Lifecycle & Setup Methods ---
   void draw();
-  std::atomic<bool> m_has_received_first_frame = {false};
 
   // --- Input Handling (Event-driven) ---
   void onKey(int key, int scancode, int action, int mods);
   static void KeyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
   // --- Thread Callbacks & Processing ---
-  void processFrame(cv::UMat &frame, int camera_id);
+
   void receivedBundle(MapOSC &b) override;
+
+  void processFrame(cv::UMat &frame, int camera_id);
+
+  // overrides for processes receiving data from analysis thread
   void processMapping(AnalysisData data) override;
+  void processGeometry(AnalysisData &data) override;
+
+  void analysisToGL(const AnalysisResults &analysis);
+
+
+  std::atomic<bool> m_has_received_first_frame = {false};
 
   AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
   AnalysisResults m_analysis_results_back;  // For Analysis thread (Geometry)
@@ -58,11 +67,6 @@ private:
   MapOSC m_unified_bundle_back;  // For Analysis thread
   std::mutex m_bundle_lock;      // Dedicated mutex for the bundle
   std::atomic<bool> m_new_bundle_ready_to_swap = {false};
-
-  void processGeometry(AnalysisData &data) override;
-
-  void analysisToGL(const AnalysisResults &analysis);
-  
 
   // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> getParameters() override;
@@ -77,7 +81,7 @@ private:
           return {};
       }
   };
-  
+
   LambdaControllable m_analysis_ctrl; // For "CV Analysis" Section
 
   // --- Parameter & State Management ---
