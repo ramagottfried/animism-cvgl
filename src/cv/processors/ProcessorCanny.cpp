@@ -68,20 +68,21 @@ void ProcessorCanny::getPixStats(AnalysisData& data) {
 }
 
 void ProcessorCanny::analyzeAsync(
-    ThreadPool& pool,
     std::chrono::time_point<std::chrono::system_clock> timestamp,
     float minsize,
     float maxsize,
     bool parents_only,
     std::function<void(AnalysisData)> onComplete)
 {
-    // Clone data
-    cv::UMat threshold = m_threshold_output.clone();
+    if (m_threshold_output.empty() || !m_main_pool) return;
+    
+    // Clone for thread safety
+    cv::UMat threshold_clone = m_threshold_output.clone();
     cv::UMat color_src = m_resized.clone();
     cv::UMat edge = m_edge_output.clone();
     
-    pool.enqueue([=]() mutable {
-        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+    m_main_pool->enqueue([this, threshold_clone, color_src, edge, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
         if (!color_src.empty()) {
             std::vector<cv::UMat> layers;
@@ -98,7 +99,7 @@ void ProcessorCanny::analyzeAsync(
                 names.push_back("edge");
             }
             
-            ICVProcessor::measureStats(data, layers, names);
+            measureStats(data, layers, names);
         }
         
         if (onComplete) onComplete(data);

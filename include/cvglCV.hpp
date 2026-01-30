@@ -58,8 +58,6 @@ public:
   ICVProcessor* getActiveProcessor() const { return m_active_processor; }
 
 
-  void analysisThread(AnalysisData &data);
-  void analysisTracking(AnalysisData &data, const AnalysisData &prev_data);
 
   /**
       called from worker thread, when m_data has been set
@@ -93,8 +91,6 @@ protected:
   std::atomic<bool> m_frame_ready_to_swap{false};
 
 
-  AnalysisData m_prev_data;
-
   // Processor Integration
   // We hold all available strategies.
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
@@ -115,9 +111,6 @@ protected:
   int m_color_mode = 2; 
   std::atomic<int> m_use_preprocess{0};
   std::atomic<bool> m_reset_preprocess{false};
-
-  const size_t m_maxIDs = 2048;
-  std::vector<int> m_id_used;
 
 private:
 };

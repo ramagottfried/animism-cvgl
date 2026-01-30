@@ -207,25 +207,22 @@ void ProcessorTextureSynthesis::getPixStats(AnalysisData& data) {
 }
 
 void ProcessorTextureSynthesis::analyzeAsync(
-    ThreadPool& pool,
     std::chrono::time_point<std::chrono::system_clock> timestamp,
     float minsize,
     float maxsize,
     bool parents_only,
     std::function<void(AnalysisData)> onComplete)
 {
-    // Clone data
-    cv::UMat threshold = m_threshold_output.clone();
-    cv::UMat last_out = m_last_output.clone();
+    if (m_threshold_output.empty() || !m_main_pool) return;
     
-    pool.enqueue([=]() mutable {
-        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+    cv::UMat threshold_clone = m_threshold_output.clone();
+    
+    m_main_pool->enqueue([this, threshold_clone, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
-        if (!last_out.empty()) {
-            std::vector<cv::UMat> layers = { last_out };
-            std::vector<std::string> names = { "synthesis" };
-            ICVProcessor::measureStats(data, layers, names);
-        }
+        std::vector<cv::UMat> layers = { threshold_clone }; 
+        std::vector<std::string> names = { "synthesis_thresh" };
+        measureStats(data, layers, names);
         
         if (onComplete) onComplete(data);
     });

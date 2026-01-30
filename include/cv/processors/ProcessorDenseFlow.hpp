@@ -15,8 +15,7 @@ public:
     cv::UMat getDisplayImage() const override { return m_display_output; }
     void reset() override;
 
-    void analyzeAsync(
-        ThreadPool& pool,
+    virtual void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,

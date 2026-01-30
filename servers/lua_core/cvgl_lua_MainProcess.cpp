@@ -133,7 +133,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   if (!m_scene->init(m_shader_dir_path))
     return false;
 
-  initMainParamHandlers();
   cvglUDPServer::start();
 
   // Send /notify to SuperCollider
@@ -182,6 +181,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
       camStatuses.push_back(st);
   }
   m_gui.updateCameraStatus(camStatuses);
+
+  initMainParamHandlers();
 
   return true;
 }

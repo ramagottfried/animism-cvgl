@@ -122,44 +122,44 @@ struct AnalysisData
     // This ensures every array has the correct size before any thread
     // attempts to write to it.
     parent.resize(n);
-    contour_area.resize(n);
-    hull_area.resize(n);
-    hull_count.resize(n);
-    center_x.resize(n);
-    center_y.resize(n);
-    centroid_x.resize(n);
-    centroid_y.resize(n);
-    size_x.resize(n);
-    size_y.resize(n);
-    parimeter.resize(n);
-    angle.resize(n);
-    eccentricity.resize(n);
-    rotrect_minor.resize(n);
-    rotrect_major.resize(n);
-    focus.resize(n);
-    defect_dist_sum.resize(n);
-    defect_count.resize(n);
-    convex.resize(n);
-    elongation.resize(n);
-    verticality.resize(n);
-    centroid_dist.resize(n);
-    centroid_angle.resize(n);
-    defect_rel_depthweight.resize(n);
-    defect_rel_mean_angle.resize(n);
-    fill_ratio.resize(n);
-    solidity.resize(n);
-    extent.resize(n);
+    contour_area.resize(n); contour_area.setZero();
+    hull_area.resize(n);    hull_area.setZero();
+    hull_count.resize(n);   hull_count.setZero();
+    center_x.resize(n);     center_x.setZero();
+    center_y.resize(n);     center_y.setZero();
+    centroid_x.resize(n);   centroid_x.setZero();
+    centroid_y.resize(n);   centroid_y.setZero();
+    size_x.resize(n);       size_x.setZero();
+    size_y.resize(n);       size_y.setZero();
+    parimeter.resize(n);    parimeter.setZero();
+    angle.resize(n);        angle.setZero();
+    eccentricity.resize(n); eccentricity.setZero();
+    rotrect_minor.resize(n); rotrect_minor.setZero();
+    rotrect_major.resize(n); rotrect_major.setZero();
+    focus.resize(n);        focus.setZero();
+    defect_dist_sum.resize(n); defect_dist_sum.setZero();
+    defect_count.resize(n);    defect_count.setZero();
+    convex.resize(n);          convex.setZero();
+    elongation.resize(n);      elongation.setZero();
+    verticality.resize(n);     verticality.setZero();
+    centroid_dist.resize(n);   centroid_dist.setZero();
+    centroid_angle.resize(n);  centroid_angle.setZero();
+    defect_rel_depthweight.resize(n); defect_rel_depthweight.setZero();
+    defect_rel_mean_angle.resize(n);  defect_rel_mean_angle.setZero();
+    fill_ratio.resize(n);      fill_ratio.setZero();
+    solidity.resize(n);        solidity.setZero();
+    extent.resize(n);          extent.setZero();
 
     // --- FIX: Explicitly resize all tracking-related arrays ---
     // Previously, these were initialized via assignment, which is less robust.
     // Explicitly resizing them here makes the initialization strategy uniform
     // and guarantees they are correctly sized.
-    delta_centroid_x.resize(n);
-    delta_centroid_y.resize(n);
-    delta_centroid_dist.resize(n);
-    start_centroid_x.resize(n);
-    start_centroid_y.resize(n);
-    elapsed_contour.resize(n);
+    delta_centroid_x.resize(n);     delta_centroid_x.setZero();
+    delta_centroid_y.resize(n);     delta_centroid_y.setZero();
+    delta_centroid_dist.resize(n);  delta_centroid_dist.setZero();
+    start_centroid_x.resize(n);     start_centroid_x.setZero();
+    start_centroid_y.resize(n);     start_centroid_y.setZero();
+    elapsed_contour.resize(n);      elapsed_contour.setZero();
 
     // --- Clear containers that are built during the tracking stage ---
     // These don't need resizing, but should be cleared to ensure a clean state.

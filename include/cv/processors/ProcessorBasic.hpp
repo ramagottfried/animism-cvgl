@@ -14,8 +14,7 @@ public:
     std::string getName() const override { return "Standard"; }
     cv::UMat getDisplayImage() const override { return m_threshold_output; }
 
-    void analyzeAsync(
-        ThreadPool& pool,
+    virtual void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,

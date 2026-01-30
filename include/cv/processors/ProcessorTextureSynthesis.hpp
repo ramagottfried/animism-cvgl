@@ -109,8 +109,7 @@ private:
     std::atomic<float> m_output_scale{1.0f};
     std::atomic<int> m_threshold{0};
 
-    void analyzeAsync(
-        ThreadPool& pool,
+    virtual void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,

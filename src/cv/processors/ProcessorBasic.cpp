@@ -107,23 +107,24 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
 }
 
 void ProcessorBasic::analyzeAsync(
-    ThreadPool& pool,
     std::chrono::time_point<std::chrono::system_clock> timestamp,
     float minsize,
     float maxsize,
     bool parents_only,
     std::function<void(AnalysisData)> onComplete)
 {
+    if (m_threshold_output.empty() || !m_main_pool) return;
+    
     // Clone data for thread safety
-    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat threshold_clone = m_threshold_output.clone();
     cv::UMat color_src = m_src_color_sized.clone();
     cv::UMat sob = m_sob.clone();
     int mode = m_color_mode; // atomic int copy
-    
+
     // Enqueue to thread pool
-    pool.enqueue([=]() mutable {
+    m_main_pool->enqueue([this, threshold_clone, color_src, sob, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         // 1. Geometry Analysis
-        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
         // 2. Pixel Stats (Thread-safe logic duplicated from getPixStats)
         if (!color_src.empty()) {
@@ -139,19 +140,17 @@ void ProcessorBasic::analyzeAsync(
             else if (mode == 1) names = {"h", "l", "s"};
             else                names = {"l", "a", "b"};
             
-            // Add color channels
-            for(const auto& c : channels) layers.push_back(c);
+            // Add Sobel if available
+            for(auto& c : channels) layers.push_back(c);
             
-            // Add Sobel
-            if (!sob.empty()) {
+            if(!sob.empty()) {
                 layers.push_back(sob);
                 names.push_back("sobel");
             }
             
-            ICVProcessor::measureStats(data, layers, names);
+            measureStats(data, layers, names);
         }
         
-        // 3. Callback
         if (onComplete) onComplete(data);
     });
 }

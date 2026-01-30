@@ -60,13 +60,38 @@ public:
      * @brief Async analysis - processor owns the analysis logic.
      * Delegates to thread pool and invokes callback on completion.
      */
+    /**
+     * @brief Async analysis - processor owns the analysis logic.
+     * Delegates to internal thread pool and invokes callback on completion.
+     */
     virtual void analyzeAsync(
-        ThreadPool& pool,
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,
         bool parents_only,
         std::function<void(AnalysisData)> onComplete) = 0;
+
+    /**
+     * @brief "Slow Path" analysis running on worker thread.
+     * Performs parallel geometry extraction (Moments, Hull) and ID tracking.
+     */
+    void analysisThread(AnalysisData& data);
+
+    /**
+     * @brief Inject thread pools for async and parallel processing.
+     */
+    void setThreadPools(ThreadPool* main_pool, ThreadPool* contour_pool);
+
+    /**
+     * @brief Set the tracking radius for object association.
+     * @param radius The new tracking radius.
+     */
+    virtual void setTrackRadius(double radius) { m_track_radius = radius; }
+
+    /**
+     * @brief Reset tracking history.
+     */
+    void resetTracking();
 
 protected:
     /**
@@ -79,4 +104,17 @@ protected:
         float minsize,
         float maxsize,
         bool parents_only);
+
+    // Thread Pools (Injected)
+    ThreadPool* m_main_pool = nullptr;
+    ThreadPool* m_contour_pool = nullptr;
+
+    // Tracking State
+    AnalysisData m_prev_data;
+    std::vector<int> m_id_used;
+    std::mutex m_track_lock;
+    
+    // Tracking Parameters (Internal default for now, could be exposed)
+    double m_track_radius = 0.2;
+    const size_t m_maxIDs = 2048;
 };

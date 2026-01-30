@@ -127,20 +127,21 @@ void ProcessorDenseFlow::getPixStats(AnalysisData& data) {
 }
 
 void ProcessorDenseFlow::analyzeAsync(
-    ThreadPool& pool,
     std::chrono::time_point<std::chrono::system_clock> timestamp,
     float minsize,
     float maxsize,
     bool parents_only,
     std::function<void(AnalysisData)> onComplete)
 {
+    if (m_threshold_output.empty() || !m_main_pool) return;
+    
     // Clone data
-    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat threshold_clone = m_threshold_output.clone();
     cv::UMat flow = m_flow.clone();
     cv::UMat sob = m_sob.clone();
     
-    pool.enqueue([=]() mutable {
-        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+    m_main_pool->enqueue([this, threshold_clone, flow, sob, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
         if (!flow.empty()) {
             std::vector<cv::UMat> layers;
@@ -165,7 +166,7 @@ void ProcessorDenseFlow::analyzeAsync(
                 names.push_back("sobel");
             }
             
-            ICVProcessor::measureStats(data, layers, names);
+            measureStats(data, layers, names);
         }
         
         if (onComplete) onComplete(data);
