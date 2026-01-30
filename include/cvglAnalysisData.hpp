@@ -73,6 +73,11 @@ struct AnalysisData
   Eigen::ArrayXd centroid_dist;  // from center
   Eigen::ArrayXd centroid_angle; // from center
 
+  // Shape metrics (blob-first analysis)
+  Eigen::ArrayXd fill_ratio;    // maskPixels / contourArea (1.0 = solid)
+  Eigen::ArrayXd solidity;      // contourArea / hullArea (1.0 = convex)
+  Eigen::ArrayXd extent;        // contourArea / bboxArea
+
   // maybe useful someday, but leaving out for now
   // Eigen::ArrayXd          defect_rel_x; // rel from centroid
   // Eigen::ArrayXd          defect_rel_y;
@@ -141,6 +146,9 @@ struct AnalysisData
     centroid_angle.resize(n);
     defect_rel_depthweight.resize(n);
     defect_rel_mean_angle.resize(n);
+    fill_ratio.resize(n);
+    solidity.resize(n);
+    extent.resize(n);
 
     // --- FIX: Explicitly resize all tracking-related arrays ---
     // Previously, these were initialized via assignment, which is less robust.

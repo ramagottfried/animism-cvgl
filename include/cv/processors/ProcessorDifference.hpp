@@ -66,6 +66,8 @@ public:
         return params;
     }
 
+
+
 private:
     // State
     cv::UMat m_prev_frame;
@@ -97,6 +99,8 @@ private:
     cv::Mat m_di_element;
     int m_erosion_size = 0;
     int m_dilation_size = 0;
+    
+
     
     void updateKernels();
 };

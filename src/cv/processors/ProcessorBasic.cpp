@@ -67,11 +67,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     // 6. Threshold
     threshold(src_blur_gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
     
-    
     // Output
-    // If output is requested (actually usually output IS threshold_output)
-    // The calling code expects the BINARY image for contours.
-    // So we copy/assign it.
     output = m_threshold_output;
 }
 

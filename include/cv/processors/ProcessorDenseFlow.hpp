@@ -65,6 +65,8 @@ public:
         return params;
     }
 
+
+
 private:
     cv::Ptr<cv::DISOpticalFlow> m_dense_flow;
     
@@ -96,6 +98,8 @@ private:
     cv::Mat m_di_element;
     int m_erosion_size = 0;
     int m_dilation_size = 0;
+    
+
     
     void updateKernels();
 };

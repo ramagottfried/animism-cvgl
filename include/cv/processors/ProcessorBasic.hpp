@@ -89,6 +89,8 @@ public:
         return params;
     }
 
+
+
 private:
     // Parameters
     // std::atomic is useful if we ever multithread parameter updates vs processing,

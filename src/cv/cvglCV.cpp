@@ -188,12 +188,12 @@ void cvglCV::analyzeContour(cv::UMat threshold_img,
   AnalysisData data;
   data.frame_time = timestamp;
 
+  // Extract contours from threshold image
   findContours(threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP,
                cv::CHAIN_APPROX_SIMPLE);
 
   data.halfW = threshold_img.cols / 2.0f;
   data.halfH = threshold_img.rows / 2.0f;
-
 
   // --- Fast loop for essential geometry ---
   vector<double> contour_area_vec;
@@ -405,6 +405,21 @@ void cvglCV::analysisThread(AnalysisData &data)
 
           data.hull_area(i) = contourArea(convexcontour) / npix;
 
+          // --- New Shape Metrics ---
+          // solidity = contourArea / hullArea (1.0 = convex)
+          double contour_area_raw = data.contour_area(i) * npix; // Un-normalize for ratio
+          double hull_area_raw = data.hull_area(i) * npix;
+          data.solidity(i) = (hull_area_raw > 0) ? (contour_area_raw / hull_area_raw) : 0.0;
+          
+          // extent = contourArea / bboxArea (fill ratio within bounding box)
+          cv::Rect bbox = cv::boundingRect(contour);
+          double bbox_area = bbox.width * bbox.height;
+          data.extent(i) = (bbox_area > 0) ? (contour_area_raw / bbox_area) : 0.0;
+          
+          // fill_ratio = maskPixels / contourArea (requires mask, set to 1.0 for now)
+          // TODO: Implement with blob-first approach when mask is available
+          data.fill_ratio(i) = 1.0;
+
           data.defect_count(i) = (int)data.defects_vec[i].size();
 
           data.hull_count(i) = (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols;
@@ -484,7 +499,11 @@ void cvglCV::analysisThread(AnalysisData &data)
 
   // id tracking ... (unchanged below)
 
-  // id tracking
+  // ID Tracking: Match current centroids to previous frame within track_radius.
+  // TODO: For better tracking when regions cross paths, implement velocity prediction:
+  //   cv::Point2f predicted = prev_centroid + delta_velocity;
+  //   double delta = norm(data.centroids[i] - predicted);
+  // This would match against predicted position rather than current position.
 
   if (prev_data_local.centroids.size() == 0)
   {

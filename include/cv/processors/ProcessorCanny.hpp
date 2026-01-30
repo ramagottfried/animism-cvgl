@@ -58,6 +58,8 @@ public:
         return params;
     }
 
+
+
 private:
     // output for contour analysis
     cv::UMat m_threshold_output;
@@ -79,4 +81,6 @@ private:
     
     std::atomic<int> m_gauss_sigma{5};
     std::atomic<int> m_gauss_ksize{25};
+    
+
 };
