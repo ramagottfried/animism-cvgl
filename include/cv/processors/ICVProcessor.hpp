@@ -44,9 +44,20 @@ public:
     virtual void reset() {}
 
     /**
-     * @brief Get the image to be displayed in the GUI (e.g. thresholded view).
+     * @brief Get the mask frame cached by the processor.
      */
-    virtual cv::UMat getDisplayImage() const { return cv::UMat(); }
+    cv::UMat getMaskFrame() const { return m_mask_image; }
+    
+protected:
+    /**
+     * @brief Update the mask frame cache.
+     * Processors should call this during process() to update the visualization.
+     */
+    void setMask(const cv::UMat& frame) {
+        if (!frame.empty()) frame.copyTo(m_mask_image);
+    }
+    
+    cv::UMat m_mask_image;
 
 protected:
     /**

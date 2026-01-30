@@ -10,9 +10,12 @@ public:
     ~ProcessorDifference() override = default;
 
     void process(const cv::UMat& input, cv::UMat& output) override;
+    
     void getPixStats(AnalysisData& data) override;
+    
     std::string getName() const override { return "Difference"; }
-    cv::UMat getDisplayImage() const override { return m_threshold_output; }
+
+
     void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,

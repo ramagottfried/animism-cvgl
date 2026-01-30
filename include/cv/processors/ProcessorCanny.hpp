@@ -13,7 +13,7 @@ public:
     void getPixStats(AnalysisData& data) override;
     
     std::string getName() const override { return "Canny"; }
-    cv::UMat getDisplayImage() const override { return m_edge_output; }
+
 
     virtual void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,

@@ -79,6 +79,9 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     Sobel(gray, m_sob, CV_32F, 1, 1);
 
     output = m_threshold_output;
+
+    // m_threshold_output is also returned for mask
+
 }
 
 void ProcessorDifference::getPixStats(AnalysisData& data) {

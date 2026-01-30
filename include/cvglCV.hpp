@@ -50,8 +50,8 @@ public:
   void signalFrameReady();
 
   // Mask Frame Access (Used for Mask Texture)
-  void setMaskFrame(const cv::UMat &input);
-  void setMaskFrame(const cv::Mat &input);
+  void cacheMaskFrameForDraw(const cv::UMat &input);
+  void cacheMaskFrameForDraw(const cv::Mat &input);
   void getMaskFrame(cv::OutputArray out);
 
   // Allow GUI to inspect active processor

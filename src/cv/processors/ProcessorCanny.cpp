@@ -23,6 +23,7 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
     
     // 3. Canny (m_edge_output is cached for mask display)
     Canny(src_gray, m_edge_output, m_min_thresh.load(), m_max_thresh.load());
+    setMask(m_edge_output);
     
     // 4. Post-Canny processing (Thick edges)
     // Legacy used m_gauss_ksize, defaults 5/25

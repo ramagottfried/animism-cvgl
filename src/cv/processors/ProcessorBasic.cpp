@@ -70,6 +70,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     
     // Output
     output = m_threshold_output;
+    setMask(output);
 }
 
 void ProcessorBasic::getPixStats(AnalysisData& data) {
@@ -97,11 +98,9 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
         layers.push_back(channels[i]);
     }
     
-    // Add Sobel if exists
-    if (!m_sob.empty()) {
-        layers.push_back(m_sob);
-        names.push_back("sobel");
-    }
+    // Add Sobel
+    layers.push_back(m_sob);
+    names.push_back("sobel");
     
     measureStats(data, layers, names);
 }
@@ -143,10 +142,9 @@ void ProcessorBasic::analyzeAsync(
             // Add Sobel if available
             for(auto& c : channels) layers.push_back(c);
             
-            if(!sob.empty()) {
-                layers.push_back(sob);
-                names.push_back("sobel");
-            }
+            // Add Sobel
+            layers.push_back(sob);
+            names.push_back("sobel");
             
             measureStats(data, layers, names);
         }

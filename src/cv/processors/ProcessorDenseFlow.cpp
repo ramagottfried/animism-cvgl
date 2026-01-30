@@ -93,6 +93,7 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     
     // Visualization: Draw flow?
     m_display_output = m_threshold_output;
+    setMask(m_display_output);
 }
 
 void ProcessorDenseFlow::getPixStats(AnalysisData& data) {

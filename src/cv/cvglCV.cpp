@@ -99,11 +99,7 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
         proc->process(resized_input, output);
 
         // Update display output (what the user sees in Inspector / Mask)
-        cv::UMat disp = proc->getDisplayImage();
-        
-        if(!disp.empty()) {
-           // analysisThread and analysisTracking removed (moved to ICVProcessor)
-        }
+        cacheMaskFrameForDraw(proc->getMaskFrame());
     }
     
     return output;
@@ -223,7 +219,7 @@ void cvglCV::getMaskFrame(cv::OutputArray out)
   }
 }
 
-void cvglCV::setMaskFrame(const cv::UMat &input)
+void cvglCV::cacheMaskFrameForDraw(const cv::UMat &input)
 {
   std::lock_guard<std::mutex> lock(m_lock);
   if (input.empty())
@@ -244,12 +240,12 @@ void cvglCV::setMaskFrame(const cv::UMat &input)
   }
 }
 
-void cvglCV::setMaskFrame(const cv::Mat &input)
+void cvglCV::cacheMaskFrameForDraw(const cv::Mat &input)
 {
   if (input.empty())
     return;
   cv::UMat umat;
   input.copyTo(umat);
-  setMaskFrame(umat); // Calling the UMat overload which handles locking
+  cacheMaskFrameForDraw(umat); // Calling the UMat overload which handles locking
 }
 

@@ -15,7 +15,7 @@ public:
     std::string getName() const override { 
         return m_model_loaded ? "TextureSynthesis (ONNX) ✓" : "TextureSynthesis (ONNX) ✗ NO MODEL"; 
     }
-    cv::UMat getDisplayImage() const override { return m_display_output; }
+
     void reset() override;
 
     std::vector<Parameter> getParameters() override {

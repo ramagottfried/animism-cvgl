@@ -12,7 +12,7 @@ public:
     void process(const cv::UMat& input, cv::UMat& output) override;
     void getPixStats(AnalysisData& data) override;
     std::string getName() const override { return "DenseFlow"; }
-    cv::UMat getDisplayImage() const override { return m_display_output; }
+
     void reset() override;
 
     virtual void analyzeAsync(
