@@ -1,5 +1,4 @@
 #include "cv/processors/ProcessorBasic.hpp"
-#include <iostream>
 #include "cvglTheadPool.hpp"
 
 using namespace cv;

@@ -1,24 +1,15 @@
 #pragma once
-#include <iostream>
 #include <atomic>
-#include <thread>
+#include <mutex>
 #include <vector>
 
-#include "opencv2/core/utility.hpp"
-#include "opencv2/highgui.hpp"
-#include "opencv2/imgcodecs.hpp"
-#include "opencv2/imgproc.hpp"
-#include "opencv2/video/tracking.hpp"
-#include <opencv2/core/ocl.hpp>
+#include <opencv2/core.hpp>
 
 // We remove background_segm.hpp as it's now internal to ProcessorDifference
 // #include "opencv2/video/background_segm.hpp" 
 
-#include "cvglConvexHull.hpp"
-#include "cvglObject.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglTheadPool.hpp"
-#include "MapOSC.hpp"
 #include "IControllable.hpp"
 
 #include "cv/processors/ICVProcessor.hpp"

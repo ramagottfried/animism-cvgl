@@ -8,6 +8,9 @@
 #include "cvglCV.hpp"
 // #include "cvglMainProcess.hpp"
 #include <chrono>
+#include <cstdio>
+#include <opencv2/imgproc.hpp>
+#include <opencv2/core/ocl.hpp>
 
 // Processors
 #include "cv/processors/ProcessorBasic.hpp"
