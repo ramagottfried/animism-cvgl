@@ -1,6 +1,7 @@
 // in servers/lua_core/cvgl_lua_MainProcess.cpp
 
 #include "cvgl_lua_MainProcess.hpp"
+#include "cvglConversions.hpp"
 #include "ConfigLoader.hpp"
 #include "CameraFactory.hpp"
 #include "json.hpp"
@@ -403,42 +404,22 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     }
 
     // 4. Preprocess (Unlocked - heavy work)
-    // Returns {Analysis Threshold, Display Image}
-    // We do NOT need to lock frame_lock here because preprocess calculates new images
-    // and does not touch m_frame_back directly anymore.
-    auto pre_result = cvglCV::preprocess(processed_display_frame);
+    // Updates active processor state (threshold, etc.)
+    cvglCV::preprocess(processed_display_frame);
     
-    cv::UMat threshold_snapshot = pre_result.first;
-    cv::UMat display_snapshot = pre_result.second;
-
     // 5. Update Back Buffer (Locked - fast)
-    
-    // Prepare the final display frame outside the lock
-    cv::UMat final_display_frame;
-    if (display_snapshot.channels() == 1) {
-         cv::cvtColor(display_snapshot, final_display_frame, cv::COLOR_GRAY2BGR);
-    } else if (!display_snapshot.empty()) {
-         final_display_frame = display_snapshot;
-    } else {
-         final_display_frame = processed_display_frame;
-    }
-
+    if (!processed_display_frame.empty())
     {
         std::unique_lock<std::mutex> lock(m_frame_lock);
-        // Fast pointer swap/assignment
-        m_frame_back = final_display_frame;
+        m_frame_back = processed_display_frame;
     }
     
-    cvglCV::signalFrameReady();
     m_new_frame = true;
-    cvglCV::signalFrameReady();
-    m_new_frame = true;
+    signalFrameReady();
 
     if (m_contour_analysis)
     {
-      m_thread_pool->enqueue(
-          [this, img = std::move(threshold_snapshot), ts = frame_timestamp]() mutable
-          { cvglCV::analyzeContour(std::move(img), ts); });
+      triggerAnalysis(frame_timestamp);
     }
   }
 }

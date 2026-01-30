@@ -14,18 +14,11 @@
 // We remove background_segm.hpp as it's now internal to ProcessorDifference
 // #include "opencv2/video/background_segm.hpp" 
 
-#include "cvglConversions.hpp"
 #include "cvglConvexHull.hpp"
 #include "cvglObject.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglTheadPool.hpp"
 #include "MapOSC.hpp"
-/*
- to do: don't send OSC bundle for mapping, send struct with analysis data like in fabrica
-        go through the CV path and clean up a bit
-        consider which parts should be part of the class (data-wise) and which parts should be more
- stateless
- */
 #include "IControllable.hpp"
 
 #include "cv/processors/ICVProcessor.hpp"
@@ -42,12 +35,13 @@ public:
 
   // Mutex for swapping/accessing buffers
   mutable std::mutex m_lock;
-  // Preprocess: Returns {Analysis Threshold, Display Image}
-  std::pair<cv::UMat, cv::UMat> preprocess(const cv::UMat &input_frame);
+  // Preprocess: Returns Analysis Threshold
+  cv::UMat preprocess(const cv::UMat &input_frame);
 
   // Update: accept timestamp to track frame origin time
-  void analyzeContour(cv::UMat threshold_img,
-                      std::chrono::time_point<std::chrono::system_clock> timestamp);
+  // void analyzeContour(cv::UMat threshold_img, std::chrono::time_point<std::chrono::system_clock> timestamp); // Deprecated
+  
+  void triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp);
 
   // Frame Buffer Management
   void swapFrameBuffers();
@@ -90,6 +84,8 @@ public:
   }
 
 protected:
+  // Centralized pipeline logic is now inlined in triggerAnalysis
+
   std::unique_ptr<ThreadPool> m_thread_pool;
   std::unique_ptr<ThreadPool> m_contour_thread_pool; // Dedicated pool for per-contour work
 

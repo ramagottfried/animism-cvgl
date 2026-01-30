@@ -1,5 +1,6 @@
 #include "cv/processors/ProcessorDifference.hpp"
 #include <opencv2/imgproc.hpp>
+#include "cvglTheadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -111,5 +112,47 @@ void ProcessorDifference::getPixStats(AnalysisData& data) {
     }
     
     measureStats(data, layers, names);
+}
+
+void ProcessorDifference::analyzeAsync(
+    ThreadPool& pool,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    // Clone data
+    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat color_src = m_resized.clone();
+    cv::UMat sob = m_sob.clone();
+    int mode = m_color_mode;
+    
+    pool.enqueue([=]() mutable {
+        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        
+        if (!color_src.empty()) {
+            std::vector<cv::UMat> layers;
+            std::vector<std::string> names;
+            
+            std::vector<cv::UMat> channels;
+            cv::split(color_src, channels);
+            
+            if (mode == 0)      names = {"b", "g", "r"};
+            else if (mode == 1) names = {"h", "l", "s"};
+            else                names = {"l", "a", "b"};
+            
+            for(const auto& c : channels) layers.push_back(c);
+            
+            if (!sob.empty()) {
+                layers.push_back(sob);
+                names.push_back("sobel");
+            }
+            
+            ICVProcessor::measureStats(data, layers, names);
+        }
+        
+        if (onComplete) onComplete(data);
+    });
 }
 

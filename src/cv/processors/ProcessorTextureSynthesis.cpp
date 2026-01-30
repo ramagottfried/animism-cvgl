@@ -1,6 +1,7 @@
 #include "cv/processors/ProcessorTextureSynthesis.hpp"
 #include <iostream>
 #include <opencv2/imgproc.hpp>
+#include "cvglTheadPool.hpp"
 
 using namespace cv;
 using namespace cv::dnn;
@@ -182,10 +183,11 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
         // Threshold for Contour Detection
         int thresh = m_threshold.load();
         if (thresh > 0) {
-            cv::threshold(m_display_output, output, thresh, 255, cv::THRESH_BINARY);
+            cv::threshold(m_display_output, m_threshold_output, thresh, 255, cv::THRESH_BINARY);
         } else {
-            m_display_output.copyTo(output);
+            m_display_output.copyTo(m_threshold_output);
         }
+        output = m_threshold_output;
     } catch (const cv::Exception& e) {
         // Some layers have incompatible output formats - ignore and keep previous frame
         std::cerr << "\033[1;33m[TextureSynthesis] Layer output error: " << e.what() << "\033[0m" << std::endl;
@@ -202,4 +204,29 @@ void ProcessorTextureSynthesis::getPixStats(AnalysisData& data) {
     names.push_back("synthesis");
     
     measureStats(data, layers, names);
+}
+
+void ProcessorTextureSynthesis::analyzeAsync(
+    ThreadPool& pool,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    // Clone data
+    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat last_out = m_last_output.clone();
+    
+    pool.enqueue([=]() mutable {
+        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        
+        if (!last_out.empty()) {
+            std::vector<cv::UMat> layers = { last_out };
+            std::vector<std::string> names = { "synthesis" };
+            ICVProcessor::measureStats(data, layers, names);
+        }
+        
+        if (onComplete) onComplete(data);
+    });
 }

@@ -1,5 +1,6 @@
 #include "cv/processors/ProcessorBasic.hpp"
 #include <iostream>
+#include "cvglTheadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -105,3 +106,52 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
+void ProcessorBasic::analyzeAsync(
+    ThreadPool& pool,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    // Clone data for thread safety
+    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat color_src = m_src_color_sized.clone();
+    cv::UMat sob = m_sob.clone();
+    int mode = m_color_mode; // atomic int copy
+    
+    // Enqueue to thread pool
+    pool.enqueue([=]() mutable {
+        // 1. Geometry Analysis
+        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        
+        // 2. Pixel Stats (Thread-safe logic duplicated from getPixStats)
+        if (!color_src.empty()) {
+            std::vector<cv::UMat> layers;
+            std::vector<std::string> names;
+            
+            // Split color image
+            std::vector<cv::UMat> channels;
+            cv::split(color_src, channels);
+            
+            // Assign names
+            if (mode == 0)      names = {"b", "g", "r"};
+            else if (mode == 1) names = {"h", "l", "s"};
+            else                names = {"l", "a", "b"};
+            
+            // Add color channels
+            for(const auto& c : channels) layers.push_back(c);
+            
+            // Add Sobel
+            if (!sob.empty()) {
+                layers.push_back(sob);
+                names.push_back("sobel");
+            }
+            
+            ICVProcessor::measureStats(data, layers, names);
+        }
+        
+        // 3. Callback
+        if (onComplete) onComplete(data);
+    });
+}

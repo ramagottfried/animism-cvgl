@@ -1,6 +1,7 @@
 #include "cv/processors/ICVProcessor.hpp"
 #include <iostream>
 #include <opencv2/imgproc.hpp>
+#include "cvglConvexHull.hpp"
 
 using namespace cv;
 using namespace std;
@@ -138,4 +139,103 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
             }
         }
     }
+}
+
+AnalysisData ICVProcessor::analyzeContour(
+    cv::UMat threshold_img,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only)
+{
+    AnalysisData data;
+    data.frame_time = timestamp;
+
+    if (threshold_img.empty()) return data;
+
+    // Extract contours from threshold image
+    cv::findContours(threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP,
+                     cv::CHAIN_APPROX_SIMPLE);
+
+    data.halfW = threshold_img.cols / 2.0f;
+    data.halfH = threshold_img.rows / 2.0f;
+
+    // --- Fast loop for essential geometry ---
+    std::vector<double> contour_area_vec;
+    for (size_t i = 0; i < data.contours.size(); i++)
+    {
+        double area = cv::contourArea(data.contours[i]) / (double)(threshold_img.rows * threshold_img.cols);
+        
+        // Filter based on criteria
+        if ((area < minsize) || (area > maxsize) ||
+            ((parents_only && (data.hierarchy[i][3] != -1))))
+            continue;
+
+        contour_area_vec.emplace_back(area);
+        data.contour_idx.emplace_back(i);
+
+        cv::Mat hullP, hullI;
+        cv::RotatedRect minRect;
+        std::vector<cv::Vec4i> defects;
+
+        cvgl::minAreaRectHull(data.contours[i], minRect, hullP, hullI);
+
+        size_t hullI_size = hullI.total();
+        if (hullI_size > 3)
+            cvgl::convexityDefects(data.contours[i], hullI, defects);
+
+        data.hullP_vec.emplace_back(hullP);
+        data.hullI_vec.emplace_back(hullI);
+        data.defects_vec.emplace_back(defects);
+        data.minRect_vec.emplace_back(minRect);
+    }
+
+    data.initSizeFromIdx();
+
+    // Populate Eigen array for contour area
+    if (!contour_area_vec.empty())
+    {
+        data.contour_area.resize(contour_area_vec.size());
+        memcpy(data.contour_area.data(), contour_area_vec.data(),
+               contour_area_vec.size() * sizeof(double));
+    }
+    else
+    {
+        data.contour_area.resize(0);
+    }
+    
+    // Calc solidity, extent, fill_ratio immediately since we have data
+    // Assuming hull_area is populated? 
+    // Wait, minAreaRectHull populated hullP/hullI, but did it populate hull_area?
+    // In cvglCV it wasn't shown. Check if I need to compute hull_area.
+    // data.hull_area is Eigen::ArrayXd.
+    // I should compute it here.
+    
+    for (size_t k = 0; k < data.ncontours; k++) {
+        // Hull area
+        // contours are in data.contours, idx is data.contour_idx[k]
+        // But hullP_vec[k] contains points for k-th valid contour
+        double h_area = cv::contourArea(data.hullP_vec[k]) / (double)(threshold_img.rows * threshold_img.cols);
+        data.hull_area[k] = h_area;
+        
+        // Solidity = contour_area / hull_area
+        if (h_area > 0)
+            data.solidity[k] = data.contour_area[k] / h_area;
+        else
+            data.solidity[k] = 0;
+            
+        // Extent = contour_area / bounding_rect_area
+        // We have minRect_vec[k]
+        double rect_area = data.minRect_vec[k].size.area() / (double)(threshold_img.rows * threshold_img.cols);
+        if (rect_area > 0)
+            data.extent[k] = data.contour_area[k] / rect_area;
+        else
+            data.extent[k] = 0;
+            
+        // Fill Ratio - creates a mask? Expensive.
+        // Placeholder for now as per previous discussion.
+        data.fill_ratio[k] = 0; 
+    }
+
+    return data;
 }

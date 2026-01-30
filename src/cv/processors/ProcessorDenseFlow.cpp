@@ -1,6 +1,7 @@
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp> // for drawing?
+#include "cvglTheadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -125,3 +126,48 @@ void ProcessorDenseFlow::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
+void ProcessorDenseFlow::analyzeAsync(
+    ThreadPool& pool,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    // Clone data
+    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat flow = m_flow.clone();
+    cv::UMat sob = m_sob.clone();
+    
+    pool.enqueue([=]() mutable {
+        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        
+        if (!flow.empty()) {
+            std::vector<cv::UMat> layers;
+            std::vector<std::string> names;
+            
+            std::vector<cv::UMat> flow_vec;
+            cv::split(flow, flow_vec);
+            
+            layers.push_back(flow_vec[0]);
+            names.push_back("flow_x");
+            
+            layers.push_back(flow_vec[1]);
+            names.push_back("flow_y");
+            
+            cv::UMat mag, angle;
+            cv::cartToPolar(flow_vec[0], flow_vec[1], mag, angle, true);
+            layers.push_back(mag);
+            names.push_back("magnitude");
+            
+            if (!sob.empty()) {
+                layers.push_back(sob);
+                names.push_back("sobel");
+            }
+            
+            ICVProcessor::measureStats(data, layers, names);
+        }
+        
+        if (onComplete) onComplete(data);
+    });
+}

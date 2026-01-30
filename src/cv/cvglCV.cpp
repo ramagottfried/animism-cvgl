@@ -127,7 +127,7 @@ std::vector<Parameter> cvglCV::getParameters()
   return params;
 }
 
-std::pair<cv::UMat, cv::UMat> cvglCV::preprocess(const cv::UMat &input_frame)
+cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 {
     // 1. Resize input centrally
     float scale = m_resize.load();
@@ -144,7 +144,6 @@ std::pair<cv::UMat, cv::UMat> cvglCV::preprocess(const cv::UMat &input_frame)
     ICVProcessor* proc = m_active_processor;
 
     cv::UMat output;
-    cv::UMat display_ret;
     
     if (proc) {
         // Pass the ALREADY RESIZED image to the processor.
@@ -158,121 +157,10 @@ std::pair<cv::UMat, cv::UMat> cvglCV::preprocess(const cv::UMat &input_frame)
         }
     }
     
-    // Always return the FULL RESOLUTION input frame for the main video display.
-    // The processor output is routed to the Mask/Inspector via setDisplayOutput.
-    display_ret = input_frame;
-    
-    return {output, display_ret};
+    return output;
 }
-// Removed legacy comments
 
-
-
-// Legacy methods removed.
-// preprocessBasic, preprocessDifference, preprocessCanny, preprocessDenseFlow
-// and getFlow allow replaced by ICVProcessor implementations.
-
-
-void cvglCV::analyzeContour(cv::UMat threshold_img,
-                            std::chrono::time_point<std::chrono::system_clock> timestamp)
-{
-  if (threshold_img.empty())
-  {
-    // Ensure we still signal an empty frame to clear old overlays
-    AnalysisData empty_data;
-    empty_data.frame_time = timestamp; // Pass timestamp even for empty
-    processGeometry(empty_data);
-    return;
-  }
-
-  AnalysisData data;
-  data.frame_time = timestamp;
-
-  // Extract contours from threshold image
-  findContours(threshold_img, data.contours, data.hierarchy, cv::RETR_CCOMP,
-               cv::CHAIN_APPROX_SIMPLE);
-
-  data.halfW = threshold_img.cols / 2.0f;
-  data.halfH = threshold_img.rows / 2.0f;
-
-  // --- Fast loop for essential geometry ---
-  vector<double> contour_area_vec;
-  for (size_t i = 0; i < data.contours.size(); i++)
-  {
-    double area = contourArea(data.contours[i]) / (double)(threshold_img.rows * threshold_img.cols);
-    if ((area < m_minsize) || (area > m_maxsize) ||
-        ((m_parents_only && (data.hierarchy[i][3] != -1))))
-      continue;
-
-    contour_area_vec.emplace_back(area);
-    data.contour_idx.emplace_back(i);
-
-    Mat hullP, hullI;
-    cv::RotatedRect minRect;
-    vector<Vec4i> defects;
-
-    cvgl::minAreaRectHull(data.contours[i], minRect, hullP, hullI);
-
-    size_t hullI_size = hullI.total();
-    if (hullI_size > 3)
-      cvgl::convexityDefects(data.contours[i], hullI, defects);
-
-    data.hullP_vec.emplace_back(hullP);
-    data.hullI_vec.emplace_back(hullI);
-    data.defects_vec.emplace_back(defects);
-    data.minRect_vec.emplace_back(minRect);
-  }
-
-  data.initSizeFromIdx();
-
-  // --- FIX: Perform a safe, deep copy to eliminate the dangling pointer ---
-  // The previous use of Eigen::Map created a view into the temporary `contour_area_vec`,
-  // which was destroyed when this function returned. This created a dangling pointer
-  // that would corrupt the heap on subsequent frames.
-  //
-  // This new approach is robust: we explicitly resize the destination Eigen array
-  // and then perform a direct memory copy. This guarantees that the AnalysisData
-  // object owns its own memory and is safe to pass between threads.
-  if (!contour_area_vec.empty())
-  {
-    data.contour_area.resize(contour_area_vec.size());
-    memcpy(data.contour_area.data(), contour_area_vec.data(),
-           contour_area_vec.size() * sizeof(double));
-  }
-  else
-  {
-    data.contour_area.resize(0);
-  }
-
-  // Calculate Pixel Stats directly from Processor (Synchronous)
-  // Must be done AFTER contour_idx is populated and initSizeFromIdx is called.
-  if (m_active_processor) {
-      m_active_processor->getPixStats(data);
-  }
-
-  // --- Make a safe, deep copy for the slow path BEFORE launching the thread ---
-  AnalysisData data_for_mapping = data;
-
-  // --- SLOW PATH ---
-  // Launch the expensive analysis, moving the *copy* into the lambda.
-  // Congestion Control: processMapping (Lua) can be slow. If the queue is backing up,
-  // drop this frame's analysis to prevents latency accumulation and stale data.
-  if (m_thread_pool && m_thread_pool->queue_size() < 2)
-  {
-    m_thread_pool->enqueue(
-        [this, data_for_mapping = std::move(data_for_mapping)]() mutable
-        {
-          // This thread now has its own unique data object.
-          analysisThread(data_for_mapping);
-          processMapping(data_for_mapping);
-        });
-  }
-
-  // --- FAST PATH ---
-  // Immediately process the original geometry data for rendering.
-  // This function will also make its own copy, but now it's safe.
-  processGeometry(data);
-}
+// analyzeContour removed (logic moved to ICVProcessor::analyzeContour and analyzeAsync)
 
 void cvglCV::analysisThread(AnalysisData &data)
 {
@@ -725,4 +613,36 @@ void cvglCV::setMaskFrame(const cv::Mat &input)
   cv::UMat umat;
   input.copyTo(umat);
   setMaskFrame(umat); // Calling the UMat overload which handles locking
+}
+
+
+// handleAnalysisResult removed (inlined below)
+
+void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp)
+{
+    if (ICVProcessor* proc = getActiveProcessor()) {
+        proc->analyzeAsync(
+            *m_thread_pool,
+            timestamp,
+            m_minsize,
+            m_maxsize,
+            m_parents_only,
+            [this](AnalysisData data) {
+                // 1. Fast path: Geometry for Visualization/GL
+                // This runs on the calling thread (worker thread from analyzeAsync)
+                processGeometry(data);
+
+                // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
+                // We check congestion to avoid spiraling lag if the processing is slower than frame rate.
+                if (m_thread_pool && m_thread_pool->queue_size() < 2) {
+                    
+                    // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
+                    m_thread_pool->enqueue([this, d = std::move(data)]() mutable {
+                        analysisThread(d); 
+                        processMapping(d);
+                    });
+                }
+            }
+        );
+    }
 }

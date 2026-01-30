@@ -1,4 +1,5 @@
 #include "cv/processors/ProcessorCanny.hpp"
+#include "cvglTheadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -20,7 +21,7 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
         bitwise_not(src_gray, src_gray);
     }
     
-    // 3. Canny
+    // 3. Canny (m_edge_output is cached for mask display)
     Canny(src_gray, m_edge_output, m_min_thresh.load(), m_max_thresh.load());
     
     // 4. Post-Canny processing (Thick edges)
@@ -66,3 +67,40 @@ void ProcessorCanny::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
+void ProcessorCanny::analyzeAsync(
+    ThreadPool& pool,
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    // Clone data
+    cv::UMat threshold = m_threshold_output.clone();
+    cv::UMat color_src = m_resized.clone();
+    cv::UMat edge = m_edge_output.clone();
+    
+    pool.enqueue([=]() mutable {
+        AnalysisData data = analyzeContour(threshold, timestamp, minsize, maxsize, parents_only);
+        
+        if (!color_src.empty()) {
+            std::vector<cv::UMat> layers;
+            std::vector<std::string> names;
+            
+            std::vector<cv::UMat> channels;
+            cv::split(color_src, channels);
+            
+            names = {"r", "g", "b"};
+            for(const auto& c : channels) layers.push_back(c);
+            
+            if (!edge.empty()) {
+                layers.push_back(edge);
+                names.push_back("edge");
+            }
+            
+            ICVProcessor::measureStats(data, layers, names);
+        }
+        
+        if (onComplete) onComplete(data);
+    });
+}

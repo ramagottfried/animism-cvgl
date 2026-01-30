@@ -109,10 +109,19 @@ private:
     std::atomic<float> m_output_scale{1.0f};
     std::atomic<int> m_threshold{0};
 
+    void analyzeAsync(
+        ThreadPool& pool,
+        std::chrono::time_point<std::chrono::system_clock> timestamp,
+        float minsize,
+        float maxsize,
+        bool parents_only,
+        std::function<void(AnalysisData)> onComplete) override;
+
     // Internal buffers
     cv::UMat m_resized;
     cv::UMat m_display_output;
     cv::UMat m_last_output; // For stats
+    cv::UMat m_threshold_output; // For contours
     
     void loadModel(const std::string& path);
 };

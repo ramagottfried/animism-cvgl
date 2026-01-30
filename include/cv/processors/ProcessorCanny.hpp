@@ -14,6 +14,15 @@ public:
     
     std::string getName() const override { return "Canny"; }
     cv::UMat getDisplayImage() const override { return m_edge_output; }
+
+    void analyzeAsync(
+        ThreadPool& pool,
+        std::chrono::time_point<std::chrono::system_clock> timestamp,
+        float minsize,
+        float maxsize,
+        bool parents_only,
+        std::function<void(AnalysisData)> onComplete) override;
+        
     std::vector<Parameter> getParameters() override {
         std::vector<Parameter> params;
         

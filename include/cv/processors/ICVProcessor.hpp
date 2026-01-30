@@ -4,6 +4,10 @@
 #include "cvglAnalysisData.hpp"
 #include <opencv2/core.hpp>
 #include <string>
+#include <functional>
+#include <chrono>
+
+class ThreadPool;
 
 /**
  * @class ICVProcessor
@@ -50,4 +54,29 @@ protected:
      * This replaces the old generic getStats function.
      */
     static void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
+
+public:
+    /**
+     * @brief Async analysis - processor owns the analysis logic.
+     * Delegates to thread pool and invokes callback on completion.
+     */
+    virtual void analyzeAsync(
+        ThreadPool& pool,
+        std::chrono::time_point<std::chrono::system_clock> timestamp,
+        float minsize,
+        float maxsize,
+        bool parents_only,
+        std::function<void(AnalysisData)> onComplete) = 0;
+
+protected:
+    /**
+     * @brief Shared analysis logic - derived classes can call this.
+     * Performs findContours, hull, defects, etc.
+     */
+    AnalysisData analyzeContour(
+        cv::UMat threshold,
+        std::chrono::time_point<std::chrono::system_clock> timestamp,
+        float minsize,
+        float maxsize,
+        bool parents_only);
 };
