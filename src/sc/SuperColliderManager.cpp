@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include "cvglUDPServer.hpp"
 
 SuperColliderManager::SuperColliderManager()
 {
@@ -12,6 +13,22 @@ SuperColliderManager::SuperColliderManager()
   // We use this range to avoid conflicts with default SC buffers (1024 total)
   // while checking if we can use the upper half.
   bufferAllocationMap.resize((1023 - 512) + 1, false);
+}
+
+void SuperColliderManager::reset()
+{
+  // Cleanup local state first
+  clearAllNodes();
+
+  if (m_udp)
+  {
+    MapOSC bundle;
+    bundle.setTimetag(OSC_TIME_IMMEDIATE);
+    bundle.addMessage("/notify", 1);
+    bundle.addMessage("/g_freeAll", 1);
+    m_udp->sendBundleFromListener(bundle);
+    // sending from listener port for sc to know where to send replies
+  }
 }
 
 int SuperColliderManager::getNextId()
@@ -226,6 +243,24 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
 
 void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 {
+  //bundle.print(); // Debug removed
+
+  // Handle SC server reset notification
+  if (bundle.addressExists("/sc/reset"))
+  {
+    /*
+    const auto &args = bundle.getMap().at("/sc/reset");
+    int newPort = m_sc_port;
+    if (args.size() > 0 && args[0].typetag() == 'i')
+    {
+       newPort = args[0].getInt();
+       setSCAddress(m_sc_ip, newPort);
+    }
+    std::cout << "[SuperColliderManager] Received /sc/reset (port " << newPort << ") - Resetting state and re-registering." << std::endl;
+    */
+    reset();
+  }
+
   // Inspect input for SuperCollider notifications
   if (bundle.addressExists("/n_end"))
   {
@@ -243,8 +278,7 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 
       if (nodeID > 0)
       {
-        // Lock needed since onNodeEnd is public & modifies shared state
-        std::lock_guard<std::mutex> lock(managerMutex);
+        // Don't lock here! onNodeEnd handles its own locking.
         onNodeEnd(nodeID);
       }
     }
@@ -381,4 +415,24 @@ std::vector<char> SuperColliderManager::createGroupFreeAllMessage(int groupID)
   std::vector<char> buffer(freeAllMsg.getSerializedSizeInBytes());
   freeAllMsg.serializeIntoBuffer(buffer.data(), buffer.size());
   return buffer;
+}
+
+void SuperColliderManager::clearAllNodes()
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  
+  // Reset all tracking state
+  activeNodes.clear();
+  persistentNodes.clear();
+  nodeResources.clear();
+  
+  // Reset allocation maps
+  std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
+  std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
+  
+  // Reset counters
+  currentId = 2000;
+  currentBufferId = 512;
+  
+  std::cout << "[SuperColliderManager] Cleared all node state" << std::endl;
 }

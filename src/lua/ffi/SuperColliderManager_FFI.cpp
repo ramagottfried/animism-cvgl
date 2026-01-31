@@ -126,6 +126,13 @@ static int l_sc_allocBuffer(lua_State *L)
   return 1;
 }
 
+static int l_sc_clearAllNodes(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  mgr->clearAllNodes();
+  return 0;
+}
+
 static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"nextID", l_sc_nextID},
                                              {"timestamp", l_sc_timestamp},
@@ -136,6 +143,7 @@ static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"set", l_sc_set},
                                              {"nextRingID", l_sc_nextRingID},
                                              {"allocBuffer", l_sc_allocBuffer},
+                                             {"clearAllNodes", l_sc_clearAllNodes},
                                              {NULL, NULL}};
 
 void SuperColliderManager_FFI::init(lua_State *L)

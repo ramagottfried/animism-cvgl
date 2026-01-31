@@ -116,6 +116,14 @@ function SuperColliderManager:nextRingID(key, minVal, maxVal) end
 ---@return integer bufID
 function SuperColliderManager:allocBuffer(nodeID) end
 
+---Clear all node tracking state (IDs, persistent nodes, buffers).
+---Call this when SC server restarts to resync state.
+function SuperColliderManager:clearAllNodes() end
+
+---Global SuperCollider manager instance, injected from C++ at runtime.
+---@type cvgl.SuperColliderManager
+sc = sc
+
 
 -- ============================================================================
 -- ANALYSIS DATA (cvgl.AnalysisData)

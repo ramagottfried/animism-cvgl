@@ -4,7 +4,7 @@
 
 /** Server setup **/
 
-var udp_port = 58009; // << make sure this matches the config.json
+var udp_port = 9999; // << make sure this matches the config.json
 
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
@@ -24,6 +24,7 @@ m.dumpOSC(1);
 
 // Audio Bus Setup
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
+m.options.maxLogins = 32; // Allow multiple CVGL restarts (ephemeral ports consume logins)
 
 /*
 // Hardware IO
@@ -154,7 +155,7 @@ m.waitForBoot({
         \in, ~id_bus_defs[\reverb][\inBus],
         \roomSize, 0.5,
         \damping, 0.5,
-        \mix, 0.5
+        \mix, 1.0
     ], \addToTail));
     
     m.sync;
@@ -189,7 +190,12 @@ m.waitForBoot({
     };
     m.sync; 
 
-    m.plotTree;
+    //m.plotTree;
+
+    // send reset notice to cvgl to clear any residual state
+    // We send the server port so CVGL knows where to reply (if port is dynamic)
+    NetAddr("127.0.0.1", 8888).sendBundle(0, ["/sc/reset", m.addr.port]);
+
     "Ready.".postln;
 });
 )

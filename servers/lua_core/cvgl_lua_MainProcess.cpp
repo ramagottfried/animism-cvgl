@@ -54,6 +54,9 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   cvglUDPServer::init(appConfig.osc_receive_port, appConfig.osc_send_port, appConfig.osc_send_ip);
 
+  // Inject UDP server dependency into SC Manager
+  m_sc_manager.setUDP(this);
+
   // Prepare MIDI devices list
   std::vector<std::string> devices;
   for(const auto& [dev, path] : appConfig.midi_mappings) {
@@ -86,9 +89,13 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_show_runner->setOSCSender([this](MapOSC &bundle) {
       if (!bundle.getMap().empty()) {
           std::vector<char> scBuffer;
+          // Process SC messages (resolve IDs, strip prefixes /sc/001/...)
           if (m_sc_manager.processSCMessages(bundle, scBuffer) > 0) {
-              cvglUDPServer::sendRawBufferTo(scBuffer.data(), scBuffer.size(), m_sc_ip, m_sc_port);
+              // Send via MAIN socket (m_fd) to config.osc_send_port
+              // User must set osc_send_port matches SC port (e.g. 58009)
+              cvglUDPServer::sendRawBuffer(scBuffer.data(), scBuffer.size());
           }
+          // Send remaining messages (GUI, etc) via MAIN socket
           if (!bundle.getMap().empty()) {
               cvglUDPServer::sendBundle(bundle);
           }
@@ -135,13 +142,10 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   cvglUDPServer::start();
 
-  // Send /notify to SuperCollider
-  std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(true);
-  cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_sc_ip, m_sc_port);
+  // Initialize SuperCollider connection
+  m_sc_manager.reset();
 
-  // ROBUST STARTUP: Clear Default Group (1)
-  std::vector<char> freeAllBuf = m_sc_manager.createGroupFreeAllMessage(1);
-  cvglUDPServer::sendRawBufferTo(freeAllBuf.data(), freeAllBuf.size(), m_sc_ip, m_sc_port);
+  m_gui.init(context.getWindow());
 
   m_gui.init(context.getWindow());
   

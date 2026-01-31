@@ -111,7 +111,7 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
     end
 
     if type(data) ~= "table" or #data == 0 then
-        print("[sc.lua] Warning: Buffer definition is empty or invalid.")
+        printc("yellow", "[sc.lua] Warning: Buffer definition is empty or invalid.")
         return nil
     end
 
@@ -130,7 +130,7 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
         -- Return data for manual setting if needed
         return buf_id, data
     else
-        print("[sc.lua] Error allocating buffer")
+        printc("red", "[sc.lua] Error allocating buffer")
         return -1, nil
     end
 end
@@ -180,7 +180,7 @@ function M.process_args(osc_bundle, args, target_map)
 end
 
 function M.spawn(output, params)
-    local synth_name = params.name or "default"
+    local synth_name = params.def or "default"
     
     -- 1. Duration Logic (Janitor needs ms)
     local janitor_duration = params.duration
@@ -230,24 +230,69 @@ function M.spawn(output, params)
     return node_id
 end
 
+--- Spawns a persistent synth that survives cue reloads.
+--- Uses persistentID(key) for name-based node tracking. No janitor registration.
+-- @param output (userdata) The MapOSC bundle to write commands to.
+-- @param params (table) Configuration:
+--    - key (string): Unique identifier for this synth (e.g., "blob_3")
+--    - def (string): SynthDef name (required)
+--    - group_id (int, optional): Target Group ID (defaults to 1)
+--    - action (int, optional): Add Action (0=head, 1=tail, etc. defaults to 0)
+--    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
+-- @return node_id (int), is_new (bool)
+function M.spawn_persistent(output, params)
+    local key = params.key
+    local synth_def = params.def
+    
+    if not key then
+        printc("red", "[sc.lua] Error: spawn_persistent requires 'key'")
+        return nil, false
+    end
+    
+    if not synth_def then
+        printc("red", "[sc.lua] Error: spawn_persistent requires 'def' (SynthDef name)")
+        return nil, false
+    end
+    
+    -- Get or create persistent ID (survives reload)
+    local node_id, is_new = sc:persistentID(key)
+    
+    if not is_new then
+        -- Already exists - just update it
+        M.set_persistent(output, { node_id = node_id, args = params.args })
+        return node_id, false
+    end
+    
+    -- New node - spawn it
+    local final_args = {}
+    M.process_args(output, params.args, final_args)
+    
+    local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or 1 }
+    for k, v in pairs(final_args) do
+        table.insert(s_new_msg, k)
+        table.insert(s_new_msg, v)
+    end
+    output:add(unpack(s_new_msg))
+    
+    return node_id, true
+end
+
 --- Sets control parameters for a persistent node.
--- Can use explicit node_id or resolve by name (if C++ mapping exists).
+-- Can use explicit node_id or resolve by key/name (if C++ mapping exists).
 -- @param output (userdata) MapOSC bundle
--- @param params (table) { name="synthName", node_id=2000, args={...} }
+-- @param params (table) { key="blob_3", node_id=2000, args={...} }
 function M.set_persistent(output, params)
     local node_id = params.node_id
-    print(node_id)
-    printc("cyan", "set persistent node id " .. tostring(node_id))
-    -- If no explicit ID, try to resolve by name
-    if not node_id and params.name then
+    -- If no explicit ID, try to resolve by key or name
+    local key = params.key or params.name
+    if not node_id and key then
         -- Returns id, is_new
-        printc("cyan", "node not found")
-        node_id = sc:persistentID(params.name)
+        node_id = sc:persistentID(key)
     end
 
     if not node_id then 
-        print("[sc.lua] Error: M.set_persistent requires 'node_id' or 'name'")
-        return 
+        printc("red", "[sc.lua] Error: M.set_persistent requires 'node_id' or 'key'")
+        return
     end
 
     local set_msg = { prefix("/n_set"), node_id }
@@ -280,19 +325,32 @@ end
 
 --- Terminates a synth immediately (n_free).
 -- @param output (userdata) MapOSC bundle
--- @param node_id (int) Node ID to free
-function M.kill(output, node_id)
-    if not node_id then return end
+-- @param id (int or string) Node ID or persistent key name
+function M.kill(output, id)
+    if not id then 
+        printc("red", "[sc.lua] Error: M.kill requires 'id'")
+        return 
+    end
+    
+    local node_id = id
+    if type(id) == "string" then
+        -- Resolve persistent key to node ID
+        node_id = sc:persistentID(id)
+    end
     output:add(prefix("/n_free"), node_id)
 end
 
 --- Releases a synth (sets gate=0).
 -- Requires the synth to have a 'gate' argument.
 -- @param output (userdata) MapOSC bundle
--- @param node_id (int) Node ID to release
+-- @param id (int or string) Node ID or persistent key name
 -- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
-function M.release(output, node_id, fadeTime)
-    if not node_id then return end
+function M.release(output, id, fadeTime)
+    if not id then return end
+    local node_id = id
+    if type(id) == "string" then
+        node_id = sc:persistentID(id)
+    end
     local msg = {prefix("/n_set"), node_id, "gate", 0}
     if fadeTime then
         table.insert(msg, "fadeTime")

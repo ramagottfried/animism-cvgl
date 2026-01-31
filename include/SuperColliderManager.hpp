@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "MapOSC.hpp"
+#include "cvglUDPServer.hpp"
 
 /**
  * SuperColliderManager
@@ -58,8 +59,18 @@ private:
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
 
+  cvglUDPServer *m_udp = nullptr;
+
 public:
   SuperColliderManager();
+
+  void setUDP(cvglUDPServer *udp)
+  {
+    m_udp = udp;
+  }
+  
+
+  void reset();
 
   /**
    * Get the next available Node ID using a simple incrementer.
@@ -157,4 +168,10 @@ public:
    * Useful for robust startup (clearing Group 1).
    */
   std::vector<char> createGroupFreeAllMessage(int groupID);
+
+  /**
+   * @brief Clears all node tracking state (IDs, persistent nodes, buffers).
+   * Call this when SC server restarts to resync state.
+   */
+  void clearAllNodes();
 };

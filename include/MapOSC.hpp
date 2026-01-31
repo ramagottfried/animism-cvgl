@@ -402,6 +402,9 @@ public:
   }
 
 private:
+  
+void inputMessage(long len, char *ptr);
+
   std::unordered_map<std::string, OSCAtomVector> address_lookup;
   uint64_t m_timetag = 1; // Default to Immediate (1)
 };

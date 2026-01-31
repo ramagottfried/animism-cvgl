@@ -138,6 +138,9 @@ void cvglUDPServer::openReceiveSocket()
     if (sockfd == -1)
       continue;
 
+    int optval = 1;
+    setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+
     if (::bind(sockfd, rp->ai_addr, rp->ai_addrlen) != -1)
       break;
 
@@ -268,11 +271,12 @@ void cvglUDPServer::sendRawBuffer(const char *data, size_t size)
 {
   if (size > 0 && m_fd != -1)
   {
-    ssize_t sentbytes =
-        sendto(m_fd, data, size, 0, (struct sockaddr *)&m_send_addr, sizeof(m_send_addr));
+    // Use send() because m_fd is already connected to the destination.
+    // Using sendto() with an address on a connected socket causes EISCONN.
+    ssize_t sentbytes = send(m_fd, data, size, 0);
     if (sentbytes < 0)
     {
-      perror("cvglUDPServer::sendRawBuffer sendto");
+      perror("cvglUDPServer::sendRawBuffer send");
     }
   }
 }
@@ -298,14 +302,46 @@ void cvglUDPServer::sendBundleTo(const MapOSC &b, const std::string &ip, int por
     ::close(sock);
     return;
   }
-
   size_t len = b.getSerializedSizeInBytes();
   std::vector<char> buf(len);
   b.serializeIntoBuffer(buf.data(), len);
-
+  
   sendto(sock, buf.data(), len, 0, (struct sockaddr *)&addr, sizeof(addr));
 
   ::close(sock);
+}
+
+void cvglUDPServer::sendBundleFromListener(const MapOSC &b)
+{
+  size_t len = b.getSerializedSizeInBytes();
+  std::vector<char> buf(len);
+  b.serializeIntoBuffer(buf.data(), len);
+  
+  sendRawBufferFromListenerTo(buf.data(), len, m_send_ip_addr, m_send_port);
+}
+
+void cvglUDPServer::sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port)
+{
+  if (m_recv_fd < 0)
+  {
+     std::cerr << "sendRawBufferFromListenerTo: receive socket not open" << std::endl;
+     return;
+  }
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) <= 0)
+  {
+    std::cerr << "Invalid address for sendRawBufferFromListenerTo: " << ip << std::endl;
+    return;
+  }
+
+  ssize_t sent = sendto(m_recv_fd, data, size, 0, (struct sockaddr *)&addr, sizeof(addr));
+  if (sent < 0)
+  {
+      perror("cvglUDPServer::sendRawBufferFromListenerTo sendto");
+  }
 }
 
 void cvglUDPServer::sendRawBufferTo(const char *data, size_t size, const std::string &ip, int port)

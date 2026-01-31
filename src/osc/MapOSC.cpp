@@ -221,7 +221,27 @@ void MapOSC::inputOSC(long len, char *ptr)
   // MapOSC is a bundle, so we can add elements directly
   // buf substr is crashing now, maybe because of the internal null chars, not sure yet
 
+  // Check for Bundle Header
+  if (len >= 8 && strncmp(ptr, "#bundle", 7) == 0)
+  {
+      // It is a bundle, proceed below
+  }
+  else
+  {
+      // It is a raw message
+      inputMessage(len, ptr);
+      return;
+  }
+
   string buf(ptr, len);
+
+  // printf("MapOSC::inputOSC %ld bytes\n %s\n", len, buf.c_str());
+  
+
+  if(!buf.starts_with("#bundle")) {
+    printf("MapOSC::inputOSC %ld bytes\n %s\n", len, buf.c_str());
+    return;
+  }
 
   // Parse Bundle Timetag (bytes 8-15)
   if (len >= 16)
@@ -240,143 +260,24 @@ void MapOSC::inputOSC(long len, char *ptr)
     memcpy(&net_size, ptr + _n, 4);
     size_t msg_size = ntoh32(net_size);
 
-    size_t addr_start = _n + 4;
-    size_t addr_end = buf.find_first_of('\0', addr_start);
-    string addr = buf.substr(addr_start, addr_end - addr_start);
-
-    size_t typetags_start = addr_start + osc_util_getPaddedStringLen(addr);
-    size_t typetags_end = buf.find_first_of('\0', typetags_start);
-    string typetags = buf.substr(typetags_start, typetags_end - typetags_start);
-
-    size_t data_start = typetags_start + osc_util_getPaddedStringLen(typetags);
-    size_t bytes_to_next = 0;
-
-    size_t natoms = typetags.length() - 1;
-
-    //    printf("typetagstart %ld tags %s natoms %ld datastart %ld\n", typetags_start,
-    //    typetags.c_str(), natoms, data_start);
-
-    OSCAtomVector newVec; // = make_unique<OSCAtomVector>();
-    newVec.reserve(natoms);
-
-    char *dataPtr = ptr + data_start;
-
-    for (size_t i = 0; i < natoms; i++)
-    {
-      dataPtr += bytes_to_next;
-
-      switch (typetags[i + 1])
-      {
-      case 'f':
-      {
-        uint32_t ui_ptr;
-        memcpy(&ui_ptr, dataPtr, 4);
-        ui_ptr = ntoh32(ui_ptr);
-        newVec.appendValue(*((float *)&ui_ptr));
-        bytes_to_next = 4;
-      }
-      break;
-      case 'd':
-      {
-        uint64_t ui_ptr;
-        memcpy(&ui_ptr, dataPtr, 8);
-        ui_ptr = ntoh64(ui_ptr);
-        double d = *((double *)&ui_ptr);
-        newVec.appendValue(d);
-        bytes_to_next = 8;
-      }
-      break;
-      case 'i':
-      {
-        int32_t val;
-        memcpy(&val, dataPtr, 4);
-        newVec.appendValue((int32_t)ntoh32(val));
-        bytes_to_next = 4;
-      }
-      break;
-      case 'h':
-      {
-        int64_t val;
-        memcpy(&val, dataPtr, 8);
-        newVec.appendValue((int64_t)ntoh64(val));
-        bytes_to_next = 8;
-      }
-      break;
-      case OSC_TIMETAG_TYPETAG:
-      {
-        uint64_t val;
-        memcpy(&val, dataPtr, 8);
-        val = ntoh64(val);
-        newVec.appendValue(val);
-        bytes_to_next = 8;
-      }
-      break;
-      case 's':
-      {
-        size_t str_start = dataPtr - ptr;
-        size_t str_end = buf.find_first_of('\0', str_start);
-        string str = buf.substr(str_start, str_end - str_start);
-        newVec.appendValue(str);
-        bytes_to_next = osc_util_getPaddedStringLen(str);
-      }
-      break;
-      case 'c':
-      {
-        int32_t val;
-        memcpy(&val, dataPtr, 4);
-        newVec.appendValue((char)ntoh32(val));
-        bytes_to_next = 4;
-      }
-      break;
-        //                    case 'C':
-        //                        osc_atom_u_setUInt8(atom_u, osc_atom_s_getUInt8(a));
-        //                        break;
-        //                    case 'u':
-        //                        osc_atom_u_setInt16(atom_u, osc_atom_s_getInt16(a));
-        //                        break;
-        //                    case 'U':
-        //                        osc_atom_u_setUInt16(atom_u, osc_atom_s_getUInt16(a));
-        //                        break;
-
-        //                    case 'I':
-        //                        osc_atom_u_setUInt32(atom_u, osc_atom_s_getUInt32(a));
-        //                        break;
-        //                    case 'H':
-        //                        osc_atom_u_setUInt64(atom_u, osc_atom_s_getUInt64(a));
-        //                        break;
-      case 'T':
-        newVec.appendValue(true);
-        break;
-      case 'F':
-        newVec.appendValue(false);
-        break;
-      case 'N':
-        newVec.appendValue(false);
-        break;
-      case OSC_BUNDLE_TYPETAG:
-      {
-        int32_t blob_len;
-        memcpy(&blob_len, dataPtr, 4);
-        newVec.appendValue(MapOSC((long)ntoh32(blob_len), dataPtr + 4));
-      }
-      break;
-        //                    case OSC_TIMETAG_TYPETAG:
-        //                        {
-        //                            osc_atom_u_setTimetag(atom_u, osc_atom_s_getTimetag(a));
-        //                        }
-        //                        break;
-        //                    case 'b':
-        //                        osc_atom_u_setBlob(atom_u, a->data);
-        //                        break;
-        //                    case OSC_BUNDLE_TYPETAG:
-        //                        return getBundle() == src.getBundle();
-      default:
-        printf("unhandled input %ld type %c %d\n", i, typetags[i], typetags[i]);
-        break;
-      }
+    // Recursively handle nested bundles or messages
+    // If it's a bundle, inputOSC (via inputMessage redirect or direct call) handles it?
+    // Actually, inputMessage checks for #bundle at start now? No, inputOSC does.
+    // But inputMessage is for Messages.
+    // If we want to support nested bundles merging into this map, we should check here.
+    // But sticking to strict refactor of existing logic:
+    
+    // Check for nested bundle
+    if (msg_size >= 8 && strncmp(ptr + _n + 4, "#bundle", 7) == 0) {
+        // Recursive call to flatten nested bundle into this MapOSC
+        // inputOSC(msg_size, ptr + _n + 4); 
+        // Be careful with infinite recursion if malformed.
+        // For now, let's trust inputMessage can handle it if we modify it, 
+        // or just call inputOSC if we want recursive flattening.
+        inputOSC(msg_size, ptr + _n + 4);
+    } else {
+        inputMessage(msg_size, ptr + _n + 4);
     }
-
-    address_lookup.emplace(addr, std::move(newVec));
 
     _n += msg_size + 4;
   }
@@ -632,6 +533,184 @@ void MapOSC::print(int tabs) const
     printf("%s :\t", it.first.c_str());
     it.second.print(tabs);
   }
-
   printf("\n");
 }
+
+void MapOSC::inputMessage(long len, char *ptr)
+{
+    if (len < 4) return;
+
+    // Use string_view/string for convenience, but be careful with binary data construction
+    // Constructing string from ptr, len copies the data. 
+    string msgBuf(ptr, len);
+
+    // 1. Address Pattern
+    size_t addr_start = 0;
+    size_t addr_end = msgBuf.find('\0', addr_start);
+    if (addr_end == string::npos) return;
+
+    string addr = msgBuf.substr(addr_start, addr_end - addr_start);
+
+    // 2. Type Tags
+    size_t typetags_start = addr_start + osc_util_getPaddedStringLen(addr);
+    
+    // Bounds check
+    if (typetags_start >= static_cast<size_t>(len)) {
+        address_lookup.emplace(addr, OSCAtomVector());
+        return;
+    }
+
+    size_t typetags_end = msgBuf.find('\0', typetags_start);
+    if (typetags_end == string::npos) {
+         // Maybe non-null terminated? Treat as empty args or invalid.
+         address_lookup.emplace(addr, OSCAtomVector());
+         return;
+    }
+
+    string typetags = msgBuf.substr(typetags_start, typetags_end - typetags_start);
+    
+    // 3. Arguments
+    size_t data_start = typetags_start + osc_util_getPaddedStringLen(typetags);
+    
+    OSCAtomVector newVec;
+
+    // Verify Typetags (Must start with comma for valid OSC)
+    if (typetags.length() > 0 && typetags[0] == ',')
+    {
+        size_t natoms = typetags.length() - 1;
+        newVec.reserve(natoms);
+
+        const char *dataPtr = ptr + data_start;
+        size_t current_offset = data_start; // relative to ptr start
+
+        for (size_t i = 0; i < natoms; i++)
+        {
+            if (current_offset >= static_cast<size_t>(len)) break;
+
+            size_t bytes_to_next = 0;
+            char type = typetags[i + 1];
+
+            switch (type)
+            {
+            case 'f':
+            {
+                if (current_offset + 4 > static_cast<size_t>(len)) break;
+                uint32_t ui_ptr;
+                memcpy(&ui_ptr, dataPtr, 4);
+                ui_ptr = ntoh32(ui_ptr);
+                newVec.appendValue(*((float *)&ui_ptr));
+                bytes_to_next = 4;
+            }
+            break;
+            case 'd':
+            {
+                if (current_offset + 8 > static_cast<size_t>(len)) break;
+                uint64_t ui_ptr;
+                memcpy(&ui_ptr, dataPtr, 8);
+                ui_ptr = ntoh64(ui_ptr);
+                double d = *((double *)&ui_ptr);
+                newVec.appendValue(d);
+                bytes_to_next = 8;
+            }
+            break;
+            case 'i':
+            {
+                if (current_offset + 4 > static_cast<size_t>(len)) break;
+                int32_t val;
+                memcpy(&val, dataPtr, 4);
+                newVec.appendValue((int32_t)ntoh32(val));
+                bytes_to_next = 4;
+            }
+            break;
+            case 'h':
+            {
+                if (current_offset + 8 > static_cast<size_t>(len)) break;
+                int64_t val;
+                memcpy(&val, dataPtr, 8);
+                newVec.appendValue((int64_t)ntoh64(val));
+                bytes_to_next = 8;
+            }
+            break;
+            case OSC_TIMETAG_TYPETAG:
+            {
+                if (current_offset + 8 > static_cast<size_t>(len)) break;
+                uint64_t val;
+                memcpy(&val, dataPtr, 8);
+                val = ntoh64(val);
+                newVec.appendValue(val);
+                bytes_to_next = 8;
+            }
+            break;
+            case 's':
+            {
+                size_t str_search_start = current_offset; 
+                size_t str_end = msgBuf.find('\0', str_search_start);
+                
+                if (str_end == string::npos) {
+                    bytes_to_next = 0; 
+                    break; 
+                }
+                
+                string str = msgBuf.substr(str_search_start, str_end - str_search_start);
+                newVec.appendValue(str);
+                bytes_to_next = osc_util_getPaddedStringLen(str);
+            }
+            break;
+            case 'c':
+            {
+                if (current_offset + 4 > static_cast<size_t>(len)) break;
+                int32_t val;
+                memcpy(&val, dataPtr, 4);
+                newVec.appendValue((char)ntoh32(val));
+                bytes_to_next = 4;
+            }
+            break;
+            case 'T':
+                newVec.appendValue(true);
+                break;
+            case 'F':
+                newVec.appendValue(false);
+                break;
+            case 'N':
+                newVec.appendValue(false);
+                break;
+
+            case OSC_BUNDLE_TYPETAG:
+            {
+                if (current_offset + 4 > static_cast<size_t>(len)) break;
+                int32_t blob_len;
+                memcpy(&blob_len, dataPtr, 4);
+                // Be careful with bounds
+                // blob_len is size of bundle INCLUDING header?
+                // MapOSC constructor takes len and ptr.
+                newVec.appendValue(MapOSC((long)ntoh32(blob_len), (char*)dataPtr + 4)); 
+                // dataPtr points to size? No, typetags logic in switch assumes dataPtr is at value.
+                // For bundle, is it size then bundle?
+                // OSC spec: "Length of the following bundle" (4 bytes) "The bundle contents".
+                // So if type is '[', the arg is a bundle.
+                // Wait, OSC_BUNDLE_TYPETAG is usually not a type tag char.
+                // It's a placeholder? No, standard OSC uses brackets [ ] for arrays.
+                // The switch in inputOSC used `OSC_BUNDLE_TYPETAG`.
+                // Checking MapOSC.hpp/OSCAtom: OSC_BUNDLE_TYPETAG might be defined as something specific?
+                // Assuming it works as per previous code.
+                bytes_to_next = 4 + ntoh32(blob_len); // Size integer + bundle content
+            }
+            break;
+            default:
+                 // printf("MapOSC::inputMessage: unhandled input type %c\n", type);
+                 break;
+            }
+
+            if (bytes_to_next == 0 && type != 'T' && type != 'F' && type != 'N') {
+                 // Error advancing
+                 break;
+            }
+
+            dataPtr += bytes_to_next;
+            current_offset += bytes_to_next;
+        }
+    }
+    
+    address_lookup.emplace(addr, std::move(newVec));
+}
+

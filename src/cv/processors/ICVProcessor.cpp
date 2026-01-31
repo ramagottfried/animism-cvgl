@@ -452,11 +452,10 @@ void ICVProcessor::analysisThread(AnalysisData& data)
                  }
              }
 
-             data.sustain_idx.emplace_back(closest_idx);
-
              if (closest_idx > -1) {
                  data.id[closest_idx] = prev_data_local.id[j];
                  data.id_idx.emplace(prev_data_local.id[j], closest_idx);
+                 data.sustain_idx.emplace_back(closest_idx); // Only add if matched
              } else {
                  if(prev_data_local.id[j] >= 0 && prev_data_local.id[j] < m_maxIDs)
                     id_used_local[prev_data_local.id[j]] = 0;
