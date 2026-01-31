@@ -24,45 +24,53 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
         local noteOn = analysis:noteOn_idx()
         if #noteOn > 0 then
-            for _, value in ipairs(noteOn) do
-                synths[value] = sc_lib.spawn(outputBundle, {
+            for _, idx in ipairs(noteOn) do
+                local id = analysis:id(idx)
+                synths[id] = sc_lib.spawn(outputBundle, {
                     name = "sineSlider",
                     args = {
                         loop = 1,
                         fScale = 0.0,
                         aScale = 0.0,
 
-                        fOffset = lib.scale(analysis:centroid_x(value), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_y(value), 0, 1, 0, 1.0),
+                        fOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 100, 1000),
+                        aOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 0, 1.0),
                                             
                         auxAmpBuf = id_bus_defs.mix({ main=0.5, reverb=1 })
                     }
                 })
-                printc("blue", "note on id " .. value .. " synth node " .. synths[value])
+                printc("blue", "note on id " .. id .. " synth node " .. synths[id])
             end
                         
         end
 
         local sustain = analysis:sustain_idx()
         if #sustain > 0 then
-            for _, value in ipairs(sustain) do
+            for _, idx in ipairs(sustain) do
+                local id = analysis:id(idx)
                 sc_lib.set_persistent(outputBundle, {
-                    node_id = synths[value],
+                    node_id = synths[id],
                     args = {
-                        fOffset = lib.scale(analysis:centroid_x(value), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_y(value), 0, 1, 0, 1.0),
+                        fOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 100, 1000),
+                        aOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 0, 1.0),
                     }
                 })
-                printc("green", "note sustain id " .. tostring(value) .. " synth node " .. tostring(synths[value]))
+                printc("green", "note sustain id " .. tostring(id) .. " synth node " .. tostring(synths[id]))
             end
         end
 
+        -- noteOff_prev_idx contains indices from the PREVIOUS frame
+        -- We need to get the actual IDs from prev_id
         local noteOff = analysis:noteOff_prev_idx()
+        local prev_id = analysis:prev_id()
         if #noteOff > 0 then
-            for _, value in ipairs(noteOff) do
-                printc("red", "note off id " .. value .. " synth node " .. synths[value])
-                sc_lib.kill(outputBundle, synths[value])
-                table.remove(synths, value)
+            for _, prev_idx in ipairs(noteOff) do
+                local id = prev_id[prev_idx] -- Already 1-indexed by FFI
+                if id and synths[id] then
+                    printc("red", "note off id " .. id .. " synth node " .. synths[id])
+                    sc_lib.kill(outputBundle, synths[id])
+                    synths[id] = nil -- Use nil assignment, NOT table.remove!
+                end
             end
             
         end

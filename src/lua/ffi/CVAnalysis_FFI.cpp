@@ -87,6 +87,9 @@ LUA_ANALYSIS_GETTER(fill_ratio, fill_ratio)
 LUA_ANALYSIS_GETTER(solidity, solidity)
 LUA_ANALYSIS_GETTER(extent, extent)
 
+// ID getter (returns ID for a given index)
+LUA_ANALYSIS_GETTER_INT(id, id)
+
 // Helper macro for vector getters (returns table of 1-based indices)
 #define LUA_ANALYSIS_VECTOR_GETTER(name, property) \
     static int l_analysis_##name(lua_State* L) { \
@@ -101,9 +104,25 @@ LUA_ANALYSIS_GETTER(extent, extent)
         return 1; \
     }
 
+
 LUA_ANALYSIS_VECTOR_GETTER(noteOn_idx, noteOn_idx)
 LUA_ANALYSIS_VECTOR_GETTER(sustain_idx, sustain_idx)
 LUA_ANALYSIS_VECTOR_GETTER(noteOff_prev_idx, noteOff_prev_idx)
+
+// Special getter for prev_id that doesn't add +1 to values (they are IDs, not indices)
+static int l_analysis_prev_id(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    lua_newtable(L);
+    if (data) {
+        for (size_t i = 0; i < data->prev_id.size(); ++i) {
+            lua_pushinteger(L, data->prev_id[i]); // No +1 for IDs
+            lua_rawseti(L, -2, i + 1); // But Lua table is still 1-indexed
+        }
+    }
+    return 1;
+}
+
+
 
 
 static int l_analysis_contour_points(lua_State* L) {
@@ -177,6 +196,8 @@ static const struct luaL_Reg analysis_methods[] = {
     { "noteOn_idx", l_analysis_noteOn_idx },
     { "sustain_idx", l_analysis_sustain_idx },
     { "noteOff_prev_idx", l_analysis_noteOff_prev_idx },
+    { "prev_id", l_analysis_prev_id },
+
 
     // Properties
     { "parent", l_analysis_parent },
@@ -213,6 +234,7 @@ static const struct luaL_Reg analysis_methods[] = {
     { "fill_ratio", l_analysis_fill_ratio },
     { "solidity", l_analysis_solidity },
     { "extent", l_analysis_extent },
+    { "id", l_analysis_id },
     
     // Dynamic Layer Accessors
     { "num_layers", [](lua_State* L) -> int {

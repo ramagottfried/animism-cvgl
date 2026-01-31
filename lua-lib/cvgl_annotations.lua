@@ -153,6 +153,11 @@ function AnalysisData:sustain_idx() end
 ---@return integer[]
 function AnalysisData:noteOff_prev_idx() end
 
+---Get list of IDs from the previous frame (for mapping noteOff_prev_idx to actual IDs).
+---@return integer[]
+function AnalysisData:prev_id() end
+
+
 -- Properties (Getters taking a contour index)
 
 ---@param i integer 1-based contour index
@@ -312,6 +317,12 @@ function AnalysisData:solidity(i) end
 ---@param i integer
 ---@return number
 function AnalysisData:extent(i) end
+
+---Get the processor ID for a given contour index
+---@param i integer 1-based contour index
+---@return integer processor_id
+function AnalysisData:id(i) end
+
 
 -- Dynamic Layers
 
