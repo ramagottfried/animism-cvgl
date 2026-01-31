@@ -1,0 +1,338 @@
+-- annotations for cvgl C++ bindings
+-- Put this file in your workspace so LuaLS can find it.
+
+---@meta
+
+-- ============================================================================
+-- GLOBAL UTILITIES
+-- ============================================================================
+
+---Print colored text to the console.
+---@param color string Color name (e.g. "red", "green", "blue", "yellow", "cyan", "magenta", "white", "reset", "bold")
+---@param ... any Values to print
+function printc(color, ...) end
+
+-- ============================================================================
+-- MAP OSC (cvgl.MapOSC)
+-- ============================================================================
+
+---@class cvgl.MapOSC
+local MapOSC = {}
+
+---Add a message to the bundle.
+---@param address string OSC Address pattern (e.g., "/freq")
+---@param ... number|string|boolean Values to add
+function MapOSC:add(address, ...) end
+
+---Set multiple messages from a table.
+---@param t table<string, number|string|boolean|table> Table of address=value pairs
+function MapOSC:set(t) end
+
+---Clear all messages in the bundle.
+function MapOSC:clear() end
+
+---Check if an address exists in the bundle.
+---@param address string
+---@return boolean
+function MapOSC:exists(address) end
+
+---Get values for an address.
+---@param address string
+---@param default? any Optional default value if address doesn't exist
+---@return any|table If one value, returns it; if multiple, returns table.
+function MapOSC:get(address, default) end
+
+---Set the timetag for the bundle.
+---@param tag number Integer timetag value
+function MapOSC:setTimetag(tag) end
+
+---Get the bundle's timetag.
+---@return number
+function MapOSC:getTimetag() end
+
+---Compute a timetag with an offset from now.
+---@param offset number Seconds to add to current time
+---@return number
+function MapOSC:computeTimetag(offset) end
+
+
+-- ============================================================================
+-- SUPERCOLLIDER MANAGER (cvgl.SuperColliderManager)
+-- ============================================================================
+
+---@class cvgl.SuperColliderManager
+local SuperColliderManager = {}
+
+---Verify the SC Manager instance (prints to console).
+function SuperColliderManager:verify() end
+
+---Get the next unique Node ID.
+---If type and duration are provided, registers the node immediately.
+---@param type? string Optional synth/node type to register
+---@param duration? number Optional duration in seconds
+---@return integer
+function SuperColliderManager:nextID(type, duration) end
+
+---Get a timestamp with offset.
+---@param offset number Seconds
+---@return number
+function SuperColliderManager:timestamp(offset) end
+
+---Get the immediate execution timetag (1).
+---@return number
+function SuperColliderManager:immediate() end
+
+---Register an existing node ID with a type and duration.
+---@param id integer
+---@param type string
+---@param duration number
+function SuperColliderManager:register(id, type, duration) end
+
+---Get or create a persistent ID for a named key.
+---@param name string
+---@return integer id, boolean is_new
+function SuperColliderManager:persistentID(name) end
+
+---Get a persistent value.
+---@param key string
+---@param default number
+---@return number
+function SuperColliderManager:get(key, default) end
+
+---Set a persistent value.
+---@param key string
+---@param value number
+function SuperColliderManager:set(key, value) end
+
+---Get the next ID in a ring definition.
+---@param key string Ring key
+---@param minVal number
+---@param maxVal number
+---@return number
+function SuperColliderManager:nextRingID(key, minVal, maxVal) end
+
+---Allocates a buffer for a node.
+---@param nodeID integer
+---@return integer bufID
+function SuperColliderManager:allocBuffer(nodeID) end
+
+
+-- ============================================================================
+-- ANALYSIS DATA (cvgl.AnalysisData)
+-- ============================================================================
+
+---@class cvgl.AnalysisData
+local AnalysisData = {}
+
+-- Methods
+
+---Populate a MapOSC bundle with the current analysis data (legacy full dump).
+---@param bundle cvgl.MapOSC
+function AnalysisData:populate_bundle(bundle) end
+
+---Get normalized contour points for a specific contour.
+---@param i integer 1-based contour index
+---@return table<{x: number, y: number}> list of points
+function AnalysisData:contour_points(i) end
+
+---Get the total number of contours detected.
+---@return integer
+function AnalysisData:num_contours() end
+
+-- Tracking Events (Lists of Indices)
+
+---Get list of indices (1-based) for blobs that appeared (Note On) this frame.
+---@return integer[]
+function AnalysisData:noteOn_idx() end
+
+---Get list of indices (1-based) for blobs that are sustained this frame.
+---@return integer[]
+function AnalysisData:sustain_idx() end
+
+---Get list of indices (1-based) for blobs that disappeared (Note Off) this frame.
+---@return integer[]
+function AnalysisData:noteOff_prev_idx() end
+
+-- Properties (Getters taking a contour index)
+
+---@param i integer 1-based contour index
+---@return number
+function AnalysisData:contour_area(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:hull_area(i) end
+
+---@param i integer
+---@return integer
+function AnalysisData:hull_count(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:center_x(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:center_y(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:centroid_x(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:centroid_y(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:size_x(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:size_y(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:parent(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:parimeter(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:angle(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:eccentricity(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:rotrect_minor(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:rotrect_major(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:focus(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:defect_dist_sum(i) end
+
+---@param i integer
+---@return integer
+function AnalysisData:defect_count(i) end
+
+---@param i integer
+---@return integer
+function AnalysisData:convex(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:elongation(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:verticality(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:centroid_dist(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:centroid_angle(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:defect_rel_depthweight(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:defect_rel_mean_angle(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:elapsed_contour(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:start_centroid_x(i) end
+
+-- ============================================================================
+-- CUE SYSTEM (cvgl.Cue)
+-- ============================================================================
+
+---@alias cvgl.CueSource "midi"|"osc"|"frame"|"timer"
+
+---Main cue function. Called every frame, on incoming events (MIDI/OSC), and on timer ticks (if timer is running).
+---
+---**Arguments:**
+---* `event`: Trigger data (cvgl.MapOSC) - MIDI message, OSC bundle, or empty for timer ticks
+---* `analysis`: Latest CV frame (cvgl.AnalysisData) - Always present (cached)
+---* `outputBundle`: Write commands here (cvgl.MapOSC)
+---* `stateBundle`: Persists between frames (cvgl.MapOSC) - Thread-local
+---* `cueTime`: Seconds since cue start (number)
+---* `pieceTime`: Seconds since app start (number)
+---* `source`: Trigger source (cvgl.CueSource) - "frame", "timer", "midi", or "osc"
+---@alias cvgl.CueUpdate fun(event:cvgl.MapOSC, analysis:cvgl.AnalysisData, outputBundle:cvgl.MapOSC, stateBundle:cvgl.MapOSC, cueTime:number, pieceTime:number, source:cvgl.CueSource)
+
+---@class cvgl.Cue
+---@field init? fun(outputBundle:cvgl.MapOSC, stateBundle:cvgl.MapOSC, pieceTime:number) @Called once when cue loads. 'outputBundle' can set initial state.
+---@field update? cvgl.CueUpdate
+
+---@param i integer
+---@return number
+function AnalysisData:start_centroid_y(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:delta_centroid_x(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:delta_centroid_y(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:delta_centroid_dist(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:fill_ratio(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:solidity(i) end
+
+---@param i integer
+---@return number
+function AnalysisData:extent(i) end
+
+-- Dynamic Layers
+
+---@return integer
+function AnalysisData:num_layers() end
+
+---@param idx integer Layer index (1-based)
+---@return string?
+function AnalysisData:layer_name(idx) end
+
+---@param layer_idx integer Layer index (1-based)
+---@param contour_idx integer Contour index (1-based)
+---@return number
+function AnalysisData:layer_stat_mean(layer_idx, contour_idx) end
+
+---@param layer_idx integer
+---@param contour_idx integer
+---@return number
+function AnalysisData:layer_stat_var(layer_idx, contour_idx) end
+
+---@param layer_idx integer
+---@param contour_idx integer
+---@return number
+function AnalysisData:layer_stat_max(layer_idx, contour_idx) end

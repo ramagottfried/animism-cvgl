@@ -70,6 +70,7 @@ public:
     bool m_show_inspector = true; 
     bool m_show_labels = false;   
     bool m_autofit_y = true;      
+    bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
 
 private:
     bool m_initialized = false;

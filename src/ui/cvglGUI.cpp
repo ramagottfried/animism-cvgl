@@ -375,6 +375,8 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         ImGui::Checkbox("Show Object Labels", &m_show_labels);
         ImGui::SameLine();
         ImGui::Checkbox("Auto-Fit Y-Range", &m_autofit_y);
+        ImGui::SameLine();
+        ImGui::Checkbox("Lua Indices (+1)", &m_use_lua_indices);
         ImGui::Separator();
         
         float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
@@ -423,6 +425,7 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                      float screenY = y * displaySize.y;
                      
                      int id = current_ids[i];
+                     if (m_use_lua_indices) id += 1; // Lua 1-based indexing
                      char label[32];
                      snprintf(label, sizeof(label), "ID: %d", id);
                      
@@ -449,11 +452,14 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                          
                          if (use_ids) {
                              objID = current_ids[i];
-                             suffix = "[ID:" + std::to_string(objID) + "]";
+                             int displayID = objID + (m_use_lua_indices ? 1 : 0);
+                             suffix = "[ID:" + std::to_string(displayID) + "]";
                          } else {
                              // If no ID, we can treat index as a pseudo-ID for sorting if we wanted, 
                              // but let's keep it clean.
-                             suffix = (val.size() == 1) ? "" : ("[" + std::to_string(i) + "]");
+                             // Also offset index if using Lua mode?
+                             int displayIndex = (int)i + (m_use_lua_indices ? 1 : 0);
+                             suffix = (val.size() == 1) ? "" : ("[" + std::to_string(displayIndex) + "]");
                              objID = (int)i; // Fallback to index as ID
                          }
                          

@@ -111,6 +111,24 @@ Separated Logic for Includes
         sig
     },
 
+    makePhasorParams: { |self, driver ... specs|
+        specs.collect { |spec|
+            self.makeXYParam(driver, *spec)
+        }
+    },
+
+    makePhasorDriverAndParams: { |self, dur, loop=0, t_trig=1 ... specs|
+        var driver = self.makePhasorDriver(dur, loop, t_trig);
+        var params = specs.collect { |spec|
+            self.makeXYParam(driver, *spec)
+        };
+        // Return [driverGate, param1, param2...]
+        // driverGate handles the note lifecycle (doneAction: 2)
+        var driverGate = EnvGen.ar(Env.asr(0.001, 1, 0.01), gate: driver.gate, doneAction: 2);
+        
+        [driverGate] ++ params
+    },
+
     // -------------------------------------------------------------
     // 5. OUTPUT ROUTING
     // -------------------------------------------------------------

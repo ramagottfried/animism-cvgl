@@ -236,10 +236,12 @@ end
 -- @param params (table) { name="synthName", node_id=2000, args={...} }
 function M.set_persistent(output, params)
     local node_id = params.node_id
-    
+    print(node_id)
+    printc("cyan", "set persistent node id " .. tostring(node_id))
     -- If no explicit ID, try to resolve by name
     if not node_id and params.name then
         -- Returns id, is_new
+        printc("cyan", "node not found")
         node_id = sc:persistentID(params.name)
     end
 
@@ -274,6 +276,29 @@ function M.set_persistent(output, params)
     end
     
     return node_id
+end
+
+--- Terminates a synth immediately (n_free).
+-- @param output (userdata) MapOSC bundle
+-- @param node_id (int) Node ID to free
+function M.kill(output, node_id)
+    if not node_id then return end
+    output:add(prefix("/n_free"), node_id)
+end
+
+--- Releases a synth (sets gate=0).
+-- Requires the synth to have a 'gate' argument.
+-- @param output (userdata) MapOSC bundle
+-- @param node_id (int) Node ID to release
+-- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
+function M.release(output, node_id, fadeTime)
+    if not node_id then return end
+    local msg = {prefix("/n_set"), node_id, "gate", 0}
+    if fadeTime then
+        table.insert(msg, "fadeTime")
+        table.insert(msg, fadeTime)
+    end
+    output:add(unpack(msg))
 end
 
 --[[

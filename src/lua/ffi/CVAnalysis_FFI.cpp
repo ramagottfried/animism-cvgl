@@ -12,7 +12,7 @@ static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
 // --- Lua Method Implementations ---
 
 // Special case for get_num_contours, which takes no contour_idx argument.
-static int l_analysis_get_num_contours(lua_State* L) {
+static int l_analysis_num_contours(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L);
     lua_pushnumber(L, data ? data->ncontours : 0);
     return 1; // Number of return values
@@ -20,7 +20,7 @@ static int l_analysis_get_num_contours(lua_State* L) {
 
 // Macro to generate the wrapper functions for properties that return a double.
 #define LUA_ANALYSIS_GETTER(name, property) \
-    static int l_analysis_get_##name(lua_State* L) { \
+    static int l_analysis_##name(lua_State* L) { \
         const AnalysisData* data = check_analysis_data(L); \
         /* 1. Get the 1-based index from Lua. */ \
         int lua_idx = luaL_checkinteger(L, 2); \
@@ -38,7 +38,7 @@ static int l_analysis_get_num_contours(lua_State* L) {
 
 // Macro for properties that return an int.
 #define LUA_ANALYSIS_GETTER_INT(name, property) \
-    static int l_analysis_get_##name(lua_State* L) { \
+    static int l_analysis_##name(lua_State* L) { \
         const AnalysisData* data = check_analysis_data(L); \
         int lua_idx = luaL_checkinteger(L, 2); \
         int cpp_idx = lua_idx - 1; \
@@ -49,7 +49,6 @@ static int l_analysis_get_num_contours(lua_State* L) {
         } \
         return 1; \
     }
-
 
 // Generate all the simple getter methods using the macros.
 LUA_ANALYSIS_GETTER_INT(parent, parent)
@@ -83,8 +82,31 @@ LUA_ANALYSIS_GETTER(start_centroid_y, start_centroid_y)
 LUA_ANALYSIS_GETTER(delta_centroid_x, delta_centroid_x)
 LUA_ANALYSIS_GETTER(delta_centroid_y, delta_centroid_y)
 LUA_ANALYSIS_GETTER(delta_centroid_dist, delta_centroid_dist)
+// Shape Metrics
+LUA_ANALYSIS_GETTER(fill_ratio, fill_ratio)
+LUA_ANALYSIS_GETTER(solidity, solidity)
+LUA_ANALYSIS_GETTER(extent, extent)
 
-static int l_analysis_get_contour_points(lua_State* L) {
+// Helper macro for vector getters (returns table of 1-based indices)
+#define LUA_ANALYSIS_VECTOR_GETTER(name, property) \
+    static int l_analysis_##name(lua_State* L) { \
+        const AnalysisData* data = check_analysis_data(L); \
+        lua_newtable(L); \
+        if (data) { \
+            for (size_t i = 0; i < data->property.size(); ++i) { \
+                lua_pushinteger(L, data->property[i] + 1); /* +1 for Lua 1-based indexing */ \
+                lua_rawseti(L, -2, i + 1); \
+            } \
+        } \
+        return 1; \
+    }
+
+LUA_ANALYSIS_VECTOR_GETTER(noteOn_idx, noteOn_idx)
+LUA_ANALYSIS_VECTOR_GETTER(sustain_idx, sustain_idx)
+LUA_ANALYSIS_VECTOR_GETTER(noteOff_prev_idx, noteOff_prev_idx)
+
+
+static int l_analysis_contour_points(lua_State* L) {
     // 1. Get the AnalysisData* from the userdata at stack index 1.
     const AnalysisData* data = check_analysis_data(L);
 
@@ -148,47 +170,57 @@ static int l_analysis_populate_bundle(lua_State* L) {
 // A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg analysis_methods[] = {
     { "populate_bundle", l_analysis_populate_bundle },
-    { "get_contour_points", l_analysis_get_contour_points },
-    { "get_num_contours", l_analysis_get_num_contours },
-    { "get_parent", l_analysis_get_parent },
-    { "get_contour_area", l_analysis_get_contour_area },
-    { "get_hull_area", l_analysis_get_hull_area },
-    { "get_hull_count", l_analysis_get_hull_count },
-    { "get_center_x", l_analysis_get_center_x },
-    { "get_center_y", l_analysis_get_center_y },
-    { "get_centroid_x", l_analysis_get_centroid_x },
-    { "get_centroid_y", l_analysis_get_centroid_y },
-    { "get_size_x", l_analysis_get_size_x },
-    { "get_size_y", l_analysis_get_size_y },
-    { "get_parimeter", l_analysis_get_parimeter },
-    { "get_angle", l_analysis_get_angle },
-    { "get_eccentricity", l_analysis_get_eccentricity },
-    { "get_rotrect_minor", l_analysis_get_rotrect_minor },
-    { "get_rotrect_major", l_analysis_get_rotrect_major },
-    { "get_focus", l_analysis_get_focus },
-    { "get_defect_dist_sum", l_analysis_get_defect_dist_sum },
-    { "get_defect_count", l_analysis_get_defect_count },
-    { "get_convex", l_analysis_get_convex },
-    { "get_elongation", l_analysis_get_elongation },
-    { "get_verticality", l_analysis_get_verticality },
-    { "get_centroid_dist", l_analysis_get_centroid_dist },
-    { "get_centroid_angle", l_analysis_get_centroid_angle },
-    { "get_defect_rel_depthweight", l_analysis_get_defect_rel_depthweight },
-    { "get_defect_rel_mean_angle", l_analysis_get_defect_rel_mean_angle },
-    { "get_elapsed_contour", l_analysis_get_elapsed_contour },
-    { "get_start_centroid_x", l_analysis_get_start_centroid_x },
-    { "get_start_centroid_y", l_analysis_get_start_centroid_y },
-    { "get_delta_centroid_x", l_analysis_get_delta_centroid_x },
-    { "get_delta_centroid_y", l_analysis_get_delta_centroid_y },
-    { "get_delta_centroid_dist", l_analysis_get_delta_centroid_dist },
+    { "contour_points", l_analysis_contour_points },
+    { "num_contours", l_analysis_num_contours },
+    
+    // Tracking Events
+    { "noteOn_idx", l_analysis_noteOn_idx },
+    { "sustain_idx", l_analysis_sustain_idx },
+    { "noteOff_prev_idx", l_analysis_noteOff_prev_idx },
+
+    // Properties
+    { "parent", l_analysis_parent },
+    { "contour_area", l_analysis_contour_area },
+    { "hull_area", l_analysis_hull_area },
+    { "hull_count", l_analysis_hull_count },
+    { "center_x", l_analysis_center_x },
+    { "center_y", l_analysis_center_y },
+    { "centroid_x", l_analysis_centroid_x },
+    { "centroid_y", l_analysis_centroid_y },
+    { "size_x", l_analysis_size_x },
+    { "size_y", l_analysis_size_y },
+    { "parimeter", l_analysis_parimeter },
+    { "angle", l_analysis_angle },
+    { "eccentricity", l_analysis_eccentricity },
+    { "rotrect_minor", l_analysis_rotrect_minor },
+    { "rotrect_major", l_analysis_rotrect_major },
+    { "focus", l_analysis_focus },
+    { "defect_dist_sum", l_analysis_defect_dist_sum },
+    { "defect_count", l_analysis_defect_count },
+    { "convex", l_analysis_convex },
+    { "elongation", l_analysis_elongation },
+    { "verticality", l_analysis_verticality },
+    { "centroid_dist", l_analysis_centroid_dist },
+    { "centroid_angle", l_analysis_centroid_angle },
+    { "defect_rel_depthweight", l_analysis_defect_rel_depthweight },
+    { "defect_rel_mean_angle", l_analysis_defect_rel_mean_angle },
+    { "elapsed_contour", l_analysis_elapsed_contour },
+    { "start_centroid_x", l_analysis_start_centroid_x },
+    { "start_centroid_y", l_analysis_start_centroid_y },
+    { "delta_centroid_x", l_analysis_delta_centroid_x },
+    { "delta_centroid_y", l_analysis_delta_centroid_y },
+    { "delta_centroid_dist", l_analysis_delta_centroid_dist },
+    { "fill_ratio", l_analysis_fill_ratio },
+    { "solidity", l_analysis_solidity },
+    { "extent", l_analysis_extent },
     
     // Dynamic Layer Accessors
-    { "get_num_layers", [](lua_State* L) -> int {
+    { "num_layers", [](lua_State* L) -> int {
         const AnalysisData* data = check_analysis_data(L);
         lua_pushinteger(L, data ? (int)data->layer_names.size() : 0);
         return 1;
     }},
-    { "get_layer_name", [](lua_State* L) -> int {
+    { "layer_name", [](lua_State* L) -> int {
         const AnalysisData* data = check_analysis_data(L);
         int idx = luaL_checkinteger(L, 2) - 1;
         if(data && idx >= 0 && idx < data->layer_names.size()) {
@@ -198,7 +230,7 @@ static const struct luaL_Reg analysis_methods[] = {
         }
         return 1;
     }},
-    { "get_layer_stat_mean", [](lua_State* L) -> int {
+    { "layer_stat_mean", [](lua_State* L) -> int {
         const AnalysisData* data = check_analysis_data(L);
         int l_idx = luaL_checkinteger(L, 2) - 1;
         int c_idx = luaL_checkinteger(L, 3) - 1;
@@ -209,7 +241,7 @@ static const struct luaL_Reg analysis_methods[] = {
         lua_pushnumber(L, val);
         return 1;
     }},
-    { "get_layer_stat_var", [](lua_State* L) -> int {
+    { "layer_stat_var", [](lua_State* L) -> int {
         const AnalysisData* data = check_analysis_data(L);
         int l_idx = luaL_checkinteger(L, 2) - 1;
         int c_idx = luaL_checkinteger(L, 3) - 1;
@@ -220,7 +252,7 @@ static const struct luaL_Reg analysis_methods[] = {
         lua_pushnumber(L, val);
         return 1;
     }},
-    { "get_layer_stat_max", [](lua_State* L) -> int {
+    { "layer_stat_max", [](lua_State* L) -> int {
         const AnalysisData* data = check_analysis_data(L);
         int l_idx = luaL_checkinteger(L, 2) - 1;
         int c_idx = luaL_checkinteger(L, 3) - 1;

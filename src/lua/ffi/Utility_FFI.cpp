@@ -21,10 +21,10 @@ int Utility_FFI::lua_printc(lua_State* L) {
   // ANSI color codes
   static const std::unordered_map<std::string, std::string> colors = {
     {"reset", "\033[0m"},
-    {"black", "\033[30m"},   {"red", "\033[31m"},
-    {"green", "\033[32m"},   {"yellow", "\033[33m"},
-    {"blue", "\033[34m"},    {"magenta", "\033[35m"},
-    {"cyan", "\033[36m"},    {"white", "\033[37m"},
+    {"black", "\033[30m"},   {"red", "\033[1;31m"},
+    {"green", "\033[1;32m"},   {"yellow", "\033[1;33m"},
+    {"blue", "\033[1;34m"},    {"magenta", "\033[1;35m"},
+    {"cyan", "\033[1;36m"},    {"white", "\033[1;37m"},
     {"bold", "\033[1m"},     {"dim", "\033[2m"},
     // Bright/Bold variants usually
     {"bright_red", "\033[1;31m"},
