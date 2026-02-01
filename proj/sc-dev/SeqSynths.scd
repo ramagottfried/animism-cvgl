@@ -25,7 +25,7 @@ if(Server.named.includesKey(\myServer)) {
 Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 
 // Debugging
-m.dumpOSC(1);
+m.dumpOSC(0);
 //m.plotTree;
 
 // Audio Bus Setup

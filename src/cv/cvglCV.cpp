@@ -175,6 +175,17 @@ std::vector<Parameter> cvglCV::getParameters()
         [this](){ return (float)m_parents_only.load(); }, // Getter Float (used for Bool)
         nullptr, // Getter Int
         0.0f, 1.0f));
+
+    params.push_back(Parameter("/track/reset", "Reset tracking history and IDs.",
+        [this](const auto &m) { 
+            if (m.getInt() > 0) {
+                 for(auto& p : m_processors) p->resetTracking();
+            }
+        },
+        ::ParamType::TRIGGER, 
+        [](){ return 0.0f; }, 
+        nullptr, 
+        0.0f, 1.0f));
         
     return params;
 }

@@ -10,6 +10,7 @@ local cue = {}
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "basic cue, only sending osc to max")
     -- You can perform one-time setup here if needed.
+    outputBundle:add("/track/reset", 1)
 end
 
 local count = 0
@@ -66,8 +67,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         fScale = 0.0,
                         aScale = 0.0,
 
-                        fOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 0, 0.3),
+                        fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        aOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                                             
                         auxAmpBuf = id_bus_defs.mix({ main=0.5, reverb=1 })
                     }
@@ -86,8 +87,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 sc_lib.set_persistent(outputBundle, {
                     key = "sine_" .. id,
                     args = {
-                        fOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 0, 0.3),
+                        fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        aOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                     }
                 })
                 --printc("green", "note sustain id " .. tostring(id))
