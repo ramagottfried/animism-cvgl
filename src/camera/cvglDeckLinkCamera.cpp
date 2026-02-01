@@ -391,7 +391,7 @@ bail:
 
 
 
-HRESULT STDMETHODCALLTYPE cvglDeckLinkCamera::VideoInputFrameArrived( IDeckLinkVideoInputFrame* videoFrame, IDeckLinkAudioInputPacket* audioPacket )
+    HRESULT STDMETHODCALLTYPE cvglDeckLinkCamera::VideoInputFrameArrived( IDeckLinkVideoInputFrame* videoFrame, IDeckLinkAudioInputPacket* audioPacket )
 {
     // std::cout << "new frame : " << videoFrame->GetWidth() << " " << videoFrame->GetHeight() << std::endl;
     
@@ -424,6 +424,9 @@ HRESULT STDMETHODCALLTYPE cvglDeckLinkCamera::VideoInputFrameArrived( IDeckLinkV
                      mRGB,
                      cv::COLOR_YUV2BGR_UYVY );
         
+        // --- Apply Flip ---
+        applyFlip(mRGB);
+
         /**
                 note: processFrameCallback may take ownership of Mat
          */

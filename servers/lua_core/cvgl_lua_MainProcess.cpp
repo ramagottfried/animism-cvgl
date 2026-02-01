@@ -3,7 +3,6 @@
 #include "cvgl_lua_MainProcess.hpp"
 #include "cvglConversions.hpp"
 #include "ConfigLoader.hpp"
-#include "CameraFactory.hpp"
 #include "json.hpp"
 
 // Core CVGL includes
@@ -11,10 +10,7 @@
 #include "cvglScene.hpp"
 
 // Camera provider headers
-
-#ifdef WITH_BLACKMAGIC
-#include "cvglDeckLinkCamera.hpp"
-#endif
+#include "CameraFactory.hpp"
 
 #include "cvglVideoPlayer.hpp"
 
@@ -234,15 +230,32 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                       nullptr,
                       [](){ return 0; }, 0.0f, 10000.0f});
 
+    params.push_back({"/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
+                      [this](const auto &v) {
+                        int cam_id = m_use_camera_id.load();
+                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() && m_camera_providers[cam_id]) {
+                             m_camera_providers[cam_id]->setFlip(v.getInt());
+                        }
+                      },
+                      ParamType::INT,
+                      nullptr,
+                      [this](){ 
+                        int cam_id = m_use_camera_id.load();
+                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() && m_camera_providers[cam_id]) {
+                             return m_camera_providers[cam_id]->getFlip();
+                        }
+                        return 0; 
+                      }, 0.0f, 3.0f});
+
     // 2. Global Toggles
     params.push_back({"/video/enable", "Enable/disable video frame rendering.",
                       [this](const auto &v) { m_draw_frame = v.getInt() > 0; },
-                      ParamType::BOOL,
+                      ParamType::BOOLEAN,
                       [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
     params.push_back({"/video/black", "Render a black screen.",
                       [this](const auto &v) { m_draw_black = v.getInt() > 0; },
-                      ParamType::BOOL,
+                      ParamType::BOOLEAN,
                       [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
     // 3. Analysis Configuration
@@ -383,17 +396,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
   {
     // 1. Prepare the video frame for display in a local variable (thread's
     // private space).
-    cv::UMat processed_display_frame;
-    if (m_camera_flip_map.count(camera_id) && m_camera_flip_map[camera_id] != 0)
-    {
-      cv::flip(frame, processed_display_frame, m_camera_flip_map[camera_id]);
-    }
-    else
-    {
-      // Use the frame directly to avoid a copy if no flip is needed.
-      // UMat is a smart pointer, so this is cheap.
-      processed_display_frame = frame;
-    }
+    cv::UMat processed_display_frame = frame;
 
     // 2. Capture timestamp FIRST, before any processing that could race with cue switch.
     // This ensures frames captured before a cue switch are correctly identified as stale,

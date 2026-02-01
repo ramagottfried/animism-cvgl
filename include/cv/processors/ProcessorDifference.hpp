@@ -36,7 +36,7 @@ public:
         params.push_back({
             "/invert", "Invert the mask.", 
             [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOL, [this]() { return m_invert.load() ? 1.0f : 0.0f; }
+            ParamType::BOOLEAN, [this]() { return m_invert.load() ? 1.0f : 0.0f; }
         });
 
         params.push_back({

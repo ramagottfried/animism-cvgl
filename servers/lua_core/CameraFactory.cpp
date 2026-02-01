@@ -16,46 +16,52 @@ bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs,
     int camera_instance_id = 0;
     for (const auto &cam_config : cameraConfigs)
     {
+        std::shared_ptr<cvglCameraBase> cam = nullptr;
         std::string type = cam_config.value("type", "");
+        
         if (type == "decklink")
         {
 #ifdef WITH_BLACKMAGIC
-            outProviders.push_back(std::make_shared<cvglDeckLinkCamera>(cam_config["id"]));
-            outFlipMap[camera_instance_id] = cam_config.value("flip", 0);
+            cam = std::make_shared<cvglDeckLinkCamera>(cam_config["id"]);
 #else
             std::cout << "Warning: Decklink camera (index " << camera_instance_id << ") skipped (WITH_BLACKMAGIC not defined)." << std::endl;
-            outProviders.push_back(nullptr); 
 #endif
-            camera_instance_id++;
         }
         else if (type == "cv")
         {
-            outProviders.push_back(std::make_shared<cvglCVCamera>(cam_config["id"]));
-            outFlipMap[camera_instance_id] = cam_config.value("flip", 0);
-            std::cout << "flip for cv cam " << outFlipMap[camera_instance_id] << std::endl;
-            camera_instance_id++;
+            cam = std::make_shared<cvglCVCamera>(cam_config["id"]);
         }
         else if (type == "movie")
         {
             auto player = std::make_shared<cvglVideoPlayer>();
             if (player->loadFile(cam_config["path"]))
             {
-                outProviders.push_back(player);
-                outFlipMap[camera_instance_id] = cam_config.value("flip", 0);
+                cam = player;
             }
             else
             {
-                std::cerr << "Error: Failed to load movie " << cam_config["path"] << ". Inserting placeholder." << std::endl;
-                outProviders.push_back(nullptr);
+                std::cerr << "Error: Failed to load movie " << cam_config["path"] << "." << std::endl;
             }
-            camera_instance_id++;
         }
         else
         {
-            std::cout << "Warning: Unknown camera type '" << type << "' at index " << camera_instance_id << ". Inserting placeholder." << std::endl;
-            outProviders.push_back(nullptr);
-            camera_instance_id++;
+            std::cout << "Warning: Unknown camera type '" << type << "' at index " << camera_instance_id << "." << std::endl;
         }
+
+        if (cam) {
+            int flip_val = cam_config.value("flip", 0);
+            cam->setFlip(flip_val);
+            if(flip_val != 0) std::cout << "Camera " << camera_instance_id << " (" << type << ") flip set to " << flip_val << std::endl;
+            outProviders.push_back(cam);
+        } else {
+             outProviders.push_back(nullptr); // Placeholder
+        }
+        
+        // Clearing or setting outFlipMap is redundant if we update MainProcess, 
+        // but for safety we clear it for this ID so MainProcess doesn't double flip.
+        outFlipMap[camera_instance_id] = 0;
+
+        camera_instance_id++;
     }
     return true;
 }

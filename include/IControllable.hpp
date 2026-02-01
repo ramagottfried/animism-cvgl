@@ -13,7 +13,7 @@
 enum class ParamType {
     FLOAT,
     INT,
-    BOOL,
+    BOOLEAN,
     TRIGGER,
     STRING
 };

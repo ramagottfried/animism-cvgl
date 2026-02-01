@@ -355,38 +355,38 @@ std::vector<Parameter> cvglScene::getParameters()
   
   final_params.push_back({"/contour/enable", "Enable/disable auto contour.", 
                           [this](const auto &v) { this->setEnabled(object::AutoContour, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::AutoContour) ? (m_drawables.at(object::AutoContour).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
 
   final_params.push_back({"/hull/enable", "Enable/disable convex hull.", 
                           [this](const auto &v) { this->setEnabled(object::AutoHull, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::AutoHull) ? (m_drawables.at(object::AutoHull).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
 
 
   final_params.push_back({"/hull/filled/enable", "Enable/disable filled convex hull.", 
                           [this](const auto &v) { this->setEnabled(object::AutoHullFilled, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::AutoHullFilled) ? (m_drawables.at(object::AutoHullFilled).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
                           
   final_params.push_back({"/minrect/enable", "Enable/disable minimum area rectangle.",
                           [this](const auto &v) { this->setEnabled(object::AutoMinRect, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::AutoMinRect) ? (m_drawables.at(object::AutoMinRect).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
                           
   final_params.push_back({"/defects/enable", "Enable/disable convexity defects.",
                           [this](const auto &v) { this->setEnabled(object::Defects, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::Defects) ? (m_drawables.at(object::Defects).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
                           
   final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", 
                           [this](const auto &v) { this->setEnabled(object::Mask, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::Mask) ? (m_drawables.at(object::Mask).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
                           
@@ -398,14 +398,14 @@ std::vector<Parameter> cvglScene::getParameters()
                                    attr->invert = v.getInt() > 0 ? 1.0f : 0.0f;
                                }
                           },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return getMaskInvert(); },
                           nullptr, 0.0f, 1.0f});
                           
   // Lua Drawables
   final_params.push_back({"/lua_shape/enable", "Enable/disable lua shape.", 
                           [this](const auto &v) { this->setEnabled(object::LuaShape, v.getInt() > 0); },
-                          ParamType::BOOL,
+                          ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::LuaShape) ? (m_drawables.at(object::LuaShape).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
   final_params.push_back(

@@ -40,7 +40,7 @@ public:
             "/invert", 
             "Invert the threshold image.", 
             [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOL,
+            ParamType::BOOLEAN,
             [this]() { return m_invert.load() ? 1.0f : 0.0f; }
         });
 

@@ -31,7 +31,7 @@
     {
       "type": "decklink",
       "id": 1,
-      "flip": 0
+      "flip": 3
     },
     {
       "type": "cv",

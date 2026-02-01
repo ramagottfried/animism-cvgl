@@ -276,7 +276,7 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                             }
                         }
                     }
-                } else if (p.type == ParamType::BOOL) {
+                } else if (p.type == ParamType::BOOLEAN) {
                     if (p.getter_float) {
                         bool bVal = p.getter_float() > 0.5f;
                         if (ImGui::Checkbox(label.c_str(), &bVal)) {

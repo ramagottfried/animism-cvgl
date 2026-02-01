@@ -171,7 +171,7 @@ std::vector<Parameter> cvglCV::getParameters()
 
     params.push_back(Parameter("/parents_only", "Only track parent contours",
         [this](const auto &m) { m_parents_only = (bool)m.getFloat(); },
-        ::ParamType::BOOL, 
+        ::ParamType::BOOLEAN, 
         [this](){ return (float)m_parents_only.load(); }, // Getter Float (used for Bool)
         nullptr, // Getter Int
         0.0f, 1.0f));

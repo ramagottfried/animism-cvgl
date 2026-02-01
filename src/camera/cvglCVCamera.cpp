@@ -42,6 +42,8 @@ void cvglCVCamera::cvCamLoop()
     if (!m_paused.load())
     {
       cap >> _frame;
+      
+      applyFlip(_frame);
 
       if (m_processFrameCallback && !_frame.empty())
         m_processFrameCallback(_frame);
