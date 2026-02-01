@@ -99,7 +99,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   });
 
   // 4. Setup Cameras
-  if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers, m_camera_flip_map)) {
+  if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers)) {
       // warning? factory handles it.
   }
   

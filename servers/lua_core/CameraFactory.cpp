@@ -10,8 +10,7 @@
 
 
 bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs, 
-                                    std::vector<std::shared_ptr<cvglCameraBase>>& outProviders,
-                                    std::unordered_map<int, int>& outFlipMap) 
+                                    std::vector<std::shared_ptr<cvglCameraBase>>& outProviders) 
 {
     int camera_instance_id = 0;
     for (const auto &cam_config : cameraConfigs)
@@ -45,7 +44,7 @@ bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs,
         }
         else
         {
-            std::cout << "Warning: Unknown camera type '" << type << "' at index " << camera_instance_id << "." << std::endl;
+            std::cout << "Warning: Unknown camera type '" << type << "' at index " << camera_instance_id << ". Inserting placeholder." << std::endl;
         }
 
         if (cam) {
@@ -57,10 +56,6 @@ bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs,
              outProviders.push_back(nullptr); // Placeholder
         }
         
-        // Clearing or setting outFlipMap is redundant if we update MainProcess, 
-        // but for safety we clear it for this ID so MainProcess doesn't double flip.
-        outFlipMap[camera_instance_id] = 0;
-
         camera_instance_id++;
     }
     return true;

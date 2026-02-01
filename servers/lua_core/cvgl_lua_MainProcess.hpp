@@ -111,7 +111,7 @@ private:
 
   // --- State & Configuration ---
 
-  std::unordered_map<int, int> m_camera_flip_map;
+
   AnalysisData m_data;
   cvglProfile m_profile;
   std::mutex m_gl_lock, m_osc_lock;

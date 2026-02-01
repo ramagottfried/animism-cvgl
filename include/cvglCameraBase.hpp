@@ -4,9 +4,8 @@
 #include <string>
 #include <functional>
 #include <atomic>
-#include "IControllable.hpp"
 
-class cvglCameraBase : public IControllable
+class cvglCameraBase
 {
 public:
     // A virtual destructor is ESSENTIAL for any base class
@@ -33,23 +32,6 @@ public:
     virtual void start() {}
     virtual void stop() {}
     virtual void pause(bool should_pause) {}
-
-    // Implement IControllable
-    virtual std::vector<Parameter> getParameters() override
-    {
-        std::vector<Parameter> params;
-        params.push_back(Parameter("/camera/flip", "Flip mode: 0=None, 1=Horiz, 2=Vert, 3=Both",
-            [this](const auto &m) { 
-                int v = m.getInt();
-                if(v < 0) v = 0; if(v > 3) v = 3;
-                m_flip = v;
-            },
-            ::ParamType::INT, 
-            [this](){ return (float)m_flip.load(); }, 
-            nullptr, 
-            0.0f, 3.0f));
-        return params;
-    }
 
 protected:
     std::function<void (cv::UMat&)> m_processFrameCallback;

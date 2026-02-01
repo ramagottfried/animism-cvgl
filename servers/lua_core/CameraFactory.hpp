@@ -9,6 +9,5 @@
 class CameraFactory {
 public:
     static bool createProviders(const nlohmann::json& cameraConfigs, 
-                                std::vector<std::shared_ptr<cvglCameraBase>>& outProviders,
-                                std::unordered_map<int, int>& outFlipMap);
+                                std::vector<std::shared_ptr<cvglCameraBase>>& outProviders);
 };
