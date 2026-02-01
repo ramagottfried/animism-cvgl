@@ -89,9 +89,10 @@ function SuperColliderManager:immediate() end
 function SuperColliderManager:register(id, type, duration) end
 
 ---Get or create a persistent ID for a named key.
----@param name string
+---@param key string
+---@param createIfMissing boolean
 ---@return integer id, boolean is_new
-function SuperColliderManager:persistentID(name) end
+function SuperColliderManager:persistentID(key, createIfMissing) end
 
 ---Get a persistent value.
 ---@param key string

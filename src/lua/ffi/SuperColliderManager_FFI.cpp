@@ -75,8 +75,9 @@ static int l_sc_persistent(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
   const char *name = luaL_checkstring(L, 2);
+  bool createIfMissing = lua_toboolean(L, 3);
 
-  std::pair<int, bool> result = mgr->getOrCreatePersistentID(name);
+  std::pair<int, bool> result = mgr->getPersistentID(name, createIfMissing);
 
   lua_pushinteger(L, result.first);
   lua_pushboolean(L, result.second);
@@ -133,12 +134,21 @@ static int l_sc_clearAllNodes(lua_State *L)
   return 0;
 }
 
+static int l_sc_clearPersistentID(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *name = luaL_checkstring(L, 2);
+  mgr->clearPersistentID(name);
+  return 0;
+}
+
 static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"nextID", l_sc_nextID},
                                              {"timestamp", l_sc_timestamp},
                                              {"immediate", l_sc_immediate},
                                              {"register", l_sc_register},
                                              {"persistentID", l_sc_persistent},
+                                             {"clearPersistentID", l_sc_clearPersistentID},
                                              {"get", l_sc_get},
                                              {"set", l_sc_set},
                                              {"nextRingID", l_sc_nextRingID},

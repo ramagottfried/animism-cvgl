@@ -344,12 +344,26 @@ static int l_computeTimetag(lua_State *L)
   return 1;
 }
 
+/**
+ * @brief Prints the bundle contents to stdout. usage: bundle:print()
+ */
+static int l_bundle_print(lua_State *L)
+{
+  MapOSC *bundle = check_maposc_bundle(L);
+  if (bundle)
+  {
+    bundle->print();
+  }
+  return 0;
+}
+
 // A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg bundle_methods[] = {
     // Setters
     {"add", l_bundle_add},
     {"set", l_bundle_set},
     {"clear", l_bundle_clear},
+    {"print", l_bundle_print},
     // Getters
     {"exists", l_bundle_exists},
     {"get", l_bundle_get},

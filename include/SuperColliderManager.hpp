@@ -29,8 +29,9 @@ class SuperColliderManager
 {
 private:
   // Partitioned ID range (avoiding conflicts with sclang/scsynth defaults)
-  int currentId = 2000;
-  const int maxId = 10000;
+  int m_minId = 4000;
+  int m_maxId = 10000;
+  int currentId;
 
   // Track active nodes for the "Janitor" cleanup
   std::unordered_map<int, SCNode> activeNodes;
@@ -49,11 +50,12 @@ private:
   // Key: Node ID, Value: List of Buffer IDs owned by this node
   std::unordered_map<int, std::vector<int>> nodeResources;
 
-  // Buffer allocation map (range [512, 1024))
+  // Buffer allocation map (range [m_minBufferId, m_maxBufferId])
   // Fits within default SC numBuffers (1024).
   // Leaves 0-511 for manual/static use.
-  int currentBufferId = 512;
-  const int maxBufferId = 1023;
+  int m_minBufferId = 512;
+  int m_maxBufferId = 1023;
+  int currentBufferId;
   std::vector<bool> bufferAllocationMap;
 
   // Synchronization for multi-threaded OSC listeners
@@ -89,7 +91,13 @@ public:
    * key: Name of the synth.
    * Returns: {id, isNew}. If isNew is true, the caller should spawn the synth.
    */
-  std::pair<int, bool> getOrCreatePersistentID(const std::string &name);
+  std::pair<int, bool> getPersistentID(const std::string &key, bool createIfMissing = true);
+
+  /**
+   * Manually remove a persistent ID from tracking.
+   * Use this when you explicitly kill a persistent synth.
+   */
+  void clearPersistentID(const std::string &key);
 
   /**
    * Get a persistent value (or default if not found).

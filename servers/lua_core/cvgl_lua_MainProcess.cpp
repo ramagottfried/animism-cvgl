@@ -516,13 +516,15 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
   std::vector<char> scBuffer;
   if (m_sc_manager.processSCMessages(output_bundle, scBuffer) > 0)
   {
-    // Send to configured SuperCollider port
-    // std::cout << "Sending SC Bundle (" << scBuffer.size() << " bytes) to " << m_sc_ip << ":" <<
-    // m_sc_port << std::endl;
-    cvglUDPServer::sendRawBufferTo(scBuffer.data(), scBuffer.size(), m_sc_ip, m_sc_port);
+    // special case for SuperCollider, sequences messages in specific order
+    // and removes /sc messages from output_bundle, so safe to send again after this 
+    // (in case of sc will likely be empty)
+    cvglUDPServer::sendRawBuffer(scBuffer.data(), scBuffer.size());
   }
 
   setMainParams(output_bundle);
+
+  // output for standard OSC receivers (Max, python, etc.)
   cvglUDPServer::sendBundle(output_bundle);
 
   // --- Handoff to GUI (Producer) ---

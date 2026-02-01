@@ -22,7 +22,7 @@ local prevPh = 0
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
     
     
-    if source == "timer" then
+    if nil and source == "timer" then
         local pc = prevPh
         local trigger = 0
         local nextPh = cueTime % 1.0
@@ -51,14 +51,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     end
              
     
-
-    if nil and source == "frame" then
+    local debug = false
+    if source == "frame" then
 
         local noteOn = analysis:noteOn_idx()
         if #noteOn > 0 then
             for _, idx in ipairs(noteOn) do
                 local id = analysis:id(idx)
-                sc_lib.spawn_persistent(outputBundle, {
+                local node_id, is_new = sc_lib.spawn_persistent(outputBundle, {
                     key = "sine_" .. id,
                     def = "sineSlider",
                     args = {
@@ -72,7 +72,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         auxAmpBuf = id_bus_defs.mix({ main=0.5, reverb=1 })
                     }
                 })
-                --printc("blue", "note on id " .. id .. " synth node " .. synths[id])
+                printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
+                --outputBundle:print()
+                debug = true
             end
                         
         end
@@ -88,7 +90,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         aOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 0, 0.3),
                     }
                 })
-                --printc("green", "note sustain id " .. tostring(id) .. " synth node " .. tostring(synths[id]))
+                --printc("green", "note sustain id " .. tostring(id))
             end
         end
 
@@ -100,7 +102,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             for _, prev_idx in ipairs(noteOff) do
                 local id = prev_id[prev_idx] -- Already 1-indexed by FFI
                 if id then
-                    --printc("red", "note off id " .. id .. " synth node " .. synths[id])
+                    printc("red", "note off id " .. id )
                     sc_lib.kill(outputBundle, "sine_" .. id)
                 end
             end
@@ -153,6 +155,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
     end
 
+    if debug then
+        print("[sc-1.lua] Dumping bundle content:")
+        outputBundle:print()
+    end
+    count = count + 1
+    
+    
+    
 end
 
 return cue

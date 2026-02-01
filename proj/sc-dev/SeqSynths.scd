@@ -9,22 +9,27 @@ var udp_port = 9999; // << make sure this matches the config.json
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
 
+s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
+
 // create server (removing old one if it exists)
 if(Server.named.includesKey(\myServer)) {
     m = Server.named[\myServer];
     "Found existing server instance.".postln;
 } {
-    m = Server(\myServer, NetAddr("127.0.0.1", udp_port));
+    m = Server(\myServer, 
+        NetAddr("127.0.0.1", udp_port),
+        s.options,
+        1);
     "Created new server instance.".postln;
 };
 Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 
 // Debugging
 m.dumpOSC(1);
+//m.plotTree;
 
 // Audio Bus Setup
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
-m.options.maxLogins = 32; // Allow multiple CVGL restarts (ephemeral ports consume logins)
 
 /*
 // Hardware IO
@@ -85,7 +90,9 @@ CmdPeriod.add({
 
 
 m.waitForBoot({
-    
+    NetAddr("127.0.0.1", 8888).sendBundle(0, ["/sc/reset", m.addr.port]);
+    m.sync;
+
     m.freeAll; 
     m.sync;
 
@@ -101,10 +108,31 @@ m.waitForBoot({
     }.value;
     m.sync;
 
+    // -------------------------------------------------------------
+    // PRE-ALLOCATE BUFFER 0 ("Null Buffer")
+    // SynthDefs default to bufnum 0 for unused args, so we need safe data here.
+    // We explicitly reserve 0 to prevent ~bAuxBusMap from grabbing it.
+    // -------------------------------------------------------------
+    ~nullBuffer = Buffer.alloc(m, 128, 1, bufnum: 0); 
+    ~nullBuffer.zero; // Make sure it's silence
+    m.sync;
+    "Buffer 0 allocated as Null Buffer.".postln;
+
     // 4. Global Aux Bus ID Map
     // Defines the destination of the Sends.
     ~bAuxBusMap = Buffer.sendCollection(m, ~sendIDs);
     m.sync;
+
+    // Buffer Setup for Envelopes
+    
+    // Prepare Buffer Pool (IDs 512-1023) 
+    // We allocate them on the server so Lua can fill them on-demand.
+    // note: sclang does not know about these buffers,
+    // but unless we use > 512 dynamic buffers, it should be safe.
+    (512..1023).do { |id|
+        m.sendMsg(\b_alloc, id, 128, 1);
+    };
+    m.sync; 
 
     // reusable output mapping, out, and busses as per sendIDs
     ~synthOutputWrapper = { |sig|
@@ -134,6 +162,7 @@ m.waitForBoot({
     }).add;
 
 
+
     SynthDef(\reverb, {
         arg out=0, in=100, roomSize=0.5, damping=0.5, mix=0.5;
         var sig;
@@ -150,52 +179,18 @@ m.waitForBoot({
     // set in id_bus_defs
 
     ~reverb = Synth.basicNew(\reverb, m, ~id_bus_defs[\reverb][\id]);
-    m.sendBundle(nil, ~reverb.newMsg(0, [
+    m.sync;
+
+    m.sendBundle(0.2, ~reverb.newMsg(1, [
         \out, ~id_bus_defs[\reverb][\outBus],
         \in, ~id_bus_defs[\reverb][\inBus],
         \roomSize, 0.5,
         \damping, 0.5,
         \mix, 1.0
-    ], \addToTail));
-    
+    ], \addToTail));    
     m.sync;
 
-
-
-
-    // Buffer Setup for Envelopes
-
-    // 1. Prepare Null Buffer (Buffer 0) for default envelope
-    // on reload it will free and reallocate
-    m.sendMsg(\b_alloc, 0, 128, 1);
-    // Ensure sclang client allocator knows Buffer 0 is taken.
-    {
-        var check = m.bufferAllocator.alloc(1);
-        if(check != 0) {
-            m.bufferAllocator.free(check);
-            "Buffer 0 was already reserved in client allocator.".postln;
-        } {
-            "Buffer 0 successfully reserved in client allocator.".postln;
-        };
-    }.value;
-    //m.bufferAllocator.debug; // Prints the internal array state
-    m.sync;
-
-    // Prepare Buffer Pool (IDs 512-1023) 
-    // We allocate them on the server so Lua can fill them on-demand.
-    // note: sclang does not know about these buffers,
-    // but unless we use > 512 dynamic buffers, it should be safe.
-    (512..1023).do { |id|
-        m.sendMsg(\b_alloc, id, 128, 1);
-    };
-    m.sync; 
-
-    //m.plotTree;
-
-    // send reset notice to cvgl to clear any residual state
-    // We send the server port so CVGL knows where to reply (if port is dynamic)
-    NetAddr("127.0.0.1", 8888).sendBundle(0, ["/sc/reset", m.addr.port]);
-
+   
     "Ready.".postln;
 });
 )

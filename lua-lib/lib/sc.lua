@@ -255,11 +255,13 @@ function M.spawn_persistent(output, params)
     end
     
     -- Get or create persistent ID (survives reload)
-    local node_id, is_new = sc:persistentID(key)
+    local node_id, is_new = sc:persistentID(key, true)
     
     if not is_new then
         -- Already exists - just update it
         M.set_persistent(output, { node_id = node_id, args = params.args })
+        printc("red", "[sc.lua] M.spawn_persistent error, synth already exists: " .. key .. " (ID: " .. node_id .. ")")
+        -- printc("blue", "[sc.lua] spawn_persistent: updating existing node " .. key .. " (" .. node_id .. ")")
         return node_id, false
     end
     
@@ -273,7 +275,6 @@ function M.spawn_persistent(output, params)
         table.insert(s_new_msg, v)
     end
     output:add(unpack(s_new_msg))
-    
     return node_id, true
 end
 
@@ -283,15 +284,21 @@ end
 -- @param params (table) { key="blob_3", node_id=2000, args={...} }
 function M.set_persistent(output, params)
     local node_id = params.node_id
+    local is_new = false
     -- If no explicit ID, try to resolve by key or name
     local key = params.key or params.name
     if not node_id and key then
         -- Returns id, is_new
-        node_id = sc:persistentID(key)
+        node_id, is_new = sc:persistentID(key, false)
     end
 
-    if not node_id then 
-        printc("red", "[sc.lua] Error: M.set_persistent requires 'node_id' or 'key'")
+    if is_new then
+        printc("red", "[sc.lua] M.set_persistent error, synth does not exist: " .. key .. " (ID: " .. node_id .. ")")
+        return
+    end
+
+    if not node_id or node_id < 0 then 
+        printc("red", "[sc.lua] Error: M.set_persistent requires valid 'node_id' (>0) or existing 'key'. Got: " .. tostring(node_id))
         return
     end
 
@@ -333,9 +340,16 @@ function M.kill(output, id)
     end
     
     local node_id = id
+    local is_new = false
     if type(id) == "string" then
         -- Resolve persistent key to node ID
-        node_id = sc:persistentID(id)
+        node_id, is_new = sc:persistentID(id, false)
+        if is_new then
+            printc("red", "[sc.lua] Error: M.kill: persistent key '" .. id .. "' not found")
+            return
+        end
+        -- Clean up client-side persistence immediately
+        sc:clearPersistentID(id)
     end
     output:add(prefix("/n_free"), node_id)
 end
@@ -349,7 +363,7 @@ function M.release(output, id, fadeTime)
     if not id then return end
     local node_id = id
     if type(id) == "string" then
-        node_id = sc:persistentID(id)
+        node_id = sc:persistentID(id, false)
     end
     local msg = {prefix("/n_set"), node_id, "gate", 0}
     if fadeTime then

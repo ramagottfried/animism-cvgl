@@ -6,13 +6,17 @@
 
 SuperColliderManager::SuperColliderManager()
 {
-  // Allocate map for ids [2000, 10000] -> size is 8001
-  idAllocationMap.resize((10000 - 2000) + 1, false);
+  // Allocate map for ids [m_minId, m_maxId] -> size is (max - min) + 1
+  // Shifting to m_minId to avoid collision with static IDs (2000-3xxx)
+  idAllocationMap.resize((m_maxId - m_minId) + 1, false);
+  
+  currentId = m_minId;
 
   // Allocate map for buffers [512, 1023] -> size is 512
   // We use this range to avoid conflicts with default SC buffers (1024 total)
   // while checking if we can use the upper half.
-  bufferAllocationMap.resize((1023 - 512) + 1, false);
+  bufferAllocationMap.resize((m_maxBufferId - m_minBufferId) + 1, false);
+  currentBufferId = m_minBufferId;
 }
 
 void SuperColliderManager::reset()
@@ -40,11 +44,11 @@ int SuperColliderManager::getNextId()
   int maxAttempts = idAllocationMap.size();
 
   // Simple rollover search
-  while (idAllocationMap[currentId - 2000])
+  while (idAllocationMap[currentId - m_minId])
   {
     currentId++;
-    if (currentId > maxId)
-      currentId = 2000;
+    if (currentId > m_maxId)
+      currentId = m_minId;
 
     attempts++;
     if (attempts >= maxAttempts)
@@ -57,29 +61,51 @@ int SuperColliderManager::getNextId()
   }
 
   // Found free spot (or forced)
-  idAllocationMap[currentId - 2000] = true;
+  idAllocationMap[currentId - m_minId] = true;
   int allocatedId = currentId;
 
   // Advance for next call
   currentId++;
-  if (currentId > maxId)
-    currentId = 2000;
+  if (currentId > m_maxId)
+    currentId = m_minId;
 
   return allocatedId;
 }
 
-std::pair<int, bool> SuperColliderManager::getOrCreatePersistentID(const std::string &name)
+std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &key, bool createIfMissing)
 {
-  auto it = persistentNodes.find(name);
+  auto it = persistentNodes.find(key);
   if (it != persistentNodes.end())
   {
     return {it->second, false};
   }
 
+  if (!createIfMissing)
+  {
+    return {-1, false};
+  }
+
   // Create new using normal allocator (which marks it used)
   int id = getNextId();
-  persistentNodes[name] = id;
+  persistentNodes[key] = id;
   return {id, true};
+  return {id, true};
+}
+
+void SuperColliderManager::clearPersistentID(const std::string &key)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  auto it = persistentNodes.find(key);
+  if (it != persistentNodes.end())
+  {
+    int id = it->second;
+    persistentNodes.erase(it);
+
+    // Also remove from active tracking if present (though persistent nodes usually aren't there)
+    activeNodes.erase(id);
+
+    // std::cout << "[SuperColliderManager] Cleared persistent ID for " << key << " (" << id << ")" << std::endl;
+  }
 }
 
 float SuperColliderManager::getPersistentValue(const std::string &key, float defaultValue)
@@ -139,7 +165,7 @@ void SuperColliderManager::onNodeEnd(int id)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
 
-  if (id < 2000 || id > maxId)
+  if (id < m_minId || id > m_maxId)
     return;
 
   // 1. Remove from active janitor list (if it was ephemeral)
@@ -160,7 +186,7 @@ void SuperColliderManager::onNodeEnd(int id)
   }
 
   // 3. Mark as free in allocation map
-  idAllocationMap[id - 2000] = false;
+  idAllocationMap[id - m_minId] = false;
 
   // 4. Free any owned resources (Buffers)
   auto resIt = nodeResources.find(id);
@@ -168,9 +194,9 @@ void SuperColliderManager::onNodeEnd(int id)
   {
     for (int bufId : resIt->second)
     {
-      if (bufId >= 512 && bufId <= maxBufferId)
+      if (bufId >= m_minBufferId && bufId <= m_maxBufferId)
       {
-        bufferAllocationMap[bufId - 512] = false;
+        bufferAllocationMap[bufId - m_minBufferId] = false;
         // std::cout << "Auto-freed linked buffer: " << bufId << " for node " << id << std::endl;
       }
     }
@@ -212,11 +238,11 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
   int maxAttempts = bufferAllocationMap.size();
 
   // Simple rollover search
-  while (bufferAllocationMap[currentBufferId - 512])
+  while (bufferAllocationMap[currentBufferId - m_minBufferId])
   {
     currentBufferId++;
-    if (currentBufferId > maxBufferId)
-      currentBufferId = 512;
+    if (currentBufferId > m_maxBufferId)
+      currentBufferId = m_minBufferId;
 
     attempts++;
     if (attempts >= maxAttempts)
@@ -227,7 +253,7 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
   }
 
   // Found free spot
-  bufferAllocationMap[currentBufferId - 512] = true;
+  bufferAllocationMap[currentBufferId - m_minBufferId] = true;
   int allocatedBufId = currentBufferId;
 
   // Link to owner
@@ -235,15 +261,15 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
 
   // Advance
   currentBufferId++;
-  if (currentBufferId > maxBufferId)
-    currentBufferId = 512;
+  if (currentBufferId > m_maxBufferId)
+    currentBufferId = m_minBufferId;
 
   return allocatedBufId;
 }
 
 void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 {
-  //bundle.print(); // Debug removed
+  bundle.print(); // Debug removed
 
   // Handle SC server reset notification
   if (bundle.addressExists("/sc/reset"))
@@ -282,6 +308,18 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
         onNodeEnd(nodeID);
       }
     }
+  }
+  
+  if (bundle.addressExists("/n_go"))
+  {
+      const auto &args = bundle.getMap().at("/n_go");
+      if (args.size() > 0) {
+           int nodeID = args[0].getInt();
+           // Mark as active? Or just log? 
+           // For now, if it's in our dynamic range, we ensure it's marked used.
+           // If it's static (2000), we just ignore it as it's outside our pool.
+           // std::cout << "[SuperColliderManager] /n_go detected for Node " << nodeID << std::endl;
+      }
   }
 }
 
@@ -431,8 +469,8 @@ void SuperColliderManager::clearAllNodes()
   std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
   
   // Reset counters
-  currentId = 2000;
-  currentBufferId = 512;
+  currentId = m_minId;
+  currentBufferId = m_minBufferId;
   
   std::cout << "[SuperColliderManager] Cleared all node state" << std::endl;
 }
