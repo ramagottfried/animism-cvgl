@@ -33,10 +33,15 @@ public:
         });
         
         // Output Layer Index (Slider)
-        int max_layers = m_layer_names.empty() ? 0 : (int)m_layer_names.size() - 1;
+        // Access m_layer_names safely requires lock?
+        // Note: m_layer_names only changes on model load.
+        // We will lock to be safe and consistent with m_layer_name update.
         params.push_back({
             "/model/layer/index", "Select output layer by index.",
             [this](const auto& v) { 
+                std::lock_guard<std::mutex> lock(m_net_mutex);
+                int max_layers = m_layer_names.empty() ? 0 : (int)m_layer_names.size() - 1;
+                
                 int idx = v.getInt();
                 if (idx >= 0 && (size_t)idx < m_layer_names.size()) {
                     m_layer_index = idx;
@@ -44,16 +49,27 @@ public:
                 }
             },
             ParamType::INT, nullptr, 
-            [this]() { return std::max(0, m_layer_index.load()); }, 
-            0.0f, (float)max_layers
+            [this]() { 
+                // Getting size for range might strictly need lock but typically safe (vector ptr read)
+                // But this getter runs every frame for OSC query?
+                // Just return index.
+                return m_layer_index.load(); 
+            }, 
+            0.0f, 100.0f // Max range is dynamic, but we set fixed here for safety. Ideally dynamic logic elsewhere.
         });
 
-        // Output Layer Name (Read-Only Display)
+        // Output Layer Name (Read-Only Display mostly)
         params.push_back({
             "/model/layer", "Active layer name (updates with slider).",
-            [this](const auto& v) { m_layer_name = v.template get<std::string>(); },
+            [this](const auto& v) { 
+                std::lock_guard<std::mutex> lock(m_net_mutex);
+                m_layer_name = v.template get<std::string>(); 
+            },
             ParamType::STRING, nullptr, 
-            [this]() { return m_layer_name; } 
+            [this]() { 
+                std::lock_guard<std::mutex> lock(m_net_mutex);
+                return m_layer_name; 
+            } 
         });
 
         // Input Dimensions

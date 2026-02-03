@@ -2,9 +2,7 @@
   "osc": {
     "receive_port": 8888,
     "send_port": 9999,
-    "send_ip": "127.0.0.1",
-    "sc_port": 57450,
-    "sc_ip": "127.0.0.1"
+    "send_ip": "127.0.0.1"
   },
   "lua": {
     "package_paths": [
@@ -42,7 +40,7 @@
     },
     {
       "type": "movie",
-      "path": "/Users/rgottfri/Documents/__rama/yarn-wire/4_moth-sun-to-end_HD.mov"
+      "path": "/Users/rgottfri/Documents/_r-lib/apo-plasti/apo-scene4-video.mov"
     }
   ]
 }

@@ -78,7 +78,6 @@ private:
     // pixel stats channels
     cv::UMat m_resized;
     
-    cv::Mat m_er_element;
     // Parameters
     // Legacy Canny used shared params for logic AFTER Canny (Blur->Thresh)
     std::atomic<float> m_min_thresh{50.0f};

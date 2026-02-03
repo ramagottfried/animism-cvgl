@@ -172,7 +172,7 @@ void cvglUDPServer::resizeSendBuffer()
   else
     printf("send buffer size = %d\n", val);
 
-  int new_size = 512000;
+  int new_size = 4 * 1024 * 1024; // 4MB buffer for high-res/high-fps data
   setsockopt(m_fd, SOL_SOCKET, SO_SNDBUF, &new_size, sizeof(new_size));
   getsockopt(m_fd, SOL_SOCKET, SO_SNDBUF, &val, &optlen);
   if (res == -1)

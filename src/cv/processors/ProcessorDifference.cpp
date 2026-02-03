@@ -6,19 +6,36 @@ using namespace cv;
 using namespace std;
 
 ProcessorDifference::ProcessorDifference() {
-    updateKernels();
+    int er = m_erosion_size.load();
+    int di = m_dilation_size.load();
+
+    m_er_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * er + 1, 2 * er + 1), Point(er, er));
+        
+    m_di_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * di + 1, 2 * di + 1), Point(di, di));
 }
 
 void ProcessorDifference::reset() {
     m_prev_frame.release();
 }
 
-void ProcessorDifference::updateKernels() {
-    m_er_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_erosion_size + 1, 2 * m_erosion_size + 1), Point(m_erosion_size, m_erosion_size));
-    m_di_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_dilation_size + 1, 2 * m_dilation_size + 1), Point(m_dilation_size, m_dilation_size));
+void ProcessorDifference::setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size) {
+    if (new_size < 0) new_size = 0;
+    if (new_size > 20) new_size = 20;
+
+    if (target_size_atomic.load() == new_size) return;
+
+    target_size_atomic = new_size;
+    
+    std::lock_guard<std::mutex> lock(m_mutex);
+    target_mat = getStructuringElement(MORPH_RECT, 
+        Size(2 * new_size + 1, 2 * new_size + 1), Point(new_size, new_size));
 }
+
+
+
+
 
 void ProcessorDifference::process(const UMat& input, UMat& output) {
     if (input.empty()) return;
@@ -51,7 +68,8 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     }
     
     // Color Space Conversion for Stats (on m_resized)
-    switch (m_color_mode) {
+    int cm = m_color_mode.load();
+    switch (cm) {
     case 1:
         cvtColor(m_resized, m_resized, COLOR_BGR2HLS_FULL);
         break;
@@ -68,9 +86,14 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     GaussianBlur(gray, gray, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
 
     // Morphology
-    // Morphology
-    if (m_erosion_size > 0) erode(gray, gray, m_er_element);
-    if (m_dilation_size > 0) dilate(gray, gray, m_di_element);
+    int er_sz = m_erosion_size.load();
+    int di_sz = m_dilation_size.load();
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (er_sz > 0) erode(gray, gray, m_er_element);
+        if (di_sz > 0) dilate(gray, gray, m_di_element);
+    }
     
     // Threshold
     threshold(gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
@@ -81,7 +104,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     output = m_threshold_output;
 
     // m_threshold_output is also returned for mask
-
+    setMask(output);
 }
 
 void ProcessorDifference::getPixStats(AnalysisData& data) {
@@ -95,9 +118,10 @@ void ProcessorDifference::getPixStats(AnalysisData& data) {
     cv::split(m_resized, channels);
     
     // Assign names based on color mode
-    if (m_color_mode == 0) { // BGR
+    int cm = m_color_mode.load();
+    if (cm == 0) { // BGR
         names = {"b", "g", "r"};
-    } else if (m_color_mode == 1) { // HLS
+    } else if (cm == 1) { // HLS
         names = {"h", "l", "s"};
     } else { // Lab (default)
         // Lab channel order in OpenCV is L, a, b
@@ -126,11 +150,11 @@ void ProcessorDifference::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Clone for thread safety
+    // Clone for thread safety (Reverted std::move due to potential hang issues with m_prev_frame interaction?)
     cv::UMat threshold_clone = m_threshold_output.clone();
     cv::UMat color_src = m_resized.clone();
     cv::UMat sob = m_sob.clone();
-    int mode = m_color_mode;
+    int mode = m_color_mode.load();
     
     m_main_pool->enqueue([this, threshold_clone, color_src, sob, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);

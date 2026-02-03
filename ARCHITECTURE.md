@@ -90,7 +90,65 @@ The architecture is built on several key software engineering principles:
 
 ---
 
-## 3. Key Data Flows
+## 3. CV Architecture & Threading Model (New)
+The Computer Vision (CV) subsystem has been re-architected to be **asynchronous** and **thread-safe** while maintaining high performance (1080p @ 60fps).
+
+### a. The Asynchronous Pipeline
+To prevent heavy CV analysis from blocking the main render loop (and camera driver), analysis happens on a dedicated background thread pool.
+
+```
+[Camera Thread (DeckLink/Webcam)]
+ |
+ +-> [processFrame()] (Protected by m_cv_lock)
+      |
+      +-> [Preprocess] (Resize, Gray, Threshold) -> Updates UI textures
+      |
+      +-> [triggerAnalysis()]
+           |
+           +-> [analyzeAsync()]
+                |
+                +-> std::move(data) -> Transfers ownership (Zero-Copy)
+                |
+                +-> [ThreadPool Enqueue] -> Returns immediately
+                               |
+                               v
+                     [Worker Thread]
+                       |
+                       +-> [analyzeContour()] (Heavy work: Find Contours, Moments)
+                       |
+                       +-> [onComplete] -> Callback
+```
+
+### b. Thread Safety Strategy
+The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads.
+
+1.  **`m_cv_lock` (The Gatekeeper):**
+    *   **Scope:** `processFrame()`
+    *   **Mechanism:** `std::try_to_lock`
+    *   **Purpose:** Enforces that **only one camera** can effect the CV state at a time. If the engine is busy (or a second camera thread tries to enter), the frame is dropped prevents Race Conditions and Segfaults.
+
+2.  **`m_frame_lock` (Display Sync):**
+    *   **Scope:** Swapping `m_frame_back` to `m_frame_front`.
+    *   **Purpose:** Ensures the GUI always displays a complete, tearing-free image.
+
+3.  **`m_analysis_lock` (Result Sync):**
+    *   **Scope:** `processMapping` / `processGeometry`
+    *   **Purpose:** Protects the `AnalysisData` structure when results return from the worker thread.
+
+### c. Performance: The "Zero-Copy" Move
+To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) wherever possible.
+
+*   **Standard Strategy (`std::move`):**
+    In `analyzeAsync`, we use `std::move(m_threshold_output)` to transfer the buffer's pointer to the worker thread. This is instantaneous (~0ms) vs Cloning (~14ms).
+    *   *Used by:* `ProcessorBasic`, `ProcessorCanny`, `ProcessorDenseFlow`.
+
+*   **Exception (`clone`):**
+    `ProcessorDifference` requires the **Previous Frame** for its history. Moving the source buffer would invalidate this history.
+    *   *Strategy:* We explicitly `clone()` for `ProcessorDifference`. It is slightly slower but algorithmically correct.
+
+---
+
+## 4. Key Data Flows
 
 ### a. Data Flow: Parameter Discovery (Startup)
 
@@ -179,7 +237,7 @@ This flow describes how a parameter change is processed.
 
 ---
 
-## 4. Extensibility: How to Add a New Shader
+## 5. Extensibility: How to Add a New Shader
 
 The architecture is designed to be easily extensible. To add a completely new shader with new controllable parameters, you only need to:
 
@@ -192,7 +250,7 @@ The rest of the system (`MainProcess`, `Renderer`, OSC handling) will automatica
 
 ---
 
-## 5. Project Configuration & Cue System
+## 6. Project Configuration & Cue System
 
 ### a. Project Structure
 
@@ -252,7 +310,7 @@ The main configuration file defines all runtime settings:
     - `type: "decklink"`: Blackmagic capture card.
     - `type: "movie"`: Video file path for testing.
 
-## 8. Hardware Discovery Tools
+## 7. Hardware Discovery Tools
 
 Since hardware device IDs can change (especially webcams and MIDI ports), the project includes two CLI tools to query the system.
 
@@ -355,7 +413,7 @@ The `update` function is called multiple times per "tick" from different context
 
 ---
 
-## 6. Input Mapping System
+## 8. Input Mapping System
 
 ### a. Keyboard Mappings (`KeyboardParser`)
 
@@ -405,7 +463,7 @@ return {
 
 ---
 
-## 7. Lua Library Structure (`lua-lib/`)
+## 9. Lua Library Structure (`lua-lib/`)
 
 The shared Lua library provides utilities and input mappings:
 

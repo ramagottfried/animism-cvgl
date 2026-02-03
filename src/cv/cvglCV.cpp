@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/core/ocl.hpp>
+#include <iostream>
 
 // Processors
 #include "cv/processors/ProcessorBasic.hpp"
@@ -112,6 +113,27 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp)
 {
     if (ICVProcessor* proc = getActiveProcessor()) {
+        // Check congestion BEFORE enqueueing analysis work
+        // analyzeAsync will enqueue to m_thread_pool, so check queue size first
+        // Allow up to 4 pending items (since we have 4 threads)
+        if (m_thread_pool && m_thread_pool->queue_size() >= 4) {
+            // Drop this frame's analysis entirely to prevent queue buildup
+            static std::atomic<int> dropped_count{0};
+            static std::atomic<std::chrono::steady_clock::time_point> last_warn_time{std::chrono::steady_clock::time_point{}};
+            
+            dropped_count++;
+            auto now = std::chrono::steady_clock::now();
+            auto last = last_warn_time.load();
+            
+            if (now - last > std::chrono::seconds(1)) {
+                int count = dropped_count.exchange(0);
+                last_warn_time.store(now);
+                std::cout << "[WARN] Dropped " << count << " frame(s) - analysis queue full (size: " 
+                          << m_thread_pool->queue_size() << ")" << std::endl;
+            }
+            return;
+        }
+        
         proc->analyzeAsync(
             timestamp,
             m_minsize,
@@ -123,16 +145,12 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
                 processGeometry(data);
 
                 // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
-                // We check congestion to avoid spiraling lag if the processing is slower than frame rate.
-                if (m_thread_pool && m_thread_pool->queue_size() < 2) {
-                    
-                    // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
-                    // Use the processor's tracking logic
-                    m_thread_pool->enqueue([this, proc, d = std::move(data)]() mutable {
-                        proc->analysisThread(d); 
-                        processMapping(d);
-                    });
-                }
+                // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
+                // Use the processor's tracking logic
+                m_thread_pool->enqueue([this, proc, d = std::move(data)]() mutable {
+                    proc->analysisThread(d); 
+                    processMapping(d);
+                });
             }
         );
     }

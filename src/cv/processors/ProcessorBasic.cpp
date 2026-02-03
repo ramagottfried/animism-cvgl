@@ -6,37 +6,49 @@ using namespace std;
 
 ProcessorBasic::ProcessorBasic() {
     // Initialize kernels
-    updateKernels();
-}
+    int er = m_erosion_size.load();
+    int di = m_dilation_size.load();
 
-void ProcessorBasic::updateKernels() {
+    // No need to lock in constructor (single thread)
     m_er_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_erosion_size + 1, 2 * m_erosion_size + 1), Point(m_erosion_size, m_erosion_size));
+        Size(2 * er + 1, 2 * er + 1), Point(er, er));
         
     m_di_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_dilation_size + 1, 2 * m_dilation_size + 1), Point(m_dilation_size, m_dilation_size));
+        Size(2 * di + 1, 2 * di + 1), Point(di, di));
 }
+
+// Helper to update kernels thread-safely with optimization
+void ProcessorBasic::setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size) {
+    if (new_size < 0) new_size = 0;
+    if (new_size > 20) new_size = 20;
+
+    // Check if changed
+    if (target_size_atomic.load() == new_size) return;
+
+    // Update
+    target_size_atomic = new_size;
+    
+    // Lock and regenerate kernel
+    std::lock_guard<std::mutex> lock(m_mutex);
+    target_mat = getStructuringElement(MORPH_RECT, 
+        Size(2 * new_size + 1, 2 * new_size + 1), Point(new_size, new_size));
+}
+
+
 
 void ProcessorBasic::process(const UMat& input, UMat& output) {
     if (input.empty()) return;
 
-    // 1. Cache the input as the color source (it is already resized by preprocess)
-    // Note: input is const, but m_src_color_sized is a member used for stats later.
-    // If input is not RGB/BGR (it usually is), we might need conversion?
-    // preprocess passes resized frame from video capture, which is typically RGB/BGR.
+    // 1. Cache the input 
     input.copyTo(m_src_color_sized);
     
-    // 2. Convert to Gray (via intermediary color space if desired)
-    // Original code did RGB->Gray. Then RGB->Lab/HLS (unused?) then used Gray?
-    // Let's stick to the effective logic: RGB -> Gray.
-    // Actually, original code converted src_color_sized to Gray.
-    // AND converted src_color_sized to HLS/Lab.
-    // But then mostly operated on src_gray.
+    // 2. Convert to Gray
     cv::UMat src_gray;
     cvtColor(m_src_color_sized, src_gray, COLOR_RGB2GRAY);
 
     // Color Space Conversion for Stats (Legacy behavior)
-    switch (m_color_mode) {
+    int cm = m_color_mode.load();
+    switch (cm) {
     case 1:
         cvtColor(m_src_color_sized, m_src_color_sized, COLOR_BGR2HLS_FULL);
         break;
@@ -61,8 +73,15 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     GaussianBlur(src_gray, src_blur_gray, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
     
     // 5. Morphology
-    if (m_erosion_size > 0) erode(src_blur_gray, src_blur_gray, m_er_element);
-    if (m_dilation_size > 0) dilate(src_blur_gray, src_blur_gray, m_di_element);
+    int er_sz = m_erosion_size.load();
+    int di_sz = m_dilation_size.load();
+    
+    {
+        // Lock for morphology kernel usage
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (er_sz > 0) erode(src_blur_gray, src_blur_gray, m_er_element);
+        if (di_sz > 0) dilate(src_blur_gray, src_blur_gray, m_di_element);
+    }
     
     // 6. Threshold
     threshold(src_blur_gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
@@ -82,10 +101,12 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
     std::vector<cv::UMat> channels;
     cv::split(m_src_color_sized, channels);
     
+    int cm = m_color_mode.load();
+    
     // Assign names based on color mode
-    if (m_color_mode == 0) { // BGR
+    if (cm == 0) { // BGR
         names = {"b", "g", "r"};
-    } else if (m_color_mode == 1) { // HLS
+    } else if (cm == 1) { // HLS
         names = {"h", "l", "s"};
     } else { // Lab (default)
         // Lab channel order in OpenCV is L, a, b
@@ -113,11 +134,14 @@ void ProcessorBasic::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Clone data for thread safety
-    cv::UMat threshold_clone = m_threshold_output.clone();
-    cv::UMat color_src = m_src_color_sized.clone();
-    cv::UMat sob = m_sob.clone();
-    int mode = m_color_mode; // atomic int copy
+    // Optimization: MOVE data instead of cloning to save bandwidth.
+    // This empties the member variables, causing re-allocation next frame,
+    // but avoids the expensive deep copy (clone).
+    cv::UMat threshold_clone = std::move(m_threshold_output);
+    cv::UMat color_src = std::move(m_src_color_sized);
+    cv::UMat sob = std::move(m_sob);
+    
+    int mode = m_color_mode.load(); // atomic int copy
 
     // Enqueue to thread pool
     m_main_pool->enqueue([this, threshold_clone, color_src, sob, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {

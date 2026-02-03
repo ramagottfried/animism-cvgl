@@ -154,9 +154,17 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // 1. Register Main Control Params (Setup + Strategy Selection)
   m_gui.registerControllable("Main", this);
 
-  // 2. Register CV Analysis Params (Tracking, Filtering)
-  // Use adapter to access the analysis parameters from cvglCV base
-  m_analysis_ctrl.param_cb = [this](){ return cvglCV::getParameters(); };
+  // 2. Register CV Analysis Params (Tracking, Filtering + Active Processor Params)
+  // Use adapter to access the analysis parameters from cvglCV base + active processor
+  m_analysis_ctrl.param_cb = [this](){ 
+      std::vector<Parameter> params = cvglCV::getParameters();
+      // Also include active processor's params
+      if (ICVProcessor* proc = cvglCV::getActiveProcessor()) {
+          auto proc_params = proc->getParameters();
+          params.insert(params.end(), proc_params.begin(), proc_params.end());
+      }
+      return params;
+  };
   m_gui.registerControllable("CV Analysis", &m_analysis_ctrl);
   if (m_scene) {
       m_gui.registerControllable("Scene / Shaders", m_scene.get());
@@ -259,11 +267,17 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                       [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
     // 3. Analysis Configuration
-    params.push_back({"/analysis/resize", "Set the CV analysis resize factor. (Alias: /resize_scale)",
+    params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
                       [this](const auto &v) { m_resize = v.getFloat(); },
                       ParamType::FLOAT,
                       [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
-
+/*
+    // Alias for backwards compatibility
+    params.push_back({"/resize_scale", "Set the CV analysis resize factor (alias).",
+                      [this](const auto &v) { m_resize = v.getFloat(); },
+                      ParamType::FLOAT,
+                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+*/
     // 4. Strategy Selection (from Base)
     std::vector<Parameter> strat = cvglCV::getStrategyParams();
     params.insert(params.end(), strat.begin(), strat.end());
@@ -411,23 +425,32 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       setMainParams(cvSettings);
     }
 
-    // 4. Preprocess (Unlocked - heavy work)
-    // Updates active processor state (threshold, etc.)
-    cvglCV::preprocess(processed_display_frame);
-    
-    // 5. Update Back Buffer (Locked - fast)
-    if (!processed_display_frame.empty())
-    {
-        std::unique_lock<std::mutex> lock(m_frame_lock);
-        m_frame_back = processed_display_frame;
-    }
-    
-    m_new_frame = true;
-    signalFrameReady();
+    // 4. Preprocess and Analyze (Protected by CV Mutex)
+    // using try_to_lock ensures we simply drop frames if the CV engine is busy,
+    // rather than blocking the camera driver or causing race conditions.
+    std::unique_lock<std::mutex> cv_lock(m_cv_lock, std::try_to_lock);
+    if (cv_lock.owns_lock()) {
+        cvglCV::preprocess(processed_display_frame);
+        
+        // 5. Update Back Buffer (Locked - fast)
+        // We do this inside the CV lock to ensure the displayed frame matches analysis input
+        if (!processed_display_frame.empty())
+        {
+            std::unique_lock<std::mutex> lock(m_frame_lock);
+            m_frame_back = processed_display_frame;
+        }
+        
+        m_new_frame = true;
+        signalFrameReady();
 
-    if (m_contour_analysis)
-    {
-      triggerAnalysis(frame_timestamp);
+        if (m_contour_analysis)
+        {
+          triggerAnalysis(frame_timestamp);
+        }
+    } else {
+        // Log dropped frame? 
+        static int drop_count = 0;
+        if(drop_count++ % 30 == 0) std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
     }
   }
 }

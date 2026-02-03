@@ -192,6 +192,7 @@ public:
 
   template <typename T> [[nodiscard]] T get(size_t idx = 0) const
   {
+    if (idx >= obj_vec.size()) return T{};
     return obj_vec.at(idx)->get<T>();
   }
 

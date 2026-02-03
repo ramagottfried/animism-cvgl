@@ -2,6 +2,7 @@
 #include "cvglDeckLinkCamera.hpp"
 #include <inttypes.h>
 #include <iostream>
+#include <thread>
 
 using namespace std;
 
@@ -57,32 +58,43 @@ void cvglDeckLinkCamera::stop()
     if( !blackmagic )
         return;
     
+    // Mark as stopped FIRST to prevent new callbacks from processing
+    blackmagic = false;
+    
     if( m_deckLinkInput )
     {
-        // Stop capture
-        pause(true);
-
-        // Disable the video input interface
+        // 1. Stop the streams
+        m_deckLinkInput->StopStreams();
+        m_isplaying = false;
+        
+        // 2. Flush any pending frames to complete in-flight callbacks
+        m_deckLinkInput->FlushStreams();
+        
+        // 3. Set callback to NULL to prevent further callbacks
+        m_deckLinkInput->SetCallback(nullptr);
+        
+        // 4. Wait a short time for async dispatch queue to settle
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        
+        // 5. Disable the video input interface
         m_deckLinkInput->DisableVideoInput();
     }
     
-    // Release the attributes interface
-    if(m_deckLinkAttributes != NULL)
+    // 6. Release resources in reverse order of acquisition
+    if(m_deckLinkAttributes != NULL) {
         m_deckLinkAttributes->Release();
+        m_deckLinkAttributes = NULL;
+    }
     
-    // Release the video input interface
-    if(m_deckLinkInput != NULL)
+    if(m_deckLinkInput != NULL) {
         m_deckLinkInput->Release();
+        m_deckLinkInput = NULL;
+    }
     
-    // Release the Decklink object
-    if(m_deckLink != NULL)
+    if(m_deckLink != NULL) {
         m_deckLink->Release();
-    
-    // Release the notification callback object
-    // if(m_blackmagic_callback != NULL)
-    //    m_blackmagic_callback->Release();
-    
-    blackmagic = false;
+        m_deckLink = NULL;
+    }
 }
 
 

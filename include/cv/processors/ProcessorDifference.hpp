@@ -25,12 +25,11 @@ public:
     void reset() override;
     std::vector<Parameter> getParameters() override {
         std::vector<Parameter> params;
-        
 
         params.push_back({
             "/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", 
             [this](const auto& v) { m_color_mode = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_color_mode; }, 0.0f, 2.0f
+            ParamType::INT, nullptr, [this]() { return m_color_mode.load(); }, 0.0f, 2.0f
         });
 
         params.push_back({
@@ -51,19 +50,17 @@ public:
         params.push_back({
             "/erosion", "Set erosion size.", 
             [this](const auto& v) { 
-                m_erosion_size = v.getInt(); 
-                updateKernels(); 
+                setKernel(m_erosion_size, m_er_element, v.getInt()); 
             },
-            ParamType::INT, nullptr, [this]() { return m_erosion_size; }, 0.0f, 10.0f
+            ParamType::INT, nullptr, [this]() { return m_erosion_size.load(); }, 0.0f, 10.0f
         });
             
         params.push_back({
             "/dilation", "Set dilation size.", 
             [this](const auto& v) { 
-                m_dilation_size = v.getInt(); 
-                updateKernels(); 
+                setKernel(m_dilation_size, m_di_element, v.getInt()); 
             },
-            ParamType::INT, nullptr, [this]() { return m_dilation_size; }, 0.0f, 10.0f
+            ParamType::INT, nullptr, [this]() { return m_dilation_size.load(); }, 0.0f, 10.0f
         });
         
         params.push_back({
@@ -90,7 +87,7 @@ private:
     cv::UMat m_diff;
     cv::UMat m_sob;
 
-    int m_color_mode = 2; // Lab by default
+    std::atomic<int> m_color_mode{2}; // Lab by default
     
     // Parameters (Shared names with Basic)
     std::atomic<bool> m_invert{false};
@@ -103,13 +100,16 @@ private:
     // Learning rate?
     std::atomic<double> m_learningRate{-1.0}; // -1 = auto
     
-    // Morphology
+    // Morphology - GUARDED BY MUTEX
+    mutable std::mutex m_mutex;
     cv::Mat m_er_element;
     cv::Mat m_di_element;
-    int m_erosion_size = 0;
-    int m_dilation_size = 0;
+    std::atomic<int> m_erosion_size{0};
+    std::atomic<int> m_dilation_size{0};
+    
+    void setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size);
     
 
     
-    void updateKernels();
+
 };

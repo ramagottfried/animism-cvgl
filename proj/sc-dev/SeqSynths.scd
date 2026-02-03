@@ -170,7 +170,7 @@ m.waitForBoot({
         sig = FreeVerb.ar(sig, roomSize, damping, mix);
         Out.ar(out, sig);
     }).add;
-    
+
     m.sync;
 
 
@@ -194,6 +194,30 @@ m.waitForBoot({
     "Ready.".postln;
 });
 )
+
+
+(
+    SynthDef(\noiseSynth, { arg out=0;
+        var noise = HenonC.ar(MouseX.kr(10, 20000)); 
+        var down = Latch.ar(noise, Impulse.ar(MouseY.kr(100, 10000)));
+        //var down = Decimator.ar(noise, MouseY.kr(0, 10000), 24);
+        var filter = MoogFF.ar(down, MouseX.kr(10, 20000)) * 0.2;
+        Out.ar(out, filter!2);
+    }).add;
+ 
+    ~x = Synth("noiseSynth");
+)
+~x.free;
+
+
+
+
+
+
+
+
+
+
 
 
 ~bSlideTime = Buffer.sendCollection(m, [0.5, 0.5]); 

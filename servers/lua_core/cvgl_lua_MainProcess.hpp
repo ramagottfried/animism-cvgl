@@ -114,7 +114,7 @@ private:
 
   AnalysisData m_data;
   cvglProfile m_profile;
-  std::mutex m_gl_lock, m_osc_lock;
+  std::mutex m_gl_lock, m_osc_lock, m_cv_lock;
   std::string m_shader_dir_path;
   std::string m_project_root;
 

@@ -9,18 +9,32 @@ using namespace std;
 ProcessorDenseFlow::ProcessorDenseFlow() {
     m_dense_flow = DISOpticalFlow::create(DISOpticalFlow::PRESET_ULTRAFAST);
     m_current_preset = 0;
-    updateKernels();
+    
+    int er = m_erosion_size.load();
+    int di = m_dilation_size.load();
+
+    m_er_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * er + 1, 2 * er + 1), Point(er, er));
+        
+    m_di_element = getStructuringElement(MORPH_RECT, 
+        Size(2 * di + 1, 2 * di + 1), Point(di, di));
 }
 
 void ProcessorDenseFlow::reset() {
     m_prev_frame.release();
 }
 
-void ProcessorDenseFlow::updateKernels() {
-    m_er_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_erosion_size + 1, 2 * m_erosion_size + 1), Point(m_erosion_size, m_erosion_size));
-    m_di_element = getStructuringElement(MORPH_RECT, 
-        Size(2 * m_dilation_size + 1, 2 * m_dilation_size + 1), Point(m_dilation_size, m_dilation_size));
+void ProcessorDenseFlow::setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size) {
+    if (new_size < 0) new_size = 0;
+    if (new_size > 20) new_size = 20;
+
+    if (target_size_atomic.load() == new_size) return;
+
+    target_size_atomic = new_size;
+    
+    std::lock_guard<std::mutex> lock(m_mutex);
+    target_mat = getStructuringElement(MORPH_RECT, 
+        Size(2 * new_size + 1, 2 * new_size + 1), Point(new_size, new_size));
 }
 
 void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
@@ -37,8 +51,14 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     GaussianBlur(gray, blur, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
 
     // 4. Morphology on input?
-    if (m_erosion_size > 0) erode(blur, blur, m_er_element);
-    if (m_dilation_size > 0) dilate(blur, blur, m_di_element);
+    int er_sz = m_erosion_size.load();
+    int di_sz = m_dilation_size.load();
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (er_sz > 0) erode(blur, blur, m_er_element);
+        if (di_sz > 0) dilate(blur, blur, m_di_element);
+    }
 
     // Use blurred image for better flow stability
     cv::UMat flow_input = blur;
@@ -136,10 +156,11 @@ void ProcessorDenseFlow::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Clone data
-    cv::UMat threshold_clone = m_threshold_output.clone();
-    cv::UMat flow = m_flow.clone();
-    cv::UMat sob = m_sob.clone();
+    // Optimization: MOVE data instead of cloning.
+    // m_prev_frame maintains history, so moving these results is safe.
+    cv::UMat threshold_clone = std::move(m_threshold_output);
+    cv::UMat flow = std::move(m_flow);
+    cv::UMat sob = std::move(m_sob);
     
     m_main_pool->enqueue([this, threshold_clone, flow, sob, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);

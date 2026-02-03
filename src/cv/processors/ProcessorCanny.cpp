@@ -77,10 +77,11 @@ void ProcessorCanny::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Clone for thread safety
-    cv::UMat threshold_clone = m_threshold_output.clone();
-    cv::UMat color_src = m_resized.clone();
-    cv::UMat edge = m_edge_output.clone();
+    // Optimization: MOVE data instead of cloning.
+    // Canny is stateless per frame, so moving these is safe.
+    cv::UMat threshold_clone = std::move(m_threshold_output);
+    cv::UMat color_src = std::move(m_resized);
+    cv::UMat edge = std::move(m_edge_output);
     
     m_main_pool->enqueue([this, threshold_clone, color_src, edge, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
