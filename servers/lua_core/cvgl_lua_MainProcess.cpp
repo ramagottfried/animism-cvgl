@@ -392,6 +392,9 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   // 1. Process System Parameters immediately (e.g. /thresh, /size/min)
   // This allows direct control even if Lua logic doesn't explicitly pass them through.
   setMainParams(b);
+  
+  // 1.5 Add to GUI Log
+  m_gui.addOSCLog(b);
 
   // 2. Inspect input for SuperCollider notifications
   m_sc_manager.processInputBundle(b);

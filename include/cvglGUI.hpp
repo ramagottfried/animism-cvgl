@@ -4,10 +4,11 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <memory>
+#include <deque>
+#include <mutex>
 #include <cfloat> 
-#include "json.hpp"
 #include "MapOSC.hpp"
+
 #include "AppConfig.hpp"
 #include <imgui.h> // Required for ImVec2
 
@@ -34,6 +35,9 @@ public:
     // Configuration Setter
     // Uses the shared AppConfig struct to avoid duplication
     void setConfig(const AppConfig& config);
+
+    // OSC Log
+    void addOSCLog(const MapOSC& bundle);
     
     // CV Integration
     void setCV(class cvglCV* cv) { m_cv = cv; }
@@ -113,7 +117,18 @@ private:
     std::unordered_set<std::string> m_monitored_addresses;
     uint64_t m_frame_count = 0;
     
-    // Parameter Sections
+    // --- OSC Log ---
+    struct OSCLogItem {
+        std::string timestamp;
+        std::string address;
+        std::string args;
+    };
+    std::deque<OSCLogItem> m_osc_log;
+    std::mutex m_log_mutex;
+    bool m_freeze_log = false;
+    char m_log_filter[128] = "";
+
+
     struct Section {
         std::string name;
         class IControllable* ctrl;

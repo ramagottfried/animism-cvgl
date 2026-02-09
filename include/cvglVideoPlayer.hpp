@@ -36,7 +36,7 @@ private:
     std::atomic<bool> m_paused{false};
     std::atomic<long> manual_frame{-1};
 
-    bool m_loop = true;
+    bool m_loop = false;
     double fps = 0.0, s_per_frame = 0.0;
     size_t nFrames = 0;
 };

@@ -169,8 +169,15 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
                 });
             }
         );
+    } else {
+        // Pass-through mode: Clear analysis data
+        AnalysisData emptyData;
+        emptyData.frame_time = timestamp;
+        processGeometry(emptyData);
+        processMapping(emptyData);
     }
 }
+
 
 std::vector<Parameter> cvglCV::getParameters()
 {

@@ -269,7 +269,7 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
 
 void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 {
-  bundle.print(); // Debug removed
+  //bundle.print(); // Debug removed
 
   // Handle SC server reset notification
   if (bundle.addressExists("/sc/reset"))

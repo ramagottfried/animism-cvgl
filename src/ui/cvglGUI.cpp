@@ -2,7 +2,12 @@
 #include <iostream>
 #include <algorithm> // for sort
 #include "cvglCV.hpp" // For cvglCV and IControllable (ParamType)
-
+#include <iostream>
+#include <algorithm> // for sort
+#include <iomanip>
+#include <sstream>
+#include <chrono>
+#include "cvglCV.hpp" // For cvglCV and IControllable (ParamType)
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"
@@ -646,6 +651,46 @@ void cvglGUI::drawInspector(MapOSC& bundle)
              }
         }
 
+        // --- OSC Log Section ---
+        if (ImGui::CollapsingHeader("OSC Log")) {
+            ImGui::Checkbox("Freeze", &m_freeze_log);
+            ImGui::SameLine();
+            if (ImGui::Button("Clear")) {
+                std::lock_guard<std::mutex> lock(m_log_mutex);
+                m_osc_log.clear();
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(150);
+            ImGui::InputText("Filter", m_log_filter, sizeof(m_log_filter));
+
+            if (ImGui::BeginTable("OSCLogTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 200))) {
+                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+                ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch); // Stretch
+                ImGui::TableSetupColumn("Args", ImGuiTableColumnFlags_WidthStretch);    // Stretch
+                ImGui::TableHeadersRow();
+
+                std::lock_guard<std::mutex> lock(m_log_mutex);
+                std::string filterStr = m_log_filter;
+
+                for (const auto& item : m_osc_log) {
+                    if (!filterStr.empty() && item.address.find(filterStr) == std::string::npos) {
+                        continue;
+                    }
+
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::Text("%s", item.timestamp.c_str());
+
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%s", item.address.c_str());
+
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::Text("%s", item.args.c_str());
+                }
+                ImGui::EndTable();
+            }
+        }
+
         ImGui::End();
     }
 }
@@ -728,3 +773,53 @@ void cvglGUI::updatePlotData(const std::string& key, float value, float minHint,
     if (value < pd.global_min) pd.global_min = value;
     if (value > pd.global_max) pd.global_max = value;
 }
+
+void cvglGUI::addOSCLog(const MapOSC& bundle)
+{
+    if (m_freeze_log) return;
+
+    {
+        std::lock_guard<std::mutex> lock(m_log_mutex);
+        
+        // Use a static buffer or stream to avoid heavy reallocation if possible,
+        // but std::deque push is relatively cheap.
+        
+        // Get timestamp string
+        auto now = std::chrono::system_clock::now();
+        std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
+        std::stringstream ss;
+        ss << std::put_time(std::localtime(&in_time_t), "%H:%M:%S");
+        // Add milliseconds
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+        ss << "." << std::setfill('0') << std::setw(3) << ms.count();
+        std::string ts = ss.str();
+
+        auto& map = bundle.getMap();
+        for (const auto& [addr, val] : map)
+        {
+            OSCLogItem item;
+            item.timestamp = ts;
+            item.address = addr;
+
+            // Simple format for Args
+            std::string argsStr;
+            for(size_t i=0; i < val.size(); ++i) {
+                if (i > 0) argsStr += " ";
+                char t = val.typetag(i);
+                if (t == 'f' || t == 'd') argsStr += std::to_string(val[i].getFloat());
+                else if (t == 'i' || t == 'h') argsStr += std::to_string(val[i].getInt());
+                else if (t == 's') argsStr += "\"" + val[i].get<std::string>() + "\"";
+                else argsStr += "?";
+            }
+            item.args = argsStr;
+
+            m_osc_log.push_front(item);
+        }
+        
+        // Limit log size
+        while (m_osc_log.size() > 100) {
+            m_osc_log.pop_back();
+        }
+    }
+}
+
