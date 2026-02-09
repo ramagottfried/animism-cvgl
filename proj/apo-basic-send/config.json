@@ -16,10 +16,7 @@
     "clock_rate": 0
   },
   "ui": {
-    "keyboard": "lua-lib/keyboard/keyboard_map.lua",
-    "midi": {
-      "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
-    }
+    "keyboard": "lua-lib/keyboard/keyboard_map.lua"
   },
   "paths": {
     "shader_directory": "./shaders/"

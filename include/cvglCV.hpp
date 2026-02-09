@@ -60,6 +60,8 @@ public:
   // overridden in MainProcess where the GL objects are located
   virtual void processGeometry(AnalysisData &data){}
 
+  virtual void stop();
+
   // getStats methods removed (replaced by ICVProcessor::getPixStats)
 
   // setters
@@ -102,6 +104,8 @@ protected:
   int m_color_mode = 2; 
   std::atomic<int> m_use_preprocess{0};
   std::atomic<bool> m_reset_preprocess{false};
+
+  std::atomic<bool> m_shutting_down{false};
 
 private:
 };

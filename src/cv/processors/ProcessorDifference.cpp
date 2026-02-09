@@ -67,18 +67,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
         bitwise_not(gray, gray);
     }
     
-    // Color Space Conversion for Stats (on m_resized)
-    int cm = m_color_mode.load();
-    switch (cm) {
-    case 1:
-        cvtColor(m_resized, m_resized, COLOR_BGR2HLS_FULL);
-        break;
-    case 2:
-        cvtColor(m_resized, m_resized, COLOR_BGR2Lab);
-        break;
-    default:
-        break;
-    }
+    // Color Space Conversion and Sobel moved to analyzeAsync
     
     // Blur
     int k = m_gauss_ksize.load();
@@ -97,9 +86,6 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     
     // Threshold
     threshold(gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
-    
-    // Sobel
-    Sobel(gray, m_sob, CV_32F, 1, 1);
 
     output = m_threshold_output;
 
@@ -113,30 +99,9 @@ void ProcessorDifference::getPixStats(AnalysisData& data) {
     std::vector<cv::UMat> layers;
     std::vector<std::string> names;
     
-    // Split color image
-    std::vector<cv::UMat> channels;
-    cv::split(m_resized, channels);
-    
-    // Assign names based on color mode
-    int cm = m_color_mode.load();
-    if (cm == 0) { // BGR
-        names = {"b", "g", "r"};
-    } else if (cm == 1) { // HLS
-        names = {"h", "l", "s"};
-    } else { // Lab (default)
-        // Lab channel order in OpenCV is L, a, b
-        names = {"l", "a", "b"};
-    }
-    
-    // Add color channels
-    for(size_t i=0; i<channels.size(); ++i) {
-        layers.push_back(channels[i]);
-    }
-    
-    if (!m_sob.empty()) {
-        layers.push_back(m_sob);
-        names.push_back("sobel");
-    }
+    // Use shared feature computation (on a clone to preserve state)
+    cv::UMat color_clone = m_resized.clone();
+    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
     
     measureStats(data, layers, names);
 }
@@ -150,33 +115,20 @@ void ProcessorDifference::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Clone for thread safety (Reverted std::move due to potential hang issues with m_prev_frame interaction?)
-    cv::UMat threshold_clone = m_threshold_output.clone();
-    cv::UMat color_src = m_resized.clone();
-    cv::UMat sob = m_sob.clone();
+    // Optimization: MOVE data instead of cloning to save bandwidth.
+    cv::UMat threshold_clone = std::move(m_threshold_output);
+    cv::UMat color_src = std::move(m_resized);
+    
     int mode = m_color_mode.load();
     
-    m_main_pool->enqueue([this, threshold_clone, color_src, sob, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+    m_main_pool->enqueue([this, threshold_clone, color_src, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
         if (!color_src.empty()) {
             std::vector<cv::UMat> layers;
             std::vector<std::string> names;
             
-            std::vector<cv::UMat> channels;
-            cv::split(color_src, channels);
-            
-            if (mode == 0)      names = {"b", "g", "r"};
-            else if (mode == 1) names = {"h", "l", "s"};
-            else                names = {"l", "a", "b"};
-            
-            for(const auto& c : channels) layers.push_back(c);
-            
-            if (!sob.empty()) {
-                layers.push_back(sob);
-                names.push_back("sobel");
-            }
-            
+            computeFeatureLayers(color_src, mode, layers, names);
             measureStats(data, layers, names);
         }
         

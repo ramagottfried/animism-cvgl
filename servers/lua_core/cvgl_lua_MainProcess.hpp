@@ -29,7 +29,7 @@ public:
   // --- Public API ---
   bool init(const std::string &projectRoot, const std::string &configPath);
   void run();
-  void stop();
+  void stop() override;
   ~cvgl_lua_MainProcess();
 
   // GL context - public for main to access

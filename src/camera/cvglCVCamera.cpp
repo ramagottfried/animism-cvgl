@@ -33,7 +33,7 @@ cvglCVCamera::~cvglCVCamera()
 
 void cvglCVCamera::cvCamLoop()
 {
-  cv::UMat _frame;
+
 
   // The read from m_stop_cv_loop is now thread-safe.
   while (cap.isOpened() && !m_stop_cv_loop.load())
@@ -41,6 +41,7 @@ void cvglCVCamera::cvCamLoop()
     // The read from m_paused is also thread-safe.
     if (!m_paused.load())
     {
+      cv::UMat _frame;
       cap >> _frame;
       
       applyFlip(_frame);

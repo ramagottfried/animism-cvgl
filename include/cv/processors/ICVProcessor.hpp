@@ -64,7 +64,13 @@ protected:
      * @brief Helper to calculate pixel statistics across multiple layers.
      * This replaces the old generic getStats function.
      */
-    static void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
+    virtual void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
+    
+    /**
+     * @brief Helper to prepare feature layers (Color channels + Sobel) for analysis.
+     * Shared by all processors to ensure consistent stats.
+     */
+    virtual void computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
 
 public:
     /**

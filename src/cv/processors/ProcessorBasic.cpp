@@ -46,25 +46,13 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     cv::UMat src_gray;
     cvtColor(m_src_color_sized, src_gray, COLOR_RGB2GRAY);
 
-    // Color Space Conversion for Stats (Legacy behavior)
-    int cm = m_color_mode.load();
-    switch (cm) {
-    case 1:
-        cvtColor(m_src_color_sized, m_src_color_sized, COLOR_BGR2HLS_FULL);
-        break;
-    case 2:
-        cvtColor(m_src_color_sized, m_src_color_sized, COLOR_BGR2Lab);
-        break;
-    default:
-        break;
-    }
 
+
+    // Color conversion and Sobel moved to analyzeAsync for performance
+    
     if (m_invert.load()) {
         bitwise_not(src_gray, src_gray);
     }
-    
-    // 3. Sobel (for focus measurement)
-    Sobel(src_gray, m_sob, CV_32F, 1, 1);
 
     // 4. Blur
     cv::UMat src_blur_gray;
@@ -97,33 +85,28 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
     std::vector<cv::UMat> layers;
     std::vector<std::string> names;
     
-    // Split color image
-    std::vector<cv::UMat> channels;
-    cv::split(m_src_color_sized, channels);
+    // Use shared feature computation
+    // Note: m_src_color_sized is modified in place for color conversion, which mimics original behavior
+    // but we might want to be careful if multiple calls happen? 
+    // Original code: if (cm) cvtColor(m_src_color_sized, m_src_color_sized, ...);
+    // So yes, it modifies the member variable.
     
-    int cm = m_color_mode.load();
+    // However, computeFeatureLayers takes UMat& color_src.
+    // If we pass m_src_color_sized directly, it will be modified.
+    // Is this safe? getPixStats is called mainly for debugging/snapshots.
+    // The original code DID modify m_src_color_sized in process() anyway (until I moved it).
+    // Wait, I moved it to analyzeAsync.
+    // If I call it here, I should probably work on a clone if I don't want to mess up the next frame?
+    // Actually, getPixStats is synchronous.
     
-    // Assign names based on color mode
-    if (cm == 0) { // BGR
-        names = {"b", "g", "r"};
-    } else if (cm == 1) { // HLS
-        names = {"h", "l", "s"};
-    } else { // Lab (default)
-        // Lab channel order in OpenCV is L, a, b
-        names = {"l", "a", "b"};
-    }
-    
-    // Add color channels
-    for(size_t i=0; i<channels.size(); ++i) {
-        layers.push_back(channels[i]);
-    }
-    
-    // Add Sobel
-    layers.push_back(m_sob);
-    names.push_back("sobel");
+    // Let's pass a clone to avoid side effects on the member variable state
+    cv::UMat color_clone = m_src_color_sized.clone();
+    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
     
     measureStats(data, layers, names);
 }
+
+
 
 void ProcessorBasic::analyzeAsync(
     std::chrono::time_point<std::chrono::system_clock> timestamp,
@@ -135,40 +118,22 @@ void ProcessorBasic::analyzeAsync(
     if (m_threshold_output.empty() || !m_main_pool) return;
     
     // Optimization: MOVE data instead of cloning to save bandwidth.
-    // This empties the member variables, causing re-allocation next frame,
-    // but avoids the expensive deep copy (clone).
     cv::UMat threshold_clone = std::move(m_threshold_output);
     cv::UMat color_src = std::move(m_src_color_sized);
-    cv::UMat sob = std::move(m_sob);
     
     int mode = m_color_mode.load(); // atomic int copy
 
     // Enqueue to thread pool
-    m_main_pool->enqueue([this, threshold_clone, color_src, sob, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+    m_main_pool->enqueue([this, threshold_clone, color_src, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         // 1. Geometry Analysis
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
-        // 2. Pixel Stats (Thread-safe logic duplicated from getPixStats)
+        // 2. Pixel Stats
         if (!color_src.empty()) {
             std::vector<cv::UMat> layers;
             std::vector<std::string> names;
             
-            // Split color image
-            std::vector<cv::UMat> channels;
-            cv::split(color_src, channels);
-            
-            // Assign names
-            if (mode == 0)      names = {"b", "g", "r"};
-            else if (mode == 1) names = {"h", "l", "s"};
-            else                names = {"l", "a", "b"};
-            
-            // Add Sobel if available
-            for(auto& c : channels) layers.push_back(c);
-            
-            // Add Sobel
-            layers.push_back(sob);
-            names.push_back("sobel");
-            
+            computeFeatureLayers(color_src, mode, layers, names);
             measureStats(data, layers, names);
         }
         

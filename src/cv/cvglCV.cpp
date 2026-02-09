@@ -59,22 +59,26 @@ std::vector<Parameter> cvglCV::getStrategyParams()
       {"/use/preprocess", "Set CV preprocessing mode (0-3).", 
       [this](const auto &m) { 
         int mode = m.getInt();
-        if (mode < 0) mode = 0;
-        if (mode > 4) mode = 4;
+        
+        // Dynamic bounds checking based on available processors
+        // Mode -1 is explicitly allowed for "Passthrough" (nullptr)
+        if (mode < -1) mode = -1;
+        if (mode >= (int)m_processors.size()) mode = (int)m_processors.size() - 1;
+        
         m_use_preprocess = mode;
+
         // Logic to switch active processor
-        switch(mode) {
-           case 0: m_active_processor = (m_processors.size() > 0) ? m_processors[0].get() : nullptr; break;
-           case 1: m_active_processor = (m_processors.size() > 1) ? m_processors[1].get() : nullptr; break;
-           case 2: m_active_processor = (m_processors.size() > 2) ? m_processors[2].get() : nullptr; break;
-           case 3: m_active_processor = (m_processors.size() > 3) ? m_processors[3].get() : nullptr; break;
-           case 4: m_active_processor = (m_processors.size() > 4) ? m_processors[4].get() : nullptr; break;
+        if (mode >= 0 && mode < m_processors.size()) {
+             m_active_processor = m_processors[mode].get();
+        } else {
+             // Mode -1 or invalid
+             m_active_processor = nullptr; 
         }
       },
       ::ParamType::INT, // Type
       nullptr,        // Getter Float
       [this](){ return m_use_preprocess.load(); }, // Getter Int
-      0.0f, 4.0f // Min/Max
+      -1.0f, 10.0f // Min/Max (Allowing range for future expansion)
       });
   return params;
 }
@@ -104,6 +108,13 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 
         // Update display output (what the user sees in Inspector / Mask)
         cacheMaskFrameForDraw(proc->getMaskFrame());
+    } else {
+        // Passthrough Mode (nullptr)
+        // Just copy input to output and display it effectively as the mask
+        if (!resized_input.empty()) {
+            resized_input.copyTo(output);
+            cacheMaskFrameForDraw(output);
+        }
     }
     
     return output;
@@ -116,6 +127,8 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         // Check congestion BEFORE enqueueing analysis work
         // analyzeAsync will enqueue to m_thread_pool, so check queue size first
         // Allow up to 4 pending items (since we have 4 threads)
+        if (m_shutting_down) return;
+
         if (m_thread_pool && m_thread_pool->queue_size() >= 4) {
             // Drop this frame's analysis entirely to prevent queue buildup
             static std::atomic<int> dropped_count{0};
@@ -142,12 +155,15 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
             [this, proc](AnalysisData data) {
                 // 1. Fast path: Geometry for Visualization/GL
                 // This runs on the calling thread (worker thread from analyzeAsync)
+                if (m_shutting_down) return;
                 processGeometry(data);
 
                 // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
                 // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
                 // Use the processor's tracking logic
+                if (m_shutting_down) return;
                 m_thread_pool->enqueue([this, proc, d = std::move(data)]() mutable {
+                    if (m_shutting_down) return;
                     proc->analysisThread(d); 
                     processMapping(d);
                 });
@@ -206,6 +222,10 @@ std::vector<Parameter> cvglCV::getParameters()
         0.0f, 1.0f));
         
     return params;
+}
+
+void cvglCV::stop() {
+    m_shutting_down = true;
 }
 
 

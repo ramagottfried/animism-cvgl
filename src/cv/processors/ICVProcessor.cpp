@@ -143,6 +143,37 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     }
 }
 
+void ICVProcessor::computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names)
+{
+    if (color_src.empty()) return;
+
+    // 1. Perform deferred color conversion (in-place if safely movable, but here we modify the ref)
+    if (color_mode == 1) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2HLS_FULL);
+    else if (color_mode == 2) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2Lab);
+
+    // 2. Compute deferred Sobel
+    cv::UMat sob_async;
+    cv::UMat gray_for_sob;
+    if (color_src.channels() == 3) cv::cvtColor(color_src, gray_for_sob, cv::COLOR_RGB2GRAY);
+    else gray_for_sob = color_src;
+    
+    cv::Sobel(gray_for_sob, sob_async, CV_32F, 1, 1);
+
+    // 3. Populate Layers
+    std::vector<cv::UMat> channels;
+    cv::split(color_src, channels);
+
+    for(const auto& c : channels) out_layers.push_back(c);
+    out_layers.push_back(sob_async);
+
+    // 4. Populate Names
+    if (color_mode == 0)      out_names = {"b", "g", "r"};
+    else if (color_mode == 1) out_names = {"h", "l", "s"};
+    else                      out_names = {"l", "a", "b"};
+    
+    out_names.push_back("sobel");
+}
+
 AnalysisData ICVProcessor::analyzeContour(
     cv::UMat threshold_img,
     std::chrono::time_point<std::chrono::system_clock> timestamp,
