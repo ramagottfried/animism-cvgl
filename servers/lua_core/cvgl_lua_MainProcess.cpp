@@ -238,6 +238,29 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                       nullptr,
                       [](){ return 0; }, 0.0f, 10000.0f});
 
+    params.push_back({"/video/loop", "Set video loop mode (0=once, 1=loop).",
+                      [this](const auto &v) {
+                        int cam_id = m_use_camera_id.load();
+                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
+                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
+                                  m_camera_providers[cam_id])) {
+                            player->setLoop(v.getInt() > 0);
+                          }
+                        }
+                      },
+                      ParamType::BOOLEAN,
+                      nullptr,
+                      [this](){ 
+                        int cam_id = m_use_camera_id.load();
+                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
+                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
+                                  m_camera_providers[cam_id])) {
+                            return player->getLoop() ? 1.0f : 0.0f;
+                          }
+                        }
+                        return 0.0f;
+                      }, 0.0f, 1.0f});
+
     params.push_back({"/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
                       [this](const auto &v) {
                         int cam_id = m_use_camera_id.load();

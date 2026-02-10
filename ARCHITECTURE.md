@@ -477,7 +477,16 @@ lua-lib/
 │   └── keyboard_map.lua
 ├── midi/             # MIDI device mapping configs  
 │   └── nanoKONTROL2.lua
-└── main.lua          # Legacy entry point (deprecated)
-```
+
+## 10. Future Architectural Improvements
+
+### a. Video Player Parameter Refactoring
+Currently, video player parameters like `/video/movie/frame` and `/video/loop` are handled in `cvgl_lua_MainProcess` and operate on the *currently active camera*.
+
+**Authorized Future Improvement:**
+Move these parameters to be instance-specific within `cvglVideoPlayer`.
+-   **New Address Scheme:** `/camera/<id>/frame`, `/camera/<id>/loop`
+-   **Benefit:** Allows controlling multiple video players simultaneously without context switching.
+-   **Implementation:** `cvglVideoPlayer` should implement `getParameters()` and `getStrategyParams()` to expose its own controls directly.
 
 **Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.

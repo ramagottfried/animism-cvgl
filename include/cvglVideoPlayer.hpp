@@ -17,10 +17,12 @@ public:
     void pause(bool state) override;
     void stop() override;
 
+    void setLoop(bool loop) { m_loop.store(loop); }
+    bool getLoop() { return m_loop.load(); }
+
     void setFrame(size_t frameNum);
     bool loadFile(const std::string &file);
 
-    // These getters are fine as they are.
     double getCurrentFrame();
     double getNumFrames();
     double getFrameRate();
@@ -36,7 +38,7 @@ private:
     std::atomic<bool> m_paused{false};
     std::atomic<long> manual_frame{-1};
 
-    bool m_loop = false;
+    std::atomic<bool> m_loop{false};
     double fps = 0.0, s_per_frame = 0.0;
     size_t nFrames = 0;
 };
