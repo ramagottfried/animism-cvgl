@@ -51,14 +51,22 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     GaussianBlur(gray, blur, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
 
     // 4. Morphology on input?
+    // 5. Morphology
     int er_sz = m_erosion_size.load();
     int di_sz = m_dilation_size.load();
+    
+    cv::Mat local_er, local_di;
 
     {
+        // Lock for morphology kernel usage
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (er_sz > 0) erode(blur, blur, m_er_element);
-        if (di_sz > 0) dilate(blur, blur, m_di_element);
+        if (er_sz > 0) local_er = m_er_element;
+        if (di_sz > 0) local_di = m_di_element;
     }
+    
+    // Perform operations OUTSIDE the lock to decrease contention
+    if (er_sz > 0) erode(blur, blur, local_er);
+    if (di_sz > 0) dilate(blur, blur, local_di);
 
     // Use blurred image for better flow stability
     cv::UMat flow_input = blur;

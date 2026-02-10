@@ -556,6 +556,8 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                             if (t == 'f' || t == 'd') valStr += std::to_string(val[i].getFloat());
                             else if (t == 'i' || t == 'h') valStr += std::to_string(val[i].getInt());
                             else if (t == 's') valStr += val[i].get<std::string>();
+                            else if (t == 'T') valStr += "True";
+                            else if (t == 'F') valStr += "False";
                             else valStr += "?";
                         }
                         if (val.size() > 8) valStr += " ...";

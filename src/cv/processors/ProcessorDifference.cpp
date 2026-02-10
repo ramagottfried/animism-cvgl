@@ -42,7 +42,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
 
     input.copyTo(m_resized);
     
-    if (m_prev_frame.empty()) {
+    if (m_prev_frame.empty() || m_prev_frame.size() != m_resized.size()) {
         m_prev_frame = m_resized.clone();
         // Return blank or current? User wants diff, so first frame has no diff.
         output = UMat::zeros(m_resized.size(), CV_8UC1);
@@ -77,12 +77,19 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     // Morphology
     int er_sz = m_erosion_size.load();
     int di_sz = m_dilation_size.load();
+    
+    cv::Mat local_er, local_di;
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (er_sz > 0) erode(gray, gray, m_er_element);
-        if (di_sz > 0) dilate(gray, gray, m_di_element);
+        if (er_sz > 0) local_er = m_er_element;
+        if (di_sz > 0) local_di = m_di_element;
     }
+    
+    // Perform operations OUTSIDE the lock to avoid blocking the GUI/OSC thread 
+    // trying to update the kernel.
+    if (er_sz > 0) erode(gray, gray, local_er);
+    if (di_sz > 0) dilate(gray, gray, local_di);
     
     // Threshold
     threshold(gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);

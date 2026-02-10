@@ -65,7 +65,7 @@ public:
   {
     m_val.c_val = val;
   }
-  explicit OSCAtom(bool val) : type('b')
+  explicit OSCAtom(bool val) : type(val ? 'T' : 'F')
   {
     m_val.b_val = val;
   }
@@ -99,8 +99,6 @@ public:
 
   [[nodiscard]] inline char typetag() const
   {
-    if (type == 'b')
-      return m_val.b_val ? 'T' : 'F';
     return type;
   }
 
@@ -429,6 +427,12 @@ template <typename T> T OSCAtom::get() const
       return std::to_string(m_val.l_val);
     case 'b':
       return std::to_string(m_val.b_val);
+    case 'T':
+      return std::string("True");
+    case 'F':
+      return std::string("False");
+    case 'N':
+      return std::string("Nil");
     case OSC_TIMETAG_TYPETAG:
       return std::to_string(m_val.t_val);
     case OSC_BUNDLE_TYPETAG:
@@ -462,6 +466,12 @@ template <typename T> T OSCAtom::get() const
       return static_cast<T>(m_val.c_val);
     case 'b':
       return static_cast<T>(m_val.b_val);
+    case 'T': // OSC True
+      return static_cast<T>(1);
+    case 'F': // OSC False
+      return static_cast<T>(0);
+    case 'N': // OSC Nil
+      return static_cast<T>(0);
     case 's':
     case OSC_BUNDLE_TYPETAG:
     default:

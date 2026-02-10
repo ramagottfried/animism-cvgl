@@ -136,6 +136,11 @@ OSCAtom::OSCAtom(const OSCAtom &other) : type(other.type) // First, copy the typ
   case 'b':
     m_val.b_val = other.m_val.b_val;
     break;
+  case 'T':
+  case 'F':
+  case 'N':
+      // No value to copy, type carries the information
+      break;
   case 's':
     // For std::string, use its copy constructor
     str_val = other.str_val;
@@ -166,6 +171,10 @@ size_t OSCAtom::getSizeInBytes() const
   case 'c':
   case 'i':
     return 4;
+  case 'T':
+  case 'F':
+  case 'N':
+      return 0; // No data bytes
   case 'd':
   case 'h':
   case OSC_TIMETAG_TYPETAG:
@@ -571,24 +580,26 @@ void MapOSC::inputMessage(long len, char *ptr)
     
     // 3. Arguments
     size_t data_start = typetags_start + osc_util_getPaddedStringLen(typetags);
-    
-    OSCAtomVector newVec;
+        
+        OSCAtomVector newVec;
 
-    // Verify Typetags (Must start with comma for valid OSC)
-    if (typetags.length() > 0 && typetags[0] == ',')
-    {
-        size_t natoms = typetags.length() - 1;
-        newVec.reserve(natoms);
-
-        const char *dataPtr = ptr + data_start;
-        size_t current_offset = data_start; // relative to ptr start
-
-        for (size_t i = 0; i < natoms; i++)
+        // Verify Typetags (Must start with comma for valid OSC)
+        if (typetags.length() > 0 && typetags[0] == ',')
         {
-            if (current_offset >= static_cast<size_t>(len)) break;
+            size_t natoms = typetags.length() - 1;
+            newVec.reserve(natoms);
 
-            size_t bytes_to_next = 0;
-            char type = typetags[i + 1];
+            const char *dataPtr = ptr + data_start;
+            size_t current_offset = data_start; // relative to ptr start
+
+            for (size_t i = 0; i < natoms; i++)
+            {
+                // Verify we haven't read past the end of the message.
+                // Note: current_offset == len is valid for 0-byte atoms (T/F/N) at the very end of a message.
+                if (current_offset > static_cast<size_t>(len)) break;
+
+                size_t bytes_to_next = 0;
+                char type = typetags[i + 1];
 
             switch (type)
             {
@@ -702,7 +713,7 @@ void MapOSC::inputMessage(long len, char *ptr)
             }
 
             if (bytes_to_next == 0 && type != 'T' && type != 'F' && type != 'N') {
-                 // Error advancing
+                 // Error advancing for non-zero-sized types
                  break;
             }
 

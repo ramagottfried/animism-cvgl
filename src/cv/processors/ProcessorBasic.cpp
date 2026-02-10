@@ -64,12 +64,18 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     int er_sz = m_erosion_size.load();
     int di_sz = m_dilation_size.load();
     
+    cv::Mat local_er, local_di;
+
     {
         // Lock for morphology kernel usage
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (er_sz > 0) erode(src_blur_gray, src_blur_gray, m_er_element);
-        if (di_sz > 0) dilate(src_blur_gray, src_blur_gray, m_di_element);
+        if (er_sz > 0) local_er = m_er_element;
+        if (di_sz > 0) local_di = m_di_element;
     }
+    
+    // Perform operations OUTSIDE the lock to decrease contention
+    if (er_sz > 0) erode(src_blur_gray, src_blur_gray, local_er);
+    if (di_sz > 0) dilate(src_blur_gray, src_blur_gray, local_di);
     
     // 6. Threshold
     threshold(src_blur_gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
