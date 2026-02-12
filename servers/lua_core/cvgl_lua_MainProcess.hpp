@@ -95,7 +95,7 @@ private:
 
   // The map that will replace the if/else if chain
   using ParamHandler = std::function<void(const OSCAtomVector &)>;
-  std::unordered_map<std::string, ParamHandler> m_param_handlers;
+  std::unordered_map<std::string, std::vector<ParamHandler>> m_param_handlers;
   void initMainParamHandlers();
 
   // SuperCollider Configuration

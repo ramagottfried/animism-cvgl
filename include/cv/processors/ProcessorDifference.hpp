@@ -65,7 +65,7 @@ public:
         
         params.push_back({
             "/thresh", "Set threshold for diff mask.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); printf("ProcessorDifference thresh: %f\n", m_thresh.load()); },
+            [this](const auto& v) { m_thresh = v.getFloat(); },
             ParamType::FLOAT, [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 255.0f
         });
             

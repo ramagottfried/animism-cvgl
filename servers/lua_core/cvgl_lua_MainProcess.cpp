@@ -205,8 +205,10 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
     auto it = m_param_handlers.find(addr);
     if (it != m_param_handlers.end())
     {
-      // If found, call the associated lambda function.
-      it->second(val);
+      // If found, call the associated lambda functions.
+      for (const auto& handler : it->second) {
+          handler(val);
+      }
     }
   }
 }
@@ -342,7 +344,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   // parameters.
   for (const auto &p : all_params)
   {
-    m_param_handlers[p.address] = p.setter;
+    m_param_handlers[p.address].push_back(p.setter);
   }
 
   // --- Automatic API Documentation ---
