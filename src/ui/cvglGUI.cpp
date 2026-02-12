@@ -143,6 +143,13 @@ void cvglGUI::beginFrame()
     ImGui::NewFrame();
     
     m_frame_count++;
+    
+    // Handle Input Mirroring
+    if (m_mirror_x) {
+        ImGuiIO& io = ImGui::GetIO();
+        // Flip mouse X coordinate relative to display width
+        io.MousePos.x = io.DisplaySize.x - io.MousePos.x;
+    }
 }
 
 void cvglGUI::render()
@@ -151,7 +158,38 @@ void cvglGUI::render()
 
     // Rendering
     ImGui::Render();
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    ImDrawData* draw_data = ImGui::GetDrawData();
+
+    // Handle Render Mirroring
+    if (m_mirror_x && draw_data)
+    {
+        float displayWidth = draw_data->DisplaySize.x;
+        
+        for (int n = 0; n < draw_data->CmdListsCount; n++)
+        {
+            ImDrawList* cmd_list = draw_data->CmdLists[n];
+            
+            // Flip Vertices
+            for (int i = 0; i < cmd_list->VtxBuffer.Size; i++)
+            {
+                cmd_list->VtxBuffer.Data[i].pos.x = displayWidth - cmd_list->VtxBuffer.Data[i].pos.x;
+            }
+            
+            // Flip Clip Rects
+            for (int i = 0; i < cmd_list->CmdBuffer.Size; i++)
+            {
+                ImDrawCmd* pcmd = &cmd_list->CmdBuffer.Data[i];
+                // Swap and flip X coordinates of clip rect (x=min, z=max)
+                float oldMinX = pcmd->ClipRect.x;
+                float oldMaxX = pcmd->ClipRect.z;
+                
+                pcmd->ClipRect.x = displayWidth - oldMaxX;
+                pcmd->ClipRect.z = displayWidth - oldMinX;
+            }
+        }
+    }
+
+    ImGui_ImplOpenGL3_RenderDrawData(draw_data);
     
     // Update and Render additional Platform Windows (if Viewports enabled, currently commented out in Init)
     if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)

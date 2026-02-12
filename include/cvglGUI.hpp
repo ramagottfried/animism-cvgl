@@ -75,6 +75,9 @@ public:
     bool m_show_labels = false;   
     bool m_autofit_y = true;      
     bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
+    bool m_mirror_x = false;       // Horizontal flip for rear projection
+    
+    void setMirrorX(bool mirror) { m_mirror_x = mirror; }
 
 private:
     bool m_initialized = false;

@@ -291,6 +291,11 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                       ParamType::BOOLEAN,
                       [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
+    params.push_back({"/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
+                      [this](const auto &v) { m_gui.setMirrorX(v.getInt() > 0); },
+                      ParamType::BOOLEAN,
+                      [this]() { return m_gui.m_mirror_x ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+
     // 3. Analysis Configuration
     params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
                       [this](const auto &v) { m_resize = v.getFloat(); },
