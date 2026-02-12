@@ -115,7 +115,7 @@ public:
     float brightness = 0.f;
     float saturation = 1.f;
     float gamma = 1.f;
-    glm::vec4 vignette_xyr_aspect{0.0f};
+    glm::vec4 vignette_xyr_aspect{0.5f, 0.5f, 1.0f, 0.0f};
     float vignette_fadeSize = 0.5f;
     glm::vec2 drawRange_y{0.0f, 1.0f};
     glm::vec2 drawRange_x{0.0f, 1.0f};
@@ -149,7 +149,10 @@ public:
       shader->setFloat(tag::uniform::Gamma, attrs->gamma);
 
       glm::vec4 vignette_params = attrs->vignette_xyr_aspect;
-      vignette_params.w = context.aspectRatio; // Inject aspect ratio
+      // Inject aspect ratio only if user hasn't set it (default 1.0 or 0.0)
+      if (vignette_params.w <= 1.0f) {
+           vignette_params.w = context.aspectRatio; 
+      }
       shader->setVec4(tag::uniform::VignetteXYR, vignette_params);
 
       shader->setFloat(tag::uniform::VignetteFade, attrs->vignette_fadeSize);
@@ -194,6 +197,7 @@ public:
                           attrs->gamma = v.getFloat();
                       };
                     }});
+
     defs.push_back(
         {"vignette/xyr", "Set vignette position and radius.", [](void *attrs_untyped)
          {
@@ -203,10 +207,11 @@ public:
              if (auto *attrs = static_cast<Attributes *>(attrs_untyped); attrs && v.size() >= 3)
              {
                attrs->vignette_xyr_aspect = {v.template get<float>(0), v.template get<float>(1),
-                                             v.template get<float>(2), 0.f};
+                                             v.template get<float>(2), 0.0f};
              }
            };
          }});
+
     defs.push_back({"vignette/fadeSize", "Set vignette fade size.", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)

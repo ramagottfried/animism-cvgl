@@ -399,10 +399,15 @@ void cvgl_lua_MainProcess::stop()
   std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(false);
   cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_sc_ip, m_sc_port);
 
+  // Set the base shutdown flag so processors check it before queueing work
+  cvglCV::stop();
+  
   for (auto &cam : m_camera_providers)
   {
-    if (cam)
+    if (cam) {
       cam->stop();
+      cam->setProcessFrameCallback(nullptr);
+    }
   }
   cvglUDPServer::close();
   m_gui.shutdown();
@@ -416,8 +421,10 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
   // main).
   for (auto &cam : m_camera_providers)
   {
-    if (cam)
+    if (cam) {
       cam->stop();
+      cam->setProcessFrameCallback(nullptr);
+    }
   }
   m_camera_providers.clear();
 
@@ -426,6 +433,12 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
   // analysis thread pool. Any in-flight analysis tasks will finish.
   // They might try to call processMapping, which accesses m_show_runner.
   // m_show_runner is still alive here (destroyed after this body).
+
+  // Nullify thread pools in processors so they don't use dangling pointers to the pool
+  // while we are destroying it.
+  for(auto& p : m_processors) {
+      if(p) p->setThreadPools(nullptr, nullptr);
+  }
 
   if (m_thread_pool)
   {

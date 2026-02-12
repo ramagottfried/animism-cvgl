@@ -138,44 +138,60 @@ void main()
 
     if (!is_video_frame)
     {
-
         if( Texcoord.y < drawRange_y.x || Texcoord.y > drawRange_y.y || Texcoord.x < drawRange_x.x || Texcoord.x > drawRange_x.y )
         {
             outSamp = vec4(0,0,0,1);
         }
+    }
 
-        if( vignette_xyr_aspect.z != 1 )
+    // Vignette Logic - Applied to both video frames and processed output if configured
+    // r < -0.5: Disabled (Passthrough)
+    // r >= 0.0: Active (0 is black)
+    
+    if (vignette_xyr_aspect.z > -0.5)
+    {
+        float rad = vignette_xyr_aspect.z;
+        float aspect = vignette_xyr_aspect.w;
+
+        // Valid aspect? Default to 1.0 to avoid divide-by-zero or bad math
+        if (aspect < 0.01) aspect = 1.0;
+
+        vec2 uv = Texcoord;
+        vec2 center = vignette_xyr_aspect.xy;
+
+        // Correct for aspect ratio: scale X to make units square relative to Y height
+        uv.x *= aspect;
+        center.x *= aspect;
+
+        float dist = distance(uv, center);
+
+        // Explicitly close vignette (black) if radius is approx 0
+        if (rad < 0.001)
         {
-           // float xfade = 0.05;
-            float rad = vignette_xyr_aspect.z;
-            float aspect = vignette_xyr_aspect.w;
-
-            float dx = vignette_xyr_aspect.x - Texcoord.x;
-            float dy = vignette_xyr_aspect.y - (Texcoord.y / aspect);
-
-            float dist = sqrt(dx*dx + dy*dy);
-
+             outSamp = vec4(0,0,0,1);
+        }
+        else 
+        {
             if( dist < rad )
             {
-                ;
+                ; // Inside radius: full opacity
             }
             else if( (dist - rad) <= vignette_fadeSize )
             {
-                float fade = 1 - (dist - rad) / vignette_fadeSize;
-
-                outSamp *= fade*fade*fade;//vec4(1, 1, 1, 1 - fade * fade * fade);
-
+                // Smooth fade from radius to radius + fadeSize using cubic ease-out
+                float fade = 1.0 - (dist - rad) / vignette_fadeSize;
+                outSamp *= fade*fade*fade;
             }
             else
             {
+                // Outside fade: black
                 outSamp = vec4(0,0,0,1);
             }
-
-            vec4 final_color = outSamp;
-            // Apply the power curve to the alpha channel
-            final_color.a = pow(outSamp.a, alpha_power);
-            outSamp = final_color;
         }
+        
+        vec4 final_color = outSamp;
+        final_color.a = pow(outSamp.a, alpha_power);
+        outSamp = final_color;
     }
 
     screen_outColor = outSamp;
