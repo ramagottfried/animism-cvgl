@@ -331,6 +331,13 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     all_params.insert(all_params.end(), params.begin(), params.end());
   }
 
+  // CRITICAL FIX: Ensure ALL processor parameters are registered for OSC dispatch,
+  // even if they are not currently active (and thus not returned by m_analysis_ctrl).
+  {
+      std::vector<Parameter> proc_params = this->getAllProcessorParameters();
+      all_params.insert(all_params.end(), proc_params.begin(), proc_params.end());
+  }
+
   // Now, build the fast lookup map for the dispatcher from the collected
   // parameters.
   for (const auto &p : all_params)
@@ -338,12 +345,30 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     m_param_handlers[p.address] = p.setter;
   }
 
-  // --- Automatic API Documentation (Example) ---
+  // --- Automatic API Documentation ---
+  // Re-collect full list including inactive processors for documentation purposes
+  // (The GUI/dispatcher only uses active ones to avoid collisions/clutter at runtime)
+  std::vector<Parameter> doc_params;
+  doc_params.insert(doc_params.end(), all_params.begin(), all_params.end());
+  
+  // Simplest is to just grab them and sort/unique them for printing.
+  {
+      std::vector<Parameter> cv_full = this->getAllProcessorParameters();
+      doc_params.insert(doc_params.end(), cv_full.begin(), cv_full.end());
+  }
+
   std::cout << "--- Discovered OSC API ---" << std::endl;
   // Sort for a clean, alphabetical printout
-  std::sort(all_params.begin(), all_params.end(),
+  std::sort(doc_params.begin(), doc_params.end(),
             [](const Parameter &a, const Parameter &b) { return a.address < b.address; });
-  for (const auto &p : all_params)
+            
+  // Unique (simple address check)
+  auto last = std::unique(doc_params.begin(), doc_params.end(), [](const Parameter& a, const Parameter& b){
+      return a.address == b.address;
+  });
+  doc_params.erase(last, doc_params.end());
+
+  for (const auto &p : doc_params)
   {
     std::cout << p.address << "\t\t" << p.description << std::endl;
   }

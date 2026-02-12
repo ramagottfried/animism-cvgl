@@ -231,6 +231,27 @@ std::vector<Parameter> cvglCV::getParameters()
     return params;
 }
 
+std::vector<Parameter> cvglCV::getAllProcessorParameters()
+{
+    std::vector<Parameter> params;
+    // Base params
+    std::vector<Parameter> base = getParameters();
+    params.insert(params.end(), base.begin(), base.end());
+    
+    // Strategy params
+    std::vector<Parameter> strat = getStrategyParams();
+    params.insert(params.end(), strat.begin(), strat.end());
+
+    // All Processor params
+    for(const auto& proc : m_processors) {
+        if(proc) {
+            std::vector<Parameter> proc_params = proc->getParameters();
+            params.insert(params.end(), proc_params.begin(), proc_params.end());
+        }
+    }
+    return params;
+}
+
 void cvglCV::stop() {
     m_shutting_down = true;
 }

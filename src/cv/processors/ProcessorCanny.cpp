@@ -23,6 +23,29 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
     
     // 3. Canny (m_edge_output is cached for mask display)
     Canny(src_gray, m_edge_output, m_min_thresh.load(), m_max_thresh.load());
+
+    // Mask edges if requested
+    int mask_h = m_edge_mask_h.load();
+    int mask_v = m_edge_mask_v.load();
+    
+    if ((mask_h > 0 || mask_v > 0) && !m_edge_output.empty()) {
+        int w = m_edge_output.cols;
+        int h = m_edge_output.rows;
+        // Draw black borders
+        if (mask_v > 0) {
+            // Top
+            cv::rectangle(m_edge_output, cv::Rect(0, 0, w, mask_v), cv::Scalar(0), -1);
+            // Bottom
+            cv::rectangle(m_edge_output, cv::Rect(0, h - mask_v, w, mask_v), cv::Scalar(0), -1);
+        }
+        if (mask_h > 0) {
+            // Left
+            cv::rectangle(m_edge_output, cv::Rect(0, 0, mask_h, h), cv::Scalar(0), -1);
+            // Right
+            cv::rectangle(m_edge_output, cv::Rect(w - mask_h, 0, mask_h, h), cv::Scalar(0), -1);
+        }
+    }
+
     setMask(m_edge_output);
     
     // 4. Post-Canny processing (Thick edges)
@@ -107,3 +130,4 @@ void ProcessorCanny::analyzeAsync(
         if (onComplete) onComplete(data);
     });
 }
+

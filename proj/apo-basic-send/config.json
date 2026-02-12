@@ -28,11 +28,11 @@
     {
       "type": "decklink",
       "id": 1,
-      "flip": 1
+      "flip": 3
     },
     {
       "type": "cv",
-      "id": 1,
+      "id": 0,
       "flip": 1
     },
     {

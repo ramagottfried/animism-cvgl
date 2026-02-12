@@ -67,6 +67,7 @@ public:
   // setters
   std::vector<Parameter> getParameters() override;
   std::vector<Parameter> getStrategyParams();
+  std::vector<Parameter> getAllProcessorParameters();
 
   inline size_t imageSize()
   {
@@ -77,20 +78,17 @@ public:
 protected:
   // Centralized pipeline logic is now inlined in triggerAnalysis
 
+  // Processor Integration
+  // We hold all available strategies. (Moved up for safe destruction order: ThreadPool dies first)
+  std::vector<std::unique_ptr<ICVProcessor>> m_processors;
+  ICVProcessor* m_active_processor = nullptr;
+
   std::unique_ptr<ThreadPool> m_thread_pool;
   std::unique_ptr<ThreadPool> m_contour_thread_pool; // Dedicated pool for per-contour work
 
   std::mutex m_frame_lock;
   std::atomic<bool> m_frame_ready_to_swap{false};
 
-
-  // Processor Integration
-  // We hold all available strategies.
-  std::vector<std::unique_ptr<ICVProcessor>> m_processors;
-  ICVProcessor* m_active_processor = nullptr;
-
-  // Buffers
-  // display_output IS needed as the final result for GL.
 
   std::atomic<float> m_resize{1}; 
 

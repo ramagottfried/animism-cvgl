@@ -357,21 +357,17 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
         for(const auto& section : m_sections) {
             
-            // Draw the section
-            if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (section.name == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
+                if (ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ICVProcessor* proc = m_cv->getActiveProcessor();
+                    ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
+                    drawParams(section.ctrl->getParameters());
+                }
+            }
+            else if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                 drawParams(section.ctrl->getParameters());
             }
 
-            // INJECT Active Processor immediately after "Main"
-            // This ensures order: Main -> Active Processor -> CV Analysis (which comes next in registration)
-            // Note: Registration order in MainProcess must be Main, then CV Analysis.
-            if (section.name == "Main" && m_cv && m_cv->getActiveProcessor()) {
-                 if (ImGui::CollapsingHeader("Active Processor", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    ICVProcessor* proc = m_cv->getActiveProcessor();
-                    ImGui::TextDisabled("%s", proc->getName().c_str());
-                    drawParams(proc->getParameters());
-                }
-            }
         }
 
         ImGui::Separator();

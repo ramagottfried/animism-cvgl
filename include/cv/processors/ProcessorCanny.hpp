@@ -44,7 +44,28 @@ public:
             "/canny/max", "Set Canny max threshold.", 
             [this](const auto& v) { m_max_thresh = v.getFloat(); },
             ParamType::FLOAT,
-            [this]() { return m_max_thresh.load(); }, nullptr, 0.0f, 255.0f
+            [this]() { return m_max_thresh.load(); }, 
+            nullptr, 
+            0.0f, 255.0f
+        });
+
+        // Separate Horizontal and Vertical Edge Masks
+        params.push_back({
+            "/canny/edge_mask/h", "Set horizontal pixels to trim (Left/Right).", 
+            [this](const auto& v) { m_edge_mask_h = v.getInt(); },
+            ParamType::INT,
+            nullptr, 
+            [this]() { return m_edge_mask_h.load(); }, 
+            0.0f, 400.0f
+        });
+
+        params.push_back({
+            "/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).", 
+            [this](const auto& v) { m_edge_mask_v = v.getInt(); },
+            ParamType::INT,
+            nullptr, 
+            [this]() { return m_edge_mask_v.load(); }, 
+            0.0f, 400.0f
         });
 
         params.push_back({
@@ -88,6 +109,9 @@ private:
     
     std::atomic<int> m_gauss_sigma{5};
     std::atomic<int> m_gauss_ksize{25};
+    
+    std::atomic<int> m_edge_mask_h{0};
+    std::atomic<int> m_edge_mask_v{25};
     
 
 };
