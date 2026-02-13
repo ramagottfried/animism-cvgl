@@ -105,6 +105,9 @@ FetchContent_Declare(
 )
 # RtMidi options (disable build of test/interactive to save time)
 set(RTMIDI_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+# Also set global BUILD_TESTING to OFF just to be sure it doesn't inherit true
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+
 FetchContent_MakeAvailable(rtmidi)
 
 # --- ImGui Dependency ---
