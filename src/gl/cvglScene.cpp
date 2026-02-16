@@ -251,6 +251,26 @@ void cvglScene::updateGeometry(const std::string &name,
   }
 }
 
+void cvglScene::updateGeometry(const std::string &name,
+                               const std::vector<cv::Mat> &polygons, float half_w,
+                               float half_h, float resize_factor, bool closed)
+{
+  if (m_drawables.count(name) && m_drawables.at(name).mesh)
+  {
+    m_drawables.at(name).mesh->update(polygons, half_w, half_h, resize_factor, closed);
+  }
+}
+
+void cvglScene::updateGeometry(const std::string &name,
+                               const std::vector<cv::RotatedRect> &rects, float half_w,
+                               float half_h, float resize_factor)
+{
+  if (m_drawables.count(name) && m_drawables.at(name).mesh)
+  {
+    m_drawables.at(name).mesh->update(rects, half_w, half_h, resize_factor);
+  }
+}
+
 void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_factor)
 {
   clearDynamic();
@@ -264,19 +284,25 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   m_cached_resize_factor = resize_factor;
 
   // Update geometry for all line-based objects
-  for (size_t i = 0; i < results.hull_verts.size(); ++i)
-  {
-    updateGeometry(object::AutoHull, {results.hull_verts[i]}, half_w, half_h, resize_factor, true);
-    updateGeometry(object::AutoHullFilled, {results.hull_verts[i]}, half_w, half_h, resize_factor, true);
-    updateGeometry(object::AutoMinRect, {results.minrect_verts[i]}, half_w, half_h, resize_factor,
-                   true);
+  // NEW: Pass hullP_vec (vector<Mat>) directly. It matches the valid contours 1:1.
+  updateGeometry(object::AutoHull, results.data.hullP_vec, half_w, half_h, resize_factor, true);
+  updateGeometry(object::AutoHullFilled, results.data.hullP_vec, half_w, half_h, resize_factor, true);
+  
+  // NEW: Pass minRect_vec (vector<RotatedRect>) directly.
+  updateGeometry(object::AutoMinRect, results.data.minRect_vec, half_w, half_h, resize_factor);
+
+  // AutoContour: Pass contours (vector<Mat>) directly
+  // We must extract only the valid contours referenced by contour_idx.
+  // Using cv::Mat in vector is efficient (shallow copy).
+  std::vector<cv::Mat> valid_contours;
+  valid_contours.reserve(results.data.contour_idx.size());
+  for(int idx : results.data.contour_idx) {
+      if(idx >= 0 && idx < results.data.contours.size()) {
+          valid_contours.push_back(results.data.contours[idx]);
+      }
   }
-
-  // By default, update and enable the solid-colored contour
-  updateGeometry(object::AutoContour, results.contour_verts, half_w, half_h, resize_factor, true);
+  updateGeometry(object::AutoContour, valid_contours, half_w, half_h, resize_factor, true);
   // Note: Don't force-enable here - let OSC control it via /contour/enable
-
-  // Note: TexturedContour fallback removed - control purely via OSC parameters
 
   uploadAllDynamic();
 }
@@ -477,7 +503,7 @@ void cvglScene::updateWithBezier(const std::string &name,
   if (control_points.empty() || resolution <= 0)
   {
     // Clear the object if there are no points
-    updateGeometry(name, {}, half_w, half_h, resize_factor);
+    updateGeometry(name, std::vector<std::vector<cv::Point2f>>{}, half_w, half_h, resize_factor);
     return;
   }
 

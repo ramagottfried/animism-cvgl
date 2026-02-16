@@ -1,7 +1,7 @@
 // in servers/lua_core/cvgl_lua_MainProcess.cpp
 
 #include "cvgl_lua_MainProcess.hpp"
-#include "cvglConversions.hpp"
+
 #include "ConfigLoader.hpp"
 #include "json.hpp"
 
@@ -567,20 +567,8 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
     }
   }
 
-  results_for_gl.hull_verts.reserve(data.contour_idx.size());
-
-  for (size_t i = 0; i < data.contour_idx.size(); ++i)
-  {
-    const cv::Mat &hull_mat = data.hullP_vec[i];
-    std::vector<cv::Point2f> hull_points = cvgl::matToVector<cv::Point2f>(hull_mat);
-    results_for_gl.hull_verts.push_back(std::move(hull_points));
-
-    cv::Point2f rectPts[4];
-    data.minRect_vec[i].points(rectPts); // minRect is already Point2f
-    results_for_gl.minrect_verts.emplace_back(rectPts, rectPts + 4);
-
-    results_for_gl.contour_verts.push_back(data.contours[data.contour_idx[i]]);
-  }
+  // No more geometry processing loops! 
+  // All vectors (contours, hullP_vec, defects_vec, minRect_vec) are taken directly from data.
 
   results_for_gl.data = data; // This is a shallow copy of the shared_ptr's data
 

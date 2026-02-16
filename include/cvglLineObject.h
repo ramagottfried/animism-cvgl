@@ -19,6 +19,8 @@ public:
 
     // --- Geometry Update Interface ---
     void update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
+    void update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
+    void update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor) override;
 
 
 private:

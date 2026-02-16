@@ -29,6 +29,8 @@ public:
     // Every concrete mesh object MUST implement this method. It is the single
     // entry point for updating geometry from pixel-space coordinates.
     virtual void update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed) = 0;
+    virtual void update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed) = 0;
+    virtual void update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor) = 0;
 
 protected:
     GLuint m_VAO = 0;

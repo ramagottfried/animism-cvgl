@@ -100,6 +100,80 @@ void cvglStandardObject::update(const std::vector<std::vector<cv::Point2f>>& pol
      }
  }
 
+void cvglStandardObject::update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed)
+{
+    float frame_width = half_w * 2.f;
+    float frame_height = half_h * 2.f;
+
+    for (const auto& mat : polygons) {
+        if (mat.empty() || mat.total() < 3) continue;
+
+        uint32_t index_offset = m_vertices.size();
+
+        std::vector<std::vector<glm::vec2>> polygon_for_triangulation;
+        std::vector<glm::vec2> shell;
+        shell.reserve(mat.total());
+
+        int depth = mat.depth();
+        if (depth == CV_32S) {
+            const cv::Point* pts = mat.ptr<cv::Point>();
+            size_t total = mat.total();
+            for(size_t i=0; i<total; ++i) {
+                float x = (float)pts[i].x;
+                float y = (float)pts[i].y;
+                float ndc_x = (x / frame_width) * 2.f - 1.f;
+                float ndc_y = 1.f - (y / frame_height) * 2.f; 
+                addVertex({ndc_x, ndc_y, 0.0f}, {x / frame_width, y / frame_height});
+                shell.push_back({ndc_x, ndc_y});
+            }
+        } else if (depth == CV_32F) {
+            const cv::Point2f* pts = mat.ptr<cv::Point2f>();
+            size_t total = mat.total();
+            for(size_t i=0; i<total; ++i) {
+                float x = pts[i].x;
+                float y = pts[i].y;
+                float ndc_x = (x / frame_width) * 2.f - 1.f;
+                float ndc_y = 1.f - (y / frame_height) * 2.f; 
+                addVertex({ndc_x, ndc_y, 0.0f}, {x / frame_width, y / frame_height});
+                shell.push_back({ndc_x, ndc_y});
+            }
+        }
+
+        polygon_for_triangulation.push_back(shell);
+        triangulate(polygon_for_triangulation, index_offset);
+    }
+}
+
+void cvglStandardObject::update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor)
+{
+    float frame_width = half_w * 2.f;
+    float frame_height = half_h * 2.f;
+
+    for (const auto& rect : rects) {
+        cv::Point2f pts[4];
+        rect.points(pts);
+
+        uint32_t index_offset = m_vertices.size();
+
+
+        for (int i = 0; i < 4; ++i) {
+             float ndc_x = (pts[i].x / frame_width) * 2.f - 1.f;
+             float ndc_y = 1.f - (pts[i].y / frame_height) * 2.f; 
+             addVertex({ndc_x, ndc_y, 0.0f}, {pts[i].x / frame_width, pts[i].y / frame_height});
+        }
+        
+        // Manual quad triangulation (0-1-2, 0-2-3)
+        // Vertices are added in order 0,1,2,3
+        m_indices.push_back(index_offset + 0);
+        m_indices.push_back(index_offset + 1);
+        m_indices.push_back(index_offset + 2);
+
+        m_indices.push_back(index_offset + 0);
+        m_indices.push_back(index_offset + 2);
+        m_indices.push_back(index_offset + 3);
+    }
+}
+
 void cvglStandardObject::updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)
 {
     clear();
