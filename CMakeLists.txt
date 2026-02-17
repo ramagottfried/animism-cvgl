@@ -61,7 +61,7 @@ endif()
 
 # --- Build Core Static Library (libcvgl) ---
 # This correctly grabs only the shared code from the 'src/' directory.
-# (Note: GLOB_RECURSE doesn't always catch new files without re-running cmake)
+# (Note: GLOB_RECURSE doesn't always catch new files without re-running cmake) 
 file(GLOB_RECURSE CORE_SOURCES 
     "src/*.cpp"
     "src/ui/*.cpp" # Ensure UI sources are picked up (glob recursive usually handles this, but being explicit doesn't hurt if src structure changes)

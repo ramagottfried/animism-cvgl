@@ -39,8 +39,12 @@ public:
     void update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
     void update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
     void update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor) override;
+    void update(const std::vector<cv::Mat>& all_contours, const std::vector<std::vector<cv::Vec4i>>& defects, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor) override;
     void updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords);
-private:
+
+    // Helpers
+    void addCircle(const glm::vec2& center, float rx, float ry, int segments = 32);
+protected:
     std::vector<Vertex> m_vertices;
     std::vector<uint32_t> m_indices;
 };

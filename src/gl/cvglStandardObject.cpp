@@ -1,4 +1,5 @@
 #include "cvglStandardObject.h"
+#include "cvglConversions.hpp"
 #include "earcut.hpp"
 #include <tuple>
 
@@ -157,9 +158,8 @@ void cvglStandardObject::update(const std::vector<cv::RotatedRect>& rects, float
 
 
         for (int i = 0; i < 4; ++i) {
-             float ndc_x = (pts[i].x / frame_width) * 2.f - 1.f;
-             float ndc_y = 1.f - (pts[i].y / frame_height) * 2.f; 
-             addVertex({ndc_x, ndc_y, 0.0f}, {pts[i].x / frame_width, pts[i].y / frame_height});
+             glm::vec2 ndc = cvgl::toNDC(pts[i], half_w, half_h); 
+             addVertex({ndc.x, ndc.y, 0.0f}, {pts[i].x / frame_width, pts[i].y / frame_height});
         }
         
         // Manual quad triangulation (0-1-2, 0-2-3)
@@ -173,6 +173,12 @@ void cvglStandardObject::update(const std::vector<cv::RotatedRect>& rects, float
         m_indices.push_back(index_offset + 3);
     }
 }
+
+void cvglStandardObject::update(const std::vector<cv::Mat>& all_contours, const std::vector<std::vector<cv::Vec4i>>& defects, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor)
+{
+// No-op or reserved for future use. Defects are now handled by specialized objects like cvglDotsObject.
+}
+
 
 void cvglStandardObject::updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords)
 {
@@ -188,4 +194,59 @@ void cvglStandardObject::updateWithQuad(const cv::Rect2f& normalized_rect, const
     addVertex({x + w, y + h, 0.0f}, {tex_coords.x + tex_coords.width, tex_coords.y + tex_coords.height});
 
     m_indices = {0, 1, 2, 1, 3, 2}; // Standard quad indices
+}
+
+// Precompute unit circle for optimization
+static const int CIRCLE_SEGMENTS = 24;
+static std::vector<glm::vec2> unit_circle;
+
+void cvglStandardObject::addCircle(const glm::vec2& center, float rx, float ry, int segments)
+{
+    // Lazy initialization of lookup table
+    // (Note: this is not thread-safe if multiple objects are created/updated in parallel threads,
+    // but here updates happen on the main thread sequentially).
+    if (unit_circle.empty()) {
+        for (int i = 0; i <= CIRCLE_SEGMENTS; ++i) {
+            float angle = (float)i / (float)CIRCLE_SEGMENTS * 2.f * 3.14159f;
+            unit_circle.push_back({cos(angle), sin(angle)});
+        }
+    }
+
+    uint32_t center_idx = m_vertices.size();
+    addVertex({center.x, center.y, 0.f}, {0.5f, 0.5f});
+
+    const auto& circle_pts = unit_circle;
+    // Fallback if segments requested don't match our precomputed table
+    if (segments != CIRCLE_SEGMENTS) {
+        for (int i = 0; i <= segments; ++i) {
+            float angle = (float)i / (float)segments * 2.f * 3.14159f;
+            float x = center.x + cos(angle) * rx;
+            float y = center.y + sin(angle) * ry;
+            
+            uint32_t current_idx = m_vertices.size();
+            addVertex({x, y, 0.f}, {0.5f + 0.5f * cos(angle), 0.5f + 0.5f * sin(angle)});
+            
+            if (i > 0) {
+                m_indices.push_back(center_idx);
+                m_indices.push_back(current_idx - 1);
+                m_indices.push_back(current_idx);
+            }
+        }
+    } else {
+        // Optimized path
+        for (size_t i = 0; i < circle_pts.size(); ++i) {
+            float x = center.x + circle_pts[i].x * rx;
+            float y = center.y + circle_pts[i].y * ry;
+            
+            uint32_t current_idx = m_vertices.size();
+            // UVs are also precomputable: 0.5 + 0.5 * cos/sin
+            addVertex({x, y, 0.f}, {0.5f + 0.5f * circle_pts[i].x, 0.5f + 0.5f * circle_pts[i].y});
+            
+            if (i > 0) {
+                m_indices.push_back(center_idx);
+                m_indices.push_back(current_idx - 1);
+                m_indices.push_back(current_idx);
+            }
+        }
+    }
 }

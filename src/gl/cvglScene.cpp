@@ -2,6 +2,7 @@
 #include "StandardShaderSpecs.hpp"
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
+#include "cvglDefectsObject.h"
 #include <algorithm>
 
 bool cvglScene::init(const std::string &shader_dir_path)
@@ -46,7 +47,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
   registerDrawable(object::LuaBezier, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {0.0, 1.0, 1.0, 1.0}, true, false, 16);
   registerDrawable(object::Defects, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 1.0, 0.0, 0.5}, false, false, 20);
+                   {1.0, 1.0, 1.0, 0.5}, true, false, 20);
 
   // Mask overlay for threshold/canny visualization (textured fullscreen quad)
   registerDrawable(object::Mask, DrawingStyle::FILLED, MaskOverlayShaderSpec::tag::Name,
@@ -144,7 +145,11 @@ void cvglScene::registerDrawable(const std::string &name, DrawingStyle style,
   }
 
   // Create the correct concrete mesh object based on the shader.
-  if (shader_name == LineExtrudeShaderSpec::tag::Name)
+  if (name == object::Defects)
+  {
+    d.mesh = std::make_unique<cvglDefectsObject>();
+  }
+  else if (shader_name == LineExtrudeShaderSpec::tag::Name)
   {
     d.mesh = std::make_unique<cvglLineObject>();
     d.draw_mode = GL_TRIANGLE_STRIP;
@@ -271,6 +276,18 @@ void cvglScene::updateGeometry(const std::string &name,
   }
 }
 
+void cvglScene::updateGeometry(const std::string &name,
+                               const std::vector<cv::Mat> &all_contours, 
+                               const std::vector<std::vector<cv::Vec4i>>& defects,
+                               const std::vector<int>& contour_idx,
+                               float half_w, float half_h, float resize_factor)
+{
+  if (m_drawables.count(name) && m_drawables.at(name).mesh)
+  {
+    m_drawables.at(name).mesh->update(all_contours, defects, contour_idx, half_w, half_h, resize_factor);
+  }
+}
+
 void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_factor)
 {
   clearDynamic();
@@ -304,8 +321,15 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   updateGeometry(object::AutoContour, valid_contours, half_w, half_h, resize_factor, true);
   // Note: Don't force-enable here - let OSC control it via /contour/enable
 
+
+
+  updateGeometry(object::Defects, results.data.contours, results.data.defects_vec, results.data.contour_idx, half_w, half_h, resize_factor);
+  // updateGeometry(object::Dots, ...); // Removed
+
   uploadAllDynamic();
 }
+
+
 
 void cvglScene::updateWithQuad(const std::string &name, const cv::Rect2f &normalized_rect,
                                const cv::Rect2f &tex_coords)
@@ -336,9 +360,15 @@ std::vector<Parameter> cvglScene::getParameters()
 {
   std::vector<Parameter> final_params;
 
+
+
   // Iterate through all drawable objects in the scene
   for (auto &[obj_name, drawable] : m_drawables)
   {
+      if (drawable.mesh) {
+          auto mesh_params = drawable.mesh->getParameters();
+          final_params.insert(final_params.end(), mesh_params.begin(), mesh_params.end());
+      }
     // Find the shader spec for this drawable
     if (m_shader_specs.count(drawable.shader_name))
     {
@@ -363,6 +393,7 @@ std::vector<Parameter> cvglScene::getParameters()
           base_address = "minrect";
         if (obj_name == object::Defects)
           base_address = "defects";
+
         // ... and so on for other auto objects
 
         std::string address = "/" + base_address + "/" + def.address;
@@ -409,6 +440,8 @@ std::vector<Parameter> cvglScene::getParameters()
                           ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::Defects) ? (m_drawables.at(object::Defects).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
+  
+
                           
   final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", 
                           [this](const auto &v) { this->setEnabled(object::Mask, v.getInt() > 0); },

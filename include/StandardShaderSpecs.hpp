@@ -234,8 +234,7 @@ public:
     inline static constexpr const char *Name = "line_extrude";
     struct uniform
     {
-      inline static constexpr const char *Color =
-          "solid_color"; // This shader uses the same uniform name
+      inline static constexpr const char *Color = "solid_color"; // This shader uses the same uniform name
       inline static constexpr const char *LineWidth = "line_width";
       inline static constexpr const char *AspectRatio = "aspect_ratio";
     };
