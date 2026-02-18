@@ -3,7 +3,21 @@ local cue = {}
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "basic cue, only sending osc to max")
-    -- You can perform one-time setup here if needed.
+    
+    -- defaults
+    outputBundle:set({
+        ["/minrect/enable"] = 1,
+        ["/minrect/width"] = 0.5,
+        ["/minrect/color"] = {1, 1, 1, 0.5},
+        ["/mask/enable"] = 0,
+        ["/hull/enable"] = 1,
+        ["/hull/width"] = 0.5,
+        ["/hull/color"] = {1, 1, 1, 0.5},
+        ["/hull/filled/enable"] = 0,
+        ["/contour/enable"] = 0,
+        ["/parents_only"] = 1,
+    })
+    
 end
 
 local fade = 0

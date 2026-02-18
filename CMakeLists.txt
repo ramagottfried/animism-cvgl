@@ -82,10 +82,13 @@ list(APPEND CORE_SOURCES
 # --- Embed Shaders ---
 # Generates include/EmbeddedShaders.h from src/shaders
 set(EMBEDDED_SHADERS_H "${INCLUDE_DIR}/EmbeddedShaders.h")
+# Glob all shader files to ensure rebuild on change
+file(GLOB_RECURSE SHADER_FILES "${SOURCE_DIR}/shaders/*.*")
+
 add_custom_command(
     OUTPUT ${EMBEDDED_SHADERS_H}
     COMMAND ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh "${EMBEDDED_SHADERS_H}" "${SOURCE_DIR}/shaders"
-    DEPENDS ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh
+    DEPENDS ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh ${SHADER_FILES}
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
     COMMENT "Generating EmbeddedShaders.h"
 )

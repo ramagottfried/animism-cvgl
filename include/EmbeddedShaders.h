@@ -110,6 +110,11 @@ uniform float time;
 uniform float noise_mult;
 uniform float noise_mix;
 
+uniform float contrast;
+uniform float brightness;
+uniform float saturation;
+uniform float gamma;
+
 uniform vec2 drawRange_y;
 uniform vec2 drawRange_x;
 
@@ -131,8 +136,38 @@ void main()
     vec2 texcord0 = vec2(Texcoord.x, Texcoord.y);
     vec4 tex_samp = texture( framebuffer_tex, texcord0 );
 
-    vec4 bw_noise = vec4( vec3( rand(texcord0 + fract(time)) ), 1.0);
-    vec4 bw_noise_mult = mix(bw_noise, bw_noise * tex_samp, noise_mult);
+    // --- Color Correction ---
+    vec3 color = tex_samp.rgb;
+
+    // 1. Brightness
+    color += brightness;
+
+    // 2. Contrast
+    color = (color - 0.5) * contrast + 0.5;
+
+    // 3. Saturation
+    float gray = dot(color, vec3(0.299, 0.587, 0.114));
+    color = mix(vec3(gray), color, saturation);
+
+    // 4. Gamma
+    // Avoid negative values for pow
+    color = max(color, 0.0);
+    // Standard gamma correction is pow(color, 1.0/gamma), but for "curve for blacks"
+    // a simple power function is often used directly or inversely.
+    // ScreenShaderSpec defaults gamma to 1.0. 
+    // If gamma != 1.0, apply correction (otherwise skip expensive pow)
+    if (abs(gamma - 1.0) > 0.01) {
+        color = pow(color, vec3(1.0 / gamma)); 
+    }
+
+    tex_samp.rgb = color;
+    // ------------------------
+
+    vec4 bw_noise_mult = tex_samp;
+    if (noise_mult > 0.001) {
+        vec4 bw_noise = vec4( vec3( rand(texcord0 + fract(time)) ), 1.0);
+        bw_noise_mult = mix(bw_noise, bw_noise * tex_samp, noise_mult);
+    }
 
     vec4 outSamp = tex_samp; // mix(tex_samp, bw_noise_mult, noise_mix);
 

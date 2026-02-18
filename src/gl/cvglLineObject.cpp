@@ -75,66 +75,147 @@ void cvglLineObject::update(const std::vector<cv::Mat>& polygons, float half_w, 
     // This method should only ADD geometry. The Scene is responsible for clearing
     // the object once per frame via the public clear() method.
 
+     if (polygons.empty()) return;
+
+     // 1. Calculate total vertices needed to reserve memory once
+     size_t total_verts_needed = 0;
+     size_t existing_count = m_vertices.size();
+     
+     // Count valid polygons and estimate vertex count
+     size_t valid_polys = 0;
+     for (const auto& mat : polygons) {
+         if (mat.empty() || mat.total() < 2) continue;
+         valid_polys++;
+         total_verts_needed += mat.total() * 2; // 2 vertices per point
+         if (closed) total_verts_needed += 2; // For closing segment (last-first-second)
+     }
+
+     // Degenerate triangles for breaks
+     if (valid_polys > 0) {
+         if (existing_count > 0) total_verts_needed += 2; // Connection from previous geometry to first polygon
+         if (valid_polys > 1) total_verts_needed += (valid_polys - 1) * 2; // Connections between polygons
+     }
+
+     m_vertices.reserve(existing_count + total_verts_needed);
+
+     bool first_polygon_processed = false;
+     std::vector<glm::vec2> ndc_points;
+     ndc_points.reserve(2000); // Heuristic reserve
+
      for (const auto& mat : polygons)
      {
          if (mat.empty() || mat.total() < 2) continue;
 
-         std::vector<LineVertex> generated_vertices;
          size_t total = mat.total();
-         generated_vertices.reserve(total * 2);
-
          int depth = mat.depth();
          const cv::Point* pts_i = (depth == CV_32S) ? mat.ptr<cv::Point>() : nullptr;
          const cv::Point2f* pts_f = (depth == CV_32F) ? mat.ptr<cv::Point2f>() : nullptr;
 
-         auto getPoint = [&](size_t idx) -> cv::Point2f {
-             if (pts_i) return (cv::Point2f)pts_i[idx];
-             return pts_f[idx];
-         };
+         // --- Cache NDC Points ---
+         ndc_points.resize(total); 
+         
+         // Split loop to avoid per-pixel branching
+         if (pts_i) {
+             for (size_t i = 0; i < total; ++i) {
+                 ndc_points[i] = cvgl::toNDC((cv::Point2f)pts_i[i], half_w, half_h);
+             }
+         } else if (pts_f) {
+             for (size_t i = 0; i < total; ++i) {
+                 ndc_points[i] = cvgl::toNDC(pts_f[i], half_w, half_h);
+             }
+         } else {
+            // Should not happen for valid contours, but safe fallback
+            continue; 
+         }
+
+         // --- Degenerate Triangle Link ---
+         // If this is not the first polygon being added AND there's existing geometry
+         // OR if this is a subsequent polygon after the first one in this batch.
+         if (!m_vertices.empty() || first_polygon_processed) {
+             // 1. Add the last vertex of the PREVIOUS strip again.
+             m_vertices.push_back(m_vertices.back());
+             
+             // 2. Add the first vertex of the NEW strip.
+             // This corresponds to the first point of the current polygon (i=0)
+             // For i=0, p_prev = p_curr (if not total>1, handled by logic), p_next = p[1]
+             glm::vec2 p0_curr = ndc_points[0];
+             glm::vec2 p0_next = (total > 1) ? ndc_points[1] : p0_curr;
+             
+             // The first vertex of the new strip uses p_curr as p_prev for the degenerate point
+             m_vertices.push_back({p0_curr, p0_curr, p0_next, 1.0f});
+         }
+         first_polygon_processed = true;
 
          for (size_t i = 0; i < total; ++i)
          {
-             const cv::Point2f p_curr_cv = getPoint(i);
-             const cv::Point2f p_prev_cv = (i > 0) ? getPoint(i - 1) : p_curr_cv;
-             const cv::Point2f p_next_cv = (i < total - 1) ? getPoint(i + 1) : p_curr_cv;
+             const glm::vec2& p_curr = ndc_points[i];
+             const glm::vec2& p_prev = (i > 0) ? ndc_points[i - 1] : p_curr;
+             const glm::vec2& p_next = (i < total - 1) ? ndc_points[i + 1] : p_curr;
 
-             glm::vec2 p_prev( (p_prev_cv.x - half_w) / half_w, (half_h - p_prev_cv.y) / half_h );
-             glm::vec2 p_curr( (p_curr_cv.x - half_w) / half_w, (half_h - p_curr_cv.y) / half_h );
-             glm::vec2 p_next( (p_next_cv.x - half_w) / half_w, (half_h - p_next_cv.y) / half_h );
-
-             generated_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
-             generated_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
          }
 
          if (closed && total > 1)
          {
-             const auto p_last_cv = getPoint(total - 1);
-             const auto p_first_cv = getPoint(0);
-             const auto p_second_cv = getPoint(1);
+             // These points are for the closing segment (last -> first)
+             const glm::vec2& p_last = ndc_points[total - 1];
+             const glm::vec2& p_first = ndc_points[0];
+             const glm::vec2& p_second = ndc_points[1];
 
-             glm::vec2 p_last( (p_last_cv.x - half_w) / half_w, (half_h - p_last_cv.y) / half_h );
-             glm::vec2 p_first( (p_first_cv.x - half_w) / half_w, (half_h - p_first_cv.y) / half_h );
-             glm::vec2 p_second( (p_second_cv.x - half_w) / half_w, (half_h - p_second_cv.y) / half_h );
-
-             generated_vertices.push_back({p_last, p_first, p_second, 1.0f});
-             generated_vertices.push_back({p_last, p_first, p_second, -1.0f});
+             m_vertices.push_back({p_last, p_first, p_second, 1.0f});
+             m_vertices.push_back({p_last, p_first, p_second, -1.0f});
          }
-         addVertices(generated_vertices);
      }
+     m_is_dirty = true;
 }
 
 void cvglLineObject::update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor)
 {
-    // This method should only ADD geometry. The Scene is responsible for clearing
-    // the object once per frame via the public clear() method.
+     if (rects.empty()) return;
 
-     for (const auto& rect : rects)
+     // Each rect needs 5 input points, which generate 10 vertices (2 per point)
+     // PLUS 2 degenerate vertices if we are appending to an existing strip (handled below)
+     
+     // To optimize, we should reserve enough space once
+     size_t total_verts_needed = rects.size() * 10;
+     
+     // Degenerate triangles for breaks between rects or previous geometry
+     size_t existing_count = m_vertices.size();
+     if (existing_count > 0) total_verts_needed += 2; // Connection to first rect
+     if (rects.size() > 1) total_verts_needed += (rects.size() - 1) * 2; // Connections between rects
+     
+     m_vertices.reserve(existing_count + total_verts_needed);
+
+     for (size_t r = 0; r < rects.size(); ++r)
      {
-         std::vector<LineVertex> generated_vertices;
-         generated_vertices.reserve(10); // 5 points * 2 vertices each
-
+         const auto& rect = rects[r];
+         
          cv::Point2f pts[4];
          rect.points(pts);
+
+         // --- Cache NDC Points ---
+         glm::vec2 ndc_points[4];
+         for(int i=0; i<4; ++i) {
+             ndc_points[i] = cvgl::toNDC(pts[i], half_w, half_h);
+         }
+
+         // --- Degenerate Triangle Link ---
+         // If we are not the very first vertex in the buffer, handle strip break
+         if (!m_vertices.empty()) {
+             // Repeat last vertex of previous geometry
+             m_vertices.push_back(m_vertices.back());
+             
+             // We need the first vertex of the NEW geometry for the second degenerate point.
+             // The new geometry starts at index 0 (prev) of the loop (i=0)
+             // i=0: curr=0, prev=3, next=1.
+             // We used cvgl::toNDC(pts[3]...) as prev.
+             glm::vec2 p0_curr = ndc_points[0];
+             glm::vec2 p0_prev = ndc_points[3];
+             glm::vec2 p0_next = ndc_points[1];
+             
+             m_vertices.push_back({p0_prev, p0_curr, p0_next, 1.0f});
+         }
 
          // Generate 5 points for closed loop (0, 1, 2, 3, 0)
          for (int i = 0; i <= 4; ++i)
@@ -143,16 +224,15 @@ void cvglLineObject::update(const std::vector<cv::RotatedRect>& rects, float hal
              int prev_idx = (i - 1 + 4) % 4;
              int next_idx = (i + 1) % 4;
 
-             glm::vec2 p_curr = cvgl::toNDC(pts[curr_idx], half_w, half_h);
-             glm::vec2 p_prev = cvgl::toNDC(pts[prev_idx], half_w, half_h);
-             glm::vec2 p_next = cvgl::toNDC(pts[next_idx], half_w, half_h);
+             const glm::vec2& p_curr = ndc_points[curr_idx];
+             const glm::vec2& p_prev = ndc_points[prev_idx];
+             const glm::vec2& p_next = ndc_points[next_idx];
 
-             generated_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
-             generated_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
          }
-
-         addVertices(generated_vertices);
      }
+     m_is_dirty = true;
 }
 
 void cvglLineObject::update(const std::vector<cv::Mat>& all_contours, const std::vector<std::vector<cv::Vec4i>>& defects, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor)
