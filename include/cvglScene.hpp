@@ -6,6 +6,7 @@
 #include "cvglAnalysisData.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglShader.hpp"
+#include "cvglContourGeometryExtractor.h"
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
@@ -32,8 +33,8 @@ public:
     static constexpr const char *AutoMinRect = "auto_min_rect";
     static constexpr const char *LuaShape = "lua_shape";
     static constexpr const char *LuaBezier = "lua_bezier";
-    static constexpr const char *Defects = "defects";
-
+    static constexpr const char *DefectLines = "defect_lines";
+    static constexpr const char *DefectDots = "defect_dots";
   };
 
   cvglScene() = default;
@@ -68,22 +69,7 @@ public:
 
   void updateGeometry(const std::string &name,
                       const std::vector<std::vector<cv::Point2f>> &polygons, float half_w,
-                      float half_h, float resize_factor, bool closed = false);
-  void updateGeometry(const std::string &name,
-                      const std::vector<cv::Mat> &polygons, float half_w,
-                      float half_h, float resize_factor, bool closed = false);
-  void updateGeometry(const std::string &name,
-                      const std::vector<cv::RotatedRect> &rects, float half_w,
-                      float half_h, float resize_factor);
-  void updateGeometry(const std::string &name,
-                      const std::vector<cv::Mat> &all_contours, 
-                      const std::vector<std::vector<cv::Vec4i>>& defects,
-                      const std::vector<int>& contour_idx,
-                      float half_w, float half_h, float resize_factor);
-  void updateGeometry(const std::string &name,
-                      const std::vector<cv::Mat> &all_contours, 
-                      const std::vector<int>& contour_idx,
-                      float half_w, float half_h, float resize_factor, bool closed);
+                      float half_h, float resize_factor, bool closed = true);
   void updateWithQuad(const std::string &name, const cv::Rect2f &normalized_rect,
                       const cv::Rect2f &tex_coords = cv::Rect2f(0.f, 0.f, 1.f, 1.f));
   void updateWithBezier(const std::string &name, const std::vector<cv::Point2f> &control_points,
@@ -109,6 +95,12 @@ private:
   float m_cached_resize_factor = 1.0f;
 
 
+  cvglContourGeometryExtractor m_geometry_extractor;
+
+  // Defect parameters
+  float m_defect_line_width = 1.0f; // in pixels
+  float m_defect_dot_radius = 3.0f; // in pixels
+  float m_defect_min_depth = 5.0f;
 
   // Pending Lua geometry state
   std::vector<cv::Point2f> m_lua_shape_points;

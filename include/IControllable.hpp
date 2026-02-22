@@ -15,7 +15,9 @@ enum class ParamType {
     INT,
     BOOLEAN,
     TRIGGER,
-    STRING
+    STRING,
+    COLOR,
+    FLOAT_ARRAY
 };
 
 struct Parameter {
@@ -28,6 +30,7 @@ struct Parameter {
     std::function<float()> getter_float; // For FLOAT/BOOL
     std::function<int()> getter_int;     // For INT
     std::function<std::string()> getter_string; // For STRING
+    std::function<std::vector<float>()> getter_float_array; // For COLOR and FLOAT_ARRAY
     
     float min_val = 0.0f;
     float max_val = 1.0f;
@@ -49,6 +52,24 @@ struct Parameter {
               std::function<float()> gf,
               std::function<std::string()> gs)
         : address(a), description(d), setter(s), type(t), getter_float(gf), getter_string(gs) {}
+};
+
+/**
+ * @struct ShaderParameterDef
+ * @brief Describes the blueprint of an OSC-controllable parameter for a shader, using factories instead of live getters.
+ */
+struct ShaderParameterDef {
+    std::string address;
+    std::string description;
+    std::function<std::function<void(const OSCAtomVector&)>(void*)> setter_factory;
+
+    // UI Metadata
+    ParamType type = ParamType::FLOAT;
+    std::function<std::function<float()>(void*)> getter_float_factory = nullptr;
+    std::function<std::function<std::vector<float>()>(void*)> getter_float_array_factory = nullptr;
+
+    float min_val = 0.0f;
+    float max_val = 1.0f;
 };
 
 /**

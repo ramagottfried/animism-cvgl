@@ -297,3 +297,40 @@ void cvglStandardObject::update(const std::vector<cv::Mat>& all_contours, const 
         triangulate(polygon_for_triangulation, index_offset);
     }
 }
+
+void cvglStandardObject::addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float half_w, float half_h, float width)
+{
+    // Convert to NDC
+    glm::vec2 v1((p1.x / (half_w * 2.f)) * 2.f - 1.f, 1.f - (p1.y / (half_h * 2.f)) * 2.f);
+    glm::vec2 v2((p2.x / (half_w * 2.f)) * 2.f - 1.f, 1.f - (p2.y / (half_h * 2.f)) * 2.f);
+
+    glm::vec2 dir = v2 - v1;
+    float len = glm::length(dir);
+    if (len < 0.0001f) return;
+
+    dir /= len;
+    glm::vec2 normal(-dir.y, dir.x);
+
+    // w_ndc_x and w_ndc_y
+    float w_ndc_x = width / (2.0f * half_w);
+    float w_ndc_y = width / (2.0f * half_h);
+
+    glm::vec2 offset(normal.x * w_ndc_x, normal.y * w_ndc_y);
+
+    uint32_t idx = m_vertices.size();
+    
+    // Quad vertices
+    addVertex({v1.x - offset.x, v1.y - offset.y, 0.f}, {0,0});
+    addVertex({v1.x + offset.x, v1.y + offset.y, 0.f}, {1,0});
+    addVertex({v2.x + offset.x, v2.y + offset.y, 0.f}, {1,1});
+    addVertex({v2.x - offset.x, v2.y - offset.y, 0.f}, {0,1});
+
+    // Two triangles
+    m_indices.push_back(idx);
+    m_indices.push_back(idx + 1);
+    m_indices.push_back(idx + 2);
+
+    m_indices.push_back(idx);
+    m_indices.push_back(idx + 2);
+    m_indices.push_back(idx + 3);
+}

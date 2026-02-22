@@ -45,6 +45,7 @@ public:
 
     // Helpers
     void addCircle(const glm::vec2& center, float rx, float ry, int segments = 32);
+    void addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float half_w, float half_h, float width);
 protected:
     std::vector<Vertex> m_vertices;
     std::vector<uint32_t> m_indices;

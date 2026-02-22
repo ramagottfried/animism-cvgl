@@ -65,9 +65,9 @@ public:
     }
   }
 
-  std::vector<ParameterDef> getParameterDefs() const override
+  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
   {
-    std::vector<ParameterDef> defs;
+    std::vector<ShaderParameterDef> defs;
     defs.push_back({"color", "Set solid color (RGBA).", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -78,6 +78,15 @@ public:
                           if (rgba.size() == 4)
                             attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
                         }
+                      };
+                    },
+                    ParamType::COLOR,
+                    nullptr,
+                    [](void *attrs_untyped) {
+                      return [attrs_untyped]() -> std::vector<float> {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
+                        return {1.f, 1.f, 1.f, 1.f};
                       };
                     }});
     return defs;
@@ -162,9 +171,9 @@ public:
     }
   }
 
-  std::vector<ParameterDef> getParameterDefs() const override
+  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
   {
-    std::vector<ParameterDef> defs;
+    std::vector<ShaderParameterDef> defs;
     defs.push_back({"brightness", "Adjusts screen brightness.", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -172,7 +181,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->brightness = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->brightness : 0.f; }; },
+                    nullptr, -1.0f, 1.0f});
     defs.push_back({"contrast", "Adjusts screen contrast.", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -180,7 +192,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->contrast = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->contrast : 1.f; }; },
+                    nullptr, 0.0f, 2.0f});
     defs.push_back({"saturation", "Adjusts screen saturation.", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -188,7 +203,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->saturation = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->saturation : 1.f; }; },
+                    nullptr, 0.0f, 2.0f});
     defs.push_back({"gamma", "Adjusts screen gamma.", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -196,7 +214,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->gamma = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->gamma : 1.f; }; },
+                    nullptr, 0.0f, 3.0f});
 
     defs.push_back(
         {"vignette/xyr", "Set vignette position and radius.", [](void *attrs_untyped)
@@ -210,7 +231,16 @@ public:
                                              v.template get<float>(2), 0.0f};
              }
            };
-         }});
+         },
+          ParamType::FLOAT_ARRAY,
+          nullptr,
+          [](void *attrs_untyped) {
+            return [attrs_untyped]() -> std::vector<float> {
+              if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                return {attrs->vignette_xyr_aspect.x, attrs->vignette_xyr_aspect.y, attrs->vignette_xyr_aspect.z, attrs->vignette_xyr_aspect.w};
+              return {0.5f, 0.5f, 1.0f, 0.0f};
+            };
+          }});
 
     defs.push_back({"vignette/fadeSize", "Set vignette fade size.", [](void *attrs_untyped)
                     {
@@ -219,7 +249,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->vignette_fadeSize = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->vignette_fadeSize : 0.5f; }; },
+                    nullptr, 0.0f, 2.0f});
 
     return defs;
   }
@@ -280,9 +313,9 @@ public:
     }
   }
 
-  std::vector<ParameterDef> getParameterDefs() const override
+  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
   {
-    std::vector<ParameterDef> defs;
+    std::vector<ShaderParameterDef> defs;
     defs.push_back({"color", "Set line color (RGBA).", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -294,6 +327,15 @@ public:
                             attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
                         }
                       };
+                    },
+                    ParamType::COLOR,
+                    nullptr,
+                    [](void *attrs_untyped) {
+                      return [attrs_untyped]() -> std::vector<float> {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
+                        return {1.f, 1.f, 1.f, 1.f};
+                      };
                     }});
     defs.push_back({"width", "Set line width.", [](void *attrs_untyped)
                     {
@@ -302,7 +344,10 @@ public:
                         if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
                           attrs->width = v.getFloat();
                       };
-                    }});
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->width : 1.0f; }; },
+                    nullptr, 0.5f, 50.0f});
     return defs;
   }
 };
@@ -355,9 +400,9 @@ public:
     }
   }
 
-  std::vector<ParameterDef> getParameterDefs() const override
+  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
   {
-    std::vector<ParameterDef> defs;
+    std::vector<ShaderParameterDef> defs;
     defs.push_back({"color", "Set mask overlay color (RGBA).", [](void *attrs_untyped)
                     {
                       return [attrs_untyped](const OSCAtomVector &v)
@@ -368,6 +413,15 @@ public:
                           if (rgba.size() == 4)
                             attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
                         }
+                      };
+                    },
+                    ParamType::COLOR,
+                    nullptr,
+                    [](void *attrs_untyped) {
+                      return [attrs_untyped]() -> std::vector<float> {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
+                        return {1.f, 1.f, 1.f, 1.f};
                       };
                     }});
     defs.push_back({"invert", "Invert the mask display (0=normal, 1=inverted).",

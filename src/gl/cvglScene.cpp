@@ -2,7 +2,7 @@
 #include "StandardShaderSpecs.hpp"
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
-#include "cvglDefectsObject.h"
+#include "cvglContourGeometryExtractor.h"
 #include <algorithm>
 
 bool cvglScene::init(const std::string &shader_dir_path)
@@ -46,8 +46,10 @@ bool cvglScene::init(const std::string &shader_dir_path)
                    {1.0, 1.0, 0.0, 1.0}, true, false, 15);
   registerDrawable(object::LuaBezier, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {0.0, 1.0, 1.0, 1.0}, true, false, 16);
-  registerDrawable(object::Defects, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
+  registerDrawable(object::DefectLines, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
                    {1.0, 1.0, 1.0, 0.5}, true, false, 20);
+  registerDrawable(object::DefectDots, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
+                   {1.0, 1.0, 1.0, 0.5}, true, false, 21);
 
   // Mask overlay for threshold/canny visualization (textured fullscreen quad)
   registerDrawable(object::Mask, DrawingStyle::FILLED, MaskOverlayShaderSpec::tag::Name,
@@ -144,12 +146,7 @@ void cvglScene::registerDrawable(const std::string &name, DrawingStyle style,
     }
   }
 
-  // Create the correct concrete mesh object based on the shader.
-  if (name == object::Defects)
-  {
-    d.mesh = std::make_unique<cvglDefectsObject>();
-  }
-  else if (shader_name == LineExtrudeShaderSpec::tag::Name)
+  if (shader_name == LineExtrudeShaderSpec::tag::Name)
   {
     d.mesh = std::make_unique<cvglLineObject>();
     d.draw_mode = GL_TRIANGLE_STRIP;
@@ -257,40 +254,6 @@ void cvglScene::updateGeometry(const std::string &name,
   }
 }
 
-void cvglScene::updateGeometry(const std::string &name,
-                               const std::vector<cv::Mat> &polygons, float half_w,
-                               float half_h, float resize_factor, bool closed)
-{
-  if (m_drawables.count(name) && m_drawables.at(name).mesh)
-  {
-    if (!m_drawables.at(name).enabled) return;
-    m_drawables.at(name).mesh->update(polygons, half_w, half_h, resize_factor, closed);
-  }
-}
-
-void cvglScene::updateGeometry(const std::string &name,
-                               const std::vector<cv::RotatedRect> &rects, float half_w,
-                               float half_h, float resize_factor)
-{
-  if (m_drawables.count(name) && m_drawables.at(name).mesh)
-  {
-    if (!m_drawables.at(name).enabled) return;
-    m_drawables.at(name).mesh->update(rects, half_w, half_h, resize_factor);
-  }
-}
-
-void cvglScene::updateGeometry(const std::string &name,
-                               const std::vector<cv::Mat> &all_contours, 
-                               const std::vector<std::vector<cv::Vec4i>>& defects,
-                               const std::vector<int>& contour_idx,
-                               float half_w, float half_h, float resize_factor)
-{
-  if (m_drawables.count(name) && m_drawables.at(name).mesh)
-  {
-    if (!m_drawables.at(name).enabled) return;
-    m_drawables.at(name).mesh->update(all_contours, defects, contour_idx, half_w, half_h, resize_factor);
-  }
-}
 
 void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_factor)
 {
@@ -304,26 +267,7 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   m_cached_half_h = half_h;
   m_cached_resize_factor = resize_factor;
 
-  // Update geometry for all line-based objects
-  // NEW: Pass hullP_vec (vector<Mat>) directly. It matches the valid contours 1:1.
-  updateGeometry(object::AutoHull, results.data.hullP_vec, half_w, half_h, resize_factor, true);
-  updateGeometry(object::AutoHullFilled, results.data.hullP_vec, half_w, half_h, resize_factor, true);
-  
-  // NEW: Pass minRect_vec (vector<RotatedRect>) directly.
-  updateGeometry(object::AutoMinRect, results.data.minRect_vec, half_w, half_h, resize_factor);
-
-  // AutoContour: Pass contours (vector<Mat>) directly
-  // We must extract only the valid contours referenced by contour_idx.
-  // Using cv::Mat in vector is efficient (shallow copy).
-  // AutoContour: Pass contours (vector<Mat>) directly via index
-  // We use the new overload to avoid creating the temporary valid_contours vector.
-  updateGeometry(object::AutoContour, results.data.contours, results.data.contour_idx, half_w, half_h, resize_factor, true);
-  // Note: Don't force-enable here - let OSC control it via /contour/enable
-
-
-
-  updateGeometry(object::Defects, results.data.contours, results.data.defects_vec, results.data.contour_idx, half_w, half_h, resize_factor);
-  // updateGeometry(object::Dots, ...); // Removed
+  m_geometry_extractor.build(results.data, m_drawables, resize_factor, m_defect_line_width, m_defect_dot_radius, m_defect_min_depth);
 
   uploadAllDynamic();
 }
@@ -359,8 +303,6 @@ std::vector<Parameter> cvglScene::getParameters()
 {
   std::vector<Parameter> final_params;
 
-
-
   // Iterate through all drawable objects in the scene
   for (auto &[obj_name, drawable] : m_drawables)
   {
@@ -374,7 +316,7 @@ std::vector<Parameter> cvglScene::getParameters()
       const auto &spec = m_shader_specs.at(drawable.shader_name);
 
       // Get the parameter definitions from the spec
-      auto param_defs = spec->getParameterDefs();
+      auto param_defs = spec->getShaderParameterDefs();
 
       // Assemble the final, usable parameters
       for (const auto &def : param_defs)
@@ -390,8 +332,10 @@ std::vector<Parameter> cvglScene::getParameters()
           base_address = "hull/filled";
         if (obj_name == object::AutoMinRect)
           base_address = "minrect";
-        if (obj_name == object::Defects)
-          base_address = "defects";
+        if (obj_name == object::DefectLines)
+          base_address = "defect/line";
+        if (obj_name == object::DefectDots)
+          base_address = "defect/dot";
 
         // ... and so on for other auto objects
 
@@ -401,7 +345,19 @@ std::vector<Parameter> cvglScene::getParameters()
         if (address == "/mask/invert") continue; 
 
         auto final_setter = def.setter_factory(drawable.attributes.get());
-        final_params.push_back({address, def.description, final_setter});
+        Parameter p{address, def.description, final_setter};
+        p.type = def.type;
+        p.min_val = def.min_val;
+        p.max_val = def.max_val;
+
+        if (def.getter_float_factory) {
+            p.getter_float = def.getter_float_factory(drawable.attributes.get());
+        }
+        if (def.getter_float_array_factory) {
+            p.getter_float_array = def.getter_float_array_factory(drawable.attributes.get());
+        }
+
+        final_params.push_back(p);
       }
     }
   }
@@ -434,14 +390,30 @@ std::vector<Parameter> cvglScene::getParameters()
                           [this]() { return m_drawables.count(object::AutoMinRect) ? (m_drawables.at(object::AutoMinRect).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
                           
-  final_params.push_back({"/defects/enable", "Enable/disable convexity defects.",
-                          [this](const auto &v) { this->setEnabled(object::Defects, v.getInt() > 0); },
+  final_params.push_back({"/defect/line/enable", "Enable/disable convexity defect lines.",
+                          [this](const auto &v) { this->setEnabled(object::DefectLines, v.getInt() > 0); },
                           ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::Defects) ? (m_drawables.at(object::Defects).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          [this]() { return m_drawables.count(object::DefectLines) ? (m_drawables.at(object::DefectLines).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
-  
 
-                          
+  final_params.push_back({"/defect/dot/enable", "Enable/disable convexity defect dots.",
+                          [this](const auto &v) { this->setEnabled(object::DefectDots, v.getInt() > 0); },
+                          ParamType::BOOLEAN,
+                          [this]() { return m_drawables.count(object::DefectDots) ? (m_drawables.at(object::DefectDots).enabled ? 1.0f : 0.0f) : 0.0f; },
+                          nullptr, 0.0f, 1.0f});
+
+  final_params.push_back({"/defect/line/width", "Line width for defects (pixels).", 
+                          [this](const auto &v) { this->m_defect_line_width = v.getFloat(); },
+                          ParamType::FLOAT, [this]() { return this->m_defect_line_width; }, nullptr, 0.f, 10.f});
+
+  final_params.push_back({"/defect/dot/radius", "Dot radius for defects (pixels).", 
+                          [this](const auto &v) { this->m_defect_dot_radius = v.getFloat(); },
+                          ParamType::FLOAT, [this]() { return this->m_defect_dot_radius; }, nullptr, 0.f, 20.f});
+
+  final_params.push_back({"/defect/min_depth", "Minimum depth threshold for defects.", 
+                          [this](const auto &v) { this->m_defect_min_depth = v.getFloat(); },
+                          ParamType::FLOAT, [this]() { return this->m_defect_min_depth; }, nullptr, 0.f, 20.f});
+  
   final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", 
                           [this](const auto &v) { this->setEnabled(object::Mask, v.getInt() > 0); },
                           ParamType::BOOLEAN,
@@ -466,28 +438,31 @@ std::vector<Parameter> cvglScene::getParameters()
                           ParamType::BOOLEAN,
                           [this]() { return m_drawables.count(object::LuaShape) ? (m_drawables.at(object::LuaShape).enabled ? 1.0f : 0.0f) : 0.0f; },
                           nullptr, 0.0f, 1.0f});
-  final_params.push_back(
-      {"/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).", [this](const auto &v)
-       {
-         std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
-         m_lua_shape_points.clear();
-         size_t count = v.size();
-         for (size_t i = 0; i + 1 < count; i += 2)
-         {
-           m_lua_shape_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
-         }
-         m_lua_shape_dirty = true;
-       }});
+
+  final_params.push_back({"/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).", 
+                          [this](const auto &v)
+                          {
+                            std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+                            m_lua_shape_points.clear();
+                            size_t count = v.size();
+                            for (size_t i = 0; i + 1 < count; i += 2)
+                            {
+                              m_lua_shape_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
+                            }
+                            m_lua_shape_dirty = true;
+                          }});
 
   // lua_bezier
   final_params.push_back({"/lua_bezier/enable", "Enable/disable lua bezier.", [this](const auto &v)
                           { this->setEnabled(object::LuaBezier, v.getInt() > 0); }});
+
   final_params.push_back({"/lua_bezier/resolution", "Set bezier curve resolution.",
                           [this](const auto &v)
                           {
                             std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
                             m_lua_bezier_resolution = v.getInt();
                           }});
+
   final_params.push_back({"/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
                           [this](const auto &v)
                           {
@@ -597,14 +572,3 @@ void cvglScene::applyLuaGeometry()
   }
 }
 
-void cvglScene::updateGeometry(const std::string &name,
-                               const std::vector<cv::Mat> &all_contours, 
-                               const std::vector<int>& contour_idx,
-                               float half_w, float half_h, float resize_factor, bool closed)
-{
-  if (m_drawables.count(name) && m_drawables.at(name).mesh)
-  {
-    if (!m_drawables.at(name).enabled) return;
-    m_drawables.at(name).mesh->update(all_contours, contour_idx, half_w, half_h, resize_factor, closed);
-  }
-}

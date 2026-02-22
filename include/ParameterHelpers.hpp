@@ -6,7 +6,7 @@
 
 /**
  * @file ParameterHelpers.hpp
- * @brief Contains template helper functions to simplify the creation of ParameterDefs.
+ * @brief Contains template helper functions to simplify the creation of ShaderParameterDefs.
  */
 
 /**

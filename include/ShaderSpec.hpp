@@ -1,10 +1,12 @@
 #pragma once
 
 #include "cvglShader.hpp"
-#include "ParameterDef.hpp" // Forward declare to avoid circular dependency
+ // Forward declare to avoid circular dependency
 #include "cvglContext.hpp" // For RenderContext
 #include <string>
 #include <memory>
+
+#include "IControllable.hpp"
 
 /**
  * @class ShaderSpec
@@ -30,7 +32,7 @@ public:
     // Factory method to create the corresponding Attributes data block.
     virtual std::unique_ptr<Attributes> createAttributes() const = 0;
     // Gets the definitions for all parameters controlled by this shader.
-    virtual std::vector<ParameterDef> getParameterDefs() const { return {}; }
+    virtual std::vector<ShaderParameterDef> getShaderParameterDefs() const { return {}; }
     // Sets the specific uniforms for this shader.
     virtual void setupUniforms(cvglShader* shader, Attributes* attributes, const RenderContext& context) const = 0;
 };

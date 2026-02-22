@@ -355,6 +355,47 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                              m_active_string_param_addr = "";
                         }
                     }
+                } else if (p.type == ParamType::COLOR) {
+                    if (p.getter_float_array) {
+                        std::vector<float> vec = p.getter_float_array();
+                        if (vec.size() >= 3) {
+                            float col[4] = {vec[0], vec[1], vec[2], vec.size() > 3 ? vec[3] : 1.0f};
+                            if (ImGui::ColorEdit4(label.c_str(), col, ImGuiColorEditFlags_Float)) {
+                                OSCAtomVector args;
+                                args.appendValue(col[0]);
+                                args.appendValue(col[1]);
+                                args.appendValue(col[2]);
+                                args.appendValue(col[3]);
+                                p.setter(args);
+                            }
+                        }
+                    }
+                } else if (p.type == ParamType::FLOAT_ARRAY) {
+                    if (p.getter_float_array) {
+                        std::vector<float> vec = p.getter_float_array();
+                        if (vec.size() == 2) {
+                            float arr[2] = {vec[0], vec[1]};
+                            if (ImGui::SliderFloat2(label.c_str(), arr, p.min_val, p.max_val)) {
+                                OSCAtomVector args;
+                                args.appendValue(arr[0]); args.appendValue(arr[1]);
+                                p.setter(args);
+                            }
+                        } else if (vec.size() == 3) {
+                            float arr[3] = {vec[0], vec[1], vec[2]};
+                            if (ImGui::SliderFloat3(label.c_str(), arr, p.min_val, p.max_val)) {
+                                OSCAtomVector args;
+                                args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]);
+                                p.setter(args);
+                            }
+                        } else if (vec.size() == 4) {
+                            float arr[4] = {vec[0], vec[1], vec[2], vec[3]};
+                            if (ImGui::SliderFloat4(label.c_str(), arr, p.min_val, p.max_val)) {
+                                OSCAtomVector args;
+                                args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]); args.appendValue(arr[3]);
+                                p.setter(args);
+                            }
+                        }
+                    }
                 }
                 
                 if (ImGui::IsItemHovered() && !p.description.empty()) {
@@ -393,17 +434,26 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         }
 
         // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
-        for(const auto& section : m_sections) {
+        for (const auto& section : m_sections) {
             
             if (section.name == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
                 if (ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                     ICVProcessor* proc = m_cv->getActiveProcessor();
                     ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
-                    drawParams(section.ctrl->getParameters());
+                    
+                    auto params = section.ctrl->getParameters();
+                    std::sort(params.begin(), params.end(), [](const Parameter& a, const Parameter& b) {
+                        return a.address < b.address;
+                    });
+                    drawParams(params);
                 }
             }
             else if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                drawParams(section.ctrl->getParameters());
+                auto params = section.ctrl->getParameters();
+                std::sort(params.begin(), params.end(), [](const Parameter& a, const Parameter& b) {
+                    return a.address < b.address;
+                });
+                drawParams(params);
             }
 
         }
