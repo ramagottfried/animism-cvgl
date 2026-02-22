@@ -252,6 +252,7 @@ void cvglScene::updateGeometry(const std::string &name,
   // The Scene's only job is to dispatch the call to the correct mesh object.
   if (m_drawables.count(name) && m_drawables.at(name).mesh)
   {
+    if (!m_drawables.at(name).enabled) return;
     m_drawables.at(name).mesh->update(polygons, half_w, half_h, resize_factor, closed);
   }
 }
@@ -262,6 +263,7 @@ void cvglScene::updateGeometry(const std::string &name,
 {
   if (m_drawables.count(name) && m_drawables.at(name).mesh)
   {
+    if (!m_drawables.at(name).enabled) return;
     m_drawables.at(name).mesh->update(polygons, half_w, half_h, resize_factor, closed);
   }
 }
@@ -272,6 +274,7 @@ void cvglScene::updateGeometry(const std::string &name,
 {
   if (m_drawables.count(name) && m_drawables.at(name).mesh)
   {
+    if (!m_drawables.at(name).enabled) return;
     m_drawables.at(name).mesh->update(rects, half_w, half_h, resize_factor);
   }
 }
@@ -284,6 +287,7 @@ void cvglScene::updateGeometry(const std::string &name,
 {
   if (m_drawables.count(name) && m_drawables.at(name).mesh)
   {
+    if (!m_drawables.at(name).enabled) return;
     m_drawables.at(name).mesh->update(all_contours, defects, contour_idx, half_w, half_h, resize_factor);
   }
 }
@@ -311,14 +315,9 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   // AutoContour: Pass contours (vector<Mat>) directly
   // We must extract only the valid contours referenced by contour_idx.
   // Using cv::Mat in vector is efficient (shallow copy).
-  std::vector<cv::Mat> valid_contours;
-  valid_contours.reserve(results.data.contour_idx.size());
-  for(int idx : results.data.contour_idx) {
-      if(idx >= 0 && idx < results.data.contours.size()) {
-          valid_contours.push_back(results.data.contours[idx]);
-      }
-  }
-  updateGeometry(object::AutoContour, valid_contours, half_w, half_h, resize_factor, true);
+  // AutoContour: Pass contours (vector<Mat>) directly via index
+  // We use the new overload to avoid creating the temporary valid_contours vector.
+  updateGeometry(object::AutoContour, results.data.contours, results.data.contour_idx, half_w, half_h, resize_factor, true);
   // Note: Don't force-enable here - let OSC control it via /contour/enable
 
 
@@ -595,5 +594,17 @@ void cvglScene::applyLuaGeometry()
     if (m_drawables.count(object::LuaBezier) && m_drawables.at(object::LuaBezier).mesh)
       m_drawables.at(object::LuaBezier).mesh->upload();
     m_lua_bezier_dirty = false;
+  }
+}
+
+void cvglScene::updateGeometry(const std::string &name,
+                               const std::vector<cv::Mat> &all_contours, 
+                               const std::vector<int>& contour_idx,
+                               float half_w, float half_h, float resize_factor, bool closed)
+{
+  if (m_drawables.count(name) && m_drawables.at(name).mesh)
+  {
+    if (!m_drawables.at(name).enabled) return;
+    m_drawables.at(name).mesh->update(all_contours, contour_idx, half_w, half_h, resize_factor, closed);
   }
 }

@@ -14,6 +14,7 @@ struct PixStats
   double sum = 0;
   double dev_sum = 0;
   double variance = 0;
+  long count = 0;
 };
 
 // convert everything to eigen here?

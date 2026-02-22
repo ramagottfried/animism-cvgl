@@ -24,12 +24,6 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     data.pix_channel_stats.assign(num_contours, std::vector<PixStats>(layers.size()));
 
     // Map the UMats to Mats once for pixel access
-    std::vector<cv::Mat> layer_mats;
-    layer_mats.reserve(layers.size());
-    for(const auto& um : layers) {
-        layer_mats.push_back(um.getMat(cv::ACCESS_READ));
-    }
-
     // Parallelize per contour? Or iterate ROI?
     // Following old logic: iterate ROI of each contour.
     
@@ -61,83 +55,128 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     //   1. Get bounding rect.
     //   2. Create small mask for this contour in the ROI.
     //   3. Iterate ROI in source layers, check mask.
-    //   4. Accumulate stats.
     
-    for (size_t i = 0; i < num_contours; ++i) {
-        const auto& contour = data.contours[data.contour_idx[i]]; // Use actual tracked contour
-        if (contour.empty()) continue;
-        
-        cv::Rect roi = cv::boundingRect(contour);
-        
-        // Ensure ROI is within image bounds
-        // We assume layers[0] size determines image size
-        cv::Size imgSize = layer_mats[0].size();
-        roi &= cv::Rect(0, 0, imgSize.width, imgSize.height);
-        
-        if (roi.area() == 0) continue;
 
-        // Create mask for this specific contour
-        cv::Mat mask = cv::Mat::zeros(roi.size(), CV_8UC1);
-        std::vector<cv::Point> shifted_contour = contour;
-        cv::Point offset(-roi.x, -roi.y);
-        for(auto& pt : shifted_contour) pt += offset;
-        
-        std::vector<std::vector<cv::Point>> c_list = { shifted_contour };
-        cv::drawContours(mask, c_list, 0, cv::Scalar(255), cv::FILLED);
 
-        // Access layer pointers
-        std::vector<const void*> ptrs(layers.size());
-        
-        // Accumulate stats
-        // Initialize stats for this contour
-        for(size_t l=0; l<layers.size(); ++l) {
-            data.pix_channel_stats[i][l] = PixStats(); // Reset
-            // We need to know type. UMat/Mat usually CV_8U or CV_32F.
-            // We'll handle types dynamically or assume float for simplicity (convert?)
-            // Or use template dispatch?
-            // Since this is runtime polymorphic, let's check depth.
-        }
+    // 0. Pre-calculation & Allocation
+    // ---------------------------------------------------------
+    struct LayerInfo {
+        const uchar* ptr_u8 = nullptr;
+        const float* ptr_f32 = nullptr;
+        const char* ptr_s8 = nullptr;
+        int depth = 0;
+    };
 
-        int n_pixels = 0;
-        
-        for (int r = 0; r < roi.height; ++r) {
-            const uchar* m_ptr = mask.ptr<uchar>(r);
+    std::vector<cv::Mat> layer_mats;
+    layer_mats.reserve(layers.size());
+    
+    std::vector<LayerInfo> layer_infos_template(layers.size());
+
+    for(size_t l=0; l<layers.size(); ++l) {
+        layer_mats.push_back(layers[l].getMat(cv::ACCESS_READ));
+        layer_infos_template[l].depth = layer_mats.back().depth();
+    }
+
+    // Access imgSize from the first layer
+    const cv::Size& imgSize = layer_mats[0].size();
+
+
+
+    
+    // 1. One-Pass Label Map (CV_32S)
+    // ---------------------------------------------------------
+    cv::Mat labelMap = cv::Mat::zeros(imgSize, CV_32S);
+    
+    // Draw all valid contours with index+1
+    // This allows O(1) lookup of "which contour owns this pixel"
+    // Use the existing num_contours variable.
+    for (int i = 0; i < (int)num_contours; ++i) {
+        // Optimization: Pass the full list and index to avoid creating a temporary "c_list" vector (which copies points).
+        // data.contours is a vector<Mat>, which drawContours accepts as InputArrayOfArrays.
+        cv::drawContours(labelMap, data.contours, data.contour_idx[i], cv::Scalar((double)(i + 1)), cv::FILLED);
+    }
+
+    // 3. Hybrid Scan: Iterate ROIs of each contour, check Label Map
+    // This avoids scanning the entire image (which is slow for sparse contours)
+    // while still benefiting from the single-allocation Label Map.
+
+
+    // Parallelize the stats accumulation
+    cv::parallel_for_(cv::Range(0, (int)num_contours), [&](const cv::Range& range) {
+        // Each thread gets its own working copy of layer pointers
+        std::vector<LayerInfo> layer_infos = layer_infos_template;
+
+        for (int i = range.start; i < range.end; ++i) {
+            // Skip if contour was filtered or empty
+            if (data.contours[data.contour_idx[i]].empty()) continue;
             
-            for (int c = 0; c < roi.width; ++c) {
-                if (m_ptr[c]) {
-                    n_pixels++;
-                    
-                    // Sample all layers
-                    for(size_t l=0; l<layers.size(); ++l) {
-                        double val = 0;
-                        int depth = layer_mats[l].depth();
+            // Get pre-calculated ROI
+            cv::Rect roi = cv::boundingRect(data.contours[data.contour_idx[i]]);
+            
+            // Clip ROI to image bounds
+            roi &= cv::Rect(0, 0, imgSize.width, imgSize.height);
+            if (roi.area() == 0) continue;
+
+            // Target stats for this contour
+            int target_label = (int)(i + 1);
+            int n_pixels = 0;
+
+            // Iterate ROI
+            for (int r = roi.y; r < roi.y + roi.height; ++r) {
+                const int* label_ptr = labelMap.ptr<int>(r);
+                
+                // Update layer pointers for this ROW (thread-local)
+                for(size_t l=0; l<layers.size(); ++l) {
+                    int d = layer_infos[l].depth;
+                    if (d == CV_8U) layer_infos[l].ptr_u8 = layer_mats[l].ptr<uchar>(r);
+                    else if (d == CV_32F) layer_infos[l].ptr_f32 = layer_mats[l].ptr<float>(r);
+                    else if (d == CV_8S) layer_infos[l].ptr_s8 = layer_mats[l].ptr<char>(r);
+                }
+
+                for (int c = roi.x; c < roi.x + roi.width; ++c) {
+                    if (label_ptr[c] == target_label) {
+                        n_pixels++;
                         
-                        // Handle common types
-                        if (depth == CV_8U) {
-                            val = (double)layer_mats[l].at<uchar>(roi.y + r, roi.x + c);
-                        } else if (depth == CV_32F) {
-                            val = (double)layer_mats[l].at<float>(roi.y + r, roi.x + c);
-                        } else if (depth == CV_8S) {
-                             val = (double)layer_mats[l].at<char>(roi.y + r, roi.x + c);
+                        for(size_t l=0; l<layers.size(); ++l) {
+                            double val = 0;
+                            const auto& info = layer_infos[l];
+                            
+                            // Bounds check? 'c' is absolute column index, valid for row pointer.
+                            if (info.depth == CV_8U) val = (double)info.ptr_u8[c];
+                            else if (info.depth == CV_32F) val = (double)info.ptr_f32[c];
+                            else if (info.depth == CV_8S) val = (double)info.ptr_s8[c];
+                            
+                            auto& s = data.pix_channel_stats[i][l]; // Direct access by 'i', safe since range is partitioned
+                            
+                            if (s.count == 0) { 
+                                s.min = val; 
+                                s.max = val; 
+                            } else {
+                                if (val < s.min) s.min = val;
+                                if (val > s.max) s.max = val;
+                            }
+                            s.sum += val;
+                            s.dev_sum += val*val;
+                            s.count++;
                         }
-                        
-                        auto& s = data.pix_channel_stats[i][l];
-                        if (val < s.min) s.min = val;
-                        if (val > s.max) s.max = val;
-                        s.sum += val;
-                        s.dev_sum += val*val; // for variance later (E[x^2] - (E[x])^2)
                     }
                 }
             }
         }
+    });
+    
+    // 4. Finalize stats (calculate mean/variance)
+    for (size_t i = 0; i < num_contours; ++i) {
+        if (data.pix_channel_stats[i].empty()) continue;
         
-        if (n_pixels > 0) {
+        long count = data.pix_channel_stats[i][0].count; // Assume consistent count across layers
+        if (count > 0) {
             for(size_t l=0; l<layers.size(); ++l) {
                 auto& s = data.pix_channel_stats[i][l];
-                s.mean = s.sum / n_pixels;
-                double mean_sq = s.dev_sum / n_pixels;
+                s.mean = s.sum / count;
+                double mean_sq = s.dev_sum / count;
                 s.variance = mean_sq - (s.mean * s.mean);
-                if(s.variance < 0) s.variance = 0; // Floating point drift
+                if(s.variance < 0) s.variance = 0;
             }
         }
     }

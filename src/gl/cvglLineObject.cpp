@@ -272,3 +272,128 @@ void cvglLineObject::upload()
     glBindVertexArray(0);
     m_is_dirty = false;
 }
+
+void cvglLineObject::update(const std::vector<cv::Mat>& all_contours, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor, bool closed)
+{
+     if (contour_idx.empty()) return;
+
+     // 1. Calculate total vertices needed to reserve memory once
+     size_t total_verts_needed = 0;
+     size_t existing_count = m_vertices.size();
+     
+     // Count valid polygons and estimate vertex count
+     size_t valid_polys = 0;
+     for (int idx : contour_idx) {
+         if (idx < 0 || idx >= (int)all_contours.size()) continue;
+         const auto& mat = all_contours[idx];
+         if (mat.empty() || mat.total() < 2) continue;
+         
+         valid_polys++;
+         total_verts_needed += mat.total() * 2; // 2 vertices per point
+         if (closed) total_verts_needed += 2; // For closing segment
+     }
+
+     // Degenerate triangles for breaks
+     if (valid_polys > 0) {
+         if (existing_count > 0) total_verts_needed += 2; // Connection from previous geometry
+         if (valid_polys > 1) total_verts_needed += (valid_polys - 1) * 2; // Connections between polygons
+     }
+
+     m_vertices.reserve(existing_count + total_verts_needed);
+
+
+     // 2. Generate Geometry
+     bool first_poly = (existing_count == 0);
+
+     // Reuse conversion helper
+     std::vector<glm::vec2> local_ndc;
+
+     for (int idx : contour_idx) {
+         if (idx < 0 || idx >= (int)all_contours.size()) continue;
+         const auto& mat = all_contours[idx];
+         
+         if (mat.empty() || mat.total() < 2) continue;
+
+         size_t n_points = mat.total();
+         int depth = mat.depth();
+         
+         if (local_ndc.size() < n_points) local_ndc.resize(n_points);
+
+         if (depth == CV_32S) {
+             const cv::Point* pts = mat.ptr<cv::Point>();
+             for(size_t i=0; i<n_points; ++i) {
+                 local_ndc[i] = cvgl::toNDC(pts[i], half_w, half_h);
+             }
+         } else if (depth == CV_32F) {
+             const cv::Point2f* pts = mat.ptr<cv::Point2f>();
+             for(size_t i=0; i<n_points; ++i) {
+                 local_ndc[i] = cvgl::toNDC(pts[i], half_w, half_h);
+             }
+         }
+
+         // Add connections
+         if (!first_poly) {
+             if (!m_vertices.empty()) {
+                  m_vertices.push_back(m_vertices.back());
+                  
+                  glm::vec2 p_curr = local_ndc[0];
+                  glm::vec2 p_prev = local_ndc[0]; 
+                  if (closed) p_prev = local_ndc[n_points - 1]; // Use last point tangent? Approximated.
+                  
+                  // For the "degenerate" connector, the next point IS current point (to create zero-area)
+                  // but for the START of the new strip, we need valid tangent.
+                  
+                  // Wait, degenerate triangle logic:
+                  // 1. Repeat last of prev (done)
+                  // 2. Repeat first of next (done below)
+                  
+                  // Actually, we just need to push the first vertex of the new strip TWICE to start it?
+                  // No, standard degenerate strip is: ... P_last, P_last, P_new_first, P_new_first ...
+                  
+                  // So we take P_new_first fully formed (with its tangent info).
+                  
+                  size_t i = 0;
+                  size_t prev_i = (i > 0) ? i - 1 : i;
+                  size_t next_i = (i < n_points - 1) ? i + 1 : i;
+                  if (closed) { prev_i = n_points - 1; next_i = 1; } // Correct closed indexing for i=0
+
+                  const glm::vec2& p_curr_real = local_ndc[i];
+                  const glm::vec2& p_prev_real = local_ndc[prev_i];
+                  const glm::vec2& p_next_real = local_ndc[next_i];
+                  
+                  m_vertices.push_back({p_prev_real, p_curr_real, p_next_real, 1.0f});
+             }
+         }
+         
+         first_poly = false;
+
+         // Generate strip
+         for (size_t i = 0; i < n_points; ++i)
+         {
+             size_t prev_i = (i > 0) ? i - 1 : i;
+             size_t next_i = (i < n_points - 1) ? i + 1 : i;
+
+             if (closed) {
+                 prev_i = (i > 0) ? i - 1 : n_points - 1;
+                 next_i = (i < n_points - 1) ? i + 1 : 0;
+             }
+
+             const glm::vec2& p_curr = local_ndc[i];
+             const glm::vec2& p_prev = local_ndc[prev_i];
+             const glm::vec2& p_next = local_ndc[next_i];
+
+             m_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
+         }
+         
+         if (closed && n_points > 1) {
+             const glm::vec2& p_curr = local_ndc[0];
+             const glm::vec2& p_prev = local_ndc[n_points - 1];
+             const glm::vec2& p_next = local_ndc[1];
+             
+             m_vertices.push_back({p_prev, p_curr, p_next, 1.0f});
+             m_vertices.push_back({p_prev, p_curr, p_next, -1.0f});
+         }
+     }
+     m_is_dirty = true;
+}

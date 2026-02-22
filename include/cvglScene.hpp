@@ -80,6 +80,10 @@ public:
                       const std::vector<std::vector<cv::Vec4i>>& defects,
                       const std::vector<int>& contour_idx,
                       float half_w, float half_h, float resize_factor);
+  void updateGeometry(const std::string &name,
+                      const std::vector<cv::Mat> &all_contours, 
+                      const std::vector<int>& contour_idx,
+                      float half_w, float half_h, float resize_factor, bool closed);
   void updateWithQuad(const std::string &name, const cv::Rect2f &normalized_rect,
                       const cv::Rect2f &tex_coords = cv::Rect2f(0.f, 0.f, 1.f, 1.f));
   void updateWithBezier(const std::string &name, const std::vector<cv::Point2f> &control_points,

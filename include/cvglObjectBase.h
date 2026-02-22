@@ -36,6 +36,8 @@ public:
     virtual void update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed) = 0;
     virtual void update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor) = 0;
     virtual void update(const std::vector<cv::Mat>& all_contours, const std::vector<std::vector<cv::Vec4i>>& defects, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor) = 0;
+    // New overload for efficient indexed access (avoiding temporary vector<Mat>)
+    virtual void update(const std::vector<cv::Mat>& all_contours, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor, bool closed) { (void)all_contours; (void)contour_idx; }
 
 protected:
     GLuint m_VAO = 0;

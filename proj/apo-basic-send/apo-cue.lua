@@ -8,14 +8,17 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     outputBundle:set({
         ["/minrect/enable"] = 1,
         ["/minrect/width"] = 0.5,
-        ["/minrect/color"] = {1, 1, 1, 0.5},
+        ["/minrect/color"] = {1, 1, 1, 0.25},
         ["/mask/enable"] = 0,
         ["/hull/enable"] = 1,
-        ["/hull/width"] = 0.5,
-        ["/hull/color"] = {1, 1, 1, 0.5},
+        ["/hull/width"] = 1,
+        ["/hull/color"] = {1, 1, 1, 0.25},
         ["/hull/filled/enable"] = 0,
         ["/contour/enable"] = 0,
         ["/parents_only"] = 1,
+        ["/defects/enable"] = 1,
+        ["/defects/color"] = {1, 1, 1, 0.25},
+        ["/defects/dot_radius"] = 3,
     })
     
 end

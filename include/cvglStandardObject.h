@@ -40,6 +40,7 @@ public:
     void update(const std::vector<cv::Mat>& polygons, float half_w, float half_h, float resize_factor, bool closed) override;
     void update(const std::vector<cv::RotatedRect>& rects, float half_w, float half_h, float resize_factor) override;
     void update(const std::vector<cv::Mat>& all_contours, const std::vector<std::vector<cv::Vec4i>>& defects, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor) override;
+    void update(const std::vector<cv::Mat>& all_contours, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor, bool closed) override;
     void updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords);
 
     // Helpers

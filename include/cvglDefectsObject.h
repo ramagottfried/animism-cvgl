@@ -13,7 +13,7 @@ public:
     bool show_lines = true;
     bool show_dots = true;
     float line_width = 1.0f; // in pixels
-    float dot_radius = 2.0f; // in pixels
+    float dot_radius = 3.0f; // in pixels
     float min_depth = 5.0f;
 
     // Use default/base implementations for others
