@@ -17,8 +17,9 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/contour/enable"] = 0,
         ["/parents_only"] = 1,
         ["/defects/enable"] = 1,
-        ["/defects/color"] = {1, 1, 1, 0.25},
-        ["/defects/dot_radius"] = 3,
+        ["/defect/line/color"] = {1, 1, 1, 0.25},
+        ["/defect/dot/color"] = {1, 1, 1, 0.25},
+        ["/defect/dot/radius"] = 3,
     })
     
 end

@@ -99,6 +99,27 @@ public:
             ParamType::INT, nullptr, [this]() { return m_threshold.load(); }, 0.0f, 255.0f
         });
 
+        // Channel Selection
+        params.push_back({
+            "/model/channel", "View channel (-1=combined, 0+=specific channel).",
+            [this](const auto& v) { m_channel = v.getInt(); },
+            ParamType::INT, nullptr, [this]() { return m_channel.load(); }, -1.0f, 512.0f
+        });
+        
+        // Combine Mode (when channel == -1)
+        params.push_back({
+            "/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).",
+            [this](const auto& v) { m_combine_mode = v.getInt(); },
+            ParamType::INT, nullptr, [this]() { return m_combine_mode.load(); }, 0.0f, 2.0f
+        });
+        
+        // Spatial Blur
+        params.push_back({
+            "/model/blur", "Spatial blur sigma on feature map (0=off).",
+            [this](const auto& v) { m_blur_sigma = v.getFloat(); },
+            ParamType::FLOAT, [this]() { return m_blur_sigma.load(); }, nullptr, 0.0f, 20.0f
+        });
+
         return params;
     }
 
@@ -124,6 +145,9 @@ private:
     std::atomic<int> m_input_height{256};
     std::atomic<float> m_output_scale{1.0f};
     std::atomic<int> m_threshold{0};
+    std::atomic<int> m_channel{-1};       // -1 = combined, 0+ = specific channel
+    std::atomic<int> m_combine_mode{0};   // 0=max, 1=mean, 2=argmax
+    std::atomic<float> m_blur_sigma{0.0f}; // spatial smoothing
 
     virtual void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,

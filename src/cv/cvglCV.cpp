@@ -19,6 +19,9 @@
 #include "cv/processors/ProcessorCanny.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/processors/ProcessorTextureSynthesis.hpp"
+#include "cv/processors/ProcessorGraphSeg.hpp"
+#include "cv/processors/ProcessorSEEDS.hpp"
+#include "cv/processors/ProcessorTextureEnergy.hpp"
 
 using namespace cv;
 using namespace std;
@@ -41,6 +44,9 @@ cvglCV::cvglCV()
   m_processors.push_back(std::make_unique<ProcessorCanny>());
   m_processors.push_back(std::make_unique<ProcessorDenseFlow>());
   m_processors.push_back(std::make_unique<ProcessorTextureSynthesis>());
+  m_processors.push_back(std::make_unique<ProcessorGraphSeg>());
+  m_processors.push_back(std::make_unique<ProcessorSEEDS>());
+  m_processors.push_back(std::make_unique<ProcessorTextureEnergy>());
 
   // Inject Thread Pools
   for(auto& p : m_processors) {
