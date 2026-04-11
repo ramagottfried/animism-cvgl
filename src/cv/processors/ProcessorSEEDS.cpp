@@ -78,16 +78,48 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     // --- Timing ---
     double t0 = (double)cv::getTickCount();
 
-    // 1. Calculate Lab Color (only conversion needed)
+    // 1. Calculate Lab Color
     cv::Mat lab_img;
     cv::cvtColor(input_mat, lab_img, cv::COLOR_BGR2Lab);
     
-    // 2. Calculate Gradients from Lab L-channel (skip separate gray conversion)
-    cv::Mat l_channel, grad_x, grad_y;
+    // 2. CLAHE on L-channel to boost local contrast in dark regions
+    cv::Mat l_channel;
     cv::extractChannel(lab_img, l_channel, 0);
-    cv::Sobel(l_channel, grad_x, CV_16S, 1, 0, 3);
-    cv::Sobel(l_channel, grad_y, CV_16S, 0, 1, 3);
-    // No cartToPolar — we compute bins directly from grad_x/grad_y in the pixel loop
+    
+    if (!m_clahe) 
+        m_clahe = cv::createCLAHE(2.0, cv::Size(8, 8));
+    
+    cv::Mat l_enhanced;
+    m_clahe->apply(l_channel, l_enhanced);
+    
+    // Build CLAHE-enhanced Lab for SEEDS input
+    cv::Mat lab_enhanced;
+    lab_img.copyTo(lab_enhanced);
+    cv::insertChannel(l_enhanced, lab_enhanced, 0);
+    
+    cv::Mat seeds_input;
+    cv::cvtColor(lab_enhanced, seeds_input, cv::COLOR_Lab2BGR);
+    
+    // --- Determine feature layers for Async Stats Override ---
+    int mode = m_color_mode.load();
+    cv::Mat feat_img;
+    std::vector<std::string> names;
+    if (mode == 0) {
+        feat_img = input_mat;
+        names = {"b", "g", "r", "sobel"};
+    } else if (mode == 1) {
+        cv::cvtColor(input_mat, feat_img, cv::COLOR_BGR2HLS_FULL);
+        names = {"h", "l", "s", "sobel"};
+    } else {
+        feat_img = lab_img;
+        names = {"l", "a", "b", "sobel"};
+    }
+    m_cached_names = names;
+    
+    // 3. Calculate Gradients from L-channel (use enhanced for better dark-range edges)
+    cv::Mat grad_x, grad_y;
+    cv::Sobel(l_enhanced, grad_x, CV_16S, 1, 0, 3);
+    cv::Sobel(l_enhanced, grad_y, CV_16S, 0, 1, 3);
 
     double t1 = (double)cv::getTickCount();
 
@@ -102,8 +134,8 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         m_cached_num_levels = num_lev;
     }
     
-    // Run SEEDS (needs 3-channel input)
-    m_seeds->iterate(input_mat, m_num_iterations.load());
+    // Run SEEDS on contrast-enhanced image
+    m_seeds->iterate(seeds_input, m_num_iterations.load());
     
     double t_seeds = (double)cv::getTickCount();
 
@@ -121,8 +153,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         int count = 0;
     };
     
-    std::vector<SpNode> nodes(actual_num_sp);
-    
     // A strict weak ordering struct for edge sorting
     struct SpEdge {
         int u, v;
@@ -130,75 +160,155 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         bool operator<(const SpEdge& other) const { return weight < other.weight; }
     };
     
-    // Accumulate raw edges to avoid an O(V^2) adjacency matrix sweep
-    std::vector<uint32_t> raw_edges;
-    raw_edges.reserve(130000); // Heuristic pre-allocation to prevent reallocs
+    // Flat seam accumulator: for 144 superpixels this is only 144*144*16 = 331KB (fits L2)
+    struct SeamAccum {
+        float sum_dl = 0, sum_da = 0, sum_db = 0;
+        int count = 0;
+    };
     
-    // Single pass to accumulate features and get adjacency
-    for (int y = 0; y < h; y++) 
-    {
-        const int* label_ptr = labels_mat.ptr<int>(y);
-        const cv::Vec3b* lab_ptr = lab_img.ptr<cv::Vec3b>(y);
-        const short* gx_ptr = grad_x.ptr<short>(y);
-        const short* gy_ptr = grad_y.ptr<short>(y);
-        
-        const int* label_down_ptr = (y < h - 1) ? labels_mat.ptr<int>(y + 1) : nullptr;
-        
-        for (int x = 0; x < w; x++) 
+    std::vector<SpNode> nodes(actual_num_sp);
+    std::vector<SpStats> stats(actual_num_sp);
+    std::vector<SeamAccum> seam_flat(actual_num_sp * actual_num_sp);
+    
+    // Determine stripe count for parallel pixel loop
+    int n_stripes = cv::getNumThreads();
+    if (n_stripes < 1) n_stripes = 1;
+    if (n_stripes > h) n_stripes = h;
+    
+    int rows_per_stripe = (h + n_stripes - 1) / n_stripes;
+    
+    // Per-stripe accumulators
+    std::vector<std::vector<SpNode>> t_nodes(n_stripes, std::vector<SpNode>(actual_num_sp));
+    std::vector<std::vector<SpStats>> t_stats(n_stripes, std::vector<SpStats>(actual_num_sp));
+    std::vector<std::vector<SeamAccum>> t_seam(n_stripes, std::vector<SeamAccum>(actual_num_sp * actual_num_sp));
+    
+    // Parallel pixel loop: one stripe per parallel_for_ chunk
+    cv::parallel_for_(cv::Range(0, n_stripes), [&](const cv::Range& range) {
+        for (int stripe = range.start; stripe < range.end; stripe++)
         {
-            int lbl = label_ptr[x];
-            if (lbl < 0 || lbl >= actual_num_sp) 
-                continue;
+            auto& ln = t_nodes[stripe];
+            auto& ls = t_stats[stripe];
+            auto& lseam = t_seam[stripe];
             
-            nodes[lbl].l += lab_ptr[x][0];
-            nodes[lbl].a += lab_ptr[x][1];
-            nodes[lbl].b += lab_ptr[x][2];
+            int y_start = stripe * rows_per_stripe;
+            int y_end = std::min(y_start + rows_per_stripe, h);
             
-            // Compute magnitude (L1 norm, no sqrt) and orientation bin directly from Sobel
-            float gx = (float)gx_ptr[x];
-            float gy = (float)gy_ptr[x];
-            float agx = std::abs(gx);
-            float agy = std::abs(gy);
-
-            float m = agx + agy; // L1 norm: avoids 914K sqrt calls
-            
-            // Fast 4-bin orientation: use abs(gx) vs abs(gy) and sign
-            int bin;
-            if (agx > 2.41f * agy)       bin = 0; // ~horizontal gradient (0°)
-            else if (agy > 2.41f * agx)  bin = 2; // ~vertical gradient (90°)
-            else if ((gx > 0) == (gy > 0)) bin = 1; // 45°
-            else                          bin = 3; // 135°
-            
-            nodes[lbl].bins[bin] += m;
-            
-            nodes[lbl].count++;
-            
-            // Topologically, we just record all adjacent pairs.
-            if (x < w - 1) 
+            for (int y = y_start; y < y_end; y++) 
             {
-                int right_lbl = label_ptr[x + 1];
-                if (lbl != right_lbl && right_lbl >= 0 && right_lbl < actual_num_sp) 
+                const int* label_ptr = labels_mat.ptr<int>(y);
+                const cv::Vec3b* lab_ptr = lab_img.ptr<cv::Vec3b>(y);
+                const cv::Vec3b* feat_ptr = feat_img.ptr<cv::Vec3b>(y);
+                const short* gx_ptr = grad_x.ptr<short>(y);
+                const short* gy_ptr = grad_y.ptr<short>(y);
+                
+                const int* label_down_ptr = (y < h - 1) ? labels_mat.ptr<int>(y + 1) : nullptr;
+                const cv::Vec3b* lab_down_ptr = (y < h - 1) ? lab_img.ptr<cv::Vec3b>(y + 1) : nullptr;
+                
+                for (int x = 0; x < w; x++) 
                 {
-                    int u = std::min(lbl, right_lbl);
-                    int v = std::max(lbl, right_lbl);
-                    raw_edges.push_back((uint32_t(u) << 16) | uint32_t(v));
+                    int lbl = label_ptr[x];
+                    if (lbl < 0 || lbl >= actual_num_sp) 
+                        continue;
+                    
+                    ln[lbl].l += lab_ptr[x][0];
+                    ln[lbl].a += lab_ptr[x][1];
+                    ln[lbl].b += lab_ptr[x][2];
+                    
+                    float gx = (float)gx_ptr[x];
+                    float gy = (float)gy_ptr[x];
+                    float agx = std::abs(gx);
+                    float agy = std::abs(gy);
+                    float m = agx + agy;
+                    
+                    int bin;
+                    if (agx > 2.41f * agy)       bin = 0;
+                    else if (agy > 2.41f * agx)  bin = 2;
+                    else if ((gx > 0) == (gy > 0)) bin = 1;
+                    else                          bin = 3;
+                    
+                    ln[lbl].bins[bin] += m;
+                    ln[lbl].count++;
+                    
+                    double vals[4] = { (double)feat_ptr[x][0], (double)feat_ptr[x][1], (double)feat_ptr[x][2], (double)m };
+                    ls[lbl].count += 1;
+                    for(int c=0; c<4; c++) {
+                        ls[lbl].sum[c] += vals[c];
+                        ls[lbl].sq_sum[c] += vals[c] * vals[c];
+                        if(vals[c] < ls[lbl].min_val[c]) ls[lbl].min_val[c] = vals[c];
+                        if(vals[c] > ls[lbl].max_val[c]) ls[lbl].max_val[c] = vals[c];
+                    }
+                    
+                    // Boundary seam: flat array indexed by (min_lbl * N + max_lbl)
+                    if (x < w - 1) 
+                    {
+                        int right_lbl = label_ptr[x + 1];
+                        if (lbl != right_lbl && right_lbl >= 0 && right_lbl < actual_num_sp) 
+                        {
+                            int u = std::min(lbl, right_lbl);
+                            int v = std::max(lbl, right_lbl);
+                            auto& sa = lseam[u * actual_num_sp + v];
+                            sa.sum_dl += std::abs((float)lab_ptr[x][0] - (float)lab_ptr[x+1][0]);
+                            sa.sum_da += std::abs((float)lab_ptr[x][1] - (float)lab_ptr[x+1][1]);
+                            sa.sum_db += std::abs((float)lab_ptr[x][2] - (float)lab_ptr[x+1][2]);
+                            sa.count++;
+                        }
+                    }
+                    
+                    if (label_down_ptr) 
+                    {
+                        int down_lbl = label_down_ptr[x];
+                        if (lbl != down_lbl && down_lbl >= 0 && down_lbl < actual_num_sp) 
+                        {
+                            int u = std::min(lbl, down_lbl);
+                            int v = std::max(lbl, down_lbl);
+                            auto& sa = lseam[u * actual_num_sp + v];
+                            sa.sum_dl += std::abs((float)lab_ptr[x][0] - (float)lab_down_ptr[x][0]);
+                            sa.sum_da += std::abs((float)lab_ptr[x][1] - (float)lab_down_ptr[x][1]);
+                            sa.sum_db += std::abs((float)lab_ptr[x][2] - (float)lab_down_ptr[x][2]);
+                            sa.count++;
+                        }
+                    }
                 }
             }
+        }
+    });
+    
+    // Merge per-stripe accumulators
+    for (int t = 0; t < n_stripes; t++) 
+    {
+        for (int i = 0; i < actual_num_sp; i++) 
+        {
+            nodes[i].l += t_nodes[t][i].l;
+            nodes[i].a += t_nodes[t][i].a;
+            nodes[i].b += t_nodes[t][i].b;
+            for(int b=0; b<4; ++b)
+                nodes[i].bins[b] += t_nodes[t][i].bins[b];
+            nodes[i].count += t_nodes[t][i].count;
             
-            if (label_down_ptr) 
+            stats[i].count += t_stats[t][i].count;
+            for(int c=0; c<4; c++) {
+                stats[i].sum[c] += t_stats[t][i].sum[c];
+                stats[i].sq_sum[c] += t_stats[t][i].sq_sum[c];
+                if(t_stats[t][i].min_val[c] < stats[i].min_val[c]) stats[i].min_val[c] = t_stats[t][i].min_val[c];
+                if(t_stats[t][i].max_val[c] > stats[i].max_val[c]) stats[i].max_val[c] = t_stats[t][i].max_val[c];
+            }
+        }
+        
+        // Merge seam (only upper triangle matters)
+        for (int u = 0; u < actual_num_sp; u++) 
+        {
+            for (int v = u + 1; v < actual_num_sp; v++) 
             {
-                int down_lbl = label_down_ptr[x];
-                if (lbl != down_lbl && down_lbl >= 0 && down_lbl < actual_num_sp) 
-                {
-                    int u = std::min(lbl, down_lbl);
-                    int v = std::max(lbl, down_lbl);
-                    raw_edges.push_back((uint32_t(u) << 16) | uint32_t(v));
-                }
+                int idx = u * actual_num_sp + v;
+                seam_flat[idx].sum_dl += t_seam[t][idx].sum_dl;
+                seam_flat[idx].sum_da += t_seam[t][idx].sum_da;
+                seam_flat[idx].sum_db += t_seam[t][idx].sum_db;
+                seam_flat[idx].count += t_seam[t][idx].count;
             }
         }
     }
     
-    // Normalize nodes (using multiplication for speed)
+    // Normalize nodes
     for (int i = 0; i < actual_num_sp; i++) 
     {
         if (nodes[i].count > 0) 
@@ -212,42 +322,131 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         }
     }
     
-    // Sort and deduplicate raw edges
-    std::sort(raw_edges.begin(), raw_edges.end());
-    raw_edges.erase(std::unique(raw_edges.begin(), raw_edges.end()), raw_edges.end());
-
-    // Build unique edges 
+    // --- Temporal smoothing of seam distances ---
+    // Blend current boundary distances with previous frame to reduce flickering
+    int seam_total = actual_num_sp * actual_num_sp;
+    bool has_prev = (m_prev_seam_size == actual_num_sp && !m_prev_seam_dl.empty());
+    
+    const float alpha = 0.6f; // Current frame weight (0.6 = moderate smoothing)
+    const float beta = 1.0f - alpha;
+    
+    if (has_prev) 
+    {
+        for (int u = 0; u < actual_num_sp; u++) 
+        {
+            for (int v = u + 1; v < actual_num_sp; v++) 
+            {
+                int idx = u * actual_num_sp + v;
+                auto& sa = seam_flat[idx];
+                
+                if (sa.count > 0 && m_prev_seam_count[idx] > 0) 
+                {
+                    // Normalize current, blend with previous normalized values
+                    float inv_cnt = 1.0f / sa.count;
+                    float cur_dl = sa.sum_dl * inv_cnt;
+                    float cur_da = sa.sum_da * inv_cnt;
+                    float cur_db = sa.sum_db * inv_cnt;
+                    
+                    // Blend: store blended normalized values back
+                    float blended_dl = alpha * cur_dl + beta * m_prev_seam_dl[idx];
+                    float blended_da = alpha * cur_da + beta * m_prev_seam_da[idx];
+                    float blended_db = alpha * cur_db + beta * m_prev_seam_db[idx];
+                    
+                    // Write back as sum with count=1 so edge builder sees normalized values
+                    sa.sum_dl = blended_dl;
+                    sa.sum_da = blended_da;
+                    sa.sum_db = blended_db;
+                    sa.count = 1;
+                    
+                    m_prev_seam_dl[idx] = blended_dl;
+                    m_prev_seam_da[idx] = blended_da;
+                    m_prev_seam_db[idx] = blended_db;
+                    m_prev_seam_count[idx] = 1;
+                }
+                else if (sa.count > 0) 
+                {
+                    // No previous data for this edge, just normalize and cache
+                    float inv_cnt = 1.0f / sa.count;
+                    m_prev_seam_dl[idx] = sa.sum_dl * inv_cnt;
+                    m_prev_seam_da[idx] = sa.sum_da * inv_cnt;
+                    m_prev_seam_db[idx] = sa.sum_db * inv_cnt;
+                    m_prev_seam_count[idx] = 1;
+                    sa.sum_dl = m_prev_seam_dl[idx];
+                    sa.sum_da = m_prev_seam_da[idx];
+                    sa.sum_db = m_prev_seam_db[idx];
+                    sa.count = 1;
+                }
+                else 
+                {
+                    m_prev_seam_count[idx] = 0;
+                }
+            }
+        }
+    } 
+    else 
+    {
+        // First frame or dimension change: initialize cache
+        m_prev_seam_dl.assign(seam_total, 0);
+        m_prev_seam_da.assign(seam_total, 0);
+        m_prev_seam_db.assign(seam_total, 0);
+        m_prev_seam_count.assign(seam_total, 0);
+        
+        for (int u = 0; u < actual_num_sp; u++) 
+        {
+            for (int v = u + 1; v < actual_num_sp; v++) 
+            {
+                int idx = u * actual_num_sp + v;
+                auto& sa = seam_flat[idx];
+                if (sa.count > 0) 
+                {
+                    float inv_cnt = 1.0f / sa.count;
+                    m_prev_seam_dl[idx] = sa.sum_dl * inv_cnt;
+                    m_prev_seam_da[idx] = sa.sum_da * inv_cnt;
+                    m_prev_seam_db[idx] = sa.sum_db * inv_cnt;
+                    m_prev_seam_count[idx] = 1;
+                    sa.sum_dl = m_prev_seam_dl[idx];
+                    sa.sum_da = m_prev_seam_da[idx];
+                    sa.sum_db = m_prev_seam_db[idx];
+                    sa.count = 1;
+                }
+            }
+        }
+        m_prev_seam_size = actual_num_sp;
+    }
+    
+    // Build edges from flat seam array (scan upper triangle only)
     std::vector<SpEdge> edges;
-    edges.reserve(raw_edges.size());
+    edges.reserve(actual_num_sp * 6);
     
     float w_col = m_weight_color.load();
     float w_tex = m_weight_texture.load();
     float inv_scale_l = 100.0f / 255.0f;
 
-    for (uint32_t e : raw_edges) 
+    for (int u = 0; u < actual_num_sp; u++) 
     {
-        int u = e >> 16;
-        int v = e & 0xFFFF;
-        
-        // Euclidean distance of features
-        // OpenCV's 8-bit Lab space scales L by 255/100. We must unscale dl 
-        // to get a perceptually uniform Euclidean distance (Delta E 76).
-        float dl = (nodes[u].l - nodes[v].l) * inv_scale_l;
-        float da = nodes[u].a - nodes[v].a;
-        float db = nodes[u].b - nodes[v].b;
-        
-        float hist_dist_sq = 0;
-        for(int b=0; b<4; ++b) 
+        for (int v = u + 1; v < actual_num_sp; v++) 
         {
-            float dbin = nodes[u].bins[b] - nodes[v].bins[b];
-            hist_dist_sq += dbin * dbin;
+            const auto& sa = seam_flat[u * actual_num_sp + v];
+            if (sa.count == 0) continue;
+            
+            float inv_cnt = 1.0f / sa.count;
+            float avg_dl = sa.sum_dl * inv_cnt * inv_scale_l;
+            float avg_da = sa.sum_da * inv_cnt;
+            float avg_db = sa.sum_db * inv_cnt;
+            
+            float color_dist = std::sqrt(avg_dl*avg_dl + avg_da*avg_da + avg_db*avg_db);
+            
+            float hist_dist_sq = 0;
+            for(int b=0; b<4; ++b) 
+            {
+                float dbin = nodes[u].bins[b] - nodes[v].bins[b];
+                hist_dist_sq += dbin * dbin;
+            }
+            
+            float tex_dist = std::sqrt(hist_dist_sq);
+            float weight = (w_col * color_dist) + (w_tex * tex_dist);
+            edges.push_back({u, v, weight});
         }
-        
-        float color_dist = std::sqrt(dl*dl + da*da + db*db);
-        float tex_dist = std::sqrt(hist_dist_sq);
-        
-        float weight = (w_col * color_dist) + (w_tex * tex_dist);
-        edges.push_back({u, v, weight});
     }
     
     // Sort edges by weight
@@ -293,6 +492,15 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             parent[r_u] = r_v;
             comp_size[r_v] += comp_size[r_u];
             internal_diff[r_v] = std::max({internal_diff[r_v], internal_diff[r_u], edge.weight});
+            
+            // Merge Stats
+            stats[r_v].count += stats[r_u].count;
+            for(int c=0; c<4; c++) {
+                stats[r_v].sum[c] += stats[r_u].sum[c];
+                stats[r_v].sq_sum[c] += stats[r_u].sq_sum[c];
+                if(stats[r_u].min_val[c] < stats[r_v].min_val[c]) stats[r_v].min_val[c] = stats[r_u].min_val[c];
+                if(stats[r_u].max_val[c] > stats[r_v].max_val[c]) stats[r_v].max_val[c] = stats[r_u].max_val[c];
+            }
         }
     }
     
@@ -301,6 +509,11 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     {
         parent[i] = find_parent(i);
     }
+    
+    // Save state for async stats override
+    m_cached_stats = std::move(stats);
+    m_cached_parent = parent;
+    m_cached_labels = labels_mat.clone();
     
     double t_rag = (double)cv::getTickCount();
 
@@ -371,16 +584,46 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     }
 }
 
-void ProcessorSEEDS::getPixStats(AnalysisData& data) {
-    if (m_color_src.empty()) return;
+void ProcessorSEEDS::getPixStats(AnalysisData& data) 
+{
+    if (m_cached_labels.empty()) return;
 
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
+    data.layer_names = m_cached_names;
+    data.pix_channel_stats.assign(data.ncontours, std::vector<PixStats>(m_cached_names.size()));
     
-    cv::UMat color_clone = m_color_src.clone();
-    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
-    
-    measureStats(data, layers, names);
+    for (int i = 0; i < (int)data.ncontours; i++) 
+    {
+        int c_idx = data.contour_idx[i];
+        if (data.contours[c_idx].empty()) continue;
+        
+        cv::Point pt = data.contours[c_idx].at<cv::Point>(0);
+        pt.x = std::clamp(pt.x, 0, m_cached_labels.cols - 1);
+        pt.y = std::clamp(pt.y, 0, m_cached_labels.rows - 1);
+        
+        int lbl = m_cached_labels.at<int>(pt.y, pt.x);
+        if (lbl >= 0 && lbl < (int)m_cached_parent.size()) 
+        {
+            int p_lbl = m_cached_parent[lbl];
+            const auto& s = m_cached_stats[p_lbl];
+            for (size_t c = 0; c < m_cached_names.size(); c++) 
+            {
+                auto& ps = data.pix_channel_stats[i][c];
+                ps.count = s.count;
+                ps.sum = s.sum[c];
+                ps.dev_sum = s.sq_sum[c];
+                ps.min = s.min_val[c];
+                ps.max = s.max_val[c];
+                
+                if (ps.count > 0) 
+                {
+                    ps.mean = ps.sum / ps.count;
+                    double mean_sq = ps.dev_sum / ps.count;
+                    ps.variance = mean_sq - (ps.mean * ps.mean);
+                    if(ps.variance < 0) ps.variance = 0;
+                }
+            }
+        }
+    }
 }
 
 void ProcessorSEEDS::analyzeAsync(
@@ -392,21 +635,50 @@ void ProcessorSEEDS::analyzeAsync(
 {
     if (m_threshold_output.empty() || !m_main_pool) return;
     
-    // Optimization: MOVE data instead of cloning
     cv::UMat threshold_clone = std::move(m_threshold_output);
-    cv::UMat color_src = std::move(m_color_src);
+    cv::Mat labels_mat = m_cached_labels;
+    std::vector<SpStats> stats = m_cached_stats;
+    std::vector<int> parent = m_cached_parent;
+    std::vector<std::string> names = m_cached_names;
     
-    int mode = m_color_mode.load();
-    
-    m_main_pool->enqueue([this, threshold_clone, color_src, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
+    m_main_pool->enqueue([this, threshold_clone, labels_mat, stats, parent, names, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
         AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
         
-        if (!color_src.empty()) {
-            std::vector<cv::UMat> layers;
-            std::vector<std::string> names;
+        data.layer_names = names;
+        data.pix_channel_stats.assign(data.ncontours, std::vector<PixStats>(names.size()));
+        
+        for (int i = 0; i < (int)data.ncontours; i++) 
+        {
+            int c_idx = data.contour_idx[i];
+            if (data.contours[c_idx].empty()) continue;
             
-            computeFeatureLayers(color_src, mode, layers, names);
-            measureStats(data, layers, names);
+            cv::Point pt = data.contours[c_idx].at<cv::Point>(0);
+            pt.x = std::clamp(pt.x, 0, labels_mat.cols - 1);
+            pt.y = std::clamp(pt.y, 0, labels_mat.rows - 1);
+            
+            int lbl = labels_mat.at<int>(pt.y, pt.x);
+            if(lbl >= 0 && lbl < (int)parent.size()) 
+            {
+                int p_lbl = parent[lbl];
+                const auto& s = stats[p_lbl];
+                for (size_t c = 0; c < names.size(); c++) 
+                {
+                    auto& ps = data.pix_channel_stats[i][c];
+                    ps.count = s.count;
+                    ps.sum = s.sum[c];
+                    ps.dev_sum = s.sq_sum[c];
+                    ps.min = s.min_val[c];
+                    ps.max = s.max_val[c];
+                    
+                    if (ps.count > 0) 
+                    {
+                        ps.mean = ps.sum / ps.count;
+                        double mean_sq = ps.dev_sum / ps.count;
+                        ps.variance = mean_sq - (ps.mean * ps.mean);
+                        if(ps.variance < 0) ps.variance = 0;
+                    }
+                }
+            }
         }
         
         if (onComplete) onComplete(data);

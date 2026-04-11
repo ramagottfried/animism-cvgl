@@ -24,10 +24,23 @@ public:
         
     std::vector<Parameter> getParameters() override;
 
+    struct SpStats {
+        double count = 0;
+        double sum[4] = {0,0,0,0};
+        double sq_sum[4] = {0,0,0,0};
+        double min_val[4] = {999999, 999999, 999999, 999999};
+        double max_val[4] = {-999999, -999999, -999999, -999999};
+    };
+
 private:
-    // Internal Output
     cv::UMat m_threshold_output;
     cv::UMat m_color_src;
+    
+    // Cached Stats for Async
+    std::vector<SpStats> m_cached_stats;
+    std::vector<int> m_cached_parent;
+    cv::Mat m_cached_labels;
+    std::vector<std::string> m_cached_names;
     
     // Parameters
     std::atomic<int> m_color_mode{2};
@@ -48,4 +61,10 @@ private:
     int m_cached_num_levels = 0;
     
     cv::Ptr<cv::ximgproc::SuperpixelSEEDS> m_seeds;
+    cv::Ptr<cv::CLAHE> m_clahe;
+    
+    // Temporal smoothing: previous frame's normalized seam distances
+    std::vector<float> m_prev_seam_dl, m_prev_seam_da, m_prev_seam_db;
+    std::vector<int> m_prev_seam_count;
+    int m_prev_seam_size = 0;
 };
