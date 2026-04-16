@@ -2,9 +2,19 @@
 
 (
 
-/** Server setup **/
+/** Lua Server setup **/
+/*
+
+the lua server setup is controlled from lua in another app. this sytem will be used by multiple projects,
+as a base framework for handling ids, etc.
+but for now just using a monolithic script to see everything together,
+abstract later.
+
+*/
+
 
 var udp_port = 9999; // << make sure this matches the config.json
+var send_to_port = 8888; // Port to send OSC messages to (e.g., for CVGL)
 
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
@@ -36,11 +46,17 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 ~nOuts = m.options.numOutputBusChannels; // hardware output channels
 ~nIns = m.options.numInputBusChannels; // hardware input channels
 */
+~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
 
 // stop server completely with cmd-.
 CmdPeriod.removeAll;
 CmdPeriod.add({
     "Cmd-. pressed. Quitting server instance.".postln;
+    
+    if(~sampManager.notNil) {
+        ~sampManager.freeAll;
+    };
+    
     if(Server.named.includesKey(\myServer)) {
         Server.named[\myServer].quit;
     }
@@ -52,7 +68,7 @@ CmdPeriod.add({
 /** Bus and Node ID definitions **/ 
 
 // set persistent node and bus ids for synths
-// be sure to mirror this in sc_id_bus_defs.lua
+// ***>>> be sure to mirror this in sc_id_bus_defs.lua <<<***
 // also be sure that the bus numbers take into account the number of channels of the synths
 // and that the min bus number is greater that the hardware IO channel count
 ~id_bus_defs = (
@@ -86,11 +102,8 @@ CmdPeriod.add({
     106  // Spare 2
 ];
 
-
-
-
 m.waitForBoot({
-    NetAddr("127.0.0.1", 8888).sendBundle(0, ["/sc/reset", m.addr.port]);
+    NetAddr("127.0.0.1", send_to_port).sendBundle(0, ["/sc/reset", m.addr.port]);
     m.sync;
 
     m.freeAll; 
@@ -99,7 +112,8 @@ m.waitForBoot({
     // Load the SeqLib library file
     {
         // scoped for sc var at tope of fn rule
-        var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
+        //var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
+        var libPath = "/Users/rgottfri/Documents/SuperCollider/lib/SeqLib.scd";
         if(File.exists(libPath), {
             libPath.load; // Executes the file, populating ~seqLib
         }, {
@@ -134,18 +148,28 @@ m.waitForBoot({
     };
     m.sync; 
 
+
+    //load sample library and create lookup table
+
+    ~tr808SamplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+    ~sampManager = SampleManager(~tr808SamplePath, m, 1);
+
+    ~sampManager.sendOSCMap("127.0.0.1", send_to_port, "/sampleMap");
+    m.sync;
+
+    ~sampManager.print();
+
+
     // reusable output mapping, out, and busses as per sendIDs
+    // Iterate over the static array at compile time to create static Out.ar nodes in synthdefs.
     ~synthOutputWrapper = { |sig|
-        ~seqLib.makeOutputMapped(
-            sig, 
-            \auxAmpBuf.kr(0), 
-            ~bAuxBusMap.bufnum, 
-            ~sendIDs.size
-        );
+        ~sendIDs.do { |bus, i|
+            var amp = Index.kr(\auxAmpBuf.kr(0), i);
+            Out.ar(bus, sig * amp);
+        };
     };
 
     // Synth Defs
-
     SynthDef(\sineSlider, {
 
         var driverGate, freqSig, ampSig, sig;
@@ -161,14 +185,78 @@ m.waitForBoot({
         
     }).add;
 
+    SynthDef(\playFile, {
+        var sig = PlayBuf.ar(1, \bufNum.kr(0), BufRateScale.kr(\bufNum.kr(0)), doneAction: 2);
+        ~synthOutputWrapper.value(sig * \amp.kr(1));
+    }).add;
+
+    SynthDef(\granubuf, {
+
+        // could add global amp
+        var sig, trig, calcDur, playDur, panPos;
+
+        var numChans = ~nOuts; // for now we assume granubuf uses the main outs
+        var ampArray;
+
+        // main envelope drivers
+        var driverGate, trigRateSig, durSig, overlapSig, rateSig, posSig, bufSig, shapeXSig, shapeYSig, ampSig, panSig;
+        # driverGate, trigRateSig, durSig, overlapSig, rateSig, posSig, bufSig, shapeXSig, shapeYSig, ampSig, panSig = ~seqLib.makePhasorDriverAndParams(
+            \macroDur.kr(1), \loop.kr(0), \t_trig.tr(1),
+            [\trigRateTimeBuf.kr(0), \trigRateValBuf.kr(0), \trigRateSlideBuf.kr(0), \trigRateScale.kr(1).lag(0.1), \trigRateOffset.kr(0).lag(0.1)],
+            [\durTimeBuf.kr(0), \durValBuf.kr(0), \durSlideBuf.kr(0), \durScale.kr(0).lag(0.1), \durOffset.kr(100).lag(0.1)],
+            [\overlapTimeBuf.kr(0), \overlapValBuf.kr(0), \overlapSlideBuf.kr(0), \overlapScale.kr(1).lag(0.1), \overlapOffset.kr(0).lag(0.1)],
+            [\rateTimeBuf.kr(0), \rateValBuf.kr(0), \rateSlideBuf.kr(0), \rateScale.kr(0).lag(0.1), \rateOffset.kr(1).lag(0.1)],
+            [\posTimeBuf.kr(0), \posValBuf.kr(0), \posSlideBuf.kr(0), \posScale.kr(0).lag(0.1), \posOffset.kr(1).lag(0.1)],
+            [\bufTimeBuf.kr(0), \bufValBuf.kr(0), \bufSlideBuf.kr(0), \bufScale.kr(1), \bufOffset.kr(0)],
+            [\shapeXTimeBuf.kr(0), \shapeXValBuf.kr(0), \shapeXSlideBuf.kr(0), \shapeXScale.kr(0).lag(0.1), \shapeXOffset.kr(1).lag(0.1)],
+            [\shapeYTimeBuf.kr(0), \shapeYValBuf.kr(0), \shapeYSlideBuf.kr(0), \shapeYScale.kr(0).lag(0.1), \shapeYOffset.kr(1).lag(0.1)],
+            [\ampTimeBuf.kr(0), \ampValBuf.kr(0), \ampSlideBuf.kr(0), \ampScale.kr(0).lag(0.01), \ampOffset.kr(1).lag(0.01)],
+            [\panTimeBuf.kr(0), \panValBuf.kr(0), \panSlideBuf.kr(0), \panScale.kr(1).lag(0.01), \panOffset.kr(0).lag(0.01)]
+        );
+        
+        
+        trig = Impulse.ar(1.0 / trigRateSig);
+        
+        calcDur = overlapSig / trigRateSig;
+        playDur = Select.ar(overlapSig > 0, [durSig, calcDur]);
+
+        // Panning Logic
+        // for now simple panning... to do make this more modular
+        // pan amplitutes * ampSig for panned channel-wise amps
+        ampArray = Array.fill(numChans, { |i| 
+            var dist = (panSig - i).abs;
+            (1 - dist).max(0) * ampSig;
+        });
+        
+        // Call GranuBuf
+        sig = GranuBuf.ar(
+            numChannels: numChans,
+            trig: trig,
+            dur: playDur,
+            sndbuf: bufSig,
+            rate: rateSig,
+            pos: posSig,
+            envBuf: \envBuf.kr(0), // 0=buffer/hanning, 1=beta, 2=cos shaper
+            maxGrains: \maxGrains.kr(64),
+            envMode: \envMode.kr(0), // 0 is beta dist
+            shapeX: shapeXSig,
+            shapeY: shapeYSig,
+            amps: ampArray
+        );
+        
+        sig = sig * driverGate; // add global amp here also?
+        ~synthOutputWrapper.value(sig);
+
+    }).add;
 
 
     SynthDef(\reverb, {
-        arg out=0, in=100, roomSize=0.5, damping=0.5, mix=0.5;
+        arg out=0, in=100, roomSize=0.85, damping=0.2, mix=1.0, gain=2.0; // Added gain stage
         var sig;
         sig = In.ar(in, 2);
-        sig = FreeVerb.ar(sig, roomSize, damping, mix);
-        Out.ar(out, sig);
+        // FreeVerb2 is a true stereo reverb, making it much wider/more present
+        sig = FreeVerb2.ar(sig[0], sig[1], mix, roomSize, damping);
+        Out.ar(out, sig * gain);
     }).add;
 
     m.sync;
@@ -181,12 +269,13 @@ m.waitForBoot({
     ~reverb = Synth.basicNew(\reverb, m, ~id_bus_defs[\reverb][\id]);
     m.sync;
 
-    m.sendBundle(0.2, ~reverb.newMsg(1, [
+    m.sendBundle(0.2, ~reverb.newMsg(1, [ // Use 'm' directly to target the default group safely
         \out, ~id_bus_defs[\reverb][\outBus],
         \in, ~id_bus_defs[\reverb][\inBus],
-        \roomSize, 0.5,
-        \damping, 0.5,
-        \mix, 1.0
+        \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
+        \damping, 0.2,
+        \mix, 1.0,
+        \gain, 2.0 // Boost wet signal
     ], \addToTail));    
     m.sync;
 
@@ -194,6 +283,84 @@ m.waitForBoot({
     "Ready.".postln;
 });
 )
+
+m.plotTree;
+m.queryAllNodes(true);
+// =========================================================================
+// GRANUBUF MOUSE CONTROL TEST
+// =========================================================================
+(
+fork {
+    // 1. Load a sound file
+
+    ~path = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+    // Platform.resourceDir +/+ "sounds";
+    
+    ~manager = SampleManager(~path, m, 1);
+    m.sync;
+
+    //~testBuf = Buffer.read(m, Platform.resourceDir +/+ "sounds/a11wlk01.wav");
+    
+    // 2. Create a routing buffer so we can actually hear the output!
+    // ~sendIDs has 5 destinations. Keep the dry signal at 1.0, push reverb send to 0.8!
+    ~testRoute = Buffer.sendCollection(m, [1.0, 0.0, 0, 0, 0]);
+    m.sync;
+
+    // 3. Start the GranuBuf Synth
+    ~testGranu = Synth(\granubuf, [
+
+        \bufOffset, ~manager.atIndex(0).bufnum, // Default to first buffer, will be mapped to mouse
+        \auxAmpBuf, ~testRoute.bufnum, // Send to main outputs!
+        \loop, 1, 
+        \macroDur, 1, 
+        \t_trig, 1,
+        
+        // Set all scales to 0 so we bypass the buffer sequences
+        \trigRateScale, 0, \durScale, 0, \overlapScale, 0,
+        \rateScale, 0, \posScale, 0, \bufScale, 0,
+        \shapeXScale, 0, \shapeYScale, 0, \aScale, 0, \panScale, 0,
+        
+        // Use offsets for our static or mapped parameters
+        \aOffset, 0.5,
+        \overlapOffset, 0,
+        \shapeXOffset, 2, \shapeYOffset, 2, // Beta dist shape
+        \envMode, 1, // 1 = beta distribution
+        
+        // Initial parameter values (will be mapped below)
+        \durOffset, 0.1,
+        \rateOffset, 1,
+        \trigRateOffset, 20 // Fixed grain density since MouseY will control buffer index
+    ]);
+
+    // 4. Create control buses for Mouse/LFO mapping
+    ~busMouseX = Bus.control(m, 1);
+    ~busMouseY = Bus.control(m, 1);
+    ~busLFO = Bus.control(m, 1);
+    m.sync;
+
+    // 5. Run a control Synth to read Mouse/LFO and write to the buses
+    ~mouseSynth = { 
+        var sampleIndex = MouseY.kr(0, ~manager.array.size - 0.01);
+        var bufNum = Index.kr(~manager.lookupBufNum, sampleIndex);
+        Out.kr(~busMouseX, MouseX.kr(0.0, 1.0)); // X controls file position
+        Out.kr(~busMouseY, bufNum); // Y controls the buffer index via lookup table!
+        Out.kr(~busLFO, LFNoise1.kr(0.2).range(0.0, 1.0)); // Slow LFO for sample-accurate panning
+    }.play(m, addAction: \addBefore);
+    m.sync;
+
+    // 6. Map the GranuBuf synth parameters to our control buses
+    ~testGranu.map(\posOffset, ~busMouseX);
+    ~testGranu.map(\bufOffset, ~busMouseY);
+    ~testGranu.map(\panOffset, ~busLFO);
+
+    "GranuBuf test with Mouse Control is now running!".postln;
+};
+)
+
+
+
+
+
 
 
 (

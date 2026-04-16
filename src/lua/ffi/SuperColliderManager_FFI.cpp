@@ -142,6 +142,32 @@ static int l_sc_clearPersistentID(lua_State *L)
   return 0;
 }
 
+static int l_sc_getSampleBufferIdByName(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *name = luaL_checkstring(L, 2);
+  int bufId = mgr->getSampleBufferIdByName(name);
+  lua_pushinteger(L, bufId);
+  return 1;
+}
+
+static int l_sc_getSampleBufferIdByIndex(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int index = luaL_checkinteger(L, 2);
+  int bufId = mgr->getSampleBufferIdByIndex(index);
+  lua_pushinteger(L, bufId);
+  return 1;
+}
+
+static int l_sc_getSampleBufferCount(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int count = mgr->getSampleBufferCount();
+  lua_pushinteger(L, count);
+  return 1;
+}
+
 static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"nextID", l_sc_nextID},
                                              {"timestamp", l_sc_timestamp},
@@ -154,6 +180,9 @@ static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"nextRingID", l_sc_nextRingID},
                                              {"allocBuffer", l_sc_allocBuffer},
                                              {"clearAllNodes", l_sc_clearAllNodes},
+                                             {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},
+                                             {"getSampleBufferIdByIndex", l_sc_getSampleBufferIdByIndex},
+                                             {"getSampleBufferCount", l_sc_getSampleBufferCount},
                                              {NULL, NULL}};
 
 void SuperColliderManager_FFI::init(lua_State *L)

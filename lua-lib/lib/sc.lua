@@ -346,6 +346,7 @@ function M.kill(output, id)
         node_id, is_new = sc:persistentID(id, false)
         if is_new then
             printc("red", "[sc.lua] Error: M.kill: persistent key '" .. id .. "' not found")
+            printc("red", "This means the Lua script already forgot about this synth, so no n_free will be sent.")
             return
         end
         -- Clean up client-side persistence immediately

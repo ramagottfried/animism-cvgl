@@ -74,10 +74,13 @@ int SuperColliderManager::getNextId()
 
 std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &key, bool createIfMissing)
 {
-  auto it = persistentNodes.find(key);
-  if (it != persistentNodes.end())
   {
-    return {it->second, false};
+    std::lock_guard<std::mutex> lock(managerMutex);
+    auto it = persistentNodes.find(key);
+    if (it != persistentNodes.end())
+    {
+      return {it->second, false};
+    }
   }
 
   if (!createIfMissing)
@@ -85,10 +88,18 @@ std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &ke
     return {-1, false};
   }
 
-  // Create new using normal allocator (which marks it used)
+  // Create new using normal allocator (which acquires the lock internally)
   int id = getNextId();
+
+  std::lock_guard<std::mutex> lock(managerMutex);
+  // Double-check in case another thread inserted it while we were unlocked
+  auto it = persistentNodes.find(key);
+  if (it != persistentNodes.end())
+  {
+    return {it->second, false};
+  }
+
   persistentNodes[key] = id;
-  return {id, true};
   return {id, true};
 }
 
@@ -110,6 +121,7 @@ void SuperColliderManager::clearPersistentID(const std::string &key)
 
 float SuperColliderManager::getPersistentValue(const std::string &key, float defaultValue)
 {
+  std::lock_guard<std::mutex> lock(managerMutex);
   auto it = persistentValues.find(key);
   if (it != persistentValues.end())
   {
@@ -146,20 +158,6 @@ void SuperColliderManager::registerNode(int id, const std::string &type, int dur
   activeNodes[id] = {id, type, std::chrono::steady_clock::now(),
                      std::chrono::milliseconds(durationMs)};
 }
-
-// -----------------------------------------------------------------------------
-// HELPER: Private implementation of onNodeEnd logic (NO LOCKING)
-// This is called by:
-// 1. processInputBundle -> onNodeEnd (public) -> needs lock
-// 2. runJanitor -> collects IDs with lock -> calls onNodeEnd (public) -> needs lock
-// Wait, if I make onNodeEnd lock, I don't need a private helper if I don't call it recursively.
-// runJanitor collects IDs (lock), unlocks, then calls onNodeEnd (lock). SAFE.
-// signalNodeEnd calls onNodeEnd (lock). SAFE.
-// processInputBundle calls onNodeEnd (lock). SAFE.
-// So onNodeEnd just needs to lock and do the work.
-
-// The issue was the previous failed edit left dangling braces and code fragments.
-// I will rewrite onNodeEnd and runJanitor cleanly.
 
 void SuperColliderManager::onNodeEnd(int id)
 {
@@ -321,6 +319,24 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
            // std::cout << "[SuperColliderManager] /n_go detected for Node " << nodeID << std::endl;
       }
   }
+
+  if (bundle.addressExists("/sampleMap"))
+  {
+    const auto &args = bundle.getMap().at("/sampleMap");
+    if (args.size() >= 2)
+    {
+      std::string bufName = args[0].get<std::string>();
+      int bufId = args[1].getInt();
+      std::lock_guard<std::mutex> lock(managerMutex);
+      bufferNameMap[bufName] = bufId;
+
+      auto pos = std::lower_bound(bufferIndexMap.begin(), bufferIndexMap.end(), bufId);
+      bufferIndexMap.insert(pos, bufId);
+
+      //std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID " << bufId << std::endl;
+    }
+  }
+
 }
 
 size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char> &buffer)
@@ -464,6 +480,8 @@ void SuperColliderManager::clearAllNodes()
   persistentNodes.clear();
   nodeResources.clear();
   
+  bufferNameMap.clear();
+
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
   std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
@@ -473,4 +491,31 @@ void SuperColliderManager::clearAllNodes()
   currentBufferId = m_minBufferId;
   
   std::cout << "[SuperColliderManager] Cleared all node state" << std::endl;
+}
+
+int SuperColliderManager::getSampleBufferIdByName(const std::string &name) const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  auto it = bufferNameMap.find(name);
+  if (it != bufferNameMap.end())
+  {
+    return it->second;
+  }
+  return 0; // zero buffer is silent
+}
+
+int SuperColliderManager::getSampleBufferIdByIndex(int index) const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  if (index >= 0 && index < bufferIndexMap.size())
+  {
+    return bufferIndexMap[index];
+  }
+  return 0; // zero buffer is silent
+} 
+
+int SuperColliderManager::getSampleBufferCount() const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  return bufferIndexMap.size();
 }

@@ -58,6 +58,11 @@ private:
   int currentBufferId;
   std::vector<bool> bufferAllocationMap;
 
+
+  // Log buffer names from SC, used for lookup by name
+  std::unordered_map<std::string, int> bufferNameMap;
+  std::vector<int> bufferIndexMap; // lookup by index for simple sample bank switching
+
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
 
@@ -126,6 +131,11 @@ public:
    * Call this when an /n_end message is received from scsynth.
    */
   void onNodeEnd(int id);
+
+
+  int getSampleBufferIdByName(const std::string &name) const;
+  int getSampleBufferIdByIndex(int index) const;
+  int getSampleBufferCount() const;
 
   /**
    * Process incoming OSC bundles from SuperCollider (e.g. /n_end).

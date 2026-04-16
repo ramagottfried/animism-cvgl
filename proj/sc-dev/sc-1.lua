@@ -1,6 +1,7 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
 local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
@@ -21,9 +22,9 @@ local prevPh = 0
 --- update() is called every frame.
 -- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
-    
-    
-    if nil and source == "timer" then
+        
+    if source == "timer" then
+        
         local pc = prevPh
         local trigger = 0
         local nextPh = cueTime % 1.0
@@ -32,6 +33,15 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         end
         prevPh = nextPh
         if trigger == 1 then
+
+            sc_lib.spawn(outputBundle, {
+                def = "playFile",
+                args = {
+                    bufNum = sc:getSampleBufferIdByName("rimshot"),                                    
+                    auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0.5 })
+                }
+            }) 
+--[[
             sc_lib.spawn(outputBundle, {
                 def = "sineSlider",
                 args = {
@@ -48,12 +58,13 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=1 })
                 }
             }) 
+--]]
         end
     end
              
     
     local debug = false
-    if source == "frame" then
+    if nil and source == "frame" then
 
         local noteOn = analysis:noteOn_idx()
         if #noteOn > 0 then
@@ -75,7 +86,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 })
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
                 --outputBundle:print()
-                debug = true
+                --debug = true
             end
                         
         end

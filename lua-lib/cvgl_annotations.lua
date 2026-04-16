@@ -121,6 +121,24 @@ function SuperColliderManager:allocBuffer(nodeID) end
 ---Call this when SC server restarts to resync state.
 function SuperColliderManager:clearAllNodes() end
 
+---Clear a persistent ID
+---@param nodeID integer
+function SuperColliderManager:clearPersistentID(nodeID) end
+
+---Get the buffer ID for a given name.
+---@param name string
+---@return integer
+function SuperColliderManager:getSampleBufferIdByName(name) end
+
+---Get the buffer ID for a given index.
+---@param index integer
+---@return integer
+function SuperColliderManager:getSampleBufferIdByIndex(index) end
+
+---Get the number of sample buffers.
+---@return integer
+function SuperColliderManager:getSampleBufferCount() end
+
 ---Global SuperCollider manager instance, injected from C++ at runtime.
 ---@type cvgl.SuperColliderManager
 sc = sc
