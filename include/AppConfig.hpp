@@ -9,10 +9,10 @@
 struct AppConfig {
     // OSC Settings
     int osc_receive_port = 8888;
-    int osc_send_port = 9999;
+    int osc_send_port = 9999; // General purpose OSC send port (e.g., sclang, Max/MSP)
     std::string osc_send_ip = "127.0.0.1";
-    int sc_port = 57120;
-    std::string sc_ip = "127.0.0.1";
+    int scsynth_port = -1;    // Special purpose port for scsynth, -1 means disabled
+    std::string scsynth_ip = "127.0.0.1";
 
     // Lua Settings
     std::string cue_directory;

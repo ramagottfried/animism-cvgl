@@ -1,5 +1,4 @@
 
-
 (
 
 /** Lua Server setup **/
@@ -13,8 +12,12 @@ abstract later.
 */
 
 
-var udp_port = 9999; // << make sure this matches the config.json
-var send_to_port = 8888; // Port to send OSC messages to (e.g., for CVGL)
+var udp_port = 9999; // << make sure this matches the config.json for send to from lua
+var send_to_port = 8888; // Port to send OSC messages to i.e. cvgl server
+
+NetAddr.langPort;
+// maybe make new udp listener with manually set port, to make clean config with cvgl
+
 
 // 1. Clean up Language-side Hooks
 ServerTree.removeAll;
@@ -38,6 +41,16 @@ Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 m.dumpOSC(0);
 //m.plotTree;
 
+// Increase real-time memory from 8MB to 256MB
+m.options.memSize = 8192 * 32; 
+
+// Increase max active synths/groups from 1024 to 16384
+m.options.maxNodes = 1024 * 16; 
+
+// Increase wire buffers (needed if synths have complex routing)
+m.options.numWireBufs = 1024;
+
+// -------------------------------------------------------------
 // Audio Bus Setup
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
@@ -102,6 +115,7 @@ CmdPeriod.add({
     106  // Spare 2
 ];
 
+~bootServer = {
 m.waitForBoot({
     NetAddr("127.0.0.1", send_to_port).sendBundle(0, ["/sc/reset", m.addr.port]);
     m.sync;
@@ -200,24 +214,24 @@ m.waitForBoot({
 
         // main envelope drivers
         var driverGate, trigRateSig, durSig, overlapSig, rateSig, posSig, bufSig, shapeXSig, shapeYSig, ampSig, panSig;
-        # driverGate, trigRateSig, durSig, overlapSig, rateSig, posSig, bufSig, shapeXSig, shapeYSig, ampSig, panSig = ~seqLib.makePhasorDriverAndParams(
+          # driverGate, trigRateSig, durSig, overlapSig, rateSig, posSig, bufSig, shapeXSig, shapeYSig, ampSig, panSig = ~seqLib.makePhasorDriverAndParams(
             \macroDur.kr(1), \loop.kr(0), \t_trig.tr(1),
-            [\trigRateTimeBuf.kr(0), \trigRateValBuf.kr(0), \trigRateSlideBuf.kr(0), \trigRateScale.kr(1).lag(0.1), \trigRateOffset.kr(0).lag(0.1)],
-            [\durTimeBuf.kr(0), \durValBuf.kr(0), \durSlideBuf.kr(0), \durScale.kr(0).lag(0.1), \durOffset.kr(100).lag(0.1)],
-            [\overlapTimeBuf.kr(0), \overlapValBuf.kr(0), \overlapSlideBuf.kr(0), \overlapScale.kr(1).lag(0.1), \overlapOffset.kr(0).lag(0.1)],
-            [\rateTimeBuf.kr(0), \rateValBuf.kr(0), \rateSlideBuf.kr(0), \rateScale.kr(0).lag(0.1), \rateOffset.kr(1).lag(0.1)],
-            [\posTimeBuf.kr(0), \posValBuf.kr(0), \posSlideBuf.kr(0), \posScale.kr(0).lag(0.1), \posOffset.kr(1).lag(0.1)],
-            [\bufTimeBuf.kr(0), \bufValBuf.kr(0), \bufSlideBuf.kr(0), \bufScale.kr(1), \bufOffset.kr(0)],
-            [\shapeXTimeBuf.kr(0), \shapeXValBuf.kr(0), \shapeXSlideBuf.kr(0), \shapeXScale.kr(0).lag(0.1), \shapeXOffset.kr(1).lag(0.1)],
-            [\shapeYTimeBuf.kr(0), \shapeYValBuf.kr(0), \shapeYSlideBuf.kr(0), \shapeYScale.kr(0).lag(0.1), \shapeYOffset.kr(1).lag(0.1)],
-            [\ampTimeBuf.kr(0), \ampValBuf.kr(0), \ampSlideBuf.kr(0), \ampScale.kr(0).lag(0.01), \ampOffset.kr(1).lag(0.01)],
-            [\panTimeBuf.kr(0), \panValBuf.kr(0), \panSlideBuf.kr(0), \panScale.kr(1).lag(0.01), \panOffset.kr(0).lag(0.01)]
+            [\trigRateTimeBuf.kr(0),    \trigRateValBuf.kr(0),  \trigRateSlideBuf.kr(0),    \trigRateScale.kr(0).lag(0.1),  \trigRateOffset.kr(0).lag(0.1)],
+            [\durTimeBuf.kr(0),         \durValBuf.kr(0),       \durSlideBuf.kr(0),         \durScale.kr(0).lag(0.1),       \durOffset.kr(-1).lag(0.1)],
+            [\overlapTimeBuf.kr(0),     \overlapValBuf.kr(0),   \overlapSlideBuf.kr(0),     \overlapScale.kr(0).lag(0.1),   \overlapOffset.kr(0).lag(0.1)],
+            [\rateTimeBuf.kr(0),        \rateValBuf.kr(0),      \rateSlideBuf.kr(0),        \rateScale.kr(0).lag(0.1),      \rateOffset.kr(1).lag(0.1)],
+            [\posTimeBuf.kr(0),         \posValBuf.kr(0),       \posSlideBuf.kr(0),         \posScale.kr(0).lag(0.1),       \posOffset.kr(0).lag(0.1)],
+            [\bufTimeBuf.kr(0),         \bufValBuf.kr(0),       \bufSlideBuf.kr(0),         \bufScale.kr(0),                \bufOffset.kr(0)],
+            [\shapeXTimeBuf.kr(0),      \shapeXValBuf.kr(0),    \shapeXSlideBuf.kr(0),      \shapeXScale.kr(0).lag(0.1),    \shapeXOffset.kr(1).lag(0.1)],
+            [\shapeYTimeBuf.kr(0),      \shapeYValBuf.kr(0),    \shapeYSlideBuf.kr(0),      \shapeYScale.kr(0).lag(0.1),    \shapeYOffset.kr(1).lag(0.1)],
+            [\ampTimeBuf.kr(0),         \ampValBuf.kr(0),       \ampSlideBuf.kr(0),         \ampScale.kr(0).lag(0.01),      \ampOffset.kr(1).lag(0.01)],
+            [\panTimeBuf.kr(0),         \panValBuf.kr(0),       \panSlideBuf.kr(0),         \panScale.kr(0).lag(0.01),      \panOffset.kr(0.5).lag(0.01)]
         );
         
         
         trig = Impulse.ar(1.0 / trigRateSig);
         
-        calcDur = overlapSig / trigRateSig;
+        calcDur = overlapSig * trigRateSig;
         playDur = Select.ar(overlapSig > 0, [durSig, calcDur]);
 
         // Panning Logic
@@ -236,11 +250,12 @@ m.waitForBoot({
             sndbuf: bufSig,
             rate: rateSig,
             pos: posSig,
-            envBuf: \envBuf.kr(0), // 0=buffer/hanning, 1=beta, 2=cos shaper
-            maxGrains: \maxGrains.kr(64),
-            envMode: \envMode.kr(0), // 0 is beta dist
             shapeX: shapeXSig,
             shapeY: shapeYSig,
+            envBuf: \envBuf.kr(-1), 
+            envMode: \envMode.kr(1), // // 0=buffer/hanning, 1=beta, 2=cos shaper
+            loop: \grainLoop.kr(0),  // 0=No Loop (Default), 1=Loop grain read position inside buffer
+            maxGrains: \maxGrains.kr(64),
             amps: ampArray
         );
         
@@ -281,11 +296,33 @@ m.waitForBoot({
 
    
     "Ready.".postln;
-});
+
+}); // end waitForBoot
+}; // end ~bootServer function
+
+~osc_boot = OSCFunc({ | msg, time, addr, recvPort |
+     [msg, time, addr, recvPort].postln; 
+     ~bootServer.();
+    }, '/bootServer'); // create the OSCFunc
+
+~osc_getBuffers = OSCFunc({ | msg, time, addr, recvPort |
+//     [msg, time, addr, recvPort].postln; 
+     if(~sampManager.notNil) {
+        "Received /getBuffers message. Sending sample map to CVGL.".postln;
+        ~sampManager.sendOSCMap("127.0.0.1", send_to_port, "/sampleMap");
+     };
+    }, '/getBuffers');
+
 )
 
+~bootServer.();
+
+m.makeWindow;
+m.meter;
 m.plotTree;
 m.queryAllNodes(true);
+
+
 // =========================================================================
 // GRANUBUF MOUSE CONTROL TEST
 // =========================================================================
@@ -315,21 +352,11 @@ fork {
         \macroDur, 1, 
         \t_trig, 1,
         
-        // Set all scales to 0 so we bypass the buffer sequences
-        \trigRateScale, 0, \durScale, 0, \overlapScale, 0,
-        \rateScale, 0, \posScale, 0, \bufScale, 0,
-        \shapeXScale, 0, \shapeYScale, 0, \aScale, 0, \panScale, 0,
         
         // Use offsets for our static or mapped parameters
-        \aOffset, 0.5,
-        \overlapOffset, 0,
-        \shapeXOffset, 2, \shapeYOffset, 2, // Beta dist shape
-        \envMode, 1, // 1 = beta distribution
-        
+        \ampOffset, 0.5,
         // Initial parameter values (will be mapped below)
-        \durOffset, 0.1,
-        \rateOffset, 1,
-        \trigRateOffset, 20 // Fixed grain density since MouseY will control buffer index
+        \trigRateOffset, 0.5 // Fixed grain density since MouseY will control buffer index
     ]);
 
     // 4. Create control buses for Mouse/LFO mapping

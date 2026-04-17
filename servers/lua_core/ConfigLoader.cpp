@@ -25,8 +25,9 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
         outConfig.osc_receive_port = config["osc"].value("receive_port", 8888);
         outConfig.osc_send_port = config["osc"].value("send_port", 9999);
         outConfig.osc_send_ip = config["osc"].value("send_ip", "127.0.0.1");
-        outConfig.sc_port = config["osc"].value("sc_port", 57120);
-        outConfig.sc_ip = config["osc"].value("sc_ip", "127.0.0.1");
+        // Special port for scsynth, with backward compatibility for "sc_port"
+        outConfig.scsynth_port = config["osc"].value("scsynth_port", config["osc"].value("sc_port", -1));
+        outConfig.scsynth_ip = config["osc"].value("scsynth_ip", config["osc"].value("sc_ip", "127.0.0.1"));
     }
 
     // Lua

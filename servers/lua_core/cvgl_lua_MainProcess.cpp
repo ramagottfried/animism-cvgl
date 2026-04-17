@@ -44,11 +44,14 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   }
 
   // 2. Apply Config
-  m_sc_port = appConfig.sc_port;
-  m_sc_ip = appConfig.sc_ip;
+  m_osc_send_ip = appConfig.osc_send_ip;
+  m_osc_send_port = appConfig.osc_send_port;
+  m_scsynth_ip = appConfig.scsynth_ip;
+  m_scsynth_port = appConfig.scsynth_port;
   m_shader_dir_path = appConfig.shader_dir_path;
 
-  cvglUDPServer::init(appConfig.osc_receive_port, appConfig.osc_send_port, appConfig.osc_send_ip);
+  // Initialize UDP with the primary/general destination
+  cvglUDPServer::init(appConfig.osc_receive_port, m_osc_send_port, m_osc_send_ip);
 
   // Inject UDP server dependency into SC Manager
   m_sc_manager.setUDP(this);
@@ -65,7 +68,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
       appConfig.package_paths, 
       appConfig.cue_directory, 
       appConfig.cue_order_file,
-      appConfig.default_cue, 
+      0, // Pass 0 to avoid starting the cue before sender is ready
       appConfig.clock_rate, 
       devices
   );
@@ -83,20 +86,16 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   // Wire up OSC sender
   m_show_runner->setOSCSender([this](MapOSC &bundle) {
-      if (!bundle.getMap().empty()) {
-          std::vector<char> scBuffer;
-          // Process SC messages (resolve IDs, strip prefixes /sc/001/...)
-          if (m_sc_manager.processSCMessages(bundle, scBuffer) > 0) {
-              // Send via MAIN socket (m_fd) to config.osc_send_port
-              // User must set osc_send_port matches SC port (e.g. 58009)
-              cvglUDPServer::sendRawBuffer(scBuffer.data(), scBuffer.size());
-          }
-          // Send remaining messages (GUI, etc) via MAIN socket
-          if (!bundle.getMap().empty()) {
-              cvglUDPServer::sendBundle(bundle);
-          }
-      }
+    // Centralized OSC processing for event-driven sources (MIDI, OSC, Timer)
+    this->sendOSCBundle(bundle);
   });
+
+  // 3.5 Trigger default cue manually now that the sender is wired
+  if (appConfig.default_cue > 0) {
+      MapOSC startCue;
+      startCue.addMessage("/cue", appConfig.default_cue);
+      m_show_runner->oscToLua(startCue);
+  }
 
   // 4. Setup Cameras
   if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers)) {
@@ -396,8 +395,12 @@ void cvgl_lua_MainProcess::stop()
 {
   // Send /notify 0 (bye) to deregister from SuperCollider
   // This prevents "too many users" errors on the server if we restart frequently
-  std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(false);
-  cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_sc_ip, m_sc_port);
+  // Only do this if we are in a SuperCollider configuration.
+  if (m_scsynth_port > 0) {
+      std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(false);
+      // This message MUST go to the specific scsynth port.
+      cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_scsynth_ip, m_scsynth_port);
+  }
 
   // Set the base shutdown flag so processors check it before queueing work
   cvglCV::stop();
@@ -582,35 +585,67 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
   m_new_analysis_ready_to_swap = true;
 }
 
+void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
+{
+  if (bundle.getMap().empty())
+    return;
+
+  // This function can be called from multiple threads.
+  // We assume setMainParams is internally thread-safe or its effects are non-critical.
+  setMainParams(bundle);
+
+  // --- 1. Handle special scsynth messages ---
+  // If scsynth_port is configured, process and send /sc/ messages to it.
+  if (m_scsynth_port > 0)
+  {
+    std::vector<char> scsynth_buffer;
+    // processSCMessages modifies the bundle, removing /sc/ messages.
+    if (m_sc_manager.processSCMessages(bundle, scsynth_buffer) > 0)
+    {
+      cvglUDPServer::sendRawBufferTo(scsynth_buffer.data(), scsynth_buffer.size(), m_scsynth_ip, m_scsynth_port);
+    }
+
+  // `bundle` now contains everything that was not for scsynth.
+
+    // --- 2. Handle general destination messages (sclang, Max, etc.) ---
+    MapOSC sclang_bundle;
+    bool has_sclang_msgs = false;
+
+    for (const auto &[addr, val] : bundle.getMap())
+    {
+      if (addr.rfind("/sclang/", 0) == 0)
+      {
+        has_sclang_msgs = true;
+        cout << "[DEBUG] Routing to sclang: " << addr << " " << addr.substr(sizeof("/sclang") - 1) << endl;
+        sclang_bundle[addr.substr(sizeof("/sclang") - 1)] = val;
+      }
+    }
+
+    if (has_sclang_msgs)
+    {
+      sclang_bundle.setTimetag(bundle.getTimetag());
+      cvglUDPServer::sendBundle(sclang_bundle);
+    }
+  }
+  else
+  {
+    // If no specific scsynth port is configured, send everything to the general destination.
+    cvglUDPServer::sendBundle(bundle);
+  }
+  
+}
+
 void cvgl_lua_MainProcess::processMapping(AnalysisData data)
 {
   MapOSC output_bundle;
 
   {
     std::unique_lock<std::mutex> lock(m_osc_lock);
-    // ShowRunner calls Lua cue
     m_show_runner->frameDataToLua(const_cast<AnalysisData &>(data), output_bundle);
   }
 
-  // --- OSC Routing for SuperCollider ---
-
-  // 1. Run Janitor to cleanup expired nodes/buffers
-  m_sc_manager.runJanitor();
-
-  // 2. Process outgoing messages
-  std::vector<char> scBuffer;
-  if (m_sc_manager.processSCMessages(output_bundle, scBuffer) > 0)
-  {
-    // special case for SuperCollider, sequences messages in specific order
-    // and removes /sc messages from output_bundle, so safe to send again after this 
-    // (in case of sc will likely be empty)
-    cvglUDPServer::sendRawBuffer(scBuffer.data(), scBuffer.size());
-  }
-
-  setMainParams(output_bundle);
-
-  // output for standard OSC receivers (Max, python, etc.)
-  cvglUDPServer::sendBundle(output_bundle);
+  // Centralized OSC processing for the frame-driven bundle
+  sendOSCBundle(output_bundle);
 
   // --- Handoff to GUI (Producer) ---
   {
@@ -856,6 +891,3 @@ void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filena
     std::cout << "Captured frame to " << filename << std::endl;
   }
 }
-
-
-
