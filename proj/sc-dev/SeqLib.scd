@@ -53,7 +53,7 @@ Separated Logic for Includes
     // -------------------------------------------------------------
     // 3. PHASOR DRIVER (Time-based)
     // -------------------------------------------------------------
-    makePhasorDriver: { |self, dur=1, loop=0, trigger=1|
+    makePhasorDriver: { |self, dur=1, loop=0, trigger=1, start=0, end=1| // add position override, reset, etc as needed
         var rate, phase, gate, doneTrig;
         
         // Rate: 1 / dur (Scan through 0..1 in 'dur' seconds)
@@ -64,22 +64,14 @@ Separated Logic for Includes
         // Use Phaser for looping (resets to 0)
         // Use Sweep for one-shot (continues past 1, we clamp or gate it)
         
-        // We can actually use Sweep for both if we reset it manually, 
-        // but Phasor is more standard for looping. 
-        // Let's use a unified approach if possible to save UGens, 
-        // OR explicit branching for clarity.
-        
         phase = Select.ar(loop, [
-            Sweep.ar(trigger, rate),           // 0: One Shot (Goes 0 -> inf)
-            Phasor.ar(trigger, rate * SampleDur.ir, 0, 1, 0) // 1: Loop (0 -> 1)
+            start + (Sweep.ar(trigger, rate) * (end-start)),           // 0: One Shot (Goes 0 -> inf)
+            Phasor.ar(trigger, rate * SampleDur.ir, start, end, 0) // 1: Loop (0 -> 1)
         ]);
         
         // Gate: High while phase < 1 (for One Shot) OR Always High (for Loop)
         gate = (phase <= 1) + loop > 0;
         
-        // Optional: Logic to snap phase to 1.0 if over? 
-        // For IndexInBetween, values > size are clamped or handled.
-        // But for safety in one-shot:
         phase = phase.clip(0, 1);
         
         (phase: phase, gate: gate, dur: dur, loop: loop)
@@ -88,23 +80,28 @@ Separated Logic for Includes
     // -------------------------------------------------------------
     // 4. BREAKPOINT PARAM (Time/Val pair)
     // -------------------------------------------------------------
-    makeXYParam: { |self, driver, xBuf, yBuf, slideBuf, scale=1, offset=0|
-        var index, sig, stepped, linear, slideMix;
+
+    /*
+        to do: make interp flag, and then then curve handler
+        current slide approach is not that nice
+        interesting though is that I can send a slide buffer with a single value and it gets applied
+        to all of the points, so that is functionally like a switch,
+        but maybe could be a little extra optimization to not do the interpolation math if its just a single value of 0 or 1 (stepped or linear)
+        
+        for now just making the interp a flag
+    */
+
+    makeXYParam: { |self, driver, offset=0, scale=1, xBuf, yBuf, interp=1|
+        var index, sig;
         
         // 1. Find where 'phase' falls within the Time Buffer values
         // IndexInBetween returns integer part (index) and fractional part
         index = IndexInBetween.ar(xBuf, driver.phase);
-        
-        // 2. Interpolate the Value Buffer
-        // We calculate both stepped and linear and blend them
-        stepped = Index.ar(yBuf, index);
-        linear = IndexL.ar(yBuf, index);
-        
-        // 3. Curve Lookup
-        // Look up the curve type for the *current segment* (using the integer index)
-        slideMix = Index.ar(slideBuf, index);
-        
-        sig = (linear * slideMix) + (stepped * (1 - slideMix));
+
+        sig = Select.ar(interp, [
+            Index.ar(yBuf, index), // 0: Stepped
+            IndexL.ar(yBuf, index)   // 1: Linear
+        ]);
         
         // 4. Scale
         sig = (sig * scale) + offset;
@@ -117,15 +114,15 @@ Separated Logic for Includes
         }
     },
 
-    makePhasorDriverAndParams: { |self, dur, loop=0, t_trig=1 ... specs|
-        var driver = self.makePhasorDriver(dur, loop, t_trig);
+    makePhasorDriverAndParams: { |self, dur, loop=0, t_trig=1, start, end ... specs|
+        var driver = self.makePhasorDriver(dur, loop, t_trig, start, end);
         var params = specs.collect { |spec|
             self.makeXYParam(driver, *spec)
         };
         // Return [driverGate, param1, param2...]
         // driverGate handles the note lifecycle (doneAction: 2)
         var driverGate = EnvGen.ar(Env.asr(0.001, 1, 0.01), gate: driver.gate, doneAction: 2);
-        
+
         [driverGate] ++ params
     },
 

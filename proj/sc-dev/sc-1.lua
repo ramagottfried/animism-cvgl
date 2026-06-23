@@ -12,6 +12,11 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "basic cue, only sending osc to max")
     -- You can perform one-time setup here if needed.
     outputBundle:add("/track/reset", 1)
+
+        -- You can perform one-time setup here if needed.
+    outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots, but sometimes it gets lost in the mix
+    outputBundle:print()
+
 end
 
 local count = 0
@@ -35,30 +40,32 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if trigger == 1 then
 
             sc_lib.spawn(outputBundle, {
-                def = "playFile",
+                def = "bufPlayer",
                 args = {
-                    bufNum = sc:getSampleBufferIdByName("rimshot"),                                    
+                    bufNum = sc:getSampleBufferIdByName("crashcym"),
                     auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0.5 })
                 }
             }) 
---[[
+
             sc_lib.spawn(outputBundle, {
                 def = "sineSlider",
                 args = {
-                    dur = 0.1,
+                    dur = 0.3,
 
-                    freqTimeBuf = {0.0, 0.05},
+                    freqTimeBuf = {0.0, 0.5},
                     freqValBuf = {12500, 100},
                     freqSlideBuf = {1.0, 0.0},
+
+                    ampTimeBuf = {0.0, 0.5, 1.0},
+                    ampValBuf = {0.7, 0.5, 0.0},
+                    ampSlideBuf = {0.0, 1.0, 0.0},
+                    ampOffset = 0,
+                    ampScale = 1,
                     
-                    ampTimeBuf = {0.0, 0.1, 1.0},
-                    ampValBuf = {0.0, 1.0, 0.0},
-                    ampSlideBuf = {1.0, 1.0, 0.0},
-                                    
-                    auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=1 })
+                    auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=0.4 })
                 }
             }) 
---]]
+
         end
     end
              

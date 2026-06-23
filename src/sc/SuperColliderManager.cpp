@@ -17,6 +17,21 @@ SuperColliderManager::SuperColliderManager()
   // while checking if we can use the upper half.
   bufferAllocationMap.resize((m_maxBufferId - m_minBufferId) + 1, false);
   currentBufferId = m_minBufferId;
+
+}
+
+void SuperColliderManager::init()
+{
+  if (m_udp)
+  {
+    MapOSC bundle;
+    bundle.setTimetag(OSC_TIME_IMMEDIATE);
+    bundle.addMessage("/notify", 1);
+    bundle.addMessage("/getBuffers", 1);
+    m_udp->sendBundleFromListener(bundle);
+    // note, could also request a full state dump on startup, 
+    // but for now we just request buffers and require triggering a reset if we want to sync state.
+  }
 }
 
 void SuperColliderManager::reset()

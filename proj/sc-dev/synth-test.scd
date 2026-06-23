@@ -1,4 +1,30 @@
-s.boot;
+
+(
+
+// (end - start) * freq / sr
+s.waitForBoot({ 
+    b = Buffer.read(s, ExampleFiles.child);
+    s.sync;
+    {
+        var start = 0.2;
+        var end = 0.3;
+        BufRd.ar(1, b.bufnum, Phasor.ar(0, BufRateScale.kr(b.bufnum), start * BufFrames.kr(b.bufnum), end * BufFrames.kr(b.bufnum))) 
+    }.play;
+
+    //{ Phasor.kr(0, 1, start: 2, end: 2) }.plot(0.03).plotMode_(\dlines)
+
+    {
+        Select.ar(0, [
+            0.5 + (Sweep.ar(0,1) * 0.5),           // 0: One Shot (Goes 0 -> inf)
+            Phasor.ar(1, 1 * SampleDur.ir, 0, 1, 0) // 1: Loop (0 -> 1)
+        ]);
+    }.plot(0.03).plotMode_(\dlines)
+    
+
+});
+
+)
+
 (
 {
     var sig;
@@ -13,9 +39,174 @@ s.boot;
 )
 
 
+s.boot;
 {Disintegrator.ar(SinOsc.ar([400, 404], 0, 0.2), MouseX.kr(0, 1), MouseY.kr(0, 1))}.play
 
 b = Buffer.read(s, ExampleFiles.child);
+// mouse control of trigger rate and startpos
+SynthDef(\help_PlayBuf, { |out = 0, bufnum = 0|
+    var trig;
+    trig = Impulse.kr(MouseY.kr(0.5, 200, 1));
+    Out.ar(out,
+        PlayBuf.ar(1, bufnum, BufRateScale.kr(bufnum) * MouseX.kr(0, 1), 0, BufFrames.kr(bufnum), 1)
+    )
+}).play(s, [\out, 0, \bufnum, b]);
+
+
+(
+b = Buffer.read(s, ExampleFiles.child);
+
+x = SynthDef(\bufPlayer, {
+        var trig = Impulse.ar(\trigDur.ar(0)); // trigger dur will reset the player to startPos
+        var sig = PlayBuf.ar(1, \bufNum.kr(0), 
+            rate: \rate.kr(1) * BufRateScale.kr(\bufNum.kr(0)), 
+            loop: \loop.kr(1), 
+            trigger: trig,
+            startPos: \startPos.kr(0),
+            doneAction: 2);
+
+        Out.ar(0, sig); // amp is set by auxAmpBuf mapping in the wrapper
+
+    }).play(s, [\bufNum, b]);
+
+
+)
+x.free;
+
+x.set(\trigDur, 1);
+x.set(\trigDur, 0);
+x.set(\rate, 0.5);
+x.set(\rate, 1);
+
+s.boot;
+s.makeWindow;
+s.plotTree;
+s.meter;
+s.queryAllNodes(true);
+
+(
+x = SynthDef(\preciseDelayLooper, { |out=0, bufnum, amp=0.5, loopActive=0, loopLenSecs=1|
+    // Allocate an 8-second local buffer for the delay line. 
+    // (Increase 8 if you want to be able to loop longer sections).
+    var maxLoopSecs = 8; 
+    var localBuf = LocalBuf(SampleRate.ir * maxLoopSecs, 2);
+    
+    var sr = SampleRate.ir;
+    var frames = BufFrames.ir(localBuf);
+    
+    // We convert loopActive to Audio Rate so our triggers and pausing are sample-accurate
+    var loopActiveAR = K2A.ar(loopActive);
+    var loopTrig = HPZ1.ar(loopActiveAR) > 0;
+    
+    // --- 1. THE MAIN PLAYER ---
+    // Multiply rate by (1 - loopActive). 
+    // When loopActive is 1, rate is 0 and the track freezes perfectly!
+    var mainRate = BufRateScale.kr(bufnum) * (1 - loopActiveAR);
+    var mainSig = PlayBuf.ar(2, bufnum, rate: mainRate, loop: 1);
+
+    // --- 2. THE RECORD HEAD ---
+    // The Phasor moves forward when playing, and freezes when looping.
+    var writePhase = Phasor.ar(0, 1 - loopActiveAR, 0, frames);
+    
+    // Write the playing audio into the circular buffer
+    var tmp = BufWr.ar(mainSig, localBuf, writePhase);
+
+    // --- 3. LOOP MATH ---
+    // Grab the exact write head position the microsecond the loop is triggered
+    var latchEnd = Latch.ar(writePhase, loopTrig);
+    var loopFrames = loopLenSecs * sr;
+    var startPhase = latchEnd - loopFrames;
+
+    // --- 4. THE READ HEAD ---
+    // This Phasor counts from 0 to loopFrames over and over.
+    var readCounter = Phasor.ar(loopTrig, 1, 0, loopFrames, 0);
+    
+    // Offset by startPhase, and wrap around the circular buffer using modulo
+    var readPhase = (startPhase + readCounter) % frames;
+    
+    // Read the looped audio!
+    var loopSig = BufRd.ar(2, localBuf, readPhase, interpolation: 4);
+
+    // --- 5. CROSSFADE ---
+    // A 10ms crossfade between the main track and the delay line prevents popping
+    var fade = Lag.ar(loopActiveAR, 0.000001);
+    var finalSig = (mainSig * (1 - fade)) + (loopSig * fade);
+
+    Out.ar(out, finalSig * amp);
+}).play(s, [\out, 0, \bufnum, b]);
+
+
+)
+
+x.set(\loopActive, 1);
+x.set(\loopActive, 0);
+x.set(\loopLenSecs, 0.1);
+x.free;
+
+
+(
+y = SynthDef(\granularPlayer, { |out=0, bufnum, amp=0.5, 
+    timeRate=1,       // 1 = normal speed, 0 = freeze, -1 = reverse
+    pitchRate=1,      // 1 = normal pitch, 2 = octave up (independent of time!)
+    grainSize=0.08,   // Size of each grain in seconds (80ms is a good default)
+    overlap=4,        // How many grains play simultaneously (density)
+    loopActive=0,     // 0 = play whole file, 1 = loop region
+    loopStartSecs=0, 
+    loopEndSecs=10|
+
+    var sr = SampleRate.ir;
+    var dur = BufDur.kr(bufnum);
+
+    // --- 1. DYNAMIC LOOP BOUNDARIES ---
+    // Select normal file boundaries OR loop boundaries based on loopActive
+    var startPos = Select.kr(loopActive, [0, loopStartSecs]);
+    var endPos   = Select.kr(loopActive, [dur, loopEndSecs]);
+
+    // Create a trigger exactly when Lua turns the loop on.
+    // This forces the playhead to immediately jump to the loop start.
+    var loopTrig = HPZ1.kr(loopActive) > 0;
+
+    // --- 2. THE PLAYHEAD (Time) ---
+    // Phasor counts in SECONDS. 
+    // We divide timeRate by SampleRate so it adds the correct fraction of a second per frame.
+    var playheadSecs = Phasor.ar(
+        trig: loopTrig, 
+        rate: timeRate / sr, 
+        start: startPos, 
+        end: endPos, 
+        resetPos: startPos
+    );
+
+    // --- 3. THE GRANULAR ENGINE ---
+    // Density (Hz) = overlap divided by grain size.
+    // If grain is 0.1s and overlap is 4, we need 40 grains per second.
+    var densityFreq = overlap / grainSize;
+    var grainTrig = Impulse.ar(densityFreq);
+
+    // TGrains arguments: 
+    // numChannels, trigger, bufnum, rate (pitch), centerPos, dur, pan, amp, interpolation
+    var sig = TGrains.ar(
+        numChannels: 2,
+        trigger: grainTrig,
+        bufnum: bufnum,
+        rate: pitchRate,      // Controls the PITCH of the audio inside the grain
+        centerPos: playheadSecs, // Controlled by our independent time Phasor
+        dur: grainSize,
+        pan: 0,
+        amp: 1,
+        interp: 4
+    );
+
+    Out.ar(out, sig * amp);
+}).play(s, [\out, 0, \bufnum, b]);
+
+
+)
+
+y.set(\timeRate, 0, \grainSize, 0.3, \overlap, 1);
+y.set(\timeRate, 1, \grainSize, 0.08, \overlap, 4);
+y.set(\loopLenSecs, 0.1);
+y.free;
 
 (
 // trig with MouseY

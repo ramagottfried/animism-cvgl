@@ -11,7 +11,7 @@ local cue = {}
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "basic cue, only sending osc to max")
     -- You can perform one-time setup here if needed.
-    outputBundle:add("/sclang/getBuffers", 1)
+    --outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots
 end
 
 local count = 0
@@ -35,9 +35,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if trigger == 1 then
 
             sc_lib.spawn(outputBundle, {
-                def = "playFile",
+                def = "bufPlayer",
                 args = {
-                    bufNum = sc:getBufferIdByName("rimshot"),                                    
+                    bufNum = sc:getSampleBufferIdByName("rimshot"),                                    
                     auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0.5 })
                 }
             }) 

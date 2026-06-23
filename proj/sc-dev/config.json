@@ -2,7 +2,7 @@
   "osc": {
     "receive_port": 8888,
     "send_ip": "127.0.0.1",
-    "send_port": 57121,
+    "send_port": 57120,
     "scsynth_ip": "127.0.0.1",
     "scsynth_port": 9999
   },
@@ -38,7 +38,7 @@
     {
       "type": "cv",
       "id": 1,
-      "flip": 1
+      "flip": 0
     },
     {
       "type": "movie",

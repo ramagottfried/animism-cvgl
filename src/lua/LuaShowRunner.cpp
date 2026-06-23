@@ -366,7 +366,6 @@ void LuaShowRunner::frameDataToLua(AnalysisData &data, MapOSC &output_bundle)
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
 
   // Drive "frame" event (includes hot reload, init check, time calc)
-  // Drive "frame" event (includes hot reload, init check, time calc)
   m_sharedSafeEvent.clear(); // empty frame event
   m_sharedSafeOutput.clear();
   m_sharedSafeAnalysisData = data; // Copy current frame data to safe storage

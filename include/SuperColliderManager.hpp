@@ -53,8 +53,10 @@ private:
   // Buffer allocation map (range [m_minBufferId, m_maxBufferId])
   // Fits within default SC numBuffers (1024).
   // Leaves 0-511 for manual/static use.
-  int m_minBufferId = 512;
-  int m_maxBufferId = 1023;
+  // now starting from 1025 because I needed to allocate the buffers
+  // via sclang, later could be improved to send a message from sclang to report the id numbers
+  int m_minBufferId = 1025;
+  int m_maxBufferId = 1536; // 512 buffers
   int currentBufferId;
   std::vector<bool> bufferAllocationMap;
 
@@ -76,6 +78,8 @@ public:
     m_udp = udp;
   }
   
+  // Call this on startup to sync state with scsynth (e.g., after a reboot).
+  void init();
 
   void reset();
 

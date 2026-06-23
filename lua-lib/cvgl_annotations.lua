@@ -31,6 +31,9 @@ function MapOSC:set(t) end
 ---Clear all messages in the bundle.
 function MapOSC:clear() end
 
+---Print the contents of the bundle.
+function MapOSC:print() end
+
 ---Check if an address exists in the bundle.
 ---@param address string
 ---@return boolean

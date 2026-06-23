@@ -55,7 +55,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   // Inject UDP server dependency into SC Manager
   m_sc_manager.setUDP(this);
-
+  m_sc_manager.init(); // Sync state with scsynth on startup
+  
   // Prepare MIDI devices list
   std::vector<std::string> devices;
   for(const auto& [dev, path] : appConfig.midi_mappings) {
@@ -625,6 +626,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
     {
       sclang_bundle.setTimetag(bundle.getTimetag());
       cvglUDPServer::sendBundle(sclang_bundle);
+      cout << "[DEBUG] sent bundle?" << endl;
     }
   }
   else
