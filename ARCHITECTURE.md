@@ -409,7 +409,6 @@ The `update` function is called multiple times per "tick" from different context
 * **`"midi"`**: Called immediately when a MIDI message is received.
 * **`"osc"`**: Called immediately when an OSC message is received.
 * **`"timer"`**: Called by the high-precision internal timer thread (if enabled). Use this for tight musical timing that shouldn't fluctuate with frame rate.
-```
 
 ---
 
@@ -469,14 +468,40 @@ The shared Lua library provides utilities and input mappings:
 
 ```
 lua-lib/
-├── lib/              # Utility modules
-│   ├── easing.lua    # Animation easing functions
-│   ├── utils.lua     # General utilities
-│   └── ...
-├── keyboard/         # Keyboard mapping configs
+├── CHANGELOG.md            # Changes to these libraries; read before relying on an API
+├── cvgl_annotations.lua    # LuaLS type annotations for the C++/FFI surface
+├── lib/                    # Utility modules
+│   ├── Sequencer.lua       # Time-based event sequences (build / compose / play)
+│   ├── ScalePlayer.lua     # Pitch-scale helper
+│   ├── RandomWalk.lua      # Stochastic value generator
+│   ├── KeyboardTracker.lua # Keyboard state tracking
+│   ├── WFS.lua             # Wave field synthesis helpers
+│   ├── sc.lua              # SuperCollider spawn/buffer wrapper (see note below)
+│   ├── easing.lua          # Animation easing functions
+│   ├── vector.lua          # Vector ops + operator metatables
+│   ├── table.lua           # Table utilities (deepCopy, obj2string, ...)
+│   ├── random.lua          # Randomness helpers
+│   ├── osc.lua             # OSC helpers
+│   ├── json.lua            # JSON encode/decode
+│   ├── utils.lua           # Aggregates table/vector/osc/random into one table
+│   └── examples/           # Runnable, engine-free usage examples
+│       └── sequencer_examples.lua
+├── keyboard/               # Keyboard mapping configs
 │   └── keyboard_map.lua
-├── midi/             # MIDI device mapping configs  
-│   └── nanoKONTROL2.lua
+└── midi/                   # MIDI device mapping configs
+    └── nanoKONTROL2.lua
+```
+
+**Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.
+
+### Sequencer and SuperCollider conventions
+
+Two conventions worth knowing before writing cue code against these modules:
+
+-   **`Sequencer` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. `_dur` is what defines where a sequence *ends*, and so how it loops and concatenates. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
+-   **Send SuperCollider messages through `lib.sc`**, not by hand. `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled buffers for table-valued args. Hand-writing `/sc/NN/s_new` and `/b_setn` bypasses the buffer pool and its async-alloc protection. The SynthDef key is **`def`**, not `name`.
+
+Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequencer.lua` (run standalone with `luajit servers/tests/lua/test_sequencer.lua`).
 
 ## 10. Future Architectural Improvements
 
@@ -488,5 +513,3 @@ Move these parameters to be instance-specific within `cvglVideoPlayer`.
 -   **New Address Scheme:** `/camera/<id>/frame`, `/camera/<id>/loop`
 -   **Benefit:** Allows controlling multiple video players simultaneously without context switching.
 -   **Implementation:** `cvglVideoPlayer` should implement `getParameters()` and `getStrategyParams()` to expose its own controls directly.
-
-**Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.

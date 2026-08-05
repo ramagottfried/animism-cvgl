@@ -1,5 +1,5 @@
 .DS_STORE
-.zip
+*.zip
 .o
 build
 .idea

@@ -142,6 +142,13 @@ function SuperColliderManager:getSampleBufferIdByIndex(index) end
 ---@return integer
 function SuperColliderManager:getSampleBufferCount() end
 
+---Resolve a logical envelope-buffer pool slot to the real server bufnum,
+---as reported by an incoming "/envBufMap" message. Returns 0 (null buffer)
+---if this slot hasn't been reported yet.
+---@param index integer
+---@return integer
+function SuperColliderManager:getEnvBufId(index) end
+
 ---Global SuperCollider manager instance, injected from C++ at runtime.
 ---@type cvgl.SuperColliderManager
 sc = sc

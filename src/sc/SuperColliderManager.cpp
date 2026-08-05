@@ -352,6 +352,20 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
     }
   }
 
+  if (bundle.addressExists("/envBufMap"))
+  {
+    const auto &args = bundle.getMap().at("/envBufMap");
+    if (args.size() >= 2)
+    {
+      int index = args[0].getInt();
+      int bufId = args[1].getInt();
+      std::lock_guard<std::mutex> lock(managerMutex);
+      envBufIdMap[index] = bufId;
+
+      //std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum " << bufId << std::endl;
+    }
+  }
+
 }
 
 size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char> &buffer)
@@ -496,6 +510,7 @@ void SuperColliderManager::clearAllNodes()
   nodeResources.clear();
   
   bufferNameMap.clear();
+  envBufIdMap.clear();
 
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
@@ -533,4 +548,15 @@ int SuperColliderManager::getSampleBufferCount() const
 {
   std::lock_guard<std::mutex> lock(managerMutex);
   return bufferIndexMap.size();
+}
+
+int SuperColliderManager::getEnvBufId(int index) const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  auto it = envBufIdMap.find(index);
+  if (it != envBufIdMap.end())
+  {
+    return it->second;
+  }
+  return 0; // zero buffer is silent
 }

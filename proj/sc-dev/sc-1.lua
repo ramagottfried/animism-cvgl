@@ -38,7 +38,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         end
         prevPh = nextPh
         if trigger == 1 then
-
             sc_lib.spawn(outputBundle, {
                 def = "bufPlayer",
                 args = {
@@ -65,7 +64,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=0.4 })
                 }
             }) 
-
+            --outputBundle:print()
         end
     end
              
@@ -133,7 +132,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
              
              sc_lib.spawn(outputBundle, {
-                name = "sineSlider",
+                def = "sineSlider",
                 args = {
                     dur = 0.1,
 
@@ -150,7 +149,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             })
 
             sc_lib.spawn(outputBundle, {
-                name = "sineSlider",
+                def = "sineSlider",
                 args = {
                     dur = 0.5,
 

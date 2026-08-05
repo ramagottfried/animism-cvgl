@@ -10,7 +10,7 @@ local unpack = table.unpack or unpack
 --- Use this for control-rate buffers (envelopes, sequences) attached to a synth.
 -- @param output (userdata) The MapOSC bundle to write commands to.
 -- @param params (table) Configuration:
---    - name (string): SynthDef name
+--    - def (string): SynthDef name. NOTE: the key is `def`, not `name`.
 --    - node_id (int, optional): Explicit node ID (defaults to auto-generated)
 --    - duration (int, optional): Expected duration in ms for Janitor (defaults to 1000)
 --    - group_id (int, optional): Target Group ID (defaults to 1)
@@ -136,20 +136,25 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
 end
 
 -- Buffer Pool Configuration
-local pool_start = 512 
-local pool_end = 1024 -- Exclusive upper bound (1024 -> IDs 512..1023)
+-- The pool is addressed by logical slot index (0..pool_size-1), not by an
+-- absolute bufnum. SeqSynths.scd allocates the real buffers wherever sclang's
+-- buffer counter happens to be and reports the mapping via "/envBufMap"
+-- (slot index -> real bufnum), which SuperColliderManager stores. This
+-- decouples us from having to know/guess which absolute bufnums are free.
+local pool_size = 512
 
--- Configure the ID range for the automation pool (buffers must be pre-allocated on Server!)
-function M.configure_pool(start_id, count)
-    pool_start = start_id
-    pool_end = start_id + count
-    print("[sc.lua] Buffer Pool Configured: IDs " .. pool_start .. " to " .. (pool_end - 1))
+-- Configure how many pooled envelope-buffer slots are available.
+function M.configure_pool(count)
+    pool_size = count
+    print("[sc.lua] Buffer Pool Configured: " .. pool_size .. " slots")
 end
 
 -- Get next buffer from pool and fill it
 function M.get_pool_buffer(output, data)
-    -- Use C++ ring counter "buf_pool" with absolute range [start, end)
-    local buf_id = math.floor(sc:nextRingID("buf_pool", pool_start, pool_end))
+    -- Cycle through logical slot indices, then resolve to whichever real
+    -- bufnum the server actually allocated for that slot.
+    local slot = math.floor(sc:nextRingID("buf_pool", 0, pool_size))
+    local buf_id = sc:getEnvBufId(slot)
     M.set_buffer(output, buf_id, data)
     return buf_id
 end
@@ -180,8 +185,20 @@ function M.process_args(osc_bundle, args, target_map)
 end
 
 function M.spawn(output, params)
-    local synth_name = params.def or "default"
-    
+    local synth_name = params.def
+    if not synth_name then
+        -- Falling back to "default" silently is how `name =` typos survive:
+        -- the cue looks fine and the wrong synth plays. Say so instead.
+        if params.name then
+            printc("red", "[sc.lua] spawn: use 'def', not 'name' -- got name='"
+                .. tostring(params.name) .. "'. Spawning it as the SynthDef.")
+            synth_name = params.name
+        else
+            printc("red", "[sc.lua] spawn: missing 'def' (SynthDef name); using \"default\"")
+            synth_name = "default"
+        end
+    end
+
     -- 1. Duration Logic (Janitor needs ms)
     local janitor_duration = params.duration
     if not janitor_duration then
@@ -378,27 +395,35 @@ end
     USAGE EXAMPLES
     --------------
 
-    local sc = require("lib.sc")
+    -- Bind to `sc_lib`, NOT `sc`: the global `sc` is the C++/FFI manager that
+    -- this module itself calls into (sc:nextID, sc:allocBuffer). Shadowing it
+    -- with the module breaks every function in here.
+    local sc_lib = require("lib.sc")
+
+    -- The SynthDef key is `def`. Passing `name` warns and is treated as `def`;
+    -- passing neither falls back to SuperCollider's "default" synth.
 
     -- 1. Simple spawn with explicit buffers
-    sc.spawn(output, {
-        name = "mySynth",
-        duration = 1000,
+    sc_lib.spawn(output, {
+        def = "mySynth",
+        duration = 1000,             -- Janitor backstop, in MILLISECONDS
         args = { freq = 440, amp = 0.5 },
-        buffers = { 
+        buffers = {
             envBuf = {0, 1, 0}  -- Allocates single-channel buffer
         }
     })
 
     -- 2. Unified args (Buffers inline)
-    sc.spawn(output, {
-        name = "phasorSynth",
+    sc_lib.spawn(output, {
+        def = "phasorSynth",
         args = {
             freq = 440,
-            -- Buffer defined inline (auto-detected by table type)
-            freqTable = {200, 400, 800, 200}, 
+            -- Buffer defined inline (auto-detected by table type).
+            -- Inline tables go through the buffer POOL, which avoids the
+            -- async /b_alloc race that per-note allocation is prone to.
+            freqTable = {200, 400, 800, 200},
             -- Explicit multichannel buffer (2 channels)
-            stereoTable = { {1, 2}, {3, 4} } 
+            stereoTable = { {1, 2}, {3, 4} }
         }
     })
 ]]

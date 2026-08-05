@@ -65,6 +65,13 @@ private:
   std::unordered_map<std::string, int> bufferNameMap;
   std::vector<int> bufferIndexMap; // lookup by index for simple sample bank switching
 
+  // Maps a logical envelope-buffer pool slot (0..N-1) to the real bufnum
+  // scsynth actually allocated for it, as reported by "/envBufMap".
+  // The pool slot itself is handed out by nextRingID("buf_pool", ...); this
+  // map lets that slot index resolve to wherever sclang really put the buffer,
+  // instead of assuming a fixed absolute bufnum range.
+  std::unordered_map<int, int> envBufIdMap;
+
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
 
@@ -140,6 +147,13 @@ public:
   int getSampleBufferIdByName(const std::string &name) const;
   int getSampleBufferIdByIndex(int index) const;
   int getSampleBufferCount() const;
+
+  /**
+   * Resolve a logical envelope-buffer pool slot to the real server bufnum,
+   * as reported by an incoming "/envBufMap" message. Returns 0 (the null
+   * buffer) if this slot hasn't been reported yet.
+   */
+  int getEnvBufId(int index) const;
 
   /**
    * Process incoming OSC bundles from SuperCollider (e.g. /n_end).

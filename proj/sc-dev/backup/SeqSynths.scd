@@ -40,7 +40,7 @@ Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 
 // Debugging
 m.dumpOSC(0);
-//m.plotTree;
+m.plotTree;
 
 // Increase real-time memory from 8MB to 256MB
 m.options.memSize = 8192 * 32; 
@@ -130,7 +130,7 @@ m.waitForBoot({
     {
         // scoped for sc var at tope of fn rule
         var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
-        //var libPath = "/Users/rgottfri/Documents/SuperCollider/lib/SeqLib.scd";
+        //var libPath = "/Users/rgottfri/Documents/Supercollider/lib/SeqLib.scd";
         if(File.exists(libPath), {
             libPath.load; // Executes the file, populating ~seqLib
         }, {
@@ -172,6 +172,8 @@ m.waitForBoot({
     };
     m.sync; 
     */
+
+    // new version, allocate consecutive buffers for envelopes, and send the mapping to lua
     ~target = NetAddr("127.0.0.1", send_to_port);
     ~envBufs = Buffer.allocConsecutive(512, m, 128, 1, { |buf, i|
         //("Allocated envelope buffer with ID: " + buf.bufnum).postln;
@@ -180,6 +182,7 @@ m.waitForBoot({
     m.sync; 
     
     //load sample library and create lookup table
+    // this is project specfic
 
     ~tr808SamplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
     ~sampManager = SampleManager(~tr808SamplePath, m, 1);
@@ -193,7 +196,7 @@ m.waitForBoot({
 
 
 
-
+    /** output wrapper is used to route to busses with per channel amp weights. n.b. different than panning **/
     // reusable output mapping, out, and busses as per sendIDs
     // Iterate over the static array at compile time to create static Out.ar nodes in synthdefs.
     ~synthOutputWrapper = { |sig|

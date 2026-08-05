@@ -133,7 +133,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
              
              sc_lib.spawn(outputBundle, {
-                name = "sineSlider",
+                def = "sineSlider",
                 args = {
                     dur = 0.1,
 
@@ -150,7 +150,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             })
 
             sc_lib.spawn(outputBundle, {
-                name = "sineSlider",
+                def = "sineSlider",
                 args = {
                     dur = 0.5,
 

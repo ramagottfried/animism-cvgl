@@ -1,5 +1,41 @@
 -- File: lib/Sequencer.lua
--- A class for creating and managing time-based event sequences.
+-- Time-based event sequences: build them, compose them, play them.
+--
+-- MODEL
+--
+--   A Sequencer is *data*: a map of time -> event, plus a sorted index.
+--   A Cursor is a *playhead* over that data, holding all per-reader state.
+--
+--   One sequence can feed several cursors -- audio and visuals at different
+--   offsets or rates -- without them interfering. Sequences are values:
+--   every combinator returns a new one and leaves the receiver untouched.
+--
+-- EVENT METADATA
+--
+--   Keys beginning with "_" are reserved for the sequencer; everything else is
+--   your payload and is never touched. Two metadata keys are understood:
+--
+--     _dur   how long this event lasts. This is what defines where a sequence
+--            ENDS: duration() is the largest time + _dur across all events. An
+--            8-step 0.1s pattern ends at 0.7 unless its events carry
+--            _dur = 0.1, in which case it ends at 0.8 -- which is what makes it
+--            loop and concatenate on the beat. Sequencer.fromSteps() sets it
+--            for you.
+--     _ease  easing function applied to this segment's phase when a cursor is
+--            interpolating.
+--
+--   Use Sequencer.payload(event) (or skip "_" keys yourself) when splatting an
+--   event out as OSC.
+--
+-- QUICK START
+--
+--   local pat = Sequencer.fromSteps(0.1, {
+--       { note = 60 }, { note = 64 }, { note = 67 }, { note = 72 },
+--   })
+--   local cur = pat:cursor{ loop = true }
+--   -- in update():
+--   local r = cur:at(cueTime)
+--   if r and r.changed then send(r.event.note) end
 
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")
@@ -8,216 +44,97 @@ local lib_vector = require("lib.vector")
 local Sequencer = {}
 Sequencer.__index = Sequencer
 
---- A table of options for configuring a sequence loop.
----@alias SequencerLoopMapping table
----@field scalar? number An optional multiplier for the loop's duration. Defaults to 1.
----@field callback? fun(seq: Sequencer, mapping: SequencerLoopMapping) An optional function called once when the loop starts.
+-- Keys with this prefix are sequencer metadata, not payload.
+local META_PREFIX = "_"
 
 
--- t table to sort
----@param t table
----@return number[]
+-- ===========================================================================
+-- Helpers
+-- ===========================================================================
+
+--- True if `k` is a reserved metadata key rather than payload.
+---@param k any
+---@return boolean
+function Sequencer.isMeta(k)
+    return type(k) == 'string' and k:sub(1, 1) == META_PREFIX
+end
+
+--- Copies an event without its metadata keys -- handy when splatting an event
+--- out as OSC. Allocates; for hot paths just skip "_" keys in place.
+---@param event table
+---@return table
+function Sequencer.payload(event)
+    local out = {}
+    if type(event) ~= 'table' then return out end
+    for k, v in pairs(event) do
+        if not Sequencer.isMeta(k) then out[k] = v end
+    end
+    return out
+end
+
+--- Time keys are floats, so arithmetic in the combinators leaves dust: for an
+--- 8-step 0.1 pattern, reversing computes 0.8 - 0.7 - 0.1 = -1.1e-16 rather
+--- than 0, and the key no longer matches the time you'd look up. Snapping to
+--- nanoseconds keeps keys clean and lets abutting events collide (and so
+--- merge) as intended. Well below any musical resolution.
+local TIME_SNAP = 1e9
+local function snapTime(t)
+    return math.floor(t * TIME_SNAP + 0.5) / TIME_SNAP
+end
+
+--- Shallow-merges `ev` into whatever already sits at `t` (later keys win).
+local function mergeEventInto(out, t, ev)
+    t = snapTime(t)
+    local existing = out[t]
+    if existing == nil then
+        out[t] = ev
+    elseif type(existing) == 'table' and type(ev) == 'table' then
+        for k, v in pairs(ev) do existing[k] = v end
+    else
+        out[t] = ev
+    end
+end
+
+--- Sorted array of the numeric keys of `t`.
 local function getSortedTimes(t)
     local a = {}
-    for n, v in pairs(t) do
-        if type(n) == 'number' then table.insert(a, n) end
+    for n, _ in pairs(t) do
+        if type(n) == 'number' then a[#a + 1] = n end
     end
     table.sort(a)
     return a
 end
 
---- Sorts the time keys and prepares the sequence for lookups.
--- does sort and recursive metatable assignment
-function Sequencer:init()
-    self.sortedTimes = getSortedTimes(self.times)
-    lib_vector.setMetatable(self.times)
-    self.last_idx = 1
-    self.last_time = -1
+--- Phase (0-1) of `t` between `a` and `b`.
+local function getPhase(a, b, t)
+    return (t - a) / (b - a)
 end
 
---- Finds the index of the event just before or at the given time.
----@param seqTimes number[] A sorted array of time points.
----@param time number The time to look up.
----@return number|nil The index of the event, -1 if before the first event, or nil if not found.
-local function seqLookup(seqTimes, time)
-    local n = #seqTimes
-    if n == 0 or time < seqTimes[1] then
-        return -1
-    end
+--- Binary search for the index of the event at or just before `t`.
+---@return number|nil nil if `t` precedes the first event.
+local function findIndex(sortedTimes, t)
+    local n = #sortedTimes
+    if n == 0 or t < sortedTimes[1] then return nil end
 
-    for i = 1, n do
-        -- If it's the last event, or if the time falls between this event and the next
-        if i == n or (time >= seqTimes[i] and time < seqTimes[i + 1]) then
-            return i
-        end
+    local lo, hi = 1, n
+    while lo < hi do
+        local mid = math.floor((lo + hi + 1) / 2)
+        if sortedTimes[mid] <= t then lo = mid else hi = mid - 1 end
     end
-
-    return nil -- Should not be reached with correct logic
+    return lo
 end
 
-
---- Calculates the phase (0-1) of a time `t` between a start time `a` and an end time `b`.
----@param a number Start time.
----@param b number End time.
----@param t number Current time.
----@return number The calculated phase.
-local function getPhase(a,b,t)
-    return (t-a) / (b-a)
-end
-
---- Gets the event data for a given index and time, calculating phase without deep compying.
----@param _idx number The index in the `sortedTimes` array.
----@param t number The current time for phase calculation.s
----@return table|{val: table, phase: number}|nil The event data, possibly with phase information.
-function Sequencer:getEventsFast(_idx, t)
-    local seq_time = self.sortedTimes[_idx]
-    local event = self.times[seq_time] 
-    
-    if type(event) == 'table' then
-        -- Fast path: single event with duration
-        if event.dur ~= nil then
-             -- No table creation if we can avoid it, but we need to return phase
-             -- We return a lightweight wrapper to avoid modifying the original event
-             return {
-                val = event,
-                phase = getPhase(seq_time, seq_time + event.dur, t)
-             }
-        elseif self.sortedTimes[_idx+1] ~= nil then
-             -- Calculate phase to next event
-             return {
-                val = event,
-                phase = getPhase(seq_time, self.sortedTimes[_idx+1], t)
-             }
-        end
-    end
-
-    return event
-end
-
---- Gets the event data for a given index and time, calculating phase (Legacy DeepCopy version).
----@param _idx number The index in the `sortedTimes` array.
----@param t number The current time for phase calculation.s
----@return table|{val: table, phase: number}|nil The event data, possibly with phase information.
-function Sequencer:getEvents(_idx, t)
-    local seq_time = self.sortedTimes[_idx]
-    local event = lib_table.deepCopy(self.times[seq_time])
-    
-    if type(event) == 'table' then
-        if #event > 0 then
-            for i,v in ipairs(event) do
-                if type(v) == 'table' then
-                    if v.dur ~= nil then
-                        v.phase = getPhase(seq_time, seq_time + v.dur, t)
-                        v.idx = i
-                    end
-                end
-            end
-        end
-
-        if event.dur ~= nil then
-            return {
-                val = event,
-                phase = getPhase(seq_time, seq_time + event.dur, t)
-            }
-        elseif self.sortedTimes[_idx+1] ~= nil then
-            return {
-                val = event,
-                phase = getPhase(seq_time, self.sortedTimes[_idx+1], t)
-            }
-        end
-    end
-
-    return event
-end
-
---- High-performance stateful update for 1000Hz polling.
---- Uses internal state (last_idx) to avoid O(N) lookup.
----@param t number The current time.
----@return {idx: number, event: table}|nil
-function Sequencer:update(t)
-    -- Reset if time went backwards (looping)
-    if t < self.last_time then
-        self.last_idx = 1
-    end
-    self.last_time = t
-
-    local n = #self.sortedTimes
-    if n == 0 then return nil end
-
-    -- Check if we haven't started yet
-    if t < self.sortedTimes[1] then
-        return nil 
-    end
-
-    -- Fast forward index if needed (e.g. slight time jump or catch up)
-    while self.last_idx < n and t >= self.sortedTimes[self.last_idx + 1] do
-        self.last_idx = self.last_idx + 1
-    end
-    
-    -- Also handle case where we might have jumped backwards significantly but not t < last_time logic? 
-    -- (Unlikely in standard playback, but safe to check if current index is ahead of time)
-    while self.last_idx > 1 and t < self.sortedTimes[self.last_idx] do
-         self.last_idx = self.last_idx - 1
-    end
-
-    -- Get event without allocation overhead if possible
-    local event = self:getEventsFast(self.last_idx, t)
-    
-    return {
-        idx = self.last_idx,
-        event = event
-    }
-end
-
-
---- Looks up and interpolates between events at a given time.
----@param t number The lookup time.
----@param easeFn? function|string An easing function or the name of one in the event table.
-function Sequencer:lookupInterp(t, easeFn)
-    local idx = seqLookup(self.sortedTimes, t)
-    if idx == -1 then
-        return {
-            idx = idx,
-            err = "nothing here"
-        }
-    else
-        local event = self:getEvents(idx, t)
-        if event.phase and self.sortedTimes[idx+1] then
-            local ph = event.phase
-            local org_ph = ph
-            if easeFn ~= nil then
-                if event.val[easeFn] ~= nil then
-                    local fn = event.val[easeFn]
-                    if type(fn) == 'function'then
-                        ph = fn(event.phase)
-                        event.val.EasedPhase = ph
-                    end
-                elseif type(easeFn) == 'function' then
-                    ph = easeFn(event.phase)
-                    event.val.EasedPhase = ph
-                end
-            end
-            event = lib_vector.interpolate(event.val, lib_table.deepCopy(self.times[ self.sortedTimes[idx+1] ]), ph )
-            event.phase = org_ph
-        end
-        return {
-            idx = idx,
-            event = event
-        }
-    end
-end
-
---- Recursively traverses a table and calls any functions it finds, replacing them with their return values.
----@param tab table The table to process.
----@param args any Optional arguments to pass to the functions.
----@return table A new table with functions resolved.
+--- Recursively calls function-valued fields, replacing them with their return
+--- values. Metadata keys (notably `_ease`) are passed through uncalled.
 local function callAllFunctions(tab, args)
     local out = {}
     for k, v in pairs(tab) do
-        if type(v) == 'function' then
+        if Sequencer.isMeta(k) then
+            out[k] = v
+        elseif type(v) == 'function' then
             out[k] = v(args)
         elseif type(v) == 'table' then
-            out[k] = callAllFunctions(v)
+            out[k] = callAllFunctions(v, args)
         else
             out[k] = v
         end
@@ -225,235 +142,595 @@ local function callAllFunctions(tab, args)
     return out
 end
 
---- lookupInterpClipTime clips time to length of sequence
---- @param t number time
---- @param easeFn? function|string optional easing function as function or string key to find in seq table
---- @return table|nil The resulting event table after interpolation and clipping, or nil.
-function Sequencer:lookupInterpClipTime(t, easeFn)
-    local event = nil
-    local inBounds = t < self:duration()
-    if inBounds or not self.endSent then
-        event = self:lookupInterp(t, easeFn).event
-        if event then event = callAllFunctions(event) end
+--- Raw (unclamped) phase of `t` within the segment starting at index `idx`.
+local function phaseAt(seq, idx, t)
+    local t0 = seq.sortedTimes[idx]
+    local event = seq.times[t0]
+
+    if type(event) == 'table' and type(event._dur) == 'number' and event._dur > 0 then
+        return getPhase(t0, t0 + event._dur, t)
     end
-    self.endSent = not inBounds
-    return event
+
+    local t1 = seq.sortedTimes[idx + 1]
+    if t1 then return getPhase(t0, t1, t) end
+
+    return 0
 end
 
---[[
-A truthy value that triggers the loop.
-    optional mapping.scalar sets scalar for loop duration
-    optional mapping.callback function is called when loop starts,
-        to allow capture of new vars, or lock random values
-        or set new values in sequence
-        signature: function (_seq, mapping)
---]]
---- Triggers a one-shot loop over the sequencer's duration.
----@param mapping SequencerLoopMapping|any A truthy value that triggers the loop. If it's a table, it can contain loop options.
----@param t number The current time, used to start the loop.s
----@return table|nil The event for the current time in the loop, or nil if the loop has ended.
-function Sequencer:triggerLoopLock(mapping, t)
+--- Interpolates between segment `idx` and the following event.
+--- Per-event `_ease` wins; `fallbackEase` is the cursor-wide option.
+---@return any event, number phase
+local function interpAt(seq, idx, t, fallbackEase)
+    local t0 = seq.sortedTimes[idx]
+    local e0 = seq.times[t0]
+    local t1 = seq.sortedTimes[idx + 1]
 
-    if self.lock_loop == 0 then
-        if mapping then
-            self.lock_loop = 1
-            self.loop_start_time = t
-
-            -- Safely access mapping properties only if it's a table
-            if type(mapping) == 'table' then
-                self.loop_scalar = mapping.scalar or 1
-                if mapping.callback then
-                    mapping.callback(self, mapping)
-                end
-            else
-                -- Default behavior for non-table trigger values
-                self.loop_scalar = 1
-            end
-        end
+    if type(e0) ~= 'table' or t1 == nil then
+        return lib_table.deepCopy(e0), phaseAt(seq, idx, t)
     end
 
-    local elapsed_t = t - self.loop_start_time
-    if self.lock_loop == 1 then
-        local loop_dur = self:duration() * self.loop_scalar
-        local scaled_t = elapsed_t / loop_dur
-        
-        -- If the loop has completed, reset and return nil.
-        if scaled_t > 1 then
-            self.lock_loop = 0
-            return nil
-        end
+    local raw = getPhase(t0, t1, t)
+    local ph = raw < 0 and 0 or (raw > 1 and 1 or raw)
 
-        local event = self:lookupInterpClipTime(scaled_t * self:duration(), "easeFn")
-        if event then event.scaled_t = scaled_t end
-        if not event then self.lock_loop = 0 end
-        return event
-    end
+    local fn = (type(e0._ease) == 'function') and e0._ease or fallbackEase
+    local eased = (type(fn) == 'function') and fn(ph) or ph
 
-    return nil
+    -- deepCopy the source so keys absent from the target pass through as
+    -- copies rather than as references into the sequence's own tables.
+    return lib_vector.interpolate(lib_table.deepCopy(e0), seq.times[t1], eased), raw
 end
 
---- Looks up an event and retriggers the sequence from time 0 when it ends.
----@param elapsed number The total elapsed time.
----@return table|nil The event for the current time in the retriggering sequence.
-function Sequencer:lookupInterpTimeClipRetrigger(elapsed, easeFn, force_retrigger)
-    local event = nil
-    if self.retrigger or force_retrigger then
-        self.start_time = elapsed
-        self.retrigger = false
-    end
+--- Shared read used by both Sequencer:at and Cursor:at.
+---@return any event, number phase
+local function readAt(seq, idx, lt, opts)
+    local event, phase
 
-    event = self:lookupInterpClipTime(elapsed - self.start_time, easeFn)
-    
-    if not event then self.retrigger = true end
-    
-    return event
-end
-
---- lookup function looks up into sequence
----@param t number time to lookup
----@return {idx: number, event: (table|{val: table, phase: number}|nil), err?: string} A table containing the event and its index.
-function Sequencer:lookup(t)
-    local idx = seqLookup(self.sortedTimes, t)
-    if idx == -1 then
-        return {
-            idx = idx,
-            err = "nothing here"
-        }
+    if opts.interp then
+        event, phase = interpAt(seq, idx, lt, opts.ease)
     else
-        return {
-            idx = idx,
-            event = self:getEvents(idx, t)
-        }
+        event = seq.times[seq.sortedTimes[idx]]
+        phase = phaseAt(seq, idx, lt)
+        if opts.copy then event = lib_table.deepCopy(event) end
     end
+
+    if opts.resolve and type(event) == 'table' then
+        event = callAllFunctions(event, opts.resolveArgs)
+    end
+
+    return event, phase
 end
 
---- Returns the number of events in the sequence.
+
+-- ===========================================================================
+-- Construction
+-- ===========================================================================
+
+--- Creates a sequence. Auto-indexes when constructed with data.
+---@param o? table e.g. { times = { [0.0] = {...}, ... } }
+---@return Sequencer
+function Sequencer:new(o)
+    local self = setmetatable(o or {}, Sequencer)
+
+    self.times = self.times or {}
+    self.sortedTimes = self.sortedTimes or {}
+
+    if next(self.times) ~= nil then self:init() end
+
+    return self
+end
+
+--- Rebuilds the sorted index. Only needed after writing into `times` by hand;
+--- `setEvent`/`removeEvent` and the combinators do it for you.
+function Sequencer:init()
+    self.sortedTimes = getSortedTimes(self.times)
+    lib_vector.setMetatable(self.times)
+    return self
+end
+
+--- Builds a sequence from an array of event tables carrying their own times.
+---@param event_array table[] Each entry is an event containing a time value.
+---@param time_key_name? string Key holding the time. Defaults to "time".
+---@return Sequencer self, for chaining.
+function Sequencer:from_array(event_array, time_key_name)
+    time_key_name = time_key_name or "time"
+
+    for _, event in ipairs(event_array) do
+        local event_copy = {}
+        for k, v in pairs(event) do event_copy[k] = v end
+
+        local t = event_copy[time_key_name]
+        if type(t) == 'number' then
+            event_copy[time_key_name] = nil
+            mergeEventInto(self.times, t, event_copy)
+        end
+    end
+
+    return self:init()
+end
+
+--- Lays events out end to end, each advancing the timeline by its own `_dur`
+--- and falling back to `step` when it doesn't have one. `step` is a default,
+--- not a grid -- rhythms can be as uneven as you like:
+---
+---   Sequencer.fromSteps(0.1, {
+---       { note = 60 },              -- at 0.0,  lasts 0.1
+---       { note = 64, _dur = 0.25 }, -- at 0.1,  lasts 0.25
+---       0.05,                       -- a 0.05 rest
+---       { note = 67 },              -- at 0.4,  lasts 0.1
+---   })
+---
+--- Entries: a table is an event, a number is a rest of that length, and `false`
+--- is a rest of one `step`. (Use `false`, not nil -- a nil would end the array.)
+--- Because every event ends up with a `_dur`, the result loops and concatenates
+--- flush without any extra bookkeeping.
+---
+--- For events at explicit absolute times, use :from_array instead.
+---@param step number Default duration for entries without their own `_dur`.
+---@param events table[] Event tables, rest lengths, or `false` for a rest.
+---@return Sequencer
+function Sequencer.fromSteps(step, events)
+    assert(type(step) == 'number' and step > 0,
+        "Sequencer.fromSteps expects a positive step, got " .. tostring(step))
+
+    local times = {}
+    local t = 0
+
+    for _, entry in ipairs(events) do
+        if type(entry) == 'number' then
+            t = t + entry                       -- explicit rest
+        elseif type(entry) == 'table' then
+            local copy = {}
+            for k, v in pairs(entry) do copy[k] = v end
+            if copy._dur == nil then copy._dur = step end
+            mergeEventInto(times, t, copy)
+            t = t + copy._dur
+        else
+            t = t + step                        -- `false`: rest of one step
+        end
+    end
+
+    return Sequencer:new({ times = times })
+end
+
+
+-- ===========================================================================
+-- Editing
+-- ===========================================================================
+
+--- Sets (or replaces) the event at time `t` and re-indexes.
+---@return Sequencer self, for chaining.
+function Sequencer:setEvent(t, event)
+    self.times[snapTime(t)] = event
+    return self:init()
+end
+
+--- Removes the event at time `t` and re-indexes.
+---@return Sequencer self, for chaining.
+function Sequencer:removeEvent(t)
+    self.times[snapTime(t)] = nil
+    return self:init()
+end
+
+
+-- ===========================================================================
+-- Queries
+-- ===========================================================================
+
+--- Number of events.
 ---@return number
 function Sequencer:length()
     return #self.sortedTimes
 end
 
---- Returns the total duration of the sequence.
---- Considers the `dur` property of the last event if it exists.
+--- Total length: the largest `time + _dur` across all events. An event's `_dur`
+--- may extend past the last time key, so this takes the max rather than only
+--- inspecting the final event.
 ---@return number
 function Sequencer:duration()
-    if #self.sortedTimes == 0 then return 0 end
-    local lastTime = self.sortedTimes[#self.sortedTimes]
-    local lastEvent = self.times[lastTime]
-    if lastEvent and lastEvent.dur then
-        return lastTime + lastEvent.dur
+    local n = #self.sortedTimes
+    if n == 0 then return 0 end
+
+    local last = self.sortedTimes[n]
+    for _, t in ipairs(self.sortedTimes) do
+        local event = self.times[t]
+        if type(event) == 'table' and type(event._dur) == 'number' then
+            local ends = t + event._dur
+            if ends > last then last = ends end
+        end
     end
-    return lastTime
+    return last
 end
 
----@param o? table An optional table of sequence data, e.g., { times = { ... } }
----@return Sequencer
-function Sequencer:new(o)
-    local self = setmetatable(o or {}, Sequencer)
+--- Stateless lookup at time `t` -- a one-off query with no playhead.
+--- For repeated reads use a cursor, which is O(1) amortized instead of
+--- O(log n) and additionally tracks `changed`/`wrapped`.
+---@param t number
+---@param opts? {interp?: boolean, ease?: function, resolve?: boolean, resolveArgs?: any, copy?: boolean}
+---@return {idx: number, event: any, phase: number, t: number}|nil
+function Sequencer:at(t, opts)
+    local idx = findIndex(self.sortedTimes, t)
+    if idx == nil then return nil end
 
-    self.sortedTimes = self.sortedTimes or {}
-    self.times = self.times or {}
+    local event, phase = readAt(self, idx, t, opts or {})
+    return { idx = idx, event = event, phase = phase, t = t }
+end
 
-    -- Instance-specific state variables
-    self.endSent = false
-    self.lock_loop = 0
-    self.loop_scalar = 1
-    self.loop_start_time = 0
-    self.retrigger = true
-    self.start_time = 0
-    
+
+-- ===========================================================================
+-- Combinators
+--
+-- All pure: they deep-copy events and return a NEW Sequencer, leaving the
+-- receiver untouched. Build a phrase once, then reuse it as a value in larger
+-- forms without the pieces aliasing each other.
+-- ===========================================================================
+
+--- Offsets every event in time.
+---@param dt number May be negative.
+---@return Sequencer A new sequence.
+function Sequencer:shift(dt)
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        mergeEventInto(out, t + dt, lib_table.deepCopy(self.times[t]))
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Stretches or compresses in time. Scales `_dur` too.
+---@param factor number Positive (2 = half speed, 0.5 = double speed).
+---@return Sequencer A new sequence.
+function Sequencer:scale(factor)
+    assert(type(factor) == 'number' and factor > 0,
+        "Sequencer:scale expects a positive number, got " .. tostring(factor))
+
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        local ev = lib_table.deepCopy(self.times[t])
+        if type(ev) == 'table' and type(ev._dur) == 'number' then
+            ev._dur = ev._dur * factor
+        end
+        mergeEventInto(out, t * factor, ev)
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Transforms each event payload. Return nil from `fn` to drop an event.
+---@param fn fun(event: any, t: number): any
+---@return Sequencer A new sequence.
+function Sequencer:map(fn)
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        local ev = fn(lib_table.deepCopy(self.times[t]), t)
+        if ev ~= nil then mergeEventInto(out, t, ev) end
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Remaps event times. `fn` returns a new time (or nil to drop). Events landing
+--- on the same time are shallow-merged. Use for swing, humanize, warping:
+---
+---   swung = pat:mapTimes(function(t, ev, i)
+---       return (i % 2 == 0) and t + 0.02 or t
+---   end)
+---
+---@param fn fun(t: number, event: any, idx: number): number|nil
+---@return Sequencer A new sequence.
+function Sequencer:mapTimes(fn)
+    local out = {}
+    for i, t in ipairs(self.sortedTimes) do
+        local ev = self.times[t]
+        local nt = fn(t, ev, i)
+        if type(nt) == 'number' then
+            mergeEventInto(out, nt, lib_table.deepCopy(ev))
+        end
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Keeps only events for which `fn` returns truthy.
+---@param fn fun(event: any, t: number): boolean
+---@return Sequencer A new sequence.
+function Sequencer:filter(fn)
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        local ev = self.times[t]
+        if fn(ev, t) then mergeEventInto(out, t, lib_table.deepCopy(ev)) end
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Extracts events in the half-open window [t0, t1). Times stay absolute --
+--- chain `:shift(-t0)` to rebase to zero.
+---@return Sequencer A new sequence.
+function Sequencer:slice(t0, t1)
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        if t >= t0 and t < t1 then
+            mergeEventInto(out, t, lib_table.deepCopy(self.times[t]))
+        end
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Mirrors the sequence in time about its own duration.
+---@return Sequencer A new sequence.
+function Sequencer:reverse()
+    local dur = self:duration()
+    local out = {}
+    for _, t in ipairs(self.sortedTimes) do
+        local ev = lib_table.deepCopy(self.times[t])
+        -- An event occupies [t, t+_dur); mirroring maps that to [D-t-_dur, D-t).
+        local d = (type(ev) == 'table' and type(ev._dur) == 'number') and ev._dur or 0
+        mergeEventInto(out, dur - t - d, ev)
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Plays sequences back to back, each offset by the running total duration.
+--- Usable as `a:concat(b, c)` or `Sequencer.concat(a, b, c)`.
+---
+--- Spacing comes from `duration()`, i.e. from the events' `_dur` fields. A step
+--- pattern built with `fromSteps` concatenates seamlessly. Without `_dur` a
+--- sequence ends *on* its last event, so the next one's first event lands on
+--- top of it -- those collide and are shallow-merged.
+---@param ... Sequencer
+---@return Sequencer A new sequence.
+function Sequencer.concat(...)
+    local out = {}
+    local offset = 0
+    for _, seq in ipairs({ ... }) do
+        for _, t in ipairs(seq.sortedTimes) do
+            mergeEventInto(out, offset + t, lib_table.deepCopy(seq.times[t]))
+        end
+        offset = offset + seq:duration()
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Layers sequences on a shared timeline. Events at identical times are
+--- shallow-merged, later arguments winning per key.
+--- Usable as `a:merge(b, c)` or `Sequencer.merge(a, b, c)`.
+---@param ... Sequencer
+---@return Sequencer A new sequence.
+function Sequencer.merge(...)
+    local out = {}
+    for _, seq in ipairs({ ... }) do
+        for _, t in ipairs(seq.sortedTimes) do
+            mergeEventInto(out, t, lib_table.deepCopy(seq.times[t]))
+        end
+    end
+    return Sequencer:new({ times = out })
+end
+
+--- Repeats the sequence `n` times end to end.
+---@param n number Repeat count (>= 1).
+---@return Sequencer A new sequence.
+function Sequencer:repeatN(n)
+    local copies = {}
+    for i = 1, n do copies[i] = self end
+    return Sequencer.concat(unpack(copies))
+end
+
+
+-- ===========================================================================
+-- Cursor (playhead)
+--
+-- Options, all optional and independent:
+--   interp   bool      interpolate between keyframes
+--   ease     function  fallback easing; per-event `_ease` takes precedence
+--   loop     bool      wrap time into [0, duration) forever
+--   clip     bool      non-looping: emit one final frame at the end, then nil
+--   oneshot  bool      stay silent until :trigger() arms a playthrough
+--   resolve  bool      call function-valued payload fields to generate values
+--   resolveArgs any    argument handed to those generators
+--   rate     number    playback speed multiplier (default 1)
+--   offset   number    subtracted from incoming time before lookup
+--   copy     bool      deep-copy events out (see aliasing note on :at)
+-- ===========================================================================
+
+local Cursor = {}
+Cursor.__index = Cursor
+
+--- Creates an independent playhead over this sequence.
+---@param opts? table See the option list above.
+---@return table Cursor
+function Sequencer:cursor(opts)
+    opts = opts or {}
+    local c = setmetatable({
+        seq = self,
+        interp = opts.interp or false,
+        ease = opts.ease,
+        loop = opts.loop or false,
+        clip = opts.clip or false,
+        oneshot = opts.oneshot or false,
+        resolve = opts.resolve or false,
+        resolveArgs = opts.resolveArgs,
+        rate = opts.rate or 1,
+        offset = opts.offset or 0,
+        copy = opts.copy or false,
+    }, Cursor)
+    return c:reset()
+end
+
+--- Clears playhead state (index, loop counter, one-shot arming).
+---@return table self, for chaining.
+function Cursor:reset()
     self.last_idx = 1
-    self.last_time = -1
-
+    self.emitted_idx = nil
+    self.last_cycle = nil
+    self.ended = false
+    self.armed = false
+    self.trigger_t0 = 0
+    self.trigger_scalar = 1
+    self.result = {}
     return self
 end
 
+--- Updates options in place (e.g. to change `rate` or `loop` live).
+---@param opts table
+---@return table self, for chaining.
+function Cursor:set(opts)
+    for k, v in pairs(opts) do self[k] = v end
+    return self
+end
+
+--- Arms a one-shot playthrough starting at time `t`: :at() plays through once,
+--- then returns nil until re-triggered.
+---@param t number Current time, taken as the start of the playthrough.
+---@param opts? {scalar?: number, callback?: fun(seq: Sequencer, opts: table)}
+---@return table self, for chaining.
+function Cursor:trigger(t, opts)
+    self:reset()
+    self.armed = true
+    self.trigger_t0 = t
+    self.trigger_scalar = (opts and opts.scalar) or 1
+    if opts and opts.callback then opts.callback(self.seq, opts) end
+    return self
+end
+
+--- True while a one-shot playthrough armed by :trigger() is still running.
+---@return boolean
+function Cursor:isPlaying()
+    return self.armed
+end
+
+--- Reads the sequence at time `t`.
+---
+--- Returns nil when there is nothing to emit (before the first event, after a
+--- clipped or one-shot sequence finished, or `oneshot` with nothing armed),
+--- otherwise a result table:
+---   idx      number   1-based index of the active event
+---   event    any      the event payload, always unwrapped
+---   phase    number   position within the segment (raw, may exceed 1 in gaps)
+---   changed  boolean  true on the tick the active index changed -- use this
+---                     for discrete triggers instead of tracking idx yourself
+---   wrapped  boolean  true on the tick a loop wrapped around
+---   t        number   the sequence-local time actually used
+---
+--- Aliasing: the result table is reused between calls, and with the default
+--- options `event` is a live reference into the sequence's own data. Read it
+--- before the next :at(), and pass `copy = true` (or `interp`/`resolve`, which
+--- build fresh tables anyway) if you need to hold onto or mutate it.
+---@param t number
+---@return table|nil
+function Cursor:at(t)
+    local seq = self.seq
+    local n = #seq.sortedTimes
+    if n == 0 then return nil end
+
+    local dur = seq:duration()
+
+    -- Wall time -> sequence-local time.
+    local lt
+    if self.armed then
+        lt = ((t - self.trigger_t0) * self.rate) / self.trigger_scalar
+        if lt > dur then
+            self.armed = false
+            self.emitted_idx = nil
+            return nil
+        end
+    elseif self.oneshot then
+        return nil -- armed-only mode: nothing to emit until :trigger() fires
+    else
+        lt = (t - self.offset) * self.rate
+    end
+
+    local wrapped = false
+    if self.loop and dur > 0 then
+        local cycle = math.floor(lt / dur)
+        lt = lt - (cycle * dur)
+        if self.last_cycle ~= nil and cycle ~= self.last_cycle then
+            wrapped = true
+            self.last_idx = 1
+            self.emitted_idx = nil
+        end
+        self.last_cycle = cycle
+    elseif self.clip and lt > dur then
+        -- Emit one final frame at the end boundary, then stop.
+        if self.ended then return nil end
+        self.ended = true
+        lt = dur
+    end
+
+    if lt < seq.sortedTimes[1] then
+        self.emitted_idx = nil
+        return nil
+    end
+
+    -- O(1) amortized walk from wherever we were. Clamped first because the
+    -- sequence may have been edited since the last read.
+    local idx = self.last_idx
+    if idx > n then idx = n elseif idx < 1 then idx = 1 end
+    while idx < n and lt >= seq.sortedTimes[idx + 1] do idx = idx + 1 end
+    while idx > 1 and lt < seq.sortedTimes[idx] do idx = idx - 1 end
+    self.last_idx = idx
+
+    local event, phase = readAt(seq, idx, lt, self)
+
+    local changed = (idx ~= self.emitted_idx) or wrapped
+    self.emitted_idx = idx
+
+    local r = self.result
+    r.idx = idx
+    r.event = event
+    r.phase = phase
+    r.changed = changed
+    r.wrapped = wrapped
+    r.t = lt
+    return r
+end
+
+Sequencer.Cursor = Cursor
 
 
--- phrase language sequencer
+-- ===========================================================================
+-- Phrase language
+--
+-- Pure functions of (phrase, langDef): a phrase string is read by phase or
+-- index, and each character maps to a function generating an event.
+-- ===========================================================================
 
---- Looks up a character in a phrase based on phase and returns a corresponding event from a language definition.
----@param phase number The phase (0-1) through the phrase.
----@param phrase string The string to read from.
----@param langDef table A map of characters to functions that generate events.
----@param args any Arguments to pass to the event-generating function.
+--- Looks up a character in a phrase by phase (0-1).
+---@param phase number
+---@param phrase string
+---@param langDef table Map of character -> fun(args): event. `default` catches misses.
+---@param args any Passed to the generating function.
 ---@return {event: any, char: string, phase: number, idx: number} | {err: string}
-function Sequencer:phraseLangLookup(phase, phrase, langDef, args)
-    local ph = 1 + (phase * string.len(phrase))
+function Sequencer.phraseLookup(phase, phrase, langDef, args)
+    local len = string.len(phrase)
+    if len == 0 then return { err = "?" } end
+
+    local ph = 1 + (phase * len)
     local char_idx = math.floor(ph)
-    local char = phrase:sub(char_idx, char_idx )
-    local case = langDef[char]
+    -- Clamp so phase == 1.0 lands on the last character rather than past the end.
+    if char_idx > len then char_idx = len elseif char_idx < 1 then char_idx = 1 end
+
+    local char = phrase:sub(char_idx, char_idx)
+    local case = langDef[char] or langDef.default
     if case then
-        return {
-            event = case(args),
-            char = char,
-            phase = ph - char_idx,
-            idx = char_idx
-        }
-    elseif langDef.default then
-        return {
-            event = langDef.default(args),
-            char = char,
-            phase = ph - char_idx,
-            idx = char_idx
-        }
+        return { event = case(args), char = char, phase = ph - char_idx, idx = char_idx }
     end
-    
-    return {
-        err = "?"
-    }
+
+    return { err = "?" }
 end
 
---- Looks up a character in a phrase by index and returns a corresponding event.
----@param idx number The index to look up (1-based, wraps around).
----@param phrase string The string to read from.
----@param langDef table A map of characters to functions that generate events.
----@param args any Arguments to pass to the event-generating function.
----@return {event: any, char: string} | {err: string}
-function Sequencer:phraseLangLookupIDX(idx, phrase, langDef, args)
-    local char_idx = 1 + ((idx - 1) % string.len(phrase))
-    local char = phrase:sub(char_idx, char_idx )
-    local case = langDef[char]
+--- Looks up a character in a phrase by index (1-based, wraps around).
+---@param idx number
+---@param phrase string
+---@param langDef table
+---@param args any
+---@return {event: any, char: string, idx: number} | {err: string}
+function Sequencer.phraseLookupIDX(idx, phrase, langDef, args)
+    local len = string.len(phrase)
+    if len == 0 then return { err = "?" } end
+
+    local char_idx = 1 + ((idx - 1) % len)
+    local char = phrase:sub(char_idx, char_idx)
+    local case = langDef[char] or langDef.default
     if case then
-        return {
-            event = case(args),
-            char = char
-        }
-    elseif langDef.default then
-        return {
-            event = langDef.default(args),
-            char = char
-        }
+        return { event = case(args), char = char, idx = char_idx }
     end
 
-    return {
-        err = "?"
-    }
-end
-
---- Creates a sequence from an array of event tables.
----@param event_array table[] An array of tables, where each table is an event.
----@param time_key_name string|nil The name of the key within each event table that holds the time value. Defaults to "time".
----@return Sequencer The sequence instance, for chaining.
-function Sequencer:from_array(event_array, time_key_name)
-    time_key_name = time_key_name or "time"
-
-    for _, event in ipairs(event_array) do
-        -- Make a shallow copy to avoid modifying the original input array's tables
-        local event_copy = {}
-        for k, v in pairs(event) do
-            event_copy[k] = v
-        end
-
-        local t = event_copy[time_key_name]
-        if t ~= nil and type(t) == 'number' then
-            event_copy[time_key_name] = nil -- Remove the time key from the event data itself
-            self.times[t] = event_copy
-        end
-    end
-
-    self:init() -- Finalize the sequence
-    return self -- Allow chaining
+    return { err = "?" }
 end
 
 

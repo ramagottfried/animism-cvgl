@@ -1,0 +1,137 @@
+/*
+============================================================================
+CVGL Server Boot Script
+
+Project-specific boot script for the "cvgl" Lua-controlled server setup.
+Generic mechanics live in ServerFramework.scd; this file holds only the
+settings that make this project what it is (ports, bus/id defs, sample
+path, synth load order, persistent synths).
+
+See lib/SeqSynths.scd for the original monolithic version this was split
+from (kept as reference/backup, untouched).
+============================================================================
+*/
+
+~bootServer.();
+
+(
+
+var udpPort = 9999;    // << make sure this matches the config.json for send to from lua
+var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
+
+~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
+~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
+
+~samplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+
+
+(~libPath +/+ "ServerFramework.scd").load;
+
+s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
+
+m = ~serverFramework.makeOrReuseServer(\myServer, udpPort);
+Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
+
+// Debugging
+m.dumpOSC(0);
+m.plotTree;
+
+
+// tweak freely, same as today:
+m.options.memSize = 8192 * 32;        // Increase real-time memory from 8MB to 256MB
+m.options.maxNodes = 1024 * 16;       // Increase max active synths/groups from 1024 to 16384
+m.options.numWireBufs = 1024;         // Increase wire buffers (needed if synths have complex routing)
+m.options.numBuffers = 2048;
+m.options.numAudioBusChannels = 1024; // Ensure enough buses
+
+~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
+
+~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
+
+// Bus / ID definitions -- mirror in sc_id_bus_defs.lua
+// also be sure that the bus numbers take into account the number of channels of the synths
+// and that the min bus number is greater than the hardware IO channel count
+~id_bus_defs = (
+    reverb: (
+        id: 2000,
+        inBus: 100,
+        inChans: 2,
+        outBus: 0,
+        outChans: 2
+    ),
+    delay: (
+        id: 2001,
+        inBus: 102,
+        inChans: 2,
+        outBus: 0,
+        outChans: 2
+    )
+);
+
+// Send Bus IDs (order matters for lua map): Main Output, FX Returns, Spares
+~sendIDs = [
+    0,                          // Main Out
+    ~id_bus_defs.reverb.inBus,  // 100
+    ~id_bus_defs.delay.inBus,   // 102
+    104,                        // Spare 1
+    106                         // Spare 2
+];
+
+
+~bootServer = {
+    m.waitForBoot({
+        NetAddr("127.0.0.1", sendToPort).sendBundle(0, ["/sc/reset", m.addr.port]);
+        m.sync;
+
+        m.freeAll;
+        m.sync;
+
+        ~serverFramework.freeTrackedBuffers;
+        m.sync;
+
+        ~serverFramework.loadIfExists(~libPath +/+ "SeqLib.scd");
+        ~serverFramework.loadIfExists(~libPath +/+ "PanLib.scd");
+        m.sync;
+
+        ~nullBuffer = ~serverFramework.allocNullBuffer(m);
+        ~bAuxBusMap = ~serverFramework.makeSendBusMap(m, ~sendIDs);
+        ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
+
+        // load sample library and create lookup table
+        ~sampManager = SampleManager(~samplePath, m, 1);
+        ~sampManager.sendOSCMap("127.0.0.1", sendToPort, "/sampleMap");
+        m.sync;
+        ~sampManager.print();
+
+        // reusable output mapping, out, and busses as per sendIDs
+        ~synthOutputWrapper = { |sig|
+            ~sendIDs.do { |bus, i|
+                var amp = Index.kr(\auxAmpBuf.kr(0), i);
+                Out.ar(bus, sig * amp);
+            };
+        };
+
+        ~serverFramework.loadSynths(~synthPath, [\reverb, \sineSlider, \bufPlayer, \granubuf]);
+        m.sync;
+
+        // persistent processes -- fixed Node IDs so Lua can control them blindly
+        // without knowing the dynamic ID (see id_bus_defs)
+        ~reverb = ~serverFramework.startPersistentSynth(m, \reverb, ~id_bus_defs.reverb.id, [
+            \out, ~id_bus_defs.reverb.outBus,
+            \in, ~id_bus_defs.reverb.inBus,
+            \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
+            \damping, 0.2,
+            \mix, 1.0,
+            \gain, 2.0 // Boost wet signal
+        ]);
+
+        ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;
+    });
+};
+
+~serverFramework.registerBootOSC(sendToPort, ~bootServer);
+
+~bootServer.();
+
+)
+

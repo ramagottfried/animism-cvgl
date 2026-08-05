@@ -168,6 +168,15 @@ static int l_sc_getSampleBufferCount(lua_State *L)
   return 1;
 }
 
+static int l_sc_getEnvBufId(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int index = luaL_checkinteger(L, 2);
+  int bufId = mgr->getEnvBufId(index);
+  lua_pushinteger(L, bufId);
+  return 1;
+}
+
 static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"nextID", l_sc_nextID},
                                              {"timestamp", l_sc_timestamp},
@@ -183,6 +192,7 @@ static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
                                              {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},
                                              {"getSampleBufferIdByIndex", l_sc_getSampleBufferIdByIndex},
                                              {"getSampleBufferCount", l_sc_getSampleBufferCount},
+                                             {"getEnvBufId", l_sc_getEnvBufId},
                                              {NULL, NULL}};
 
 void SuperColliderManager_FFI::init(lua_State *L)
