@@ -119,9 +119,14 @@ what matters most when making changes:
   `getParameterDefs()`. Adding a new shader = adding a new `ShaderSpec` subclass + registering it
   in `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
   needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it).
-- `SuperColliderManager` — owns SC node/buffer ID pools and a "Janitor" that force-frees ephemeral
-  synth nodes that exceed their expected duration, so a dropped/lost OSC packet can't leave a
-  stuck synth running. Exposed to Lua via FFI (`sc.get_id()`, `sc.alloc_buffer()`, etc.).
+- `SuperColliderManager` — owns SC node/buffer ID pools. Reclamation is driven by `/n_end` from
+  scsynth (`processInputBundle` → `onNodeEnd`), so a synth with `doneAction: 2` releases its ID and
+  linked buffers when it ends. The "Janitor" (`runJanitor`, once per frame) is only a fallback for
+  a *lost* `/n_end`: past `expectedDuration` + a 500ms safety margin it runs the same local cleanup.
+  It does **not** send `/n_free` — nothing server-side is killed, so it can't rescue an actually
+  stuck synth, only stop the client leaking IDs and buffer reservations. The `durationMs` passed to
+  `nextID` therefore just sets that fallback deadline. Exposed to Lua via FFI (`sc:nextID()`,
+  `sc:allocBuffer()`, etc.).
 - `IControllable` / `ParameterDef` — the pattern subsystems (`cvglScene`, `cvglCV`) implement to
   self-advertise their OSC-controllable parameters at startup, collected into one
   `unordered_map<address, setter>` for O(1) OSC dispatch.

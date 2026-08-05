@@ -154,12 +154,15 @@ buffer numbers, which is what the wrapper exists for and avoids the async
 `/b_alloc` race its own comments warn about. Address ordering is handled by the
 wrapper's counter instead of being typed in by hand.
 
-While converting: the old code registered the node with
-`sc:nextID("seq_grain", 1)`. That second argument is `durationMs`
-(`SuperColliderManager::registerNode(id, type, durationMs)`), so it gave the
-Janitor a **1 ms** timeout on a synth whose envelope runs ~130 ms. Now
-`duration = 300`, as a backstop behind `envSynth`'s own `doneAction: 2`. Worth a
-look if 1 ms was load-bearing somewhere, but it reads as a unit slip.
+While converting, the node duration hint went from `sc:nextID("seq_grain", 1)`
+to `duration = 300`. That argument is `durationMs`, but it matters less than it
+first looks: reclamation is driven by `/n_end` from scsynth, so with
+`doneAction: 2` the synth releases its own ID and buffers when the envelope
+ends. The Janitor is only the fallback for a *lost* `/n_end`, and it does not
+send `/n_free` — it just reclaims client-side IDs and buffer reservations after
+`duration` + a 500 ms safety margin. So `1` meant "recycle this ID ~501 ms after
+spawn if nothing was heard back", which was harmless for a ~130 ms envelope;
+`300` is simply a less tight margin. Not the unit bug it resembles.
 
 ### Verified
 
@@ -343,12 +346,14 @@ Roughly in priority order within each group. Items resolved by the
    were verified against a stubbed `sc`/output bundle
    (`servers/tests/lua/test_cues_basic.lua`), which confirms the sequencing
    logic and OSC shape but not the actual synth behaviour.
-7. **The Janitor is not well covered by tests.** Its force-free path for
-   ephemeral nodes is hard to observe from Lua, and node duration hints are easy
-   to get wrong in the wrong unit — `cue_3.lua` was registering `1` against
-   `nextID`'s `durationMs` for a ~130 ms envelope, and nothing surfaced it.
-   Worth a test that asserts a node registered with a short duration actually
-   gets freed, and ideally a sanity warning on implausibly small durations.
+7. **The Janitor is not well covered by tests**, and is easy to misread — two
+   docs described it as force-freeing stuck synths, which it does not do (it
+   sends no `/n_free`; it only reclaims client-side IDs and buffer reservations
+   when `/n_end` goes missing). Worth a test that a node whose `/n_end` never
+   arrives has its ID returned to the pool after `duration` + 500 ms, and one
+   that the normal `/n_end` path reclaims linked buffers. Note pool buffers
+   (`get_pool_buffer`) are *not* tracked in `nodeResources`, so the Janitor's
+   buffer reclamation doesn't apply to them at all.
 8. **Wire `test_sequencer.lua` into a runner** — either into the `cvgl_tests`
    binary or a standalone `make test-lua` — so it isn't only run by hand.
 9. **Give the other lib modules the same treatment.** `ScalePlayer`,

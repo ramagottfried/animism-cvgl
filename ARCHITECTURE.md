@@ -20,7 +20,7 @@ The architecture is built on several key software engineering principles:
 
 * **Service Discovery:** The `IControllable` and `ParameterDef` pattern creates a self-documenting system where subsystems can "advertise" their controllable parameters. This decouples the `MainProcess` from the implementation details of the `Scene` and `cvglCV` modules.
 
-* **Audio State Consistency:** The `SuperColliderManager` maintains synchronization between the C++ application and the SuperCollider server. It employs a "Janitor" system to automatically track and clean up nodes and buffers, ensuring that resources are freed even if network packets are lost or the script logic is complex.
+* **Audio State Consistency:** The `SuperColliderManager` maintains synchronization between the C++ application and the SuperCollider server. It employs a "Janitor" system to reclaim node IDs and buffer reservations even if the `/n_end` notification from scsynth is lost.
 
 ## 2. Key Components & Responsibilities
 
@@ -85,7 +85,7 @@ The architecture is built on several key software engineering principles:
 * **Key Features:**
     * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
     * **Buffer Pool:** Manages a pool of Buffer numbers.
-    * **The Janitor:** A background mechanism that tracks the "expected duration" of ephemeral audio nodes. If a node exceeds its life expectancy, the Janitor automatically sends a free command, preventing "stuck" synths.
+    * **The Janitor:** A fallback for lost `/n_end` packets, run once per frame. Node/buffer reclamation is normally driven by `/n_end` from scsynth (`processInputBundle` -> `onNodeEnd`); if that packet never arrives, the Janitor runs the same cleanup once a node passes its "expected duration" plus a 500ms safety margin. It does **not** send `/n_free` — it reclaims client-side IDs and buffer reservations only, and cannot kill a synth that is genuinely stuck on the server.
     * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc.get_id()`, `sc.alloc_buffer()`) without managing the state themselves.
 
 ---
