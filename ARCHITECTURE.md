@@ -84,9 +84,9 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To abstract the SuperCollider server state and provide safe resource management.
 * **Key Features:**
     * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
-    * **Buffer Pool:** Manages a pool of Buffer numbers.
+    * **Buffer Pool:** Two allocators, not interchangeable. `poolBufferFor(node, argName)` hands out a **pre-allocated** slot owned by that `(node, synth arg name)` pair for the node's lifetime — so a per-frame update rewrites the same buffer in place instead of consuming the pool, and the slot is released on `/n_end`. Exhaustion is therefore bounded by concurrency (voices x buffer args) rather than update rate, and it reports (`Buffer Pool 100% Full!`) instead of recycling a buffer a running synth is still reading. `allocBuffer(node)` allocates a fresh bufnum and needs the caller to send the asynchronous `/b_alloc` — only for buffers larger than a pool slot (128 frames). The pool is addressed by logical slot index and unusable until scsynth reports the slot -> bufnum mapping via `/envBufMap`; server startup is manual, so both boot orders recover on their own.
     * **The Janitor:** A fallback for lost `/n_end` packets, run once per frame. Node/buffer reclamation is normally driven by `/n_end` from scsynth (`processInputBundle` -> `onNodeEnd`); if that packet never arrives, the Janitor runs the same cleanup once a node passes its "expected duration" plus a 500ms safety margin. It does **not** send `/n_free` — it reclaims client-side IDs and buffer reservations only, and cannot kill a synth that is genuinely stuck on the server.
-    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc.get_id()`, `sc.alloc_buffer()`) without managing the state themselves.
+    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc:nextID()`, `sc:poolBufferFor()`, `sc:configurePool()`, `sc:poolSlotsInUse()`) without managing the state themselves. Declared for the LSP in `lua-lib/cvgl_annotations.lua`.
 
 ---
 
@@ -500,8 +500,35 @@ Two conventions worth knowing before writing cue code against these modules:
 
 -   **`Sequencer` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. `_dur` is what defines where a sequence *ends*, and so how it loops and concatenates. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
 -   **Send SuperCollider messages through `lib.sc`**, not by hand. `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled buffers for table-valued args. Hand-writing `/sc/NN/s_new` and `/b_setn` bypasses the buffer pool and its async-alloc protection. The SynthDef key is **`def`**, not `name`.
+-   **Breakpoint envelopes go through `sc_lib.env`**, never as hand-written `fooTimeBuf`/`fooValBuf` pairs: `args = { freqEnv = sc_lib.env{ x = {...}, y = {...} } }`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `env` handles both. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md`. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
 
 Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequencer.lua` (run standalone with `luajit servers/tests/lua/test_sequencer.lua`).
+
+### SuperCollider: where the code lives, and what runs where
+
+The reusable SuperCollider code is **outside this repo**, at `~/Documents/SuperCollider/`:
+`lib/SeqLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
+envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.scd`,
+`lib/SampleManager/`, and `synths/` (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`).
+`proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd` (ports, buses, sample
+path, load order), `perc_envs.scd`, `synth-test.scd`, `quick_cmds.scd`. `proj/sc-dev/backup/` is an
+old monolithic snapshot kept as reference, not live code.
+
+**Sequencing is split between client and server on purpose.** `SeqLib` runs phrases on the server at
+sample rate: `makePhasorDriver` produces a normalized 0–1 phase from `Phasor.ar`/`Sweep.ar`, and each
+parameter is a breakpoint envelope read via `IndexInBetween.ar(xBuf, phase)` -> `IndexL.ar(yBuf, i)`
+(`granubuf` runs ten of these off one phase, so grain triggers can be modulated by a curve at rates
+no client could schedule). Lua therefore ships a whole *phrase* as buffers in a single `s_new` and
+the server owns micro-timing; Lua owns macro-shape and event dispatch, holding a `loop=1` voice open
+and updating its offsets from CV analysis at frame rate.
+
+Because the material is video-synced, nothing is known before it happens, so events go out as soon
+as the CV produces them and client-side latency scheduling (OSC timetags) is deliberately unused.
+The server is started by hand, so either boot order must work — it does, and the app reports
+`Envelope buffer pool ready: N slots mapped` once the `/envBufMap` handshake completes.
+
+Full analysis, measurements and open items: `docs/sc-sequencing-plan.md`, with the server-side
+assumptions measured in `tests/sc/`.
 
 ## 10. Future Architectural Improvements
 

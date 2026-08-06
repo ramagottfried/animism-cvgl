@@ -5,6 +5,162 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-06 — sc: **breaking** — breakpoint envelopes are a type, and pool buffers are owned
+
+Two defects, both silent, both now measured. See `docs/sc-sequencing-plan.md`
+for the full analysis and `tests/sc/` for the measurements.
+
+### Breaking: hand-written `fooTimeBuf` / `fooValBuf` pairs are replaced by `sc_lib.env`
+
+```lua
+-- before
+args = {
+    freqTimeBuf = {0.0, 0.5},
+    freqValBuf  = {12500, 100},
+    freqSlideBuf = {1.0, 0.0},   -- not a sineSlider argument at all
+}
+
+-- after
+args = {
+    freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} },
+}
+```
+
+`<name>Env` expands to `<name>TimeBuf` + `<name>ValBuf`. The raw form still
+works, so this is migrate-when-convenient, but it is the only form that gets
+the termination below. All 18 pairs in `proj/sc-dev/sc-{1,2,3}.lua` were
+migrated; that migration also dropped `freqSlideBuf` / `ampSlideBuf`, which are
+not `sineSlider` arguments — each was consuming a pool buffer to set a
+parameter that does not exist.
+
+**Why a type rather than a helper you remember to call:** `IndexInBetween.ar`
+sizes its scan from a buffer's *allocated* length (128 frames for a pool slot),
+not from how many values `/b_setn` last wrote. An x table that stops before the
+maximum phase leaves the scan reading whatever the slot held before. Measured
+(`tests/sc/test_index_in_between.scd`), with `sc-1.lua`'s own numbers:
+
+| | phase 0.25 | phase 0.75 |
+|---|---|---|
+| index, unterminated x | 0.5 (correct) | **127.0** — the end of the buffer |
+| freq, fresh slot | correct | **0 Hz** (reads the zeroed tail) |
+| freq, recycled slot | — | **85.76 Hz** — the previous occupant's envelope |
+| freq, terminated x | correct | 100 Hz (holds last value) |
+
+The recycled case is the dangerous one: no error, no silence, just a different
+and entirely plausible envelope depending on who used the slot last.
+
+`env` appends a terminator past max phase on **expansion, not construction**, so
+manipulating `x` (`e.x = e.x * 0.5`) cannot silently rescale it and reintroduce
+the out-of-range scan.
+
+It also keeps both halves in one OSC bundle. That matters:
+`tests/sc/test_xy_bundle_atomicity.scd` measured 0 mismatched samples when both
+`/b_setn` go in one bundle and 120 when sent separately — every one of them
+reading the new x table against the old y table, which is a wrong lookup rather
+than a blend.
+
+### `env` stays thin
+
+`x` and `y` are plain arrays carrying `lib.vector`'s metatable, so elementwise
+manipulation needs no new API:
+
+```lua
+local e = sc_lib.env(percEnvs.amp[0])   -- {x=, y=} loads directly
+e.y = e.y * 0.8
+e.y = vec.clip(e.y, 0, 1)
+```
+
+Accepts either `{x = {...}, y = {...}}` or a list of `{phase, value}` pairs.
+Only three methods, the ones `lib.vector` structurally cannot express because
+they involve the x/y relationship: `:expand(key)`, `:resample(n, ease)`,
+`:reverse()`. Anything richer belongs in `lib.Sequencer` — `resample` is also
+how curves are supported, since `SeqLib` only interpolates linearly, so a curve
+is baked into extra points client-side rather than needing anything server-side.
+
+For a synth that does not follow the `TimeBuf`/`ValBuf` convention:
+`sc_lib.env(data, { time_key = "envX", val_key = "envY" })`.
+
+### One pooling choke point
+
+`M.resolve_args(output, node_id, args)` replaces `M.process_args` (kept as a
+shim) and `M.get_pool_buffer` (removed). `spawn`, `spawn_persistent` and
+`set_persistent` all route through it — previously `set_persistent` had its own
+duplicate pooling loop, so any fix applied to `process_args` missed the live
+voice update path entirely.
+
+### Pool slots are owned, and rewritten in place
+
+`sc:nextRingID("buf_pool", ...)` was a bare counter with no idea who was still
+reading a slot. A `granubuf` with a full envelope set takes 21 buffers, so the
+512-slot ring wrapped after ~24 spawns — and the server reads those buffers at
+audio rate, so a long-held voice would silently start playing another voice's
+envelope.
+
+Now `sc:poolBufferFor(node_id, argName)` gives one slot per **(node, synth arg
+name)** pair for the lifetime of the node, released on `/n_end` (and by the
+Janitor fallback). Consequences:
+
+- A repeat update sends only `/b_setn` — no new slot, and no `/n_set` at all
+  when nothing but buffer contents changed. Per-frame envelope updates cost
+  nothing in pool terms.
+- A voice's holding set is bounded (one slot per buffer arg, however many
+  updates), so exhaustion is bounded by *concurrency* rather than update rate,
+  and it reports (`Buffer Pool 100% Full!`) instead of corrupting.
+- Safe because `/b_setn` does not tear against a UGen reading the same buffer —
+  measured in `tests/sc/test_bsetn_atomicity.scd` (400 writes across 750
+  control blocks, exactly 2 distinct values, never an intermediate one). No
+  double-buffering needed.
+
+`M.configure_pool(count)` now also calls `sc:configurePool(count)`. Three places
+must agree and nothing cross-checks them: `m.options.numBuffers`,
+`makeEnvBufPool`'s `size`, and `M.configure_pool`. All three default to 512.
+
+### Startup diagnostics
+
+The old `get_pool_buffer` silently fell back to buffer 0 when the pool was
+unmapped, so running before the server was up produced no output and no
+warning. It now says so once, in colour, and reports completion:
+
+```
+[SuperColliderManager] Envelope buffer pool not mapped yet -- buffer args are being dropped ...
+[SuperColliderManager] Envelope buffer pool mapping arriving from scsynth.
+[SuperColliderManager] Envelope buffer pool ready: 512 slots mapped (6 buffer args were dropped
+                       while waiting for the server).
+```
+
+Server startup is manual, so both boot orders are expected and both recover on
+their own: booting the server pushes the whole map (`makeEnvBufPool`), and the
+app's startup `/getBuffers` makes sclang re-send it. What is *not*
+self-correcting is packet loss inside that ~512-message burst — a slot whose
+mapping never arrived is unusable forever — so a short map now warns once.
+Measured on a real boot: 512 of 512, no loss.
+
+### Also fixed
+
+`onNodeEnd` returned early for node IDs outside the allocator range
+`[4000, 10000]`, before releasing pool slots. `sc_id_bus_defs.lua` defines
+static IDs (`reverb = 2000`, `delay = 2001`) and `set_persistent` against them
+with a table-valued arg is legitimate — those slots leaked permanently. Found
+by writing the test, and the test was confirmed to catch it by reverting the fix.
+
+### Tests
+
+- `servers/tests/lua/test_sc_env.lua` — 43 assertions on construction,
+  expansion/termination, resample/reverse, and that a second update to the same
+  node claims no new slot and emits no `/n_set`. Run with
+  `luajit servers/tests/lua/test_sc_env.lua`.
+- `servers/tests/test_main.cpp` — `test_supercollider_pool` (claim, reuse,
+  release, exhaustion, static node IDs, `clearAllNodes`) and
+  `test_supercollider_pool_startup` (degrades and recovers across server boot;
+  a claim refused while unmapped succeeds once the map arrives, so a persistent
+  voice spawned early picks up its buffers on its next update).
+- `tests/sc/` — a new headless sclang harness for server-side assumptions; see
+  `tests/sc/README.md`. Note it has three outcomes, not two: `HAZARD` marks an
+  assertion that a known defect is *still present*, and a hazard that stops
+  holding becomes a `FAIL`.
+
+---
+
 ## 2026-07-25 (d) — sc: envelope buffer pool addressed by slot, not absolute bufnum
 
 The pool used to hand out **absolute** bufnums from an assumed free range
@@ -331,32 +487,52 @@ Roughly in priority order within each group. Items resolved by the
    `lib.sc` already covers that. Worth a sweep for the same pattern elsewhere —
    `grep -rn '"/sc/' proj` is the quick check.
 
+### Envelopes and the SC bridge
+
+4. **`Sequencer:toXY(key, n)` returning an `env`.** The Lua `Sequencer` and
+   `SeqLib`'s `makeXYParam` are the same breakpoint model at two rates, but
+   there is no converter, so phrases built with the combinators (`reverse`,
+   `mapTimes` for swing, `concat`) cannot be handed to the server. See item 5
+   of `docs/sc-sequencing-plan.md`.
+5. **Phase read-back.** The server knows where it is in a gesture and Lua does
+   not, which matters for audio-visual sync. Either `SendReply.kr` on
+   `driver.phase`, or the `toXY` route where both sides run the same
+   breakpoints.
+6. **Content-addressed pool buffers.** N voices spawned with identical
+   envelopes each get their own copy, so the same data is re-sent per voice.
+   Memory is irrelevant; it is N x the OSC traffic. Hashing the table to share
+   a slot would fix it, at the cost of refcounting slot ownership. An
+   optimisation, not a correctness issue.
+
 ### Performance
 
-4. **The `interp` path deep-copies the source event every tick.** At the 1000Hz
+7. **The `interp` path deep-copies the source event every tick.** At the 1000Hz
    clock rate that's real GC churn. It could interpolate into a reusable scratch
    table when `copy = false`, the way the result table already is.
-5. **`duration()` is recomputed on every `Cursor:at`** when looping or clipping,
+8. **`duration()` is recomputed on every `Cursor:at`** when looping or clipping,
    and it scans all events. Worth caching on the sequence and invalidating in
    `init()`.
 
 ### Coverage and follow-through
 
-6. **Run the migrated cues against the real engine and SuperCollider.** They
-   were verified against a stubbed `sc`/output bundle
-   (`servers/tests/lua/test_cues_basic.lua`), which confirms the sequencing
-   logic and OSC shape but not the actual synth behaviour.
-7. **The Janitor is not well covered by tests**, and is easy to misread — two
-   docs described it as force-freeing stuck synths, which it does not do (it
+9. **Run the migrated cues against the real engine and SuperCollider.** The
+   2026-08-06 entry verified the pool and envelope plumbing on a real boot
+   (512/512 slots mapped), but the cues' actual *sound* after the `env`
+   migration is still unheard. In particular `sc-1.lua`'s `freqEnv` previously
+   collapsed to 0 Hz for the second half of every note and now holds 100 Hz
+   under the fading amp — audibly different, and possibly not what was wanted.
+10. **The Janitor is still not well covered by tests**, and is easy to misread —
+   two docs described it as force-freeing stuck synths, which it does not do (it
    sends no `/n_free`; it only reclaims client-side IDs and buffer reservations
    when `/n_end` goes missing). Worth a test that a node whose `/n_end` never
    arrives has its ID returned to the pool after `duration` + 500 ms, and one
-   that the normal `/n_end` path reclaims linked buffers. Note pool buffers
-   (`get_pool_buffer`) are *not* tracked in `nodeResources`, so the Janitor's
-   buffer reclamation doesn't apply to them at all.
-8. **Wire `test_sequencer.lua` into a runner** — either into the `cvgl_tests`
-   binary or a standalone `make test-lua` — so it isn't only run by hand.
-9. **Give the other lib modules the same treatment.** `ScalePlayer`,
+   that the normal `/n_end` path reclaims linked buffers. Pool slots *are* now
+   reclaimed through it, since `runJanitor` calls `onNodeEnd`, but that path is
+   only covered indirectly.
+11. **Wire the Lua tests into a runner** — `test_sequencer.lua` and
+   `test_sc_env.lua` are both standalone `luajit` scripts run by hand. Either
+   into the `cvgl_tests` binary or a `make test-lua`.
+12. **Give the other lib modules the same treatment.** `ScalePlayer`,
    `RandomWalk`, `WFS`, and `KeyboardTracker` have no examples and haven't been
    reviewed for composability.
 
@@ -370,3 +546,6 @@ Roughly in priority order within each group. Items resolved by the
 - ~~`map` can't remap time~~ — `seq:mapTimes`.
 - ~~O(n) `seqLookup` scan~~ — `seq:at` binary-searches; cursors walk in O(1).
 - ~~Migrate the cues~~ — both done and verified.
+- ~~Pool buffers are not tracked in `nodeResources`, so the Janitor's buffer
+  reclamation doesn't apply to them~~ — pool slots now have their own ownership
+  map, released in `onNodeEnd` and therefore by the Janitor too (2026-08-06).

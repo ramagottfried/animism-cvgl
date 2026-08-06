@@ -127,6 +127,45 @@ static int l_sc_allocBuffer(lua_State *L)
   return 1;
 }
 
+/**
+ * @brief Pool buffer for a (node, synth arg name) pair, claimed on first use.
+ * usage: buf_id, is_new = sc:poolBufferFor(node_id, "ampTimeBuf")
+ * Returns buf_id = -1 if the pool is exhausted or /envBufMap has not arrived.
+ */
+static int l_sc_poolBufferFor(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int nodeID = luaL_checkinteger(L, 2);
+  const char *argName = luaL_checkstring(L, 3);
+
+  auto result = mgr->poolBufferFor(nodeID, argName);
+  lua_pushinteger(L, result.first);
+  lua_pushboolean(L, result.second);
+  return 2;
+}
+
+/**
+ * @brief Set the pool slot count. usage: sc:configurePool(512)
+ * Must match makeEnvBufPool's size on the sclang side.
+ */
+static int l_sc_configurePool(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int size = luaL_checkinteger(L, 2);
+  mgr->configurePool(size);
+  return 0;
+}
+
+/**
+ * @brief Number of pool slots currently claimed. usage: n = sc:poolSlotsInUse()
+ */
+static int l_sc_poolSlotsInUse(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  lua_pushinteger(L, mgr->poolSlotsInUse());
+  return 1;
+}
+
 static int l_sc_clearAllNodes(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
@@ -177,23 +216,27 @@ static int l_sc_getEnvBufId(lua_State *L)
   return 1;
 }
 
-static const struct luaL_Reg sc_methods[] = {{"verify", l_sc_verify},
-                                             {"nextID", l_sc_nextID},
-                                             {"timestamp", l_sc_timestamp},
-                                             {"immediate", l_sc_immediate},
-                                             {"register", l_sc_register},
-                                             {"persistentID", l_sc_persistent},
-                                             {"clearPersistentID", l_sc_clearPersistentID},
-                                             {"get", l_sc_get},
-                                             {"set", l_sc_set},
-                                             {"nextRingID", l_sc_nextRingID},
-                                             {"allocBuffer", l_sc_allocBuffer},
-                                             {"clearAllNodes", l_sc_clearAllNodes},
-                                             {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},
-                                             {"getSampleBufferIdByIndex", l_sc_getSampleBufferIdByIndex},
-                                             {"getSampleBufferCount", l_sc_getSampleBufferCount},
-                                             {"getEnvBufId", l_sc_getEnvBufId},
-                                             {NULL, NULL}};
+static const struct luaL_Reg sc_methods[] = {
+    {"verify", l_sc_verify},
+    {"nextID", l_sc_nextID},
+    {"timestamp", l_sc_timestamp},
+    {"immediate", l_sc_immediate},
+    {"register", l_sc_register},
+    {"persistentID", l_sc_persistent},
+    {"clearPersistentID", l_sc_clearPersistentID},
+    {"get", l_sc_get},
+    {"set", l_sc_set},
+    {"nextRingID", l_sc_nextRingID},
+    {"allocBuffer", l_sc_allocBuffer},
+    {"poolBufferFor", l_sc_poolBufferFor},
+    {"configurePool", l_sc_configurePool},
+    {"poolSlotsInUse", l_sc_poolSlotsInUse},
+    {"clearAllNodes", l_sc_clearAllNodes},
+    {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},
+    {"getSampleBufferIdByIndex", l_sc_getSampleBufferIdByIndex},
+    {"getSampleBufferCount", l_sc_getSampleBufferCount},
+    {"getEnvBufId", l_sc_getEnvBufId},
+    {NULL, NULL}};
 
 void SuperColliderManager_FFI::init(lua_State *L)
 {

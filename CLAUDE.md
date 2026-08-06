@@ -75,6 +75,19 @@ being copied next to it — CMake `POST_BUILD` steps handle this automatically o
 commented out of the default run in `main()`; the video test also has a hardcoded local file path
 that needs editing to use.
 
+Two other suites are standalone and are **not** run by `cvgl_tests`:
+
+```bash
+luajit servers/tests/lua/test_sequencer.lua   # lib.Sequencer
+luajit servers/tests/lua/test_sc_env.lua      # lib.sc envelopes + buffer pooling (stubs `sc`)
+./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
+```
+
+`tests/sc/` measures server-side assumptions (buffer semantics, `IndexInBetween` scan range, whether
+`/b_setn` tears) so claims about SuperCollider rest on measurement rather than reasoning. It has
+**three** outcomes, not two: `HAZARD` asserts a known defect is *still present* — read those as red —
+and a hazard that stops holding becomes a `FAIL`. See `tests/sc/README.md`.
+
 ## Code style
 
 - `.clang-format`: Allman braces, 2-space indent, 100 column limit, LLVM base style. Run
@@ -126,7 +139,14 @@ what matters most when making changes:
   It does **not** send `/n_free` — nothing server-side is killed, so it can't rescue an actually
   stuck synth, only stop the client leaking IDs and buffer reservations. The `durationMs` passed to
   `nextID` therefore just sets that fallback deadline. Exposed to Lua via FFI (`sc:nextID()`,
-  `sc:allocBuffer()`, etc.).
+  `sc:poolBufferFor()`, etc.).
+  Two buffer allocators, and they are not interchangeable: `poolBufferFor(node, argName)` hands out
+  a **pre-allocated** pool slot owned by that `(node, synth arg)` pair for the node's lifetime, so
+  updates rewrite it in place and it is released on `/n_end`. This is the one cue code uses.
+  `allocBuffer(node)` allocates a fresh bufnum and requires the caller to send `/b_alloc`, which is
+  asynchronous — only for buffers larger than a pool slot (128 frames). The pool is unusable until
+  scsynth reports `/envBufMap`; it says so once, in colour, and reports `pool ready: N slots mapped`
+  when the map completes.
 - `IControllable` / `ParameterDef` — the pattern subsystems (`cvglScene`, `cvglCV`) implement to
   self-advertise their OSC-controllable parameters at startup, collected into one
   `unordered_map<address, setter>` for O(1) OSC dispatch.
@@ -173,10 +193,35 @@ everything else is your payload; and a `Sequencer` is data while a `Cursor` (`se
 a playhead over it, so one sequence can feed several readers independently.
 
 ### SuperCollider integration
-`proj/sc-dev/` holds `.scd` SynthDef and setup files (`perc_envs.scd`, `synth-test.scd`,
-`start_sc_server.scd`, `quick_cmds.scd`; older `SeqSynths.scd`/`SeqLib.scd` now live in
-`proj/sc-dev/backup/`) that must be running in the SuperCollider server for cues in that project to
-produce sound — these are edited/executed in SuperCollider (`sclang`), not compiled by CMake.
+
+**Where the `.scd` files live.** The reusable library is *outside this repo*, at
+`~/Documents/SuperCollider/`:
+
+- `lib/SeqLib.scd` — the sequencing UGen library (see below)
+- `lib/ServerFramework.scd` — generic server plumbing: server creation, the envelope buffer pool
+  (`makeEnvBufPool`), sample loading, CmdPeriod
+- `lib/PanLib.scd`, `lib/SampleManager/`
+- `synths/` — `granubuf.scd`, `sineSlider.scd`, `bufPlayer.scd`, `reverb.scd`
+
+`proj/sc-dev/` holds only the project-specific parts: `start_sc_server.scd` (boot script — sets
+ports/buses/sample path, loads the library and synths), `perc_envs.scd`, `synth-test.scd`,
+`quick_cmds.scd`. `proj/sc-dev/backup/` is an old monolithic snapshot (`SeqSynths.scd`,
+`SeqLib.scd`) kept as reference — **not** the live code.
+
+These are edited/executed in SuperCollider (`sclang`) by hand, not compiled by CMake, and the
+server is **started manually**. The app therefore has to tolerate either boot order; it does, and
+prints `Envelope buffer pool ready: N slots mapped` once the handshake completes.
+
+**Sequencing happens in two places, deliberately.** `SeqLib` runs phrases on the server at sample
+rate: `makePhasorDriver` produces a normalized 0–1 phase from `Phasor.ar`/`Sweep.ar`, and each
+parameter is a breakpoint envelope read via `IndexInBetween.ar(xBuf, phase)` → `IndexL.ar(yBuf, i)`
+(`granubuf` runs ten off one phase). So Lua ships a whole *phrase* as buffers in one `s_new` and the
+server owns micro-timing; Lua owns macro-shape and event dispatch, updating offsets from CV
+analysis at frame rate. Client-side latency scheduling (OSC timetags) is deliberately not used —
+the material is video-synced, so nothing is known ahead of time. See `docs/sc-sequencing-plan.md`.
+
+`SeqLib` also ships an unused demand-rate engine (`makeDriver`/`makeParam`, `TDuty`/`Dbufrd`); no
+synth references it, and the decision was to generate variation in Lua instead.
 Cue-side Lua sends OSC `s_new`/`n_set`/buffer messages shaped to match whatever SynthDefs are
 currently loaded there, so changes to a `.scd` SynthDef's arguments must stay in sync with the Lua
 cue code that triggers it.
@@ -186,4 +231,23 @@ args = {...} })` handles node IDs, Janitor registration, ordered OSC address pre
 buffers for table-valued args. Hand-written `/sc/NN/s_new` and `/b_setn` bypass the buffer pool and
 its async-alloc protection. The SynthDef key is `def`, not `name`. Bind the module as `sc_lib` —
 the global `sc` is the C++/FFI manager the module itself calls into, so shadowing it breaks things.
+
+**Breakpoint envelopes must go through `sc_lib.env`**, never as hand-written `fooTimeBuf` /
+`fooValBuf` pairs:
+
+```lua
+args = { freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} } }  -- expands to freqTimeBuf/ValBuf
+```
+
+Two reasons, both measured (`tests/sc/`, analysis in `docs/sc-sequencing-plan.md`). `IndexInBetween`
+sizes its scan from a buffer's *allocated* length (128 frames), not from how many values `/b_setn`
+wrote, so an x table that stops short of phase 1.0 reads whatever the slot held before — silently
+playing the previous occupant's envelope. And x/y must reach the server in one bundle or a swap can
+be read as new-x-against-old-y. `env` appends the terminator on expansion (not construction, so
+manipulating `x` can't invalidate it) and emits both halves together. `x`/`y` are plain
+`lib.vector`-metatabled arrays, so `e.y = e.y * 0.8` works; only `:expand`, `:resample(n, ease)` and
+`:reverse()` exist beyond that — anything richer belongs in `lib.Sequencer`.
+
+All buffer writes funnel through `M.resolve_args(output, node_id, args)`. Add new spawn/set paths
+there rather than pooling buffers directly, or termination and ownership get bypassed.
 

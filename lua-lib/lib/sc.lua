@@ -1,5 +1,7 @@
 local M = {}
 
+local lib_vector = require("lib.vector")
+
 -- Lua 5.1 / LuaJIT compatibility
 local unpack = table.unpack or unpack
 
@@ -135,52 +137,245 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
     end
 end
 
--- Buffer Pool Configuration
--- The pool is addressed by logical slot index (0..pool_size-1), not by an
--- absolute bufnum. SeqSynths.scd allocates the real buffers wherever sclang's
--- buffer counter happens to be and reports the mapping via "/envBufMap"
--- (slot index -> real bufnum), which SuperColliderManager stores. This
--- decouples us from having to know/guess which absolute bufnums are free.
+-- ===========================================================================
+-- Breakpoint envelopes
+--
+-- SeqLib reads a parameter as a pair of buffers -- x (phase) and y (value) --
+-- via IndexInBetween.ar(xBuf, phase) -> IndexL.ar(yBuf, index). Two things
+-- about that pairing are easy to get wrong by hand, so `env` makes them
+-- structural rather than remembered:
+--
+--   1. IndexInBetween sizes its scan from the buffer's ALLOCATED length, not
+--      from how many values were last written to it. A pool slot is 128 frames
+--      and /b_setn only writes #data of them, so an x table that stops before
+--      the maximum phase leaves the scan reading whatever the slot held
+--      before -- on a fresh slot the parameter collapses to 0, on a recycled
+--      one it follows the previous occupant's envelope. `env` appends a
+--      terminator past max phase so the scan always stops inside real data.
+--      Measured in tests/sc/test_index_in_between.scd.
+--
+--   2. x and y must reach the server in the SAME bundle, or a swap can be read
+--      as new-x-against-old-y for a control block, which is a wrong lookup
+--      rather than a blend. Measured in tests/sc/test_xy_bundle_atomicity.scd
+--      (0 mismatches bundled, 120 unbundled). Expanding a pair together keeps
+--      both writes in one tick's bundle.
+--
+-- x and y stay plain arrays carrying lib.vector's metatable, so all the
+-- elementwise manipulation you'd want is already available:
+--
+--     local e = sc_lib.env(percEnvs.amp[0])
+--     e.y = e.y * 0.8
+--     e.y = vec.clip(e.y, 0, 1)
+--
+-- Anything richer than elementwise belongs in lib.Sequencer, not here.
+-- ===========================================================================
+
+-- Phase is clipped to 0..1 in SeqLib (makePhasorDriver), so any x value past
+-- 1.0 terminates the scan. 1.0 alone is sufficient (verified); the margin
+-- costs nothing and avoids relying on a float comparison at the boundary.
+local PHASE_TERMINATOR = 1.001
+
+local Env = {}
+Env.__index = Env
+
+--- True if `v` is an envelope built by M.env.
+function M.is_env(v)
+    return type(v) == "table" and getmetatable(v) == Env
+end
+
+--- Builds a breakpoint envelope from either shape:
+---   M.env{ x = {0, 0.5, 1}, y = {0, 1, 0} }   -- parallel arrays (perc_envs)
+---   M.env{ {0, 0}, {0.5, 1}, {1, 0} }         -- list of {phase, value} pairs
+--- @param data table
+--- @param opts table|nil { time_key = "envX", val_key = "envY" } for synths
+---        that do not follow the <name>TimeBuf / <name>ValBuf convention.
+function M.env(data, opts)
+    if M.is_env(data) then return data end
+
+    local x, y = {}, {}
+
+    if type(data) ~= "table" then
+        printc("red", "[sc.lua] env: expected a table, got " .. type(data))
+    elseif type(data.x) == "table" and type(data.y) == "table" then
+        for i, v in ipairs(data.x) do x[i] = v end
+        for i, v in ipairs(data.y) do y[i] = v end
+    elseif type(data[1]) == "table" then
+        for i, pair in ipairs(data) do
+            x[i], y[i] = pair[1], pair[2]
+        end
+    else
+        printc("red", "[sc.lua] env: expected {x=,y=} or a list of {phase,value} pairs")
+    end
+
+    if #x ~= #y then
+        printc("red", "[sc.lua] env: x and y lengths differ (" .. #x .. " vs " .. #y
+            .. "); the shorter one will read stale data")
+    end
+
+    local e = setmetatable({
+        x = lib_vector.setMetatable(x),
+        y = lib_vector.setMetatable(y),
+        time_key = opts and opts.time_key or nil,
+        val_key = opts and opts.val_key or nil,
+    }, Env)
+
+    return e
+end
+
+--- Resamples to `n` evenly spaced points, optionally through an easing
+--- function applied to each segment's phase. This is how curves are supported:
+--- SeqLib only interpolates linearly, so a curve is baked into extra points
+--- here rather than needing anything server-side.
+--- @return table a new Env
+function Env:resample(n, ease)
+    n = math.max(2, math.floor(n or 32))
+    if #self.x < 2 then return self end
+
+    local x0, x1 = self.x[1], self.x[#self.x]
+    local nx, ny = {}, {}
+
+    for i = 1, n do
+        local t = x0 + ((i - 1) / (n - 1)) * (x1 - x0)
+
+        -- locate the segment containing t
+        local seg = #self.x - 1
+        for j = 1, #self.x - 1 do
+            if t <= self.x[j + 1] then seg = j break end
+        end
+
+        local span = self.x[seg + 1] - self.x[seg]
+        local ph = (span > 0) and ((t - self.x[seg]) / span) or 0
+        if ease then ph = ease(ph) end
+
+        nx[i] = t
+        ny[i] = self.y[seg] + (self.y[seg + 1] - self.y[seg]) * ph
+    end
+
+    return M.env({ x = nx, y = ny }, { time_key = self.time_key, val_key = self.val_key })
+end
+
+--- Mirrors the envelope in phase. Returns a new Env.
+function Env:reverse()
+    local n = #self.x
+    if n == 0 then return self end
+
+    local x1 = self.x[n]
+    local nx, ny = {}, {}
+    for i = 1, n do
+        nx[i] = x1 - self.x[n - i + 1]
+        ny[i] = self.y[n - i + 1]
+    end
+    return M.env({ x = nx, y = ny }, { time_key = self.time_key, val_key = self.val_key })
+end
+
+--- Expands into the synth argument names SeqLib expects, terminated.
+--- `base` is the args key: "ampEnv" -> ampTimeBuf / ampValBuf, and a key with
+--- no "Env" suffix is used as the prefix directly ("amp" -> the same pair).
+---
+--- Termination happens HERE, not at construction, so that manipulating x
+--- (e.g. `e.x = e.x * 0.5`) cannot silently rescale the terminator and
+--- reintroduce the out-of-range scan.
+--- @return table map of { [argName] = dataArray }
+function Env:expand(base)
+    local prefix = tostring(base):gsub("Env$", "")
+    local time_key = self.time_key or (prefix .. "TimeBuf")
+    local val_key = self.val_key or (prefix .. "ValBuf")
+
+    local n = #self.x
+    if n == 0 then return {} end
+
+    local x, y = {}, {}
+    for i = 1, n do x[i], y[i] = self.x[i], self.y[i] end
+
+    if x[n] < PHASE_TERMINATOR then
+        x[n + 1] = PHASE_TERMINATOR
+        y[n + 1] = y[n] -- hold the last value to the end of the phrase
+    end
+
+    return { [time_key] = x, [val_key] = y }
+end
+
+-- ===========================================================================
+-- Buffer pool
+--
+-- Slots are owned by a (node, synth arg name) pair for the lifetime of the
+-- node, so an update rewrites the same buffer in place rather than claiming a
+-- new one. That keeps a voice's holding set bounded (one slot per buffer arg,
+-- however many updates it receives) and lets the C++ side release slots on
+-- /n_end. Exhaustion is then a real capacity limit that reports itself, not a
+-- silent recycle out from under a running synth.
+-- ===========================================================================
+
 local pool_size = 512
 
--- Configure how many pooled envelope-buffer slots are available.
+--- Configure how many pooled envelope-buffer slots are available.
+--- Must match `makeEnvBufPool`'s size on the sclang side, and must fit within
+--- the server's numBuffers. Nothing cross-checks those three, so keep them
+--- in sync by hand.
 function M.configure_pool(count)
     pool_size = count
+    sc:configurePool(count)
     print("[sc.lua] Buffer Pool Configured: " .. pool_size .. " slots")
 end
 
--- Get next buffer from pool and fill it
-function M.get_pool_buffer(output, data)
-    -- Cycle through logical slot indices, then resolve to whichever real
-    -- bufnum the server actually allocated for that slot.
-    local slot = math.floor(sc:nextRingID("buf_pool", 0, pool_size))
-    local buf_id = sc:getEnvBufId(slot)
+--- THE single place a pooled buffer is written. Every spawn/set path goes
+--- through here so that termination, ownership and bundling stay consistent.
+--- @return number|nil buf_id, boolean is_new
+local function write_pool_arg(output, node_id, arg_name, data)
+    local buf_id, is_new = sc:poolBufferFor(node_id, arg_name)
+    if not buf_id or buf_id < 0 then
+        -- The manager owns this diagnostic: it can tell "server not booted yet"
+        -- (normal at startup, warned once) from "pool actually exhausted", and
+        -- can throttle. Printing here instead would spam once per arg per frame.
+        return nil, false
+    end
     M.set_buffer(output, buf_id, data)
-    return buf_id
+    return buf_id, is_new
 end
 
--- Helper to process arguments and buffer pools (Shared logic)
--- Helper to process arguments and buffer pools (Shared logic)
-function M.process_args(osc_bundle, args, target_map)
-    if not args then return false end
-    
+--- Resolves an args table into the flat scalar map that goes into /s_new or
+--- /n_set, writing any buffer-valued args into pooled buffers on the way.
+---
+--- Buffer args are only included in the returned map when the slot was newly
+--- claimed: after that the synth is already pointing at the right bufnum and
+--- rewriting the contents is enough. That is what makes a per-frame update
+--- cost one /b_setn instead of a slot plus an /n_set.
+---
+--- @return table target_map, boolean has_args
+function M.resolve_args(output, node_id, args, target_map)
+    target_map = target_map or {}
+    if not args then return target_map, false end
+
     local has_args = false
+
     for k, v in pairs(args) do
-        if type(v) == "table" then
-            -- Use Buffer Pool for inline tables to avoid async allocation race
-            local buf_id = M.get_pool_buffer(osc_bundle, v)
-            if buf_id then
+        if M.is_env(v) then
+            -- One env yields both halves of the pair, into the same bundle.
+            for arg_name, data in pairs(v:expand(k)) do
+                local buf_id, is_new = write_pool_arg(output, node_id, arg_name, data)
+                if buf_id and is_new then
+                    target_map[arg_name] = buf_id
+                    has_args = true
+                end
+            end
+        elseif type(v) == "table" then
+            local buf_id, is_new = write_pool_arg(output, node_id, k, v)
+            if buf_id and is_new then
                 target_map[k] = buf_id
                 has_args = true
-            else
-                print("[sc.lua] Failed to get pool buffer for arg: " .. k)
             end
         else
-            -- Simple Number or String
             target_map[k] = v
             has_args = true
         end
     end
+
+    return target_map, has_args
+end
+
+--- Back-compat shim for the old signature. Prefer M.resolve_args.
+function M.process_args(osc_bundle, args, target_map, node_id)
+    local _, has_args = M.resolve_args(osc_bundle, node_id, args, target_map)
     return has_args
 end
 
@@ -216,12 +411,11 @@ function M.spawn(output, params)
         node_id = sc:nextID(synth_name, janitor_duration)
     end
 
-    local final_args = {}
-    
-    -- Use shared helper to populate final_args map
-    -- We pass final_args as the "output" map for this mode
-    M.process_args(output, params.args, final_args)
-        
+    -- Buffer-valued args are pooled against this node, so they are released
+    -- when it ends. On a fresh node every slot is newly claimed, so every
+    -- bufnum lands in the /s_new args.
+    local final_args = M.resolve_args(output, node_id, params.args)
+
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then
         for k, v in pairs(params.buffers) do
@@ -283,9 +477,8 @@ function M.spawn_persistent(output, params)
     end
     
     -- New node - spawn it
-    local final_args = {}
-    M.process_args(output, params.args, final_args)
-    
+    local final_args = M.resolve_args(output, node_id, params.args)
+
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or 1 }
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
@@ -319,28 +512,18 @@ function M.set_persistent(output, params)
         return
     end
 
-    local set_msg = { prefix("/n_set"), node_id }
-    local has_args = false
-
-    if params.args then
-        for k, v in pairs(params.args) do
-            if type(v) == "table" then
-                -- Pool Buffer
-                local buf_id = M.get_pool_buffer(output, v)
-                if buf_id then
-                    table.insert(set_msg, k)
-                    table.insert(set_msg, buf_id)
-                    has_args = true
-                end
-            else
-                table.insert(set_msg, k)
-                table.insert(set_msg, v)
-                has_args = true
-            end
-        end
-    end
+    -- Same choke point as spawn. Buffer args reuse the slot this node already
+    -- owns, so a per-frame update is one /b_setn with no new slot and no
+    -- /n_set -- the synth is already pointing at the right bufnum. A tick that
+    -- only rewrites buffer contents therefore sends no /n_set at all.
+    local set_args, has_args = M.resolve_args(output, node_id, params.args)
 
     if has_args then
+        local set_msg = { prefix("/n_set"), node_id }
+        for k, v in pairs(set_args) do
+            table.insert(set_msg, k)
+            table.insert(set_msg, v)
+        end
         output:add(unpack(set_msg))
     end
     
@@ -396,35 +579,58 @@ end
     --------------
 
     -- Bind to `sc_lib`, NOT `sc`: the global `sc` is the C++/FFI manager that
-    -- this module itself calls into (sc:nextID, sc:allocBuffer). Shadowing it
+    -- this module itself calls into (sc:nextID, sc:poolBufferFor). Shadowing it
     -- with the module breaks every function in here.
     local sc_lib = require("lib.sc")
 
     -- The SynthDef key is `def`. Passing `name` warns and is treated as `def`;
     -- passing neither falls back to SuperCollider's "default" synth.
 
-    -- 1. Simple spawn with explicit buffers
+    -- 1. Breakpoint envelopes -- the normal case.
+    --    `<name>Env` expands to <name>TimeBuf + <name>ValBuf, terminated past
+    --    max phase, both written into the same bundle. Do not hand-write the
+    --    pair: see the notes above `M.env` for what goes wrong if the x table
+    --    stops short or the two halves arrive separately.
     sc_lib.spawn(output, {
-        def = "mySynth",
-        duration = 1000,             -- Janitor backstop, in MILLISECONDS
-        args = { freq = 440, amp = 0.5 },
-        buffers = {
-            envBuf = {0, 1, 0}  -- Allocates single-channel buffer
+        def = "sineSlider",
+        args = {
+            dur     = 0.3,
+            freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} },
+            ampEnv  = sc_lib.env{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
+            auxAmpBuf = id_bus_defs.mix{ main = 1.0, reverb = 0.5 },
         }
     })
 
-    -- 2. Unified args (Buffers inline)
+    -- 2. Envelopes are plain x/y arrays carrying lib.vector's metatable, so
+    --    elementwise manipulation needs no extra API.
+    local e = sc_lib.env(percEnvs.amp[0])   -- {x=..., y=...} loads directly
+    e.y = e.y * 0.8
+
+    -- 3. Curves are baked client-side; SeqLib only interpolates linearly.
+    local curved = sc_lib.env{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
+
+    -- 4. Updating a live voice. Buffer args reuse the slot the node already
+    --    owns, so this is one /b_setn per envelope -- no new pool slot, and no
+    --    /n_set at all when only buffer contents changed.
+    sc_lib.set_persistent(output, {
+        key  = "granu_7",
+        args = { ampEnv = sc_lib.env{ x = {0, 1}, y = {1, 0} } }
+    })
+
+    -- 5. A plain table arg is still pooled, under its own name -- use this for
+    --    vectors that are not breakpoint pairs (routing mixes, lookup tables).
     sc_lib.spawn(output, {
-        def = "phasorSynth",
-        args = {
-            freq = 440,
-            -- Buffer defined inline (auto-detected by table type).
-            -- Inline tables go through the buffer POOL, which avoids the
-            -- async /b_alloc race that per-note allocation is prone to.
-            freqTable = {200, 400, 800, 200},
-            -- Explicit multichannel buffer (2 channels)
-            stereoTable = { {1, 2}, {3, 4} }
-        }
+        def  = "granubuf",
+        args = { auxAmpBuf = id_bus_defs.mix{ main = 1, reverb = 0.25 } }
+    })
+
+    -- 6. Buffers larger than a pool slot (128 frames) still go through
+    --    `buffers`, which allocates per node. Note /b_alloc is asynchronous.
+    sc_lib.spawn(output, {
+        def = "mySynth",
+        duration = 1000,             -- Janitor backstop, in MILLISECONDS
+        args = { freq = 440 },
+        buffers = { wavetable = long_array }
     })
 ]]
 

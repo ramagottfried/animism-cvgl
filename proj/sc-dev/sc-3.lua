@@ -48,14 +48,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 args = {
                     dur = 0.1,
 
-                    freqTimeBuf = {0.0, 0.05},
-                    freqValBuf = {12500, 100},
-                    freqSlideBuf = {1.0, 0.0},
-                    
-                    ampTimeBuf = {0.0, 0.1, 1.0},
-                    ampValBuf = {0.0, 1.0, 0.0},
-                    ampSlideBuf = {1.0, 1.0, 0.0},
-                                    
+                    freqEnv = sc_lib.env{ x = {0.0, 0.05}, y = {12500, 100} },
+                    ampEnv = sc_lib.env{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
                     auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=1 })
                 }
             }) 
@@ -137,14 +131,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 args = {
                     dur = 0.1,
 
-                    freqTimeBuf = {0.0, 0.05},
-                    freqValBuf = {12500, 100},
-                    freqSlideBuf = {1.0, 0.0},
-                    
-                    ampTimeBuf = {0.0, 0.1, 1.0},
-                    ampValBuf = {0.0, 1.0, 0.0},
-                    ampSlideBuf = {1.0, 1.0, 0.0},
-                                        
+                    freqEnv = sc_lib.env{ x = {0.0, 0.05}, y = {12500, 100} },
+                    ampEnv = sc_lib.env{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
                     auxAmpBuf = id_bus_defs.mix({ main=0.5, reverb=1 })
                 }
             })
@@ -154,14 +142,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 args = {
                     dur = 0.5,
 
-                    freqTimeBuf = {0.0, 1.0},
-                    freqValBuf = {math.random(100, 1000), math.random(100, 1000)},
-                    freqSlideBuf = {1.0, 0.0},
-                    
-                    ampTimeBuf = {0.0, 0.01, 1.0},
-                    ampValBuf = {0.0, 1.0, 0.0},
-                    ampSlideBuf = {1.0, 1.0, 0.0},
-                                        
+                    freqEnv = sc_lib.env{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} },
+                    ampEnv = sc_lib.env{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0} },
                     aScale = 0.2,
                     
                     auxAmpBuf = id_bus_defs.mix({ main=0.0, reverb=1.0 })

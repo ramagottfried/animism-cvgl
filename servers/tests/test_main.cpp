@@ -129,7 +129,10 @@ bool test_supercollider_ffi()
   lua_setglobal(lua.ptr(), "sc");
 
   // Test 1: nextID
-  // mgr.reset(); // No reset available, default start is 2000
+  // This test is about the FFI plumbing, not the allocator's base address --
+  // which has already moved once (2000 -> 4000) and broke this assertion.
+  // test_supercollider_manager covers the allocation behaviour itself.
+  int firstId = 0;
   lua.evalString("return sc:nextID()");
   if (!lua.isNumber(-1))
   {
@@ -138,10 +141,22 @@ bool test_supercollider_ffi()
   }
   else
   {
-    int id = lua.getInt(-1);
-    if (id != 2000)
+    firstId = lua.getInt(-1);
+    if (firstId <= 0)
     {
-      std::cerr << "FAILED: sc:nextID() expected 2000, got " << id << std::endl;
+      std::cerr << "FAILED: sc:nextID() returned a non-positive id: " << firstId << std::endl;
+      success = false;
+    }
+  }
+  lua.pop(1);
+
+  lua.evalString("return sc:nextID()");
+  if (lua.isNumber(-1))
+  {
+    int secondId = lua.getInt(-1);
+    if (secondId == firstId)
+    {
+      std::cerr << "FAILED: sc:nextID() handed out the same id twice: " << secondId << std::endl;
       success = false;
     }
   }
@@ -481,6 +496,230 @@ bool test_timetags()
   return success;
 }
 
+// ---------------------------------------------------------------------------
+// Buffer pool ownership.
+//
+// The pool hands one slot to a (node, synth arg name) pair for the lifetime of
+// the node, so updates rewrite it in place instead of consuming the pool. The
+// defect this replaced was a blind ring counter that recycled slots out from
+// under running synths while scsynth read them at audio rate.
+// See docs/sc-sequencing-plan.md item 2.
+// ---------------------------------------------------------------------------
+bool test_supercollider_pool()
+{
+  std::cout << "\n--- Running Test: Buffer Pool Ownership ---" << std::endl;
+  bool success = true;
+
+  auto fail = [&success](const std::string &msg) {
+    std::cerr << "FAILED: " << msg << std::endl;
+    success = false;
+  };
+
+  SuperColliderManager mgr;
+
+  // A small pool makes exhaustion reachable. Slots must be reported by scsynth
+  // via /envBufMap before any of them are usable; one message per slot.
+  mgr.configurePool(4);
+  for (int slot = 0; slot < 4; ++slot)
+  {
+    MapOSC bundle;
+    bundle.addMessage("/envBufMap", slot, 900 + slot);
+    mgr.processInputBundle(bundle);
+  }
+
+  // --- claiming -----------------------------------------------------------
+  auto a1 = mgr.poolBufferFor(4001, "ampTimeBuf");
+  if (a1.first < 0 || !a1.second)
+    fail("first claim should succeed and report isNew");
+
+  auto a2 = mgr.poolBufferFor(4001, "ampTimeBuf");
+  if (a2.first != a1.first)
+    fail("same (node,arg) must return the same bufnum");
+  if (a2.second)
+    fail("a repeat request must report isNew = false");
+
+  auto b1 = mgr.poolBufferFor(4001, "ampValBuf");
+  if (b1.first == a1.first)
+    fail("different args on the same node must get different buffers");
+
+  auto c1 = mgr.poolBufferFor(4002, "ampTimeBuf");
+  if (c1.first == a1.first)
+    fail("the same arg on different nodes must get different buffers");
+
+  if (mgr.poolSlotsInUse() != 3)
+    fail("expected 3 slots in use, got " + std::to_string(mgr.poolSlotsInUse()));
+
+  // Re-requesting must not consume anything further, however many times.
+  for (int i = 0; i < 50; ++i)
+    mgr.poolBufferFor(4001, "ampTimeBuf");
+  if (mgr.poolSlotsInUse() != 3)
+    fail("repeat updates must not consume slots; got " + std::to_string(mgr.poolSlotsInUse()));
+
+  // --- exhaustion reports rather than recycling ---------------------------
+  auto d1 = mgr.poolBufferFor(4003, "x"); // 4th and last slot
+  if (d1.first < 0)
+    fail("4th claim should still fit a 4-slot pool");
+
+  auto over = mgr.poolBufferFor(4004, "x");
+  if (over.first != -1)
+    fail("an exhausted pool must return -1, not recycle a live slot");
+
+  // The live node's buffer must be untouched by the failed claim.
+  if (mgr.poolBufferFor(4001, "ampTimeBuf").first != a1.first)
+    fail("a live node's buffer changed after pool exhaustion");
+
+  // --- release on node end ------------------------------------------------
+  mgr.onNodeEnd(4001); // held 2 slots
+  if (mgr.poolSlotsInUse() != 2)
+    fail("onNodeEnd should release both of the node's slots; got " +
+         std::to_string(mgr.poolSlotsInUse()));
+
+  auto reused = mgr.poolBufferFor(4004, "x");
+  if (reused.first < 0 || !reused.second)
+    fail("a released slot must become available again");
+  if (reused.first != a1.first && reused.first != b1.first)
+    fail("the reused buffer should be one the ended node gave back");
+
+  // A node that never held anything must not disturb the pool.
+  int before = mgr.poolSlotsInUse();
+  mgr.onNodeEnd(4099);
+  if (mgr.poolSlotsInUse() != before)
+    fail("ending an unknown node must not change pool occupancy");
+
+  // --- static node IDs are released too -----------------------------------
+  // sc_id_bus_defs.lua uses fixed IDs outside the allocator range (reverb 2000,
+  // delay 2001), and set_persistent against them is legitimate. onNodeEnd must
+  // release their slots despite the id-range guard.
+  mgr.configurePool(4);
+  for (int slot = 0; slot < 4; ++slot)
+  {
+    MapOSC bundle;
+    bundle.addMessage("/envBufMap", slot, 900 + slot);
+    mgr.processInputBundle(bundle);
+  }
+
+  auto stat = mgr.poolBufferFor(2000, "auxAmpBuf");
+  if (stat.first < 0)
+    fail("a static node ID should be able to claim a pool slot");
+  if (mgr.poolSlotsInUse() != 1)
+    fail("expected 1 slot in use for the static node");
+
+  mgr.onNodeEnd(2000);
+  if (mgr.poolSlotsInUse() != 0)
+    fail("a static node ID outside [minId,maxId] must still release its slots");
+
+  // --- clearAllNodes releases everything ----------------------------------
+  mgr.configurePool(4);
+  for (int slot = 0; slot < 4; ++slot)
+  {
+    MapOSC bundle;
+    bundle.addMessage("/envBufMap", slot, 900 + slot);
+    mgr.processInputBundle(bundle);
+  }
+  mgr.poolBufferFor(4010, "a");
+  mgr.poolBufferFor(4011, "b");
+  if (mgr.poolSlotsInUse() != 2)
+    fail("expected 2 slots before clearAllNodes");
+
+  mgr.clearAllNodes();
+  if (mgr.poolSlotsInUse() != 0)
+    fail("clearAllNodes must release every pool slot");
+
+  // clearAllNodes also drops the bufnum mapping, so the pool is unusable until
+  // scsynth reports it again -- that is the "server restarted" path.
+  if (mgr.poolBufferFor(4012, "a").first != -1)
+    fail("pool must report unusable until /envBufMap arrives again");
+
+  if (success)
+    std::cout << "OK: Buffer pool ownership works (claim, reuse, release, exhaustion)."
+              << std::endl;
+  return success;
+}
+
+
+// ---------------------------------------------------------------------------
+// Pool behaviour across server startup.
+//
+// The SuperCollider server is started by hand, so the app may run for minutes
+// before it exists, or start after it. Both orders recover on their own --
+// booting the server pushes the whole map (makeEnvBufPool), and the app's
+// startup /getBuffers makes sclang re-send it -- so what matters is that the
+// pool degrades cleanly while unmapped and picks up cleanly afterwards.
+// ---------------------------------------------------------------------------
+bool test_supercollider_pool_startup()
+{
+  std::cout << "\n--- Running Test: Buffer Pool Across Server Startup ---" << std::endl;
+  bool success = true;
+
+  auto fail = [&success](const std::string &msg) {
+    std::cerr << "FAILED: " << msg << std::endl;
+    success = false;
+  };
+
+  auto mapSlots = [](SuperColliderManager &m, int from, int to) {
+    for (int slot = from; slot < to; ++slot)
+    {
+      MapOSC bundle;
+      bundle.addMessage("/envBufMap", slot, 900 + slot);
+      m.processInputBundle(bundle);
+    }
+  };
+
+  // --- app running before the server exists --------------------------------
+  SuperColliderManager mgr;
+  mgr.configurePool(4);
+
+  for (int i = 0; i < 10; ++i)
+  {
+    auto r = mgr.poolBufferFor(4001, "ampTimeBuf");
+    if (r.first != -1 || r.second)
+      fail("claims must fail cleanly while the pool is unmapped");
+  }
+  if (mgr.poolSlotsInUse() != 0)
+    fail("failed claims must not consume slots");
+
+  // --- server boots; the map arrives ---------------------------------------
+  mapSlots(mgr, 0, 4);
+
+  // The same (node, arg) that was refused must now succeed: a persistent voice
+  // spawned before the server existed picks up its buffers on its next update,
+  // rather than the earlier failure being cached.
+  auto after = mgr.poolBufferFor(4001, "ampTimeBuf");
+  if (after.first < 0)
+    fail("a claim refused while unmapped must succeed once the map arrives");
+  if (!after.second)
+    fail("that claim is the first real one, so it must report isNew");
+
+  // --- partial map: usable, but smaller than configured --------------------
+  SuperColliderManager partial;
+  partial.configurePool(4);
+  mapSlots(partial, 0, 2); // only 2 of 4 mappings survived the burst
+
+  auto p1 = partial.poolBufferFor(4001, "a");
+  auto p2 = partial.poolBufferFor(4002, "b");
+  if (p1.first < 0 || p2.first < 0)
+    fail("a partially mapped pool must still hand out the slots it does have");
+
+  auto p3 = partial.poolBufferFor(4003, "c");
+  if (p3.first != -1)
+    fail("a partially mapped pool must not hand out unmapped slots");
+
+  // --- server restart: mapping is dropped, then re-pushed ------------------
+  mgr.clearAllNodes();
+  if (mgr.poolSlotsInUse() != 0)
+    fail("a server restart must release every slot");
+  if (mgr.poolBufferFor(4001, "ampTimeBuf").first != -1)
+    fail("the pool must be unusable again until the map is re-sent");
+
+  mapSlots(mgr, 0, 4);
+  if (mgr.poolBufferFor(4001, "ampTimeBuf").first < 0)
+    fail("the pool must recover after the map is re-sent");
+
+  if (success)
+    std::cout << "OK: Pool degrades and recovers cleanly across server startup." << std::endl;
+  return success;
+}
+
 bool test_manual_bundle_construction()
 {
   std::cout << "\n--- Running Test: Manual Bundle Construction ---" << std::endl;
@@ -560,6 +799,8 @@ int main()
   all_tests_passed &= test_timetags();                   // Verify timetag functionality
   all_tests_passed &= test_supercollider_manager();      // Verify SuperColliderManager
   all_tests_passed &= test_supercollider_ffi();          // Verify SC FFI
+  all_tests_passed &= test_supercollider_pool();         // Verify buffer pool ownership
+  all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
 
   // We can add a placeholder for the DeckLink test for when you have the

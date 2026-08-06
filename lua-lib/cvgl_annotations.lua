@@ -116,9 +116,31 @@ function SuperColliderManager:set(key, value) end
 function SuperColliderManager:nextRingID(key, minVal, maxVal) end
 
 ---Allocates a buffer for a node.
+---Requires the caller to send /b_alloc, which is asynchronous. For control data
+---that fits the pre-allocated pool, prefer poolBufferFor -- no alloc race.
 ---@param nodeID integer
 ---@return integer bufID
 function SuperColliderManager:allocBuffer(nodeID) end
+
+---Get the pool buffer a (node, synth arg name) pair uses, claiming one on first
+---request. The same pair always gets the same buffer for the node's lifetime,
+---so updates rewrite it in place instead of consuming the pool.
+---`isNew` is true only on the call that claimed the slot; callers use it to
+---decide whether the synth still needs pointing at the bufnum.
+---Returns bufID -1 if the pool is exhausted or /envBufMap has not arrived.
+---@param nodeID integer
+---@param argName string Synth argument name, e.g. "ampTimeBuf"
+---@return integer bufID, boolean isNew
+function SuperColliderManager:poolBufferFor(nodeID, argName) end
+
+---Set the pool slot count. Must match makeEnvBufPool's size on the sclang side
+---and fit within the server's numBuffers. Drops existing claims.
+---@param size integer
+function SuperColliderManager:configurePool(size) end
+
+---Number of pool slots currently claimed. For diagnostics.
+---@return integer
+function SuperColliderManager:poolSlotsInUse() end
 
 ---Clear all node tracking state (IDs, persistent nodes, buffers).
 ---Call this when SC server restarts to resync state.

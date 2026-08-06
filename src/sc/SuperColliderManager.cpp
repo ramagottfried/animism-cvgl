@@ -1,15 +1,15 @@
 #include "SuperColliderManager.hpp"
+#include "cvglUDPServer.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
-#include "cvglUDPServer.hpp"
 
 SuperColliderManager::SuperColliderManager()
 {
   // Allocate map for ids [m_minId, m_maxId] -> size is (max - min) + 1
   // Shifting to m_minId to avoid collision with static IDs (2000-3xxx)
   idAllocationMap.resize((m_maxId - m_minId) + 1, false);
-  
+
   currentId = m_minId;
 
   // Allocate map for buffers [512, 1023] -> size is 512
@@ -18,6 +18,10 @@ SuperColliderManager::SuperColliderManager()
   bufferAllocationMap.resize((m_maxBufferId - m_minBufferId) + 1, false);
   currentBufferId = m_minBufferId;
 
+  // Owned envelope-buffer pool. Slot count must match makeEnvBufPool's `size`
+  // on the sclang side; configurePool() adjusts it at runtime.
+  m_poolSlotOwner.assign(m_poolSize, -1);
+  m_currentPoolSlot = 0;
 }
 
 void SuperColliderManager::init()
@@ -29,7 +33,7 @@ void SuperColliderManager::init()
     bundle.addMessage("/notify", 1);
     bundle.addMessage("/getBuffers", 1);
     m_udp->sendBundleFromListener(bundle);
-    // note, could also request a full state dump on startup, 
+    // note, could also request a full state dump on startup,
     // but for now we just request buffers and require triggering a reset if we want to sync state.
   }
 }
@@ -87,7 +91,8 @@ int SuperColliderManager::getNextId()
   return allocatedId;
 }
 
-std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &key, bool createIfMissing)
+std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &key,
+                                                           bool createIfMissing)
 {
   {
     std::lock_guard<std::mutex> lock(managerMutex);
@@ -130,7 +135,8 @@ void SuperColliderManager::clearPersistentID(const std::string &key)
     // Also remove from active tracking if present (though persistent nodes usually aren't there)
     activeNodes.erase(id);
 
-    // std::cout << "[SuperColliderManager] Cleared persistent ID for " << key << " (" << id << ")" << std::endl;
+    // std::cout << "[SuperColliderManager] Cleared persistent ID for " << key << " (" << id << ")"
+    // << std::endl;
   }
 }
 
@@ -169,7 +175,8 @@ float SuperColliderManager::nextRingID(const std::string &key, float minVal, flo
 void SuperColliderManager::registerNode(int id, const std::string &type, int durationMs)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  //std::cout << "[SC Job] Registered Node " << id << " (" << type << ") for " << durationMs << "ms" << std::endl;
+  // std::cout << "[SC Job] Registered Node " << id << " (" << type << ") for " << durationMs <<
+  // "ms" << std::endl;
   activeNodes[id] = {id, type, std::chrono::steady_clock::now(),
                      std::chrono::milliseconds(durationMs)};
 }
@@ -177,6 +184,12 @@ void SuperColliderManager::registerNode(int id, const std::string &type, int dur
 void SuperColliderManager::onNodeEnd(int id)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
+
+  // Pool slots are released for ANY node id, including the static ones defined
+  // outside the allocator's range (see sc_id_bus_defs.lua: reverb 2000, delay
+  // 2001). Those are legitimate targets for set_persistent with a table-valued
+  // arg, and the range guard below would otherwise leak their slots forever.
+  releasePoolSlotsLocked(id);
 
   if (id < m_minId || id > m_maxId)
     return;
@@ -244,6 +257,135 @@ void SuperColliderManager::runJanitor()
   }
 }
 
+void SuperColliderManager::configurePool(int size)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  if (size <= 0)
+    return;
+
+  m_poolSize = size;
+  m_poolSlotOwner.assign(size, -1);
+  m_poolSlotByNodeArg.clear();
+  m_poolArgsByNode.clear();
+  m_currentPoolSlot = 0;
+  m_poolMappingReported = false;
+  m_warnedPoolPartial = false;
+}
+
+int SuperColliderManager::poolSlotsInUse() const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  return static_cast<int>(m_poolSlotByNodeArg.size());
+}
+
+void SuperColliderManager::releasePoolSlotsLocked(int id)
+{
+  auto it = m_poolArgsByNode.find(id);
+  if (it == m_poolArgsByNode.end())
+    return;
+
+  for (const auto &argName : it->second)
+  {
+    auto slotIt = m_poolSlotByNodeArg.find({id, argName});
+    if (slotIt == m_poolSlotByNodeArg.end())
+      continue;
+
+    int slot = slotIt->second;
+    if (slot >= 0 && slot < static_cast<int>(m_poolSlotOwner.size()))
+      m_poolSlotOwner[slot] = -1;
+
+    m_poolSlotByNodeArg.erase(slotIt);
+  }
+  m_poolArgsByNode.erase(it);
+}
+
+std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::string &argName)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+
+  if (m_poolSlotOwner.empty())
+    m_poolSlotOwner.assign(m_poolSize, -1);
+
+  // Already claimed by this (node, arg): hand back the same slot so the caller
+  // rewrites it in place rather than consuming another one.
+  auto existing = m_poolSlotByNodeArg.find({nodeID, argName});
+  if (existing != m_poolSlotByNodeArg.end())
+  {
+    auto mapped = envBufIdMap.find(existing->second);
+    if (mapped == envBufIdMap.end())
+      return {-1, false};
+    return {mapped->second, false};
+  }
+
+  // Nothing usable until scsynth has reported the slot -> bufnum mapping. This
+  // is the normal state between app launch and server boot, so warn once and
+  // stay quiet, and do not disturb the ring pointer while failing.
+  if (envBufIdMap.empty())
+  {
+    m_droppedBufferArgs++;
+    if (!m_warnedPoolUnmapped)
+    {
+      m_warnedPoolUnmapped = true;
+      std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool not mapped yet -- "
+                   "buffer args are being dropped until scsynth reports /envBufMap "
+                   "(is the server booted?).\033[0m"
+                << std::endl;
+    }
+    return {-1, false};
+  }
+
+  // Claim a slot that is both free and actually mapped to a bufnum. A slot with
+  // no mapping means the pool is configured larger than makeEnvBufPool created,
+  // so skip rather than fail -- but only advance the ring on a real claim.
+  const int poolSize = static_cast<int>(m_poolSlotOwner.size());
+  int slot = -1;
+  int scanned = m_currentPoolSlot;
+  for (int attempts = 0; attempts < poolSize; ++attempts)
+  {
+    int candidate = scanned;
+    scanned = (scanned + 1) % poolSize;
+
+    if (m_poolSlotOwner[candidate] == -1 && envBufIdMap.count(candidate) > 0)
+    {
+      slot = candidate;
+      break;
+    }
+  }
+
+  if (slot < 0)
+  {
+    std::cerr << "\033[1;31m[SuperColliderManager] Buffer Pool exhausted for '" << argName
+              << "' (node " << nodeID << "): " << poolSize << " slots, "
+              << m_poolSlotByNodeArg.size() << " held by live nodes, " << envBufIdMap.size()
+              << " mapped. Raise the pool size in makeEnvBufPool / configure_pool / numBuffers, "
+                 "or reduce polyphony.\033[0m"
+              << std::endl;
+    return {-1, false};
+  }
+
+  m_currentPoolSlot = scanned;
+
+  // A short map means some of the /envBufMap burst was lost. The pool still
+  // works, just smaller -- but silently smaller is how a capacity limit turns
+  // into a mystery later, so say it once.
+  if (!m_warnedPoolPartial && static_cast<int>(envBufIdMap.size()) < m_poolSize)
+  {
+    m_warnedPoolPartial = true;
+    std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool only partially mapped: "
+              << envBufIdMap.size() << " of " << m_poolSize
+              << " slots. Some /envBufMap messages were lost in the boot burst; the pool is "
+                 "usable but smaller than configured. Re-send /getBuffers to repair.\033[0m"
+              << std::endl;
+  }
+
+  auto mapped = envBufIdMap.find(slot);
+  m_poolSlotOwner[slot] = nodeID;
+  m_poolSlotByNodeArg[{nodeID, argName}] = slot;
+  m_poolArgsByNode[nodeID].push_back(argName);
+
+  return {mapped->second, true};
+}
+
 int SuperColliderManager::allocBuffer(int ownerNodeID)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
@@ -282,7 +424,7 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
 
 void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 {
-  //bundle.print(); // Debug removed
+  // bundle.print(); // Debug removed
 
   // Handle SC server reset notification
   if (bundle.addressExists("/sc/reset"))
@@ -295,7 +437,8 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
        newPort = args[0].getInt();
        setSCAddress(m_sc_ip, newPort);
     }
-    std::cout << "[SuperColliderManager] Received /sc/reset (port " << newPort << ") - Resetting state and re-registering." << std::endl;
+    std::cout << "[SuperColliderManager] Received /sc/reset (port " << newPort << ") - Resetting
+    state and re-registering." << std::endl;
     */
     reset();
   }
@@ -322,17 +465,18 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       }
     }
   }
-  
+
   if (bundle.addressExists("/n_go"))
   {
-      const auto &args = bundle.getMap().at("/n_go");
-      if (args.size() > 0) {
-           int nodeID = args[0].getInt();
-           // Mark as active? Or just log? 
-           // For now, if it's in our dynamic range, we ensure it's marked used.
-           // If it's static (2000), we just ignore it as it's outside our pool.
-           // std::cout << "[SuperColliderManager] /n_go detected for Node " << nodeID << std::endl;
-      }
+    const auto &args = bundle.getMap().at("/n_go");
+    if (args.size() > 0)
+    {
+      int nodeID = args[0].getInt();
+      // Mark as active? Or just log?
+      // For now, if it's in our dynamic range, we ensure it's marked used.
+      // If it's static (2000), we just ignore it as it's outside our pool.
+      // std::cout << "[SuperColliderManager] /n_go detected for Node " << nodeID << std::endl;
+    }
   }
 
   if (bundle.addressExists("/sampleMap"))
@@ -348,7 +492,8 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       auto pos = std::lower_bound(bufferIndexMap.begin(), bufferIndexMap.end(), bufId);
       bufferIndexMap.insert(pos, bufId);
 
-      //std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID " << bufId << std::endl;
+      // std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID "
+      // << bufId << std::endl;
     }
   }
 
@@ -360,12 +505,40 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       int index = args[0].getInt();
       int bufId = args[1].getInt();
       std::lock_guard<std::mutex> lock(managerMutex);
+
+      // First mapping to arrive means the server is up: re-arm the "not mapped"
+      // warning so a later restart says so again, and confirm it once.
+      if (envBufIdMap.empty())
+      {
+        m_warnedPoolUnmapped = false;
+        std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool mapping arriving "
+                     "from scsynth.\033[0m"
+                  << std::endl;
+      }
+
       envBufIdMap[index] = bufId;
 
-      //std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum " << bufId << std::endl;
+      // Announce completion once, with what was missed while waiting. Either
+      // boot order lands here: the server pushes the map when it boots, and
+      // /getBuffers makes it re-send if the app started second.
+      if (!m_poolMappingReported && static_cast<int>(envBufIdMap.size()) >= m_poolSize)
+      {
+        m_poolMappingReported = true;
+        std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool ready: "
+                  << envBufIdMap.size() << " slots mapped";
+        if (m_droppedBufferArgs > 0)
+        {
+          std::cout << " (" << m_droppedBufferArgs
+                    << " buffer args were dropped while waiting for the server)";
+        }
+        std::cout << ".\033[0m" << std::endl;
+        m_droppedBufferArgs = 0;
+      }
+
+      // std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum "
+      // << bufId << std::endl;
     }
   }
-
 }
 
 size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char> &buffer)
@@ -503,23 +676,34 @@ std::vector<char> SuperColliderManager::createGroupFreeAllMessage(int groupID)
 void SuperColliderManager::clearAllNodes()
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  
+
   // Reset all tracking state
   activeNodes.clear();
   persistentNodes.clear();
   nodeResources.clear();
-  
+
   bufferNameMap.clear();
   envBufIdMap.clear();
+
+  // Release every pool slot; nothing is alive to be reading them any more.
+  // The mapping is gone too, so re-arm the "not mapped yet" warning.
+  m_poolSlotByNodeArg.clear();
+  m_poolArgsByNode.clear();
+  m_warnedPoolUnmapped = false;
+  m_poolMappingReported = false;
+  m_warnedPoolPartial = false;
+  m_droppedBufferArgs = 0;
+  std::fill(m_poolSlotOwner.begin(), m_poolSlotOwner.end(), -1);
+  m_currentPoolSlot = 0;
 
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
   std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
-  
+
   // Reset counters
   currentId = m_minId;
   currentBufferId = m_minBufferId;
-  
+
   std::cout << "[SuperColliderManager] Cleared all node state" << std::endl;
 }
 
@@ -542,7 +726,7 @@ int SuperColliderManager::getSampleBufferIdByIndex(int index) const
     return bufferIndexMap[index];
   }
   return 0; // zero buffer is silent
-} 
+}
 
 int SuperColliderManager::getSampleBufferCount() const
 {

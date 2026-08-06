@@ -4,8 +4,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "MapOSC.hpp"
@@ -60,17 +63,58 @@ private:
   int currentBufferId;
   std::vector<bool> bufferAllocationMap;
 
-
   // Log buffer names from SC, used for lookup by name
   std::unordered_map<std::string, int> bufferNameMap;
   std::vector<int> bufferIndexMap; // lookup by index for simple sample bank switching
 
   // Maps a logical envelope-buffer pool slot (0..N-1) to the real bufnum
   // scsynth actually allocated for it, as reported by "/envBufMap".
-  // The pool slot itself is handed out by nextRingID("buf_pool", ...); this
-  // map lets that slot index resolve to wherever sclang really put the buffer,
-  // instead of assuming a fixed absolute bufnum range.
+  // The pool slot itself is handed out by poolBufferFor(); this map lets that
+  // slot index resolve to wherever sclang really put the buffer, instead of
+  // assuming a fixed absolute bufnum range.
   std::unordered_map<int, int> envBufIdMap;
+
+  // ---------------------------------------------------------------------
+  // Owned envelope-buffer pool.
+  //
+  // A slot is held by one (node, synth-arg-name) pair for the lifetime of the
+  // node, so the data can be rewritten in place rather than by claiming a
+  // fresh slot per update. Without this, a long-lived voice's buffers are
+  // silently recycled out from under it while scsynth reads them at audio
+  // rate. See docs/sc-sequencing-plan.md item 2.
+  //
+  // Exhaustion is therefore bounded by concurrency (voices x buffer args),
+  // not by update rate, and it reports rather than corrupting.
+  // ---------------------------------------------------------------------
+  int m_poolSize = 512;
+  int m_currentPoolSlot = 0;
+
+  // slot index -> owning node ID, or -1 when free.
+  std::vector<int> m_poolSlotOwner;
+
+  // (node ID, synth arg name) -> slot index.
+  std::map<std::pair<int, std::string>, int> m_poolSlotByNodeArg;
+
+  // node ID -> the arg names it holds slots for, so onNodeEnd can release them.
+  std::unordered_map<int, std::vector<std::string>> m_poolArgsByNode;
+
+  // The pool is unusable until scsynth reports "/envBufMap". That is the normal
+  // state between app launch and server boot, so say so once rather than once
+  // per buffer-valued arg per frame.
+  //
+  // Server startup is manual, so either boot order is expected and both
+  // recover: booting the server pushes the whole map (makeEnvBufPool), and
+  // starting the app sends /getBuffers, which makes sclang re-send it. What
+  // is NOT self-correcting is packet loss inside that ~512-message burst --
+  // a slot whose mapping never arrived is silently unusable forever. These
+  // counters make a partial map visible instead.
+  bool m_warnedPoolUnmapped = false;
+  bool m_poolMappingReported = false;
+  bool m_warnedPoolPartial = false;
+  size_t m_droppedBufferArgs = 0;
+
+  // Releases every pool slot held by `id`. Caller must hold managerMutex.
+  void releasePoolSlotsLocked(int id);
 
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
@@ -84,7 +128,7 @@ public:
   {
     m_udp = udp;
   }
-  
+
   // Call this on startup to sync state with scsynth (e.g., after a reboot).
   void init();
 
@@ -99,8 +143,37 @@ public:
   /**
    * Allocate a Buffer ID and link it to an owning Node ID.
    * When the Node dies (onNodeEnd), this Buffer ID is automatically released.
+   *
+   * Note this allocates from [m_minBufferId, m_maxBufferId] and requires the
+   * caller to send /b_alloc, which is asynchronous. For control data that fits
+   * the pre-allocated pool, prefer poolBufferFor() -- it has no alloc race.
    */
   int allocBuffer(int ownerNodeID);
+
+  /**
+   * Get the pool buffer this (node, synth arg name) pair uses, claiming one on
+   * first request. The same pair always gets the same buffer for the lifetime
+   * of the node, so updates rewrite it in place instead of consuming the pool.
+   *
+   * Returns {bufnum, isNew}. `isNew` is true only on the call that claimed the
+   * slot -- callers use it to decide whether the synth still needs to be
+   * pointed at the bufnum, since after the first time it already is.
+   *
+   * Returns {-1, false} if the pool is exhausted (a real capacity limit:
+   * concurrent voices x buffer args per voice) or if the slot has no bufnum
+   * mapping yet from "/envBufMap".
+   */
+  std::pair<int, bool> poolBufferFor(int nodeID, const std::string &argName);
+
+  /**
+   * Resize the pool. Must match the slot count sclang allocated via
+   * makeEnvBufPool, and must not exceed the server's numBuffers.
+   * Only meaningful before slots are handed out; it drops existing claims.
+   */
+  void configurePool(int size);
+
+  /** Number of pool slots currently claimed. For diagnostics/tests. */
+  int poolSlotsInUse() const;
 
   /**
    * Get (or create) a persistent ID associated with a unique name string.
@@ -142,7 +215,6 @@ public:
    * Call this when an /n_end message is received from scsynth.
    */
   void onNodeEnd(int id);
-
 
   int getSampleBufferIdByName(const std::string &name) const;
   int getSampleBufferIdByIndex(int index) const;
