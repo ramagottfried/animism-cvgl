@@ -244,33 +244,47 @@ bool LuaShowRunner::isNewCue() const
 
 void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
 {
-  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-
-  // Parse MIDI bytes to named values bundle
-  MapOSC midi_event = m_midiParser.parse(msg.bytes);
-
-  // Check for action (e.g., "/cue +1")
-  std::string action = m_midiParser.getAction(msg.bytes);
-  if (!action.empty())
+  MapOSC toSend;
   {
-    // Parse action as OSC-style command
-    // For now, handle /cue specially
-    if (action.find("/cue") == 0)
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+    // Parse MIDI bytes to named values bundle
+    MapOSC midi_event = m_midiParser.parse(msg.bytes);
+
+    // Check for action (e.g., "/cue +1")
+    std::string action = m_midiParser.getAction(msg.bytes);
+    if (!action.empty())
     {
-      // Parse value after /cue
-      std::string valueStr = action.substr(5); // Skip "/cue "
-      if (!valueStr.empty())
+      // Parse action as OSC-style command
+      // For now, handle /cue specially
+      if (action.find("/cue") == 0)
       {
-        int delta = 0;
-        if (valueStr[0] == '+' || valueStr[0] == '-')
+        // Parse value after /cue
+        std::string valueStr = action.substr(5); // Skip "/cue "
+        if (!valueStr.empty())
         {
-          // Relative: +1 or -1
-          delta = std::stoi(valueStr);
-          int newCue = m_currentCueNumber.load() + delta;
-          if (newCue >= 1)
+          int delta = 0;
+          if (valueStr[0] == '+' || valueStr[0] == '-')
           {
-            std::cout << "MIDI action: cue " << m_currentCueNumber.load() << " -> " << newCue
-                      << std::endl;
+            // Relative: +1 or -1
+            delta = std::stoi(valueStr);
+            int newCue = m_currentCueNumber.load() + delta;
+            if (newCue >= 1)
+            {
+              std::cout << "MIDI action: cue " << m_currentCueNumber.load() << " -> " << newCue
+                        << std::endl;
+              m_currentCueNumber.store(newCue);
+              m_isNewCue.store(true);
+              m_cueStartTime = sys_clock_t::now();
+              m_stateCache.clear();
+              loadCue(newCue);
+            }
+          }
+          else
+          {
+            // Absolute: "5"
+            int newCue = std::stoi(valueStr);
+            std::cout << "MIDI action: cue = " << newCue << std::endl;
             m_currentCueNumber.store(newCue);
             m_isNewCue.store(true);
             m_cueStartTime = sys_clock_t::now();
@@ -278,77 +292,74 @@ void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
             loadCue(newCue);
           }
         }
-        else
-        {
-          // Absolute: "5"
-          int newCue = std::stoi(valueStr);
-          std::cout << "MIDI action: cue = " << newCue << std::endl;
-          m_currentCueNumber.store(newCue);
-          m_isNewCue.store(true);
-          m_cueStartTime = sys_clock_t::now();
-          m_stateCache.clear();
-          loadCue(newCue);
-        }
       }
     }
+
+    // Get a snapshot of the latest analysis data (lock-free)
+    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+    AnalysisData localData = *analysisSnapshot;
+    // Use shared members to prevent dangling pointers in Lua
+    m_sharedSafeEvent = midi_event; // Copy constructed/assigned
+    m_sharedSafeOutput.clear();
+    m_sharedSafeAnalysisData = localData;
+
+    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "midi");
+
+    if (!m_sharedSafeOutput.getMap().empty())
+      toSend = m_sharedSafeOutput;
   }
 
-  // Get a snapshot of the latest analysis data (lock-free)
-  auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-  AnalysisData localData = *analysisSnapshot;
-  // Use shared members to prevent dangling pointers in Lua
-  m_sharedSafeEvent = midi_event; // Copy constructed/assigned
-  m_sharedSafeOutput.clear();
-  m_sharedSafeAnalysisData = localData;
-
-  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "midi");
-
-  // Send output if logic generated any
-  if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
-  {
-    m_oscSender(m_sharedSafeOutput);
-  }
+  sendOutput(toSend);
 }
 
 void LuaShowRunner::oscToLua(const MapOSC &inputBundle)
 {
-  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-
-  if (inputBundle.addressExists("/cue"))
+  MapOSC toSend;
   {
-    int newCueNumber = inputBundle.at("/cue").getInt();
-    if (newCueNumber != m_currentCueNumber.load())
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+    if (inputBundle.addressExists("/cue"))
     {
-      std::cout << "Setting new Lua cue: " << newCueNumber << " (was " << m_currentCueNumber.load()
-                << ")" << std::endl;
-      m_currentCueNumber.store(newCueNumber);
-      m_isNewCue.store(true);
-      m_cueStartTime = sys_clock_t::now();
-      m_stateCache.clear();
-      loadCue(newCueNumber);
+      int newCueNumber = inputBundle.at("/cue").getInt();
+      if (newCueNumber != m_currentCueNumber.load())
+      {
+        std::cout << "Setting new Lua cue: " << newCueNumber << " (was "
+                  << m_currentCueNumber.load() << ")" << std::endl;
+        m_currentCueNumber.store(newCueNumber);
+        m_isNewCue.store(true);
+        m_cueStartTime = sys_clock_t::now();
+        m_stateCache.clear();
+        loadCue(newCueNumber);
+      }
     }
+
+    // Get a snapshot of the latest analysis data (lock-free)
+    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+    AnalysisData localData = *analysisSnapshot;
+    // Use shared members
+    m_sharedSafeEvent = inputBundle;
+    m_sharedSafeOutput.clear();
+    m_sharedSafeAnalysisData = localData;
+
+    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "osc");
+
+    if (!m_sharedSafeOutput.getMap().empty())
+      toSend = m_sharedSafeOutput;
+
+    m_stateCache.merge(inputBundle);
   }
 
-  // Get a snapshot of the latest analysis data (lock-free)
-  auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-  AnalysisData localData = *analysisSnapshot;
-  // Use shared members
-  m_sharedSafeEvent = inputBundle;
-  m_sharedSafeOutput.clear();
-  m_sharedSafeAnalysisData = localData;
-
-  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "osc");
-
-  // Send output if logic generated any
-  if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
-  {
-    m_oscSender(m_sharedSafeOutput);
-  }
-  m_stateCache.merge(inputBundle);
+  sendOutput(toSend);
 }
 
 void LuaShowRunner::frameDataToLua(AnalysisData &data, MapOSC &output_bundle)
 {
+  // The Janitor normally rides the timer thread, but a project with
+  // clock_rate: 0 has no timer at all -- without this, a lost /n_end would
+  // leak its node ID and pool slots for the life of the process. Throttled
+  // internally, and deliberately outside the lock below.
+  maybeRunJanitor();
+
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
   // Cross-Cue Consistency Check:
@@ -695,12 +706,42 @@ void LuaShowRunner::stopTimer()
   }
 }
 
+void LuaShowRunner::maybeRunJanitor()
+{
+  if (!m_scManager)
+    return;
+
+  const auto now = std::chrono::steady_clock::now().time_since_epoch();
+  const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+  const int64_t intervalNs = 100'000'000; // 100ms; the Janitor's own margin is 500ms
+
+  int64_t last = m_lastJanitorNs.load(std::memory_order_relaxed);
+  if (nowNs - last < intervalNs)
+    return;
+
+  // Whichever thread wins the exchange runs it; the others skip this round.
+  if (!m_lastJanitorNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
+    return;
+
+  m_scManager->runJanitor();
+}
+
+void LuaShowRunner::sendOutput(MapOSC &bundle)
+{
+  if (m_oscSender && !bundle.getMap().empty())
+    m_oscSender(bundle);
+}
+
 void LuaShowRunner::timerLoop()
 {
   double interval = 1.0 / m_clockRate;
   while (m_timerRunning)
   {
     auto start = std::chrono::steady_clock::now();
+
+    // Copied out under the lock, sent after releasing it: m_sharedSafeOutput is
+    // shared with the frame/midi/osc paths, so it cannot be read unlocked.
+    MapOSC toSend;
 
     {
       std::lock_guard<std::recursive_mutex> lock(m_luaLock);
@@ -717,18 +758,14 @@ void LuaShowRunner::timerLoop()
       // Drive tick (includes hot reload, init check, time calc, update)
       driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "timer");
 
-      // Send output if we have a sender and there's data
-      if (m_oscSender && !m_sharedSafeOutput.getMap().empty())
-      {
-        m_oscSender(m_sharedSafeOutput);
-      }
-
-      // Run Janitor for SuperCollider Resource Cleanup
-      if (m_scManager)
-      {
-        m_scManager->runJanitor();
-      }
+      if (!m_sharedSafeOutput.getMap().empty())
+        toSend = m_sharedSafeOutput;
     }
+
+    // Outside the Lua lock: a UDP syscall and the SC resource sweep held here
+    // would stall the frame thread, which is where CV-driven events originate.
+    sendOutput(toSend);
+    maybeRunJanitor();
 
     auto end = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed = end - start;

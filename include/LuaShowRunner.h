@@ -159,7 +159,27 @@ private:
 
   SuperColliderManager *m_scManager = nullptr;
 
+  // The Janitor only needs to run often enough to notice a node that is already
+  // 500ms past its expected end, so it is throttled rather than run per tick,
+  // and always called with m_luaLock released.
+  std::atomic<int64_t> m_lastJanitorNs{0};
+
   void timerLoop();
   void startTimer(int rate);
   void stopTimer();
+
+  /**
+   * Runs the SuperCollider Janitor at most every ~100ms, from whichever thread
+   * gets there first. MUST be called outside m_luaLock: it only touches
+   * SuperColliderManager state (which has its own mutex), and holding the Lua
+   * lock across it is what made the frame path wait on the timer thread.
+   */
+  void maybeRunJanitor();
+
+  /**
+   * Sends `bundle` if there is anything in it. MUST be called outside
+   * m_luaLock -- this is a UDP sendto, and holding the Lua lock across a
+   * syscall delays every other thread that needs to drive a cue tick.
+   */
+  void sendOutput(MapOSC &bundle);
 };
