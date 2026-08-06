@@ -341,36 +341,44 @@ end
 --- rewriting the contents is enough. That is what makes a per-frame update
 --- cost one /b_setn instead of a slot plus an /n_set.
 ---
---- @return table target_map, boolean has_args
+--- The third return value is false when a buffer-valued arg could not be
+--- resolved -- the pool is unmapped (server not up yet) or exhausted. Callers
+--- creating a NEW synth should skip it entirely in that case: a synth spawned
+--- without its envelope buffers reads bufnum 0, the null buffer, so it is
+--- silent anyway while still consuming a node ID and a Janitor registration.
+--- @return table target_map, boolean has_args, boolean buffers_ok
 function M.resolve_args(output, node_id, args, target_map)
     target_map = target_map or {}
-    if not args then return target_map, false end
+    if not args then return target_map, false, true end
 
     local has_args = false
+    local buffers_ok = true
+
+    local function pool(arg_name, data)
+        local buf_id, is_new = write_pool_arg(output, node_id, arg_name, data)
+        if not buf_id then
+            buffers_ok = false
+        elseif is_new then
+            target_map[arg_name] = buf_id
+            has_args = true
+        end
+    end
 
     for k, v in pairs(args) do
         if M.is_env(v) then
             -- One env yields both halves of the pair, into the same bundle.
             for arg_name, data in pairs(v:expand(k)) do
-                local buf_id, is_new = write_pool_arg(output, node_id, arg_name, data)
-                if buf_id and is_new then
-                    target_map[arg_name] = buf_id
-                    has_args = true
-                end
+                pool(arg_name, data)
             end
         elseif type(v) == "table" then
-            local buf_id, is_new = write_pool_arg(output, node_id, k, v)
-            if buf_id and is_new then
-                target_map[k] = buf_id
-                has_args = true
-            end
+            pool(k, v)
         else
             target_map[k] = v
             has_args = true
         end
     end
 
-    return target_map, has_args
+    return target_map, has_args, buffers_ok
 end
 
 --- Back-compat shim for the old signature. Prefer M.resolve_args.
@@ -414,7 +422,14 @@ function M.spawn(output, params)
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
     -- bufnum lands in the /s_new args.
-    local final_args = M.resolve_args(output, node_id, params.args)
+    local final_args, _, buffers_ok = M.resolve_args(output, node_id, params.args)
+
+    -- Don't spawn a synth we already know is broken. Without its buffers it
+    -- would read bufnum 0 (silence) while still taking a node ID and a Janitor
+    -- slot. The manager has already said why, once, so stay quiet here.
+    if not buffers_ok then
+        return nil
+    end
 
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then
@@ -477,7 +492,16 @@ function M.spawn_persistent(output, params)
     end
     
     -- New node - spawn it
-    local final_args = M.resolve_args(output, node_id, params.args)
+    local final_args, _, buffers_ok = M.resolve_args(output, node_id, params.args)
+
+    -- Same as spawn, plus: persistentID(key, true) has already reserved the
+    -- key, so release it. Otherwise the next call believes the synth exists
+    -- and quietly downgrades to set_persistent against a node that was never
+    -- created.
+    if not buffers_ok then
+        sc:clearPersistentID(key)
+        return nil, false
+    end
 
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or 1 }
     for k, v in pairs(final_args) do

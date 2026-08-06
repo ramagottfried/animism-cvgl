@@ -236,6 +236,50 @@ sc_lib.set_persistent(outC, { node_id = 5001, args = { ampOffset = 0.5 } })
 check("scalar-only update still emits /n_set", outC:find("/n_set$") ~= nil, true)
 
 -- ---------------------------------------------------------------------------
+print("\n=== a synth is not spawned without its buffers ===")
+-- ---------------------------------------------------------------------------
+
+-- A pool that refuses everything, as when the server is not up yet.
+local DeadPool = {}
+DeadPool.__index = DeadPool
+local function deadPool()
+    return setmetatable({ claims = 0, cleared = {} }, DeadPool)
+end
+function DeadPool:poolBufferFor() return -1, false end
+function DeadPool:configurePool() end
+function DeadPool:nextID() return 4001 end
+function DeadPool:persistentID() return 5002, true end
+function DeadPool:clearPersistentID(k) table.insert(self.cleared, k) end
+
+sc = deadPool()
+local outD = newOut()
+local node = sc_lib.spawn(outD, {
+    def = "sineSlider",
+    args = { dur = 0.3, freqEnv = sc_lib.env({ x = { 0, 0.5 }, y = { 12500, 100 } }) },
+})
+check("spawn returns nil when a buffer cannot be resolved", node, nil)
+check("no /s_new is emitted", outD:find("/s_new$"), nil)
+
+-- Scalar-only spawns are unaffected: nothing needed a buffer.
+sc = deadPool()
+local outE = newOut()
+local node2 = sc_lib.spawn(outE, { def = "bufPlayer", args = { rate = 1.0 } })
+check("scalar-only spawn still works", node2 ~= nil, true)
+check("scalar-only spawn emits /s_new", outE:find("/s_new$") ~= nil, true)
+
+-- spawn_persistent must release the key it reserved, or the next call believes
+-- the synth exists and downgrades to set_persistent against a missing node.
+sc = deadPool()
+local outF = newOut()
+local pnode, isnew = sc_lib.spawn_persistent(outF, {
+    key = "granu_1", def = "granubuf",
+    args = { ampEnv = sc_lib.env({ x = { 0, 1 }, y = { 0, 1 } }) },
+})
+check("spawn_persistent returns nil when buffers fail", pnode, nil)
+check("spawn_persistent emits no /s_new", outF:find("/s_new$"), nil)
+check("spawn_persistent releases the reserved key", sc.cleared[1], "granu_1")
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

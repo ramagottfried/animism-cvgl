@@ -37,14 +37,15 @@ void SuperColliderManager::init()
   // /notify must also be sent FROM THE LISTENER SOCKET: scsynth registers the
   // source address of the request and sends notifications back to it, and the
   // listener socket is the only one we read.
-  {
-    MapOSC bundle;
-    bundle.setTimetag(OSC_TIME_IMMEDIATE);
-    bundle.addMessage("/getBuffers", 1);
-    m_udp->sendBundleFromListener(bundle);
-  }
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/getBuffers", 1);
+  m_udp->sendBundleFromListener(bundle);
 
-  registerForNotifications(true);
+  // Registration is left to reset(), which the host calls immediately after
+  // this and which must register anyway (it is also the /sc/reset path, where
+  // a rebooted server has forgotten us). Registering here too just draws an
+  // "already registered" reply from scsynth for the second one.
 }
 
 void SuperColliderManager::registerForNotifications(bool reg)
@@ -405,7 +406,7 @@ std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::
     {
       m_warnedPoolUnmapped = true;
       std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool not mapped yet -- "
-                   "buffer args are being dropped. Re-requesting /getBuffers from sclang every "
+                   "spawns that need buffers are being skipped. Re-requesting /getBuffers from sclang every "
                    "2s; if this never clears, check that osc.send_port matches sclang's "
                    "NetAddr.langPort.\033[0m"
                 << std::endl;
