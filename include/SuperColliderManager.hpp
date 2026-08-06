@@ -121,6 +121,16 @@ private:
 
   cvglUDPServer *m_udp = nullptr;
 
+  // scsynth's own address. Distinct from the UDP server's general destination,
+  // which is sclang -- /notify must reach scsynth, /getBuffers must reach sclang.
+  std::string m_sc_ip = "127.0.0.1";
+  int m_sc_port = -1;
+
+  // One-time confirmation that /n_end is actually arriving. Without it, a
+  // failed /notify registration is invisible: reclamation silently falls back
+  // to the Janitor's timeout and nothing says so.
+  bool m_reportedNodeEnd = false;
+
 public:
   SuperColliderManager();
 
@@ -129,8 +139,27 @@ public:
     m_udp = udp;
   }
 
+  /**
+   * Tell the manager where scsynth is. Must be called before init(), because
+   * /notify has to be addressed to scsynth rather than to the UDP server's
+   * general destination (which is sclang).
+   */
+  void setSCAddress(const std::string &ip, int port)
+  {
+    m_sc_ip = ip;
+    m_sc_port = port;
+  }
+
   // Call this on startup to sync state with scsynth (e.g., after a reboot).
   void init();
+
+  /**
+   * Register (or deregister) for scsynth notifications -- /n_end, /n_go, /done.
+   * Sent from the listener socket to the scsynth address, because scsynth
+   * replies to the source address of the request. Deregistering from any other
+   * socket does not match the registration and is silently refused.
+   */
+  void registerForNotifications(bool reg);
 
   void reset();
 
@@ -231,6 +260,18 @@ public:
    * Process incoming OSC bundles from SuperCollider (e.g. /n_end).
    */
   void processInputBundle(const MapOSC &bundle);
+
+  /**
+   * Strips scsynth's internal notification/reply messages from `bundle` after
+   * processInputBundle has consumed them, and reports whether anything is left.
+   *
+   * Registering for /notify means scsynth sends /n_go and /n_end for EVERY
+   * synth. Those are engine bookkeeping, not show input: forwarding them to
+   * the cue system drives a full Lua tick (including an AnalysisData copy) per
+   * message, and merges them into the state cache. Returns false when the
+   * bundle held nothing but SC internals, so the caller can skip Lua entirely.
+   */
+  bool stripSCInternalMessages(MapOSC &bundle) const;
 
   /**
    * The Janitor: Run this once per video frame (e.g., 30/60 FPS).

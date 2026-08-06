@@ -26,16 +26,45 @@ SuperColliderManager::SuperColliderManager()
 
 void SuperColliderManager::init()
 {
-  if (m_udp)
+  if (!m_udp)
+    return;
+
+  // These two go to DIFFERENT processes and used to be sent as one bundle to
+  // the UDP server's general destination -- which is sclang. /getBuffers is
+  // handled there, but /notify has to reach scsynth, so registration silently
+  // never happened and /n_end never arrived.
+  //
+  // /notify must also be sent FROM THE LISTENER SOCKET: scsynth registers the
+  // source address of the request and sends notifications back to it, and the
+  // listener socket is the only one we read.
   {
     MapOSC bundle;
     bundle.setTimetag(OSC_TIME_IMMEDIATE);
-    bundle.addMessage("/notify", 1);
     bundle.addMessage("/getBuffers", 1);
     m_udp->sendBundleFromListener(bundle);
-    // note, could also request a full state dump on startup,
-    // but for now we just request buffers and require triggering a reset if we want to sync state.
   }
+
+  registerForNotifications(true);
+}
+
+void SuperColliderManager::registerForNotifications(bool reg)
+{
+  if (!m_udp)
+    return;
+
+  if (m_sc_port <= 0)
+  {
+    std::cerr
+        << "\033[1;33m[SuperColliderManager] No scsynth address configured; skipping /notify. "
+           "Node reclamation will fall back to the Janitor timeout.\033[0m"
+        << std::endl;
+    return;
+  }
+
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/notify", reg ? 1 : 0);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
 void SuperColliderManager::reset()
@@ -43,15 +72,16 @@ void SuperColliderManager::reset()
   // Cleanup local state first
   clearAllNodes();
 
-  if (m_udp)
-  {
-    MapOSC bundle;
-    bundle.setTimetag(OSC_TIME_IMMEDIATE);
-    bundle.addMessage("/notify", 1);
-    bundle.addMessage("/g_freeAll", 1);
-    m_udp->sendBundleFromListener(bundle);
-    // sending from listener port for sc to know where to send replies
-  }
+  if (!m_udp || m_sc_port <= 0)
+    return;
+
+  // Both of these are for scsynth, not for the general destination. Sent from
+  // the listener socket so scsynth knows where to send replies.
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/notify", 1);
+  bundle.addMessage("/g_freeAll", 1);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
 int SuperColliderManager::getNextId()
@@ -228,6 +258,21 @@ void SuperColliderManager::onNodeEnd(int id)
     }
     nodeResources.erase(resIt);
   }
+}
+
+bool SuperColliderManager::stripSCInternalMessages(MapOSC &bundle) const
+{
+  // Deliberately NOT stripped: /tr (SendReply triggers) is show data a cue may
+  // legitimately want, as is anything the user routes back from sclang.
+  static const char *kInternal[] = {
+      "/n_go",         "/n_end", "/n_off", "/n_on",      "/n_move",    "/n_info",
+      "/status.reply", "/done",  "/fail",  "/envBufMap", "/sampleMap", "/sc/reset",
+  };
+
+  for (const char *addr : kInternal)
+    bundle.removeMessage(addr);
+
+  return !bundle.getMap().empty();
 }
 
 void SuperColliderManager::runJanitor()
@@ -460,6 +505,13 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 
       if (nodeID > 0)
       {
+        if (!m_reportedNodeEnd)
+        {
+          m_reportedNodeEnd = true;
+          std::cout << "\033[1;32m[SuperColliderManager] Receiving /n_end from scsynth -- node "
+                       "reclamation is event-driven, not falling back to the Janitor.\033[0m"
+                    << std::endl;
+        }
         // Don't lock here! onNodeEnd handles its own locking.
         onNodeEnd(nodeID);
       }

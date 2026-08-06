@@ -33,6 +33,13 @@ public:
   void sendBundle(const MapOSC &b);
   void sendBundleTo(const MapOSC &b, const std::string &ip, int port);
   void sendBundleFromListener(const MapOSC &b);
+
+  /**
+   * Sends from the LISTENER socket to an explicit address. Use this for any
+   * message whose reply must come back to us: scsynth replies to the source
+   * address of the request, and the listener socket is the only one we read.
+   */
+  void sendBundleFromListenerTo(const MapOSC &b, const std::string &ip, int port);
   void sendRawBuffer(const char *data, size_t size);
   void sendRawBufferTo(const char *data, size_t size, const std::string &ip, int port);
   void sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port);

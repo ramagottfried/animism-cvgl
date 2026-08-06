@@ -53,8 +53,11 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // Initialize UDP with the primary/general destination
   cvglUDPServer::init(appConfig.osc_receive_port, m_osc_send_port, m_osc_send_ip);
 
-  // Inject UDP server dependency into SC Manager
+  // Inject UDP server dependency into SC Manager.
+  // setSCAddress must come first: /notify is addressed to scsynth, which is a
+  // different process from the UDP server's general destination (sclang).
   m_sc_manager.setUDP(this);
+  m_sc_manager.setSCAddress(m_scsynth_ip, m_scsynth_port);
   m_sc_manager.init(); // Sync state with scsynth on startup
   
   // Prepare MIDI devices list
@@ -136,7 +139,10 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   if (!m_scene->init(m_shader_dir_path))
     return false;
 
-  cvglUDPServer::start();
+  // NOTE: the UDP receive loop is deliberately NOT started here -- see the end
+  // of this function. The socket is already bound (cvglUDPServer::init above),
+  // so anything arriving during setup is buffered by the kernel and read once
+  // the loop starts. Nothing is lost by listening late.
 
   // Initialize SuperCollider connection
   m_sc_manager.reset();
@@ -191,6 +197,16 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_gui.updateCameraStatus(camStatuses);
 
   initMainParamHandlers();
+
+  // Only now start reading. receivedBundle -> setMainParams does an unguarded
+  // find() on m_param_handlers, which initMainParamHandlers is still inserting
+  // into (and rehashing) until the line above. Starting the reader earlier is a
+  // data race that crashes in unordered_map::find -- rare until scsynth was
+  // actually registered for /notify, which made it reply during setup.
+  //
+  // m_param_handlers is build-once-then-read-only, so no lock is needed as long
+  // as this ordering holds. Do not move this call earlier.
+  cvglUDPServer::start();
 
   return true;
 }
@@ -397,11 +413,11 @@ void cvgl_lua_MainProcess::stop()
   // Send /notify 0 (bye) to deregister from SuperCollider
   // This prevents "too many users" errors on the server if we restart frequently
   // Only do this if we are in a SuperCollider configuration.
-  if (m_scsynth_port > 0) {
-      std::vector<char> notifyBuf = m_sc_manager.createNotifyMessage(false);
-      // This message MUST go to the specific scsynth port.
-      cvglUDPServer::sendRawBufferTo(notifyBuf.data(), notifyBuf.size(), m_scsynth_ip, m_scsynth_port);
-  }
+  // Must go to the scsynth port, and must come FROM THE LISTENER SOCKET:
+  // scsynth matches a deregistration against the source address that
+  // registered. Sending from an ephemeral socket is refused as "not
+  // registered" and leaks the login until the server restarts.
+  m_sc_manager.registerForNotifications(false);
 
   // Set the base shutdown flag so processors check it before queueing work
   cvglCV::stop();
@@ -461,17 +477,24 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
 {
   std::unique_lock<std::mutex> lock(m_osc_lock);
 
-  // 1. Process System Parameters immediately (e.g. /thresh, /size/min)
-  // This allows direct control even if Lua logic doesn't explicitly pass them through.
-  setMainParams(b);
-  
-  // 1.5 Add to GUI Log
-  m_gui.addOSCLog(b);
-
-  // 2. Inspect input for SuperCollider notifications
+  // 1. Inspect input for SuperCollider notifications
   m_sc_manager.processInputBundle(b);
 
-  // 3. Pass to Lua logic
+  // 2. Drop scsynth's internal chatter before it reaches anything else.
+  // With /notify registered, scsynth sends /n_go and /n_end for every synth --
+  // driving a full cue tick (and an AnalysisData copy) per message, and
+  // polluting the state cache, for messages no cue should ever see.
+  if (!m_sc_manager.stripSCInternalMessages(b))
+    return;
+
+  // 3. Process System Parameters immediately (e.g. /thresh, /size/min)
+  // This allows direct control even if Lua logic doesn't explicitly pass them through.
+  setMainParams(b);
+
+  // 4. Add to GUI Log
+  m_gui.addOSCLog(b);
+
+  // 5. Pass to Lua logic
   m_show_runner->oscToLua(b);
 }
 

@@ -305,7 +305,7 @@ void cvglUDPServer::sendBundleTo(const MapOSC &b, const std::string &ip, int por
   size_t len = b.getSerializedSizeInBytes();
   std::vector<char> buf(len);
   b.serializeIntoBuffer(buf.data(), len);
-  
+
   sendto(sock, buf.data(), len, 0, (struct sockaddr *)&addr, sizeof(addr));
 
   ::close(sock);
@@ -316,16 +316,26 @@ void cvglUDPServer::sendBundleFromListener(const MapOSC &b)
   size_t len = b.getSerializedSizeInBytes();
   std::vector<char> buf(len);
   b.serializeIntoBuffer(buf.data(), len);
-  
+
   sendRawBufferFromListenerTo(buf.data(), len, m_send_ip_addr, m_send_port);
 }
 
-void cvglUDPServer::sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port)
+void cvglUDPServer::sendBundleFromListenerTo(const MapOSC &b, const std::string &ip, int port)
+{
+  size_t len = b.getSerializedSizeInBytes();
+  std::vector<char> buf(len);
+  b.serializeIntoBuffer(buf.data(), len);
+
+  sendRawBufferFromListenerTo(buf.data(), len, ip, port);
+}
+
+void cvglUDPServer::sendRawBufferFromListenerTo(const char *data, size_t size,
+                                                const std::string &ip, int port)
 {
   if (m_recv_fd < 0)
   {
-     std::cerr << "sendRawBufferFromListenerTo: receive socket not open" << std::endl;
-     return;
+    std::cerr << "sendRawBufferFromListenerTo: receive socket not open" << std::endl;
+    return;
   }
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
@@ -340,7 +350,7 @@ void cvglUDPServer::sendRawBufferFromListenerTo(const char *data, size_t size, c
   ssize_t sent = sendto(m_recv_fd, data, size, 0, (struct sockaddr *)&addr, sizeof(addr));
   if (sent < 0)
   {
-      perror("cvglUDPServer::sendRawBufferFromListenerTo sendto");
+    perror("cvglUDPServer::sendRawBufferFromListenerTo sendto");
   }
 }
 
@@ -429,7 +439,7 @@ void cvglUDPServer::loop()
   //  socklen_t fromlen = sizeof(from);
 
   printf("starting loop (buffersize %ld)\n", m_max_buf_size);
-  
+
   // Use heap allocation for large buffers to avoid stack overflow
   std::vector<char> buf(m_max_buf_size);
 
