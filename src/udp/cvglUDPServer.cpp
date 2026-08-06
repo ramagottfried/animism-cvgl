@@ -1,5 +1,7 @@
 #include "cvglUDPServer.hpp"
 
+#include <chrono>
+
 using namespace std;
 
 void cvglUDPServer::openSendSocket()
@@ -221,8 +223,12 @@ cvglUDPServer::~cvglUDPServer()
   if (m_recv_fd > -1)
     ::close(m_recv_fd);
 
+  if (m_sc_fd > -1)
+    ::close(m_sc_fd);
+
   m_fd = -1;
   m_recv_fd = -1;
+  m_sc_fd = -1;
 }
 
 void cvglUDPServer::sendBundle(const MapOSC &b)
@@ -351,6 +357,113 @@ void cvglUDPServer::sendRawBufferFromListenerTo(const char *data, size_t size,
   if (sent < 0)
   {
     perror("cvglUDPServer::sendRawBufferFromListenerTo sendto");
+  }
+}
+
+void cvglUDPServer::openSCSendSocket(const std::string &ip, int port)
+{
+  if (m_sc_fd > -1)
+  {
+    ::close(m_sc_fd);
+    m_sc_fd = -1;
+  }
+
+  m_sc_send_ip = ip;
+  m_sc_send_port = port;
+
+  if (port <= 0)
+    return; // no scsynth configured; nothing to open
+
+  struct addrinfo hints;
+  struct addrinfo *result, *rp;
+  memset(&hints, 0, sizeof(struct addrinfo));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_DGRAM;
+
+  char portStr[16];
+  snprintf(portStr, sizeof(portStr), "%d", port);
+
+  int err = getaddrinfo(ip.c_str(), portStr, &hints, &result);
+  if (err != 0)
+  {
+    std::cerr << "openSCSendSocket getaddrinfo: " << gai_strerror(err) << std::endl;
+    return;
+  }
+
+  int sockfd = -1;
+  for (rp = result; rp != NULL; rp = rp->ai_next)
+  {
+    sockfd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+    if (sockfd == -1)
+      continue;
+
+    // connect() is the point of this: it pins the route in the socket so each
+    // send skips the lookup an unconnected sendto would repeat every call.
+    if (connect(sockfd, rp->ai_addr, rp->ai_addrlen) != -1)
+      break;
+
+    ::close(sockfd);
+    sockfd = -1;
+  }
+  freeaddrinfo(result);
+
+  if (sockfd < 0)
+  {
+    std::cerr << "openSCSendSocket: could not connect to " << ip << ":" << port << std::endl;
+    return;
+  }
+
+  int sndbuf = 4 * 1024 * 1024;
+  setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+
+  m_sc_fd = sockfd;
+  m_warnedSCUnreachable = false;
+  cout << "scsynth send socket connected to " << ip << ":" << port << " on socket " << m_sc_fd
+       << endl;
+}
+
+void cvglUDPServer::sendRawBufferToSC(const char *data, size_t size)
+{
+  if (size == 0)
+    return;
+
+  if (m_sc_fd < 0)
+  {
+    // Socket never opened (or failed): fall back so behaviour degrades rather
+    // than going silent.
+    sendRawBufferTo(data, size, m_sc_send_ip, m_sc_send_port);
+    return;
+  }
+
+  ssize_t sent = send(m_sc_fd, data, size, 0);
+
+  const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+  const int64_t quietNs = 5000000000LL; // 5s error-free before calling it recovered
+
+  if (sent < 0)
+  {
+    // A connected UDP socket surfaces ICMP port-unreachable as ECONNREFUSED,
+    // which is how we learn scsynth went away. Say it once, not per message.
+    m_lastSCSendErrorNs = nowNs;
+    if (!m_warnedSCUnreachable)
+    {
+      m_warnedSCUnreachable = true;
+      std::cerr << "\033[1;33m[cvglUDPServer] scsynth not reachable at " << m_sc_send_ip << ":"
+                << m_sc_send_port << " (" << strerror(errno)
+                << "). Messages are being dropped until it returns.\033[0m" << std::endl;
+    }
+  }
+  else if (m_warnedSCUnreachable && (nowNs - m_lastSCSendErrorNs) > quietNs)
+  {
+    // NOT simply "sent >= 0". The ICMP error arrives asynchronously, is queued
+    // on the socket, and is delivered to the NEXT send and then cleared -- so
+    // against a dead port the calls alternate fail/succeed, and treating any
+    // success as recovery flaps this message once per pair. Only a sustained
+    // error-free period is evidence the peer actually came back.
+    m_warnedSCUnreachable = false;
+    cout << "\033[1;32m[cvglUDPServer] scsynth reachable again.\033[0m" << endl;
   }
 }
 

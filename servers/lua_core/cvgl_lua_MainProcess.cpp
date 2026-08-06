@@ -53,6 +53,11 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // Initialize UDP with the primary/general destination
   cvglUDPServer::init(appConfig.osc_receive_port, m_osc_send_port, m_osc_send_ip);
 
+  // scsynth is a different destination from the general send socket, and it
+  // carries the bulk of the traffic, so give it its own persistent connected
+  // socket rather than building one per message.
+  cvglUDPServer::openSCSendSocket(m_scsynth_ip, m_scsynth_port);
+
   // Inject UDP server dependency into SC Manager.
   // setSCAddress must come first: /notify is addressed to scsynth, which is a
   // different process from the UDP server's general destination (sclang).
@@ -626,7 +631,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
     // processSCMessages modifies the bundle, removing /sc/ messages.
     if (m_sc_manager.processSCMessages(bundle, scsynth_buffer) > 0)
     {
-      cvglUDPServer::sendRawBufferTo(scsynth_buffer.data(), scsynth_buffer.size(), m_scsynth_ip, m_scsynth_port);
+      cvglUDPServer::sendRawBufferToSC(scsynth_buffer.data(), scsynth_buffer.size());
     }
 
   // `bundle` now contains everything that was not for scsynth.

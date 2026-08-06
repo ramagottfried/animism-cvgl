@@ -42,6 +42,25 @@ public:
   void sendBundleFromListenerTo(const MapOSC &b, const std::string &ip, int port);
   void sendRawBuffer(const char *data, size_t size);
   void sendRawBufferTo(const char *data, size_t size, const std::string &ip, int port);
+
+  /**
+   * Opens a persistent socket CONNECTED to scsynth. Worth doing explicitly:
+   * an unconnected sendto() re-resolves the route on every call, which
+   * measures ~110us/send on loopback versus ~10us on a connected socket that
+   * is reused. Reuse alone only gets to ~82us -- both properties are needed.
+   *
+   * scsynth is a different destination from the general send socket (which is
+   * connected to sclang/Max), so it needs its own.
+   */
+  void openSCSendSocket(const std::string &ip, int port);
+
+  /**
+   * Sends to scsynth over the persistent connected socket. Fire-and-forget
+   * traffic only (/s_new, /n_set, /b_setn). Anything expecting a reply must go
+   * through sendRawBufferFromListenerTo instead -- scsynth replies to the
+   * source address, and the listener socket is the only one we read.
+   */
+  void sendRawBufferToSC(const char *data, size_t size);
   void sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port);
 
   virtual void receivedBundle(MapOSC &b)
@@ -52,6 +71,14 @@ private:
   void openSendSocket();
   void resizeSendBuffer();
   void openReceiveSocket();
+
+  // Persistent connected socket for scsynth. Kept separate from m_fd, which is
+  // connected to the general destination.
+  int m_sc_fd = -1;
+  std::string m_sc_send_ip = "127.0.0.1";
+  int m_sc_send_port = -1;
+  bool m_warnedSCUnreachable = false;
+  int64_t m_lastSCSendErrorNs = 0;
 
   struct addrinfo m_send_addr, m_recv_addr;
 

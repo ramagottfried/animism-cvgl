@@ -208,6 +208,13 @@ ports/buses/sample path, loads the library and synths), `perc_envs.scd`, `synth-
 `quick_cmds.scd`. `proj/sc-dev/backup/` is an old monolithic snapshot (`SeqSynths.scd`,
 `SeqLib.scd`) kept as reference — **not** the live code.
 
+**Gotcha: `osc.send_port` must match `NetAddr.langPort`, which moves.** sclang takes the next free
+port from 57120, so a second instance (the VS Code extension alongside the IDE, say) lands on 57121,
+a third on 57122. `config.json` hardcodes one number, so with several instances running the app can
+be talking to a *different* sclang than the one you are typing into -- `/getBuffers` goes
+unanswered, the envelope buffer pool never maps, and there is no sound. The boot script prints the
+real value ("Ready -- sclang port: N"); check it against `osc.send_port`, and quit stray instances.
+
 These are edited/executed in SuperCollider (`sclang`) by hand, not compiled by CMake, and the
 server is **started manually**. The app therefore has to tolerate either boot order; it does, and
 prints `Envelope buffer pool ready: N slots mapped` once the handshake completes.

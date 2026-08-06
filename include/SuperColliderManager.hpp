@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -109,6 +110,7 @@ private:
   // a slot whose mapping never arrived is silently unusable forever. These
   // counters make a partial map visible instead.
   bool m_warnedPoolUnmapped = false;
+  std::atomic<int64_t> m_lastBufferMapRequestNs{0};
   bool m_poolMappingReported = false;
   bool m_warnedPoolPartial = false;
   size_t m_droppedBufferArgs = 0;
@@ -160,6 +162,18 @@ public:
    * socket does not match the registration and is silently refused.
    */
   void registerForNotifications(bool reg);
+
+  /**
+   * Re-asks sclang for the envelope buffer map, at most every couple of
+   * seconds, and only while we do not have one.
+   *
+   * The map arrives either because the server boot pushes it (makeEnvBufPool)
+   * or because sclang answers /getBuffers. Restarting the APP while the server
+   * keeps running gets neither: there is no boot push, and a single startup
+   * request is lost if it races setup or is simply missed. Asking again until
+   * answered makes every startup order recover on its own.
+   */
+  void requestBufferMapIfUnmapped();
 
   void reset();
 

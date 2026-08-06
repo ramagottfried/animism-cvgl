@@ -300,6 +300,39 @@ void SuperColliderManager::runJanitor()
     // It locks internally, so we are safe (and no deadlock since we released lock above)
     onNodeEnd(id);
   }
+
+  // Piggyback on the Janitor's tick: it already runs at a low, throttled rate
+  // from whichever thread is available.
+  requestBufferMapIfUnmapped();
+}
+
+void SuperColliderManager::requestBufferMapIfUnmapped()
+{
+  if (!m_udp)
+    return;
+
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    if (!envBufIdMap.empty())
+      return; // already have it
+  }
+
+  const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+  const int64_t intervalNs = 2000000000LL; // ask every 2s until answered
+
+  int64_t last = m_lastBufferMapRequestNs.load(std::memory_order_relaxed);
+  if (last != 0 && (nowNs - last) < intervalNs)
+    return;
+
+  if (!m_lastBufferMapRequestNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
+    return;
+
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/getBuffers", 1);
+  m_udp->sendBundleFromListener(bundle);
 }
 
 void SuperColliderManager::configurePool(int size)
@@ -372,8 +405,9 @@ std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::
     {
       m_warnedPoolUnmapped = true;
       std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool not mapped yet -- "
-                   "buffer args are being dropped until scsynth reports /envBufMap "
-                   "(is the server booted?).\033[0m"
+                   "buffer args are being dropped. Re-requesting /getBuffers from sclang every "
+                   "2s; if this never clears, check that osc.send_port matches sclang's "
+                   "NetAddr.langPort.\033[0m"
                 << std::endl;
     }
     return {-1, false};
