@@ -85,8 +85,11 @@ luajit servers/tests/lua/test_sc_env.lua      # lib.sc envelopes + buffer poolin
 
 `tests/sc/` measures server-side assumptions (buffer semantics, `IndexInBetween` scan range, whether
 `/b_setn` tears) so claims about SuperCollider rest on measurement rather than reasoning. It has
-**three** outcomes, not two: `HAZARD` asserts a known defect is *still present* — read those as red —
-and a hazard that stops holding becomes a `FAIL`. See `tests/sc/README.md`.
+**three** outcomes, not two: `HAZARD` asserts a defect live in *our* code is still present — read
+those as red — and a hazard that stops holding becomes a `FAIL`. Once a fix lands, its assertions
+move to `~ok` and are reworded as the constraint the fix exists for; SuperCollider behaving as
+specified is never a hazard, however inconvenient. The suite is currently green, so any `HAZARD` is
+news. See `tests/sc/README.md`.
 
 ## Code style
 
@@ -139,7 +142,10 @@ what matters most when making changes:
   It does **not** send `/n_free` — nothing server-side is killed, so it can't rescue an actually
   stuck synth, only stop the client leaking IDs and buffer reservations. The `durationMs` passed to
   `nextID` therefore just sets that fallback deadline. Exposed to Lua via FFI (`sc:nextID()`,
-  `sc:poolBufferFor()`, etc.).
+  `sc:poolBufferFor()`, etc.). For a node that will never exist server-side — a spawn abandoned
+  because its buffers could not be resolved — no `/n_end` is ever coming, so `sc:releaseNode(id)`
+  runs the same cleanup by hand. Persistent nodes need it most: they are not Janitor-tracked, so
+  nothing else would ever reclaim them.
   Two buffer allocators, and they are not interchangeable: `poolBufferFor(node, argName)` hands out
   a **pre-allocated** pool slot owned by that `(node, synth arg)` pair for the node's lifetime, so
   updates rewrite it in place and it is released on `/n_end`. This is the one cue code uses.
@@ -238,6 +244,25 @@ args = {...} })` handles node IDs, Janitor registration, ordered OSC address pre
 buffers for table-valued args. Hand-written `/sc/NN/s_new` and `/b_setn` bypass the buffer pool and
 its async-alloc protection. The SynthDef key is `def`, not `name`. Bind the module as `sc_lib` —
 the global `sc` is the C++/FFI manager the module itself calls into, so shadowing it breaks things.
+
+**Voices go in the voice group, never group 1.** `spawn` defaults `group_id` to `sc:voiceGroup()`
+(`config.json` `osc.voice_group`, default 1500), a group the app owns exclusively at the head of
+group 1. Group 1 is shared with the boot script's persistent fx synths, and `reset()` clears the
+app's group at *startup* — pointed at group 1 (as it was) that deleted the reverb on every launch,
+showing up as silence one launch after the quit that appeared to cause it. The boot script creates
+the group after its own `m.freeAll` and sends `/sc/reset` **last**; sending it first resyncs the app
+against a server that is about to be wiped. Measured in `tests/sc/test_group_topology.scd`.
+
+The group is also freed on a clean quit, so persistent voices (a `granubuf` with `loop = 1` has no
+`doneAction`) don't outlive the app. Nothing frees the previous cue's voices on a **cue change** —
+deliberate, so a transition can overlap, but worth knowing when a cue seems to keep sounding.
+
+`spawn_persistent` / `set_persistent` / `kill` resolve a string key through `sc:persistentID(key,
+false)`, which answers `{-1, false}` for an unknown key — it is the **id** that says "not found",
+not the second return, which is `false` either way. A cue whose `update` spawns on note-on and
+updates on sustain will legitimately hit unknown keys after a cue change, since it never saw the
+note-on for contours already being tracked; `lib.sc` reports those once per key rather than per
+frame, and sends nothing.
 
 **Breakpoint envelopes must go through `sc_lib.env`**, never as hand-written `fooTimeBuf` /
 `fooValBuf` pairs:

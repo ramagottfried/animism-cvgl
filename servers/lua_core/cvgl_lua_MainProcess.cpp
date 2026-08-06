@@ -63,8 +63,15 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // different process from the UDP server's general destination (sclang).
   m_sc_manager.setUDP(this);
   m_sc_manager.setSCAddress(m_scsynth_ip, m_scsynth_port);
+  m_sc_manager.setVoiceGroup(appConfig.sc_voice_group);
   m_sc_manager.init(); // Sync state with scsynth on startup
-  
+
+  // Clears the voice group (and registers for /notify) before anything can
+  // spawn into it. The default cue's init() runs further down and spawns
+  // synths, so this cannot wait until after it.
+  m_sc_manager.reset();
+
+
   // Prepare MIDI devices list
   std::vector<std::string> devices;
   for(const auto& [dev, path] : appConfig.midi_mappings) {
@@ -148,9 +155,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // of this function. The socket is already bound (cvglUDPServer::init above),
   // so anything arriving during setup is buffered by the kernel and read once
   // the loop starts. Nothing is lost by listening late.
-
-  // Initialize SuperCollider connection
-  m_sc_manager.reset();
 
   m_gui.init(context.getWindow());
 
@@ -415,6 +419,13 @@ void cvgl_lua_MainProcess::run()
 
 void cvgl_lua_MainProcess::stop()
 {
+  // Silence what we started. Synths spawned with a doneAction free themselves,
+  // but a persistent voice (granubuf with loop = 1, say) runs until something
+  // frees it -- so quitting the app used to leave the group playing, with no
+  // client left to control it. Only the voice group is touched; group 1 keeps
+  // the boot script's fx chain, which is not ours to end.
+  m_sc_manager.freeVoiceGroup();
+
   // Send /notify 0 (bye) to deregister from SuperCollider
   // This prevents "too many users" errors on the server if we restart frequently
   // Only do this if we are in a SuperCollider configuration.

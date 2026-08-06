@@ -28,6 +28,7 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
         // Special port for scsynth, with backward compatibility for "sc_port"
         outConfig.scsynth_port = config["osc"].value("scsynth_port", config["osc"].value("sc_port", -1));
         outConfig.scsynth_ip = config["osc"].value("scsynth_ip", config["osc"].value("sc_ip", "127.0.0.1"));
+        outConfig.sc_voice_group = config["osc"].value("voice_group", 1500);
     }
 
     // Lua

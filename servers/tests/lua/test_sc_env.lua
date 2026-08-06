@@ -53,6 +53,7 @@ end
 function FakePool:configurePool() end
 function FakePool:nextID() return 4001 end
 function FakePool:persistentID() return 5001, false end
+function FakePool:voiceGroup() return 1500 end
 
 -- Fake MapOSC bundle: records every message added.
 local FakeOut = {}
@@ -218,6 +219,28 @@ for i, a in ipairs(s_new.args) do
 end
 check("s_new points at both buffers", found_time and found_val, true)
 
+-- ---------------------------------------------------------------------------
+print("\n=== voices are spawned into the voice group, never group 1 ===")
+-- ---------------------------------------------------------------------------
+
+-- /s_new args are { def, node_id, action, group, ... }, so [4] is the target.
+-- Group 1 is where the SC boot script's persistent fx live and is exactly what
+-- the app's startup /g_freeAll must not be pointed at.
+check("spawn targets sc:voiceGroup()", s_new.args[4], 1500)
+
+sc = newPool()
+local outG = newOut()
+sc_lib.spawn(outG, { def = "bufPlayer", args = { rate = 1.0 }, group_id = 77 })
+check("explicit group_id still wins", outG:find("/s_new$").args[4], 77)
+
+sc = newPool()
+sc.persistentID = function() return 5001, true end -- force the spawn branch
+local outH = newOut()
+sc_lib.spawn_persistent(outH, { key = "rev_send", def = "sineSlider",
+    args = { amp = 0.1 } })
+check("spawn_persistent targets the voice group too",
+    outH:find("/s_new$").args[4], 1500)
+
 -- set_persistent on a node that already owns its slots: buffers only, no /n_set
 sc = newPool()
 local outA = newOut()
@@ -243,13 +266,15 @@ print("\n=== a synth is not spawned without its buffers ===")
 local DeadPool = {}
 DeadPool.__index = DeadPool
 local function deadPool()
-    return setmetatable({ claims = 0, cleared = {} }, DeadPool)
+    return setmetatable({ claims = 0, cleared = {}, released = {} }, DeadPool)
 end
 function DeadPool:poolBufferFor() return -1, false end
 function DeadPool:configurePool() end
 function DeadPool:nextID() return 4001 end
 function DeadPool:persistentID() return 5002, true end
 function DeadPool:clearPersistentID(k) table.insert(self.cleared, k) end
+function DeadPool:voiceGroup() return 1500 end
+function DeadPool:releaseNode(id) table.insert(self.released, id) end
 
 sc = deadPool()
 local outD = newOut()
@@ -278,6 +303,59 @@ local pnode, isnew = sc_lib.spawn_persistent(outF, {
 check("spawn_persistent returns nil when buffers fail", pnode, nil)
 check("spawn_persistent emits no /s_new", outF:find("/s_new$"), nil)
 check("spawn_persistent releases the reserved key", sc.cleared[1], "granu_1")
+-- Nothing will ever send /n_end for a node that was never created, and a
+-- persistent node is not Janitor-tracked, so the slots it claimed on the way to
+-- failing would otherwise be held for the life of the process.
+check("spawn_persistent releases the node's pool slots", sc.released[1], 5002)
+
+sc = deadPool()
+local outI = newOut()
+sc_lib.spawn(outI, {
+    def = "sineSlider",
+    args = { freqEnv = sc_lib.env({ x = { 0, 1 }, y = { 1, 0 } }) },
+})
+check("spawn releases the node it allocated", sc.released[1], 4001)
+
+-- A caller-supplied node_id is not ours to hand back.
+sc = deadPool()
+sc_lib.spawn(newOut(), {
+    def = "sineSlider", node_id = 9001,
+    args = { freqEnv = sc_lib.env({ x = { 0, 1 }, y = { 1, 0 } }) },
+})
+check("spawn does not release a caller-supplied node_id", #sc.released, 0)
+
+-- ---------------------------------------------------------------------------
+print("\n=== unknown persistent keys are reported, not acted on ===")
+-- ---------------------------------------------------------------------------
+
+-- persistentID(key, false) answers {-1, false} for a key it does not know. The
+-- guards used to test the second return, which is false either way, so kill
+-- sent /n_free -1 to the server.
+local MissPool = {}
+MissPool.__index = MissPool
+local function missPool()
+    return setmetatable({}, MissPool)
+end
+function MissPool:persistentID() return -1, false end
+function MissPool:clearPersistentID() end
+function MissPool:voiceGroup() return 1500 end
+function MissPool:poolBufferFor() return -1, false end
+
+sc = missPool()
+local outJ = newOut()
+sc_lib.kill(outJ, "granu_ghost")
+check("kill on an unknown key emits no /n_free", outJ:find("/n_free$"), nil)
+
+local outK = newOut()
+local r = sc_lib.set_persistent(outK, { key = "granu_ghost", args = { amp = 1 } })
+check("set_persistent on an unknown key returns nil", r, nil)
+check("set_persistent on an unknown key emits no /n_set", outK:find("/n_set$"), nil)
+
+-- The warning is per key, not per call -- these run inside per-contour loops at
+-- frame rate, and an unthrottled print buries everything else.
+local outL = newOut()
+for _ = 1, 5 do sc_lib.set_persistent(outL, { key = "granu_ghost", args = { amp = 1 } }) end
+check("repeat warnings for the same key are suppressed", outL:find("/n_set$"), nil)
 
 -- ---------------------------------------------------------------------------
 print("")

@@ -48,6 +48,13 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
 ~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
+// Group the CVGL app spawns every dynamic voice into. Mirror of
+// config.json "osc.voice_group" -- the app clears THIS group on startup, and
+// only this one, so the persistent synths below (which live in group 1) survive
+// an app restart. Created at the head of group 1 so voices run before the fx
+// sitting at its tail.
+~voiceGroupID = 1500;
+
 // Bus / ID definitions -- mirror in sc_id_bus_defs.lua
 // also be sure that the bus numbers take into account the number of channels of the synths
 // and that the min bus number is greater than the hardware IO channel count
@@ -80,10 +87,13 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
 ~bootServer = {
     m.waitForBoot({
-        NetAddr("127.0.0.1", sendToPort).sendBundle(0, ["/sc/reset", m.addr.port]);
+        m.freeAll;
         m.sync;
 
-        m.freeAll;
+        // Recreate the app's voice group -- m.freeAll above just removed it
+        // along with everything else. Must exist before /sc/reset tells the app
+        // to clear it, and before any voice is spawned into it.
+        m.sendMsg("/g_new", ~voiceGroupID, 0, 1);
         m.sync;
 
         ~serverFramework.freeTrackedBuffers;
@@ -124,6 +134,13 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
             \mix, 1.0,
             \gain, 2.0 // Boost wet signal
         ]);
+
+        // Tell the app to resync LAST, not first. It responds by clearing the
+        // voice group and re-registering for /notify, both of which have to
+        // land on a server that is already fully built -- sent earlier, the
+        // m.freeAll above would wipe the group straight back out again.
+        NetAddr("127.0.0.1", sendToPort).sendBundle(0, ["/sc/reset", m.addr.port]);
+        m.sync;
 
         ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;
     });

@@ -133,6 +133,16 @@ private:
   // to the Janitor's timeout and nothing says so.
   bool m_reportedNodeEnd = false;
 
+  // The group every dynamic voice is spawned into, and the ONLY group reset()
+  // is allowed to clear.
+  //
+  // This used to be group 1, which the boot script also puts its persistent
+  // synths in (reverb at addToTail of 1). Group 1 is therefore shared, and
+  // clearing it at app startup deleted the fx chain -- leaving the server
+  // running but silent until it was rebooted by hand. Measured in
+  // tests/sc/test_group_topology.scd.
+  int m_voiceGroupID = 1500;
+
 public:
   SuperColliderManager();
 
@@ -150,6 +160,21 @@ public:
   {
     m_sc_ip = ip;
     m_sc_port = port;
+  }
+
+  /**
+   * Node ID of the group dynamic voices are spawned into. Set before init()
+   * / reset(); lib/sc.lua reads it back through sc:voiceGroup() and uses it as
+   * the default `group_id`, so the two cannot drift apart.
+   */
+  void setVoiceGroup(int groupID)
+  {
+    m_voiceGroupID = groupID;
+  }
+
+  int voiceGroup() const
+  {
+    return m_voiceGroupID;
   }
 
   // Call this on startup to sync state with scsynth (e.g., after a reboot).
@@ -176,6 +201,23 @@ public:
   void requestBufferMapIfUnmapped();
 
   void reset();
+
+  /**
+   * Frees everything in the voice group, leaving the group itself. Used at
+   * shutdown so persistent voices (which have no doneAction) do not outlive
+   * the app that was controlling them.
+   */
+  void freeVoiceGroup();
+
+  /**
+   * Creates the voice group at the head of group 1.
+   *
+   * Normally the SC boot script owns this -- it creates the group after its
+   * own freeAll and before the persistent synths, so ordering is guaranteed.
+   * This is the repair path, driven by scsynth answering reset()'s /g_freeAll
+   * with /fail, which is the only way the app learns the group is missing.
+   */
+  void ensureVoiceGroup();
 
   /**
    * Get the next available Node ID using a simple incrementer.

@@ -14,6 +14,12 @@ struct AppConfig {
     int scsynth_port = -1;    // Special purpose port for scsynth, -1 means disabled
     std::string scsynth_ip = "127.0.0.1";
 
+    // Node ID of the group every dynamic voice is spawned into, and the only
+    // group the app is allowed to clear at startup. Must not collide with a
+    // synth node ID (see proj/<name>/sc_id_bus_defs.lua) and must be outside
+    // SuperColliderManager's allocator range.
+    int sc_voice_group = 1500;
+
     // Lua Settings
     std::string cue_directory;
     std::string cue_order_file;

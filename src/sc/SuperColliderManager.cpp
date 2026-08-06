@@ -77,12 +77,50 @@ void SuperColliderManager::reset()
     return;
 
   // Both of these are for scsynth, not for the general destination. Sent from
-  // the listener socket so scsynth knows where to send replies.
+  // the listener socket so scsynth knows where to send replies -- which
+  // matters here beyond /notify: a /fail for the /g_freeAll below is what
+  // drives ensureVoiceGroup().
+  //
+  // Clearing the VOICE group and not group 1 is the whole point. Group 1 also
+  // holds the boot script's persistent synths (reverb at addToTail of 1), so
+  // the old "/g_freeAll 1" deleted the fx chain on every app launch and left
+  // the server running but silent. See tests/sc/test_group_topology.scd.
+  //
+  // Note MapOSC is an unordered_map, so messages within one bundle have no
+  // guaranteed order. Nothing here depends on it; anything that does has to be
+  // sent separately or go through the ordered /sc/NNNNN/ prefix path.
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/notify", 1);
-  bundle.addMessage("/g_freeAll", 1);
+  bundle.addMessage("/g_freeAll", m_voiceGroupID);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
+}
+
+void SuperColliderManager::freeVoiceGroup()
+{
+  if (!m_udp || m_sc_port <= 0)
+    return;
+
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/g_freeAll", m_voiceGroupID);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
+}
+
+void SuperColliderManager::ensureVoiceGroup()
+{
+  if (!m_udp || m_sc_port <= 0)
+    return;
+
+  // addAction 0 = addToHead of group 1, so voices always run before the
+  // persistent fx sitting at that group's tail.
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/g_new", m_voiceGroupID, 0, 1);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
+
+  std::cout << "[SuperColliderManager] Voice group " << m_voiceGroupID
+            << " was missing; created it at the head of group 1." << std::endl;
 }
 
 int SuperColliderManager::getNextId()
@@ -406,7 +444,8 @@ std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::
     {
       m_warnedPoolUnmapped = true;
       std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool not mapped yet -- "
-                   "spawns that need buffers are being skipped. Re-requesting /getBuffers from sclang every "
+                   "spawns that need buffers are being skipped. Re-requesting /getBuffers from "
+                   "sclang every "
                    "2s; if this never clears, check that osc.send_port matches sclang's "
                    "NetAddr.langPort.\033[0m"
                 << std::endl;
@@ -550,6 +589,20 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
         // Don't lock here! onNodeEnd handles its own locking.
         onNodeEnd(nodeID);
       }
+    }
+  }
+
+  // The voice group is created by the SC boot script, so under normal boot
+  // orders it already exists and the /g_freeAll in reset() just succeeds. If it
+  // does not -- an older boot script, or a server that came up without one --
+  // scsynth answers with /fail, which is the only signal we get, so use it to
+  // repair rather than letting every /s_new fail against a missing target.
+  if (bundle.addressExists("/fail"))
+  {
+    const auto &args = bundle.getMap().at("/fail");
+    if (args.size() > 0 && args[0].typetag() == 's' && args[0].get<std::string>() == "/g_freeAll")
+    {
+      ensureVoiceGroup();
     }
   }
 

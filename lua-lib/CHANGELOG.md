@@ -5,6 +5,66 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-06 — sc: unknown persistent keys, and reclaiming abandoned spawns
+
+Follow-ups to the two changes below, from running cue 2.
+
+**`M.kill` never detected an unknown key.** It tested the second return of
+`sc:persistentID(key, false)`, but that is `false` whether or not the key was
+found — the *id* is what says (`-1`). So the guard never fired and `/n_free -1`
+went to the server. `M.set_persistent` had the same dead branch, though its
+second check caught the case.
+
+**The error names the key now, and prints once per key.** It used to report only
+the resolved id — always `-1`, so it told you nothing about which voice was
+missing — and it printed on every call, which inside a per-contour loop at frame
+rate means every frame. Two causes are worth distinguishing, and the message
+says both: the key's `spawn_persistent` never ran (a cue that takes over
+mid-gesture never saw the note-on, which is what cue 2 hits on a cue change), or
+the spawn was skipped because the pool could not serve it.
+
+**Abandoned spawns hand their resources back** via the new `sc:releaseNode(id)`.
+`resolve_args` pools per arg, so a synth with three buffer args that fails on the
+third was still holding two slots for a node that will never exist and will
+never send `/n_end`. For `spawn` the Janitor would have reclaimed them
+eventually; for `spawn_persistent` — not Janitor-tracked — they leaked for the
+life of the process. A caller-supplied `node_id` is left alone.
+
+**The app frees its voice group on quit.** Synths with a `doneAction` free
+themselves, but a persistent voice (`granubuf` with `loop = 1`) ran on after the
+app that was controlling it exited.
+
+---
+
+## 2026-08-06 — sc: voices spawn into their own group, not group 1
+
+`M.spawn` / `M.spawn_persistent` now default `group_id` to `sc:voiceGroup()`
+(`config.json` `osc.voice_group`, default 1500) instead of to 1. Passing
+`group_id` explicitly still wins; nothing else in cue code changes.
+
+Group 1 is shared with the SC boot script's persistent synths — `reverb` is
+created there with `newMsg(1, args, \addToTail)`. The app clears its voice group
+at startup to drop leftovers from the previous run, and while that group was 1
+it deleted the fx chain along with them. Because `reset()` runs at *launch*, the
+damage showed up as "start the app with the server already running → silence",
+one launch after the quit that seemed to cause it.
+
+Requires the matching boot script, which creates the group after its own
+`m.freeAll` and now sends `/sc/reset` last rather than first. If the group is
+missing anyway, scsynth's `/fail` reply drives `ensureVoiceGroup()` and the app
+creates it.
+
+Do **not** pass `group_id = 1` in new cue code — that puts the voice back in
+with the fx.
+
+Measured in `tests/sc/test_group_topology.scd`; analysis in
+`docs/sc-sequencing-plan.md` item 6. Two incidental findings there: the extra
+group in `plotTree` is scsynth's per-login default group 2 and stays empty, and
+`m.defaultGroups[0]` under clientID 1 is node `(1 << 26) + 1`, so
+`quick_cmds.scd`'s `g.set(...)` was addressing a group with nothing in it.
+
+---
+
 ## 2026-08-06 — sc: **breaking** — breakpoint envelopes are a type, and pool buffers are owned
 
 Two defects, both silent, both now measured. See `docs/sc-sequencing-plan.md`

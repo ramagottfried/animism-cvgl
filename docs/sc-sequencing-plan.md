@@ -33,7 +33,8 @@ considered and rejected -- see "Rejected" below.
 | 0 | **Dedupe the two pooling loops** (item 1, prerequisite) | **DONE** -- `M.resolve_args` is the single choke point. |
 | 1 | **`sc_lib.env{}` -- structural x/y pairs, terminated on expansion** (item 1) | **DONE** |
 | 2 | **Stable per-arg slots, pool ownership** (item 2) | **DONE** -- `poolBufferFor(node, argName)`. |
-| 3 | **Shrink the timer's lock scope** (item 3) | Not started. Independent; do whenever. |
+| 3 | **Shrink the timer's lock scope** (item 3) | **DONE** |
+| 6 | **A voice group of our own** (item 6) | **DONE** -- app no longer clears group 1. |
 | 4 | **Retire the demand engine** (item 4) | Not started. Housekeeping. |
 | 5 | **`Sequencer` -> `SeqLib` bridge** (item 5) | Not started. Speculative. |
 
@@ -298,8 +299,9 @@ converts the silent-failure mode into a visible one, which is most of what makes
   the phrase instead of dropping to 0, identically on a fresh and a recycled slot. The measurements
   in `tests/sc/test_index_in_between.scd` show what those two cases produce today (0 Hz and
   85.76 Hz), so the fix can be checked against them directly.
-- The three `~hazard` assertions in `test_index_in_between.scd` that describe the unterminated cases
-  are joined by `~ok` assertions proving the `env` path round-trips correctly.
+- The three assertions in `test_index_in_between.scd` that describe the unterminated cases are joined
+  by ones proving a terminated table round-trips correctly. (Those three were `~hazard` while this
+  item was open; they are `~ok` now, describing the constraint rather than a live defect.)
 - `spawn`, `spawn_persistent` and `set_persistent` all write pooled buffers through one function.
 
 ---
@@ -541,13 +543,23 @@ Current coverage:
 - `test_xy_bundle_atomicity.scd` — two `/b_setn` in one bundle are read as a pair (0 mismatches);
   the same writes sent as separate messages are not (120 mismatched samples, all new-x-against-old-y).
   Bundling is load-bearing for in-place envelope swaps (item 2, fix 1).
+- `test_group_topology.scd` — which groups a clientID-1 boot actually creates, that everything we
+  make lands in group 1, that `/g_freeAll 1` therefore takes the persistent fx with it, and the
+  properties the voice-group fix relies on (item 6).
 
 The harness has three outcomes, not two: `PASS` (an assertion of correct behavior held), `HAZARD`
 (an assertion of known-broken behavior held — the defect is still there; read as red, does not fail
 the run), and `FAIL` (a PASS broke, *or* a HAZARD stopped holding, which means the defect was fixed
-or SuperCollider changed under us). A clean run today ends with "no test failures, but 5 known
-defect(s) still confirmed present" — the suite goes fully green only once items 1 and 2 are fixed and
-those assertions are flipped from `~hazard` to `~ok`.
+or SuperCollider changed under us).
+
+**The suite is green.** It was not while items 1 and 2 were open — five hazards, in
+`test_buffer_semantics` and `test_index_in_between`. Those assertions still hold and still run, but
+they were reworded and moved to `~ok` once the fixes landed: `/b_setn` leaving the rest of a buffer
+untouched, and `IndexInBetween` scanning to `BufFrames`, are scsynth working as specified and will be
+true forever. What they measure now is the *constraint `sc_lib.env` exists for*, not a defect
+anyone will fix. Leaving them as hazards would have meant the suite could never go green, and the
+outcome would have stopped carrying information. A `HAZARD` reappearing means something real is
+outstanding in our code.
 
 Worth adding:
 
@@ -556,6 +568,124 @@ Worth adding:
   (see the open risk under item 2, fix 1).
 - As the fixes land: that a terminated pair produced by `lib/sc.lua` round-trips correctly (item 1),
   and that a persistent voice's pooled buffers survive N subsequent spawns (item 2).
+
+---
+
+## 6. A voice group of our own
+
+**Status: DONE.**
+
+### Problem
+
+`SuperColliderManager::reset()` sent `/g_freeAll 1` — reasonable on its face, since that is where
+every voice lived (`lib/sc.lua` defaulted `group_id` to 1). But group 1 is *shared*: the boot
+script's persistent synths go there too, because `startPersistentSynth` uses
+`newMsg(1, args, \addToTail)`.
+
+So the app deleted the reverb. Not on quit — `stop()` only sends `/notify 0` — but on the next
+*launch*, since `reset()` runs at startup and on every `/sc/reset`. Symptom: start the app while the
+server is already running and everything is silent (or dry, depending on the cue's `auxAmpBuf` mix)
+until the server is rebooted by hand. This was the other half of the "restarting the app gives me
+silence" report; the unmapped buffer pool was the first half.
+
+### Measured behavior
+
+`tests/sc/test_group_topology.scd`, against a server booted the way `start_sc_server.scd` boots it
+(`Server(name, addr, opts, 1)`, `maxLogins = 2`):
+
+| | |
+|---|---|
+| groups after boot | 1 **and** 2 — scsynth makes one default group per login |
+| `m.defaultGroup.nodeID` for clientID 1 | 67108865, i.e. `(1 << 26) + 1` — a *third* group, and empty |
+| parent of the persistent synth | 1 |
+| parent of a lua voice | 1 |
+| `/g_freeAll 1` | frees both; group 1 itself survives |
+
+Two incidental findings. The extra group in `plotTree` is group 2, and nothing ever goes into it.
+And `quick_cmds.scd`'s `g = m.defaultGroups[0]` addresses node 67108865, which holds none of our
+synths — `g.set(\reTrigHz, 12)` has never done anything.
+
+`maxLogins` is load-bearing for reproducing any of this: at the default of 1, scsynth hands back
+clientID 0 no matter what was requested.
+
+### Fix
+
+A group the app owns exclusively, at the head of group 1 so voices still run before the fx at its
+tail. `config.json` `osc.voice_group` (default 1500) is the authoritative value.
+
+Ownership is split so that neither side has to guess:
+
+- **The boot script creates it** — after its own `m.freeAll`, before the persistent synths. It runs
+  on every server boot, so ordering is guaranteed there and nowhere else.
+- **The app only clears it.** `reset()` sends `/g_freeAll <voice_group>`, never `/g_freeAll 1`.
+- **`lib/sc.lua` spawns into it**, reading the number back through `sc:voiceGroup()` rather than
+  duplicating it, so the group the app clears and the group voices land in cannot drift apart.
+
+`/sc/reset` moved to the **end** of `~bootServer`. It used to be the first thing sent, which meant
+the app resynced against a server that was about to have `m.freeAll` run on it — under the new
+scheme that would wipe the voice group straight back out again. Sending it last also means `/notify`
+re-registration lands on a fully-built server.
+
+Two details that decided the shape:
+
+- **`MapOSC` is an `unordered_map`**, so messages inside one bundle have no guaranteed order. That
+  rules out the obvious `/n_free` + `/g_new` pair in `reset()` — it could serialize the wrong way
+  round and leave no group at all. (`lib/sc.lua`'s `/sc/NNNNN/` prefix exists for exactly this.)
+- **`/fail` is the only signal available.** The app cannot query synchronously during startup, so
+  if the group is missing — an out-of-date boot script, say — scsynth's
+  `/fail /g_freeAll "Group 1500 not found"` drives `ensureVoiceGroup()`, which sends the `/g_new`.
+  A duplicate `/g_new` is measured harmless (it neither replaces the group nor frees its children),
+  so the repair path cannot make things worse if it fires spuriously.
+
+`reset()` also moved ahead of the default-cue trigger in `cvgl_lua_MainProcess::setup` — the cue's
+`init()` spawns synths, so the group has to exist first.
+
+### Follow-ups from running cue 2
+
+Owning a group made it obvious what was accumulating in it, which surfaced three more things.
+
+**Persistent voices outlived the app.** A synth with a `doneAction` frees itself; a `granubuf` with
+`loop = 1` does not, so quitting left the group playing with no client to control it. `stop()` now
+calls `freeVoiceGroup()`. Only a clean quit — a crash still leaves them until the next launch clears
+the group.
+
+**Abandoned spawns leaked pool slots.** `resolve_args` pools per arg, so a synth with three buffer
+args that fails on the third was still holding two slots for a node that will never exist and will
+never send `/n_end`. For `spawn` the Janitor eventually reclaims them; for `spawn_persistent`, which
+is not Janitor-tracked, they leaked for the life of the process — turning a transient pool failure
+into a permanent one. New `sc:releaseNode(id)` (FFI over `onNodeEnd`) hands everything back; a
+caller-supplied `node_id` is left alone.
+
+**`M.kill` never detected an unknown key.** It tested the second return of
+`sc:persistentID(key, false)`, which is `false` whether or not the key was found — the id (`-1`) is
+what says. The guard was dead code and `/n_free -1` went to the server. `M.set_persistent` had the
+same dead branch, caught by its second check.
+
+That error also printed only the resolved id, always `-1`, so it never said which voice was missing,
+and it printed per call inside a per-contour loop at frame rate. It now names the key, prints once
+per key, and names the two causes — because they are different problems:
+
+- the key's `spawn_persistent` never ran. A cue that takes over mid-gesture never saw the note-on:
+  `sc-2.lua` spawns on `noteOn_idx` and updates on `sustain_idx`, so every contour already being
+  tracked at the cue change goes straight to the update branch with a key that was never created.
+  Inherent to the cue's logic; whether to adopt or ignore stale contours is a musical decision.
+- the spawn was skipped because the pool could not serve it. Distinguishable by the unthrottled red
+  `Buffer Pool exhausted` line from the manager — if that is absent, it is the first cause.
+
+Still open: **nothing frees the previous cue's voices on a cue change.** Switching away from cue 2
+mid-gesture leaves its granubufs playing. Arguably a feature for crossfades, so left alone; sweeping
+the voice group on cue transition is a one-line change if that turns out to be wrong.
+
+### Done when
+
+- [x] `reset()` clears only the voice group.
+- [x] `lib/sc.lua` defaults `group_id` to `sc:voiceGroup()`.
+- [x] Boot script creates the group and sends `/sc/reset` last.
+- [x] `/fail`-driven repair when the group is missing.
+- [x] `tests/sc/test_group_topology.scd` green; `test_sc_env.lua` asserts the spawn target.
+- [x] Voice group freed on quit.
+- [x] Abandoned spawns release their pool slots and node ID.
+- [x] Unknown persistent keys are reported by name, once, and act on nothing.
 
 ---
 

@@ -15,7 +15,9 @@ local unpack = table.unpack or unpack
 --    - def (string): SynthDef name. NOTE: the key is `def`, not `name`.
 --    - node_id (int, optional): Explicit node ID (defaults to auto-generated)
 --    - duration (int, optional): Expected duration in ms for Janitor (defaults to 1000)
---    - group_id (int, optional): Target Group ID (defaults to 1)
+--    - group_id (int, optional): Target Group ID (defaults to the voice group,
+--         see sc:voiceGroup(); do NOT pass 1, that is where the persistent
+--         fx synths live and the app clears its own group at startup)
 --    - action (int, optional): Add Action (0=head, 1=tail, etc. defaults to 0)
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
 --    - buffers (table, optional): Buffers to allocate and set.
@@ -40,6 +42,47 @@ local function prefix(addr)
     return string.format("/sc/%05d%s", M.message_counter, suffix)
 end
 
+
+-- Node ID of the group dynamic voices are spawned into.
+--
+-- NOT group 1: that one also holds the SC boot script's persistent synths
+-- (reverb, delay), and the app clears its voice group at startup, which would
+-- take them with it. The C++ side owns the number (config.json osc.voice_group)
+-- so both ends cannot drift apart.
+local warned_no_voice_group = false
+local function voice_group()
+    if sc and sc.voiceGroup then return sc:voiceGroup() end
+    if not warned_no_voice_group then
+        warned_no_voice_group = true
+        printc("red", "[sc.lua] sc:voiceGroup() unavailable -- falling back to group 1. "
+            .. "Voices will be spawned alongside the persistent fx synths.")
+    end
+    return 1
+end
+
+-- Reports a persistent key that has no node behind it.
+--
+-- Once per key, not once per call: the caller is usually inside a per-contour
+-- loop running at frame rate, so an unthrottled print buries everything else in
+-- the terminal. The key itself is the diagnostic -- the old message printed only
+-- the resolved id (always -1) and left you unable to tell which voice it was.
+local warned_keys = {}
+local warned_key_count = 0
+local function warn_unknown_key(fn, key, node_id)
+    local label = tostring(key or node_id)
+    if warned_keys[label] then return end
+    if warned_key_count > 256 then
+        warned_keys = {}
+        warned_key_count = 0
+    end
+    warned_keys[label] = true
+    warned_key_count = warned_key_count + 1
+
+    printc("red", "[sc.lua] " .. fn .. ": no synth for key '" .. label
+        .. "'. Either its spawn_persistent never ran (a cue that takes over "
+        .. "mid-gesture never saw the note-on), or the spawn was skipped "
+        .. "because the buffer pool could not serve it.")
+end
 
 -- Helper to check if a table is an array of tables (multichannel)
 local function is_multichannel(t)
@@ -415,8 +458,10 @@ function M.spawn(output, params)
 
     -- 2. Get Node ID
     local node_id = params.node_id
+    local we_allocated = false
     if not node_id then
         node_id = sc:nextID(synth_name, janitor_duration)
+        we_allocated = true
     end
 
     -- Buffer-valued args are pooled against this node, so they are released
@@ -427,7 +472,14 @@ function M.spawn(output, params)
     -- Don't spawn a synth we already know is broken. Without its buffers it
     -- would read bufnum 0 (silence) while still taking a node ID and a Janitor
     -- slot. The manager has already said why, once, so stay quiet here.
+    --
+    -- Hand back what was claimed on the way: resolve_args pools per arg, so a
+    -- synth with three buffer args that fails on the third is still holding two
+    -- slots for a node that will never exist and never send /n_end. The Janitor
+    -- would eventually reclaim these, but only after the node's expected
+    -- duration -- long enough for a burst of failures to exhaust the pool.
     if not buffers_ok then
+        if we_allocated then sc:releaseNode(node_id) end
         return nil
     end
 
@@ -443,7 +495,7 @@ function M.spawn(output, params)
 
     -- 3. Construct /s_new
     -- /s_new, name, id, action, target, [args...]
-    local s_new_msg = { prefix("/s_new"), synth_name, node_id, params.action or 0, params.group_id or 1 }
+    local s_new_msg = { prefix("/s_new"), synth_name, node_id, params.action or 0, params.group_id or voice_group() }
     
     -- adding s_new synth args
     for k, v in pairs(final_args) do
@@ -462,7 +514,9 @@ end
 -- @param params (table) Configuration:
 --    - key (string): Unique identifier for this synth (e.g., "blob_3")
 --    - def (string): SynthDef name (required)
---    - group_id (int, optional): Target Group ID (defaults to 1)
+--    - group_id (int, optional): Target Group ID (defaults to the voice group,
+--         see sc:voiceGroup(); do NOT pass 1, that is where the persistent
+--         fx synths live and the app clears its own group at startup)
 --    - action (int, optional): Add Action (0=head, 1=tail, etc. defaults to 0)
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
 -- @return node_id (int), is_new (bool)
@@ -498,12 +552,16 @@ function M.spawn_persistent(output, params)
     -- key, so release it. Otherwise the next call believes the synth exists
     -- and quietly downgrades to set_persistent against a node that was never
     -- created.
+    --
+    -- releaseNode matters more here than in spawn: a persistent node is not
+    -- Janitor-tracked, so nothing would ever reclaim its ID or its pool slots.
     if not buffers_ok then
+        sc:releaseNode(node_id)
         sc:clearPersistentID(key)
         return nil, false
     end
 
-    local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or 1 }
+    local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or voice_group() }
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
         table.insert(s_new_msg, v)
@@ -526,13 +584,8 @@ function M.set_persistent(output, params)
         node_id, is_new = sc:persistentID(key, false)
     end
 
-    if is_new then
-        printc("red", "[sc.lua] M.set_persistent error, synth does not exist: " .. key .. " (ID: " .. node_id .. ")")
-        return
-    end
-
-    if not node_id or node_id < 0 then 
-        printc("red", "[sc.lua] Error: M.set_persistent requires valid 'node_id' (>0) or existing 'key'. Got: " .. tostring(node_id))
+    if not node_id or node_id < 0 then
+        warn_unknown_key("set_persistent", key, node_id)
         return
     end
 
@@ -564,13 +617,14 @@ function M.kill(output, id)
     end
     
     local node_id = id
-    local is_new = false
     if type(id) == "string" then
-        -- Resolve persistent key to node ID
-        node_id, is_new = sc:persistentID(id, false)
-        if is_new then
-            printc("red", "[sc.lua] Error: M.kill: persistent key '" .. id .. "' not found")
-            printc("red", "This means the Lua script already forgot about this synth, so no n_free will be sent.")
+        -- Resolve persistent key to node ID. persistentID(key, false) returns
+        -- {-1, false} for an unknown key -- it is the id, not the second
+        -- return, that says whether it was found. Testing is_new here meant
+        -- the guard never fired and /n_free -1 went to the server instead.
+        node_id = sc:persistentID(id, false)
+        if not node_id or node_id < 0 then
+            warn_unknown_key("kill", id, node_id)
             return
         end
         -- Clean up client-side persistence immediately

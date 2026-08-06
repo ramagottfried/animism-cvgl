@@ -69,11 +69,18 @@ s.waitForBoot({
 
         ~note.("slot contents after long-then-short write: " ++ head);
         ~eq.("new data landed in frames 0-1", head[1], 0.5);
-        ~hazardEq.("frame 2 still holds the PREVIOUS table's value",
+        // Both of these are scsynth working as specified -- /b_setn scopes the
+        // write, and nothing zeroes what it did not touch. They are asserted
+        // because they are the constraint sc_lib.env is built around, not
+        // because anything is expected to change.
+        ~eq.("frame 2 still holds the PREVIOUS table's value",
             head[2], longTable[2], 1e-4);
-        ~hazard.("leftover tail is still ascending (looks like a valid table)",
+        ~ok.("leftover tail is still ascending, so it reads as a valid table",
             head[2] < head[3] and: { head[3] < head[4] },
             "frames 2-4: " ++ head[2..4]);
+
+        ~note.("this is what makes the defect invisible: the leftover is not "
+            ++ "garbage, it is a plausible envelope");
 
         buf.free;
         s.sync;

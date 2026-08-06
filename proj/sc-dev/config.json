@@ -4,7 +4,8 @@
     "send_ip": "127.0.0.1",
     "send_port": 57120, 
     "scsynth_ip": "127.0.0.1",
-    "scsynth_port": 9999
+    "scsynth_port": 9999,
+    "voice_group": 1500
   },
   "lua": {
     "package_paths": [

@@ -166,6 +166,35 @@ static int l_sc_poolSlotsInUse(lua_State *L)
   return 1;
 }
 
+/**
+ * @brief Node ID of the group dynamic voices belong in. usage: g = sc:voiceGroup()
+ * lib/sc.lua uses this as the default `group_id` so the Lua side and the group
+ * the app clears at startup cannot drift apart.
+ */
+static int l_sc_voiceGroup(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  lua_pushinteger(L, mgr->voiceGroup());
+  return 1;
+}
+
+/**
+ * @brief Release everything a node holds, as if /n_end had arrived for it.
+ * usage: sc:releaseNode(node_id)
+ *
+ * For nodes that will never exist server-side, so no /n_end is ever coming:
+ * a spawn abandoned because its buffers could not be resolved has already
+ * claimed pool slots and an ID, and a persistent spawn is not Janitor-tracked,
+ * so without this both leak for the lifetime of the process.
+ */
+static int l_sc_releaseNode(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int nodeID = luaL_checkinteger(L, 2);
+  mgr->onNodeEnd(nodeID);
+  return 0;
+}
+
 static int l_sc_clearAllNodes(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
@@ -231,6 +260,8 @@ static const struct luaL_Reg sc_methods[] = {
     {"poolBufferFor", l_sc_poolBufferFor},
     {"configurePool", l_sc_configurePool},
     {"poolSlotsInUse", l_sc_poolSlotsInUse},
+    {"voiceGroup", l_sc_voiceGroup},
+    {"releaseNode", l_sc_releaseNode},
     {"clearAllNodes", l_sc_clearAllNodes},
     {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},
     {"getSampleBufferIdByIndex", l_sc_getSampleBufferIdByIndex},

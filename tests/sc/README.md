@@ -26,9 +26,15 @@ fixed it or SuperCollider changed under us. Both are news, so both turn the suit
 red and want the test and `docs/sc-sequencing-plan.md` updated together.
 
 A clean run with hazards present ends with `no test failures, but N known
-defect(s) still confirmed present` — not "all passed". The suite goes fully green
-only once the defects in the plan doc are actually fixed and their assertions are
-flipped from `~hazard` to `~ok`.
+defect(s) still confirmed present` — not "all passed".
+
+**`HAZARD` is for a defect live in *our* code**, not for SuperCollider behavior
+we have to work around. Once a fix lands, its assertions move to `~ok` and get
+reworded as the constraint the fix exists for — `/b_setn` not clearing the rest
+of the buffer is scsynth working as specified, and will still be true forever.
+Leaving those as hazards would mean the suite could never go green and the
+outcome would stop carrying information. **The suite is green today**; a `HAZARD`
+appearing again means something real is outstanding.
 
 Override the interpreter if SuperCollider lives elsewhere:
 
@@ -73,17 +79,47 @@ s.waitForBoot({
 `~render` writes the graph into a `RecordBuf` and reads it back, so tests measure
 actual sample values and don't depend on anything being audible.
 
+Two things that will waste an afternoon otherwise:
+
+- **Do not wrap the file in `( ... )` with `var` declarations at the top.** That
+  is IDE block-execution syntax; run as a file it fails to parse and sclang
+  prints *nothing at all* — no error, no boot, just the welcome banner. Declare
+  at file scope, or use environment variables (`~m`, `~queryInfo`).
+- **`~render` waits, so everything must be inside a `fork`.**
+
 ## What is currently measured
 
 `test_buffer_semantics.scd` — `/b_setn` scopes the write, not the buffer: after
 writing 2 values into a 128-frame buffer, `numFrames` is still 128 and the
-untouched frames keep the previous occupant's data (2 hazards).
+untouched frames keep the previous occupant's data — and that leftover is still
+ascending, so it reads as a perfectly plausible table rather than as garbage.
 
 `test_index_in_between.scd` — `IndexInBetween.ar` sizes its scan from
 `BufFrames`, so a partially-written pool slot is scanned across its leftover
-tail. On a fresh slot the parameter collapses to 0; on a recycled slot it follows
-the *previous* occupant's breakpoints, giving a different but entirely plausible
-envelope (3 hazards). Terminating the x table at 1.0 or 1.001 fixes both.
+tail. With an unterminated x table, a fresh slot collapses the parameter to 0 and
+a recycled slot follows the *previous* occupant's breakpoints, giving a different
+but entirely plausible envelope. Terminating the x table at 1.0 or 1.001 fixes
+both, which is what `sc_lib.env` does on expansion — these assertions are why it
+has to, not an outstanding bug.
 
-Both correspond to item 1 of `docs/sc-sequencing-plan.md`, which is written
-against these numbers.
+`test_bsetn_atomicity.scd` — a `/b_setn` does not tear against a UGen reading the
+same buffer, so a pooled slot can be rewritten in place instead of
+double-buffered.
+
+`test_xy_bundle_atomicity.scd` — two `/b_setn` in one bundle are read as a pair
+(0 mismatched samples); the same writes as separate messages are not (8–120
+mismatches, all new-x-against-old-y). Bundling is what makes an in-place envelope
+swap safe.
+
+The four above correspond to items 1 and 2 of `docs/sc-sequencing-plan.md`, which
+is written against these numbers.
+
+`test_group_topology.scd` — which groups a `clientID`-1 boot actually creates,
+that both the boot script's persistent synths and every Lua voice land in
+group 1, and that `/g_freeAll 1` therefore deletes the fx chain. Also the
+properties the voice-group fix depends on: a duplicate `/g_new` is harmless, and
+`/g_freeAll` on a missing group replies `/fail` naming the command (item 6).
+
+Reproducing that one needs `maxLogins = 2` **before** the server is created — at
+the default of 1, scsynth hands back `clientID` 0 no matter what was requested,
+and none of the multi-client topology happens.

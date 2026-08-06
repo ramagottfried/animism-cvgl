@@ -74,8 +74,13 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. The scan is sized by BufFrames, not by how much was written.
         // ------------------------------------------------------------------
-        ~hazardEq.("out of range: index runs to the END OF THE BUFFER (127), not to "
-                   "the end of the 2 written values",
+        // Asserted as correct-per-spec, not as a defect: IndexInBetween sizes
+        // its scan from BufFrames and has no way to know how much was written.
+        // Sections 2-4 measure what an UNTERMINATED table therefore does --
+        // input lib/sc.lua no longer produces, since sc_lib.env terminates on
+        // expansion. They stay because they are why it has to.
+        ~eq.("out of range: index runs to the END OF THE BUFFER (127), not to "
+             "the end of the 2 written values",
             ~at.(idx, 0.75), 127, 0.5);
 
         ~note.("index at phase 0.60 / 0.75 / 0.99 = "
@@ -91,7 +96,8 @@ s.waitForBoot({
         });
 
         ~near.("fresh slot: phase 0.0 is correct (12500 Hz)", ~at.(val, 0.0), 12500, 50);
-        ~hazardEq.("fresh slot: past the last x, freq collapses to 0 (reads the zeroed tail)",
+        ~eq.("unterminated on a fresh slot: past the last x, freq collapses to 0 "
+             "(reads the zeroed tail)",
             ~at.(val, 0.75), 0, 1);
 
         // ------------------------------------------------------------------
@@ -110,7 +116,8 @@ s.waitForBoot({
                 IndexInBetween.ar(xRecycled.bufnum, Line.ar(0, 1, dur)))
         });
 
-        ~hazardEq.("recycled slot: freq follows the PREVIOUS table (predicted 85.76)",
+        ~eq.("unterminated on a recycled slot: freq follows the PREVIOUS table "
+             "(predicted 85.76)",
             ~at.(val, 0.75), 85.76, 0.5);
 
         ~note.("recycled slot, freq at phase 0.60 / 0.99 = "

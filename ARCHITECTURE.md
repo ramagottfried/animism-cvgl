@@ -77,7 +77,7 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To drive the show logic by executing Lua scripts, handling input (MIDI, OSC, Keyboard), and managing the "Cue" lifecycle.
 * **Key Interactions:**
     * **`driveCueTick()`:** The central heartbeat. It prepares a "Bundle" of inputs (Analysis, OSC, MIDI), calls the current Lua cue's `update()` function, and then processes the output commands (e.g., sending OSC to SuperCollider or updating the `Scene`).
-    * **Resource Management:** It integrates the `SuperColliderManager` to ensure audio resources are allocated and freed correctly during cue transitions.
+    * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.
     * **Hot Reloading:** Watches the filesystem and automatically reloads Lua cues when they change.
 
 ### g. `SuperColliderManager` - The Audio Guardian
@@ -85,8 +85,9 @@ The architecture is built on several key software engineering principles:
 * **Key Features:**
     * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
     * **Buffer Pool:** Two allocators, not interchangeable. `poolBufferFor(node, argName)` hands out a **pre-allocated** slot owned by that `(node, synth arg name)` pair for the node's lifetime — so a per-frame update rewrites the same buffer in place instead of consuming the pool, and the slot is released on `/n_end`. Exhaustion is therefore bounded by concurrency (voices x buffer args) rather than update rate, and it reports (`Buffer Pool 100% Full!`) instead of recycling a buffer a running synth is still reading. `allocBuffer(node)` allocates a fresh bufnum and needs the caller to send the asynchronous `/b_alloc` — only for buffers larger than a pool slot (128 frames). The pool is addressed by logical slot index and unusable until scsynth reports the slot -> bufnum mapping via `/envBufMap`; server startup is manual, so both boot orders recover on their own.
-    * **The Janitor:** A fallback for lost `/n_end` packets, run once per frame. Node/buffer reclamation is normally driven by `/n_end` from scsynth (`processInputBundle` -> `onNodeEnd`); if that packet never arrives, the Janitor runs the same cleanup once a node passes its "expected duration" plus a 500ms safety margin. It does **not** send `/n_free` — it reclaims client-side IDs and buffer reservations only, and cannot kill a synth that is genuinely stuck on the server.
-    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc:nextID()`, `sc:poolBufferFor()`, `sc:configurePool()`, `sc:poolSlotsInUse()`) without managing the state themselves. Declared for the LSP in `lua-lib/cvgl_annotations.lua`.
+    * **The Janitor:** A fallback for lost `/n_end` packets, run once per frame. Node/buffer reclamation is normally driven by `/n_end` from scsynth (`processInputBundle` -> `onNodeEnd`); if that packet never arrives, the Janitor runs the same cleanup once a node passes its "expected duration" plus a 500ms safety margin. It does **not** send `/n_free` — it reclaims client-side IDs and buffer reservations only, and cannot kill a synth that is genuinely stuck on the server. Neither path covers a node that was never created (a spawn abandoned because its buffers could not be resolved, which is not Janitor-tracked when persistent) — `releaseNode(id)` runs the same cleanup explicitly, exposed to Lua so `lib/sc.lua` can hand back what a failed spawn already claimed.
+    * **The Voice Group:** All dynamic voices are spawned into a group the app owns exclusively (`config.json` `osc.voice_group`, default 1500), sitting at the head of group 1. `reset()` clears *that* group at startup, never group 1 — group 1 is shared with the SC boot script's persistent synths (reverb, delay), and clearing it deleted the fx chain on every app launch. The boot script creates the group; if it is missing, scsynth's `/fail` reply to the `/g_freeAll` drives `ensureVoiceGroup()`. `lib/sc.lua` reads the number back via `sc:voiceGroup()` so the two ends cannot drift apart. `freeVoiceGroup()` empties it on a clean quit, so persistent voices with no `doneAction` do not outlive the app. Measured in `tests/sc/test_group_topology.scd`.
+    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc:nextID()`, `sc:poolBufferFor()`, `sc:configurePool()`, `sc:poolSlotsInUse()`, `sc:voiceGroup()`, `sc:releaseNode()`) without managing the state themselves. Declared for the LSP in `lua-lib/cvgl_annotations.lua`.
 
 ---
 
@@ -274,8 +275,11 @@ The main configuration file defines all runtime settings:
 {
   "osc": {
     "receive_port": 8888,
-    "send_port": 9999,
-    "send_ip": "127.0.0.1"
+    "send_port": 57120,
+    "send_ip": "127.0.0.1",
+    "scsynth_ip": "127.0.0.1",
+    "scsynth_port": 9999,
+    "voice_group": 1500
   },
   "lua": {
     "package_paths": ["lua-lib/?.lua", "lua-lib/lib/?.lua"],
@@ -298,7 +302,10 @@ The main configuration file defines all runtime settings:
 ```
 
 **Key sections:**
-- **`osc`**: Network communication settings `receive_port`, `send_port`, `send_ip`.
+- **`osc`**: Network communication settings.
+    - `receive_port`, `send_port`, `send_ip`: the general destination — sclang, or Max. `send_port` must match sclang's `NetAddr.langPort`, which shifts to 57121, 57122… when more than one sclang is running.
+    - `scsynth_ip`, `scsynth_port`: the audio server, a *different* process from the general destination. `-1` disables SuperCollider handling. `/notify` and node/buffer traffic go here; `/getBuffers` goes to sclang.
+    - `voice_group`: node ID of the group dynamic voices are spawned into and the only group the app clears (default 1500). Must match the group the SC boot script creates, and must not collide with a synth node ID.
 - **`lua`**:
     - `package_paths`: List of paths to search for Lua modules (replaces standard `package.path`).
     - `cue_directory`: Path identifying the project roots.
@@ -500,6 +507,7 @@ Two conventions worth knowing before writing cue code against these modules:
 
 -   **`Sequencer` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. `_dur` is what defines where a sequence *ends*, and so how it loops and concatenates. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
 -   **Send SuperCollider messages through `lib.sc`**, not by hand. `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled buffers for table-valued args. Hand-writing `/sc/NN/s_new` and `/b_setn` bypasses the buffer pool and its async-alloc protection. The SynthDef key is **`def`**, not `name`.
+-   **Voices land in the voice group, not group 1.** `spawn` defaults `group_id` to `sc:voiceGroup()`; group 1 is shared with the boot script's persistent fx synths and is not the app's to clear. Passing `group_id` explicitly still wins, but passing `1` puts the voice back in with the fx. Note the app frees its voice group on a clean quit but *not* on a cue change — a cue's voices keep sounding until it kills them, which lets transitions overlap.
 -   **Breakpoint envelopes go through `sc_lib.env`**, never as hand-written `fooTimeBuf`/`fooValBuf` pairs: `args = { freqEnv = sc_lib.env{ x = {...}, y = {...} } }`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `env` handles both. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md`. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
 
 Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequencer.lua` (run standalone with `luajit servers/tests/lua/test_sequencer.lua`).
@@ -525,7 +533,11 @@ and updating its offsets from CV analysis at frame rate.
 Because the material is video-synced, nothing is known before it happens, so events go out as soon
 as the CV produces them and client-side latency scheduling (OSC timetags) is deliberately unused.
 The server is started by hand, so either boot order must work — it does, and the app reports
-`Envelope buffer pool ready: N slots mapped` once the `/envBufMap` handshake completes.
+`Envelope buffer pool ready: N slots mapped` once the `/envBufMap` handshake completes. The other
+half of that handshake is `/sc/reset`, which `~bootServer` sends **last**, after its own `m.freeAll`
+and after creating the voice group; the app answers by clearing that group and re-registering for
+`/notify`. Sent earlier — as it used to be — the app would resync against a server that was about to
+be wiped.
 
 Full analysis, measurements and open items: `docs/sc-sequencing-plan.md`, with the server-side
 assumptions measured in `tests/sc/`.
