@@ -448,6 +448,12 @@ makes with `MouseX.kr` (a per-block poll, no event dispatch), and it means a fas
 regardless of whether any cue is reading. Discrete clicks dispatch as events because they are rare
 and carry intent; movement does not because it is neither.
 
+Both are normalized over the **window**, not the screen — GLFW reports the cursor relative to the
+window's content area. A window occupying half the display therefore has the other half off its
+edge, where the value pins to 0 or 1; and because no move events are delivered while the cursor is
+outside the window, the last position simply holds. Worth remembering when a `mouseX()` range looks
+truncated: check where the window is before suspecting the scaling.
+
 ---
 
 ## 8. Input Mapping System

@@ -12,9 +12,12 @@
 ---@param ... any Values to print
 function printc(color, ...) end
 
----Cursor X, normalized 0-1 across the window. Polled, not pushed -- read it from
----update() at whatever rate you want (every "frame", every "timer" tick, or
----inside a "key"/"midi" handler). Mouse *clicks* arrive as "mouse" events instead.
+---Cursor X, normalized 0-1 across the **window** -- not the screen. If the window
+---covers half the display, the other half is off its edge and reads 0 or 1.
+---Polled, not pushed: read it from update() at whatever rate you want (every
+---"frame", every "timer" tick, or inside a "key"/"midi" handler). Mouse *clicks*
+---arrive as "mouse" events instead. The value holds at its last position while
+---the cursor is outside the window, since no move events are delivered there.
 ---@return number
 function mouseX() end
 
