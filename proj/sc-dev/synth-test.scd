@@ -244,18 +244,18 @@ s.waitForBoot({
         var hz = MouseX.kr(1, 48000); //Clip.ar(K2A.ar(mouseX), 1, 48000);
         var test = Out.kr(~dataBus, hz);
 
-        var h_noise = HenonN.ar(
+        var h_noise = HenonC.ar(
             hz, // freq
             a: 1.4, 
             b: \b.kr(0.3).lag(0.1)
         ) * 0.2;
 
 //        var sine = SinOsc.ar(hz) * 0.2;
-        //var filter = MoogFF.ar(h_noise, 10000, \res.kr(0.9));
+        var filter = MoogFF.ar(h_noise, MouseY.kr(1, 10000), \res.kr(0.9));
 
         var freqHz = 5; 
         var coef = (-2 * pi * freqHz / SampleRate.ir).exp;
-        var dc_block = LeakDC.ar(h_noise, coef);
+        var dc_block = LeakDC.ar(filter, coef);
         
         Out.ar(out, dc_block!2);
         

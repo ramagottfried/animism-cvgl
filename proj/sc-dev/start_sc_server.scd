@@ -7,8 +7,8 @@ Generic mechanics live in ServerFramework.scd; this file holds only the
 settings that make this project what it is (ports, bus/id defs, sample
 path, synth load order, persistent synths).
 
-See lib/SeqSynths.scd for the original monolithic version this was split
-from (kept as reference/backup, untouched).
+See the SuperCollider repo z_backup/SeqSynths.scd for the original
+monolithic version this was split from (reference only, nothing loads it).
 
 Runs either in the IDE (evaluate the block below) or headless, via the
 SuperCollider repo's sclang-run.sh, which adds a REPL and a Ctrl-C that

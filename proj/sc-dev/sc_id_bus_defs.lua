@@ -1,5 +1,5 @@
 -- Global Registry of Persistent Node IDs
--- These must match the IDs hardcoded in your SuperCollider start file (SeqSynths.scd)
+-- These must match `~id_bus_defs` in start_sc_server.scd -- nothing checks it.
 
 local M = {
     -- Effects
@@ -7,7 +7,7 @@ local M = {
     reverb = { id = 2000 },
     delay =  { id = 2001 },
     
-    -- Send Channel Map (Must match 'sendIDs' order in SeqSynths.scd)
+    -- Send Channel Map (must match the `~sendIDs` order in start_sc_server.scd)
     -- Lua 1-based indexing: 1=Main, 2=Reverb, etc.
     send_map = {
         main = 1,
