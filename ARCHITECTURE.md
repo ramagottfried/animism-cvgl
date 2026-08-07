@@ -618,7 +618,7 @@ REPL at all** — with a file argument sclang never reads stdin — and that `~b
 prompt re-boots the server without restarting sclang.
 
 None of that is wired into this repo, and deliberately so: `launch_animism.sh` starts the app only.
-Server lifecycle stays a separate, manual thing, for the restart-asymmetry reasons in §10b.
+Server lifecycle stays a separate, manual thing, for the restart-asymmetry reasons in §10c.
 
 **`maxLogins` decides whether a requested `clientID` sticks.** `ServerFramework.makeOrReuseServer`
 asks for clientID 1, but scsynth silently hands back clientID 0 unless `maxLogins` is greater than 1
@@ -637,7 +637,30 @@ Move these parameters to be instance-specific within `cvglVideoPlayer`.
 -   **Benefit:** Allows controlling multiple video players simultaneously without context switching.
 -   **Implementation:** `cvglVideoPlayer` should implement `getParameters()` and `getStrategyParams()` to expose its own controls directly.
 
-### b. Dead-man's switch for an app crash mid-performance
+### b. Learn sclang's port instead of hardcoding it
+
+**Problem.** `osc.send_port` must match `NetAddr.langPort`, which is not stable: sclang binds the
+first free UDP port from 57120 up, so the IDE takes 57120 and every VS Code window with the
+SuperCollider extension shifts the next instance along. Which sclang owns the running server then
+depends on the order things were opened in, and pointing at the wrong one fails as *silence* —
+`/getBuffers` goes somewhere real and is never answered, so the envelope pool never maps.
+
+Pinning the port (`sclang -u 57200`, see the SuperCollider repo's `sclang-run.sh --port`) fixes the
+performance case, where we control the instance. It does not fix development, where the app talks to
+whichever editor window's sclang happens to be authoritative.
+
+**Sketch.** Let the boot script announce its own port and have the app retarget:
+
+- boot script: `sendBundle(0, ["/sc/reset", m.addr.port, NetAddr.langPort])`
+- app: remember arg 2 as the sclang address, and send `/getBuffers` there
+
+Cheap, because `cvglUDPServer::sendBundleFromListenerTo(bundle, ip, port)` already exists — no socket
+reopening and no threading changes. The general send socket stays pointed wherever `config.json`
+says; only the sclang-directed message uses the learned address, with `osc.send_port` as the
+fallback for the case where the app starts before the server. `processInputBundle` already has a
+commented-out block reaching for this.
+
+### c. Dead-man's switch for an app crash mid-performance
 
 **Problem.** The app and SuperCollider are deliberately decoupled (see below), which means a crash in
 `lua_core` does not silence the audio — it *freezes* it. `freeVoiceGroup()` only runs on a clean

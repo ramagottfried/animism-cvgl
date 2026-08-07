@@ -97,6 +97,21 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 ];
 
 
+// Synths to load, and a one-word reload for the REPL:
+//
+//     ~reloadSynths.()             // all of them
+//     ~reloadSynths.([\granubuf])  // just one
+//
+// Editing a SynthDef does NOT need a server reboot. `.add` re-sends the
+// definition to the running server and it replaces the old one by name; voices
+// already playing keep the graph they started with, new spawns get the new one.
+// A reboot is only needed for server *options* (memSize, numBuffers, maxNodes,
+// numWireBufs, numAudioBusChannels), a rebuilt .scx UGen plugin, or a change to
+// the envelope pool size. Editing a .sc CLASS file needs sclang restarted, not
+// the server.
+~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf];
+~reloadSynths = { |names| ~serverFramework.loadSynths(~synthPath, names ? ~synthList) };
+
 ~bootServer = {
     m.waitForBoot({
         m.freeAll;
@@ -133,7 +148,7 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
             };
         };
 
-        ~serverFramework.loadSynths(~synthPath, [\reverb, \sineSlider, \bufPlayer, \granubuf]);
+        ~reloadSynths.();
         m.sync;
 
         // persistent processes -- fixed Node IDs so Lua can control them blindly
