@@ -61,8 +61,12 @@ version of the file fail to parse.
 
 `M.set_synth_controls(tbl)` overrides the manifest, for tests.
 
-**This found four real bugs on its first run** — see the note in
-`docs/sc-sequencing-plan.md`.
+A static scan of the cues against the manifest found four argument names
+`sineSlider` does not have (`fOffset`/`fScale`/`aOffset`/`aScale` versus
+`freqOffset`/`freqScale`/`ampOffset`/`ampScale`) — all in blocks that are
+currently disabled, so nothing audible changed, but they would be discarded by
+the server the moment those blocks are switched back on. Not renamed here: that
+changes the sound. See `docs/sc-sequencing-plan.md` item 7.
 
 ---
 

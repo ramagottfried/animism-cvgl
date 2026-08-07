@@ -716,18 +716,24 @@ subtly not what the cue says it is.
 
 ### Findings on first run
 
-Scanning the existing cues against the generated manifest found **four argument names that have
-never done anything**:
+A static scan of the cues against the generated manifest found **four argument names `sineSlider`
+does not have** — but all of them in code that is currently disabled, so nothing audible is affected
+today:
 
-| cue | sends | `sineSlider` actually has |
-|---|---|---|
-| `sc-1.lua:85, 88, 108` | `fScale`, `fOffset` | `freqScale`, `freqOffset` |
-| `sc-1.lua:86, 89, 109, 153` | `aScale`, `aOffset` | `ampScale`, `ampOffset` |
-| `sc-2.lua:146`, `sc-3.lua:147` | `aScale` | `ampScale` |
+| cue | sends | `sineSlider` actually has | reachable? |
+|---|---|---|---|
+| `sc-1.lua:85, 88, 108` | `fScale`, `fOffset` | `freqScale`, `freqOffset` | no — `if nil and source == "frame"` |
+| `sc-1.lua:86, 89, 109` | `aScale`, `aOffset` | `ampScale`, `ampOffset` | no — same block |
+| `sc-1.lua:153`, `sc-2.lua:146`, `sc-3.lua:147` | `aScale` | `ampScale` | no — inside `--[[ ]]` |
 
-`sc-1.lua:88` reads `fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000)` — a mapping
-from vertical position to pitch that has been silently discarded. **Not fixed here**: renaming them
-changes the sound, which is a musical decision, not a mechanical one.
+They are latent rather than live: re-enable any of those blocks and, for example,
+`fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000)` will be discarded by the server and
+the vertical-position-to-pitch mapping will not happen. **Not fixed here** — renaming them changes
+the sound, which is a musical decision.
+
+This also shows what the runtime check *cannot* do: it only sees arguments that are actually sent,
+so dormant code is invisible to it. The static scan is complementary rather than redundant, and is
+the only one of the two that can check a block before it is switched on.
 
 ### Design
 

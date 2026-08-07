@@ -577,9 +577,10 @@ contours already being tracked, so `lib/sc.lua` reports these once per key rathe
 `s_new`/`n_set` argument a SynthDef does not have: no error, no reply, and on the Lua side a pooled
 buffer consumed to set a parameter that does not exist. `ServerFramework.writeSynthControls` exports
 what the loaded SynthDefs accept to `proj/<name>/synth_controls.lua` on every boot, and `lib/sc.lua`
-warns once per `(def, arg)` for anything unknown. It caught `fOffset`/`fScale`/`aOffset`/`aScale` in
-`sc-1.lua` (the synth has `freqOffset`/`freqScale`/`ampOffset`/`ampScale`) on its first run — one of
-them a CV-to-pitch mapping that had never had any effect. See `docs/sc-sequencing-plan.md` item 7.
+warns once per `(def, arg)` for anything unknown. Note it can only see arguments actually *sent*: a
+static scan of the cues caught `fOffset`/`fScale`/`aOffset`/`aScale` (the synth has
+`freqOffset`/`freqScale`/`ampOffset`/`ampScale`) in blocks that are currently disabled, which the
+runtime check would never reach. See `docs/sc-sequencing-plan.md` item 7.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.
