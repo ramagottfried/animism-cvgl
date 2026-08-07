@@ -34,6 +34,8 @@
     "lua-lib/cvgl_annotations.lua"
   ],
   "diagnostics.globals": [
-    "printc"
+    "printc",
+    "mouseX",
+    "mouseY"
   ]
 }
