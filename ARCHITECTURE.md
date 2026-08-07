@@ -609,7 +609,12 @@ first.
 
 Running sclang from a terminal generally — REPL behavior, clean shutdown without orphaning
 `scsynth`, script structure — is written up in the SuperCollider repo at
-`~/Documents/SuperCollider/running-headless.md`, since none of it is specific to this app.
+`~/Documents/SuperCollider/running-headless.md`, along with `sclang-run.sh`, a standalone launcher
+that gives a working REPL and a Ctrl-C that shuts down cleanly. Note that plain
+`sclang boot.scd` gives **no REPL at all** — with a file argument sclang never reads stdin.
+
+None of that is wired into this repo, and deliberately so: `launch_animism.sh` starts the app only.
+Server lifecycle stays a separate, manual thing, for the restart-asymmetry reasons in §10b.
 
 **`maxLogins` decides whether a requested `clientID` sticks.** `ServerFramework.makeOrReuseServer`
 asks for clientID 1, but scsynth silently hands back clientID 0 unless `maxLogins` is greater than 1
