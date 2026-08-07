@@ -226,7 +226,8 @@ Rules when writing cue code:
 - **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated
   on every SC boot from the loaded SynthDefs; `spawn`/`spawn_persistent` warn once per `(def, arg)`
   for anything the synth does not have — scsynth ignores such arguments silently. Regenerate after
-  editing a SynthDef with `~reloadSynths.(); ~writeControls.();`. Never edit the manifest by hand.
+  editing a SynthDef with `~reloadSynths.(); ~writeControls.();` (the boot script prints these and
+  the other `~` helpers on every boot; `~help.()` reprints). Never edit the manifest by hand.
   The manifest is read when `lib.sc` loads, i.e. **once per cue load** (cues clear
   `package.loaded["lib.sc"]`), so after regenerating it, change or re-save a cue to pick it up —
   otherwise you are checking against the previous server's SynthDefs. `sc.lua` prints in green which

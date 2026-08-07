@@ -125,6 +125,31 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
     ~serverFramework.writeSynthControls(~projDir +/+ "synth_controls.lua", ~synthList)
 };
 
+// Printed at the end of every boot, and callable any time with ~help.().
+// These are all environment variables, so nothing completes them for you, and
+// the ones you want are the ones you reach for least often.
+~help = {
+    var rows = [
+        ["~bootServer.()",           "full rebuild: samples, synths, group, fx"],
+        ["~reloadSynths.()",         "re-send every SynthDef -- no reboot"],
+        ["~reloadSynths.([\\granubuf])", "...or only the ones you name"],
+        ["~writeControls.()",        "regenerate synth_controls.lua"],
+        ["m.plotTree  /  m.meter",   "node tree window / level meters"],
+        ["m.queryAllNodes(true)",    "dump the node tree here"],
+        ["m.sendMsg(\"/g_freeAll\", ~voiceGroupID)", "panic: free voices, KEEP the fx"],
+        ["~help.()",                 "print this again"]
+    ];
+    "".postln;
+    "  ---- server helpers -----------------------------------------------".postln;
+    rows.do { |r| ("   " ++ r[0].padRight(40) ++ r[1]).postln };
+    "".postln;
+    ("   synths:  " ++ ~synthList.join(", ")).postln;
+    "   edited a SynthDef?   ~reloadSynths.(); ~writeControls.();".postln;
+    "   more, incl. panic notes:  quick_cmds.scd".postln;
+    "  -------------------------------------------------------------------".postln;
+    "".postln;
+};
+
 ~bootServer = {
     m.waitForBoot({
         m.freeAll;
@@ -188,6 +213,7 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         m.sync;
 
         ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;
+        ~help.();
     });
 };
 

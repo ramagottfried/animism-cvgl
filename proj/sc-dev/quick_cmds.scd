@@ -1,4 +1,6 @@
 // Scratch commands -- evaluate a line (or a parenthesised block) at a time.
+// `~help.()` in the boot window lists the ~ server functions (boot, reload,
+// write controls); it is printed automatically at the end of every boot.
 
 ~bootServer.();   // full rebuild: buffers, samples, synths, voice group, reverb
 
