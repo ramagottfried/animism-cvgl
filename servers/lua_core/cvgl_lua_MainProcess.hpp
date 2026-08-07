@@ -13,12 +13,11 @@
 #include "cvglAnalysisData.hpp"
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
+#include "cvglGUI.hpp"
 #include "cvglProfile.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"
-#include "cvglScene.hpp"
 #include "cvglUDPServer.hpp"
-#include "cvglGUI.hpp"
 
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
@@ -56,7 +55,6 @@ private:
 
   void analysisToGL(const AnalysisResults &analysis);
 
-
   std::atomic<bool> m_has_received_first_frame = {false};
 
   AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
@@ -73,14 +71,19 @@ private:
   std::vector<Parameter> getParameters() override;
 
   // Helper for registering separate sections
-  struct LambdaControllable : public IControllable {
-      std::function<std::vector<Parameter>()> param_cb;
-      LambdaControllable(std::function<std::vector<Parameter>()> cb) : param_cb(cb) {}
-      LambdaControllable() = default;
-      std::vector<Parameter> getParameters() override {
-          if (param_cb) return param_cb();
-          return {};
-      }
+  struct LambdaControllable : public IControllable
+  {
+    std::function<std::vector<Parameter>()> param_cb;
+    LambdaControllable(std::function<std::vector<Parameter>()> cb) : param_cb(cb)
+    {
+    }
+    LambdaControllable() = default;
+    std::vector<Parameter> getParameters() override
+    {
+      if (param_cb)
+        return param_cb();
+      return {};
+    }
   };
 
   LambdaControllable m_analysis_ctrl; // For "CV Analysis" Section
@@ -114,7 +117,6 @@ private:
 
   // --- State & Configuration ---
 
-
   AnalysisData m_data;
   cvglProfile m_profile;
   std::mutex m_gl_lock, m_osc_lock, m_cv_lock;
@@ -124,7 +126,7 @@ private:
   // --- Runtime Parameters ---
   std::atomic<bool> m_new_frame = false;
   bool objects_initialized = false;
-  
+
   std::atomic<int> m_use_camera_id{0};
 
   // NOTE: All m_draw_*, m_*_rgba, and m_*_line_thickness variables are removed.

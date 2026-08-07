@@ -21,7 +21,6 @@
 #include <vector>
 using json = nlohmann::json;
 
-
 using namespace std;
 using namespace cvgl;
 
@@ -31,16 +30,15 @@ using namespace cvgl;
 
 // --- Core Lifecycle & Setup Methods ---
 
-
-
 bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::string &configPath)
 {
   m_project_root = projectRoot;
-  
+
   // 1. Load Configuration
   AppConfig appConfig;
-  if (!ConfigLoader::load(configPath, projectRoot, appConfig)) {
-      return false;
+  if (!ConfigLoader::load(configPath, projectRoot, appConfig))
+  {
+    return false;
   }
 
   // 2. Apply Config
@@ -71,80 +69,84 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // synths, so this cannot wait until after it.
   m_sc_manager.reset();
 
-
   // Prepare MIDI devices list
   std::vector<std::string> devices;
-  for(const auto& [dev, path] : appConfig.midi_mappings) {
-      devices.push_back(dev);
+  for (const auto &[dev, path] : appConfig.midi_mappings)
+  {
+    devices.push_back(dev);
   }
 
   // 3. Create Show Runner
   m_show_runner = std::make_unique<LuaShowRunner>(
-      &m_sc_manager, 
-      appConfig.package_paths, 
-      appConfig.cue_directory, 
-      appConfig.cue_order_file,
+      &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
       0, // Pass 0 to avoid starting the cue before sender is ready
-      appConfig.clock_rate, 
-      devices
-  );
-  
+      appConfig.clock_rate, devices);
+
   // Load mappings
-  for(const auto& [dev, path] : appConfig.midi_mappings) {
-      std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
-      m_show_runner->loadMidiMap(path);
+  for (const auto &[dev, path] : appConfig.midi_mappings)
+  {
+    std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
+    m_show_runner->loadMidiMap(path);
   }
-  
-  if(!appConfig.keyboard_map_path.empty()) {
-      std::cout << "Loading keyboard mapping from " << appConfig.keyboard_map_path << std::endl;
-      m_show_runner->loadKeyboardMap(appConfig.keyboard_map_path);
+
+  if (!appConfig.keyboard_map_path.empty())
+  {
+    std::cout << "Loading keyboard mapping from " << appConfig.keyboard_map_path << std::endl;
+    m_show_runner->loadKeyboardMap(appConfig.keyboard_map_path);
   }
 
   // Wire up OSC sender
-  m_show_runner->setOSCSender([this](MapOSC &bundle) {
-    // Centralized OSC processing for event-driven sources (MIDI, OSC, Timer)
-    this->sendOSCBundle(bundle);
-  });
+  m_show_runner->setOSCSender(
+      [this](MapOSC &bundle)
+      {
+        // Centralized OSC processing for event-driven sources (MIDI, OSC, Timer)
+        this->sendOSCBundle(bundle);
+      });
 
   // 3.5 Trigger default cue manually now that the sender is wired
-  if (appConfig.default_cue > 0) {
-      MapOSC startCue;
-      startCue.addMessage("/cue", appConfig.default_cue);
-      m_show_runner->oscToLua(startCue);
+  if (appConfig.default_cue > 0)
+  {
+    MapOSC startCue;
+    startCue.addMessage("/cue", appConfig.default_cue);
+    m_show_runner->oscToLua(startCue);
   }
 
   // 4. Setup Cameras
-  if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers)) {
-      // warning? factory handles it.
+  if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers))
+  {
+    // warning? factory handles it.
   }
-  
+
   // Register callbacks and setup window
   bool window_is_setup = false;
   int id_counter = 0; // << this is the camera id used in the /use/camera OSC message
-  for(auto& cam : m_camera_providers) {
-      if(cam && cam->hasCamera()) {
-          cam->setProcessFrameCallback([this, id = id_counter](cv::UMat &mat) { 
-              this->processFrame(mat, id); 
-          });
-          
-          if (!window_is_setup) {
-              context.setupWindow(cam->getWidth(), cam->getHeight());
-              m_use_camera_id = id_counter;
-              window_is_setup = true;
-              glfwSetWindowUserPointer(context.getWindow(), this);
-              glfwSetKeyCallback(context.getWindow(), KeyCallback);
-          }
-          cam->start();
+  for (auto &cam : m_camera_providers)
+  {
+    if (cam && cam->hasCamera())
+    {
+      cam->setProcessFrameCallback([this, id = id_counter](cv::UMat &mat)
+                                   { this->processFrame(mat, id); });
+
+      if (!window_is_setup)
+      {
+        context.setupWindow(cam->getWidth(), cam->getHeight());
+        m_use_camera_id = id_counter;
+        window_is_setup = true;
+        glfwSetWindowUserPointer(context.getWindow(), this);
+        glfwSetKeyCallback(context.getWindow(), KeyCallback);
       }
-      id_counter++;
+      cam->start();
+    }
+    id_counter++;
   }
 
-  if (!window_is_setup) {
-      std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
-      context.setupWindow(1280, 720);
-      window_is_setup = true;
-      glfwSetWindowUserPointer(context.getWindow(), this);
-      glfwSetKeyCallback(context.getWindow(), KeyCallback);
+  if (!window_is_setup)
+  {
+    std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
+    context.setupWindow(1280, 720);
+    window_is_setup = true;
+    glfwSetWindowUserPointer(context.getWindow(), this);
+    glfwSetKeyCallback(context.getWindow(), KeyCallback);
   }
 
   m_scene = std::make_unique<cvglScene>();
@@ -159,49 +161,56 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_gui.init(context.getWindow());
 
   m_gui.init(context.getWindow());
-  
+
   // Populate Config Info for GUI
   m_gui.setConfig(appConfig);
-  
+
   // Register GUI Controllables (Must be done in Main Thread)
   m_gui.setCV(this);
-  
+
   // 1. Register Main Control Params (Setup + Strategy Selection)
   m_gui.registerControllable("Main", this);
 
   // 2. Register CV Analysis Params (Tracking, Filtering + Active Processor Params)
   // Use adapter to access the analysis parameters from cvglCV base + active processor
-  m_analysis_ctrl.param_cb = [this](){ 
-      std::vector<Parameter> params = cvglCV::getParameters();
-      // Also include active processor's params
-      if (ICVProcessor* proc = cvglCV::getActiveProcessor()) {
-          auto proc_params = proc->getParameters();
-          params.insert(params.end(), proc_params.begin(), proc_params.end());
-      }
-      return params;
+  m_analysis_ctrl.param_cb = [this]()
+  {
+    std::vector<Parameter> params = cvglCV::getParameters();
+    // Also include active processor's params
+    if (ICVProcessor *proc = cvglCV::getActiveProcessor())
+    {
+      auto proc_params = proc->getParameters();
+      params.insert(params.end(), proc_params.begin(), proc_params.end());
+    }
+    return params;
   };
   m_gui.registerControllable("CV Analysis", &m_analysis_ctrl);
-  if (m_scene) {
-      m_gui.registerControllable("Scene / Shaders", m_scene.get());
+  if (m_scene)
+  {
+    m_gui.registerControllable("Scene / Shaders", m_scene.get());
   }
-  
+
   // Custom GUI Camera List
   // Sync Camera Status to GUI (Send only runtime info, GUI handles names)
   std::vector<cvglGUI::CameraRuntimeParams> camStatuses;
-  for (size_t i = 0; i < m_camera_providers.size(); ++i) {
-      cvglGUI::CameraRuntimeParams st;
-      st.id = (int)i;
-      
-      bool hasProvidor = (m_camera_providers[i] != nullptr);
-      if (hasProvidor) {
-           st.found = m_camera_providers[i]->hasCamera();
-           st.width = m_camera_providers[i]->getWidth();
-           st.height = m_camera_providers[i]->getHeight();
-           st.active = st.found; 
-      } else {
-           st.found = false;
-      }
-      camStatuses.push_back(st);
+  for (size_t i = 0; i < m_camera_providers.size(); ++i)
+  {
+    cvglGUI::CameraRuntimeParams st;
+    st.id = (int)i;
+
+    bool hasProvidor = (m_camera_providers[i] != nullptr);
+    if (hasProvidor)
+    {
+      st.found = m_camera_providers[i]->hasCamera();
+      st.width = m_camera_providers[i]->getWidth();
+      st.height = m_camera_providers[i]->getHeight();
+      st.active = st.found;
+    }
+    else
+    {
+      st.found = false;
+    }
+    camStatuses.push_back(st);
   }
   m_gui.updateCameraStatus(camStatuses);
 
@@ -231,8 +240,9 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
     if (it != m_param_handlers.end())
     {
       // If found, call the associated lambda functions.
-      for (const auto& handler : it->second) {
-          handler(val);
+      for (const auto &handler : it->second)
+      {
+        handler(val);
       }
     }
   }
@@ -240,104 +250,111 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
 
 std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
 {
-    std::vector<Parameter> params;
-    
-    // 1. Input Source Control
-    float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
-    params.push_back({"/use/camera", "Switch to a different camera source by ID.",
-                      [this](const auto &v) { useCameraID(v.getInt()); },
-                      ParamType::INT,
-                      nullptr,
-                      [this]() { return m_use_camera_id.load(); }, 0.0f, max_cam_id});
+  std::vector<Parameter> params;
 
-    params.push_back({"/video/movie/frame", "Set frame number for the active video player.",
-                      [this](const auto &v) {
-                        int cam_id = m_use_camera_id.load();
-                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
-                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
-                                  m_camera_providers[cam_id])) {
-                            int frame = std::max(0, v.getInt());
-                            player->setFrame(static_cast<size_t>(frame));
-                          }
-                        }
-                      },
-                      ParamType::INT,
-                      nullptr,
-                      [](){ return 0; }, 0.0f, 10000.0f});
+  // 1. Input Source Control
+  float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
+  params.push_back({"/use/camera", "Switch to a different camera source by ID.",
+                    [this](const auto &v) { useCameraID(v.getInt()); }, ParamType::INT, nullptr,
+                    [this]() { return m_use_camera_id.load(); }, 0.0f, max_cam_id});
 
-    params.push_back({"/video/loop", "Set video loop mode (0=once, 1=loop).",
-                      [this](const auto &v) {
-                        int cam_id = m_use_camera_id.load();
-                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
-                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
-                                  m_camera_providers[cam_id])) {
-                            player->setLoop(v.getInt() > 0);
-                          }
-                        }
-                      },
-                      ParamType::BOOLEAN,
-                      nullptr,
-                      [this](){ 
-                        int cam_id = m_use_camera_id.load();
-                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size()) {
-                          if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(
-                                  m_camera_providers[cam_id])) {
-                            return player->getLoop() ? 1.0f : 0.0f;
-                          }
-                        }
-                        return 0.0f;
-                      }, 0.0f, 1.0f});
+  params.push_back(
+      {"/video/movie/frame", "Set frame number for the active video player.",
+       [this](const auto &v)
+       {
+         int cam_id = m_use_camera_id.load();
+         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
+         {
+           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
+           {
+             int frame = std::max(0, v.getInt());
+             player->setFrame(static_cast<size_t>(frame));
+           }
+         }
+       },
+       ParamType::INT, nullptr, []() { return 0; }, 0.0f, 10000.0f});
 
-    params.push_back({"/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
-                      [this](const auto &v) {
-                        int cam_id = m_use_camera_id.load();
-                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() && m_camera_providers[cam_id]) {
-                             m_camera_providers[cam_id]->setFlip(v.getInt());
-                        }
-                      },
-                      ParamType::INT,
-                      nullptr,
-                      [this](){ 
-                        int cam_id = m_use_camera_id.load();
-                        if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() && m_camera_providers[cam_id]) {
-                             return m_camera_providers[cam_id]->getFlip();
-                        }
-                        return 0; 
-                      }, 0.0f, 3.0f});
+  params.push_back(
+      {"/video/loop", "Set video loop mode (0=once, 1=loop).",
+       [this](const auto &v)
+       {
+         int cam_id = m_use_camera_id.load();
+         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
+         {
+           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
+           {
+             player->setLoop(v.getInt() > 0);
+           }
+         }
+       },
+       ParamType::BOOLEAN, nullptr,
+       [this]()
+       {
+         int cam_id = m_use_camera_id.load();
+         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
+         {
+           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
+           {
+             return player->getLoop() ? 1.0f : 0.0f;
+           }
+         }
+         return 0.0f;
+       },
+       0.0f, 1.0f});
 
-    // 2. Global Toggles
-    params.push_back({"/video/enable", "Enable/disable video frame rendering.",
-                      [this](const auto &v) { m_draw_frame = v.getInt() > 0; },
-                      ParamType::BOOLEAN,
-                      [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+  params.push_back({"/camera/flip",
+                    "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
+                    [this](const auto &v)
+                    {
+                      int cam_id = m_use_camera_id.load();
+                      if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
+                          m_camera_providers[cam_id])
+                      {
+                        m_camera_providers[cam_id]->setFlip(v.getInt());
+                      }
+                    },
+                    ParamType::INT, nullptr,
+                    [this]()
+                    {
+                      int cam_id = m_use_camera_id.load();
+                      if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
+                          m_camera_providers[cam_id])
+                      {
+                        return m_camera_providers[cam_id]->getFlip();
+                      }
+                      return 0;
+                    },
+                    0.0f, 3.0f});
 
-    params.push_back({"/video/black", "Render a black screen.",
-                      [this](const auto &v) { m_draw_black = v.getInt() > 0; },
-                      ParamType::BOOLEAN,
-                      [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+  // 2. Global Toggles
+  params.push_back({"/video/enable", "Enable/disable video frame rendering.",
+                    [this](const auto &v) { m_draw_frame = v.getInt() > 0; }, ParamType::BOOLEAN,
+                    [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
-    params.push_back({"/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
-                      [this](const auto &v) { m_gui.setMirrorX(v.getInt() > 0); },
-                      ParamType::BOOLEAN,
-                      [this]() { return m_gui.m_mirror_x ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+  params.push_back({"/video/black", "Render a black screen.",
+                    [this](const auto &v) { m_draw_black = v.getInt() > 0; }, ParamType::BOOLEAN,
+                    [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
-    // 3. Analysis Configuration
-    params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
-                      [this](const auto &v) { m_resize = v.getFloat(); },
-                      ParamType::FLOAT,
-                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
-/*
-    // Alias for backwards compatibility
-    params.push_back({"/resize_scale", "Set the CV analysis resize factor (alias).",
-                      [this](const auto &v) { m_resize = v.getFloat(); },
-                      ParamType::FLOAT,
-                      [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
-*/
-    // 4. Strategy Selection (from Base)
-    std::vector<Parameter> strat = cvglCV::getStrategyParams();
-    params.insert(params.end(), strat.begin(), strat.end());
+  params.push_back({"/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
+                    [this](const auto &v) { m_gui.setMirrorX(v.getInt() > 0); }, ParamType::BOOLEAN,
+                    [this]() { return m_gui.m_mirror_x ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
 
-    return params;
+  // 3. Analysis Configuration
+  params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
+                    [this](const auto &v) { m_resize = v.getFloat(); }, ParamType::FLOAT,
+                    [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+  /*
+      // Alias for backwards compatibility
+      params.push_back({"/resize_scale", "Set the CV analysis resize factor (alias).",
+                        [this](const auto &v) { m_resize = v.getFloat(); },
+                        ParamType::FLOAT,
+                        [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+  */
+  // 4. Strategy Selection (from Base)
+  std::vector<Parameter> strat = cvglCV::getStrategyParams();
+  params.insert(params.end(), strat.begin(), strat.end());
+
+  return params;
 }
 
 void cvgl_lua_MainProcess::initMainParamHandlers()
@@ -353,7 +370,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   if (m_scene)
     controllables.push_back(m_scene.get());
 
-  controllables.push_back(this); // Main Params + Strategy Params
+  controllables.push_back(this);             // Main Params + Strategy Params
   controllables.push_back(&m_analysis_ctrl); // CV Analysis Params
 
   // Discover all parameters from all subsystems and collect them.
@@ -366,8 +383,8 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   // CRITICAL FIX: Ensure ALL processor parameters are registered for OSC dispatch,
   // even if they are not currently active (and thus not returned by m_analysis_ctrl).
   {
-      std::vector<Parameter> proc_params = this->getAllProcessorParameters();
-      all_params.insert(all_params.end(), proc_params.begin(), proc_params.end());
+    std::vector<Parameter> proc_params = this->getAllProcessorParameters();
+    all_params.insert(all_params.end(), proc_params.begin(), proc_params.end());
   }
 
   // Now, build the fast lookup map for the dispatcher from the collected
@@ -382,22 +399,22 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   // (The GUI/dispatcher only uses active ones to avoid collisions/clutter at runtime)
   std::vector<Parameter> doc_params;
   doc_params.insert(doc_params.end(), all_params.begin(), all_params.end());
-  
+
   // Simplest is to just grab them and sort/unique them for printing.
   {
-      std::vector<Parameter> cv_full = this->getAllProcessorParameters();
-      doc_params.insert(doc_params.end(), cv_full.begin(), cv_full.end());
+    std::vector<Parameter> cv_full = this->getAllProcessorParameters();
+    doc_params.insert(doc_params.end(), cv_full.begin(), cv_full.end());
   }
 
   std::cout << "--- Discovered OSC API ---" << std::endl;
   // Sort for a clean, alphabetical printout
   std::sort(doc_params.begin(), doc_params.end(),
             [](const Parameter &a, const Parameter &b) { return a.address < b.address; });
-            
+
   // Unique (simple address check)
-  auto last = std::unique(doc_params.begin(), doc_params.end(), [](const Parameter& a, const Parameter& b){
-      return a.address == b.address;
-  });
+  auto last =
+      std::unique(doc_params.begin(), doc_params.end(),
+                  [](const Parameter &a, const Parameter &b) { return a.address == b.address; });
   doc_params.erase(last, doc_params.end());
 
   for (const auto &p : doc_params)
@@ -406,7 +423,6 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   }
   std::cout << "--------------------------" << std::endl;
 }
-
 
 // --- Execution Control & Cleanup ---
 void cvgl_lua_MainProcess::run()
@@ -437,10 +453,11 @@ void cvgl_lua_MainProcess::stop()
 
   // Set the base shutdown flag so processors check it before queueing work
   cvglCV::stop();
-  
+
   for (auto &cam : m_camera_providers)
   {
-    if (cam) {
+    if (cam)
+    {
       cam->stop();
       cam->setProcessFrameCallback(nullptr);
     }
@@ -457,7 +474,8 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
   // main).
   for (auto &cam : m_camera_providers)
   {
-    if (cam) {
+    if (cam)
+    {
       cam->stop();
       cam->setProcessFrameCallback(nullptr);
     }
@@ -472,8 +490,10 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
 
   // Nullify thread pools in processors so they don't use dangling pointers to the pool
   // while we are destroying it.
-  for(auto& p : m_processors) {
-      if(p) p->setThreadPools(nullptr, nullptr);
+  for (auto &p : m_processors)
+  {
+    if (p)
+      p->setThreadPools(nullptr, nullptr);
   }
 
   if (m_thread_pool)
@@ -485,7 +505,6 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
     m_contour_thread_pool.reset();
   }
 }
-
 
 // --- Thread Callbacks & Processing ---
 
@@ -513,7 +532,6 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   // 5. Pass to Lua logic
   m_show_runner->oscToLua(b);
 }
-
 
 void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 {
@@ -543,33 +561,35 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     // using try_to_lock ensures we simply drop frames if the CV engine is busy,
     // rather than blocking the camera driver or causing race conditions.
     std::unique_lock<std::mutex> cv_lock(m_cv_lock, std::try_to_lock);
-    if (cv_lock.owns_lock()) {
-        cvglCV::preprocess(processed_display_frame);
-        
-        // 5. Update Back Buffer (Locked - fast)
-        // We do this inside the CV lock to ensure the displayed frame matches analysis input
-        if (!processed_display_frame.empty())
-        {
-            std::unique_lock<std::mutex> lock(m_frame_lock);
-            m_frame_back = processed_display_frame;
-        }
-        
-        m_new_frame = true;
-        signalFrameReady();
+    if (cv_lock.owns_lock())
+    {
+      cvglCV::preprocess(processed_display_frame);
 
-        if (m_contour_analysis)
-        {
-          triggerAnalysis(frame_timestamp);
-        }
-    } else {
-        // Log dropped frame? 
-        static int drop_count = 0;
-        if(drop_count++ % 30 == 0) std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
+      // 5. Update Back Buffer (Locked - fast)
+      // We do this inside the CV lock to ensure the displayed frame matches analysis input
+      if (!processed_display_frame.empty())
+      {
+        std::unique_lock<std::mutex> lock(m_frame_lock);
+        m_frame_back = processed_display_frame;
+      }
+
+      m_new_frame = true;
+      signalFrameReady();
+
+      if (m_contour_analysis)
+      {
+        triggerAnalysis(frame_timestamp);
+      }
+    }
+    else
+    {
+      // Log dropped frame?
+      static int drop_count = 0;
+      if (drop_count++ % 30 == 0)
+        std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
     }
   }
 }
-
-
 
 void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
 {
@@ -610,7 +630,7 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
     }
   }
 
-  // No more geometry processing loops! 
+  // No more geometry processing loops!
   // All vectors (contours, hullP_vec, defects_vec, minRect_vec) are taken directly from data.
 
   results_for_gl.data = data; // This is a shallow copy of the shared_ptr's data
@@ -645,7 +665,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
       cvglUDPServer::sendRawBufferToSC(scsynth_buffer.data(), scsynth_buffer.size());
     }
 
-  // `bundle` now contains everything that was not for scsynth.
+    // `bundle` now contains everything that was not for scsynth.
 
     // --- 2. Handle general destination messages (sclang, Max, etc.) ---
     MapOSC sclang_bundle;
@@ -656,7 +676,8 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
       if (addr.rfind("/sclang/", 0) == 0)
       {
         has_sclang_msgs = true;
-        cout << "[DEBUG] Routing to sclang: " << addr << " " << addr.substr(sizeof("/sclang") - 1) << endl;
+        cout << "[DEBUG] Routing to sclang: " << addr << " " << addr.substr(sizeof("/sclang") - 1)
+             << endl;
         sclang_bundle[addr.substr(sizeof("/sclang") - 1)] = val;
       }
     }
@@ -673,7 +694,6 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
     // If no specific scsynth port is configured, send everything to the general destination.
     cvglUDPServer::sendBundle(bundle);
   }
-  
 }
 
 void cvgl_lua_MainProcess::processMapping(AnalysisData data)
@@ -690,16 +710,15 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
 
   // --- Handoff to GUI (Producer) ---
   {
-      // Create a combined bundle for the GUI: Raw Analysis Data + Lua Output
-      MapOSC gui_bundle = data.getOSC();
-      gui_bundle.merge(output_bundle); 
+    // Create a combined bundle for the GUI: Raw Analysis Data + Lua Output
+    MapOSC gui_bundle = data.getOSC();
+    gui_bundle.merge(output_bundle);
 
-      std::unique_lock<std::mutex> lock(m_bundle_lock);
-      m_unified_bundle_back = std::move(gui_bundle); 
+    std::unique_lock<std::mutex> lock(m_bundle_lock);
+    m_unified_bundle_back = std::move(gui_bundle);
   }
   m_new_bundle_ready_to_swap = true;
 }
-
 
 // --- Rendering ---
 void cvgl_lua_MainProcess::draw()
@@ -756,13 +775,13 @@ void cvgl_lua_MainProcess::draw()
     }
 
     // 2b. Swap OSC Bundle for GUI (Consumer)
-    if (m_new_bundle_ready_to_swap.exchange(false)) 
+    if (m_new_bundle_ready_to_swap.exchange(false))
     {
-         std::unique_lock<std::mutex> lock(m_bundle_lock);
-         // std::swap is explicit for MapOSC if we want, or just assignment if swap not specialized?
-         // MapOSC has unordered_map member, default std::swap should move the map efficiently.
-         using std::swap;
-         swap(m_unified_bundle_front, m_unified_bundle_back);
+      std::unique_lock<std::mutex> lock(m_bundle_lock);
+      // std::swap is explicit for MapOSC if we want, or just assignment if swap not specialized?
+      // MapOSC has unordered_map member, default std::swap should move the map efficiently.
+      using std::swap;
+      swap(m_unified_bundle_front, m_unified_bundle_back);
     }
 
     // 3. Update geometry based on staleness (already checked above)
@@ -791,7 +810,7 @@ void cvgl_lua_MainProcess::draw()
     context.drawAndPoll();
     return;
   }
-  
+
   // NOTE: m_scene check moved inside generic render block below to prevent skipping GUI
 
   context.bindDefaultFramebuffer();
@@ -799,7 +818,7 @@ void cvgl_lua_MainProcess::draw()
 
   if (m_draw_black)
   {
-     // Skip scene rendering, but continue to GUI
+    // Skip scene rendering, but continue to GUI
   }
   else if (m_scene)
   {
@@ -811,11 +830,15 @@ void cvgl_lua_MainProcess::draw()
       if (!display_frame.empty())
       {
         // static int draw_count = 0;
-        // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " << display_frame.size() << std::endl;
+        // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " <<
+        // display_frame.size() << std::endl;
         m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
-      } else {
-          // static int empty_count = 0;
-          // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" << std::endl;
+      }
+      else
+      {
+        // static int empty_count = 0;
+        // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" <<
+        // std::endl;
       }
 
       // Handle mask texture based on geometry freshness
@@ -848,13 +871,13 @@ void cvgl_lua_MainProcess::draw()
           m_mask_disabled_for_staleness = true;
         }
       }
-
     }
 
-    if (m_scene){
+    if (m_scene)
+    {
       m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
     }
-    
+
   } // End of !m_draw_black
 
   m_gui.beginFrame();
@@ -864,7 +887,6 @@ void cvgl_lua_MainProcess::draw()
   context.drawAndPoll();
   // m_new_frame = false;
 }
-
 
 // --- Input Handling ---
 void cvgl_lua_MainProcess::KeyCallback(GLFWwindow *window, int key, int scancode, int action,
@@ -894,8 +916,9 @@ void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
       captureFrame(m_use_camera_id);
       break;
     case GLFW_KEY_A:
-      if (mods & GLFW_MOD_SUPER) {
-          m_gui.m_show_inspector = !m_gui.m_show_inspector;
+      if (mods & GLFW_MOD_SUPER)
+      {
+        m_gui.m_show_inspector = !m_gui.m_show_inspector;
       }
       break;
     case GLFW_KEY_F:
