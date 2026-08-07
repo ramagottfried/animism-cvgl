@@ -726,20 +726,22 @@ today:
 | `sc-1.lua:86, 89, 109` | `aScale`, `aOffset` | `ampScale`, `ampOffset` | no — same block |
 | `sc-1.lua:153`, `sc-2.lua:146`, `sc-3.lua:147` | `aScale` | `ampScale` | no — inside `--[[ ]]` |
 
-They are latent rather than live: re-enable any of those blocks and, for example,
-`fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000)` will be discarded by the server and
-the vertical-position-to-pitch mapping will not happen. **Not fixed here** — renaming them changes
-the sound, which is a musical decision.
+**Since fixed** in `sc-1.lua` (`freqOffset`/`freqScale`/`ampOffset`/`ampScale`). Nothing audible
+changed, because the block does not run — but note that when it *is* re-enabled it will now behave
+as written: `freqScale = 0.0` and `ampScale = 0.0` will actually take effect, where previously the
+misspelled names left the SynthDef defaults of `1.0` in place and the envelope kept contributing.
+The commented-out blocks in `sc-1/2/3.lua` still contain `aScale`; they are not scanned (comments
+are stripped) and will fail the test if uncommented, which is the intended behaviour.
 
 This also shows what the runtime check *cannot* do: it only sees arguments that are actually sent,
 so dormant code is invisible to it. The static scan is complementary rather than redundant, and is
 the only one of the two that can check a block before it is switched on — which is exactly when you
 would otherwise re-enable it, listen for a change, and hear nothing.
 
-It is now `servers/tests/lua/test_cue_args.lua`, with the four above in its `KNOWN` table so the
-suite stays green while keeping them visible on every run. A new mismatch fails; so does a `KNOWN`
-entry that stops matching, so fixing one of these means deleting its line rather than leaving a
-stale allowlist behind. Both paths were verified by introducing each failure deliberately.
+It is now `servers/tests/lua/test_cue_args.lua`, and **any mismatch fails** — there is deliberately
+no allowlist. An argument the server will discard is a bug whether or not the block it sits in
+currently runs, and a tolerated-mismatch list gets read attentively for about a week and then becomes
+furniture. So the four were renamed in `sc-1.lua` rather than tolerated.
 
 The scan parses literal tables only, and strips comments first — commented-out cue code is not
 code. Anything built dynamically (`args[k] = v`, a `def` held in a variable) is skipped silently, so

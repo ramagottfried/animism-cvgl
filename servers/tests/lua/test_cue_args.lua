@@ -19,25 +19,11 @@ LIMITS, worth knowing before trusting a clean run:
   - comments are stripped first, so commented-out cue code is not checked.
   - a project with no synth_controls.lua is skipped (boot the server to make it).
 
-Three outcomes, like tests/sc/: a KNOWN mismatch is one that is listed below as
-deliberately unfixed; anything else fails. A KNOWN entry that stops matching
-also fails, so the list cannot rot.
+Any mismatch is a FAILURE. There is deliberately no allowlist: an argument the
+server will discard is a bug whether or not the block it sits in currently runs,
+and a tolerated-mismatch list is read attentively for about a week and then
+becomes furniture.
 ]]
-
--- ---------------------------------------------------------------------------
--- Mismatches that are known and deliberately not fixed.
---
--- Renaming these changes the sound, which is a musical decision, not a
--- mechanical one. All are in sc-1.lua's `if nil and source == "frame"` block,
--- so they are latent rather than live -- but they WILL be discarded by the
--- server the moment that block is switched on.
--- ---------------------------------------------------------------------------
-local KNOWN = {
-    ["sc-1.lua:sineSlider:fOffset"] = "should be freqOffset",
-    ["sc-1.lua:sineSlider:fScale"]  = "should be freqScale",
-    ["sc-1.lua:sineSlider:aOffset"] = "should be ampOffset",
-    ["sc-1.lua:sineSlider:aScale"]  = "should be ampScale",
-}
 
 -- Keys that appear in an args table but are not SynthDef arguments.
 local NOT_AN_ARG = {}
@@ -134,8 +120,7 @@ local function ls(dir)
 end
 
 -- ---------------------------------------------------------------------------
-local pass, known_hit, fails = 0, 0, 0
-local seen_known = {}
+local pass, fails = 0, 0
 
 local function fail(msg)
     fails = fails + 1
@@ -172,16 +157,8 @@ for _, proj in ipairs(projects) do
                                         ok_key = spec[key] ~= nil
                                     end
                                     if not ok_key and not NOT_AN_ARG[key] then
-                                        local id = file .. ":" .. call.def .. ":" .. key
-                                        if KNOWN[id] then
-                                            if not seen_known[id] then
-                                                seen_known[id] = true
-                                                known_hit = known_hit + 1
-                                                print("  KNOWN    " .. id .. "  (" .. KNOWN[id] .. ")")
-                                            end
-                                        else
-                                            fail(id .. " -- the SynthDef has no such argument")
-                                        end
+                                        fail(file .. ":" .. call.def .. ":" .. key
+                                            .. " -- the SynthDef has no such argument")
                                     else
                                         pass = pass + 1
                                     end
@@ -195,21 +172,13 @@ for _, proj in ipairs(projects) do
     end
 end
 
--- A KNOWN entry that no longer matches means someone fixed it (remove the
--- entry) or the scan stopped seeing the call. Both want looking at.
-for id, why in pairs(KNOWN) do
-    if not seen_known[id] then
-        fail("KNOWN entry no longer found: " .. id .. " (" .. why .. ") -- fixed? remove it from KNOWN")
-    end
-end
-
 print("")
 if checked_files == 0 then
     print("no cue files checked -- boot the SC server to generate proj/<name>/synth_controls.lua")
 end
-print(string.format("---- %d args ok, %d known, %d failed (%d files) ----",
-    pass, known_hit, fails, checked_files))
-if known_hit > 0 and fails == 0 then
-    print("     known mismatches are latent: see docs/sc-sequencing-plan.md item 7")
+print(string.format("---- %d args ok, %d failed (%d files) ----", pass, fails, checked_files))
+if fails > 0 then
+    print("     an argument the SynthDef does not have is discarded by the server,")
+    print("     silently -- see docs/sc-sequencing-plan.md item 7")
 end
 os.exit(fails > 0 and 1 or 0)

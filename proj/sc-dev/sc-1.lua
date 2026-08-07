@@ -82,11 +82,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     def = "sineSlider",
                     args = {
                         loop = 1,
-                        fScale = 0.0,
-                        aScale = 0.0,
+                        freqScale = 0.0,
+                        ampScale = 0.0,
 
-                        fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+                        freqOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        ampOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                                             
                         auxAmpBuf = id_bus_defs.mix({ main=0.5, reverb=1 })
                     }
@@ -105,8 +105,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 sc_lib.set_persistent(outputBundle, {
                     key = "sine_" .. id,
                     args = {
-                        fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        aOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+                        freqOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        ampOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                     }
                 })
                 --printc("green", "note sustain id " .. tostring(id))

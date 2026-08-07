@@ -86,9 +86,8 @@ luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_control
 
 `test_cue_args.lua` reads the cue *source*, so unlike the runtime check in `lib.sc` it also sees
 code that has not run — a block behind `if nil and ...`, say. Literal tables only: a dynamically
-built `args`, or a `def` in a variable, is skipped silently. It has the same three outcomes as
-`tests/sc/`: mismatches listed in its `KNOWN` table are reported and tolerated, anything else fails,
-and a `KNOWN` entry that stops matching also fails so the list cannot rot.
+built `args`, or a `def` in a variable, is skipped silently. Any mismatch fails; there is no allowlist,
+because an argument the server discards is a bug whether or not the block it sits in currently runs.
 
 `tests/sc/` measures server-side assumptions (buffer semantics, `IndexInBetween` scan range, whether
 `/b_setn` tears) so claims about SuperCollider rest on measurement rather than reasoning. It has

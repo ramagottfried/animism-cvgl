@@ -63,16 +63,16 @@ version of the file fail to parse.
 
 `servers/tests/lua/test_cue_args.lua` runs the same check **statically**, over
 the cue source. That catches what the runtime check structurally cannot: a call
-that has not run. Its `KNOWN` table holds mismatches that are deliberately
-unfixed, so the suite stays green while keeping them on screen; a new mismatch
-fails, and so does a `KNOWN` entry that stops matching.
+that has not run. Any mismatch fails — no allowlist, since an argument the
+server discards is a bug whether or not the block it sits in currently runs.
 
-A static scan of the cues against the manifest found four argument names
-`sineSlider` does not have (`fOffset`/`fScale`/`aOffset`/`aScale` versus
-`freqOffset`/`freqScale`/`ampOffset`/`ampScale`) — all in blocks that are
-currently disabled, so nothing audible changed, but they would be discarded by
-the server the moment those blocks are switched back on. Not renamed here: that
-changes the sound. See `docs/sc-sequencing-plan.md` item 7.
+It found four argument names `sineSlider` does not have —
+`fOffset`/`fScale`/`aOffset`/`aScale`, versus
+`freqOffset`/`freqScale`/`ampOffset`/`ampScale` — all in `sc-1.lua`'s
+`if nil and source == "frame"` block. **Renamed.** Nothing audible changed since
+that block does not run, but when it is re-enabled it will now behave as
+written: `freqScale = 0.0`/`ampScale = 0.0` take effect, where the misspelled
+names had left the SynthDef defaults of `1.0` in place.
 
 ---
 
