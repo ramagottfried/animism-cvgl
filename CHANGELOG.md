@@ -36,6 +36,12 @@ clears any stale entry for the ID it is handed, since node IDs are recycled. A
 node with no recorded def — a hand-supplied `node_id` like the static reverb, or
 anything after a module reload — is simply not checked.
 
+**Read once per `lib.sc` load, which means once per cue load** — every cue file
+starts by clearing `package.loaded["lib.sc"]`. So after rebooting SC with changed
+SynthDefs, change or re-save a cue to pick up the regenerated manifest; until
+then the checks run against the previous server's definitions, which can warn
+about arguments that are now valid.
+
 `sc.lua` says at load which state it is in, so "no warnings" is not ambiguous
 between "nothing wrong" and "checking never ran":
 

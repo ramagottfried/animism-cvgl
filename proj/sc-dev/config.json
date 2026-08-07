@@ -2,7 +2,7 @@
   "osc": {
     "receive_port": 8888,
     "send_ip": "127.0.0.1",
-    "send_port": 57120, 
+    "send_port": 57121, 
     "scsynth_ip": "127.0.0.1",
     "scsynth_port": 9999,
     "voice_group": 1500
@@ -38,7 +38,7 @@
     },
     {
       "type": "cv",
-      "id": 1,
+      "id": 0,
       "flip": 0
     },
     {
