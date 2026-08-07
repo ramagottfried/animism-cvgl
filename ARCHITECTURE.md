@@ -586,6 +586,31 @@ itself calls into, so shadowing it breaks the module from inside.
 synth references it; the decision was to generate variation in Lua instead. Retiring it is item 4 of
 the plan.
 
+**A misplaced `var` makes sclang discard a whole file, silently.** Running `sclang foo.scd` compiles
+the file as a single function body, and sclang requires every `var` declaration to precede every
+other statement in a block. `( ... )` is grouping, not scoping, so wrapping declarations in parens
+does not open a new block — this is why the same file can work pasted into the IDE (where you
+evaluate the block on its own) and do nothing at all from the command line. The failure mode is the
+problem: no error, no output beyond the welcome banner, exit status 0. Measured:
+
+| file contents | result |
+|---|---|
+| `something.load;` then `( var q = 1; "R".postln; )` | silent |
+| `something.load;` then `( "R".postln; )` | works |
+| `something.load;` then bare `var q = 1;` | silent |
+| `( var q = 1; ... )` with nothing before it | works |
+
+Consequence for this project: `proj/sc-dev/start_sc_server.scd` has `~bootServer.();` before its
+`( var udpPort = 9999; ... )` block, so it is **IDE-only** — it cannot be run headless as written.
+The tests in `tests/sc/` avoid `var` at file scope entirely and use environment variables instead,
+since they must load `lib/harness.scd` first.
+
+**`maxLogins` decides whether a requested `clientID` sticks.** `ServerFramework.makeOrReuseServer`
+asks for clientID 1, but scsynth silently hands back clientID 0 unless `maxLogins` is greater than 1
+— and `s.options.maxLogins = 2` in the boot script is what makes it take. It matters because the
+client ID determines the node-ID partition and which default groups exist (see the voice group,
+above), so removing that line would quietly change the node tree.
+
 ## 10. Future Architectural Improvements
 
 ### a. Video Player Parameter Refactoring

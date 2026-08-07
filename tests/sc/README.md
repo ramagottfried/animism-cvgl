@@ -81,10 +81,13 @@ actual sample values and don't depend on anything being audible.
 
 Two things that will waste an afternoon otherwise:
 
-- **Do not wrap the file in `( ... )` with `var` declarations at the top.** That
-  is IDE block-execution syntax; run as a file it fails to parse and sclang
-  prints *nothing at all* — no error, no boot, just the welcome banner. Declare
-  at file scope, or use environment variables (`~m`, `~queryInfo`).
+- **`var` declarations must come before every other statement in the file** —
+  including before the `harness.scd` load. A file is compiled as one function
+  body and `( ... )` is grouping, not scoping, so wrapping them in parens does
+  not help. Break the rule and sclang discards the whole file *silently*: no
+  error, no boot, just the welcome banner and exit 0. Since the harness load has
+  to come first, use environment variables (`~m`, `~queryInfo`) rather than
+  `var`. See `ARCHITECTURE.md` §9 dev notes.
 - **`~render` waits, so everything must be inside a `fork`.**
 
 ## What is currently measured
@@ -122,6 +125,5 @@ both `/g_freeAll` and `/s_new` on a missing group reply `/fail` naming the
 command and the group (item 6). The app repairs the first and only reports the
 second — a group that vanished mid-session wants attention, not self-healing.
 
-Reproducing that one needs `maxLogins = 2` **before** the server is created — at
-the default of 1, scsynth hands back `clientID` 0 no matter what was requested,
-and none of the multi-client topology happens.
+Reproducing that one needs `maxLogins = 2` set **before** the server is created,
+for the reason in `ARCHITECTURE.md` §9 dev notes.

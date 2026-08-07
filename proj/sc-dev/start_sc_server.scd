@@ -9,6 +9,12 @@ path, synth load order, persistent synths).
 
 See lib/SeqSynths.scd for the original monolithic version this was split
 from (kept as reference/backup, untouched).
+
+IDE-ONLY: evaluate the blocks below in SuperCollider. This file cannot be run
+as `sclang start_sc_server.scd` -- the ~bootServer.() call below precedes a
+block with `var` declarations, and sclang requires every `var` to come before
+every other statement in a file. It discards such a file silently: no error,
+no output, exit 0. See ARCHITECTURE.md section 9 dev notes.
 ============================================================================
 */
 
