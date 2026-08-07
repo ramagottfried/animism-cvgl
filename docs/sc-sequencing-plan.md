@@ -733,7 +733,17 @@ the sound, which is a musical decision.
 
 This also shows what the runtime check *cannot* do: it only sees arguments that are actually sent,
 so dormant code is invisible to it. The static scan is complementary rather than redundant, and is
-the only one of the two that can check a block before it is switched on.
+the only one of the two that can check a block before it is switched on — which is exactly when you
+would otherwise re-enable it, listen for a change, and hear nothing.
+
+It is now `servers/tests/lua/test_cue_args.lua`, with the four above in its `KNOWN` table so the
+suite stays green while keeping them visible on every run. A new mismatch fails; so does a `KNOWN`
+entry that stops matching, so fixing one of these means deleting its line rather than leaving a
+stale allowlist behind. Both paths were verified by introducing each failure deliberately.
+
+The scan parses literal tables only, and strips comments first — commented-out cue code is not
+code. Anything built dynamically (`args[k] = v`, a `def` held in a variable) is skipped silently, so
+a clean run is evidence about the literal call sites and nothing more.
 
 ### Design
 
