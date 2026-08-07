@@ -10,6 +10,17 @@ analysis pipeline; the resulting geometry/analysis data drives an OpenGL scene a
 a LuaJIT scripting layer that runs "cues" (show scenes). Cues send OSC control messages out to
 SuperCollider for audio synthesis and can receive OSC/MIDI/keyboard input live.
 
+## Git
+
+The active branch is `master`, not `main` — despite `main` being the GitHub default branch and
+what tools generally assume. `origin/main` is drastically out of date relative to local `master`
+(stale by years' worth of work as of 2026-08); the two have not yet been reconciled, so **do not
+push or merge `master` into `main` without asking** — this needs a deliberate decision on how to
+reconcile them, not an automatic push. A worktree created with the default `fresh` `baseRef`
+branches from `origin/<default-branch>` (i.e. `origin/main`), which silently lands you on that
+stale tree for this repo — after `EnterWorktree`, check `git log --oneline -3` looks like current
+`master`, and if not, `git reset --hard master` before doing anything else.
+
 ## Build
 
 CMake + Ninja/Make, requires `glfw3`, `OpenGL`, `OpenCV`, `Eigen3`, `luajit` (via pkg-config,
