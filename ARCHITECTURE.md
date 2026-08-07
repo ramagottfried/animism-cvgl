@@ -602,8 +602,14 @@ problem: no error, no output beyond the welcome banner, exit status 0. Measured:
 
 Consequence for this project: `proj/sc-dev/start_sc_server.scd` has `~bootServer.();` before its
 `( var udpPort = 9999; ... )` block, so it is **IDE-only** — it cannot be run headless as written.
-The tests in `tests/sc/` avoid `var` at file scope entirely and use environment variables instead,
-since they must load `lib/harness.scd` first.
+Commenting that line out is enough to fix it, and costs nothing (on a fresh interpreter
+`~bootServer` is still nil there, so the call is a no-op). The tests in `tests/sc/` avoid `var` at
+file scope entirely and use environment variables instead, since they must load `lib/harness.scd`
+first.
+
+Running sclang from a terminal generally — REPL behavior, clean shutdown without orphaning
+`scsynth`, script structure — is written up in the SuperCollider repo at
+`~/Documents/SuperCollider/running-headless.md`, since none of it is specific to this app.
 
 **`maxLogins` decides whether a requested `clientID` sticks.** `ServerFramework.makeOrReuseServer`
 asks for clientID 1, but scsynth silently hands back clientID 0 unless `maxLogins` is greater than 1
@@ -621,3 +627,30 @@ Move these parameters to be instance-specific within `cvglVideoPlayer`.
 -   **New Address Scheme:** `/camera/<id>/frame`, `/camera/<id>/loop`
 -   **Benefit:** Allows controlling multiple video players simultaneously without context switching.
 -   **Implementation:** `cvglVideoPlayer` should implement `getParameters()` and `getStrategyParams()` to expose its own controls directly.
+
+### b. Dead-man's switch for an app crash mid-performance
+
+**Problem.** The app and SuperCollider are deliberately decoupled (see below), which means a crash in
+`lua_core` does not silence the audio — it *freezes* it. `freeVoiceGroup()` only runs on a clean
+quit, so a `granubuf` with `loop = 1` keeps playing its last-written envelope buffers forever, with
+no client left to change them. For a slow texture that may survive the ~20s of a relaunch; for
+anything rhythmic it will not, and it will still be sounding when the relaunched app starts spawning
+over the top of it.
+
+**Sketch.** A heartbeat rather than a restructuring. The app sends `/heartbeat` to `osc.send_port`
+about once a second; a `SkipJack` in the boot script watches for it and, after ~2s of silence, fades
+the voice group out over a second and `/g_freeAll`s it. A crash then degrades to silence instead of
+a stuck drone.
+
+Note the app currently sends sclang **nothing** in steady state — only `/getBuffers`, and only while
+the envelope pool is unmapped — so the heartbeat is new traffic, not something to hook onto. The
+watchdog belongs in sclang rather than as a server-side UGen: detecting "no message for 2 seconds"
+is awkward to express at signal rate and trivial in a Routine.
+
+**Deliberately not: having the app boot and own SuperCollider.** It would buy one-command launch and
+remove `langPort` drift, but at the cost of the restart asymmetry that decoupling exists for. App
+restart is seconds; SC boot is server start plus 512 envelope buffer allocations plus the sample
+library. Coupled, every app restart during a show would be audience-audible silence for the whole of
+that. Decoupled — and with `/sc/reset`, the voice group and the `/envBufMap` handshake in place —
+either process can restart without taking the other down, which is the more valuable property.
+A crash watchdog is orthogonal to that choice and helps under either.
