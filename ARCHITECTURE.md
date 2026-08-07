@@ -476,15 +476,16 @@ return {
 **A key in this map is claimed, and never reaches a cue.** It is eaten on release as well as press,
 so a cue never sees a release with no matching press — and it has to work this way, since these
 actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
-window-level shortcuts are claimed the same way: `C` (capture frame), `Cmd+A` (inspector), `F` /
-`W` (fullscreen), `Esc` (quit). A bare `A` is not claimed — only the `Cmd` chord.
+window-level shortcuts are claimed the same way, and are all `Cmd` chords so the bare letters stay
+available as show triggers: `Cmd+C` (capture frame), `Cmd+A` (inspector), `Cmd+F` / `Cmd+W`
+(fullscreen), `Cmd+Esc` (quit). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
 at the keyboard, each layer prints what it claims, once, at boot:
 
 ```
 Keyboard reserved for cue nav: -=cue_prev, 1=cue 1, ..., ==cue_next, r=reload_cue
-Keyboard reserved by the window: c=capture frame, cmd+a=inspector, f=fullscreen, w=exit fullscreen, esc=quit
+Keyboard reserved by the window: cmd+c=capture frame, cmd+a=inspector, cmd+f=fullscreen, cmd+w=exit fullscreen, cmd+esc=quit
 ```
 
 Between them that is the complete set of keys a cue will never see, so binding a trigger to a taken

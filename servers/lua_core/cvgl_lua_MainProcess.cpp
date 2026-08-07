@@ -901,10 +901,14 @@ struct AppShortcut
   const char *label;
 };
 
+// All chorded with Cmd, so the bare letters stay available to cues -- c, f, w
+// and esc are too useful as show triggers to spend on window management.
 const AppShortcut kAppShortcuts[] = {
-    {GLFW_KEY_C, 0, "c=capture frame"}, {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=inspector"},
-    {GLFW_KEY_F, 0, "f=fullscreen"},    {GLFW_KEY_W, 0, "w=exit fullscreen"},
-    {GLFW_KEY_ESCAPE, 0, "esc=quit"},
+    {GLFW_KEY_C, GLFW_MOD_SUPER, "cmd+c=capture frame"},
+    {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=inspector"},
+    {GLFW_KEY_F, GLFW_MOD_SUPER, "cmd+f=fullscreen"},
+    {GLFW_KEY_W, GLFW_MOD_SUPER, "cmd+w=exit fullscreen"},
+    {GLFW_KEY_ESCAPE, GLFW_MOD_SUPER, "cmd+esc=quit"},
 };
 } // namespace
 
@@ -995,18 +999,20 @@ bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const
 
 bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
 {
+  // The chord check lives in one place. Without this the bare letter would fire
+  // the window action whenever it reached here by the other route -- a key
+  // keyboard_map.lua claims but whose action name went unrecognized.
+  if (!isAppShortcut(key, mods))
+    return false;
+
   switch (key)
   {
   case GLFW_KEY_C:
     captureFrame(m_use_camera_id);
     return true;
   case GLFW_KEY_A:
-    if (mods & GLFW_MOD_SUPER)
-    {
-      m_gui.m_show_inspector = !m_gui.m_show_inspector;
-      return true;
-    }
-    return false;
+    m_gui.m_show_inspector = !m_gui.m_show_inspector;
+    return true;
   case GLFW_KEY_F:
     context.enterFullScreen();
     return true;
