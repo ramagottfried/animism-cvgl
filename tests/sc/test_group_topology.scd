@@ -222,6 +222,30 @@ Server.default.options.maxLogins = 2;
 
         ~note.("/fail was:" + ~failMsg);
 
+        // ------------------------------------------------------------------
+        // 7. A spawn into a missing group is reported, not silently dropped
+        // ------------------------------------------------------------------
+        // The app deliberately does NOT repair this one: a group that vanished
+        // mid-session (a hand-run m.freeAll) means something removed it after
+        // boot, and re-creating it would hide that. It reports instead, which
+        // depends on scsynth naming both the command and the missing group.
+        ~failMsg = nil;
+        ~failResp = OSCFunc({ |msg| ~failMsg = msg }, '/fail', ~m.addr);
+
+        ~m.sendMsg("/s_new", \grouptest_silent, voiceID, 0, voiceGroup);
+        0.4.wait;
+        ~failResp.free;
+
+        ~ok.("/s_new into a missing group replies /fail", ~failMsg.notNil,
+            "no /fail received");
+
+        ~eq.("...naming /s_new and the group, which is what the report matches on",
+            (~failMsg.notNil
+                and: { ~failMsg[1].asString == "/s_new" }
+                and: { ~failMsg[2].asString.contains(voiceGroup.asString) }).binaryValue, 1);
+
+        ~note.("/fail was:" + ~failMsg);
+
         endResp.free;
         ~m.sendMsg("/notify", 0);
         0.1.wait;

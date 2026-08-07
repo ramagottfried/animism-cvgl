@@ -637,6 +637,19 @@ Two details that decided the shape:
   A duplicate `/g_new` is measured harmless (it neither replaces the group nor frees its children),
   so the repair path cannot make things worse if it fires spuriously.
 
+**Repair is scoped to that one case on purpose.** scsynth also reports
+`/fail /s_new "Group 1500 not found"` — measured — which would let the app rebuild a group that
+vanished *mid-session*. It deliberately does not. Mid-session the group can only have gone because
+something removed it after boot (a hand-run `m.freeAll` is the realistic way), and that wants
+attention rather than papering over. `reportSCFailure` logs every other `/fail` in red instead,
+throttled to once per distinct failure per 5s since a missing group fails every spawn, and names the
+likely cause when the message mentions the voice group. Until this, the app swallowed `/fail`
+entirely: scsynth said so in its own post window and nothing appeared on our side.
+
+`proj/sc-dev/quick_cmds.scd` is the realistic trigger and now says so — a bare `m.freeAll` takes the
+reverb and the voice group with it, so the file leads with `/g_freeAll <voice_group>` (voices only,
+fx and group left standing) and notes that a full `m.freeAll` wants `~bootServer.()` after it.
+
 `reset()` also moved ahead of the default-cue trigger in `cvgl_lua_MainProcess::setup` — the cue's
 `init()` spawns synths, so the group has to exist first.
 

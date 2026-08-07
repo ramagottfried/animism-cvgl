@@ -99,7 +99,7 @@ news. See `tests/sc/README.md`.
 ## Commit messages
 
 Keep them short — a conventional-commit subject line plus at most a few lines of body. Rationale,
-migration notes, and before/after examples belong in `lua-lib/CHANGELOG.md` (or the relevant doc),
+migration notes, and before/after examples belong in `CHANGELOG.md` (or the relevant doc),
 not in `git log`; the commit should point at them rather than repeat them.
 
 Do not add `Co-Authored-By:` trailers.
@@ -191,7 +191,7 @@ deprecated — the cue manager is embedded in C++ now (`LuaShowRunner`), and cue
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequencer.lua` for
 time-based event sequences, `sc.lua` for SuperCollider helpers, etc.); input device mappings live
 in `lua-lib/keyboard/` and `lua-lib/midi/`. Runnable, engine-free usage examples are in
-`lua-lib/lib/examples/`, and `lua-lib/CHANGELOG.md` records API changes to these modules — check it
+`lua-lib/lib/examples/`, and `CHANGELOG.md` records API changes to these modules — check it
 before relying on a signature, since several have changed in breaking ways.
 
 Two `Sequencer` conventions: event keys beginning with `_` are metadata (`_dur`, `_ease`) and
@@ -254,7 +254,10 @@ the group after its own `m.freeAll` and sends `/sc/reset` **last**; sending it f
 against a server that is about to be wiped. Measured in `tests/sc/test_group_topology.scd`.
 
 The group is also freed on a clean quit, so persistent voices (a `granubuf` with `loop = 1` has no
-`doneAction`) don't outlive the app. Nothing frees the previous cue's voices on a **cue change** —
+`doneAction`) don't outlive the app. A missing group is repaired only at startup; if it disappears
+mid-session (a hand-run `m.freeAll` in `quick_cmds.scd` is the way that happens) every spawn fails
+and the app says so in red rather than re-creating it — that state means something removed the
+group and wants looking at. Nothing frees the previous cue's voices on a **cue change** —
 deliberate, so a transition can overlap, but worth knowing when a cue seems to keep sounding.
 
 `spawn_persistent` / `set_persistent` / `kill` resolve a string key through `sc:persistentID(key,

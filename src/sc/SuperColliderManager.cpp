@@ -107,6 +107,42 @@ void SuperColliderManager::freeVoiceGroup()
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
+void SuperColliderManager::reportSCFailure(const std::string &cmd, const std::string &why)
+{
+  if (cmd.empty())
+    return;
+
+  // A missing voice group fails EVERY spawn, so this arrives at whatever rate
+  // the cue is spawning at. Throttle per distinct failure so a persistent
+  // condition stays visible without burying the rest of the log.
+  const std::string key = cmd + " " + why;
+  const auto now = std::chrono::steady_clock::now();
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    auto it = m_lastFailureReport.find(key);
+    if (it != m_lastFailureReport.end() && now - it->second < std::chrono::seconds(5))
+      return;
+    m_lastFailureReport[key] = now;
+  }
+
+  std::cerr << "\033[1;31m[SuperColliderManager] scsynth rejected " << cmd;
+  if (!why.empty())
+    std::cerr << ": " << why;
+  std::cerr << "\033[0m";
+
+  // Name the likely cause rather than leaving it as a bare server error. The
+  // group is created by the boot script and cleared (never created) by us, so
+  // if it is gone something removed it after boot.
+  if (why.find("Group") != std::string::npos &&
+      why.find(std::to_string(m_voiceGroupID)) != std::string::npos)
+  {
+    std::cerr << "\n\033[1;31m    The voice group is gone, so every spawn is failing. It is "
+                 "created by the SC boot script -- a hand-run m.freeAll removes it. Re-run "
+                 "~bootServer.() to rebuild.\033[0m";
+  }
+  std::cerr << std::endl;
+}
+
 void SuperColliderManager::ensureVoiceGroup()
 {
   if (!m_udp || m_sc_port <= 0)
@@ -600,9 +636,25 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
   if (bundle.addressExists("/fail"))
   {
     const auto &args = bundle.getMap().at("/fail");
-    if (args.size() > 0 && args[0].typetag() == 's' && args[0].get<std::string>() == "/g_freeAll")
+    std::string cmd =
+        (args.size() > 0 && args[0].typetag() == 's') ? args[0].get<std::string>() : "";
+    std::string why =
+        (args.size() > 1 && args[1].typetag() == 's') ? args[1].get<std::string>() : "";
+
+    if (cmd == "/g_freeAll")
     {
       ensureVoiceGroup();
+    }
+    else
+    {
+      // Everything else is reported and NOT repaired, deliberately. The case
+      // that matters is a /s_new failing with "Group N not found", which means
+      // the voice group vanished mid-session -- a hand-run m.freeAll, say. The
+      // app cannot re-create it without hiding whatever caused it to go, and
+      // the result (every spawn failing) wants looking at rather than papering
+      // over. Until now this was silent on our side: scsynth said so in its own
+      // post window and the app swallowed the reply.
+      reportSCFailure(cmd, why);
     }
   }
 

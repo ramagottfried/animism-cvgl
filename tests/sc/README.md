@@ -118,7 +118,9 @@ is written against these numbers.
 that both the boot script's persistent synths and every Lua voice land in
 group 1, and that `/g_freeAll 1` therefore deletes the fx chain. Also the
 properties the voice-group fix depends on: a duplicate `/g_new` is harmless, and
-`/g_freeAll` on a missing group replies `/fail` naming the command (item 6).
+both `/g_freeAll` and `/s_new` on a missing group reply `/fail` naming the
+command and the group (item 6). The app repairs the first and only reports the
+second — a group that vanished mid-session wants attention, not self-healing.
 
 Reproducing that one needs `maxLogins = 2` **before** the server is created — at
 the default of 1, scsynth hands back `clientID` 0 no matter what was requested,

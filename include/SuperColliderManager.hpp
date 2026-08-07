@@ -133,6 +133,17 @@ private:
   // to the Janitor's timeout and nothing says so.
   bool m_reportedNodeEnd = false;
 
+  // Last time each distinct scsynth /fail was reported, so a condition that
+  // fails every spawn stays visible without flooding the log.
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_lastFailureReport;
+
+  /**
+   * Reports an scsynth /fail reply. Deliberately does NOT repair: a voice group
+   * that vanished mid-session means something removed it after boot, and
+   * re-creating it here would hide that.
+   */
+  void reportSCFailure(const std::string &cmd, const std::string &why);
+
   // The group every dynamic voice is spawned into, and the ONLY group reset()
   // is allowed to clear.
   //

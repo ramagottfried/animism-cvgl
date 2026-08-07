@@ -34,6 +34,19 @@ life of the process. A caller-supplied `node_id` is left alone.
 themselves, but a persistent voice (`granubuf` with `loop = 1`) ran on after the
 app that was controlling it exited.
 
+**scsynth `/fail` replies are logged instead of swallowed.** The app was already
+receiving them, and acted only on the one it repairs. Everything else is now
+reported in red, throttled to once per distinct failure per 5s, so a spawn the
+server rejected is visible without switching to the SC post window.
+
+A `/s_new` failing on a missing voice group is deliberately **not** repaired,
+though scsynth reports it in enough detail to make that possible. Mid-session the
+group can only have gone because something removed it after boot — a bare
+`m.freeAll` is the realistic way — and that wants attention rather than
+self-healing. `proj/sc-dev/quick_cmds.scd` now leads with
+`/g_freeAll <voice_group>` (voices only, fx and group left standing) and notes
+that a full `m.freeAll` wants `~bootServer.()` after it.
+
 ---
 
 ## 2026-08-06 — sc: voices spawn into their own group, not group 1
