@@ -29,6 +29,12 @@ public:
     void beginFrame();
     void render();
 
+    // True while the inspector owns the input -- typing a value into a drag
+    // field, or clicking a widget. Input handling checks these before handing a
+    // key/click to a cue, so editing the GUI doesn't also fire show triggers.
+    bool wantsKeyboard() const;
+    bool wantsMouse() const;
+
     // UI Content
     void drawInspector(MapOSC& bundle);
 

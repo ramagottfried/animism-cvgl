@@ -416,6 +416,37 @@ The `update` function is called multiple times per "tick" from different context
 * **`"midi"`**: Called immediately when a MIDI message is received.
 * **`"osc"`**: Called immediately when an OSC message is received.
 * **`"timer"`**: Called by the high-precision internal timer thread (if enabled). Use this for tight musical timing that shouldn't fluctuate with frame rate.
+* **`"key"`**: Called on a key press or release that `keyboard_map.lua` has *not* claimed (see §8a). Auto-repeat is not forwarded.
+* **`"mouse"`**: Called on a mouse button press or release.
+
+**Keyboard event (`source == "key"`):**
+
+| address | type | notes |
+|---|---|---|
+| `/key/code` | int | GLFW key code |
+| `/key/name` | string | same identifier `keyboard_map.lua` uses (`"space"`, `"r"`); empty for keys outside that vocabulary |
+| `/key/state` | int | 1 = press, 0 = release |
+| `/key/mods` | int | GLFW modifier bitmask |
+| `/key/shift`, `/key/ctrl`, `/key/alt`, `/key/cmd` | int | 0/1, so Lua needn't pick the bitmask apart |
+
+**Mouse click event (`source == "mouse"`):**
+
+| address | type | notes |
+|---|---|---|
+| `/mouse/button` | int | GLFW button number |
+| `/mouse/name` | string | `"left"`, `"right"`, `"middle"`, else `"button_N"` |
+| `/mouse/state` | int | 1 = press, 0 = release |
+| `/mouse/x`, `/mouse/y` | float | normalized 0-1 over the window (y from the top) |
+| `/mouse/px`, `/mouse/py` | float | pixels, for addressing the camera image directly |
+| `/mouse/mods` + `shift`/`ctrl`/`alt`/`cmd` | int | as for keys |
+
+**Mouse position is polled, not pushed.** Continuous cursor movement does *not* call `update` — the
+GLFW cursor callback only stores the position (two atomics, no Lua call), and cues read it via the
+`mouseX()` / `mouseY()` globals, normalized 0-1, from whatever tick they like: every `"frame"`,
+every `"timer"` tick, or inside a `"key"`/`"midi"` handler. This is the same division SuperCollider
+makes with `MouseX.kr` (a per-block poll, no event dispatch), and it means a fast drag costs nothing
+regardless of whether any cue is reading. Discrete clicks dispatch as events because they are rare
+and carry intent; movement does not because it is neither.
 
 ---
 
@@ -441,6 +472,17 @@ return {
 - `cue_next` - Advance to next cue
 - `cue_prev` - Go to previous cue
 - `reload_cue` - Reload current cue from disk
+
+**A key in this map is claimed, and never reaches a cue.** It is eaten on release as well as press,
+so a cue never sees a release with no matching press — and it has to work this way, since these
+actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
+window-level shortcuts are claimed the same way: `C` (capture frame), `Cmd+A` (inspector), `F` /
+`W` (fullscreen), `Esc` (quit). A bare `A` is not claimed — only the `Cmd` chord.
+
+Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
+at the keyboard, `loadKeyboardMap` prints the claimed set once at boot —
+`Keyboard reserved for cue nav: 1=cue 1, ..., r=reload_cue` — so a cue binding a trigger to a taken
+key finds out by reading one line rather than by wondering why nothing fires.
 
 ### b. MIDI Mappings (`MidiParser`)
 

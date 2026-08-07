@@ -1,7 +1,9 @@
 #include "KeyboardParser.h"
 #include "LuaWrapper.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
 #include <iostream>
+#include <vector>
 
 void KeyboardParser::loadFromLua(LuaWrapper *lua, const std::string &path)
 {
@@ -85,6 +87,75 @@ std::optional<KeyAction> KeyboardParser::processKey(int glfwKey, int mods) const
     return it->second;
   }
   return std::nullopt;
+}
+
+std::string KeyboardParser::describeMappings() const
+{
+  // Sorted by key code so the printed order is stable across runs -- the map is
+  // unordered, and a list that reshuffles every boot is hard to read against.
+  std::vector<int> keys;
+  keys.reserve(m_keyMap.size());
+  for (const auto &[glfwKey, action] : m_keyMap)
+    keys.push_back(glfwKey);
+  std::sort(keys.begin(), keys.end());
+
+  std::string out;
+  for (int glfwKey : keys)
+  {
+    const KeyAction &act = m_keyMap.at(glfwKey);
+    if (!out.empty())
+      out += ", ";
+
+    std::string name = glfwKeyToName(glfwKey);
+    out += name.empty() ? ("key" + std::to_string(glfwKey)) : name;
+    out += "=";
+    out += act.action.empty() ? "(no action)" : act.action;
+    if (act.intValue.has_value())
+      out += " " + std::to_string(act.intValue.value());
+  }
+  return out;
+}
+
+std::string KeyboardParser::glfwKeyToName(int glfwKey)
+{
+  switch (glfwKey)
+  {
+  case GLFW_KEY_SPACE:
+    return "space";
+  case GLFW_KEY_ENTER:
+    return "enter";
+  case GLFW_KEY_ESCAPE:
+    return "escape";
+  case GLFW_KEY_TAB:
+    return "tab";
+  case GLFW_KEY_BACKSPACE:
+    return "backspace";
+  case GLFW_KEY_LEFT:
+    return "left";
+  case GLFW_KEY_RIGHT:
+    return "right";
+  case GLFW_KEY_UP:
+    return "up";
+  case GLFW_KEY_DOWN:
+    return "down";
+  case GLFW_KEY_EQUAL:
+    return "=";
+  case GLFW_KEY_MINUS:
+    return "-";
+  case GLFW_KEY_LEFT_BRACKET:
+    return "[";
+  case GLFW_KEY_RIGHT_BRACKET:
+    return "]";
+  default:
+    break;
+  }
+
+  if (glfwKey >= GLFW_KEY_A && glfwKey <= GLFW_KEY_Z)
+    return std::string(1, static_cast<char>('a' + (glfwKey - GLFW_KEY_A)));
+  if (glfwKey >= GLFW_KEY_0 && glfwKey <= GLFW_KEY_9)
+    return std::string(1, static_cast<char>('0' + (glfwKey - GLFW_KEY_0)));
+
+  return "";
 }
 
 int KeyboardParser::luaKeyToGlfw(const std::string &key)

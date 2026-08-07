@@ -44,6 +44,18 @@ public:
   // Process key press event, returns true if action was triggered
   bool processKeyPress(int glfwKey, int mods);
 
+  // True if keyboard_map.lua claims this key for cue navigation. Such a key is
+  // eaten -- on release as well as press, so a cue never sees a half event pair.
+  bool isReservedKey(int glfwKey) const;
+
+  // Deliver a key press/release to the cue as a "key" event. Callers must have
+  // ruled out reserved keys (isReservedKey) and auto-repeat first.
+  void keyToLua(int glfwKey, int action, int mods);
+
+  // Deliver a mouse button press/release to the cue as a "mouse" event.
+  // Position is passed in both normalized (0-1 over the window) and pixel form.
+  void mouseToLua(int button, int action, int mods, double nx, double ny, double px, double py);
+
   std::optional<std::vector<float>> getTableColor(const char *key, int tableIndex = -1) const;
   std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
                                                          int tableIndex = -1) const;

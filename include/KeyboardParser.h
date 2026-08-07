@@ -29,6 +29,21 @@ public:
     return !m_keyMap.empty();
   }
 
+  // A key named in the map is claimed for cue navigation and never reaches a
+  // cue as an event -- it would otherwise fire at the cue it is busy replacing.
+  bool isReserved(int glfwKey) const
+  {
+    return m_keyMap.count(glfwKey) > 0;
+  }
+
+  // "r=reload_cue, 1=cue 1, ..." -- printed once at load so a cue author can see
+  // which keys are already spoken for rather than discovering it by silence.
+  std::string describeMappings() const;
+
+  // GLFW key code -> the same identifier keyboard_map.lua uses ("space", "r").
+  // Empty for keys the mapping vocabulary has no name for.
+  static std::string glfwKeyToName(int glfwKey);
+
 private:
   // GLFW key code -> action config
   std::unordered_map<int, KeyAction> m_keyMap;

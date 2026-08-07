@@ -12,6 +12,16 @@
 ---@param ... any Values to print
 function printc(color, ...) end
 
+---Cursor X, normalized 0-1 across the window. Polled, not pushed -- read it from
+---update() at whatever rate you want (every "frame", every "timer" tick, or
+---inside a "key"/"midi" handler). Mouse *clicks* arrive as "mouse" events instead.
+---@return number
+function mouseX() end
+
+---Cursor Y, normalized 0-1 down the window (0 = top, as GLFW reports it).
+---@return number
+function mouseY() end
+
 -- ============================================================================
 -- MAP OSC (cvgl.MapOSC)
 -- ============================================================================

@@ -32,7 +32,7 @@ Plan for giving cues real access to keyboard and mouse, alongside the existing `
   `reload_cue`), returning `false` for anything else -- which is then dropped on the floor.
 - Extend it to take the GLFW action (press/release). After the reserved-action lookup misses, build
   a `MapOSC` (`/key/code`, `/key/name`, `/key/mods`, `/key/state`) and call
-  `driveCueTick(event, data, output, "keyboard")`, same body shape as `processMidiMessage`.
+  `driveCueTick(event, data, output, "key")`, same body shape as `processMidiMessage`.
 - `cvgl_lua_MainProcess::onKey` (`cvgl_lua_MainProcess.cpp:880`) currently only calls into the show
   runner on `GLFW_PRESS`; extend to also forward `GLFW_RELEASE`. Deliberately skip `GLFW_REPEAT` --
   not meaningful trigger data, and forwarding it would be the one way this could turn into a flood.
@@ -71,21 +71,21 @@ Plan for giving cues real access to keyboard and mouse, alongside the existing `
 
 ### 3. Mouse clicks -- discrete event, mirrors keyboard
 
-- New `LuaShowRunner::processMouseButton(button, action, mods, x, y)`, structurally identical to
+- New `LuaShowRunner::mouseToLua(button, action, mods, nx, ny, px, py)`, structurally identical to
   `processMidiMessage`: build a `MapOSC` (`/mouse/button`, `/mouse/state`, `/mouse/x`, `/mouse/y`),
   call `driveCueTick(event, data, output, "mouse")`.
 - `glfwSetMouseButtonCallback` in `cvgl_lua_MainProcess.cpp` -> new `onMouseButton` (mirrors `onKey`)
-  -> `m_show_runner->processMouseButton(...)`.
+  -> `m_show_runner->mouseToLua(...)`.
 
 ### 4. Docs
 
-- `ARCHITECTURE.md`'s source list (`"frame"`/`"midi"`/`"osc"`/`"timer"`) gains `"keyboard"` and
+- `ARCHITECTURE.md`'s source list (`"frame"`/`"midi"`/`"osc"`/`"timer"`) gains `"key"` and
   `"mouse"`; document the `/key/*`, `/mouse/*` address shapes and the `mouseX()`/`mouseY()` getters.
 
 ## Files touched
 
 - `include/LuaShowRunner.h`, `src/lua/LuaShowRunner.cpp` -- extended `processKeyPress`, new
-  `processMouseButton`, boot-time reserved-key print.
+  `mouseToLua`, boot-time reserved-key print.
 - `servers/lua_core/cvgl_lua_MainProcess.cpp` / `.hpp` -- cursor-pos + mouse-button GLFW callbacks,
   `onKey` forwards `GLFW_RELEASE`, new `onMouseButton`.
 - `src/lua/ffi/Utility_FFI.cpp` / `.h` -- `setMousePosition`, `mouseX()`/`mouseY()` Lua globals.

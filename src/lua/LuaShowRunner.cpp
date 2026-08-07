@@ -5,6 +5,7 @@
 #include "SuperColliderManager.hpp"
 #include "SuperColliderManager_FFI.h"
 #include "Utility_FFI.h"
+#include <GLFW/glfw3.h>
 #include <iostream>
 #include <string>
 
@@ -170,6 +171,15 @@ void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   m_keyboardParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
+
+  // Every other key reaches the cue as a "key" event, so say once which ones do
+  // not. Without this a cue binding a trigger to a claimed key just never fires,
+  // and nothing anywhere says why. Printed at load, not per keystroke.
+  if (m_keyboardParser.hasMappings())
+  {
+    std::cout << "\033[1;32mKeyboard reserved for cue nav: " << m_keyboardParser.describeMappings()
+              << "\033[0m" << std::endl;
+  }
 }
 
 bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
@@ -225,6 +235,104 @@ bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
   }
 
   return false;
+}
+
+bool LuaShowRunner::isReservedKey(int glfwKey) const
+{
+  return m_keyboardParser.isReserved(glfwKey);
+}
+
+namespace
+{
+// Shared by the key and mouse event bundles: modifier state as an int bitmask
+// plus named flags, since picking bits apart in Lua is more friction than it is
+// worth for something this small.
+void addModifiers(MapOSC &bundle, const std::string &prefix, int mods)
+{
+  bundle.addMessage(prefix + "/mods", mods);
+  bundle.addMessage(prefix + "/shift", (mods & GLFW_MOD_SHIFT) ? 1 : 0);
+  bundle.addMessage(prefix + "/ctrl", (mods & GLFW_MOD_CONTROL) ? 1 : 0);
+  bundle.addMessage(prefix + "/alt", (mods & GLFW_MOD_ALT) ? 1 : 0);
+  bundle.addMessage(prefix + "/cmd", (mods & GLFW_MOD_SUPER) ? 1 : 0);
+}
+} // namespace
+
+void LuaShowRunner::keyToLua(int glfwKey, int action, int mods)
+{
+  MapOSC toSend;
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+    MapOSC key_event;
+    key_event.addMessage("/key/code", glfwKey);
+    key_event.addMessage("/key/name", KeyboardParser::glfwKeyToName(glfwKey));
+    key_event.addMessage("/key/state", action == GLFW_PRESS ? 1 : 0);
+    addModifiers(key_event, "/key", mods);
+
+    // Snapshot of the latest analysis data (lock-free), same as the MIDI path:
+    // a cue reacting to a keystroke still wants the current frame's CV data.
+    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+    AnalysisData localData = *analysisSnapshot;
+    // Use shared members to prevent dangling pointers in Lua
+    m_sharedSafeEvent = key_event;
+    m_sharedSafeOutput.clear();
+    m_sharedSafeAnalysisData = localData;
+
+    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "key");
+
+    if (!m_sharedSafeOutput.getMap().empty())
+      toSend = m_sharedSafeOutput;
+  }
+
+  sendOutput(toSend);
+}
+
+void LuaShowRunner::mouseToLua(int button, int action, int mods, double nx, double ny, double px,
+                               double py)
+{
+  MapOSC toSend;
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+    MapOSC mouse_event;
+    mouse_event.addMessage("/mouse/button", button);
+    switch (button)
+    {
+    case GLFW_MOUSE_BUTTON_LEFT:
+      mouse_event.addMessage("/mouse/name", std::string("left"));
+      break;
+    case GLFW_MOUSE_BUTTON_RIGHT:
+      mouse_event.addMessage("/mouse/name", std::string("right"));
+      break;
+    case GLFW_MOUSE_BUTTON_MIDDLE:
+      mouse_event.addMessage("/mouse/name", std::string("middle"));
+      break;
+    default:
+      mouse_event.addMessage("/mouse/name", "button_" + std::to_string(button));
+      break;
+    }
+    mouse_event.addMessage("/mouse/state", action == GLFW_PRESS ? 1 : 0);
+    // Normalized is what mapping code almost always wants; pixels are kept
+    // alongside for anything addressing the camera image directly.
+    mouse_event.addMessage("/mouse/x", (float)nx);
+    mouse_event.addMessage("/mouse/y", (float)ny);
+    mouse_event.addMessage("/mouse/px", (float)px);
+    mouse_event.addMessage("/mouse/py", (float)py);
+    addModifiers(mouse_event, "/mouse", mods);
+
+    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
+    AnalysisData localData = *analysisSnapshot;
+    m_sharedSafeEvent = mouse_event;
+    m_sharedSafeOutput.clear();
+    m_sharedSafeAnalysisData = localData;
+
+    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "mouse");
+
+    if (!m_sharedSafeOutput.getMap().empty())
+      toSend = m_sharedSafeOutput;
+  }
+
+  sendOutput(toSend);
 }
 
 // --- Public API Methods ---

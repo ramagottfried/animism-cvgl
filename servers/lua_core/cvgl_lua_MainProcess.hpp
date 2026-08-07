@@ -42,6 +42,25 @@ private:
   void onKey(int key, int scancode, int action, int mods);
   static void KeyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
+  void onMouseButton(int button, int action, int mods);
+  static void MouseButtonCallback(GLFWwindow *window, int button, int action, int mods);
+
+  // Cursor position is stored, not dispatched -- see Utility_FFI::setMousePosition.
+  static void CursorPosCallback(GLFWwindow *window, double xpos, double ypos);
+
+  // Window-level shortcuts (fullscreen, quit, capture, inspector). Claimed the
+  // same way keyboard_map.lua's keys are, so they never reach a cue either.
+  bool isAppShortcut(int key, int mods) const;
+  bool handleAppShortcut(int key, int mods);
+
+  // Cursor position normalized 0-1 over the window, as both the poll store and
+  // the click event report it.
+  void normalizedCursor(double px, double py, double &nx, double &ny);
+
+  // Registers key/mouse callbacks on the window. Called from whichever branch of
+  // init() ends up creating it.
+  void installInputCallbacks();
+
   // --- Thread Callbacks & Processing ---
 
   void receivedBundle(MapOSC &b) override;

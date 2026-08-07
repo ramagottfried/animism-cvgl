@@ -1,12 +1,43 @@
 #include "Utility_FFI.h"
+#include <atomic>
 #include <iostream>
 #include <string>
 #include <unordered_map>
+
+namespace
+{
+// Written by the GLFW cursor callback (main thread), read by whichever thread is
+// driving a cue tick. Two atomics, no lock, no Lua call on the write side.
+std::atomic<double> g_mouse_x{0.0};
+std::atomic<double> g_mouse_y{0.0};
+} // namespace
+
+void Utility_FFI::setMousePosition(double x, double y)
+{
+  g_mouse_x.store(x, std::memory_order_relaxed);
+  g_mouse_y.store(y, std::memory_order_relaxed);
+}
 
 void Utility_FFI::init(lua_State *L)
 {
   // Register the printc function globally
   lua_register(L, "printc", lua_printc);
+
+  // Cursor position, polled rather than pushed -- see Utility_FFI.h.
+  lua_register(L, "mouseX", lua_mouseX);
+  lua_register(L, "mouseY", lua_mouseY);
+}
+
+int Utility_FFI::lua_mouseX(lua_State *L)
+{
+  lua_pushnumber(L, g_mouse_x.load(std::memory_order_relaxed));
+  return 1;
+}
+
+int Utility_FFI::lua_mouseY(lua_State *L)
+{
+  lua_pushnumber(L, g_mouse_y.load(std::memory_order_relaxed));
+  return 1;
 }
 
 int Utility_FFI::lua_printc(lua_State *L)

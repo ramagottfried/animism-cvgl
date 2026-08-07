@@ -7,6 +7,21 @@ class Utility_FFI
 public:
   static void init(lua_State *L);
 
+  /**
+   * Latest cursor position, normalized 0-1 over the window (y measured from the
+   * top, as GLFW reports it). Written from the GLFW cursor callback and read by
+   * Lua's mouseX()/mouseY().
+   *
+   * Continuous mouse position is deliberately poll-only: the cursor callback can
+   * fire faster than the frame rate, and driving a cue tick per movement would
+   * spend a Lua call on data nothing may be reading. Storing two atomics costs
+   * the same whether or not any cue polls them. Discrete clicks are a different
+   * matter and do dispatch -- see LuaShowRunner::mouseToLua.
+   */
+  static void setMousePosition(double x, double y);
+
 private:
   static int lua_printc(lua_State *L);
+  static int lua_mouseX(lua_State *L);
+  static int lua_mouseY(lua_State *L);
 };

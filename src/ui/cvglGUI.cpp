@@ -55,6 +55,16 @@ void cvglGUI::init(GLFWwindow* window)
     m_initialized = true;
 }
 
+bool cvglGUI::wantsKeyboard() const
+{
+    return m_initialized && ImGui::GetIO().WantCaptureKeyboard;
+}
+
+bool cvglGUI::wantsMouse() const
+{
+    return m_initialized && ImGui::GetIO().WantCaptureMouse;
+}
+
 void cvglGUI::shutdown()
 {
     if (m_initialized) {

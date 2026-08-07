@@ -7,6 +7,7 @@
 
 // Core CVGL includes
 #include "IControllable.hpp"
+#include "Utility_FFI.h"
 #include "cvglScene.hpp"
 
 // Camera provider headers
@@ -132,8 +133,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
         context.setupWindow(cam->getWidth(), cam->getHeight());
         m_use_camera_id = id_counter;
         window_is_setup = true;
-        glfwSetWindowUserPointer(context.getWindow(), this);
-        glfwSetKeyCallback(context.getWindow(), KeyCallback);
+        installInputCallbacks();
       }
       cam->start();
     }
@@ -145,8 +145,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
     context.setupWindow(1280, 720);
     window_is_setup = true;
-    glfwSetWindowUserPointer(context.getWindow(), this);
-    glfwSetKeyCallback(context.getWindow(), KeyCallback);
+    installInputCallbacks();
   }
 
   m_scene = std::make_unique<cvglScene>();
@@ -889,6 +888,23 @@ void cvgl_lua_MainProcess::draw()
 }
 
 // --- Input Handling ---
+void cvgl_lua_MainProcess::installInputCallbacks()
+{
+  glfwSetWindowUserPointer(context.getWindow(), this);
+  glfwSetKeyCallback(context.getWindow(), KeyCallback);
+  glfwSetMouseButtonCallback(context.getWindow(), MouseButtonCallback);
+  glfwSetCursorPosCallback(context.getWindow(), CursorPosCallback);
+
+  // Seed the poll store: the cursor callback does not fire until the mouse
+  // actually moves over the window, and until then mouseX()/mouseY() would
+  // report 0,0 rather than where the cursor really is.
+  double px = 0.0, py = 0.0;
+  glfwGetCursorPos(context.getWindow(), &px, &py);
+  double nx = 0.0, ny = 0.0;
+  normalizedCursor(px, py, nx, ny);
+  Utility_FFI::setMousePosition(nx, ny);
+}
+
 void cvgl_lua_MainProcess::KeyCallback(GLFWwindow *window, int key, int scancode, int action,
                                        int mods)
 {
@@ -899,39 +915,123 @@ void cvgl_lua_MainProcess::KeyCallback(GLFWwindow *window, int key, int scancode
   }
 }
 
+void cvgl_lua_MainProcess::MouseButtonCallback(GLFWwindow *window, int button, int action, int mods)
+{
+  auto *app = static_cast<cvgl_lua_MainProcess *>(glfwGetWindowUserPointer(window));
+  if (app)
+  {
+    app->onMouseButton(button, action, mods);
+  }
+}
+
+void cvgl_lua_MainProcess::CursorPosCallback(GLFWwindow *window, double xpos, double ypos)
+{
+  auto *app = static_cast<cvgl_lua_MainProcess *>(glfwGetWindowUserPointer(window));
+  if (!app)
+    return;
+
+  // Store only -- no Lua call. This fires faster than the frame rate during a
+  // drag, and cues read it when they tick (see Utility_FFI::setMousePosition).
+  double nx = 0.0, ny = 0.0;
+  app->normalizedCursor(xpos, ypos, nx, ny);
+  Utility_FFI::setMousePosition(nx, ny);
+}
+
+void cvgl_lua_MainProcess::normalizedCursor(double px, double py, double &nx, double &ny)
+{
+  int w = 0, h = 0;
+  glfwGetWindowSize(context.getWindow(), &w, &h);
+  // Read per call rather than cached: fullscreen toggling (F/W below) resizes
+  // the window, and a stale size would quietly skew every subsequent position.
+  nx = (w > 0) ? (px / (double)w) : 0.0;
+  ny = (h > 0) ? (py / (double)h) : 0.0;
+}
+
+bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const
+{
+  switch (key)
+  {
+  case GLFW_KEY_C:
+  case GLFW_KEY_F:
+  case GLFW_KEY_W:
+  case GLFW_KEY_ESCAPE:
+    return true;
+  case GLFW_KEY_A:
+    // Only the Cmd chord is claimed; a bare "a" is a cue's to use.
+    return (mods & GLFW_MOD_SUPER) != 0;
+  default:
+    return false;
+  }
+}
+
+bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
+{
+  switch (key)
+  {
+  case GLFW_KEY_C:
+    captureFrame(m_use_camera_id);
+    return true;
+  case GLFW_KEY_A:
+    if (mods & GLFW_MOD_SUPER)
+    {
+      m_gui.m_show_inspector = !m_gui.m_show_inspector;
+      return true;
+    }
+    return false;
+  case GLFW_KEY_F:
+    context.enterFullScreen();
+    return true;
+  case GLFW_KEY_W:
+    context.exitFullScreen();
+    return true;
+  case GLFW_KEY_ESCAPE:
+    glfwSetWindowShouldClose(context.getWindow(), true);
+    return true;
+  }
+  return false;
+}
+
 void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
 {
-  if (action == GLFW_PRESS)
-  {
-    // First try configured keyboard shortcuts via LuaShowRunner
-    if (m_show_runner && m_show_runner->processKeyPress(key, mods))
-    {
-      return; // Action was handled by configured shortcut
-    }
+  // Auto-repeat is not trigger data -- holding a key would otherwise flood the
+  // cue with presses that no finger actually made.
+  if (action == GLFW_REPEAT)
+    return;
 
-    // Fall back to hardcoded shortcuts
-    switch (key)
+  // Reserved keys are eaten on release as well as press, so a cue never sees a
+  // release with no matching press. Checked before acting, since the cue-nav
+  // actions below tear down the very cue the event would have gone to.
+  bool reserved = (m_show_runner && m_show_runner->isReservedKey(key)) || isAppShortcut(key, mods);
+
+  if (reserved)
+  {
+    if (action == GLFW_PRESS)
     {
-    case GLFW_KEY_C:
-      captureFrame(m_use_camera_id);
-      break;
-    case GLFW_KEY_A:
-      if (mods & GLFW_MOD_SUPER)
-      {
-        m_gui.m_show_inspector = !m_gui.m_show_inspector;
-      }
-      break;
-    case GLFW_KEY_F:
-      context.enterFullScreen();
-      break;
-    case GLFW_KEY_W:
-      context.exitFullScreen();
-      break;
-    case GLFW_KEY_ESCAPE:
-      glfwSetWindowShouldClose(context.getWindow(), true);
-      break;
+      if (m_show_runner && m_show_runner->processKeyPress(key, mods))
+        return;
+      handleAppShortcut(key, mods);
     }
+    return;
   }
+
+  // Everything else is the cue's, press and release alike -- unless the
+  // inspector is being typed into, where the keystroke is an edit, not a cue.
+  if (m_show_runner && !m_gui.wantsKeyboard())
+    m_show_runner->keyToLua(key, action, mods);
+}
+
+void cvgl_lua_MainProcess::onMouseButton(int button, int action, int mods)
+{
+  // A click on an inspector widget is aimed at the GUI, not the show.
+  if (!m_show_runner || m_gui.wantsMouse())
+    return;
+
+  double px = 0.0, py = 0.0;
+  glfwGetCursorPos(context.getWindow(), &px, &py);
+  double nx = 0.0, ny = 0.0;
+  normalizedCursor(px, py, nx, ny);
+
+  m_show_runner->mouseToLua(button, action, mods, nx, ny, px, py);
 }
 
 // --- Helper Methods ---
