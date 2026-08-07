@@ -112,6 +112,19 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 ~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf];
 ~reloadSynths = { |names| ~serverFramework.loadSynths(~synthPath, names ? ~synthList) };
 
+// Where this project lives, for writing the synth control manifest below.
+// Captured at FILE scope on purpose: thisProcess.nowExecutingPath is nil when
+// you evaluate a selection in the IDE, so computing it inside ~bootServer would
+// work headless and silently fail interactively.
+~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname }
+    ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
+
+// Regenerate whenever SynthDefs change, without a full boot:
+//     ~reloadSynths.(); ~writeControls.();
+~writeControls = {
+    ~serverFramework.writeSynthControls(~projDir +/+ "synth_controls.lua", ~synthList)
+};
+
 ~bootServer = {
     m.waitForBoot({
         m.freeAll;
@@ -150,6 +163,11 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
         ~reloadSynths.();
         m.sync;
+
+        // Export what the SynthDefs actually accept, so lib/sc.lua can check
+        // the argument names cues send. Written every boot, so it always
+        // describes the server that is running.
+        ~writeControls.();
 
         // persistent processes -- fixed Node IDs so Lua can control them blindly
         // without knowing the dynamic ID (see id_bus_defs)

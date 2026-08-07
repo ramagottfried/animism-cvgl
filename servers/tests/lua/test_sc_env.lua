@@ -358,6 +358,66 @@ for _ = 1, 5 do sc_lib.set_persistent(outL, { key = "granu_ghost", args = { amp 
 check("repeat warnings for the same key are suppressed", outL:find("/n_set$"), nil)
 
 -- ---------------------------------------------------------------------------
+print("\n=== SynthDef argument checking ===")
+-- ---------------------------------------------------------------------------
+
+-- Capture printc output so the warnings can be asserted rather than eyeballed.
+local warnings = {}
+local real_printc = printc
+printc = function(_, msg) warnings[#warnings + 1] = msg end
+local function last_warning() return warnings[#warnings] end
+
+sc_lib.set_synth_controls({
+    sineSlider = {
+        dur = {}, ampOffset = {}, freqTimeBuf = {}, freqValBuf = {}, auxAmpBuf = {},
+    },
+})
+
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, ampOffset = 0.5 } })
+check("valid args produce no warning", #warnings, 0)
+
+-- The real bug this exists for: an arg the SynthDef does not have.
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, freqSlideBuf = { 1, 0 } } })
+check("unknown arg warns", last_warning() ~= nil and
+    last_warning():find("no arg 'freqSlideBuf'") ~= nil, true)
+check("the warning lists what the synth does accept",
+    last_warning():find("known: ") ~= nil, true)
+
+-- Warn once per (def, arg), not per spawn: these run in per-contour loops.
+warnings = {}
+for _ = 1, 5 do
+    sc = newPool()
+    sc_lib.spawn(newOut(), { def = "sineSlider", args = { freqSlideBuf = { 1, 0 } } })
+end
+check("repeat offences warn only once", #warnings, 0)
+
+-- env expansion happens first, so the check sees the real buffer names.
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "sineSlider",
+    args = { freqEnv = sc_lib.env({ x = { 0, 1 }, y = { 1, 0 } }) } })
+check("expanded env pairs are recognised", #warnings, 0)
+
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "sineSlidr", args = { dur = 0.3 } })
+check("misspelled SynthDef warns", last_warning() ~= nil and
+    last_warning():find("no SynthDef 'sineSlidr'") ~= nil, true)
+
+-- No manifest must mean no checking, not an error -- a fresh checkout has none.
+sc_lib.set_synth_controls(nil)
+sc = newPool()
+warnings = {}
+local n = sc_lib.spawn(newOut(), { def = "anything", args = { whatever = 1 } })
+check("without a manifest, spawn still works", n ~= nil, true)
+
+printc = real_printc
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

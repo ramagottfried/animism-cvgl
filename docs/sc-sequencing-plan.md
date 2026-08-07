@@ -702,6 +702,52 @@ the voice group on cue transition is a one-line change if that turns out to be w
 
 ---
 
+## 7. SynthDef argument contract
+
+**Status: DONE.** Generator in `ServerFramework.writeSynthControls`, manifest at
+`proj/<name>/synth_controls.lua`, check in `lib/sc.lua`.
+
+### Problem
+
+Nothing validates `s_new` argument names. scsynth ignores an argument a SynthDef does not have —
+no error, no reply, and on the Lua side a pooled buffer is consumed to set a parameter that does not
+exist. The SC and Lua sides are coupled entirely by hand, and the only symptom is that the sound is
+subtly not what the cue says it is.
+
+### Findings on first run
+
+Scanning the existing cues against the generated manifest found **four argument names that have
+never done anything**:
+
+| cue | sends | `sineSlider` actually has |
+|---|---|---|
+| `sc-1.lua:85, 88, 108` | `fScale`, `fOffset` | `freqScale`, `freqOffset` |
+| `sc-1.lua:86, 89, 109, 153` | `aScale`, `aOffset` | `ampScale`, `ampOffset` |
+| `sc-2.lua:146`, `sc-3.lua:147` | `aScale` | `ampScale` |
+
+`sc-1.lua:88` reads `fOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000)` — a mapping
+from vertical position to pitch that has been silently discarded. **Not fixed here**: renaming them
+changes the sound, which is a musical decision, not a mechanical one.
+
+### Design
+
+- **Generated, not hand-maintained**, and rewritten on every boot from `SynthDescLib`, so it cannot
+  drift from the running server. `~reloadSynths.(); ~writeControls.();` refreshes it without a boot.
+- **Lua, not JSON** — the only consumer is Lua and LuaJIT has no JSON parser. Every key is emitted
+  as `["name"]`, because `reverb` has an argument called `in` and the first version of the file
+  would not parse.
+- **Checked after `env` expansion**, so the names checked are the ones scsynth sees
+  (`freqTimeBuf`, not `freqEnv`).
+- **Warned once per `(def, arg)`** — these run in per-contour loops at frame rate. Measured 3.6ns
+  per `resolve_args` call, roughly a thousandth of the FFI call and `/b_setn` already in that
+  function.
+- **Fails open.** No manifest means no checking and one note saying so, so a fresh checkout works.
+
+`set_persistent` is not covered: it takes a `node_id`, not a `def`. Tracking which def each node was
+spawned with would fix that, and is the obvious next step if it turns out to matter.
+
+---
+
 ## 4. Retire the unused demand engine
 
 **Priority: low.** Housekeeping.

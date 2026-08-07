@@ -573,11 +573,13 @@ Anything order-dependent must be sent as separate bundles or go through `lib/sc.
 on sustain will legitimately hit unknown keys after a cue change, having never seen the note-on for
 contours already being tracked, so `lib/sc.lua` reports these once per key rather than per frame.
 
-**SynthDef arguments and cue code are coupled by hand.** Cue Lua shapes `s_new`/`n_set` messages to
-match whatever SynthDefs are currently loaded in sclang; nothing checks them against each other, and
-a renamed argument is simply ignored by the server. The migration to `sc_lib.env` found
-`freqSlideBuf`/`ampSlideBuf` being sent to `sineSlider`, which has no such arguments — each was
-consuming a pool buffer to set a parameter that did not exist.
+**SynthDef arguments and cue code are coupled by hand — but now checked.** scsynth ignores an
+`s_new`/`n_set` argument a SynthDef does not have: no error, no reply, and on the Lua side a pooled
+buffer consumed to set a parameter that does not exist. `ServerFramework.writeSynthControls` exports
+what the loaded SynthDefs accept to `proj/<name>/synth_controls.lua` on every boot, and `lib/sc.lua`
+warns once per `(def, arg)` for anything unknown. It caught `fOffset`/`fScale`/`aOffset`/`aScale` in
+`sc-1.lua` (the synth has `freqOffset`/`freqScale`/`ampOffset`/`ampScale`) on its first run — one of
+them a CV-to-pitch mapping that had never had any effect. See `docs/sc-sequencing-plan.md` item 7.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.

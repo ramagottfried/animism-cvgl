@@ -217,6 +217,10 @@ Rules when writing cue code:
   app quits.
 - **New spawn/set paths go through `M.resolve_args(output, node_id, args)`**, or envelope
   termination and buffer ownership get bypassed.
+- **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated
+  on every SC boot from the loaded SynthDefs; `spawn`/`spawn_persistent` warn once per `(def, arg)`
+  for anything the synth does not have — scsynth ignores such arguments silently. Regenerate after
+  editing a SynthDef with `~reloadSynths.(); ~writeControls.();`. Never edit the manifest by hand.
 
 Check `CHANGELOG.md` before relying on a `lib.sc` signature; several have changed in breaking ways.
 

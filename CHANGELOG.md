@@ -5,6 +5,46 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-07 — sc: SynthDef arguments are checked against the server
+
+scsynth silently ignores an `s_new`/`n_set` argument a SynthDef does not have.
+A typo, or an argument renamed on the SC side, costs a pool buffer and changes
+the sound with no error anywhere. Now caught, named, and pointed at what the
+synth does accept:
+
+```
+[sc.lua] sineSlider has no arg 'fOffset' -- the server will ignore it.
+         known: ampInterp, ampOffset, ampScale, ampTimeBuf, ampValBuf,
+                auxAmpBuf, dur, freqInterp, freqOffset, freqScale, ...
+```
+
+**`proj/<name>/synth_controls.lua` is generated on every server boot** by
+`ServerFramework.writeSynthControls`, from the SynthDefs actually loaded — so it
+cannot drift from the server being talked to. Regenerate without a full boot
+with `~reloadSynths.(); ~writeControls.();`.
+
+`spawn` and `spawn_persistent` check after `env` expansion, so the check sees
+the real buffer names (`freqTimeBuf`, not `freqEnv`). Warned once per
+`(def, arg)`, since these run in per-contour loops at frame rate — measured at
+3.6ns per `resolve_args` call, against an FFI call and a `/b_setn` per buffer arg
+in the same function. Fails open: no manifest, no checking, just a one-time note.
+
+`set_persistent` is **not** checked — it takes a `node_id`, not a `def`, so
+there is nothing to check against without tracking which def each node was
+spawned with.
+
+Lua rather than JSON because the only consumer is Lua and LuaJIT has no built-in
+JSON parser. Note the generator emits `["name"] = ...` for every key: `reverb`
+has an argument called `in`, which is a Lua reserved word and made the first
+version of the file fail to parse.
+
+`M.set_synth_controls(tbl)` overrides the manifest, for tests.
+
+**This found four real bugs on its first run** — see the note in
+`docs/sc-sequencing-plan.md`.
+
+---
+
 ## 2026-08-06 — sc: unknown persistent keys, and reclaiming abandoned spawns
 
 Follow-ups to the two changes below, from running cue 2.

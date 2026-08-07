@@ -361,6 +361,79 @@ function M.configure_pool(count)
     print("[sc.lua] Buffer Pool Configured: " .. pool_size .. " slots")
 end
 
+-- ---------------------------------------------------------------------------
+-- SynthDef argument checking
+--
+-- scsynth silently ignores an s_new/n_set argument a SynthDef does not have.
+-- A typo, or an argument renamed on the SC side, therefore costs a pool buffer
+-- and changes the sound with no error anywhere -- `freqSlideBuf` was being sent
+-- to `sineSlider`, which has no such argument, for a long time before anyone
+-- noticed.
+--
+-- proj/<name>/synth_controls.lua is generated on every server boot from the
+-- SynthDefs actually loaded (ServerFramework.writeSynthControls), so it cannot
+-- drift from the server we are talking to. Fails open: no manifest, no checks.
+-- ---------------------------------------------------------------------------
+local synth_controls = nil          -- nil = not looked up, false = unavailable
+local warned_args = {}
+local warned_defs = {}
+
+local function load_synth_controls()
+    if synth_controls ~= nil then return synth_controls or nil end
+    -- Cleared first so a regenerated manifest is picked up on the next reload
+    -- of this module, rather than being pinned for the life of the process.
+    package.loaded["synth_controls"] = nil
+    local ok, res = pcall(require, "synth_controls")
+    synth_controls = (ok and type(res) == "table") and res or false
+    if not synth_controls then
+        printc("yellow", "[sc.lua] no synth_controls.lua on the package path -- "
+            .. "SynthDef argument names are NOT being checked. Boot the SC server to generate it.")
+    end
+    return synth_controls or nil
+end
+
+--- Overrides the generated manifest. For tests, and for anything that wants to
+--- supply the table from somewhere other than the package path.
+function M.set_synth_controls(tbl)
+    synth_controls = tbl or false
+    warned_args = {}
+    warned_defs = {}
+end
+
+--- Warns once per (def, arg) about arguments the SynthDef does not have.
+--- Cheap enough to leave on: ~4ns per spawn, against an FFI call and a /b_setn
+--- per buffer arg in the same function.
+local function check_args(def, arg_map)
+    local all = load_synth_controls()
+    if not all then return end
+
+    local spec = all[def]
+    if not spec then
+        if not warned_defs[def] then
+            warned_defs[def] = true
+            printc("red", "[sc.lua] no SynthDef '" .. tostring(def)
+                .. "' in synth_controls.lua -- misspelled, or not in ~synthList on the SC side.")
+        end
+        return
+    end
+
+    local seen = warned_args[def]
+    for k in pairs(arg_map) do
+        if spec[k] == nil then
+            if not seen then seen = {}; warned_args[def] = seen end
+            if not seen[k] then
+                seen[k] = true
+                local known = {}
+                for name in pairs(spec) do known[#known + 1] = name end
+                table.sort(known)
+                printc("red", "[sc.lua] " .. def .. " has no arg '" .. tostring(k)
+                    .. "' -- the server will ignore it.\n         known: "
+                    .. table.concat(known, ", "))
+            end
+        end
+    end
+end
+
 --- THE single place a pooled buffer is written. Every spawn/set path goes
 --- through here so that termination, ownership and bundling stay consistent.
 --- @return number|nil buf_id, boolean is_new
@@ -483,6 +556,10 @@ function M.spawn(output, params)
         return nil
     end
 
+    -- After expansion, so this sees the real names (freqTimeBuf/freqValBuf,
+    -- not freqEnv) -- which is the level scsynth actually checks against.
+    check_args(synth_name, final_args)
+
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then
         for k, v in pairs(params.buffers) do
@@ -560,6 +637,8 @@ function M.spawn_persistent(output, params)
         sc:clearPersistentID(key)
         return nil, false
     end
+
+    check_args(synth_def, final_args)
 
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or voice_group() }
     for k, v in pairs(final_args) do
