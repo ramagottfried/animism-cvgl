@@ -278,4 +278,29 @@ x.set( \sel, 3);
 x.set( \aMin, 1.3, \aMax, 1.5);
 x.set( \res, 1.0);
 
+// ---------------------------------------------------------------------------
+// noiseSynth -- mouse test against the SeqLib phrase-system version
+// (synths/noiseSynth.scd), via MouseTestLib rather than embedding
+// MouseX/MouseY in the def. See MouseTestLib.scd for why.
+// ---------------------------------------------------------------------------
+(~libPath +/+ "MouseTestLib.scd").load;
+~reloadSynths.([\noiseSynth]);   // not in ~synthList yet -- one-off load
+g = Group.basicNew(m, ~voiceGroupID); // the app's voice group, see quick_cmds.scd
+
+// loop:1 so the phrase driver's gate never drops (no doneAction fires);
+// ampOffset:0.3 because its default scale is 1 against the null buffer,
+// i.e. silent until you pass an offset -- see MouseTestLib.scd header.
+// x -> henonFreqOffset (Henon chaos osc freq), y -> downSampOffset (Latch/
+// downsample rate), matching the original SeqSynths.scd scratch ranges.
+(
+~mt = ~mouseTestLib.test(m, \noiseSynth,
+    \henonFreqOffset, [10, 20000, 1],
+    \downSampOffset,  [100, 10000, 1],
+    extraArgs: [\loop, 1, \ampOffset, 0.3],
+    target: g
+);
+)
+
+~mouseTestLib.stop(~mt);
+
 
