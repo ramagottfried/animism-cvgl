@@ -743,8 +743,16 @@ changes the sound, which is a musical decision, not a mechanical one.
   function.
 - **Fails open.** No manifest means no checking and one note saying so, so a fresh checkout works.
 
-`set_persistent` is not covered: it takes a `node_id`, not a `def`. Tracking which def each node was
-spawned with would fix that, and is the obvious next step if it turns out to matter.
+`set_persistent` is covered by recording the def against the node ID at spawn. Only persistent
+voices are tracked — they are killed explicitly, so the entry can be removed, whereas a transient
+spawn self-frees on `doneAction` and would leave one behind forever. Node IDs are recycled, so
+`spawn` clears any entry for an ID it is handed before using it. The map is lost on module reload,
+which just means checking resumes at the next spawn.
+
+**`rate` is not a type.** It is the *control's* rate, not the meaning of its value: `reverb`'s `in`
+is `rate = "control"` and carries an audio bus number. Bus numbers, buffer numbers and frequencies
+are indistinguishable in the manifest, so it can catch a wrong *name* but never a wrong *kind* of
+value.
 
 ---
 

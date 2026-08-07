@@ -378,6 +378,17 @@ local synth_controls = nil          -- nil = not looked up, false = unavailable
 local warned_args = {}
 local warned_defs = {}
 
+-- node ID -> SynthDef name, remembered at spawn so set_persistent (which is
+-- given a key or a node_id, never a def) can be checked too.
+--
+-- Only persistent voices are tracked, because those are killed explicitly and
+-- so can be un-tracked; a transient spawn self-frees on doneAction and would
+-- leave an entry behind forever. Node IDs are recycled, so a stale entry could
+-- mislabel a later node -- spawn() therefore clears any entry for an ID it is
+-- handed. Lost on module reload, which just means checking resumes when the
+-- next voice spawns.
+local node_defs = {}
+
 local function load_synth_controls()
     if synth_controls ~= nil then return synth_controls or nil end
     -- Cleared first so a regenerated manifest is picked up on the next reload
@@ -388,6 +399,14 @@ local function load_synth_controls()
     if not synth_controls then
         printc("yellow", "[sc.lua] no synth_controls.lua on the package path -- "
             .. "SynthDef argument names are NOT being checked. Boot the SC server to generate it.")
+    else
+        -- Say so positively too. Otherwise "I see no warnings" is ambiguous
+        -- between "nothing is wrong" and "checking never ran".
+        local n, names = 0, {}
+        for name in pairs(synth_controls) do n = n + 1; names[#names + 1] = name end
+        table.sort(names)
+        printc("green", "[sc.lua] checking SynthDef args against synth_controls.lua ("
+            .. n .. " defs: " .. table.concat(names, ", ") .. ")")
     end
     return synth_controls or nil
 end
@@ -398,6 +417,7 @@ function M.set_synth_controls(tbl)
     synth_controls = tbl or false
     warned_args = {}
     warned_defs = {}
+    node_defs = {}
 end
 
 --- Warns once per (def, arg) about arguments the SynthDef does not have.
@@ -537,6 +557,10 @@ function M.spawn(output, params)
         we_allocated = true
     end
 
+    -- Node IDs are recycled. If this one used to belong to a persistent voice,
+    -- drop the old association rather than letting it mislabel this synth.
+    node_defs[node_id] = nil
+
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
     -- bufnum lands in the /s_new args.
@@ -640,6 +664,10 @@ function M.spawn_persistent(output, params)
 
     check_args(synth_def, final_args)
 
+    -- Remembered so set_persistent, which only ever sees a key or a node ID,
+    -- can be checked against the same SynthDef.
+    node_defs[node_id] = synth_def
+
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or voice_group() }
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
@@ -673,6 +701,12 @@ function M.set_persistent(output, params)
     -- /n_set -- the synth is already pointing at the right bufnum. A tick that
     -- only rewrites buffer contents therefore sends no /n_set at all.
     local set_args, has_args = M.resolve_args(output, node_id, params.args)
+
+    -- The def is not passed here, but spawn_persistent recorded it against this
+    -- node ID. Absent (a hand-supplied node_id like the static reverb, or after
+    -- a module reload) simply means no check, not a warning.
+    local def = node_defs[node_id]
+    if def then check_args(def, set_args) end
 
     if has_args then
         local set_msg = { prefix("/n_set"), node_id }
@@ -709,6 +743,7 @@ function M.kill(output, id)
         -- Clean up client-side persistence immediately
         sc:clearPersistentID(id)
     end
+    node_defs[node_id] = nil
     output:add(prefix("/n_free"), node_id)
 end
 

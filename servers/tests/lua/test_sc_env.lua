@@ -408,6 +408,33 @@ sc_lib.spawn(newOut(), { def = "sineSlidr", args = { dur = 0.3 } })
 check("misspelled SynthDef warns", last_warning() ~= nil and
     last_warning():find("no SynthDef 'sineSlidr'") ~= nil, true)
 
+-- set_persistent is given a key, never a def -- but spawn_persistent recorded
+-- which def that node is, so the update path is checked against the same synth.
+sc = newPool()
+sc.persistentID = function() return 5001, true end
+warnings = {}
+sc_lib.spawn_persistent(newOut(), { key = "s1", def = "sineSlider", args = { dur = 0.3 } })
+check("spawn_persistent with valid args is quiet", #warnings, 0)
+
+sc.persistentID = function() return 5001, false end   -- now it exists
+sc_lib.set_persistent(newOut(), { key = "s1", args = { aOffset = 0.5 } })
+check("set_persistent catches a bad arg via the remembered def",
+    last_warning() ~= nil and last_warning():find("no arg 'aOffset'") ~= nil, true)
+
+-- A node we never spawned (the static reverb, say) has no recorded def, and
+-- that must mean "no check", not a warning.
+warnings = {}
+sc_lib.set_persistent(newOut(), { node_id = 2000, args = { anything = 1 } })
+check("unknown node_id is not warned about", #warnings, 0)
+
+-- Node IDs are recycled; a plain spawn onto a reused ID must drop the old def.
+sc = newPool()
+sc.nextID = function() return 5001 end
+warnings = {}
+sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.1 } })
+sc_lib.set_persistent(newOut(), { node_id = 5001, args = { aOffset = 0.5 } })
+check("a recycled node ID drops the stale def", #warnings, 0)
+
 -- No manifest must mean no checking, not an error -- a fresh checkout has none.
 sc_lib.set_synth_controls(nil)
 sc = newPool()

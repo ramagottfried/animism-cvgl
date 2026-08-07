@@ -29,9 +29,24 @@ the real buffer names (`freqTimeBuf`, not `freqEnv`). Warned once per
 3.6ns per `resolve_args` call, against an FFI call and a `/b_setn` per buffer arg
 in the same function. Fails open: no manifest, no checking, just a one-time note.
 
-`set_persistent` is **not** checked — it takes a `node_id`, not a `def`, so
-there is nothing to check against without tracking which def each node was
-spawned with.
+`set_persistent` is checked too: `spawn_persistent` records the def against the
+node ID, and `set_persistent` looks it up. Only persistent voices are tracked
+(they are killed explicitly, so the entry can be removed); a plain `spawn`
+clears any stale entry for the ID it is handed, since node IDs are recycled. A
+node with no recorded def — a hand-supplied `node_id` like the static reverb, or
+anything after a module reload — is simply not checked.
+
+`sc.lua` says at load which state it is in, so "no warnings" is not ambiguous
+between "nothing wrong" and "checking never ran":
+
+```
+[sc.lua] checking SynthDef args against synth_controls.lua
+         (4 defs: bufPlayer, granubuf, reverb, sineSlider)
+```
+
+Note `rate` in the manifest is the *control's* rate, not the meaning of its
+value. `reverb`'s `in` is `rate = "control"` and carries an audio bus number;
+buffer numbers, bus numbers and frequencies are indistinguishable there.
 
 Lua rather than JSON because the only consumer is Lua and LuaJIT has no built-in
 JSON parser. Note the generator emits `["name"] = ...` for every key: `reverb`
