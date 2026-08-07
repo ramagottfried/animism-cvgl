@@ -469,7 +469,7 @@ return {
 
 ---
 
-## 9. Lua Library Structure (`lua-lib/`)
+## 9. Lua Library (`lua-lib/`) and SuperCollider Integration
 
 The shared Lua library provides utilities and input mappings:
 
@@ -543,6 +543,48 @@ be wiped.
 
 Full analysis, measurements and open items: `docs/sc-sequencing-plan.md`, with the server-side
 assumptions measured in `tests/sc/`.
+
+### Dev notes: SuperCollider gotchas
+
+Things that cost real debugging time. Each one produced silence or wrong sound with no error, which
+is why they are written down rather than left to be rediscovered.
+
+**`osc.send_port` must match `NetAddr.langPort`, and langPort moves.** sclang takes the next free
+port from 57120, so a second instance — the VS Code extension running alongside the IDE, say — lands
+on 57121 and a third on 57122. `config.json` hardcodes one number, so with several instances running
+the app can be talking to a *different* sclang than the one you are typing into. `/getBuffers` goes
+unanswered, the envelope buffer pool never maps, and there is no sound. The boot script prints the
+real value (`Ready -- sclang port: N`); check it, and quit stray instances.
+
+**`/notify` goes to scsynth; `/getBuffers` goes to sclang.** Two different processes, two different
+ports. Sending the pair as one bundle to the general destination means the registration silently
+never happens and `/n_end` never arrives, so node reclamation quietly degrades to the Janitor's
+timeout. `/notify` must also be sent *from the listener socket* — scsynth records the source address
+of the request and replies there, and deregistering from any other socket is refused as "not
+registered", leaking the login until the server restarts.
+
+**`MapOSC` is an `unordered_map`.** Messages inside a single bundle have no guaranteed order.
+Anything order-dependent must be sent as separate bundles or go through `lib/sc.lua`'s
+`/sc/NNNNN/` numeric prefix, which `processSCMessages` sorts before serializing.
+
+**`sc:persistentID(key, false)` answers `{-1, false}` for an unknown key.** It is the *id* that says
+"not found"; the second return is `false` either way. Guards written against the boolean never fire
+— that is how `/n_free -1` reached the server for a while. A cue that spawns on note-on and updates
+on sustain will legitimately hit unknown keys after a cue change, having never seen the note-on for
+contours already being tracked, so `lib/sc.lua` reports these once per key rather than per frame.
+
+**SynthDef arguments and cue code are coupled by hand.** Cue Lua shapes `s_new`/`n_set` messages to
+match whatever SynthDefs are currently loaded in sclang; nothing checks them against each other, and
+a renamed argument is simply ignored by the server. The migration to `sc_lib.env` found
+`freqSlideBuf`/`ampSlideBuf` being sent to `sineSlider`, which has no such arguments — each was
+consuming a pool buffer to set a parameter that did not exist.
+
+**Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
+itself calls into, so shadowing it breaks the module from inside.
+
+**`SeqLib` ships an unused demand-rate engine** (`makeDriver`/`makeParam`, `TDuty`/`Dbufrd`). No
+synth references it; the decision was to generate variation in Lua instead. Retiring it is item 4 of
+the plan.
 
 ## 10. Future Architectural Improvements
 

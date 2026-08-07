@@ -135,24 +135,14 @@ what matters most when making changes:
   `getParameterDefs()`. Adding a new shader = adding a new `ShaderSpec` subclass + registering it
   in `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
   needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it).
-- `SuperColliderManager` — owns SC node/buffer ID pools. Reclamation is driven by `/n_end` from
-  scsynth (`processInputBundle` → `onNodeEnd`), so a synth with `doneAction: 2` releases its ID and
-  linked buffers when it ends. The "Janitor" (`runJanitor`, once per frame) is only a fallback for
-  a *lost* `/n_end`: past `expectedDuration` + a 500ms safety margin it runs the same local cleanup.
-  It does **not** send `/n_free` — nothing server-side is killed, so it can't rescue an actually
-  stuck synth, only stop the client leaking IDs and buffer reservations. The `durationMs` passed to
-  `nextID` therefore just sets that fallback deadline. Exposed to Lua via FFI (`sc:nextID()`,
-  `sc:poolBufferFor()`, etc.). For a node that will never exist server-side — a spawn abandoned
-  because its buffers could not be resolved — no `/n_end` is ever coming, so `sc:releaseNode(id)`
-  runs the same cleanup by hand. Persistent nodes need it most: they are not Janitor-tracked, so
-  nothing else would ever reclaim them.
-  Two buffer allocators, and they are not interchangeable: `poolBufferFor(node, argName)` hands out
-  a **pre-allocated** pool slot owned by that `(node, synth arg)` pair for the node's lifetime, so
-  updates rewrite it in place and it is released on `/n_end`. This is the one cue code uses.
-  `allocBuffer(node)` allocates a fresh bufnum and requires the caller to send `/b_alloc`, which is
-  asynchronous — only for buffers larger than a pool slot (128 frames). The pool is unusable until
-  scsynth reports `/envBufMap`; it says so once, in colour, and reports `pool ready: N slots mapped`
-  when the map completes.
+- `SuperColliderManager` — owns SC node/buffer ID pools, exposed to Lua via FFI (`sc:nextID()`,
+  `sc:poolBufferFor()`, …). Reclamation is driven by `/n_end` from scsynth, so a `doneAction: 2`
+  synth releases its ID and buffers when it ends. Three things to get right, detail in
+  `ARCHITECTURE.md` §2g: the Janitor is a *fallback for a lost `/n_end`* and does **not** send
+  `/n_free`, so it cannot rescue a stuck synth; `poolBufferFor` (owned pre-allocated slot) is what
+  cue code uses, `allocBuffer` (fresh bufnum, async `/b_alloc`) only for buffers over 128 frames;
+  and a node that will never exist server-side gets no `/n_end`, so an abandoned spawn must call
+  `sc:releaseNode(id)` or leak — persistent nodes especially, being untracked by the Janitor.
 - `IControllable` / `ParameterDef` — the pattern subsystems (`cvglScene`, `cvglCV`) implement to
   self-advertise their OSC-controllable parameters at startup, collected into one
   `unordered_map<address, setter>` for O(1) OSC dispatch.
@@ -198,91 +188,35 @@ Two `Sequencer` conventions: event keys beginning with `_` are metadata (`_dur`,
 everything else is your payload; and a `Sequencer` is data while a `Cursor` (`seq:cursor{...}`) is
 a playhead over it, so one sequence can feed several readers independently.
 
-### SuperCollider integration
+### SuperCollider integration (see `ARCHITECTURE.md` §9)
 
-**Where the `.scd` files live.** The reusable library is *outside this repo*, at
-`~/Documents/SuperCollider/`:
+The `.scd` library lives *outside this repo* at `~/Documents/SuperCollider/`; `proj/sc-dev/` holds
+only project-specific parts (`start_sc_server.scd` and friends). It is run by hand in sclang, never
+built by CMake, and the server is started manually — so either boot order has to work. Sequencing is
+split on purpose: `SeqLib` owns micro-timing on the server, Lua owns macro-shape and event dispatch.
+Rationale in `ARCHITECTURE.md` §9, analysis in `docs/sc-sequencing-plan.md`, server-side behavior
+measured in `tests/sc/`.
 
-- `lib/SeqLib.scd` — the sequencing UGen library (see below)
-- `lib/ServerFramework.scd` — generic server plumbing: server creation, the envelope buffer pool
-  (`makeEnvBufPool`), sample loading, CmdPeriod
-- `lib/PanLib.scd`, `lib/SampleManager/`
-- `synths/` — `granubuf.scd`, `sineSlider.scd`, `bufPlayer.scd`, `reverb.scd`
+Rules when writing cue code:
 
-`proj/sc-dev/` holds only the project-specific parts: `start_sc_server.scd` (boot script — sets
-ports/buses/sample path, loads the library and synths), `perc_envs.scd`, `synth-test.scd`,
-`quick_cmds.scd`. `proj/sc-dev/backup/` is an old monolithic snapshot (`SeqSynths.scd`,
-`SeqLib.scd`) kept as reference — **not** the live code.
+- **Go through `lib.sc`.** `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs,
+  Janitor registration, ordered address prefixes and pooled buffers. Hand-written `/sc/NN/s_new` and
+  `/b_setn` bypass the pool and its async-alloc protection. The SynthDef key is **`def`**, not
+  `name`. Bind the module as `sc_lib` — the global `sc` is the FFI manager it calls into.
+- **Breakpoint envelopes go through `sc_lib.env`**, never hand-written `fooTimeBuf`/`fooValBuf`
+  pairs — an unterminated x table silently plays the previous buffer occupant's envelope:
+  ```lua
+  args = { freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} } }  -- -> freqTimeBuf/ValBuf
+  ```
+  `x`/`y` are `lib.vector`-metatabled arrays (`e.y = e.y * 0.8` works); beyond that only `:expand`,
+  `:resample(n, ease)` and `:reverse()` — anything richer belongs in `lib.Sequencer`.
+- **Never pass `group_id = 1`.** `spawn` defaults to `sc:voiceGroup()`; group 1 holds the boot
+  script's persistent fx and is not the app's to clear.
+- **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
+  can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
+  app quits.
+- **New spawn/set paths go through `M.resolve_args(output, node_id, args)`**, or envelope
+  termination and buffer ownership get bypassed.
 
-**Gotcha: `osc.send_port` must match `NetAddr.langPort`, which moves.** sclang takes the next free
-port from 57120, so a second instance (the VS Code extension alongside the IDE, say) lands on 57121,
-a third on 57122. `config.json` hardcodes one number, so with several instances running the app can
-be talking to a *different* sclang than the one you are typing into -- `/getBuffers` goes
-unanswered, the envelope buffer pool never maps, and there is no sound. The boot script prints the
-real value ("Ready -- sclang port: N"); check it against `osc.send_port`, and quit stray instances.
-
-These are edited/executed in SuperCollider (`sclang`) by hand, not compiled by CMake, and the
-server is **started manually**. The app therefore has to tolerate either boot order; it does, and
-prints `Envelope buffer pool ready: N slots mapped` once the handshake completes.
-
-**Sequencing happens in two places, deliberately.** `SeqLib` runs phrases on the server at sample
-rate: `makePhasorDriver` produces a normalized 0–1 phase from `Phasor.ar`/`Sweep.ar`, and each
-parameter is a breakpoint envelope read via `IndexInBetween.ar(xBuf, phase)` → `IndexL.ar(yBuf, i)`
-(`granubuf` runs ten off one phase). So Lua ships a whole *phrase* as buffers in one `s_new` and the
-server owns micro-timing; Lua owns macro-shape and event dispatch, updating offsets from CV
-analysis at frame rate. Client-side latency scheduling (OSC timetags) is deliberately not used —
-the material is video-synced, so nothing is known ahead of time. See `docs/sc-sequencing-plan.md`.
-
-`SeqLib` also ships an unused demand-rate engine (`makeDriver`/`makeParam`, `TDuty`/`Dbufrd`); no
-synth references it, and the decision was to generate variation in Lua instead.
-Cue-side Lua sends OSC `s_new`/`n_set`/buffer messages shaped to match whatever SynthDefs are
-currently loaded there, so changes to a `.scd` SynthDef's arguments must stay in sync with the Lua
-cue code that triggers it.
-
-Send those messages through `lib.sc` rather than by hand: `sc_lib.spawn(output, { def = "...",
-args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled
-buffers for table-valued args. Hand-written `/sc/NN/s_new` and `/b_setn` bypass the buffer pool and
-its async-alloc protection. The SynthDef key is `def`, not `name`. Bind the module as `sc_lib` —
-the global `sc` is the C++/FFI manager the module itself calls into, so shadowing it breaks things.
-
-**Voices go in the voice group, never group 1.** `spawn` defaults `group_id` to `sc:voiceGroup()`
-(`config.json` `osc.voice_group`, default 1500), a group the app owns exclusively at the head of
-group 1. Group 1 is shared with the boot script's persistent fx synths, and `reset()` clears the
-app's group at *startup* — pointed at group 1 (as it was) that deleted the reverb on every launch,
-showing up as silence one launch after the quit that appeared to cause it. The boot script creates
-the group after its own `m.freeAll` and sends `/sc/reset` **last**; sending it first resyncs the app
-against a server that is about to be wiped. Measured in `tests/sc/test_group_topology.scd`.
-
-The group is also freed on a clean quit, so persistent voices (a `granubuf` with `loop = 1` has no
-`doneAction`) don't outlive the app. A missing group is repaired only at startup; if it disappears
-mid-session (a hand-run `m.freeAll` in `quick_cmds.scd` is the way that happens) every spawn fails
-and the app says so in red rather than re-creating it — that state means something removed the
-group and wants looking at. Nothing frees the previous cue's voices on a **cue change** —
-deliberate, so a transition can overlap, but worth knowing when a cue seems to keep sounding.
-
-`spawn_persistent` / `set_persistent` / `kill` resolve a string key through `sc:persistentID(key,
-false)`, which answers `{-1, false}` for an unknown key — it is the **id** that says "not found",
-not the second return, which is `false` either way. A cue whose `update` spawns on note-on and
-updates on sustain will legitimately hit unknown keys after a cue change, since it never saw the
-note-on for contours already being tracked; `lib.sc` reports those once per key rather than per
-frame, and sends nothing.
-
-**Breakpoint envelopes must go through `sc_lib.env`**, never as hand-written `fooTimeBuf` /
-`fooValBuf` pairs:
-
-```lua
-args = { freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} } }  -- expands to freqTimeBuf/ValBuf
-```
-
-Two reasons, both measured (`tests/sc/`, analysis in `docs/sc-sequencing-plan.md`). `IndexInBetween`
-sizes its scan from a buffer's *allocated* length (128 frames), not from how many values `/b_setn`
-wrote, so an x table that stops short of phase 1.0 reads whatever the slot held before — silently
-playing the previous occupant's envelope. And x/y must reach the server in one bundle or a swap can
-be read as new-x-against-old-y. `env` appends the terminator on expansion (not construction, so
-manipulating `x` can't invalidate it) and emits both halves together. `x`/`y` are plain
-`lib.vector`-metatabled arrays, so `e.y = e.y * 0.8` works; only `:expand`, `:resample(n, ease)` and
-`:reverse()` exist beyond that — anything richer belongs in `lib.Sequencer`.
-
-All buffer writes funnel through `M.resolve_args(output, node_id, args)`. Add new spawn/set paths
-there rather than pooling buffers directly, or termination and ownership get bypassed.
+Check `CHANGELOG.md` before relying on a `lib.sc` signature; several have changed in breaking ways.
 
