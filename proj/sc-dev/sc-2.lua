@@ -73,7 +73,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
                         trigRateOffset = 1,
                         ampOffset = lib.scale_clip(analysis:contour_area(idx), 0, 0.25, 0., 1.0),
-                        bufOffset = sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.025, 0., sampleCount) % sampleCount), -- Provide the buffer ID
+                        bufOffset = sc:getSampleBufferIdByIndex(6),--sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.025, 0., sampleCount) % sampleCount), -- Provide the buffer ID
                         rateOffset = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0),
                                             
                         auxAmpBuf = id_bus_defs.mix({ main=1, reverb=0. })
@@ -97,7 +97,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     args = {
                         trigRateOffset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001),
                         ampOffset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0),
-                        rateOffset = lib.scale(analysis:contour_area(idx), 0, 0.25, 10, 1.0),
+                        rateOffset = lib.scale(analysis:contour_area(idx), 0, 0.25, 100, 10.0),
                         auxAmpBuf = id_bus_defs.mix({ main=1, reverb=lib.scale_clip(analysis:elapsed_contour(idx), 0, 5, 0, 0.012) })
 
                     }
