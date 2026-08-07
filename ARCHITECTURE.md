@@ -480,9 +480,17 @@ window-level shortcuts are claimed the same way: `C` (capture frame), `Cmd+A` (i
 `W` (fullscreen), `Esc` (quit). A bare `A` is not claimed — only the `Cmd` chord.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
-at the keyboard, `loadKeyboardMap` prints the claimed set once at boot —
-`Keyboard reserved for cue nav: 1=cue 1, ..., r=reload_cue` — so a cue binding a trigger to a taken
-key finds out by reading one line rather than by wondering why nothing fires.
+at the keyboard, each layer prints what it claims, once, at boot:
+
+```
+Keyboard reserved for cue nav: -=cue_prev, 1=cue 1, ..., ==cue_next, r=reload_cue
+Keyboard reserved by the window: c=capture frame, cmd+a=inspector, f=fullscreen, w=exit fullscreen, esc=quit
+```
+
+Between them that is the complete set of keys a cue will never see, so binding a trigger to a taken
+key is caught by reading two lines rather than by wondering why nothing fires. The window's set
+lives in one table (`kAppShortcuts` in `cvgl_lua_MainProcess.cpp`) that both the claim test and the
+print read from, so the printed list cannot drift from the enforced one.
 
 ### b. MIDI Mappings (`MidiParser`)
 

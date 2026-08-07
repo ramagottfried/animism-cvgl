@@ -888,6 +888,26 @@ void cvgl_lua_MainProcess::draw()
 }
 
 // --- Input Handling ---
+
+namespace
+{
+// The window's own keys, in one place so the claimed set, the membership test
+// and the boot print cannot drift apart. The actions themselves stay in
+// handleAppShortcut -- only what is claimed, and what to call it, lives here.
+struct AppShortcut
+{
+  int key;
+  int requiredMods; // 0 = claimed whatever the modifiers
+  const char *label;
+};
+
+const AppShortcut kAppShortcuts[] = {
+    {GLFW_KEY_C, 0, "c=capture frame"}, {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=inspector"},
+    {GLFW_KEY_F, 0, "f=fullscreen"},    {GLFW_KEY_W, 0, "w=exit fullscreen"},
+    {GLFW_KEY_ESCAPE, 0, "esc=quit"},
+};
+} // namespace
+
 void cvgl_lua_MainProcess::installInputCallbacks()
 {
   glfwSetWindowUserPointer(context.getWindow(), this);
@@ -903,6 +923,18 @@ void cvgl_lua_MainProcess::installInputCallbacks()
   double nx = 0.0, ny = 0.0;
   normalizedCursor(px, py, nx, ny);
   Utility_FFI::setMousePosition(nx, ny);
+
+  // Companion to the cue-nav list LuaShowRunner prints: between them they are
+  // the complete set of keys a cue will never see. Each layer prints what it
+  // claims, so neither has to know about the other's map.
+  std::string claimed;
+  for (const auto &sc : kAppShortcuts)
+  {
+    if (!claimed.empty())
+      claimed += ", ";
+    claimed += sc.label;
+  }
+  std::cout << "\033[1;32mKeyboard reserved by the window: " << claimed << "\033[0m" << std::endl;
 }
 
 void cvgl_lua_MainProcess::KeyCallback(GLFWwindow *window, int key, int scancode, int action,
@@ -949,19 +981,16 @@ void cvgl_lua_MainProcess::normalizedCursor(double px, double py, double &nx, do
 
 bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const
 {
-  switch (key)
+  for (const auto &sc : kAppShortcuts)
   {
-  case GLFW_KEY_C:
-  case GLFW_KEY_F:
-  case GLFW_KEY_W:
-  case GLFW_KEY_ESCAPE:
-    return true;
-  case GLFW_KEY_A:
-    // Only the Cmd chord is claimed; a bare "a" is a cue's to use.
-    return (mods & GLFW_MOD_SUPER) != 0;
-  default:
-    return false;
+    if (sc.key != key)
+      continue;
+    // A shortcut needing a modifier claims only that chord -- a bare "a" stays
+    // the cue's to use, while Cmd+A is the window's.
+    if (sc.requiredMods == 0 || (mods & sc.requiredMods) != 0)
+      return true;
   }
+  return false;
 }
 
 bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
