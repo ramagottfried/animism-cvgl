@@ -600,18 +600,22 @@ problem: no error, no output beyond the welcome banner, exit status 0. Measured:
 | `something.load;` then bare `var q = 1;` | silent |
 | `( var q = 1; ... )` with nothing before it | works |
 
-Consequence for this project: `proj/sc-dev/start_sc_server.scd` has `~bootServer.();` before its
-`( var udpPort = 9999; ... )` block, so it is **IDE-only** — it cannot be run headless as written.
-Commenting that line out is enough to fix it, and costs nothing (on a fresh interpreter
-`~bootServer` is still nil there, so the call is a no-op). The tests in `tests/sc/` avoid `var` at
-file scope entirely and use environment variables instead, since they must load `lib/harness.scd`
+Note the rule is about **file-level** code: a `var` at the top of a function body (`{ |sig| var amp =
+...; }`) is correct and ordinary. Only declarations outside any braces are affected.
+
+Consequence for this project: `proj/sc-dev/start_sc_server.scd` keeps its leading `~bootServer.();`
+**commented out** for exactly this reason — uncommented, it precedes the `( var udpPort = 9999; ... )`
+block and the file is discarded silently. It costs nothing to leave commented: on a fresh interpreter
+`~bootServer` is still nil there, and the block ends by calling it anyway. The tests in `tests/sc/`
+avoid file-level `var` entirely and use environment variables, since they must load `lib/harness.scd`
 first.
 
-Running sclang from a terminal generally — REPL behavior, clean shutdown without orphaning
-`scsynth`, script structure — is written up in the SuperCollider repo at
+Running sclang from a terminal — REPL behavior, clean shutdown without orphaning `scsynth`, script
+structure — is written up in the SuperCollider repo at
 `~/Documents/SuperCollider/running-headless.md`, along with `sclang-run.sh`, a standalone launcher
-that gives a working REPL and a Ctrl-C that shuts down cleanly. Note that plain
-`sclang boot.scd` gives **no REPL at all** — with a file argument sclang never reads stdin.
+that adds a REPL and a Ctrl-C that shuts down cleanly. Note that plain `sclang boot.scd` gives **no
+REPL at all** — with a file argument sclang never reads stdin — and that `~bootServer.()` at the
+prompt re-boots the server without restarting sclang.
 
 None of that is wired into this repo, and deliberately so: `launch_animism.sh` starts the app only.
 Server lifecycle stays a separate, manual thing, for the restart-asymmetry reasons in §10b.

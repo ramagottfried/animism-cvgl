@@ -10,15 +10,21 @@ path, synth load order, persistent synths).
 See lib/SeqSynths.scd for the original monolithic version this was split
 from (kept as reference/backup, untouched).
 
-IDE-ONLY: evaluate the blocks below in SuperCollider. This file cannot be run
-as `sclang start_sc_server.scd` -- the ~bootServer.() call below precedes a
-block with `var` declarations, and sclang requires every `var` to come before
-every other statement in a file. It discards such a file silently: no error,
-no output, exit 0. See ARCHITECTURE.md section 9 dev notes.
+Runs either in the IDE (evaluate the block below) or headless, via the
+SuperCollider repo's sclang-run.sh, which adds a REPL and a Ctrl-C that
+shuts down cleanly.
+
+KEEP the ~bootServer.() below commented out. Uncommented it precedes a block
+with `var` declarations, and sclang requires every `var` to come before every
+other statement in a file -- it then discards the whole file SILENTLY: no
+error, no output, exit 0. It is a no-op on a fresh interpreter anyway (at that
+point ~bootServer is still nil), and the block ends by calling it. Type
+`~bootServer.()` at the prompt to re-boot by hand.
+See ARCHITECTURE.md section 9 dev notes.
 ============================================================================
 */
 
-~bootServer.();
+//~bootServer.();
 
 (
 
