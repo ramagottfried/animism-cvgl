@@ -41,8 +41,8 @@ covered by these two calls.
 (`SCClassLibrary/Common/Control/SkipJack.sc`) is the SC idiom for a periodic task that survives
 Cmd-period — which is exactly the lifetime a dev-loop watcher wants.
 
-Polling five files' mtimes once a second is free, runs in the process that owns the state, needs no
-second thing to start or kill, and behaves the same in the IDE and under `sclang-run.sh`.
+Polling five files' mtimes is free, runs in the process that owns the state, needs no second thing
+to start or kill, and behaves the same in the IDE and under `sclang-run.sh`.
 
 An external watcher (Node, `fswatch`, `entr`) would additionally need an `OSCFunc` to poke sclang —
 the `~serverFramework.registerBootOSC` pattern — so: two processes, one more port, and the watcher
@@ -53,6 +53,39 @@ atomically (write temp, rename over) produces a rename rather than a modify, whi
 event-classification problem that makes the cvgl-side watcher depend on efsw's flag handling. An
 mtime comparison does not care how the bytes arrived.
 
+## Latency: poll fast, it costs nothing
+
+The obvious objection to polling is waiting for the tick. It is worth being concrete about the
+number, because the instinct to pick a "safe" one-second interval is what creates the problem.
+
+**Poll at 0.1s.** The work per tick is `File.mtime` on the five files in `~synthList` — five `stat`
+calls on warm inodes, order of a microsecond each. At 10 Hz that is roughly 50µs of AppClock time
+per second, which is not measurable next to anything else sclang is doing. Worst-case latency
+becomes 100ms and the average 50ms, which is below the point where it reads as a delay at all —
+especially since the hand has to move to the app window regardless.
+
+There is no accuracy argument for a slower interval either. A partially-written file is the only
+hazard a fast poll makes more likely, and a parse failure is harmless for the reason in detail 5:
+the old def stays loaded and the manifest keeps describing it.
+
+**Nothing downstream adds to it.** The cvgl-side watcher creates its FSEvents stream with a latency
+of `0.0` and `kFSEventStreamCreateFlagNoDefer`
+(`extern/efsw/src/efsw/WatcherFSEvents.cpp:28-50`), so the first event in a batch is delivered
+immediately rather than after a coalescing window; `driveCueTick` then consumes the flag on its next
+tick, ~16ms at 60fps. The poll interval is the whole of the delay.
+
+### If even that is too slow
+
+Evaluating the file in the editor already `.add`s the def with no delay at all — that is what
+Cmd+Enter does, and it is instant because it skips the filesystem entirely. The only thing missing
+from that path is the manifest. So an editor keybinding or snippet that evaluates the buffer *and*
+`~writeControls.()` is a zero-latency version of this whole plan that needs no watcher.
+
+The trade is that it is an explicit action rather than an automatic one, and it only reloads the def
+you are looking at. The two are not exclusive: a fast watcher covers the automatic case, and the
+keybinding is there for when the timing has to be exact. Build the watcher first — if 100ms turns
+out to be fine, the keybinding is never needed.
+
 ## Sketch
 
 Lives in the SuperCollider repo — `lib/SynthWatcher.scd`, loaded on demand like `MouseTestLib.scd`
@@ -60,7 +93,7 @@ rather than from the boot sequence, since it is a dev tool.
 
 ```supercollider
 ~synthWatcher = (
-    interval: 1.0,
+    interval: 0.1,   // see "Latency" above -- five stats per tick, so poll fast
     stamps: (),
     job: nil,
 
@@ -152,9 +185,11 @@ not the watcher itself. Build the watcher without it; add it when an `init` star
 | | item | status |
 |---|---|---|
 | 1 | Verify `m.sync` needs `fork` inside `SkipJack` | do first, decides the shape |
-| 2 | `lib/SynthWatcher.scd`, loaded on demand | the actual work |
+| 2 | `lib/SynthWatcher.scd`, loaded on demand, `interval: 0.1` | the actual work |
 | 3 | Decide `~synthList` vs. directory scan (detail 4) | pick one |
-| 4 | Idempotent `writeSynthControls` | defer until a cue `init` spawns |
+| 4 | Confirm 100ms actually feels immediate in use | cheap, decides whether 5 is needed |
+| 5 | Editor keybinding: evaluate + `~writeControls.()` | only if 4 says the poll is noticeable |
+| 6 | Idempotent `writeSynthControls` | defer until a cue `init` spawns |
 
-Item 4 is independently useful and can be done at any time; it is listed last because nothing
-currently needs it.
+Items 5 and 6 are both conditional and neither blocks the others. 6 is independently useful and can
+be done at any time; it is listed last because nothing currently needs it.
