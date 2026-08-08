@@ -113,6 +113,23 @@ news. See `tests/sc/README.md`.
 - `.clang-format`: Allman braces, 2-space indent, 100 column limit, LLVM base style. Run
   `clang-format` before committing C++ changes if you have it available.
 
+## Documentation
+
+**Updating the docs is part of the change, not a follow-up.** A behavior change lands with its
+documentation or it is not done. Which files depends on what changed:
+
+- `CHANGELOG.md` — anything Lua-facing: `lua-lib/lib/` signatures, cue `update` sources, engine
+  globals. This is where rationale and before/after examples go (the commit message points at it).
+- `ARCHITECTURE.md` — engine behavior, threading, dispatch, the cue contract. Check the component
+  summaries in §2 as well as the section you edited; they go stale quietly.
+- `CLAUDE.md` — only when the *summary* here is now wrong or incomplete, not for every detail.
+- `docs/*-plan.md` — mark the status when a plan lands, and note where the build diverged from it.
+- `lua-lib/cvgl_annotations.lua` **and** `.luarc.json` — new Lua globals need both: the annotation
+  for types, and `diagnostics.globals` for the linter. One without the other still warns.
+
+When a fact appears in more than one file, grep for the old wording before finishing — a stale
+source list or shortcut table in a second file is the usual way these drift.
+
 ## Commit messages
 
 Keep them short — a conventional-commit subject line plus at most a few lines of body. Rationale,
