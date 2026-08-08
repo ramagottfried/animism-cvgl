@@ -190,10 +190,19 @@ there's no code generation keeping them in sync.
 Cues are plain Lua tables with `init(outputBundle, stateBundle, pieceTime)` and
 `update(event, analysis, output, state, cueTime, pieceTime, source)` functions, hot-reloaded on
 file change. `source` tells you why `update` fired (`"frame"` ~60fps visual updates, `"midi"`,
-`"osc"`, `"timer"` for precise musical timing independent of frame rate). `cueTime` resets per-cue,
-`pieceTime` is monotonic since app start. `set-cue-order.lua` in a project dir lists cue names by
-index and is itself hot-reloadable. The old `engine/`/`cues/` folders under `lua-lib/` are
-deprecated — the cue manager is embedded in C++ now (`LuaShowRunner`), and cues live in `proj/`.
+`"osc"`, `"timer"` for precise musical timing independent of frame rate, `"key"` and `"mouse"` for
+key/click presses and releases). `cueTime` resets per-cue, `pieceTime` is monotonic since app start.
+`set-cue-order.lua` in a project dir lists cue names by index and is itself hot-reloadable. The old
+`engine/`/`cues/` folders under `lua-lib/` are deprecated — the cue manager is embedded in C++ now
+(`LuaShowRunner`), and cues live in `proj/`.
+
+Keyboard/mouse specifics (detail in `ARCHITECTURE.md` §7d and §8a): keys claimed for cue navigation
+by `lua-lib/keyboard/keyboard_map.lua`, and the window's `Cmd` chords, are **eaten** and never reach
+a cue — both claimed sets are printed once at boot, so check that output before wondering why a
+binding never fires. Cursor *position* is not an event: it is polled via the `mouseX()`/`mouseY()`
+globals (normalized 0-1 over the **window**, not the screen) from whatever tick you like, while only
+clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
+there, not from `/mouse/*`.
 
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequencer.lua` for
 time-based event sequences, `sc.lua` for SuperCollider helpers, etc.); input device mappings live

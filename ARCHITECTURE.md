@@ -29,7 +29,7 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `LuaShowRunner`, and the main loop.
 * **Key Interactions:**
     * **Owns** the `LuaShowRunner`, `cvglContext`, and `cvglScene`.
-    *   Forwards GLFW input events to the `LuaShowRunner`.
+    *   Forwards GLFW input events to the `LuaShowRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   In the draw loop, it delegates the logic to `LuaShowRunner::processFrame()`.
 
 ### b. `cvglScene` - The World Model
@@ -74,7 +74,7 @@ The architecture is built on several key software engineering principles:
     *   `cvglLineObject` implements `update()` to handle batches of polygons (usually just one for a single hull) and generate the extruded vertices required by the `line_extrude.vs` shader.
 
 ### f. `LuaShowRunner` - The Engine
-* **Responsibility:** To drive the show logic by executing Lua scripts, handling input (MIDI, OSC, Keyboard), and managing the "Cue" lifecycle.
+* **Responsibility:** To drive the show logic by executing Lua scripts, handling input (MIDI, OSC, keyboard, mouse), and managing the "Cue" lifecycle.
 * **Key Interactions:**
     * **`driveCueTick()`:** The central heartbeat. It prepares a "Bundle" of inputs (Analysis, OSC, MIDI), calls the current Lua cue's `update()` function, and then processes the output commands (e.g., sending OSC to SuperCollider or updating the `Scene`).
     * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.

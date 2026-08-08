@@ -3,6 +3,18 @@
 Plan for giving cues real access to keyboard and mouse, alongside the existing `"midi"`/`"osc"`/
 `"frame"`/`"timer"` sources into `cue.update()`.
 
+**Status: landed 2026-08-08.** All four items below are implemented; see the CHANGELOG entry for the
+resulting API. Where the build diverged from the plan, the bullet says so inline (*As built:*). Two
+things the plan did not anticipate at all:
+
+- **The window's own shortcuts had to be claimed too**, and eaten exactly as `keyboard_map.lua`'s
+  keys are -- otherwise they would fire both the app action and a cue event. They are now all `Cmd`
+  chords so the bare letters stay available to cues, and live in one `kAppShortcuts` table that both
+  the claim test and the boot print read from.
+- **The inspector takes precedence while it wants input** (`cvglGUI::wantsKeyboard/wantsMouse`).
+  ImGui installs its own GLFW callbacks and chains to ours, so without a guard, clicking a slider or
+  typing a value into a drag field would also fire a cue event.
+
 ## Context: why, and why not just use SC
 
 - `MouseX.kr`/`MouseY.kr` already give continuous mouse data to SC for free (`scsynth` polls the OS
@@ -30,9 +42,12 @@ Plan for giving cues real access to keyboard and mouse, alongside the existing `
 - `LuaShowRunner::processKeyPress` (`LuaShowRunner.cpp:175`) currently only fires on `GLFW_PRESS`
   and only recognizes the 4 reserved actions from `keyboard_map.lua` (`cue`, `cue_next`, `cue_prev`,
   `reload_cue`), returning `false` for anything else -- which is then dropped on the floor.
-- Extend it to take the GLFW action (press/release). After the reserved-action lookup misses, build
-  a `MapOSC` (`/key/code`, `/key/name`, `/key/mods`, `/key/state`) and call
+- Build a `MapOSC` (`/key/code`, `/key/name`, `/key/mods`, `/key/state`) and call
   `driveCueTick(event, data, output, "key")`, same body shape as `processMidiMessage`.
+  *As built:* `processKeyPress` kept its signature and does the reserved actions only; the new
+  `isReservedKey` answers "claimed?" and the new `keyToLua` does the dispatch, with `onKey` choosing
+  between them. Splitting the question from the action is what lets a reserved key be eaten on
+  release too, without re-running the action.
 - `cvgl_lua_MainProcess::onKey` (`cvgl_lua_MainProcess.cpp:880`) currently only calls into the show
   runner on `GLFW_PRESS`; extend to also forward `GLFW_RELEASE`. Deliberately skip `GLFW_REPEAT` --
   not meaningful trigger data, and forwarding it would be the one way this could turn into a flood.
@@ -47,6 +62,10 @@ Plan for giving cues real access to keyboard and mouse, alongside the existing `
   no runtime cost, no per-keystroke spam. Mirrors the existing `synth_controls.lua` manifest
   pattern (`sc.lua` prints in green which SynthDefs it's checking against on every load) -- same
   problem shape, same fix: make the claimed set visible instead of silently swallowing collisions.
+  *As built:* two lines, one per claiming layer -- `LuaShowRunner` prints the cue-nav map, and
+  `MainProcess` prints the window's chords from `kAppShortcuts`. Neither layer needs to know about
+  the other's map, and the window's list is generated from the same table the claim test reads, so
+  the printed set cannot drift from the enforced one.
 
 ### 2. Mouse position -- poll only, no event
 

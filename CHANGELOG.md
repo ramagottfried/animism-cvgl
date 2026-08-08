@@ -1,7 +1,73 @@
 # lua-lib changelog
 
-Changes to the shared Lua libraries under `lua-lib/lib/`. Newest first.
+Changes to the Lua-facing API: the shared libraries under `lua-lib/lib/`, and the
+globals and event sources the engine hands a cue. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
+
+---
+
+## 2026-08-08 — cues: keyboard and mouse input
+
+`cue.update`'s `source` gains **`"key"`** and **`"mouse"`**, and two globals —
+`mouseX()` / `mouseY()` — expose the cursor. Plan and rationale in
+[`docs/keyboard-mouse-input-plan.md`](docs/keyboard-mouse-input-plan.md).
+
+Before this, keystrokes never reached a cue at all: they were consumed in C++ for
+cue navigation, and anything unmapped was dropped. Now everything not claimed
+arrives as an event, press *and* release:
+
+```lua
+if source == "key" then
+    if event:get("/key/name", "") == "space" and event:get("/key/state", 0) == 1 then
+        sc_lib.spawn(output, { def = "bufPlayer", args = { ... } })
+    end
+end
+```
+
+Addresses are `/key/{code,name,state,mods}` plus `/key/{shift,ctrl,alt,cmd}` as
+0/1, and `/mouse/{button,name,state,x,y,px,py}` with the same modifier flags.
+`x`/`y` are normalized, `px`/`py` pixels. Auto-repeat is not forwarded — holding
+a key would otherwise flood the cue with presses no finger made.
+
+**Position is polled, not dispatched.** Continuous cursor movement never calls
+`update`; the GLFW callback stores two atomics and cues read them when they tick:
+
+```lua
+elseif source == "timer" then
+    local mx, my = mouseX(), mouseY()   -- current no matter what woke the cue
+```
+
+This is the division SuperCollider already makes with `MouseX.kr` (a per-block
+poll, no event dispatch), and it means a fast drag costs nothing whether or not
+anything is reading. Clicks dispatch because they are rare and carry intent;
+movement does not because it is neither. Consequence worth knowing: **on a
+`"timer"` tick `event` is empty** — `timerLoop` clears it — so reading
+`/mouse/x` there yields the default, not the cursor. Use the poll.
+
+`mouseX()`/`mouseY()` are normalized over the **window**, not the screen. A window
+covering half the display leaves the other half off its edge, pinned at 0 or 1;
+and with the cursor outside the window no move events arrive, so the last value
+simply holds.
+
+**Some keys never arrive**, by design. Those `keyboard_map.lua` claims for cue
+navigation are eaten on release as well as press — they call `loadCue()`, tearing
+down the very cue the event would go to — as are the window's shortcuts, now all
+`Cmd` chords (`Cmd+C` capture, `Cmd+A` inspector, `Cmd+F`/`Cmd+W` fullscreen,
+`Cmd+Esc` quit) so the bare letters stay available. Each layer prints its claimed
+set once at boot, since a binding that silently never fires is otherwise
+indistinguishable from a broken one:
+
+```
+Keyboard reserved for cue nav: -=cue_prev, 1=cue 1, ..., ==cue_next, r=reload_cue
+Keyboard reserved by the window: cmd+c=capture frame, cmd+a=inspector, ...
+```
+
+The inspector also takes precedence while it wants input, so typing a value into
+a drag field or clicking a widget does not double as a show trigger.
+
+`proj/sc-dev/input-test.lua` is a runnable demo of all three paths. LuaLS users:
+`mouseX`/`mouseY` are declared in `lua-lib/cvgl_annotations.lua` and listed in
+`.luarc.json`'s `diagnostics.globals`.
 
 ---
 
