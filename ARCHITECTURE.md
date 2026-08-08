@@ -655,7 +655,9 @@ backend tests its Add/Modified/Delete flags as independent `if`s
 (`extern/efsw/src/efsw/WatcherFSEvents.cpp:74-96`), so an in-place truncate-write raises
 `Actions::Modified` regardless of what else the event carries. The cost is that a manifest write is
 a full cue reload: `cueTime` resets and `cue.init` re-runs, so anything `init` spawns is spawned
-again and nothing is freed.
+again and nothing is freed. Negligible while the `sc-dev` cue `init`s only print; it is what decides
+when an idempotent `writeSynthControls` becomes worth building. A design for driving the whole loop
+from a filesystem watcher on the SynthDef folder is in `docs/synthdef-watcher-plan.md` (not built).
 
 **An argument you never sent is an active value, not a default left alone.** The mirror image of
 the above, and the more expensive one, because the cue looks complete. A SeqLib phrase param
