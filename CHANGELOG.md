@@ -8,6 +8,84 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-08 — `lib.sc`: `describe` tells you what a spawn will actually do
+
+New `sc_lib.describe(params)` takes the same table you are about to hand `spawn` and
+prints, per parameter, where its value comes from — and counts the ones that will be
+silent. Plus one automatic warning at spawn time for the single unambiguous defect.
+
+```lua
+local params = {
+    def = "noiseSynth",
+    args = { dur = 5, ampEnv = sc_lib.env{ x = {0, 0.1, 1}, y = {0, 1, 0} } },
+}
+sc_lib.describe(params)             -- check it
+sc_lib.spawn(outputBundle, params)  -- send the same table
+```
+
+```
+[sc.lua] noiseSynth -- what this spawn will do
+           amp              env 3 pts, y 0..1  * 1 + 0
+           downSamp         HARD 0  (scale 1 wants a buffer, none sent)
+           henonFreq        constant 20000  -- env sent but IGNORED (scale 0)
+           lpHz             constant 20000  (scale 0, buffer never read)
+           auxAmpBuf        NOT SENT -> buffer 0, the null buffer -- synth is routed nowhere, silent
+           [driver]         dur 5  loop 0  phrase 0..1
+           -> 2 things will be silent or frozen
+```
+
+Also accepts `("noiseSynth", args)`, and a bare `("noiseSynth")` to see the def's
+resting state — what its defaults alone would do, which is the fast way to read a
+SynthDef you have just written. Returns the problem count.
+
+**Why.** `check_args` catches an argument the SynthDef does not have. The mirror-image
+bug is an argument the SynthDef *does* have and the cue never sends, and for a SeqLib
+phrase param that is not "leave it alone" — it is an active value assembled from three
+defaults at once:
+
+```
+value = IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset
+```
+
+With `<name>ValBuf` at its default of 0 the read hits buffer 0, the 128-frame zeroed
+null buffer (`ServerFramework allocNullBuffer`), so the buffer term is 0 and the
+parameter is pinned at `<name>Offset`'s default however elaborate the SynthDef looks.
+Where that default is also 0 the parameter is a hard zero — and a hard zero into a rate
+input is not a quiet version of the sound. `noiseSynth` spawned without `downSampEnv`
+gives `Impulse.ar(0)`, which fires exactly once, so `Latch.ar` freezes on a single
+sample and the voice is a DC click. Nothing reported it.
+
+`auxAmpBuf` is the same trap outside the phrase families, and worse: `~synthOutputWrapper`
+reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, so forgetting it means
+each `Out.ar` gets `sig * 0`. The synth spawns, runs its envelopes and frees on schedule,
+routed nowhere. `bufPlayer`'s `bufNum` fails identically. Buffer 0 being the null buffer
+is a project invariant, so a buffer arg defaulting to 0 reliably means "reads silence";
+a non-zero default is a deliberate sentinel (`granubuf`'s `envBuf` is `-1`) and is
+reported neutrally.
+
+**What warns on its own, without a `describe` call.** One case only: `scale` wants a
+buffer, none was sent, and `offset` is 0, so the param is exactly 0 for the whole
+phrase. Once per `(def, param)`, on the transient `spawn` path.
+
+Deliberately *not* warned about, because both are how you narrow a param down by ear:
+`scale = 0` with an offset (a constant, on purpose), and `scale = 0` with an envelope
+still attached (the env is ignored, also on purpose — pinning a param to a constant
+while leaving its envelope in place is how you check whether the envelope was what you
+were hearing). `describe` states that second one as a fact — `env sent but IGNORED` —
+which is confirmation when you did it deliberately, rather than a warning to tune out.
+`spawn_persistent` is exempt entirely: spawn-bare-then-drive-with-`set_persistent` is
+the normal pattern there, so an unset param is expected.
+
+**Static half.** `servers/tests/lua/test_cue_args.lua` reports the same defect offline,
+as an advisory `unset` count rather than a failure — a param can legitimately be left
+unset at spawn and driven afterwards by `/n_set`, and a source scan cannot see that
+happen. Name mismatches still fail the run.
+
+`describe` reads only the generated manifest. No server round-trip, and no side effects
+— it touches neither the buffer pool nor an output bundle — so it is safe to call from
+`init`. It therefore describes the SynthDefs from the last `~writeControls.()`, not the
+running server; the green `[sc.lua] checking…` line names which defs those are.
+
 ## 2026-08-08 — app: Ctrl-C in the terminal quits gracefully
 
 `SIGINT` and `SIGTERM` now leave through the same shutdown path as `Cmd+Esc` and the

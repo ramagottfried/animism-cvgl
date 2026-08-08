@@ -377,6 +377,7 @@ end
 local synth_controls = nil          -- nil = not looked up, false = unavailable
 local warned_args = {}
 local warned_defs = {}
+local warned_unset = {}   -- see "Phrase-parameter completeness" below
 
 -- node ID -> SynthDef name, remembered at spawn so set_persistent (which is
 -- given a key or a node_id, never a def) can be checked too.
@@ -417,6 +418,7 @@ function M.set_synth_controls(tbl)
     synth_controls = tbl or false
     warned_args = {}
     warned_defs = {}
+    warned_unset = {}
     node_defs = {}
 end
 
@@ -452,6 +454,265 @@ local function check_args(def, arg_map)
             end
         end
     end
+end
+
+-- ---------------------------------------------------------------------------
+-- Phrase-parameter completeness
+--
+-- `check_args` catches an argument name the SynthDef does not have. The other
+-- half of the same problem is an argument the SynthDef DOES have and the cue
+-- never sends -- which for a SeqLib phrase param is not "leave it alone", it is
+-- an active value, arrived at through three defaults at once:
+--
+--   makeXYParam(driver, offset, scale, xBuf, yBuf, interp)
+--       value = IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset
+--
+-- With `<name>ValBuf` left at its default of 0, the read hits buffer 0 -- the
+-- 128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
+-- buffer term is 0 and the parameter is pinned at `<name>Offset`'s default,
+-- however elaborate the SynthDef looks. When that default is also 0 the
+-- parameter is a hard zero, and a hard zero into a rate or frequency input is
+-- silence or a frozen sample, not a quiet version of the intended sound.
+--
+-- Two shapes, and only one of them is a mistake:
+--
+--   scale default == 0   the SynthDef author is saying "this param is a
+--                        constant unless a cue overrides it". The buffer is
+--                        never read. Nothing to report.
+--   scale default ~= 0   the author is saying "read the buffer". A cue that
+--                        sends neither `<name>Env` nor `<name>Offset` gets the
+--                        null buffer, silently.
+--
+-- Reported at spawn only, never from `set_persistent`: `resolve_args` omits a
+-- buffer arg whose pool slot is already claimed, so a live update legitimately
+-- carries no ValBuf. It is a spawn-time property anyway.
+-- ---------------------------------------------------------------------------
+
+--- Groups a manifest spec into SeqLib phrase-param families.
+--- @return table { [base] = { offset = n, scale = n } }
+local function phrase_params(spec)
+    local fams = {}
+    for name in pairs(spec) do
+        local base = name:match("^(.+)Scale$")
+        if base and spec[base .. "Offset"] and spec[base .. "ValBuf"] then
+            fams[base] = {
+                offset = spec[base .. "Offset"].default,
+                scale = spec[name].default,
+            }
+        end
+    end
+    return fams
+end
+
+--- Warns once per (def, param) about the one phrase-param combination that is
+--- always a mistake: `scale` wants a buffer, none was sent, and `offset` is 0,
+--- so the param is exactly 0 for the whole phrase -- silence, or a frozen
+--- sample if it feeds a rate input.
+---
+--- Two neighbouring combinations are deliberately NOT warned about, because
+--- both are how you narrow a param down by ear:
+---
+---   scale 0 + offset    a constant, on purpose.
+---   scale 0 + an env    the env is ignored, also on purpose -- pinning the
+---                       param to a constant while leaving the envelope in
+---                       place is how you check whether the envelope was what
+---                       you were hearing. Warning here would nag at the
+---                       technique. `M.describe` states it as a fact instead,
+---                       which is what you want when you call it deliberately.
+local function check_phrase_params(def, arg_map)
+    local all = load_synth_controls()
+    local spec = all and all[def]
+    if not spec then return end
+
+    local seen = warned_unset[def]
+    local function once(base, msg)
+        if not seen then seen = {}; warned_unset[def] = seen end
+        if seen[base] then return end
+        seen[base] = true
+        printc("red", "[sc.lua] " .. def .. ": " .. msg
+            .. "\n         sc_lib.describe(\"" .. def .. "\", args) prints every param.")
+    end
+
+    for base, fam in pairs(phrase_params(spec)) do
+        local scale = arg_map[base .. "Scale"] or fam.scale
+        local offset = arg_map[base .. "Offset"] or fam.offset
+        local env = arg_map[base .. "ValBuf"]
+
+        if scale ~= 0 and not env and offset == 0 then
+            once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
+                .. "Scale is " .. tostring(scale) .. " but no " .. base
+                .. "Env was sent, so it reads the null buffer, and " .. base
+                .. "Offset is 0. Send " .. base .. "Env = sc_lib.env{...}, or "
+                .. base .. "Offset = <value>.")
+        end
+    end
+end
+
+--- Checks a spawn against the SynthDef's defaults and prints what each param
+--- will actually do -- the "what am I forgetting" view, in one call.
+---
+--- Takes the same table you are about to hand to `spawn`, so there is nothing
+--- to keep in sync:
+---
+---     local params = { def = "noiseSynth", args = { ... } }
+---     sc_lib.describe(params)
+---     sc_lib.spawn(outputBundle, params)
+---
+--- Also accepts `(def, args)` separately, and a bare `def` to see the
+--- SynthDef's resting state -- what its defaults alone would do, which is how
+--- to read a def you have just written.
+---
+--- Reads the generated manifest only. No server round-trip and no side effects
+--- (it touches neither the buffer pool nor an output bundle), so it is safe to
+--- call from `init` before a bundle exists -- but it therefore describes the
+--- SynthDefs from the last `~writeControls.()`, not the running server.
+function M.describe(def, args)
+    -- The spawn-params shape: describe(params) where params is what spawn takes.
+    if type(def) == "table" then
+        args = def.args
+        def = def.def or def.name
+    end
+
+    local all = load_synth_controls()
+    if not all then return end
+
+    local spec = all[def]
+    if not spec then
+        printc("red", "[sc.lua] describe: no SynthDef '" .. tostring(def)
+            .. "' in synth_controls.lua")
+        return
+    end
+
+    -- Resolve args to the names the server sees, without touching the pool or
+    -- the output bundle: describe must be safe to call anywhere, including
+    -- from init before a bundle exists.
+    local sent = {}
+    for k, v in pairs(args or {}) do
+        if M.is_env(v) then
+            for arg_name in pairs(v:expand(k)) do sent[arg_name] = v end
+        else
+            sent[k] = v
+        end
+    end
+
+    local fams = phrase_params(spec)
+    local bases = {}
+    for base in pairs(fams) do bases[#bases + 1] = base end
+    table.sort(bases)
+
+    local problems = 0
+
+    printc("cyan", "[sc.lua] " .. def .. " -- what this spawn will do")
+    for _, base in ipairs(bases) do
+        local fam = fams[base]
+        local scale = sent[base .. "Scale"] or fam.scale
+        local offset = sent[base .. "Offset"] or fam.offset
+        local env = sent[base .. "ValBuf"]
+        local color, how
+
+        -- Scale is tested BEFORE the env, not after. `value = buffer * scale +
+        -- offset`, so scale 0 discards the buffer term entirely -- an env sent
+        -- alongside `<name>Scale = 0` is dead code that still costs a pool slot
+        -- and a /b_setn, and reading the env first would report it as driving
+        -- the param. That combination is easy to arrive at while narrowing a
+        -- param down to a constant by ear, so it gets its own line.
+        if scale == 0 then
+            if env then
+                color = "yellow"
+                how = string.format("constant %s  -- env sent but IGNORED (scale 0)",
+                    tostring(offset))
+            else
+                color = "dim"
+                how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
+            end
+        elseif env then
+            -- An Env, or a raw array written straight into the ValBuf slot.
+            local ys = M.is_env(env) and env.y or (type(env) == "table" and env)
+            local lo, hi = nil, nil
+            if ys and ys[1] then
+                lo, hi = ys[1], ys[1]
+                for _, y in ipairs(ys) do
+                    if y < lo then lo = y end
+                    if y > hi then hi = y end
+                end
+            end
+            color = "green"
+            how = string.format("env %s pts, y %s..%s  * %s + %s",
+                tostring(ys and #ys or "?"), tostring(lo), tostring(hi),
+                tostring(scale), tostring(offset))
+        elseif offset == 0 then
+            color = "red"
+            problems = problems + 1
+            how = string.format("HARD 0  (scale %s wants a buffer, none sent)", tostring(scale))
+        else
+            color = "yellow"
+            how = string.format("pinned %s  (scale %s, but no env sent -> null buffer)",
+                tostring(offset), tostring(scale))
+        end
+
+        printc(color, string.format("           %-16s %s", base, how))
+    end
+
+    -- Buffer args that are NOT part of a phrase family -- auxAmpBuf above all.
+    -- These are the other way a spawn goes silent while looking complete, and
+    -- the reason is the same null buffer: `~synthOutputWrapper` reads the send
+    -- amplitudes with Index.kr(auxAmpBuf, i), so leaving it at its default of 0
+    -- reads 128 zeroed frames and the synth is routed nowhere at all -- every
+    -- bus gets sig * 0. bufPlayer's `bufNum` fails identically.
+    --
+    -- Buffer 0 being the null buffer is a project invariant, pinned by
+    -- ServerFramework `allocNullBuffer` (bufnum: 0, then .zero), so a default of
+    -- 0 on a buffer arg reliably means "reads silence". A non-zero default is a
+    -- deliberate sentinel (granubuf's envBuf is -1) and gets no complaint.
+    local bufs = {}
+    for name in pairs(spec) do
+        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$")) and not name:match("TimeBuf$")
+            and not name:match("ValBuf$") then
+            bufs[#bufs + 1] = name
+        end
+    end
+    table.sort(bufs)
+
+    for _, name in ipairs(bufs) do
+        local v = sent[name]
+        if v ~= nil then
+            local n = type(v) == "table" and #v or nil
+            printc("green", string.format("           %-16s sent%s", name,
+                n and (" (" .. n .. " vals)") or (" " .. tostring(v))))
+        elseif spec[name].default == 0 then
+            problems = problems + 1
+            printc("red", string.format("           %-16s NOT SENT -> buffer 0, the null buffer%s",
+                name, name == "auxAmpBuf" and " -- synth is routed nowhere, silent" or " (reads zeros)"))
+        else
+            printc("dim", string.format("           %-16s not sent, default %s", name,
+                tostring(spec[name].default)))
+        end
+    end
+
+    -- Scalars worth seeing next to the above: they decide the phrase itself, and
+    -- an env's x values are phrase phase (0..1), not seconds, so `dur` is what
+    -- turns them into time. "-" means the SynthDef has no such arg -- granubuf
+    -- calls its own `macroDur`, so its driver line is mostly dashes.
+    local function scalar(name)
+        local v = sent[name]
+        if v == nil and spec[name] then v = spec[name].default end
+        return v == nil and "-" or tostring(v)
+    end
+    printc("dim", string.format("           %-16s dur %s  loop %s  phrase %s..%s",
+        "[driver]", scalar("dur"), scalar("loop"),
+        scalar("phraseStart"), scalar("phraseEnd")))
+
+    -- A verdict, so this reads as a check and not just a dump. Counts only the
+    -- unambiguous defects (a param that is exactly 0, a buffer arg pointing at
+    -- the null buffer); yellow lines are judgement calls and are not counted.
+    if problems > 0 then
+        printc("red", string.format("           -> %d thing%s will be silent or frozen",
+            problems, problems == 1 and "" or "s"))
+    else
+        printc("green", "           -> nothing missing")
+    end
+
+    return problems
 end
 
 --- THE single place a pooled buffer is written. Every spawn/set path goes
@@ -583,6 +844,7 @@ function M.spawn(output, params)
     -- After expansion, so this sees the real names (freqTimeBuf/freqValBuf,
     -- not freqEnv) -- which is the level scsynth actually checks against.
     check_args(synth_name, final_args)
+    check_phrase_params(synth_name, final_args)
 
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then
@@ -663,6 +925,12 @@ function M.spawn_persistent(output, params)
     end
 
     check_args(synth_def, final_args)
+
+    -- No check_unset here, deliberately. "Spawn bare, then drive it with
+    -- set_persistent" is the whole point of a persistent voice, so an unset
+    -- phrase param is normal on this path and warning about it would train you
+    -- to ignore the warning on the transient path, where it is always right.
+    -- Use `M.describe` when a persistent voice is the silent one.
 
     -- Remembered so set_persistent, which only ever sees a key or a node ID,
     -- can be checked against the same SynthDef.
@@ -824,6 +1092,19 @@ end
         args = { freq = 440 },
         buffers = { wavetable = long_array }
     })
+
+    -- 7. "Why is this silent." `describe` takes the same table as `spawn`, so
+    --    there is no second copy of the def name to keep in sync. It prints
+    --    where each param's value actually comes from and counts the ones that
+    --    will be silent -- an unset phrase param reading the null buffer, or a
+    --    forgotten auxAmpBuf, which routes the voice nowhere at all.
+    local params = { def = "noiseSynth", args = { dur = 5, ampEnv = e } }
+    sc_lib.describe(params)
+    sc_lib.spawn(output, params)
+
+    --    A bare def shows its resting state -- what the defaults alone would
+    --    do, which is how to read a SynthDef you have just written.
+    sc_lib.describe("noiseSynth")
 ]]
 
 return M

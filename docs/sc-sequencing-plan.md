@@ -707,6 +707,15 @@ the voice group on cue transition is a one-line change if that turns out to be w
 **Status: DONE.** Generator in `ServerFramework.writeSynthControls`, manifest at
 `proj/<name>/synth_controls.lua`, check in `lib/sc.lua`.
 
+**Extended 2026-08-08 to the other direction:** an argument the SynthDef *has* and the cue never
+sends. For a phrase param that is not a default left alone — an unset `<name>ValBuf` reads the null
+buffer, so the param collapses to `<name>Offset`'s default, and to a hard zero when that is 0 as
+well. `spawn` warns for that case; `sc_lib.describe(params)` prints the resolution of every param,
+including the non-phrase buffer args (`auxAmpBuf`, `bufNum`) whose unset default of 0 silences a
+voice outright. `test_cue_args.lua` reports the same thing statically as an advisory `unset` count —
+not a failure, since a param may be driven later by `/n_set`, which a source scan cannot observe.
+Rationale and the deliberate non-warnings: `CHANGELOG.md`, 2026-08-08.
+
 ### Problem
 
 Nothing validates `s_new` argument names. scsynth ignores an argument a SynthDef does not have —

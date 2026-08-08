@@ -91,24 +91,93 @@ local function top_level_keys(tbl)
     return keys
 end
 
---- Every literal spawn/spawn_persistent call: { def = ..., args = {...} }.
+--- Returns the balanced (...) starting at `from`, or nil.
+local function balanced_paren(src, from)
+    local depth, i = 0, from
+    while i <= #src do
+        local c = src:sub(i, i)
+        if c == "(" then depth = depth + 1
+        elseif c == ")" then
+            depth = depth - 1
+            if depth == 0 then return src:sub(from, i) end
+        end
+        i = i + 1
+    end
+end
+
+--- Every spawn/spawn_persistent call, as { fn, def, args }.
+---
+--- Two call shapes, because `sc_lib.describe` makes the second one the natural
+--- one to write -- you hoist the table into a variable so `describe` and `spawn`
+--- can share it, and a scanner that only understood inline literals would go
+--- quietly blind exactly when a cue starts checking itself:
+---
+---     sc_lib.spawn(output, { def = "x", args = {...} })   -- inline
+---     sc_lib.spawn(output, params)                        -- hoisted
+---
+--- The hoisted form is resolved by finding `params = { ... }` in the same file.
+--- Only the argument list is searched for the inline `{`, not the rest of the
+--- file, so a call with no table cannot capture an unrelated later one.
+---
+--- `fn` is the function name, because the phrase-param audit below applies to
+--- `spawn` but not to `spawn_persistent` (see its note).
 local function spawn_calls(src)
     local calls, pos = {}, 1
     while true do
-        local s, e = src:find("spawn[%w_]*%s*%(", pos)
+        local s, e, fn = src:find("(spawn[%w_]*)%s*%(", pos)
         if not s then break end
         pos = e + 1
-        local open = src:find("{", e)
-        local block = open and balanced(src, open)
-        if block then
-            local def = block:match('def%s*=%s*"([%w_]+)"')
-            local as = block:find("args%s*=%s*{")
-            local args = as and balanced(block, block:find("{", as))
-            if def and args then calls[#calls + 1] = { def = def, args = args } end
-            pos = open + #block
+
+        -- `e` sits on the "(", so the call's own argument list is bounded here.
+        local call = balanced_paren(src, e)
+        if call then
+            local block, brace_at = nil, call:find("{")
+            if brace_at then
+                block = balanced(call, brace_at)
+            else
+                -- Hoisted: take the last argument as an identifier and look for
+                -- its table literal. `local p = {` and a bare `p = {` both work;
+                -- the last assignment in the file wins, which is the same thing
+                -- Lua would do for a table built once at load time.
+                local name = call:match("([%a_][%w_]*)%s*%)%s*$")
+                if name then
+                    local at, found = 1, nil
+                    while true do
+                        local ds, de = src:find("[%a_][%w_]*%s*=%s*{", at)
+                        if not ds then break end
+                        if src:sub(ds, de):match("^" .. name .. "%s*=") then found = de end
+                        at = de
+                    end
+                    if found then block = balanced(src, src:find("{", found - 1)) end
+                end
+            end
+
+            if block then
+                local def = block:match('def%s*=%s*"([%w_]+)"')
+                local as = block:find("args%s*=%s*{")
+                local args = as and balanced(block, block:find("{", as))
+                if def and args then
+                    calls[#calls + 1] = { fn = fn, def = def, args = args }
+                end
+            end
+            pos = s + #call
         end
     end
     return calls
+end
+
+--- SeqLib phrase-param families in a manifest spec, with their defaults.
+--- Mirrors `phrase_params` in lib/sc.lua; duplicated rather than required
+--- because this file deliberately runs without the engine globals lib.sc needs.
+local function phrase_params(spec)
+    local fams = {}
+    for name, c in pairs(spec) do
+        local base = name:match("^(.+)Scale$")
+        if base and spec[base .. "Offset"] and spec[base .. "ValBuf"] then
+            fams[base] = { offset = spec[base .. "Offset"].default, scale = c.default }
+        end
+    end
+    return fams
 end
 
 local function ls(dir)
@@ -120,11 +189,20 @@ local function ls(dir)
 end
 
 -- ---------------------------------------------------------------------------
-local pass, fails = 0, 0
+local pass, fails, warns = 0, 0, 0
 
 local function fail(msg)
     fails = fails + 1
     print("  FAIL     " .. msg)
+end
+
+--- Advisory, not a failure. A phrase param can legitimately be left unset at
+--- spawn and driven afterwards by `set_persistent`/`/n_set`, and this scan
+--- cannot see that happen -- so it reports rather than fails. The runtime
+--- warning in lib/sc.lua is the one that knows for certain.
+local function warn(msg)
+    warns = warns + 1
+    print("  unset    " .. msg)
 end
 
 print("=== cue args vs synth_controls.lua ===\n")
@@ -148,7 +226,9 @@ for _, proj in ipairs(projects) do
                             if not spec then
                                 fail(file .. ": no SynthDef '" .. call.def .. "' in the manifest")
                             else
+                                local sent = {}
                                 for _, key in ipairs(top_level_keys(call.args)) do
+                                    sent[key] = true
                                     local base = key:match("^(.*)Env$")
                                     local ok_key
                                     if base then
@@ -161,6 +241,23 @@ for _, proj in ipairs(projects) do
                                             .. " -- the SynthDef has no such argument")
                                     else
                                         pass = pass + 1
+                                    end
+                                end
+
+                                -- The other half: a phrase param the cue never
+                                -- sends, whose Scale wants a buffer and whose
+                                -- Offset defaults to 0, is exactly 0 for the
+                                -- whole phrase -- silence or a frozen sample.
+                                if call.fn == "spawn" then
+                                    for base, fam in pairs(phrase_params(spec)) do
+                                        if fam.scale ~= 0 and fam.offset == 0
+                                            and not sent[base .. "Env"]
+                                            and not sent[base .. "Offset"]
+                                            and not sent[base .. "ValBuf"] then
+                                            warn(file .. ":" .. call.def .. ":" .. base
+                                                .. " -- no " .. base .. "Env or " .. base
+                                                .. "Offset sent; reads the null buffer, so it is 0")
+                                        end
                                     end
                                 end
                             end
@@ -176,9 +273,15 @@ print("")
 if checked_files == 0 then
     print("no cue files checked -- boot the SC server to generate proj/<name>/synth_controls.lua")
 end
-print(string.format("---- %d args ok, %d failed (%d files) ----", pass, fails, checked_files))
+print(string.format("---- %d args ok, %d failed, %d unset (%d files) ----",
+    pass, fails, warns, checked_files))
 if fails > 0 then
     print("     an argument the SynthDef does not have is discarded by the server,")
     print("     silently -- see docs/sc-sequencing-plan.md item 7")
+end
+if warns > 0 then
+    print("     `unset` is advisory: fine if a later /n_set drives the param, a")
+    print("     silent voice if not. sc_lib.describe(params) -- same table you pass")
+    print("     spawn -- shows all of them. Rationale: CHANGELOG.md, 2026-08-08.")
 end
 os.exit(fails > 0 and 1 or 0)

@@ -99,6 +99,9 @@ luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_control
 code that has not run — a block behind `if nil and ...`, say. Literal tables only: a dynamically
 built `args`, or a `def` in a variable, is skipped silently. Any mismatch fails; there is no allowlist,
 because an argument the server discards is a bug whether or not the block it sits in currently runs.
+It also reports an advisory `unset` count for phrase params a spawn leaves reading the null buffer —
+advisory, not a failure, because a param can legitimately be driven later by `/n_set`, which a source
+scan cannot see.
 
 `tests/sc/` measures server-side assumptions (buffer semantics, `IndexInBetween` scan range, whether
 `/b_setn` tears) so claims about SuperCollider rest on measurement rather than reasoning. It has
@@ -271,6 +274,13 @@ Rules when writing cue code:
   `package.loaded["lib.sc"]`), so after regenerating it, change or re-save a cue to pick it up —
   otherwise you are checking against the previous server's SynthDefs. `sc.lua` prints in green which
   defs it is checking against each time it loads; no green line means checking is not running.
+- **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
+  reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
+  when that is 0 too, which into a rate input is silence or a frozen sample. `auxAmpBuf` unset is
+  worse: every send amplitude reads 0 and the synth is routed nowhere. `spawn` warns for the
+  unambiguous case; `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
+  param's value comes from and counts the silent ones. A bare `sc_lib.describe("myDef")` shows what
+  the defaults alone would do, which is how to read a SynthDef you have just written.
 
 Check `CHANGELOG.md` before relying on a `lib.sc` signature; several have changed in breaking ways.
 

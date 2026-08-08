@@ -646,6 +646,20 @@ static scan of the cues caught `fOffset`/`fScale`/`aOffset`/`aScale` (the synth 
 `freqOffset`/`freqScale`/`ampOffset`/`ampScale`) in blocks that are currently disabled, which the
 runtime check would never reach. See `docs/sc-sequencing-plan.md` item 7.
 
+**An argument you never sent is an active value, not a default left alone.** The mirror image of
+the above, and the more expensive one, because the cue looks complete. A SeqLib phrase param
+resolves as `IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset`, so with `<name>ValBuf` at
+its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer that
+`ServerFramework allocNullBuffer` pins there — the buffer term is 0, and the param sits at
+`<name>Offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which
+into a rate input is silence or a frozen sample rather than a quiet sound: `noiseSynth` without
+`downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
+voice is a DC click. `auxAmpBuf` is the same trap outside the phrase families and total —
+`~synthOutputWrapper` reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, so an unset
+one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for the unambiguous case and
+`sc_lib.describe(params)` prints the resolution of every param on demand; details and the
+deliberate non-warnings are in `CHANGELOG.md`.
+
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.
 

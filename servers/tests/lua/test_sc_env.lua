@@ -435,6 +435,161 @@ sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.1 } })
 sc_lib.set_persistent(newOut(), { node_id = 5001, args = { aOffset = 0.5 } })
 check("a recycled node ID drops the stale def", #warnings, 0)
 
+-- ---------------------------------------------------------------------------
+print("\n=== phrase-param completeness ===")
+-- ---------------------------------------------------------------------------
+-- The mirror image of the above: an argument the SynthDef HAS and the cue never
+-- sends. For a SeqLib phrase param that is not "leave it alone" -- ValBuf
+-- defaults to 0, buffer 0 is the zeroed null buffer, so the value collapses to
+-- the Offset default. Where that is also 0 the param is a hard zero, which into
+-- a rate input is a frozen sample rather than a quiet sound.
+
+local function three_param_manifest()
+    sc_lib.set_synth_controls({
+        noisy = {
+            dur = { default = 1 }, loop = { default = 0 },
+            -- scale 1 + offset 0: wants a buffer. Unset == hard zero.
+            rateOffset = { default = 0 }, rateScale = { default = 1 },
+            rateTimeBuf = { default = 0 }, rateValBuf = { default = 0 },
+            -- scale 0: a deliberate constant. Unset is correct, stay quiet.
+            cutoffOffset = { default = 18000 }, cutoffScale = { default = 0 },
+            cutoffTimeBuf = { default = 0 }, cutoffValBuf = { default = 0 },
+            -- scale 1 + non-zero offset: defensible, so no warning (describe
+            -- still reports it as pinned).
+            gainOffset = { default = 0.5 }, gainScale = { default = 1 },
+            gainTimeBuf = { default = 0 }, gainValBuf = { default = 0 },
+            -- Not a phrase family: the output routing map. Unsent means bufnum
+            -- 0, the null buffer, so every send amplitude reads 0.
+            auxAmpBuf = { default = 0 },
+            -- A non-zero default is a deliberate sentinel, not a null-buffer
+            -- read, so it must not be counted as a problem.
+            envBuf = { default = -1 },
+        },
+    })
+end
+
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1 } })
+check("an unset scale-1/offset-0 phrase param warns", last_warning() ~= nil and
+    last_warning():find("'rate' is 0 for the whole phrase") ~= nil, true)
+check("only the hard-zero param is reported", #warnings, 1)
+
+-- An env silences it: that is the normal fix.
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy",
+    args = { rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }) } })
+check("supplying the env silences it", #warnings, 0)
+
+-- So does an explicit offset, which is the "constant, on purpose" statement.
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+check("supplying an explicit offset silences it", #warnings, 0)
+
+-- Once per (def, param): spawns happen in per-event loops.
+three_param_manifest()
+warnings = {}
+for _ = 1, 5 do
+    sc = newPool()
+    sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1 } })
+end
+check("the completeness warning repeats only once", #warnings, 1)
+
+-- Pinning a param to a constant while leaving its env in place is a debugging
+-- technique, not a bug -- it is how you check whether the envelope was what you
+-- were hearing. It must not warn; describe states it as a fact instead.
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = {
+    rateScale = 0, rateOffset = 4000,
+    rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
+}})
+check("scale 0 with an env still sent does not warn", #warnings, 0)
+
+three_param_manifest()
+warnings = {}
+sc_lib.describe("noisy", {
+    rateScale = 0, rateOffset = 4000,
+    rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
+})
+check("describe says the env is ignored",
+    table.concat(warnings, "\n"):find("rate%s+constant 4000%s+%-%- env sent but IGNORED") ~= nil,
+    true)
+
+-- spawn_persistent is exempt: "spawn bare, then drive it with set_persistent"
+-- is the whole pattern there, so warning would be crying wolf.
+three_param_manifest()
+sc = newPool()
+sc.persistentID = function() return 5100, true end
+warnings = {}
+sc_lib.spawn_persistent(newOut(), { key = "p1", def = "noisy", args = { loop = 1 } })
+check("spawn_persistent is not warned about", #warnings, 0)
+
+-- describe() is the tool for that path, and for "why is this silent" generally.
+three_param_manifest()
+warnings = {}
+sc_lib.describe("noisy", { dur = 0.1, gainOffset = nil })
+local dump = table.concat(warnings, "\n")
+check("describe reports the hard zero", dump:find("rate%s+HARD 0") ~= nil, true)
+check("describe reports a scale-0 constant", dump:find("cutoff%s+constant 18000") ~= nil, true)
+check("describe reports a pinned non-zero offset", dump:find("gain%s+pinned 0.5") ~= nil, true)
+check("describe shows the driver line", dump:find("%[driver%].*dur 0.1") ~= nil, true)
+
+three_param_manifest()
+warnings = {}
+sc_lib.describe("noisy", { rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }) })
+check("describe reports an env with its range",
+    table.concat(warnings, "\n"):find("rate%s+env 2 pts, y 100..4000") ~= nil, true)
+
+warnings = {}
+sc_lib.describe("nosiy", {})
+check("describe warns on a misspelled def", last_warning() ~= nil and
+    last_warning():find("no SynthDef 'nosiy'") ~= nil, true)
+
+-- The shape actually used at a call site: hand it the same table as spawn, so
+-- the def name is not written twice and cannot drift.
+three_param_manifest()
+warnings = {}
+local complete = {
+    def = "noisy",
+    args = {
+        rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
+        auxAmpBuf = { 1, 0, 0, 0, 0 },
+    },
+}
+local n_problems = sc_lib.describe(complete)
+check("describe accepts the spawn params table", n_problems, 0)
+check("a complete spawn reports nothing missing",
+    table.concat(warnings, "\n"):find("nothing missing") ~= nil, true)
+check("a sent buffer arg is shown with its length",
+    table.concat(warnings, "\n"):find("auxAmpBuf%s+sent %(5 vals%)") ~= nil, true)
+
+-- auxAmpBuf is the other way a spawn goes silent while looking complete:
+-- unsent, it reads buffer 0 and every send amplitude is 0.
+three_param_manifest()
+warnings = {}
+complete.args.auxAmpBuf = nil
+check("a forgotten auxAmpBuf counts as a problem", sc_lib.describe(complete), 1)
+local dump2 = table.concat(warnings, "\n")
+check("and says why", dump2:find("auxAmpBuf%s+NOT SENT.*routed nowhere") ~= nil, true)
+check("the verdict line counts it", dump2:find("1 thing will be silent") ~= nil, true)
+
+-- A non-zero default is a sentinel, not a null-buffer read.
+check("a sentinel default is not a problem", dump2:find("envBuf%s+not sent, default %-1") ~= nil, true)
+
+-- Both defects at once, to check the plural and the count.
+three_param_manifest()
+warnings = {}
+check("problems accumulate", sc_lib.describe({ def = "noisy", args = {} }), 2)
+check("the verdict pluralises",
+    table.concat(warnings, "\n"):find("2 things will be silent") ~= nil, true)
+
 -- No manifest must mean no checking, not an error -- a fresh checkout has none.
 sc_lib.set_synth_controls(nil)
 sc = newPool()
