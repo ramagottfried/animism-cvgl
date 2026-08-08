@@ -504,13 +504,37 @@ local function phrase_params(spec)
     return fams
 end
 
---- Warns once per (def, param) about the one phrase-param combination that is
---- always a mistake: `scale` wants a buffer, none was sent, and `offset` is 0,
---- so the param is exactly 0 for the whole phrase -- silence, or a frozen
---- sample if it feeds a rate input.
+--- Buffer args that are NOT half of a phrase pair -- `auxAmpBuf`, `bufPlayer`'s
+--- `bufNum`, `granubuf`'s `envBuf`. Shared by the spawn warning and `describe`
+--- so the two cannot disagree about what counts as one.
+--- @return table sorted array of arg names
+local function buffer_args(spec)
+    local bufs = {}
+    for name in pairs(spec) do
+        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
+            and not name:match("TimeBuf$") and not name:match("ValBuf$") then
+            bufs[#bufs + 1] = name
+        end
+    end
+    table.sort(bufs)
+    return bufs
+end
+
+--- Warns once per (def, arg) about the spawns that will make no sound. Two
+--- cases, both of which resolve to the same cause -- an unsent buffer arg reads
+--- bufnum 0, the zeroed null buffer that `allocNullBuffer` pins there:
 ---
---- Two neighbouring combinations are deliberately NOT warned about, because
---- both are how you narrow a param down by ear:
+---   a phrase param   `scale` wants a buffer, none was sent, and `offset` is 0,
+---                    so the param is exactly 0 for the whole phrase -- silence,
+---                    or a frozen sample if it feeds a rate input.
+---   a routing buffer  `auxAmpBuf` unsent means `~synthOutputWrapper` reads 0 for
+---                    every send amplitude and the voice goes to no bus at all.
+---                    `bufPlayer`'s `bufNum` fails the same way.
+---
+--- Both are unconditional: there is no reading of either that produces sound, so
+--- neither can be a deliberate choice.
+---
+--- Three neighbouring cases are deliberately NOT warned about:
 ---
 ---   scale 0 + offset    a constant, on purpose.
 ---   scale 0 + an env    the env is ignored, also on purpose -- pinning the
@@ -519,18 +543,20 @@ end
 ---                       you were hearing. Warning here would nag at the
 ---                       technique. `M.describe` states it as a fact instead,
 ---                       which is what you want when you call it deliberately.
-local function check_phrase_params(def, arg_map)
+---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
+---                       `envBuf` is -1 and means "no envelope", which is valid.
+local function check_silent_defaults(def, arg_map)
     local all = load_synth_controls()
     local spec = all and all[def]
     if not spec then return end
 
     local seen = warned_unset[def]
-    local function once(base, msg)
+    local function once(key, msg)
         if not seen then seen = {}; warned_unset[def] = seen end
-        if seen[base] then return end
-        seen[base] = true
+        if seen[key] then return end
+        seen[key] = true
         printc("red", "[sc.lua] " .. def .. ": " .. msg
-            .. "\n         sc_lib.describe(\"" .. def .. "\", args) prints every param.")
+            .. "\n         sc_lib.describe(params) prints every param.")
     end
 
     for base, fam in pairs(phrase_params(spec)) do
@@ -544,6 +570,17 @@ local function check_phrase_params(def, arg_map)
                 .. "Env was sent, so it reads the null buffer, and " .. base
                 .. "Offset is 0. Send " .. base .. "Env = sc_lib.env{...}, or "
                 .. base .. "Offset = <value>.")
+        end
+    end
+
+    for _, name in ipairs(buffer_args(spec)) do
+        if arg_map[name] == nil and spec[name].default == 0 then
+            once(name, "'" .. name .. "' was not sent, so it reads buffer 0, the "
+                .. "null buffer" .. (name == "auxAmpBuf"
+                    and " -- every send amplitude is 0 and this voice is routed nowhere."
+                    or " (all zeros).")
+                .. " Send " .. name .. (name == "auxAmpBuf"
+                    and " = id_bus_defs.mix{ main = 1.0 }." or " = <bufnum>."))
         end
     end
 end
@@ -664,16 +701,7 @@ function M.describe(def, args)
     -- ServerFramework `allocNullBuffer` (bufnum: 0, then .zero), so a default of
     -- 0 on a buffer arg reliably means "reads silence". A non-zero default is a
     -- deliberate sentinel (granubuf's envBuf is -1) and gets no complaint.
-    local bufs = {}
-    for name in pairs(spec) do
-        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$")) and not name:match("TimeBuf$")
-            and not name:match("ValBuf$") then
-            bufs[#bufs + 1] = name
-        end
-    end
-    table.sort(bufs)
-
-    for _, name in ipairs(bufs) do
+    for _, name in ipairs(buffer_args(spec)) do
         local v = sent[name]
         if v ~= nil then
             local n = type(v) == "table" and #v or nil
@@ -844,7 +872,7 @@ function M.spawn(output, params)
     -- After expansion, so this sees the real names (freqTimeBuf/freqValBuf,
     -- not freqEnv) -- which is the level scsynth actually checks against.
     check_args(synth_name, final_args)
-    check_phrase_params(synth_name, final_args)
+    check_silent_defaults(synth_name, final_args)
 
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then

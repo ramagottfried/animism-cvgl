@@ -180,6 +180,20 @@ local function phrase_params(spec)
     return fams
 end
 
+--- Buffer args that are not half of a phrase pair. Mirrors `buffer_args` in
+--- lib/sc.lua, for the same reason.
+local function buffer_args(spec)
+    local bufs = {}
+    for name in pairs(spec) do
+        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
+            and not name:match("TimeBuf$") and not name:match("ValBuf$") then
+            bufs[#bufs + 1] = name
+        end
+    end
+    table.sort(bufs)
+    return bufs
+end
+
 local function ls(dir)
     local out, p = {}, io.popen('ls -1 "' .. dir .. '" 2>/dev/null')
     if not p then return out end
@@ -257,6 +271,18 @@ for _, proj in ipairs(projects) do
                                             warn(file .. ":" .. call.def .. ":" .. base
                                                 .. " -- no " .. base .. "Env or " .. base
                                                 .. "Offset sent; reads the null buffer, so it is 0")
+                                        end
+                                    end
+                                    -- Same cause outside the phrase families:
+                                    -- auxAmpBuf unsent routes the voice to no
+                                    -- bus at all. A non-zero default is a
+                                    -- sentinel and is fine.
+                                    for _, name in ipairs(buffer_args(spec)) do
+                                        if spec[name].default == 0 and not sent[name] then
+                                            warn(file .. ":" .. call.def .. ":" .. name
+                                                .. " -- not sent; reads buffer 0, the null buffer"
+                                                .. (name == "auxAmpBuf"
+                                                    and " -- voice is routed nowhere" or ""))
                                         end
                                     end
                                 end

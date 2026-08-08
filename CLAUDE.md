@@ -277,8 +277,8 @@ Rules when writing cue code:
 - **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
   reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
   when that is 0 too, which into a rate input is silence or a frozen sample. `auxAmpBuf` unset is
-  worse: every send amplitude reads 0 and the synth is routed nowhere. `spawn` warns for the
-  unambiguous case; `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
+  worse: every send amplitude reads 0 and the synth is routed nowhere. `spawn` warns for both
+  unconditional cases; `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
   param's value comes from and counts the silent ones. A bare `sc_lib.describe("myDef")` shows what
   the defaults alone would do, which is how to read a SynthDef you have just written.
 

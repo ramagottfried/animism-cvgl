@@ -656,9 +656,10 @@ into a rate input is silence or a frozen sample rather than a quiet sound: `nois
 `downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
 voice is a DC click. `auxAmpBuf` is the same trap outside the phrase families and total —
 `~synthOutputWrapper` reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, so an unset
-one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for the unambiguous case and
-`sc_lib.describe(params)` prints the resolution of every param on demand; details and the
-deliberate non-warnings are in `CHANGELOG.md`.
+one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for both unconditional cases — a
+phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `sc_lib.describe(params)`
+prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
+read, and is left alone. Details and the deliberate non-warnings are in `CHANGELOG.md`.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.

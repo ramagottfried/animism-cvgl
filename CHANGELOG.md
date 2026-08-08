@@ -63,9 +63,15 @@ is a project invariant, so a buffer arg defaulting to 0 reliably means "reads si
 a non-zero default is a deliberate sentinel (`granubuf`'s `envBuf` is `-1`) and is
 reported neutrally.
 
-**What warns on its own, without a `describe` call.** One case only: `scale` wants a
-buffer, none was sent, and `offset` is 0, so the param is exactly 0 for the whole
-phrase. Once per `(def, param)`, on the transient `spawn` path.
+**What warns on its own, without a `describe` call.** Two cases, both of which are
+unconditional — there is no reading of either that produces sound, so neither can be a
+deliberate choice. First, a phrase param whose `scale` wants a buffer when none was sent
+and `offset` is 0, so it is exactly 0 for the whole phrase. Second, an unsent buffer arg
+whose default is 0: `auxAmpBuf` above all, which routes the voice to no bus at all. Once
+per `(def, arg)`, on the transient `spawn` path.
+
+A non-zero default on a buffer arg is a sentinel rather than a null-buffer read
+(`granubuf`'s `envBuf` is `-1`, meaning "no envelope") and is reported neutrally.
 
 Deliberately *not* warned about, because both are how you narrow a param down by ear:
 `scale = 0` with an offset (a constant, on purpose), and `scale = 0` with an envelope
@@ -76,10 +82,17 @@ which is confirmation when you did it deliberately, rather than a warning to tun
 `spawn_persistent` is exempt entirely: spawn-bare-then-drive-with-`set_persistent` is
 the normal pattern there, so an unset param is expected.
 
-**Static half.** `servers/tests/lua/test_cue_args.lua` reports the same defect offline,
+**Static half.** `servers/tests/lua/test_cue_args.lua` reports the same defects offline,
 as an advisory `unset` count rather than a failure — a param can legitimately be left
 unset at spawn and driven afterwards by `/n_set`, and a source scan cannot see that
 happen. Name mismatches still fail the run.
+
+It also learned the hoisted call shape. `describe` makes it natural to lift the table
+into a variable so both calls can share it, and the scanner only understood inline
+literals — so adopting `describe` silently dropped the checked-arg count from 38 to 30
+with no other symptom. It now resolves `params = { ... }` from the same file, and the
+inline search is bounded to the call's own parentheses (previously it took the next `{`
+anywhere in the file, which could have attributed an unrelated table to the call).
 
 `describe` reads only the generated manifest. No server round-trip, and no side effects
 — it touches neither the buffer pool nor an output bundle — so it is safe to call from

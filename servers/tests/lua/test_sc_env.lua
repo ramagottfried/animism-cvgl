@@ -468,10 +468,15 @@ local function three_param_manifest()
     })
 end
 
+-- Every spawn below carries auxAmpBuf so that these assertions isolate the
+-- phrase-param rule. Omitting it is its own defect, checked further down; a
+-- test that tripped both would not say which rule it was measuring.
+local AUX = { 1, 0, 0, 0, 0 }
+
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1 } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, auxAmpBuf = AUX } })
 check("an unset scale-1/offset-0 phrase param warns", last_warning() ~= nil and
     last_warning():find("'rate' is 0 for the whole phrase") ~= nil, true)
 check("only the hard-zero param is reported", #warnings, 1)
@@ -480,15 +485,15 @@ check("only the hard-zero param is reported", #warnings, 1)
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }) } })
+sc_lib.spawn(newOut(), { def = "noisy", args = {
+    rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }), auxAmpBuf = AUX } })
 check("supplying the env silences it", #warnings, 0)
 
 -- So does an explicit offset, which is the "constant, on purpose" statement.
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000, auxAmpBuf = AUX } })
 check("supplying an explicit offset silences it", #warnings, 0)
 
 -- Once per (def, param): spawns happen in per-event loops.
@@ -496,9 +501,47 @@ three_param_manifest()
 warnings = {}
 for _ = 1, 5 do
     sc = newPool()
-    sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1 } })
+    sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, auxAmpBuf = AUX } })
 end
 check("the completeness warning repeats only once", #warnings, 1)
+
+-- auxAmpBuf unsent is unconditional silence -- ~synthOutputWrapper reads every
+-- send amplitude from it, so bufnum 0 routes the voice to no bus at all. There
+-- is no reading of that which makes sound, so it warns without being asked.
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+check("a forgotten auxAmpBuf warns at spawn", last_warning() ~= nil and
+    last_warning():find("'auxAmpBuf' was not sent") ~= nil, true)
+check("and says the voice is routed nowhere",
+    last_warning():find("routed nowhere") ~= nil, true)
+
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy",
+    args = { rateOffset = 4000, auxAmpBuf = { 1, 0, 0, 0, 0 } } })
+check("sending auxAmpBuf silences that warning", #warnings, 0)
+
+-- envBuf's default is -1, a sentinel meaning "no envelope", not a null-buffer
+-- read. It must not warn even though it is an unsent buffer arg.
+three_param_manifest()
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy",
+    args = { rateOffset = 4000, auxAmpBuf = { 1, 0, 0, 0, 0 } } })
+check("a sentinel default does not warn",
+    table.concat(warnings, "\n"):find("envBuf") == nil, true)
+
+-- Once per (def, arg), like every other warning here.
+three_param_manifest()
+warnings = {}
+for _ = 1, 5 do
+    sc = newPool()
+    sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+end
+check("the auxAmpBuf warning repeats only once", #warnings, 1)
 
 -- Pinning a param to a constant while leaving its env in place is a debugging
 -- technique, not a bug -- it is how you check whether the envelope was what you
@@ -509,6 +552,7 @@ warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
     rateScale = 0, rateOffset = 4000,
     rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
+    auxAmpBuf = AUX,
 }})
 check("scale 0 with an env still sent does not warn", #warnings, 0)
 
