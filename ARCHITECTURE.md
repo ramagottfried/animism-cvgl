@@ -31,6 +31,7 @@ The architecture is built on several key software engineering principles:
     * **Owns** the `LuaShowRunner`, `cvglContext`, and `cvglScene`.
     *   Forwards GLFW input events to the `LuaShowRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   In the draw loop, it delegates the logic to `LuaShowRunner::processFrame()`.
+*   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Esc`, `Cmd+Esc` and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 ### b. `cvglScene` - The World Model
 
@@ -484,7 +485,8 @@ so a cue never sees a release with no matching press — and it has to work this
 actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
 window-level shortcuts are claimed the same way, and are all `Cmd` chords so the bare letters stay
 available as show triggers: `Cmd+C` (capture frame), `Cmd+A` (inspector), `Cmd+F` / `Cmd+W`
-(fullscreen), `Cmd+Esc` (quit). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue.
+(fullscreen), `Cmd+Esc` (quit). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue. (Ctrl-C in the
+terminal quits by the same path — see §2a — but is a signal, not a key event, so no cue sees it.)
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
 at the keyboard, each layer prints what it claims, once, at boot:
@@ -530,8 +532,8 @@ return {
 
 The shared Lua library provides utilities and input mappings:
 
-(`CHANGELOG.md` lives at the repo root and records changes to these modules — read it before
-relying on an API, since several have changed in breaking ways.)
+(`CHANGELOG.md` lives at the repo root. It covers the project as a whole, these modules
+included — read it before relying on an API, since several have changed in breaking ways.)
 
 ```
 lua-lib/

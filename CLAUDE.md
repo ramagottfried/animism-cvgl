@@ -118,8 +118,10 @@ news. See `tests/sc/README.md`.
 **Updating the docs is part of the change, not a follow-up.** A behavior change lands with its
 documentation or it is not done. Which files depends on what changed:
 
-- `CHANGELOG.md` — anything Lua-facing: `lua-lib/lib/` signatures, cue `update` sources, engine
-  globals. This is where rationale and before/after examples go (the commit message points at it).
+- `CHANGELOG.md` — project-wide, not Lua-only. Anything Lua-facing (`lua-lib/lib/` signatures, cue
+  `update` sources, engine globals), and equally anything that changes how the app runs or how you
+  run it: shutdown and startup behavior, config keys, build targets, the launch script, tooling.
+  This is where rationale and before/after examples go (the commit message points at it).
 - `ARCHITECTURE.md` — engine behavior, threading, dispatch, the cue contract. Check the component
   summaries in §2 as well as the section you edited; they go stale quietly.
 - `CLAUDE.md` — only when the *summary* here is now wrong or incomplete, not for every detail.

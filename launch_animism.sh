@@ -78,4 +78,8 @@ EXEC_DIR="$(dirname "$EXECUTABLE")"
 echo "Launching from:    $EXEC_DIR"
 
 cd "$EXEC_DIR"
-./lua_core "$CONFIG_FILE"
+
+# exec, not a plain call: the script's shell is replaced by lua_core, so Ctrl-C
+# reaches the app's SIGINT handler directly with no wrapper left waiting behind
+# it, and the app's exit status is the script's.
+exec ./lua_core "$CONFIG_FILE"

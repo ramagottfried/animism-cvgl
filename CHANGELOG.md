@@ -1,8 +1,46 @@
-# lua-lib changelog
+# cvgl changelog
 
-Changes to the Lua-facing API: the shared libraries under `lua-lib/lib/`, and the
-globals and event sources the engine hands a cue. Newest first.
+Changes worth knowing about anywhere in the project, not only in Lua: the Lua-facing
+API (the shared libraries under `lua-lib/lib/`, and the globals and event sources the
+engine hands a cue), and engine, build and tooling behavior that changes how the app
+runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
+
+---
+
+## 2026-08-08 — app: Ctrl-C in the terminal quits gracefully
+
+`SIGINT` and `SIGTERM` now leave through the same shutdown path as `Cmd+Esc` and the
+window close button. Nothing about cue code changes; what changes is what survives a
+quit from the terminal.
+
+Before, there was no handler, so Ctrl-C killed the process where it stood and `stop()`
+never ran. That skipped `freeVoiceGroup()`, so a persistent voice — a `granubuf` with
+`loop = 1`, anything spawned without a `doneAction` — kept sounding on scsynth with no
+client left to free it; and it skipped `/notify 0`, leaking the registration until the
+server restarted.
+
+The handler itself only sets an atomic that the run loop already polls beside
+`context.shouldClose()`. It has to stay that thin: it can run on any thread at any
+instant, so freeing SC nodes or printing from it can deadlock against a lock the main
+thread is holding — the exact failure the graceful path exists to avoid. Everything
+real happens back on the main thread in `stop()`.
+
+A **second** Ctrl-C restores the default disposition and re-raises, so a shutdown that
+wedges (a camera thread that will not join) is still killable without reaching for
+`kill -9`:
+
+```
+^C
+[cvgl] interrupt -- shutting down (Ctrl-C again to force quit)
+cameraLoop end
+...
+```
+
+`launch_animism.sh` now `exec`s the binary rather than calling it, so the script's
+shell is replaced instead of waiting behind the app — Ctrl-C reaches the handler with
+nothing in between, and the app's exit status becomes the script's. Detail in
+`ARCHITECTURE.md` §2a.
 
 ---
 

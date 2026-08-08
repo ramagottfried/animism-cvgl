@@ -8,6 +8,11 @@ namespace fs = std::filesystem;
 // This is the new, clean entry point.
 // It respects the public API of cvgl_lua_MainProcess.
 int main(int argc, char *argv[]) {
+  // Before anything is constructed, so a Ctrl-C during a slow camera open is
+  // caught too -- it flips the flag, init finishes, and run() falls straight
+  // through to stop().
+  cvgl_lua_MainProcess::installSignalHandlers();
+
   cvgl_lua_MainProcess app;
 
   // Default configuration

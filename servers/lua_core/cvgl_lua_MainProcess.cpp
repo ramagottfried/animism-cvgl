@@ -16,6 +16,9 @@
 #include "cvglVideoPlayer.hpp"
 
 #include <algorithm>
+#include <csignal>
+#include <cstring>
+#include <unistd.h>
 
 #include <glm/gtx/string_cast.hpp>
 #include <iostream>
@@ -424,9 +427,60 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
 }
 
 // --- Execution Control & Cleanup ---
+
+std::atomic<bool> cvgl_lua_MainProcess::s_shutdown_requested{false};
+
+// Everything here has to be async-signal-safe: set a lock-free atomic, write a
+// fixed string with write(2), nothing else. std::cout, or freeing SC nodes from
+// the handler, can deadlock against whatever the main thread was holding when
+// the signal arrived -- which is exactly the mess the graceful path avoids.
+extern "C" void cvgl_handleShutdownSignal(int sig)
+{
+  if (cvgl_lua_MainProcess::shutdownRequested())
+  {
+    // Second Ctrl-C: the graceful path is wedged (a camera thread that will not
+    // join, say). Restore the default disposition and let the signal kill us.
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+    return;
+  }
+  cvgl_lua_MainProcess::requestShutdown();
+
+  static const char msg[] = "\n[cvgl] interrupt -- shutting down (Ctrl-C again to force quit)\n";
+  ssize_t ignored = ::write(STDERR_FILENO, msg, sizeof(msg) - 1);
+  (void)ignored;
+}
+
+void cvgl_lua_MainProcess::installSignalHandlers()
+{
+  // sigaction rather than signal() for SA_RESTART: the UDP listener sits in a
+  // blocking recvfrom, and an interrupted-and-not-restarted syscall there would
+  // read as a socket error during the seconds we still need the socket for
+  // /notify 0. (macOS's signal() already implies SA_RESTART; being explicit
+  // means it does not depend on that.)
+  struct sigaction sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = cvgl_handleShutdownSignal;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+
+  sigaction(SIGINT, &sa, nullptr);
+  sigaction(SIGTERM, &sa, nullptr);
+}
+
+void cvgl_lua_MainProcess::requestShutdown()
+{
+  s_shutdown_requested.store(true, std::memory_order_relaxed);
+}
+
+bool cvgl_lua_MainProcess::shutdownRequested()
+{
+  return s_shutdown_requested.load(std::memory_order_relaxed);
+}
+
 void cvgl_lua_MainProcess::run()
 {
-  while (!context.shouldClose())
+  while (!context.shouldClose() && !shutdownRequested())
   {
     draw();
   }

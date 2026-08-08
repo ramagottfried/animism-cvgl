@@ -31,6 +31,13 @@ public:
   void stop() override;
   ~cvgl_lua_MainProcess();
 
+  // Ctrl-C / SIGTERM. The handler only flips an atomic; the run loop polls it,
+  // so an interrupt leaves through stop() like Cmd+Esc does instead of killing
+  // the process mid-frame and orphaning SC voices (§2a).
+  static void installSignalHandlers();
+  static void requestShutdown();
+  static bool shutdownRequested();
+
   // GL context - public for main to access
   cvglContext context;
 
@@ -73,6 +80,8 @@ private:
   void processGeometry(AnalysisData &data) override;
 
   void analysisToGL(const AnalysisResults &analysis);
+
+  static std::atomic<bool> s_shutdown_requested;
 
   std::atomic<bool> m_has_received_first_frame = {false};
 
