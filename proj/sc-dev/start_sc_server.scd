@@ -109,7 +109,7 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 // numWireBufs, numAudioBusChannels), a rebuilt .scx UGen plugin, or a change to
 // the envelope pool size. Editing a .sc CLASS file needs sclang restarted, not
 // the server.
-~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf];
+~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth];
 ~reloadSynths = { |names| ~serverFramework.loadSynths(~synthPath, names ? ~synthList) };
 
 // Where this project lives, for writing the synth control manifest below.

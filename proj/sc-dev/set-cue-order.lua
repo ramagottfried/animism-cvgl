@@ -5,5 +5,6 @@ return {
     "sc-1",
     "sc-2",
     "sc-3",
-    "input-test"
+    "input-test",
+    "noise-test",
 }
