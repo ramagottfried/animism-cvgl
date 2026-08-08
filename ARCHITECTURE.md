@@ -622,6 +622,11 @@ timeout. `/notify` must also be sent *from the listener socket* — scsynth reco
 of the request and replies there, and deregistering from any other socket is refused as "not
 registered", leaking the login until the server restarts.
 
+**The app asks for the buffer map once at startup**, from `SuperColliderManager::init()`. What is
+not normal is a steady 2s cadence: that is `requestBufferMapIfUnmapped()` retrying because no
+`/envBufMap` ever came back. Open questions in the send/receive routing, none currently
+show-affecting, are collected in `docs/osc-routing-plan.md`.
+
 **`MapOSC` is an `unordered_map`.** Messages inside a single bundle have no guaranteed order.
 Anything order-dependent must be sent as separate bundles or go through `lib/sc.lua`'s
 `/sc/NNNNN/` numeric prefix, which `processSCMessages` sorts before serializing.

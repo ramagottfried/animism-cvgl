@@ -11,11 +11,11 @@ local cue = {}
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "basic cue, only sending osc to max")
     -- You can perform one-time setup here if needed.
-    outputBundle:add("/track/reset", 1)
+    --outputBundle:add("/track/reset", 1)
 
         -- You can perform one-time setup here if needed.
-    outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots, but sometimes it gets lost in the mix
-    outputBundle:print()
+    --outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots, but sometimes it gets lost in the mix
+    --outputBundle:print()
 
 end
 
