@@ -646,6 +646,17 @@ static scan of the cues caught `fOffset`/`fScale`/`aOffset`/`aScale` (the synth 
 `freqOffset`/`freqScale`/`ampOffset`/`ampScale`) in blocks that are currently disabled, which the
 runtime check would never reach. See `docs/sc-sequencing-plan.md` item 7.
 
+**Regenerating the manifest reloads the cue by itself.** `proj/<name>/` *is* the watched cue
+directory (`config.json` `cue_directory`, watched recursively by `LuaShowRunner`), and
+`handleFileAction` accepts any modified `.lua` in it — so `~writeControls.()` writing
+`synth_controls.lua` sets `m_cue_needs_reload`, the cue reloads, it clears
+`package.loaded["lib.sc"]`, and `lib.sc` re-reads the manifest. Confirmed on macOS: efsw's FSEvents
+backend tests its Add/Modified/Delete flags as independent `if`s
+(`extern/efsw/src/efsw/WatcherFSEvents.cpp:74-96`), so an in-place truncate-write raises
+`Actions::Modified` regardless of what else the event carries. The cost is that a manifest write is
+a full cue reload: `cueTime` resets and `cue.init` re-runs, so anything `init` spawns is spawned
+again and nothing is freed.
+
 **An argument you never sent is an active value, not a default left alone.** The mirror image of
 the above, and the more expensive one, because the cue looks complete. A SeqLib phrase param
 resolves as `IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset`, so with `<name>ValBuf` at

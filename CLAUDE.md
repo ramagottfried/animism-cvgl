@@ -271,9 +271,11 @@ Rules when writing cue code:
   editing a SynthDef with `~reloadSynths.(); ~writeControls.();` (the boot script prints these and
   the other `~` helpers on every boot; `~help.()` reprints). Never edit the manifest by hand.
   The manifest is read when `lib.sc` loads, i.e. **once per cue load** (cues clear
-  `package.loaded["lib.sc"]`), so after regenerating it, change or re-save a cue to pick it up —
-  otherwise you are checking against the previous server's SynthDefs. `sc.lua` prints in green which
-  defs it is checking against each time it loads; no green line means checking is not running.
+  `package.loaded["lib.sc"]`) — and regenerating it *is* a cue reload, because `synth_controls.lua`
+  is a `.lua` file in the watched cue directory, so `~writeControls.()` picks itself up with no
+  further step. `sc.lua` prints in green which defs it is checking against each time it loads; no
+  green line means checking is not running. Note the reload resets `cueTime` and re-runs `cue.init`,
+  same as any cue edit.
 - **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
   reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
   when that is 0 too, which into a rate input is silence or a frozen sample. `auxAmpBuf` unset is
