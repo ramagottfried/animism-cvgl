@@ -8,6 +8,69 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-09 — editing a SynthDef can drive the whole loop by itself
+
+The SC boot script now starts a watcher over the files in `~synthList`. On save it runs
+`~reloadSynths.([whatChanged])` and `~writeControls.()`, and writing `synth_controls.lua`
+reloads the cvgl cue on its own — so the gesture is now just Cmd-S, instead of switching to
+sclang and typing both commands.
+
+**On by default**, started at the end of `~bootServer` so a boot that fails earlier never
+leaves one polling. `~autoWatchSynths = false` near the top of the boot script turns it off:
+the cost is not the polling (~80µs/s) but that saving a SynthDef rewrites the manifest, which
+reloads the cue and resets `cueTime` — fine while building, not something to risk mid-piece.
+
+```supercollider
+~watchSynths.();            // start by hand -- prints what it watches, and what it does not
+~synthWatcher.unwatch;      // stop.  NOT .stop -- see below
+```
+
+`~watchSynths` swallows its own failures, so a missing, unparseable or throwing
+`SynthWatcher.scd` warns and the boot carries on — verified against all three.
+
+**`start_sc_server.scd` is now two blocks: SETTINGS then MECHANICS.** Everything that makes
+the project what it is — ports, paths, `~projDir`, `~synthList`, `~voiceGroupID`,
+`~id_bus_defs`, `~sendIDs`, `~autoWatchSynths` — sits in one labelled block at the top instead
+of being interleaved with the code that uses it. `~projDir` in particular was buried at
+line 119; it has to stay at *file* scope (`thisProcess.nowExecutingPath` is nil when you
+evaluate a selection in the IDE) but nothing required it to be down there.
+
+`~reloadSynths`, `~writeControls`, `~watchSynths` and `~help` moved out of the project script
+into `ServerFramework.scd`, which defines them when it loads. They are API, not configuration
+— they read the settings above at *call* time, so a project sets those and gets all four.
+`~help` is now `~serverFramework.printHelp(~helpExtraRows, ~helpFooters)`: the generic rows
+live once in the framework, and a project contributes only its own rows and closing lines.
+`start_sc_server_example.scd` in the SC repo follows the same shape, and both were verified
+by booting a real scsynth, not just by compiling.
+
+Lives in the SuperCollider repo (`lib/SynthWatcher.scd`, loaded on demand), with
+`test/SynthWatcher_test.scd` next to it — 15 checks, headless, no server, exits 0/1.
+
+Worth knowing:
+
+- **A no-op save does nothing.** It compares a hash of the file contents, not `File.mtime`.
+  That was to close a real hole — mtime has whole-second resolution, so a second save inside
+  the same second is indistinguishable from the first and would be missed for good, not just
+  delayed. Re-saving with no edit costing no cue reload is a free consequence.
+- **A def that fails to compile says so.** The old SynthDef stays loaded and the manifest keeps
+  describing it, which is the safe outcome but a silent one — the def you just edited is simply
+  not the one running. The watcher posts `NOT reloaded: [name]` when a reload does not take.
+- **Only the changed def is reloaded**, not all of `~synthList`, so an unrelated half-finished
+  file does not re-post its error on every save. This assumes each file in `synths/` holds one
+  self-contained def, which is true today; if one ever depends on another, that is the line to
+  change.
+- **`~synthWatcher.unwatch`, never `.stop`.** These SC libraries are Events of Functions
+  dispatched via `doesNotUnderstand`, and `Event:stop` is a real method, so a `stop:` key never
+  runs and reports nothing. `free`, `play`, `halt` and `release` are taken too.
+
+The same trap turned out to be live in `MouseTestLib.scd`: `~mouseTestLib.stop(bundle)` had
+never run, silently leaking a synth, a driver and two control busses per call. Renamed to
+**`~mouseTestLib.stopTest(bundle)`**, which pairs with the existing `test`. Nothing else called
+it, so there is nothing else to update.
+
+Latency is one 0.1s poll plus one cvgl frame. Rationale, the measurements behind the interval,
+and the two silent hazards that shaped the implementation: `docs/synthdef-watcher-plan.md`.
+
 ## 2026-08-08 — `lib.sc`: `describe` tells you what a spawn will actually do
 
 New `sc_lib.describe(params)` takes the same table you are about to hand `spawn` and

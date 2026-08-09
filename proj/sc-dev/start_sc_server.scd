@@ -28,6 +28,15 @@ See ARCHITECTURE.md section 9 dev notes.
 
 (
 
+// ==========================================================================
+// PROJECT SETTINGS -- everything specific to this project, in one place.
+//
+// Nothing below this block is project configuration: ~reloadSynths,
+// ~writeControls, ~watchSynths and ~help are all defined by ServerFramework.scd
+// and read these settings at call time. Change what this project *is* here;
+// change how a server boots in ServerFramework.scd.
+// ==========================================================================
+
 var udpPort = 9999;    // << make sure this matches the config.json for send to from lua
 var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
@@ -36,29 +45,15 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 ~samplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
 
-
-(~libPath +/+ "ServerFramework.scd").load;
-
-s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
-
-m = ~serverFramework.makeOrReuseServer(\myServer, udpPort);
-Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
-
-// Debugging
-m.dumpOSC(0);
-m.plotTree;
-
-
-// tweak freely, same as today:
-m.options.memSize = 8192 * 32;        // Increase real-time memory from 8MB to 256MB
-m.options.maxNodes = 1024 * 16;       // Increase max active synths/groups from 1024 to 16384
-m.options.numWireBufs = 1024;         // Increase wire buffers (needed if synths have complex routing)
-m.options.numBuffers = 2048;
-m.options.numAudioBusChannels = 1024; // Ensure enough buses
+// Where this project lives, for writing the synth control manifest.
+// Resolved at FILE scope on purpose, and it has to stay that way:
+// thisProcess.nowExecutingPath is nil when you evaluate a selection in the IDE,
+// so computing it inside a function would work headless and silently fall back
+// to the literal interactively.
+~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname }
+    ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
 ~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
-
-~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
 // Group the CVGL app spawns every dynamic voice into. Mirror of
 // config.json "osc.voice_group" -- the app clears THIS group on startup, and
@@ -66,6 +61,16 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 // an app restart. Created at the head of group 1 so voices run before the fx
 // sitting at its tail.
 ~voiceGroupID = 1500;
+
+// Which SynthDefs to load, in this order. A def missing from this list is not
+// loaded at boot and not watched for edits either.
+~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth];
+
+// Re-run ~reloadSynths/~writeControls on every save (started at the end of
+// ~bootServer). Set false for a show: the cost is not the polling (~80us/s) but
+// that saving a SynthDef rewrites synth_controls.lua, which reloads the cue and
+// resets cueTime -- fine while building, not something to risk mid-piece.
+~autoWatchSynths = true;
 
 // Bus / ID definitions -- mirror in sc_id_bus_defs.lua
 // also be sure that the bus numbers take into account the number of channels of the synths
@@ -96,59 +101,39 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
     106                         // Spare 2
 ];
 
+// What this project adds to the shared ~help.() banner: rows in the table,
+// then closing lines. The generic rows live in ServerFramework.printHelp.
+~helpExtraRows = [
+    ["m.sendMsg(\"/g_freeAll\", ~voiceGroupID)", "panic: free voices, KEEP the fx"]
+];
+~helpFooters = [
+    "more, incl. panic notes:  quick_cmds.scd"
+];
 
-// Synths to load, and a one-word reload for the REPL:
-//
-//     ~reloadSynths.()             // all of them
-//     ~reloadSynths.([\granubuf])  // just one
-//
-// Editing a SynthDef does NOT need a server reboot. `.add` re-sends the
-// definition to the running server and it replaces the old one by name; voices
-// already playing keep the graph they started with, new spawns get the new one.
-// A reboot is only needed for server *options* (memSize, numBuffers, maxNodes,
-// numWireBufs, numAudioBusChannels), a rebuilt .scx UGen plugin, or a change to
-// the envelope pool size. Editing a .sc CLASS file needs sclang restarted, not
-// the server.
-~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth];
-~reloadSynths = { |names| ~serverFramework.loadSynths(~synthPath, names ? ~synthList) };
+// ==========================================================================
+// MECHANICS
+// ==========================================================================
 
-// Where this project lives, for writing the synth control manifest below.
-// Captured at FILE scope on purpose: thisProcess.nowExecutingPath is nil when
-// you evaluate a selection in the IDE, so computing it inside ~bootServer would
-// work headless and silently fail interactively.
-~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname }
-    ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
+(~libPath +/+ "ServerFramework.scd").load;
 
-// Regenerate whenever SynthDefs change, without a full boot:
-//     ~reloadSynths.(); ~writeControls.();
-~writeControls = {
-    ~serverFramework.writeSynthControls(~projDir +/+ "synth_controls.lua", ~synthList)
-};
+s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
 
-// Printed at the end of every boot, and callable any time with ~help.().
-// These are all environment variables, so nothing completes them for you, and
-// the ones you want are the ones you reach for least often.
-~help = {
-    var rows = [
-        ["~bootServer.()",           "full rebuild: samples, synths, group, fx"],
-        ["~reloadSynths.()",         "re-send every SynthDef -- no reboot"],
-        ["~reloadSynths.([\\granubuf])", "...or only the ones you name"],
-        ["~writeControls.()",        "regenerate synth_controls.lua"],
-        ["m.plotTree  /  m.meter",   "node tree window / level meters"],
-        ["m.queryAllNodes(true)",    "dump the node tree here"],
-        ["m.sendMsg(\"/g_freeAll\", ~voiceGroupID)", "panic: free voices, KEEP the fx"],
-        ["~help.()",                 "print this again"]
-    ];
-    "".postln;
-    "  ---- server helpers -----------------------------------------------".postln;
-    rows.do { |r| ("   " ++ r[0].padRight(40) ++ r[1]).postln };
-    "".postln;
-    ("   synths:  " ++ ~synthList.join(", ")).postln;
-    "   edited a SynthDef?   ~reloadSynths.(); ~writeControls.();".postln;
-    "   more, incl. panic notes:  quick_cmds.scd".postln;
-    "  -------------------------------------------------------------------".postln;
-    "".postln;
-};
+m = ~serverFramework.makeOrReuseServer(\myServer, udpPort);
+Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
+
+// Debugging
+m.dumpOSC(0);
+m.plotTree;
+
+
+// tweak freely, same as today:
+m.options.memSize = 8192 * 32;        // Increase real-time memory from 8MB to 256MB
+m.options.maxNodes = 1024 * 16;       // Increase max active synths/groups from 1024 to 16384
+m.options.numWireBufs = 1024;         // Increase wire buffers (needed if synths have complex routing)
+m.options.numBuffers = 2048;
+m.options.numAudioBusChannels = 1024; // Ensure enough buses
+
+~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
 ~bootServer = {
     m.waitForBoot({
@@ -186,6 +171,10 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
             };
         };
 
+        // This m.sync is the one that matters: it waits for /d_recv to land, so
+        // the server knows \reverb before startPersistentSynth's /s_new asks for
+        // it. (~writeControls needs no sync -- it reads SynthDescLib, which
+        // SynthDef.add fills synchronously in the language.)
         ~reloadSynths.();
         m.sync;
 
@@ -211,6 +200,12 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         // m.freeAll above would wipe the group straight back out again.
         NetAddr("127.0.0.1", sendToPort).sendBundle(0, ["/sc/reset", m.addr.port]);
         m.sync;
+
+        // Watcher last: a boot that failed earlier never leaves one polling,
+        // and by here ~reloadSynths has run, so its priming scan records the
+        // files in the state the server was actually built from. Idempotent --
+        // a second ~bootServer.() finds the job already running and says so.
+        if (~autoWatchSynths) { ~watchSynths.() };
 
         ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;
         ~help.();

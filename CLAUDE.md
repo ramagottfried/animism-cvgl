@@ -268,8 +268,12 @@ Rules when writing cue code:
 - **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated
   on every SC boot from the loaded SynthDefs; `spawn`/`spawn_persistent` warn once per `(def, arg)`
   for anything the synth does not have — scsynth ignores such arguments silently. Regenerate after
-  editing a SynthDef with `~reloadSynths.(); ~writeControls.();` (the boot script prints these and
-  the other `~` helpers on every boot; `~help.()` reprints). Never edit the manifest by hand.
+  editing a SynthDef with `~reloadSynths.(); ~writeControls.();` — or just save the file, since
+  `~bootServer` starts a watcher that does both (`~autoWatchSynths = false` opts out;
+  `~synthWatcher.unwatch` stops a running one — *not* `.stop`, which `Event:stop` silently shadows;
+  a def that fails to compile is reported as `NOT reloaded`). The
+  boot script prints these and the other `~` helpers on every boot; `~help.()` reprints. Never edit
+  the manifest by hand.
   The manifest is read when `lib.sc` loads, i.e. **once per cue load** (cues clear
   `package.loaded["lib.sc"]`) — and regenerating it *is* a cue reload, because `synth_controls.lua`
   is a `.lua` file in the watched cue directory, so `~writeControls.()` picks itself up with no

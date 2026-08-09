@@ -578,9 +578,14 @@ Examples for both live in `lua-lib/lib/examples/`; regression tests are in `serv
 The reusable SuperCollider code is **outside this repo**, at `~/Documents/SuperCollider/`:
 `lib/SeqLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
 envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.scd`,
-`lib/SampleManager/`, and `synths/` (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`).
-`proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd` (ports, buses, sample
-path, load order), `perc_envs.scd`, `synth-test.scd`, `quick_cmds.scd`. `proj/sc-dev/backup/` is an
+`lib/SampleManager/`, `lib/SynthWatcher.scd` (the SynthDef edit loop, below), and `synths/`
+(`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
+`proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
+`synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
+(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~helpExtraRows`) and
+**MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
+`~writeControls`, `~watchSynths`, `~help` — are *not* project code: `ServerFramework.scd` defines
+them when it loads and they read those settings at call time. `proj/sc-dev/backup/` is an
 old monolithic snapshot kept as reference, not live code.
 
 **Sequencing is split between client and server on purpose.** `SeqLib` runs phrases on the server at
@@ -656,8 +661,21 @@ backend tests its Add/Modified/Delete flags as independent `if`s
 `Actions::Modified` regardless of what else the event carries. The cost is that a manifest write is
 a full cue reload: `cueTime` resets and `cue.init` re-runs, so anything `init` spawns is spawned
 again and nothing is freed. Negligible while the `sc-dev` cue `init`s only print; it is what decides
-when an idempotent `writeSynthControls` becomes worth building. A design for driving the whole loop
-from a filesystem watcher on the SynthDef folder is in `docs/synthdef-watcher-plan.md` (not built).
+when an idempotent `writeSynthControls` becomes worth building.
+
+**The whole edit loop runs itself.** `~watchSynths.()` loads `lib/SynthWatcher.scd` and polls the
+files in `~synthList` every 0.1s from sclang, running `~reloadSynths.([changed])` then
+`~writeControls.()` when one changes — which reloads the cue by the paragraph above, so saving a
+`.scd` is the entire gesture. `~bootServer` starts it last, after `~reloadSynths` and after the
+persistent synths, so a boot that failed earlier never leaves one polling and the priming scan sees
+the files the server was actually built from; `~autoWatchSynths = false` opts out for a show, where
+an accidental save resetting `cueTime` matters more than the convenience. `~synthWatcher.unwatch`
+stops it (not `.stop` — `Event:stop` is a real method and shadows the key). It compares a hash of the file contents rather than `File.mtime`, whose
+whole-second resolution would permanently miss a second save inside the same second; a consequence
+is that a save changing no bytes triggers nothing at all. A def that fails to compile leaves the old
+one loaded and the manifest describing it, and the watcher posts `NOT reloaded: [name]` so that
+stays visible rather than silent. Design, measurements and the two silent hazards that shaped the
+implementation: `docs/synthdef-watcher-plan.md`.
 
 **An argument you never sent is an active value, not a default left alone.** The mirror image of
 the above, and the more expensive one, because the cue looks complete. A SeqLib phrase param
