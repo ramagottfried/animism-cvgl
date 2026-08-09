@@ -582,8 +582,8 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~helpExtraRows`) and
-**MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
+(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, the panning
+block, `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
 `~writeControls`, `~watchSynths`, `~help` — are *not* project code: `ServerFramework.scd` defines
 them when it loads and they read those settings at call time. `proj/sc-dev/backup/` is an
 old monolithic snapshot kept as reference, not live code.
@@ -691,6 +691,25 @@ one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for both uncond
 phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `sc_lib.describe(params)`
 prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
 read, and is left alone. Details and the deliberate non-warnings are in `CHANGELOG.md`.
+
+**Panning is a project setting, not a per-synth decision.** `lib/PanLib.scd` holds independent
+methods — `linear` (a line of channels, no configuration needed), `ring`/`ringGains` (a ring of
+equidistant speakers, wrapping SC's `PanAz`), `vbap` (explicit speaker angles in degrees) and a
+`hoa` stub. It contains no dispatcher: the *choice* lives in the boot script as `~panWrapper` and
+`~panGains`, defined next to `~synthOutputWrapper` and read by every SynthDef, so changing panner
+or channel count is one edit plus `~reloadSynths.()` rather than one edit per synth file. The two
+are a pair and must name the same method. `~panWrapper` takes arrays of mono sub-signals with a
+position each — which is how one wrapper serves mono, stereo (`pos ∓ width/2`) and wider sources —
+while `~panGains` returns the gain vector instead, because `granubuf` applies `amps:` per grain
+*inside* the granulator where a panner on the output cannot reach. `linear` and `ring` share
+channel-index position units so swapping them does not reinterpret any cue's pan values.
+Everything resolves at SynthDef **build** time, so `~nOuts` is fixed when a def compiles.
+
+`vbap` is written but **blocked**: the sc3-plugins binary returns all-zero gains for a static
+azimuth and crashes scsynth on a moving one, though the language side computes and uploads the
+speaker matrices correctly. `tests/sc/test_pan_methods.scd` measures what `PanAz` guarantees
+(notably that it is a pure per-channel gain, which is what makes `~panGains` exact); the VBAP
+probe is kept out of the suite as `tests/sc/probe_vbap.scd` because it takes the server down.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.

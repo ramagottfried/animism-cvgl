@@ -8,6 +8,74 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-09 — every synth pans, and the panner is chosen in one place
+
+`~panLib` was one function, `makeLinearPan`, called by `granubuf` alone. `bufPlayer` and
+`noiseSynth` are mono and went straight to `~synthOutputWrapper`, which means
+`Out.ar(0, sig)` wrote **channel 0 only** — they were audible on the left and nowhere else.
+`sineSlider` produced a hardcoded stereo pair with a `// this is stereo, not sure how to
+deal with this, to do` comment. Nothing but `granubuf` could follow `~nOuts`, and there was
+no notion of a speaker layout anywhere.
+
+`lib/PanLib.scd` is now a namespace of independent methods, and — the part that matters for
+day-to-day work — **which one the show uses is chosen once, in the boot script**, next to
+`~synthOutputWrapper`:
+
+```supercollider
+~panWrapper = { |sigs, poss|                     // -> one ~nOuts-wide signal
+    ~panLib.widen(sigs, poss, { |s, p| s * ~panLib.linear(p, ~nOuts) }) };
+~panGains   = { |pos| ~panLib.linear(pos, ~nOuts) };   // -> per-channel gains
+```
+
+They are a **pair and must agree on method**. `~panWrapper` takes arrays of mono
+sub-signals and their positions, so one wrapper serves mono, stereo and wider sources: a
+mono source passes one of each, a stereo source passes two at `pos ∓ width/2`. `~panGains`
+returns the gain vector instead, for UGens that do their own mixing — `granubuf` applies
+`amps:` **per grain, inside the granulator**, where a panner on the output could not reach.
+
+Methods available (`linear` and `ring` both take **channel-index** positions — 0 is
+channel 0, 1 is channel 1 — so switching between them does not change what any cue's pan
+values mean):
+
+| | |
+|---|---|
+| `~panLib.linear(pos, n)` | a **line** of channels, no wraparound, amplitude-preserving. The default; needs no configuration at all. |
+| `~panLib.ring(sig, pos)` / `ringGains(pos)` | a **ring** of **equidistant** speakers, equal-power. Wraps `PanAz` (SC core). |
+| `~panLib.vbap(sig, azimuth)` | explicit, possibly **uneven** speaker angles, in degrees. **Blocked — see below.** |
+| `~panLib.hoa.encode/decode` | ambisonics. Stub that throws; ATK also needs `Atk.downloadKernels`. |
+| `~panLib.widen(sigs, poss, panFn)` | the sub-signal decompose-and-sum helper the wrappers are built on. |
+
+**VBAP is written but blocked.** The sc3-plugins binary is broken on this machine: a static
+azimuth returns all-zero gains with no error, and a moving azimuth or a live input **crashes
+scsynth**. The language side is fine (the speaker matrices compute and reach the server
+correctly) and `VBAP.scx` is arm64 with `api_version` 3, so it loads — it just does not
+work, and it is VBAP specifically, not the plugin install (`Gendy4` is fine). The wrappers
+and the `~vbapDirections` / `~vbapDim` settings are in place so re-enabling it is a settings
+change; re-check with `tests/sc/probe_vbap.scd`, which is kept **out** of the suite because
+it takes the server down.
+
+### What this changes in existing cues
+
+New arguments, all additive — a spawn that omits them gets the default:
+
+- **`bufPlayer`** — `pan` (plain control, default `0.5`; no phrase driver in this def).
+- **`noiseSynth`** — a full `pan` phrase family, so `panEnv = sc_lib.env{...}` works.
+- **`sineSlider`** — the same `pan` family, plus `width` (default `1.0`).
+- **`granubuf`** — unchanged; it already had `pan` and now routes through `~panGains`.
+
+**Two defs get louder in one channel and quieter in another.** `bufPlayer` and `noiseSynth`
+were writing to channel 0 at full gain; centred at `~nOuts = 2` they are now on both
+channels at 0.5 each. That is the fix, not a regression, but a cue mixed against the old
+left-only behaviour will sound different. `sineSlider` is **unchanged at its defaults**:
+`width` 1.0 puts its two detuned oscillators exactly on channels 0 and 1, which is what it
+did before — narrowing is opt-in.
+
+Measured in `tests/sc/test_pan_methods.scd` (31 assertions): that `PanAz` is a pure
+per-channel gain, so `~panGains` is the panner itself rather than a model of it; that
+orientation 0 is what makes `ring` and `linear` agree on position units; and that
+`ring`'s `width` below 2 **drops a source between speakers into silence**, which is the one
+way to configure it into no sound.
+
 ## 2026-08-09 — editing a SynthDef can drive the whole loop by itself
 
 The SC boot script now starts a watcher over the files in `~synthList`. On save it runs

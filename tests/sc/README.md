@@ -127,3 +127,23 @@ second — a group that vanished mid-session wants attention, not self-healing.
 
 Reproducing that one needs `maxLogins = 2` set **before** the server is created,
 for the reason in `ARCHITECTURE.md` §9 dev notes.
+
+`test_pan_methods.scd` — what `lib/PanLib.scd` is allowed to assume. The load-bearing
+one is that `PanAz` is a **pure per-channel gain**: `PanAz(sig, p)` equals
+`sig * PanAz(1, p)` to the sample, which is what makes `~panGains` the real panner
+rather than a model of it, and is the only reason `granubuf` can pan per grain
+through `amps:`. Also that `orientation` 0 (not `PanAz`'s own default of 0.5) is
+what puts position 0 *on* channel 0, so `ring` and `linear` agree on units; that a
+full circle is `numChans` in channel-index units; and that `width` below 2 drops a
+source between speakers into **silence** — the one way to configure `ring` into no
+sound. `linear` and `widen` are pure sclang and are checked against the real file
+in the same run.
+
+**`probe_vbap.scd` is deliberately not a `test_`** — the runner's glob would pick it
+up, and it *crashes scsynth*, which inside the suite is a timeout that swallows every
+result after it rather than a failing assertion. The sc3-plugins VBAP binary returns
+all-zero gains for a static azimuth and takes the server down on a moving one, while
+the language side computes and uploads its speaker matrices correctly. Run it by hand
+after rebuilding sc3-plugins; the file documents the output to expect if it is fixed.
+It would ideally be a `HAZARD` so the suite went red the day VBAP started working, but
+an assertion that hangs the run cannot report anything.

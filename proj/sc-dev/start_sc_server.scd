@@ -55,6 +55,31 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 ~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
 
+// -------------------------------- PANNING --------------------------------
+// The methods live in lib/PanLib.scd; the CHOICE of method lives in this file,
+// as ~panWrapper / ~panGains down in ~bootServer. Every SynthDef that pans
+// calls those, so changing panner or channel count is one edit here plus a
+// ~reloadSynths.() -- not one edit per synth file.
+//
+//   ~panLib.linear   a LINE of channels, no wraparound, amplitude-preserving.
+//                    The default. Needs no configuration of any kind.
+//   ~panLib.ring     a RING of EQUIDISTANT speakers, equal-power (PanAz, core).
+//   ~panLib.vbap     explicit, possibly UNEVEN speaker angles -- BLOCKED: the
+//                    sc3-plugins VBAP binary is broken on this machine (silent,
+//                    and crashes scsynth on a moving source). Re-check it with
+//                    tests/sc/probe_vbap.scd after rebuilding sc3-plugins.
+//
+// `linear` and `ring` both take CHANNEL-INDEX positions (0 = channel 0,
+// 1 = channel 1), so swapping between them does not change what any cue's pan
+// values mean. Only vbap differs -- it takes degrees.
+
+// Speaker azimuths in degrees, one per output channel, in CHANNEL order
+// (index 0 = channel 0). This is the per-venue setting, and the only thing
+// ~panLib.vbap needs beyond ~nOuts. Unused while VBAP is blocked; kept set to
+// nil so nothing tries to build a speaker array for a panner that cannot run.
+~vbapDirections = nil; // e.g. [-135, -45, 45, 135] for a 4-speaker ring
+~vbapDim = 2;          // 2 = ring (bare azimuths), 3 = dome ([azi, ele] pairs)
+
 // Group the CVGL app spawns every dynamic voice into. Mirror of
 // config.json "osc.voice_group" -- the app clears THIS group on startup, and
 // only this one, so the persistent synths below (which live in group 1) survive
@@ -162,6 +187,34 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         ~sampManager.sendOSCMap("127.0.0.1", sendToPort, "/sampleMap");
         m.sync;
         ~sampManager.print();
+
+        // Speaker array for ~panLib.vbap. Must be built BEFORE ~reloadSynths:
+        // the bufnum is baked into each SynthDef at build time, like ~nOuts.
+        // A no-op until ~vbapDirections is set -- and VBAP is blocked, so it is
+        // nil above. Here so that re-enabling VBAP is a settings change only.
+        if (~vbapDirections.notNil) {
+            ~vbapBuffer = VBAPSpeakerArray(~vbapDim, ~vbapDirections).loadToBuffer(m);
+            m.sync;
+        };
+
+        // The project's panner, in one place -- see the PANNING block above.
+        //
+        // These two are a PAIR and must agree on method. ~panWrapper takes
+        // arrays of mono sub-signals and their positions and returns one
+        // ~nOuts-wide panned signal; a mono source passes one of each, a stereo
+        // source passes two, at pos -/+ width/2. ~panGains returns the
+        // per-channel GAIN VECTOR instead, for UGens that do their own mixing:
+        // granubuf applies its `amps:` per grain inside the granulator, where a
+        // panner on the output could not reach.
+        //
+        // To put the show on the ring panner, swap both bodies for:
+        //     ~panWrapper = { |sigs, poss|
+        //         ~panLib.widen(sigs, poss, { |s, p| ~panLib.ring(s, p) }) };
+        //     ~panGains   = { |pos| ~panLib.ringGains(pos) };
+        ~panWrapper = { |sigs, poss|
+            ~panLib.widen(sigs, poss, { |s, p| s * ~panLib.linear(p, ~nOuts) })
+        };
+        ~panGains = { |pos| ~panLib.linear(pos, ~nOuts) };
 
         // reusable output mapping, out, and busses as per sendIDs
         ~synthOutputWrapper = { |sig|
