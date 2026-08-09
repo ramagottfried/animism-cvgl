@@ -33,21 +33,27 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     elseif source == "key" and event:get("/key/state", 0) == 1 then
             local key = event:get("/key/name", "?")
             if key == "x" then
-                sc_lib.spawn(outputBundle, {
+                local noise_event = {
                     def = "noiseSynth",
                     args = {
-                        dur = 0.1,
+                        dur = 5,
                         ampEnv = sc_lib.env{ 
                             x = {0.0, 0.1, 1.0}, 
                             y = {0.0, 1.0, 0.0} 
                         },
                         henonFreqEnv = sc_lib.env{ 
-                            x = {0.0, 0.1, 1.0}, 
-                            y = {0.0, 10.0, 20000.0} 
+                            x = {0.0, 1.0}, 
+                            y = {10.0, 20000.0} 
                         },
-                        auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=1 })
+                        henonFreqScale = 0,
+                        henonFreqOffset = 20000,
+                        downSampOffset = 1000,
+                        downSampScale = 0,
+                        auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0 })
                     }
-                }) 
+                }
+                sc_lib.spawn(outputBundle, noise_event) 
+                --sc_lib.describe(noise_event)
             end
 
     end
