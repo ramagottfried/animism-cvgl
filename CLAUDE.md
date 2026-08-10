@@ -166,6 +166,14 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   the failure surfaces later and elsewhere as `Primitive '_BasicAt' failed`. Same trap as
   `Event:stop` shadowing `~synthWatcher.stop`. **Read data out of an Event with `[\key]`**;
   reserve `.name` for Event-of-functions dispatch, where the call is the point.
+  The flip side: dispatch libraries (`~panLib`, `~seqLib`, `~serverFramework`) can only *have*
+  methods whose names are not already methods — `~panLib.value` or `~panLib.sum` would never
+  reach the stored function. Check a candidate name before using it:
+  `().respondsTo(\yourName)` — true means it is shadowed and unusable via dot access.
+  Measured as taken: `order`, `pair`, `size`, `sum`, `value`, `play`, `stop`, `next`, `free`,
+  `keys`, `at`. Free: `encode`, `decode`, `matrix`, `kernel`, and every current `~panLib`
+  method. **`order` matters for the ambisonics work** — HOA order must be `cfg[\order]`, never
+  `cfg.order`.
 - **A file argument to `sclang` runs and exits; piping to stdin does not.** `echo ... |
   sclang` closes stdin immediately and sclang quits before the class library is even
   compiled ("Exiting sclang (ctrl-D)"), printing nothing. Use `sclang file.scd < /dev/null`

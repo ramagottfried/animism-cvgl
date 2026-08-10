@@ -184,6 +184,13 @@ output contract will be built against the wrong one.
    gain on a mono source.
 5. **Don't break the two defaults.** `linear` must keep needing no configuration at all, and the
    shipped project must keep booting with `~speakers` holding only `main`.
+6. **Check every new name against Event's method table before using it.** A dispatch library can
+   only have methods whose names are not already methods, and a config key read as `cfg.name`
+   has the same problem — method lookup wins and the stored value is never reached. Test with
+   `().respondsTo(\yourName)`; true means unusable via dot access. Measured taken: `order`,
+   `pair`, `size`, `sum`, `value`, `play`, `stop`, `next`, `free`, `keys`, `at`. Measured free:
+   `encode`, `decode`, `encodeGains`, `decodeGains`, `matrix`, `kernel`, `format`.
+   **`order` is taken**, so HOA order must be `cfg[\order]` — never `cfg.order`.
 
 ### How to verify it
 
