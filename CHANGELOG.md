@@ -58,10 +58,18 @@ that handles **unevenly** spaced speakers — `ring` assumes an equidistant layo
 block read only when `dim == 3`). The plugin therefore believes there are more sets than exist —
 a 4-speaker ring: 6 claimed, 4 real — and parses later "sets" out of the middle of earlier ones.
 Those garbage floats become speaker *indices*, and an index past the output count writes outside
-the array. Measured: as-shipped kills a 4-speaker ring on the first synth; repacked to 6 it pans
-correctly all the way round. The 3D path is self-consistent at 21 and is passed through
+the array. Measured: as-shipped crashes 4- and 8-speaker rings on the first synth; repacked to 6
+it pans correctly all the way round. The 3D path is self-consistent at 21 and is passed through
 untouched. Checked against sc3-plugins `main`, the 3.14.0 release, 3.13.0 and the 2018 tree —
 identical throughout, so this is not a regression and no plugin version avoids it.
+
+**An as-shipped buffer that seems to work is not evidence it is safe.** scsynth draws unit output
+buffers and `RTAlloc` data from the same real-time pool, so the overrun corrupts allocator
+metadata and nothing notices until something is freed — a crash log from the field lands in
+`AllocPool::Free` ← `VBAP_Dtor` ← `Group_DeleteAll` ← `meth_g_freeAll`, i.e. on Cmd-., long after
+and far from the write. It plays fine, then dies on cleanup. Whether it dies at all depends on
+heap layout, so the same code survives in a warm IDE session and crashes headlessly, and
+"stable after restarting" is just a reshuffled heap.
 
 `tests/sc/test_vbap.scd` covers the whole chain (`~vbapDirections` → `~vbapBuffer` →
 `~panLib.vbap`/`vbapGains` → `~panWrapper`/`~panGains`) and lives in its own file so a VBAP crash
