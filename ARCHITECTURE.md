@@ -582,7 +582,7 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, the panning
+(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
 block, `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
 `~writeControls`, `~watchSynths`, `~help` — are *not* project code: `ServerFramework.scd` defines
 them when it loads and they read those settings at call time. `proj/sc-dev/backup/` is an
@@ -692,22 +692,32 @@ phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `s
 prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
 read, and is left alone. Details and the deliberate non-warnings are in `CHANGELOG.md`.
 
-**Panning is a project setting, not a per-synth decision.** `lib/PanLib.scd` holds independent
-methods — `linear` (a line of channels, no configuration needed), `ring`/`ringGains` (a ring of
-equidistant speakers, wrapping SC's `PanAz`), `vbap` (explicit speaker angles in degrees) and a
-`hoa` stub. It contains no dispatcher: the *choice* lives in the boot script as `~panWrapper` and
-`~panGains`, defined next to `~synthOutputWrapper` and read by every SynthDef, so changing panner
-or channel count is one edit plus `~reloadSynths.()` rather than one edit per synth file. The two
-are a pair and must name the same method. `~panWrapper` takes arrays of mono sub-signals with a
-position each — which is how one wrapper serves mono, stereo (`pos ∓ width/2`) and wider sources —
-while `~panGains` returns the gain vector instead, because `granubuf` applies `amps:` per grain
-*inside* the granulator where a panner on the output cannot reach. `linear` and `ring` share
-channel-index position units so swapping them does not reinterpret any cue's pan values.
-Everything resolves at SynthDef **build** time, so `~nOuts` is fixed when a def compiles.
+**Panning method is a per-synth decision; the venue is a project setting.** `lib/PanLib.scd`
+holds independent methods — `linear`/`linearGains` (a line of channels, needs only a channel
+count), `ring`/`ringGains` (a ring of equidistant speakers, wrapping SC's `PanAz`),
+`vbap`/`vbapGains` (explicit speaker angles in degrees, the sc3-plugins Pulkki UGen), a `hoa`
+stub, and `widen` for sources made of several sub-signals. Two things stay explicit at every call
+site because both vary per instrument: **the method** and **the speaker array**, the latter passed
+in as a config. There is no dispatcher, no project-wide wrapper, and no single output width — one
+voice can be VBAP'd over a 4-channel house ring while another plays a stereo pair and a third
+feeds differently-ordered subs. What the boot script's PANNING block owns is the *venue*: the
+named `~speakers` configs (`nChans`, and `directions`/`dim` for VBAP), turned into speaker buffers
+by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
+
+`xGains` returns the per-channel gain array; bare `x` applies it and returns the signal. Prefer
+the signal form — for `linear` they are identical arithmetic, and for the UGen-backed panners the
+gains form costs an extra `DC` UGen plus n multiplies.
+
+The `*Gains` variants return a per-channel gain array rather than a panned signal, for UGens that
+do their own mixing — `granubuf` applies `amps:` per grain *inside* the granulator, where a panner
+on the output cannot reach. `linear` and `ring` share channel-index position units, so swapping
+one for the other in a def does not reinterpret that def's pan values; `vbap` takes degrees.
+Everything resolves at SynthDef **build** time, so channel counts and speaker bufnums are fixed when
+a def compiles — changing either needs `~reloadSynths.()`, not an `/n_set`.
 
 `vbap` is the sc3-plugins Pulkki UGen and the only method here that handles **unevenly** spaced
-speakers; it needs `~vbapDirections` in the boot script, from which `~bootServer` builds
-`~vbapBuffer` before `~reloadSynths`. That buffer must come from `~panLib.makeVbapBuffer` and
+speakers; it needs a `~speakers` config with `directions`, from which `~bootServer` builds that
+config's `buffer` before `~reloadSynths`. It must come from `~panLib.makeVbapBuffer` and
 **not** from `VBAPSpeakerArray`'s own `loadToBuffer`, which crashes scsynth: for 2D, `vbap.sc`
 writes 10 floats per speaker set while `VBAP.cpp` reads and strides 6, so the plugin counts more
 sets than exist and parses speaker *indices* out of neighbouring sets' unread data — an index
@@ -716,7 +726,7 @@ through untouched. Present in every plugin version checked (2018 through 3.14.0)
 a regression and not fixable by reinstalling.
 
 `tests/sc/test_pan_methods.scd` measures what `PanAz` guarantees (notably that it is a pure
-per-channel gain, which is what makes `~panGains` exact); `tests/sc/test_vbap.scd` covers the
+per-channel gain, which is what makes the `*Gains` variants exact); `tests/sc/test_vbap.scd` covers the
 VBAP chain end to end and is a separate file so a crash there cannot take the other suite with
 it. Both open by validating their measurement against a known signal — see the "measuring the
 server without fooling yourself" notes in `CLAUDE.md`, which exist because a faulty instrument

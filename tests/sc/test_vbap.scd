@@ -1,6 +1,6 @@
 /*
 ============================================================================
-VBAP, end to end: ~vbapDirections -> ~vbapBuffer -> ~panLib -> ~panWrapper.
+VBAP, end to end: ~vbapDirections -> ~vbapBuffer -> ~panLib, as a SynthDef calls it.
 
 Its own file, not part of test_pan_methods.scd, because VBAP can take scsynth
 down and run.sh gives each file its own process -- a crash here costs this
@@ -29,7 +29,7 @@ s.options.memSize = 8192 * 32;
 
 s.waitForBoot({
     fork {
-        var nch = 4, n = 0, recRMS, live, gains, loudest, dirs;
+        var nch = 4, n = 0, recRMS, live, gains, loudest, dirs, spk;
 
         // Record a multichannel graph straight into a buffer and return per
         // channel RMS. No Out.ar, no In.ar, no node ordering to get wrong.
@@ -73,33 +73,38 @@ s.waitForBoot({
         // 1. The boot script's chain, built exactly as start_sc_server.scd does
         // ------------------------------------------------------------------
         dirs = [0, 90, 180, -90];   // spk0=0deg spk1=90 spk2=180 spk3=-90
-        ~nOuts = nch;
-        ~vbapDim = 2;
-        ~vbapDirections = dirs;
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
-        ~vbapBuffer = ~panLib.makeVbapBuffer(s, ~vbapDirections, ~vbapDim);
+        // exactly what the boot script does: named arrays, buffers built for
+        // whichever declare directions
+        ~speakers = ( house:  ( nChans: nch, dim: 2, directions: dirs ),
+                      stereo: ( nChans: 2 ) );
+        ~panLib.buildSpeakerBuffers(s, ~speakers);
         s.sync; 0.4.wait;
+        spk = ~speakers[\house];
 
-        ~ok.("~panLib.makeVbapBuffer produced a buffer", ~vbapBuffer.notNil);
+        ~ok.("buildSpeakerBuffers gave the array with directions a buffer",
+            spk[\buffer].notNil);
+        ~ok.("...and left the one without directions alone",
+            ~speakers[\stereo][\buffer].isNil);
         ~eq.("repacked to 6 values per set, so the plugin counts the real sets",
-            ~vbapBuffer.numFrames, 2 + (dirs.size * 6));
-        ~ok.("~panLib.vbapBufnum resolves to it, so call sites need no bufnum",
-            ~panLib.vbapBufnum == ~vbapBuffer.bufnum);
+            spk[\buffer].numFrames, 2 + (dirs.size * 6));
+        ~ok.("~panLib.vbapBufnum reads it out of the config",
+            ~panLib.vbapBufnum(spk) == spk[\buffer].bufnum);
 
         // ------------------------------------------------------------------
         // 2. ~panLib.vbap -- signal in, placed signal out
         // ------------------------------------------------------------------
-        gains = recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 0) });
+        gains = recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 0, spk) });
         ~ok.("survives a VBAP synth at all (the as-shipped buffer does not)", live.value);
         ~eq.("azimuth 0 lands on channel 0", loudest.value(gains), 0);
         ~eq.("azimuth 90 lands on channel 1", loudest.value(
-            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 90) })), 1);
+            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 90, spk) })), 1);
         ~eq.("azimuth 180 lands on channel 2", loudest.value(
-            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 180) })), 2);
+            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 180, spk) })), 2);
         ~eq.("azimuth -90 lands on channel 3, not channel 1", loudest.value(
-            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), -90) })), 3);
+            recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), -90, spk) })), 3);
 
-        gains = recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 45) });
+        gains = recRMS.value({ ~panLib.vbap(PinkNoise.ar(1), 45, spk) });
         ~ok.("azimuth 45 splits its two neighbours and leaves the rest silent",
             gains.notNil and: {
                 (gains[0] - gains[1]).abs < 0.03
@@ -111,35 +116,36 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 3. ~panLib.vbapGains -- the DC.ar(1) path granubuf's `amps:` needs
         // ------------------------------------------------------------------
-        gains = recRMS.value({ ~panLib.vbapGains(90) });
+        gains = recRMS.value({ ~panLib.vbapGains(90, spk) });
         ~eq.("vbapGains(90) puts the gain on channel 1", loudest.value(gains), 1);
         ~near.("...and it is unity there, because the input is unity",
             gains[1], 1.0, 0.02);
         ~near.("...with nothing on channel 0", gains[0], 0.0, 0.01);
 
-        gains = recRMS.value({ ~panLib.vbapGains(45) });
+        gains = recRMS.value({ ~panLib.vbapGains(45, spk) });
         ~near.("vbapGains is equal-POWER between speakers, like PanAz",
             gains[0], 2.sqrt.reciprocal, 0.03);
         ~near.("gains square-sum to 1 between speakers",
             (gains.squared.sum), 1.0, 0.05);
 
         // ------------------------------------------------------------------
-        // 4. Through the boot script's wrappers, wired to vbap
+        // 4. `widen` over vbap -- the shape a multi-source def uses (sineSlider)
+        //
+        // There is no project-wide pan wrapper by design: each SynthDef names
+        // its own method, so this is the call a def actually writes, not an
+        // indirection through a global.
         // ------------------------------------------------------------------
-        ~panWrapper = { |sigs, poss|
-            ~panLib.widen(sigs, poss, { |sg, p| ~panLib.vbap(sg, p) }) };
-        ~panGains = { |pos| ~panLib.vbapGains(pos) };
-
-        ~eq.("a mono source through ~panWrapper lands where asked", loudest.value(
-            recRMS.value({ ~panWrapper.value([PinkNoise.ar(1)], [180]) })), 2);
-        ~eq.("~panGains agrees with ~panLib.vbapGains", loudest.value(
-            recRMS.value({ ~panGains.value(-90) })), 3);
+        ~eq.("one mono sub-source through widen lands where asked", loudest.value(
+            recRMS.value({
+                ~panLib.widen([PinkNoise.ar(1)], [180], { |sg, p| ~panLib.vbap(sg, p, spk) })
+            })), 2);
 
         gains = recRMS.value({
-            ~panWrapper.value([PinkNoise.ar(1), PinkNoise.ar(1)], [0, 180]) });
+            ~panLib.widen([PinkNoise.ar(1), PinkNoise.ar(1)], [0, 180],
+                { |sg, p| ~panLib.vbap(sg, p, spk) }) });
         ~ok.("a two-source spread reaches BOTH positions at once",
             gains.notNil and: {
-                gains[0] > 0.01 and: { gains[2] > 0.01 }
+                (gains[0] > 0.01) and: { gains[2] > 0.01 }
                     and: { gains[1] < 1e-3 } and: { gains[3] < 1e-3 }
             },
             "got " ++ (gains !? { gains.round(1e-3) }));

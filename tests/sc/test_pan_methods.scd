@@ -14,13 +14,9 @@ orientation 0 puts pos 0 ON channel 0 (PanAz's own default of 0.5 does not),
 that the pos scale is 0..2 for a full circle, and that width < 2 leaves DEAD
 ZONES -- the one way to configure `ring` into silence.
 
-VBAP (section 5) is a HAZARD block, not a PASS block. Reading the harness
-strictly, HAZARD is for a defect in our own code; this is a defect in a
-third-party binary that our code has to work around, which is the same
-situation for the purpose that matters -- when someone rebuilds sc3-plugins the
-hazard stops holding, the run FAILS, and that failure is the signal to move
-~panWrapper onto VBAP and rewrite this block. That is exactly the workflow we
-want, so it is filed as a hazard deliberately.
+VBAP lives in its own file, test_vbap.scd, because it can take scsynth down and
+run.sh gives each file its own process. Section 6 here only checks the parts of
+VBAP that are safe from inside this suite.
 ============================================================================
 */
 
@@ -85,26 +81,26 @@ s.waitForBoot({
             "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
             ~ok.("PanLib loads", ~panLib.notNil);
 
-            eqArr.value("linear centre of 2 channels", ~panLib.linear(0.5, 2), [0.5, 0.5]);
-            eqArr.value("linear hard left", ~panLib.linear(0, 2), [1.0, 0.0]);
-            eqArr.value("linear hard right", ~panLib.linear(1, 2), [0.0, 1.0]);
+            eqArr.value("linearGains centre of 2 channels", ~panLib.linearGains(0.5, ( nChans: 2 )), [0.5, 0.5]);
+            eqArr.value("linear hard left", ~panLib.linearGains(0, ( nChans: 2 )), [1.0, 0.0]);
+            eqArr.value("linear hard right", ~panLib.linearGains(1, ( nChans: 2 )), [0.0, 1.0]);
             eqArr.value("linear sits on channel 1 of 4",
-                ~panLib.linear(1, 4), [0.0, 1.0, 0.0, 0.0]);
+                ~panLib.linearGains(1, ( nChans: 4 )), [0.0, 1.0, 0.0, 0.0]);
             eqArr.value("linear does NOT wrap (that is what ring is for)",
-                ~panLib.linear(3.5, 4), [0.0, 0.0, 0.0, 0.5]);
+                ~panLib.linearGains(3.5, ( nChans: 4 )), [0.0, 0.0, 0.0, 0.5]);
 
             // widen: the mono / stereo / wide contract every SynthDef relies on
             eqArr.value("widen of one mono source is just the pan",
-                ~panLib.widen([1.0], [0.5], { |s, p| s * ~panLib.linear(p, 2) }),
+                ~panLib.widen([1.0], [0.5], { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
                 [0.5, 0.5]);
             eqArr.value("widen of a stereo pair at width 1.0 is hard L/R -- "
                 ++ "sineSlider's old behaviour, preserved by its default",
                 ~panLib.widen([1.0, 1.0], [0.5 - 0.5, 0.5 + 0.5],
-                    { |s, p| s * ~panLib.linear(p, 2) }),
+                    { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
                 [1.0, 1.0]);
             eqArr.value("widen narrows toward centre as width shrinks",
                 ~panLib.widen([1.0, 0.0], [0.4, 0.6],
-                    { |s, p| s * ~panLib.linear(p, 2) }),
+                    { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
                 [0.6, 0.4]);
 
             ~ok.("widen rejects a position/signal count mismatch",
@@ -112,8 +108,12 @@ s.waitForBoot({
                     .try { true });
             ~ok.("hoa.encode is an honest stub, not a silent no-op",
                 { ~panLib.hoa.encode(1); false }.try { true });
-            ~ok.("vbap without a speaker array says so instead of failing on nil",
-                { ~panLib.vbapBufnum; false }.try { true });
+            ~ok.("vbap without a speaker config says so instead of failing on nil",
+                { ~panLib.vbapGains(0, nil); false }.try { true });
+            ~ok.("a config without directions says so instead of failing on nil",
+                { ~panLib.vbapBufnum(( nChans: 2 )); false }.try { true });
+            ~ok.("a bare channel count is rejected, not silently accepted",
+                { ~panLib.linearGains(0.5, 2); false }.try { true });
         }.value;
 
         // ------------------------------------------------------------------

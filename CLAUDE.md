@@ -111,6 +111,69 @@ move to `~ok` and are reworded as the constraint the fix exists for; SuperCollid
 specified is never a hazard, however inconvenient. The suite is currently green, so any `HAZARD` is
 news. See `tests/sc/README.md`.
 
+### Do not collapse per-instrument choices into one global
+
+**The most common way to get this project's SC layer wrong is to "simplify" N independent
+configurations into one shared default.** It looks like good factoring and it is the opposite:
+this is a performance system where instruments deliberately differ, and a single global quietly
+removes the axis the design exists to provide. It has been introduced and reverted twice in the
+panning work alone — first a project-wide `~panWrapper` that fixed one panning *method* for
+every synth, then `~nOuts` standing in for what is really *several* speaker arrays.
+
+The shape to keep:
+
+- **A SynthDef names its own panning method** (`~panLib.vbap(...)` vs `~panLib.linear(...)`).
+  There is no dispatcher and no wrapper. One voice can be VBAP'd across the house ring while
+  another plays a stereo pair.
+- **A SynthDef names its own speaker array** — `~speakers.main`, `~speakers.house`,
+  `~speakers.subs` — passed explicitly as an argument. Arrays differ in channel count, layout
+  and channel order (subs are not the mains), so there is no single "the" output width.
+  `~nOuts` is only the main array's width; it is not a global answer to "how many channels".
+- **The boot script owns the venue, not the artistic choice.** `~speakers` describes the room;
+  which array and which method a piece uses lives with the piece.
+
+Before adding any global that a second call site might want to differ on, ask whether it is a
+*venue* fact (fine, name it in `~speakers`) or an *instrument* choice (must stay at the call
+site). When in doubt, pass it as an argument — an explicit argument at four call sites is
+cheaper than an abstraction that has to be torn out.
+
+### sclang traps that silently produce wrong results
+
+sclang is not Python and does not fail like Python. Every one of these was hit for real
+while building the panning work, and most of them cost a full test cycle each because they
+produce a *plausible wrong answer* or *no output at all* rather than an error.
+
+- **There is NO operator precedence. Binary operators evaluate strictly left to right.**
+  `a < b * 0.1` parses as `(a < b) * 0.1` → `true * 0.1` → "Message '*' not understood".
+  Parenthesize every arithmetic sub-expression inside a comparison: `a < (b * 0.1)`.
+  Likewise `1 + 2 * 3` is `9`. This is the single most dangerous difference from other
+  languages, because in a boolean context it often still *runs*.
+- **`var` must precede every other statement in its scope, and `( ... )` is grouping, not
+  scope.** Only `{ }` opens a scope. A file-level `( var x = 1; ... )` after any statement
+  makes sclang discard the **whole file silently** — no error, no output, exit 0. Inside a
+  routine, use `{ var x; ... }.value` for a local block, never `( ... )`.
+- **Adjacent string literals do not concatenate.** `"a" "b"` is a syntax error; use `++`.
+  And `.format` binds to the nearest literal, so parenthesize: `("a" ++ "b").format(x)`.
+- **Integer vs Float matters for iteration.** `(n / 10)` yields a Float, and `Float:do`
+  does not exist — the routine dies mid-way with no useful message. Use `.asInteger`.
+- **`Object:functionPerformList` is why Event-of-functions libraries work.** Calling
+  `~lib.thing` on an Event runs a stored Function with the Event as first arg (`self`), but
+  returns a stored non-Function as-is. So `~panLib.methods[key]` (indexing) and
+  `~panLib.method(...)` (calling) behave differently on purpose — index with `[]` when you
+  want the value, not a call.
+- **`.key` on an Event only reaches the key if no real method has that name** — a method
+  always wins. `~speakers.pair` returns `[~speakers, nil]` because `Object:pair` exists, and
+  the failure surfaces later and elsewhere as `Primitive '_BasicAt' failed`. Same trap as
+  `Event:stop` shadowing `~synthWatcher.stop`. **Read data out of an Event with `[\key]`**;
+  reserve `.name` for Event-of-functions dispatch, where the call is the point.
+- **A file argument to `sclang` runs and exits; piping to stdin does not.** `echo ... |
+  sclang` closes stdin immediately and sclang quits before the class library is even
+  compiled ("Exiting sclang (ctrl-D)"), printing nothing. Use `sclang file.scd < /dev/null`
+  as `tests/sc/run.sh` does, or a fifo like `sclang-run.sh`.
+- **`0.exit` is the only reliable way to end a headless run**, and it must be reached — an
+  exception inside a `fork` kills the routine silently and the process then hangs until the
+  harness timeout, which looks identical to a crash.
+
 ### Measuring the server without fooling yourself
 
 Hard-won on the VBAP work, where a wrong measurement produced a confident, committed, and
@@ -137,6 +200,13 @@ most of a session.
 - **Weigh the prior.** "A widely used feature has been broken for seven years" should raise
   suspicion of the harness long before it becomes a conclusion. Reproduce interactively in the
   IDE before writing any claim of that shape into a doc.
+- **Node order decides what a meter sees, and this server's default group is not group 1.**
+  The boot script's server takes `clientID` 1, so its default group is `67108865`, which sits
+  *before* group 1 in the node tree — and voices live in group `~voiceGroupID` (1500) *inside*
+  group 1. A meter added with `Synth.tail(nil, ...)` therefore runs **before** every voice and
+  reads a cleared bus: silence that looks exactly like broken audio. Add meters with
+  `Synth(name, [], 1, \addToTail)`. Confirm with `m.queryAllNodes(true)` when a reading is
+  suspiciously zero.
 
 ## Code style
 
@@ -289,13 +359,16 @@ Rules when writing cue code:
   script's persistent fx and is not the app's to clear.
 - **Panning is chosen in the boot script, not per synth.** `lib/PanLib.scd` holds the methods
   (`linear`, `ring`/`ringGains` over `PanAz`, `vbap`/`vbapGains`, a `hoa` stub, and the `widen`
-  sub-signal helper) but no dispatcher; `~panWrapper` and `~panGains` in `start_sc_server.scd`
-  pick one for the whole show and every SynthDef calls those. The two must name the same method.
+  sub-signal helper) but no dispatcher and **no project-wide wrapper**: each SynthDef names the
+  method it wants in its own file, so one instrument can be VBAP'd across the room while another
+  stays on a stereo line, on a different array. The boot script's PANNING block holds the
+  *venue* — the named `~speakers` configs — not the choice of method or array.
   All four defs now pan: cues can send `pan` (`bufPlayer`), a `pan` phrase family incl. `panEnv`
   (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`). Positions are
-  channel-index units, so `0.5` is centre only at `~nOuts = 2`. `vbap` takes degrees and is the
-  only method handling unevenly spaced speakers; it needs `~vbapDirections` set in the boot
-  script. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  channel-index units, so `0.5` is centre only on a 2-channel array. `vbap` takes degrees and is
+  the only method handling unevenly spaced speakers; it needs a `~speakers` config carrying
+  `directions`. Every method also has an `xGains` form returning the gain array instead of the
+  signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
   per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.

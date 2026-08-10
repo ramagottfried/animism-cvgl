@@ -130,7 +130,7 @@ for the reason in `ARCHITECTURE.md` §9 dev notes.
 
 `test_pan_methods.scd` — what `lib/PanLib.scd` is allowed to assume. The load-bearing
 one is that `PanAz` is a **pure per-channel gain**: `PanAz(sig, p)` equals
-`sig * PanAz(1, p)` to the sample, which is what makes `~panGains` the real panner
+`sig * PanAz(1, p)` to the sample, which is what makes `ringGains`/`vbapGains` the real panner
 rather than a model of it, and is the only reason `granubuf` can pan per grain
 through `amps:`. Also that `orientation` 0 (not `PanAz`'s own default of 0.5) is
 what puts position 0 *on* channel 0, so `ring` and `linear` agree on units; that a
@@ -140,7 +140,7 @@ sound. `linear` and `widen` are pure sclang and are checked against the real fil
 in the same run.
 
 `test_vbap.scd` — the VBAP chain end to end: `~vbapDirections` → `~vbapBuffer` →
-`~panLib.vbap`/`vbapGains` → `~panWrapper`/`~panGains`. Its own file because VBAP can
+`~panLib.vbap`/`vbapGains`, and `widen` over them. Its own file because VBAP can
 take scsynth down and `run.sh` gives each file its own process. What it guards: the
 speaker buffer **must** come from `~panLib.makeVbapBuffer`, not `VBAPSpeakerArray`'s
 `loadToBuffer`. For 2D the latter writes 10 floats per speaker set where the UGen reads

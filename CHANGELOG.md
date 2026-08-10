@@ -17,21 +17,49 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 deal with this, to do` comment. Nothing but `granubuf` could follow `~nOuts`, and there was
 no notion of a speaker layout anywhere.
 
-`lib/PanLib.scd` is now a namespace of independent methods, and — the part that matters for
-day-to-day work — **which one the show uses is chosen once, in the boot script**, next to
-`~synthOutputWrapper`:
+`lib/PanLib.scd` is now a namespace of independent methods, and **each SynthDef names the one
+it wants, in its own file** — which panner suits an instrument is a musical decision, so one
+voice can be VBAP'd across the room while another stays on a stereo line:
 
 ```supercollider
-~panWrapper = { |sigs, poss|                     // -> one ~nOuts-wide signal
-    ~panLib.widen(sigs, poss, { |s, p| s * ~panLib.linear(p, ~nOuts) }) };
-~panGains   = { |pos| ~panLib.linear(pos, ~nOuts) };   // -> per-channel gains
+// noiseSynth.scd -- method AND speaker array, both chosen here
+sig = ~panLib.linear(sig, panSig, ~speakers.main);
+// ...or, for a real speaker layout, on its own array:
+sig = ~panLib.vbap(sig, panSig, ~speakers.house);      // degrees
+
+// granubuf.scd -- GAINS, not a panned signal: GranuBuf applies `amps:` per
+// grain inside the granulator, where a panner on the output cannot reach
+ampArray = ~panLib.linearGains(panSig, spk) * ampSig;
+
+// sineSlider.scd -- two sub-sources, placed and summed
+sig = ~panLib.widen([sigL, sigR], [panSig - halfWidth, panSig + halfWidth],
+    { |s, p| ~panLib.linear(s, p, ~speakers.main) });
 ```
 
-They are a **pair and must agree on method**. `~panWrapper` takes arrays of mono
-sub-signals and their positions, so one wrapper serves mono, stereo and wider sources: a
-mono source passes one of each, a stereo source passes two at `pos ∓ width/2`. `~panGains`
-returns the gain vector instead, for UGens that do their own mixing — `granubuf` applies
-`amps:` **per grain, inside the granulator**, where a panner on the output could not reach.
+Two things stay explicit at every call site, because both vary per instrument: **the method**
+and **the speaker array**. There is deliberately no project-wide pan wrapper and no single
+output width — a piece can be VBAP'd over a 4-channel house ring while another plays a stereo
+pair and a third feeds differently-ordered subs. What the boot script owns is the *venue*:
+
+```supercollider
+~speakers = (
+    main:  ( nChans: ~nOuts ),
+    house: ( nChans: 4, dim: 2, directions: [-135, -45, 45, 135] ),
+    subs:  ( nChans: 2, dim: 2, directions: [-90, 90] )
+);
+```
+
+`~bootServer` calls `~panLib.buildSpeakerBuffers`, which gives every config that declares
+`directions` a VBAP `buffer` — before `~reloadSynths`, since bufnums and channel counts are
+baked in when a def compiles. A config with no `directions` needs no geometry at all;
+`linear` and `ring` only ever read `nChans`.
+
+**Naming:** `xGains` returns the per-channel gain array, bare `x` applies it and returns the
+signal. Every method has both (`linearGains`/`linear`, `ringGains`/`ring`,
+`vbapGains`/`vbap`). Prefer the signal form: for `linear` the two are identical arithmetic,
+and for the UGen-backed panners the gains form costs one extra `DC` UGen plus n multiplies,
+because `ring`/`vbap` would otherwise let PanAz/VBAP do the multiply themselves. Reach for
+`xGains` when the consumer genuinely needs the numbers — `GranuBuf`'s `amps:` is that case.
 
 Methods available (`linear` and `ring` both take **channel-index** positions — 0 is
 channel 0, 1 is channel 1 — so switching between them does not change what any cue's pan
@@ -39,17 +67,16 @@ values mean):
 
 | | |
 |---|---|
-| `~panLib.linear(pos, n)` | a **line** of channels, no wraparound, amplitude-preserving. The default; needs no configuration at all. |
-| `~panLib.ring(sig, pos)` / `ringGains(pos)` | a **ring** of **equidistant** speakers, equal-power. Wraps `PanAz` (SC core). |
-| `~panLib.vbap(sig, azimuth)` / `vbapGains(azimuth)` | explicit, possibly **uneven** speaker angles, in degrees. The real Pulkki VBAP UGen from sc3-plugins. Needs `~vbapDirections` set. |
+| `~panLib.linear(sig, pos, cfg)` / `linearGains(pos, cfg)` | a **line** of channels, no wraparound, amplitude-preserving. Needs only `nChans`. |
+| `~panLib.ring(sig, pos, cfg)` / `ringGains(pos, cfg)` | a **ring** of **equidistant** speakers, equal-power. Wraps `PanAz` (SC core). Needs only `nChans`. |
+| `~panLib.vbap(sig, azi, cfg)` / `vbapGains(azi, cfg)` | explicit, possibly **uneven** speaker angles, in degrees. The real Pulkki VBAP UGen from sc3-plugins. Needs a cfg with `directions`. |
 | `~panLib.hoa.encode/decode` | ambisonics. Stub that throws; ATK also needs `Atk.downloadKernels`. |
-| `~panLib.widen(sigs, poss, panFn)` | the sub-signal decompose-and-sum helper the wrappers are built on. |
+| `~panLib.widen(sigs, poss, panFn)` | the sub-signal decompose-and-sum helper, for defs whose source is more than one signal. |
 
-**VBAP needs a speaker array.** Set `~vbapDirections` (azimuths in degrees, one per output
-channel, in channel order) and `~vbapDim` in the boot script's SETTINGS block; `~bootServer`
-builds `~vbapBuffer` from them before `~reloadSynths`, and the wrappers default to it. It is
-`nil` out of the box because a speaker layout is a per-venue fact. VBAP is the only method here
-that handles **unevenly** spaced speakers — `ring` assumes an equidistant layout.
+**VBAP is the only method that handles unevenly spaced speakers** — `ring` assumes an
+equidistant layout and `PanAz` has no notion of where the speakers actually are. Give its
+`~speakers` entry a `directions` list (azimuths in degrees, one per channel, in channel order)
+and `dim` (2 = ring, 3 = dome), and the boot script builds its buffer.
 
 **Build that buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s own
 `loadToBuffer`.** The latter crashes scsynth. For 2D, `vbap.sc` writes 10 floats per speaker set
@@ -71,8 +98,8 @@ and far from the write. It plays fine, then dies on cleanup. Whether it dies at 
 heap layout, so the same code survives in a warm IDE session and crashes headlessly, and
 "stable after restarting" is just a reshuffled heap.
 
-`tests/sc/test_vbap.scd` covers the whole chain (`~vbapDirections` → `~vbapBuffer` →
-`~panLib.vbap`/`vbapGains` → `~panWrapper`/`~panGains`) and lives in its own file so a VBAP crash
+`tests/sc/test_vbap.scd` covers the whole chain (`~speakers` → `buildSpeakerBuffers` →
+`~panLib.vbap`/`vbapGains`, and `widen` over them) and lives in its own file so a VBAP crash
 can only cost that one suite. `tests/sc/probe_vbap.scd` is the by-ear/scope version.
 
 ### What this changes in existing cues
@@ -82,17 +109,17 @@ New arguments, all additive — a spawn that omits them gets the default:
 - **`bufPlayer`** — `pan` (plain control, default `0.5`; no phrase driver in this def).
 - **`noiseSynth`** — a full `pan` phrase family, so `panEnv = sc_lib.env{...}` works.
 - **`sineSlider`** — the same `pan` family, plus `width` (default `1.0`).
-- **`granubuf`** — unchanged; it already had `pan` and now routes through `~panGains`.
+- **`granubuf`** — unchanged; it already had `pan`, and now names its method explicitly.
 
 **Two defs get louder in one channel and quieter in another.** `bufPlayer` and `noiseSynth`
-were writing to channel 0 at full gain; centred at `~nOuts = 2` they are now on both
+were writing to channel 0 at full gain; centred on a 2-channel array they are now on both
 channels at 0.5 each. That is the fix, not a regression, but a cue mixed against the old
 left-only behaviour will sound different. `sineSlider` is **unchanged at its defaults**:
 `width` 1.0 puts its two detuned oscillators exactly on channels 0 and 1, which is what it
 did before — narrowing is opt-in.
 
 Measured in `tests/sc/test_pan_methods.scd` (31 assertions): that `PanAz` is a pure
-per-channel gain, so `~panGains` is the panner itself rather than a model of it; that
+per-channel gain, so `ringGains`/`vbapGains` are the panner itself rather than a model of it; that
 orientation 0 is what makes `ring` and `linear` agree on position units; and that
 `ring`'s `width` below 2 **drops a source between speakers into silence**, which is the one
 way to configure it into no sound.
