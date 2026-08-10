@@ -201,8 +201,7 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 5. A moving source: no dead zone anywhere, and no crash.
-        //    (VBAP, below, crashes scsynth on exactly this.)
+        // 5. A moving source: no dead zone anywhere.
         // ------------------------------------------------------------------
         {
             var swept = chans.value({
@@ -214,19 +213,20 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 6. VBAP: broken here, and NOT ASSERTED -- deliberately.
+        // 6. VBAP: language side only. The UGEN IS DELIBERATELY NOT ASSERTED.
         //
-        // The intent was a HAZARD, so that a rebuilt sc3-plugins would flip it
-        // to FAIL and prompt moving ~panWrapper onto ~panLib.vbap. It cannot
-        // be: instantiating a VBAP synth AT ALL takes scsynth down, so the
-        // assertion hangs the suite rather than reporting anything. Measured
-        // both ways -- a static azimuth returned all-zero gains on its own, and
-        // running the same probe inside this suite killed the run.
+        // Not because it is broken -- it works; it pans correctly in a normal
+        // sclang or IDE session. Because THIS HARNESS cannot measure it. Probed
+        // headlessly it reported all-zero gains at every azimuth and repeatedly
+        // took scsynth down, and none of that reproduced interactively. Whatever
+        // that is -- the offline/NRT-ish conditions, the probe synths, the way
+        // this file reads UGen output -- the readings were an artefact of the
+        // measurement, not a property of VBAP, and an assertion built on them
+        // would fail for the wrong reason and mislead the next person.
         //
-        // So this block asserts only the parts that are safe and that rule out
-        // the innocent explanations, and leaves the UGen itself to the manual
-        // probe. To re-check VBAP after a plugin rebuild, run:
-        //     tests/sc/probe_vbap.scd        (standalone, may crash scsynth)
+        // What IS asserted below is the language side, which is deterministic
+        // and harness-independent. For the UGen, use ears or a scope:
+        //     tests/sc/probe_vbap.scd
         // ------------------------------------------------------------------
         {
             var ring4, buf, back = nil;
@@ -240,14 +240,12 @@ s.waitForBoot({
             ~eq.("VBAPSpeakerArray's data reaches the server: dim", back[0], 2);
             ~eq.("VBAPSpeakerArray's data reaches the server: numSpeakers",
                 back[1], 4);
-            ~note.("the language side of VBAP is fine -- the speaker matrices "
-                ++ "are computed and land on the server correctly");
-            ~note.("the UGEN is what is broken: a static azimuth returns "
-                ++ "all-zero gains, and a moving azimuth or live input crashes "
-                ++ "scsynth. Not asserted here because it kills the suite.");
-            ~note.("VBAP.scx is arm64 with api_version 3 and loads without "
-                ++ "error; other sc3-plugins UGens (Gendy4) work, so this is "
-                ++ "VBAP specifically, not the plugin install");
+            ~note.("the speaker matrices compute and land on the server "
+                ++ "correctly -- that much is safe to assert here");
+            ~note.("the UGen itself is NOT tested in this harness: probed "
+                ++ "headlessly it read all-zero gains and crashed the server, "
+                ++ "and neither reproduces in a normal session. Check VBAP by "
+                ++ "ear or on a scope -- see tests/sc/probe_vbap.scd");
 
             buf.free;
             s.sync;

@@ -261,13 +261,16 @@ Rules when writing cue code:
 - **Never pass `group_id = 1`.** `spawn` defaults to `sc:voiceGroup()`; group 1 holds the boot
   script's persistent fx and is not the app's to clear.
 - **Panning is chosen in the boot script, not per synth.** `lib/PanLib.scd` holds the methods
-  (`linear`, `ring`/`ringGains` over `PanAz`, a blocked `vbap`, a `hoa` stub, and the `widen`
+  (`linear`, `ring`/`ringGains` over `PanAz`, `vbap`/`vbapGains`, a `hoa` stub, and the `widen`
   sub-signal helper) but no dispatcher; `~panWrapper` and `~panGains` in `start_sc_server.scd`
   pick one for the whole show and every SynthDef calls those. The two must name the same method.
   All four defs now pan: cues can send `pan` (`bufPlayer`), a `pan` phrase family incl. `panEnv`
   (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`). Positions are
-  channel-index units, so `0.5` is centre only at `~nOuts = 2`. `vbap` is written but its
-  sc3-plugins binary is broken here — see `tests/sc/probe_vbap.scd`.
+  channel-index units, so `0.5` is centre only at `~nOuts = 2`. `vbap` takes degrees and is the
+  only method handling unevenly spaced speakers; it needs `~vbapDirections` set in the boot
+  script. **Do not test VBAP through the headless `tests/sc` harness** — it reported all-zero
+  gains and crashes there that do not reproduce in a normal sclang session. Check it by ear or
+  on a scope with `tests/sc/probe_vbap.scd`.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

@@ -139,11 +139,23 @@ source between speakers into **silence** — the one way to configure `ring` int
 sound. `linear` and `widen` are pure sclang and are checked against the real file
 in the same run.
 
-**`probe_vbap.scd` is deliberately not a `test_`** — the runner's glob would pick it
-up, and it *crashes scsynth*, which inside the suite is a timeout that swallows every
-result after it rather than a failing assertion. The sc3-plugins VBAP binary returns
-all-zero gains for a static azimuth and takes the server down on a moving one, while
-the language side computes and uploads its speaker matrices correctly. Run it by hand
-after rebuilding sc3-plugins; the file documents the output to expect if it is fixed.
-It would ideally be a `HAZARD` so the suite went red the day VBAP started working, but
-an assertion that hangs the run cannot report anything.
+**`probe_vbap.scd` is deliberately not a `test_`, and it is the cautionary tale of
+this directory.** Probed inside this harness, VBAP read all-zero gains at every
+azimuth and repeatedly took scsynth down — and *none of it reproduced* in a normal
+sclang/IDE session, where VBAP pans correctly. A confident "the UGen is broken" was
+written up from those readings and was simply wrong.
+
+Two lessons worth keeping:
+
+- **Validate the instrument in the same run as the measurement.** `test_pan_methods.scd`
+  now opens by reading a known DC array back through the exact path it will use for
+  every later reading. An earlier version of that file used `RunningMax` and quietly
+  reported `0.0` for a plain `SinOsc`; a whole line of reasoning was built on it.
+- **A dead server invalidates every later reading, silently.** An OSC responder holds
+  its last value, so once scsynth exits the numbers keep arriving and keep looking
+  plausible. Assert liveness alongside each reading, or run each variant in its own
+  sclang process.
+
+So VBAP is checked by ear or on a scope, by evaluating `probe_vbap.scd` in the IDE —
+not by assertion here. Not every property is measurable in this harness, and a
+confident wrong number is worse than no number.

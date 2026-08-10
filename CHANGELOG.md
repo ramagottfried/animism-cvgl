@@ -41,18 +41,22 @@ values mean):
 |---|---|
 | `~panLib.linear(pos, n)` | a **line** of channels, no wraparound, amplitude-preserving. The default; needs no configuration at all. |
 | `~panLib.ring(sig, pos)` / `ringGains(pos)` | a **ring** of **equidistant** speakers, equal-power. Wraps `PanAz` (SC core). |
-| `~panLib.vbap(sig, azimuth)` | explicit, possibly **uneven** speaker angles, in degrees. **Blocked — see below.** |
+| `~panLib.vbap(sig, azimuth)` / `vbapGains(azimuth)` | explicit, possibly **uneven** speaker angles, in degrees. The real Pulkki VBAP UGen from sc3-plugins. Needs `~vbapDirections` set. |
 | `~panLib.hoa.encode/decode` | ambisonics. Stub that throws; ATK also needs `Atk.downloadKernels`. |
 | `~panLib.widen(sigs, poss, panFn)` | the sub-signal decompose-and-sum helper the wrappers are built on. |
 
-**VBAP is written but blocked.** The sc3-plugins binary is broken on this machine: a static
-azimuth returns all-zero gains with no error, and a moving azimuth or a live input **crashes
-scsynth**. The language side is fine (the speaker matrices compute and reach the server
-correctly) and `VBAP.scx` is arm64 with `api_version` 3, so it loads — it just does not
-work, and it is VBAP specifically, not the plugin install (`Gendy4` is fine). The wrappers
-and the `~vbapDirections` / `~vbapDim` settings are in place so re-enabling it is a settings
-change; re-check with `tests/sc/probe_vbap.scd`, which is kept **out** of the suite because
-it takes the server down.
+**VBAP needs a speaker array, and that is the only thing it needs.** Set `~vbapDirections`
+(azimuths in degrees, one per output channel, in channel order) and `~vbapDim` in the boot
+script's SETTINGS block; `~bootServer` builds `~vbapBuffer` from them before `~reloadSynths`,
+and the wrappers default to it. It is `nil` out of the box because a speaker layout is a
+per-venue fact, not because anything is wrong with it. VBAP is also the only method here that
+handles **unevenly** spaced speakers — `ring` assumes an equidistant layout.
+
+> A caution earned the hard way: a headless probe of VBAP in this repo's `tests/sc` harness
+> reported all-zero gains and crashed scsynth, and none of that reproduced interactively —
+> VBAP pans correctly in a normal sclang/IDE session. Verify VBAP by ear or on a scope, not
+> through the headless harness. `tests/sc/probe_vbap.scd` exists for that, and is kept out of
+> the suite's `test_*` glob.
 
 ### What this changes in existing cues
 

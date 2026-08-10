@@ -1,78 +1,55 @@
 /*
 ============================================================================
-Standalone VBAP probe -- NOT part of the suite, and named probe_ rather than
-test_ so run.sh's test_*.scd glob does not pick it up.
+Interactive VBAP check -- NOT part of the suite.
 
-It is separate because it CRASHES SCSYNTH. The sc3-plugins VBAP binary is
-broken on this machine: a static azimuth returns all-zero gains, and a moving
-azimuth or a live input takes the server down. Inside tests/sc/run.sh that is
-not a failing assertion, it is a 200-second timeout that swallows every result
-after it -- so test_pan_methods.scd asserts only the safe parts and points here.
+Named probe_ rather than test_ so run.sh's test_*.scd glob skips it, and
+because VBAP is the one thing in this project that must be checked with EARS
+OR A SCOPE rather than by assertion.
 
-Run it by hand after rebuilding or reinstalling sc3-plugins:
+Why: probed inside the headless tests/sc harness, VBAP reported all-zero gains
+at every azimuth and repeatedly took scsynth down. None of that reproduces in a
+normal sclang or IDE session, where it pans correctly. So those headless
+readings were an artefact of the measurement, not a property of the UGen --
+do not reintroduce them as assertions, and do not conclude VBAP is broken from
+a harness result.
 
-    /Applications/SuperCollider.app/Contents/MacOS/sclang tests/sc/probe_vbap.scd < /dev/null
+Run this by EVALUATING IT IN THE IDE (or sclang-run.sh), not by piping it to a
+headless sclang, and watch the scope:
 
-Expected output IF VBAP IS FIXED (4-speaker ring at 0/90/180/-90):
+    a source should walk one step around the ring per second, and with
+    ~nOuts = 2 you will only hear the first two channels -- use the scope,
+    which shows all 8.
 
-    static az=0    -> [1.0, 0.0, 0.0, 0.0]
-    static az=45   -> [0.707, 0.707, 0.0, 0.0]
-    static az=90   -> [0.0, 1.0, 0.0, 0.0]
-    swept azimuth  -> some non-zero vector, and NO server exit
-    gains are pure -> [0.0, 0.0, 0.0, 0.0]   (residual of sig*gains vs direct)
-
-What it currently does instead: all-zero vectors, then "Server 'localhost'
-exited" partway through.
-
-If this starts passing, that is the signal to point ~panWrapper / ~panGains in
-proj/sc-dev/start_sc_server.scd at ~panLib.vbap, which is already written and
-waiting in lib/PanLib.scd -- VBAP is the only option that supports UNEVENLY
-spaced speakers, which PanAz structurally cannot.
+Speaker ring below: spk0=0deg spk1=45 spk2=90 spk3=135 spk4=180 spk5=-135
+spk6=-90 spk7=-45. So azi=45 should sit on spk1 alone, azi=22.5 should split
+spk0/spk1 evenly, and spr=100 should light every speaker at once.
 ============================================================================
 */
 
-s.options.numOutputBusChannels = 2;
-
+(
 s.waitForBoot({
+    var a, b, x;
+
+    a = VBAPSpeakerArray.new(2, [0, 45, 90, 135, 180, -135, -90, -45]);
+    b = a.loadToBuffer;
+    s.sync;
+
+    x = { |azi = 0, ele = 0, spr = 0|
+        VBAP.ar(8, PinkNoise.ar(1), b.bufnum, azi, ele, spr);
+    }.scope;
+    s.sync;
+
+    // walk it round the ring; each step should land on the next speaker
     fork {
-        var buf, ring, probe, n = 0;
-
-        ring = VBAPSpeakerArray.new(2, [0, 90, 180, -90]);
-        buf = ring.loadToBuffer(s);
-        s.sync; 0.5.wait;
-        ("speaker buffer: bufnum " ++ buf.bufnum
-            ++ ", " ++ buf.numFrames ++ " frames").postln;
-
-        probe = { |label, func, wait = 0.5|
-            var res = nil, name = ("__vbap_probe_" ++ n).asSymbol;
-            n = n + 1;
-            SynthDef(name, {
-                SendReply.kr(Impulse.kr(30), '/vp', A2K.kr(func.value));
-            }).add;
-            s.sync;
-            OSCFunc({ |msg| res = msg[3..] }, '/vp').oneShot;
-            Synth(name);
-            wait.wait;
-            (label ++ " -> " ++ (res !? { res.round(1e-3) })).postln;
-            s.freeAll; s.sync; 0.15.wait;
+        [45, 90, 135, 180, -135, -90, -45, 0].do { |ang|
+            ("azi = " ++ ang).postln;
+            x.set(\azi, ang);
+            1.wait;
         };
-
-        "".postln;
-        "-- if the run stops after any line below, scsynth died there --".postln;
-
-        probe.value("static az=0   ", { VBAP.ar(4, DC.ar(1), buf.bufnum, 0, 0, 0) });
-        probe.value("static az=45  ", { VBAP.ar(4, DC.ar(1), buf.bufnum, 45, 0, 0) });
-        probe.value("static az=90  ", { VBAP.ar(4, DC.ar(1), buf.bufnum, 90, 0, 0) });
-        probe.value("swept azimuth ",
-            { VBAP.ar(4, DC.ar(1), buf.bufnum, Line.kr(0, 90, 1), 0, 0) });
-        probe.value("gains are pure", {
-            var src = SinOsc.ar(220, 0.5pi);
-            VBAP.ar(4, src, buf.bufnum, 37, 0, 0)
-                - (src * VBAP.ar(4, DC.ar(1), buf.bufnum, 37, 0, 0))
-        });
-
-        "".postln;
-        "-- reached the end without a crash --".postln;
-        0.exit;
+        "spread 100 -- every speaker at once".postln;
+        x.set(\spr, 100);
     };
 });
+)
+
+// x.free; b.free;

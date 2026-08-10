@@ -64,10 +64,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   ~panLib.linear   a LINE of channels, no wraparound, amplitude-preserving.
 //                    The default. Needs no configuration of any kind.
 //   ~panLib.ring     a RING of EQUIDISTANT speakers, equal-power (PanAz, core).
-//   ~panLib.vbap     explicit, possibly UNEVEN speaker angles -- BLOCKED: the
-//                    sc3-plugins VBAP binary is broken on this machine (silent,
-//                    and crashes scsynth on a moving source). Re-check it with
-//                    tests/sc/probe_vbap.scd after rebuilding sc3-plugins.
+//   ~panLib.vbap     explicit speaker angles in DEGREES (sc3-plugins Pulkki
+//                    VBAP). The only method that handles UNEVENLY spaced
+//                    speakers. Needs ~vbapDirections below.
 //
 // `linear` and `ring` both take CHANNEL-INDEX positions (0 = channel 0,
 // 1 = channel 1), so swapping between them does not change what any cue's pan
@@ -75,8 +74,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 // Speaker azimuths in degrees, one per output channel, in CHANNEL order
 // (index 0 = channel 0). This is the per-venue setting, and the only thing
-// ~panLib.vbap needs beyond ~nOuts. Unused while VBAP is blocked; kept set to
-// nil so nothing tries to build a speaker array for a panner that cannot run.
+// ~panLib.vbap needs beyond ~nOuts. nil means "no speaker array" -- set it and
+// re-boot to use vbap; ~bootServer builds ~vbapBuffer from it below.
 ~vbapDirections = nil; // e.g. [-135, -45, 45, 135] for a 4-speaker ring
 ~vbapDim = 2;          // 2 = ring (bare azimuths), 3 = dome ([azi, ele] pairs)
 
@@ -190,8 +189,8 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
         // Speaker array for ~panLib.vbap. Must be built BEFORE ~reloadSynths:
         // the bufnum is baked into each SynthDef at build time, like ~nOuts.
-        // A no-op until ~vbapDirections is set -- and VBAP is blocked, so it is
-        // nil above. Here so that re-enabling VBAP is a settings change only.
+        // A no-op until ~vbapDirections is set, so enabling VBAP is a settings
+        // change and a re-boot, nothing more.
         if (~vbapDirections.notNil) {
             ~vbapBuffer = VBAPSpeakerArray(~vbapDim, ~vbapDirections).loadToBuffer(m);
             m.sync;

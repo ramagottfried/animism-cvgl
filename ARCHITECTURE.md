@@ -705,11 +705,15 @@ while `~panGains` returns the gain vector instead, because `granubuf` applies `a
 channel-index position units so swapping them does not reinterpret any cue's pan values.
 Everything resolves at SynthDef **build** time, so `~nOuts` is fixed when a def compiles.
 
-`vbap` is written but **blocked**: the sc3-plugins binary returns all-zero gains for a static
-azimuth and crashes scsynth on a moving one, though the language side computes and uploads the
-speaker matrices correctly. `tests/sc/test_pan_methods.scd` measures what `PanAz` guarantees
-(notably that it is a pure per-channel gain, which is what makes `~panGains` exact); the VBAP
-probe is kept out of the suite as `tests/sc/probe_vbap.scd` because it takes the server down.
+`vbap` is the sc3-plugins Pulkki UGen and is the only method here that handles **unevenly**
+spaced speakers; it needs `~vbapDirections` set in the boot script, from which `~bootServer`
+builds `~vbapBuffer` before `~reloadSynths`. `tests/sc/test_pan_methods.scd` measures what
+`PanAz` guarantees (notably that it is a pure per-channel gain, which is what makes
+`~panGains` exact). It deliberately does **not** assert anything about VBAP: a headless probe
+of it reported all-zero gains and crashed the server, and none of that reproduced in a normal
+sclang session, so those readings were an artefact of the harness rather than a property of
+the UGen. Check VBAP by ear or on a scope via `tests/sc/probe_vbap.scd`, which is kept out of
+the suite's `test_*` glob.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.
