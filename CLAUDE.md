@@ -154,6 +154,19 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   routine, use `{ var x; ... }.value` for a local block, never `( ... )`.
 - **Adjacent string literals do not concatenate.** `"a" "b"` is a syntax error; use `++`.
   And `.format` binds to the nearest literal, so parenthesize: `("a" ++ "b").format(x)`.
+- **`\%` in a format string is an escaped literal `%`, not a backslash plus a substitution.**
+  Writing `"~sends[\\%] is % wide".format(name, chans)` silently drops one substitution and
+  **shifts every argument after it by one**, so the message names the wrong values and still
+  reads plausibly. To print a Symbol as `\name`, glue the backslash to the *value*:
+  `"~sends[%] is % wide".format("\\" ++ name, chans)`.
+- **An exception caught deep inside an argument can discard the pending call.** With
+  `~ok.(name, tryHelper.({ thing.that.throws }).contains("x"))`, sclang evaluates the
+  condition correctly, `try` catches correctly — and then **`~ok` is never called at all**.
+  Nothing prints and nothing fails; a test suite just gets shorter. Measured: it happens once
+  the throw is two Event-dispatch frames deep, not at one, which is why it hides until a
+  library grows a level. **Sequence, never nest:** assign the try's result to a variable, then
+  assert on the variable. `tests/sc/lib/harness.scd`'s `~report` takes an expected assertion
+  count to catch a recurrence — pass it in any file that asserts on thrown errors.
 - **Integer vs Float matters for iteration.** `(n / 10)` yields a Float, and `Float:do`
   does not exist — the routine dies mid-way with no useful message. Use `.asInteger`.
 - **`Object:functionPerformList` is why Event-of-functions libraries work.** Calling
@@ -198,6 +211,11 @@ most of a session.
   got written up here from a B block that never ran. Assert `s.serverRunning` beside each
   reading, and give each variant its own sclang process — `run.sh` already does that per file,
   which is why VBAP lives in its own `test_vbap.scd`.
+- **Comparing two renders? The source must be deterministic.** Each render is its own synth,
+  so `PinkNoise`/`WhiteNoise` is a different realisation every call and an A/B comparison
+  measures its variance rather than the thing under test. A pink-noise RMS over 0.25 s swings
+  ~18% here — enough to "prove" a filter does something when it is provably unity. Use a fixed
+  oscillator or `DC`, and pick a frequency where the effect actually lives.
 - **Prefer a measurement with fewer moving parts.** `RecordBuf` on the graph's own output needs
   no buses, no `In.ar`, no node order; reading output buses got the answer wrong here more than
   once. Getting `A2K`/`SendReply`/`Amplitude` right is a second thing that can be broken.
@@ -366,7 +384,7 @@ Rules when writing cue code:
 - **Never pass `group_id = 1`.** `spawn` defaults to `sc:voiceGroup()`; group 1 holds the boot
   script's persistent fx and is not the app's to clear.
 - **Panning is chosen in the boot script, not per synth.** `lib/PanLib.scd` holds the methods
-  (`linear`, `ring`/`ringGains` over `PanAz`, `vbap`/`vbapGains`, a `hoa` stub, and the `widen`
+  (`linear`, `ring`/`ringGains` over `PanAz`, `vbap`/`vbapGains`, the `hoa` ambisonics namespace, and the `widen`
   sub-signal helper) but no dispatcher and **no project-wide wrapper**: each SynthDef names the
   method it wants in its own file, so one instrument can be VBAP'd across the room while another
   stays on a stereo line, on a different array. The boot script's PANNING block holds the
@@ -378,10 +396,37 @@ Rules when writing cue code:
   `directions`. Every method also has an `xGains` form returning the gain array instead of the
   signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
-  brief for the not-yet-started ATK/ambisonics wrapper. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  ambisonics design. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
   per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.
+- **A def declares what it produced and what it produced it FOR.** Every SynthDef ends with an
+  offer Event rather than a bare signal, and each `~sends` destination takes the offer matching
+  what it `accepts` — `\mono`/`\stereo` (unrendered taps, which is what the fx inputs want;
+  `\stereo` prefers a real pair and falls back to duplicating the mono one) or the name
+  of a `~speakers` array / `~ambi` bus:
+  ```supercollider
+  ~synthOutputWrapper.value(( mono: sig,
+      main: ~panLib.linear(sig, panSig, ~speakers[\main]) ));
+  ```
+  The array name **is** the type, so a signal rendered for one array can never reach another's
+  buses just because the widths agree; an offer nothing accepts, and a width that disagrees with
+  its destination, both throw while the def compiles. `~serverFramework.validateSends` checks the
+  whole map at boot (overlaps, hardware ranges, declared vs actual widths) and
+  `proj/*/sc_send_map.lua` is **generated** from it every boot — never hand-edit it, and never
+  restate a bus number that `~sends` already owns. **`bus:` is optional**: omitted, a destination
+  starts where the previous one ended (deterministic, so numbers are stable across boots); given,
+  it anchors that destination and re-bases everything after it. `tests/sc/test_sends.scd`.
+- **Ambisonics: encode per source, decode per venue.** `~panLib.hoa.encode(sig, azi, ~ambi[\x])`
+  is per-instrument like any other method (degrees, same sense as `vbap`); decoding is *not* — it
+  is one persistent node per `~decoders` entry, its SynthDef generated at boot from `~ambi` +
+  `~speakers`. Both configs ship **empty**, and should stay that way on a stereo rig: first order
+  needs W, X and Y, so **fewer than three speakers cannot resolve azimuth at all** — a swept
+  encoded voice comes out of a 2-speaker decode at an identical level either side while the
+  B-format bus behind it moves correctly. ATK's kernel/matrix download warnings are irrelevant
+  here (they back the FOA file-based decoders), but the **quark class path is required**: a bare
+  `sclang` has no ATK, which is why `tests/sc/run.sh` passes `-l ~/Documents/SuperCollider/config.yaml`.
+  `tests/sc/test_hoa.scd`.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

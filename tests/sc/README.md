@@ -41,7 +41,15 @@ Override the interpreter if SuperCollider lives elsewhere:
 ```bash
 SCLANG=/path/to/sclang ./tests/sc/run.sh
 SC_TEST_TIMEOUT=240 ./tests/sc/run.sh      # default 120s per file
+SCLANG_CONF=/path/to/other.yaml ./tests/sc/run.sh   # or SCLANG_CONF= for none
 ```
+
+**The runner passes a class-path config**, defaulting to
+`~/Documents/SuperCollider/config.yaml` when it exists — the same one the IDE and
+`sclang-run.sh` use. Without it a bare `sclang` gets the default paths plus `Extensions`
+only: enough for VBAP, which is an Extensions plugin, but **not** for ATK, which is a
+quark, so every `Atk`/`Hoa` class would be "not defined" with an error pointing at the
+test rather than at the missing path. It also puts `lib/` on the path.
 
 ## Writing a test
 
@@ -58,7 +66,7 @@ recompile:
 | `~note.(text)` | informational line, not an assertion |
 | `~render.(dur, func)` | run an `.ar` graph for `dur` seconds, return its output as a `FloatArray` |
 | `~at.(arr, phase)` | sample a rendered array at a normalized 0–1 position |
-| `~report.(suiteName)` | post the summary and exit 0 / 1 |
+| `~report.(suiteName, expected)` | post the summary and exit 0 / 1; `expected` fails the run if that many assertions did not execute |
 
 Skeleton — the `fork` is required because `~render` waits:
 
@@ -79,7 +87,27 @@ s.waitForBoot({
 `~render` writes the graph into a `RecordBuf` and reads it back, so tests measure
 actual sample values and don't depend on anything being audible.
 
-Two things that will waste an afternoon otherwise:
+Three things that will waste an afternoon otherwise:
+
+- **Asserting on a thrown error? Sequence it, never nest it — and pass `~report` an
+  expected count.** sclang discards a pending call frame when an exception is thrown and
+  caught deep inside one of its arguments, so
+
+  ```supercollider
+  ~ok.("names the fix", tryHelper.({ thing.that.throws }).contains("panto"));  // WRONG
+  ```
+
+  evaluates the condition correctly, catches correctly, and then **never calls `~ok`**.
+  Nothing prints and nothing fails; the suite silently gets shorter. Measured: it bites
+  once the throw is two Event-dispatch frames deep and not at one, so it stays hidden
+  until the library under test grows a level — `test_pan_methods.scd` reported 32
+  assertions for a while with 33 written. Instead:
+
+  ```supercollider
+  msg = tryHelper.({ thing.that.throws });
+  ~ok.("names the fix", msg.contains("panto"), msg);
+  ```
+
 
 - **`var` declarations must come before every other statement in the file** —
   including before the `harness.scd` load. A file is compiled as one function
@@ -151,6 +179,27 @@ crashing, which `run.sh` reports as a timeout.
 
 `probe_vbap.scd` is the by-ear/scope version, deliberately not a `test_` so the glob
 skips it.
+
+`test_sends.scd` — the output contract. `~sends` is a list of typed destinations, each
+declaring the one thing it `accepts`: `\mono`/`\stereo` (unrendered source taps, what an
+fx input wants) or the name of a `~speakers` array / `~ambi` bus. A def offers an Event of what it made,
+and `~serverFramework.routeOutput` matches by **name**, not width — which is the property
+this file exists to pin down: `\main` and `\front` can both be 2 channels and are still
+not interchangeable. Mostly build-time assertions, because that is where the errors fire.
+Also covers `\stereo` preferring a real pair and falling back to a duplicated mono one,
+every `validateSends` rejection (bus overlaps, a width that disagrees with its array, a
+private destination inside the hardware range), `packSends` continuing each destination from where the
+previous one ended — including that it repacks rather than treating last boot's
+assignment as a pin — and the generated Lua mirror.
+
+`test_hoa.scd` — ambisonics end to end: `~ambi` → `buildDecoders` → `encode` → `decode`,
+with azimuth landing on the right speaker at 0/90/180/−90°, the first-order
+opposite-speaker leak that proves the decode is still ambisonic, two decoders rendering
+one B-format, and order 3 measured **against order 1 on the same array** rather than
+against a threshold someone once read off this machine. Its own file, like `test_vbap`.
+Note what it does *not* need: ATK's two "kernels/matrices not installed" warnings are
+irrelevant — they back the FOA file-based decoders, and this suite passing with both on
+screen is the evidence.
 
 `probe_audio_chain.scd` — also `probe_`, and the only file here that boots the **real**
 project (`start_sc_server.scd`, port 9999) and plays every SynthDef through the whole

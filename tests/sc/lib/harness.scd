@@ -113,8 +113,34 @@ Tests are written as `fork { ... ~report.("name") }` because ~render waits.
     arr[(phase * (arr.size - 1)).round.asInteger.clip(0, arr.size - 1)]
 };
 
-~report = { |suiteName|
+/*
+ * `expected` is optional but strongly worth passing: it guards against an
+ * assertion that never RAN, which otherwise reads as a clean pass.
+ *
+ * That is not hypothetical. sclang discards a pending call frame when an
+ * exception is thrown and caught deep inside one of its arguments -- so
+ *
+ *     ~ok.("name", tryHelper.({ thing.that.throws }).contains("x"));
+ *
+ * can evaluate the condition correctly, catch the error correctly, and then
+ * never call ~ok at all, printing nothing and failing nothing. Measured: it
+ * happens once the throw is two Event-dispatch frames deep, and not at one.
+ * The fix at the call site is to sequence rather than nest --
+ *
+ *     msg = tryHelper.({ thing.that.throws });
+ *     ~ok.("name", msg.contains("x"));
+ *
+ * -- and the fix here is to notice when a suite quietly shrinks.
+ */
+~report = { |suiteName, expected|
+    var total = ~pass + ~hazards + ~fail;
     "".postln;
+    if(expected.notNil and: { total != expected }) {
+        ~fail = ~fail + 1;
+        ("  FAIL     " ++ total ++ " assertions ran but " ++ expected
+            ++ " were expected -- one did not execute at all. See the note above"
+            ++ " ~report in lib/harness.scd.").postln;
+    };
     ("---- " ++ suiteName ++ ": "
         ++ ~pass ++ " passed, "
         ++ ~hazards ++ " hazards confirmed, "

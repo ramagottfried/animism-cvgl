@@ -56,62 +56,83 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
 
 // -------------------------------- PANNING --------------------------------
-// This block is the VENUE: how many outputs there are and where the speakers
-// physically sit. It does NOT choose a panning method.
-//
-// Each SynthDef names the method it wants, itself, in its own file --
-// ~panLib.linear(...), ~panLib.ring(...), ~panLib.vbap(...) -- because that is
-// a musical decision per instrument, not a project-wide setting. One synth can
-// be VBAP'd across the room while another stays on a simple stereo line.
-// The methods are in lib/PanLib.scd:
+// This block is the VENUE. It does NOT choose a panning method: each SynthDef
+// names the one it wants, in its own file, because that is a per-instrument
+// musical decision. Methods are in lib/PanLib.scd:
 //
 //   ~panLib.linear(sig, pan, cfg)      a LINE of channels, no wraparound,
-//   ~panLib.linearGains(pan, cfg)      amplitude-preserving. CHANNEL-INDEX
-//                                      units. Needs only nChans.
+//   ~panLib.linearGains(pan, cfg)      amplitude-preserving. CHANNEL-INDEX units.
 //   ~panLib.ring(sig, pan, cfg)        a RING of EQUIDISTANT speakers,
-//   ~panLib.ringGains(pan, cfg)        equal-power (PanAz, SC core).
-//                                      CHANNEL-INDEX units. Needs only nChans.
-//   ~panLib.vbap(sig, azi, cfg)        explicit speaker angles in DEGREES
-//   ~panLib.vbapGains(azi, cfg)        (sc3-plugins Pulkki VBAP). The only
-//                                      method that handles UNEVENLY spaced
-//                                      speakers. Needs a cfg with directions.
+//   ~panLib.ringGains(pan, cfg)        equal-power (PanAz). CHANNEL-INDEX units.
+//   ~panLib.vbap(sig, azi, cfg)        explicit speaker angles, in DEGREES. The
+//   ~panLib.vbapGains(azi, cfg)        only method handling UNEVEN spacing.
+//                                      Needs a cfg with `directions`.
+//   ~panLib.hoa.encode(sig, azi, cfg)  spherical harmonics, in DEGREES. `cfg` is
+//   ~panLib.hoa.encodeGains(azi, cfg)  an ~ambi format, NOT a speaker array --
+//                                      a decoder turns it into speaker feeds.
 //   ~panLib.widen(sigs, poss, f)       a source made of several sub-signals
 //
-// `cfg` is a speaker array from ~speakers below -- passed explicitly, because
-// different instruments can play through different arrays. The *Gains variants
-// return a per-channel gain array instead of a panned signal, for UGens that do
-// their own mixing: granubuf applies `amps:` per grain inside the granulator,
-// where a panner on the output cannot reach. Prefer the signal form otherwise;
-// the gains form costs an extra DC UGen and n multiplies for ring/vbap.
+// The *Gains variants return a per-channel gain array instead of a signal, for
+// UGens that do their own mixing -- granubuf applies `amps:` per grain, inside
+// the granulator. Prefer the signal form otherwise.
 //
-// Changing anything here is a re-boot (or at least ~reloadSynths.()): channel
-// counts and speaker bufnums are baked in when a SynthDef compiles.
+// Channel counts and speaker bufnums bake in when a SynthDef compiles, so
+// changing anything here is ~reloadSynths.() at minimum.
 
-// SPEAKER ARRAYS, by name. THIS is the per-venue part, and there can be as
-// many as the room has: a main ring, a stereo pair, subs in a different order
-// and a different count. A SynthDef picks the one it plays through, so two
-// instruments in the same piece can use different arrays *and* different
-// methods. Do not collapse these into one global -- that was the old ~nOuts.
+// SPEAKER ARRAYS, by name. A SynthDef picks the one it plays through, so two
+// instruments can use different arrays and different methods.
 //
-//   nChans      required by every method: how many channels this array has.
-//   directions  VBAP only: azimuths in degrees, one per channel, in CHANNEL
-//               order (index 0 = channel 0). ~bootServer turns this into a
-//               `buffer` entry via ~panLib.makeVbapBuffer, before the synths
-//               compile. Omit it and this array is linear/ring only.
-//   dim         VBAP only: 2 = ring (bare azimuths), 3 = dome ([azi, ele]).
+//   nChans      how many channels this array has. Required.
+//   directions  VBAP and the geometry-based decoders: azimuths in degrees, one
+//               per channel, in CHANNEL order. ~bootServer turns this into a
+//               VBAP `buffer` before the synths compile.
+//   dim         2 = ring (bare azimuths), 3 = dome ([azi, ele] pairs).
 //
-// A config with no `directions` needs no geometry at all -- `linear` and `ring`
-// only ever ask for nChans.
-//
-// Read these as ~speakers[\name], NOT ~speakers.name: on an Event, `.name` runs a
-// real method if one exists and only falls back to the key otherwise, so a venue
-// called `pair` or `front` would silently return something else entirely.
+// Read these as ~speakers[\name], NOT ~speakers.name -- a real method wins over
+// the key, so an array called `pair` or `front` would return something else.
 ~speakers = (
     main: ( nChans: ~nOuts )
 
     // , house: ( nChans: 4, dim: 2, directions: [-135, -45, 45, 135] )
     // , subs:  ( nChans: 2, dim: 2, directions: [-90, 90] )
     // , front: ( nChans: 2 )
+);
+
+// AMBISONIC BUSES -- spherical harmonic signals, one entry per format.
+// `order` sets the width: (order+1)^2 harmonics, so 1 -> 4, 2 -> 9, 3 -> 16.
+// A voice encodes into one of these; a ~decoders entry renders it to speakers.
+// Read the order as cfg[\order] -- Object:order shadows the key.
+~ambi = (
+    // ambiMain: ( order: 1 )
+);
+
+// DECODERS -- one persistent node per entry, reading an ~ambi bus and writing
+// a ~speakers array. Several may read the same bus.
+//
+//   ambi/speakers  which ~ambi format and which ~speakers array, by name
+//   kind           \panto      even ring derived from nChans; needs no directions
+//                  \modeMatch  mode matching over the array's directions
+//                  \projection projection (sampling) decode
+//                  \directions basic per-direction decode
+//                  \diametric  Gerzon diametric, for opposing pairs
+//   beamShape      \basic (default), \energy, \controlled
+//   match          \amp (default), \rms, \energy
+//   orientation    \panto only: \flat or \point
+//   radius         speaker distance in metres. Adds HoaNFCtrl ahead of the
+//                  decode -- the radial half of the panning law, where the
+//                  matrix is the angular half. Omitted, no filters are added.
+//   id             fixed node ID, for /n_set from Lua
+//   def            optional: use this hand-written SynthDef instead of a
+//                  generated one (a subs decoder wanting a crossover, say)
+//
+// ATK's own HOA-2D-Decoding guide uses beamShape: \energy, match: \energy for
+// horizontal arrays, and applies HoaNFCtrl. The defaults here are ATK's
+// (\basic/\amp); set them per decoder.
+//
+// Built before the synths compile: the matrix and harmonic count bake in at
+// SynthDef build time, so a change here is ~reloadSynths.() at minimum.
+~decoders = (
+    // mainDec: ( ambi: \ambiMain, speakers: \main, kind: \panto, id: 2010 )
 );
 
 // Group the CVGL app spawns every dynamic voice into. Mirror of
@@ -131,34 +152,49 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // resets cueTime -- fine while building, not something to risk mid-piece.
 ~autoWatchSynths = true;
 
-// Bus / ID definitions -- mirror in sc_id_bus_defs.lua
-// also be sure that the bus numbers take into account the number of channels of the synths
-// and that the min bus number is greater than the hardware IO channel count
-~id_bus_defs = (
-    reverb: (
-        id: 2000,
-        inBus: 100,
-        inChans: 2,
-        outBus: 0,
-        outChans: 2
-    ),
-    delay: (
-        id: 2001,
-        inBus: 102,
-        inChans: 2,
-        outBus: 0,
-        outChans: 2
-    )
-);
+// -------------------------- OUTPUT DESTINATIONS --------------------------
+// Where a voice's signal can go. Each destination declares the ONE thing it
+// ACCEPTS, and ~synthOutputWrapper hands it whatever the voice offered under
+// that name:
+//
+//   \mono / \stereo   an unrendered tap, for an fx input. \stereo prefers a
+//                     def's real pair and falls back to duplicating its mono
+//                     tap; \mono takes only \mono.
+//   \<array>          a signal rendered for that ~speakers array
+//   \<ambi>           spherical harmonics for that ~ambi format
+//
+// ORDER IS THE auxAmpBuf INDEX ORDER -- a cue sets levels by position, so
+// append rather than insert. sc_send_map.lua is generated from this every boot.
+//
+// `chans` is declared, and validateSends checks it against the array or ~ambi
+// format it accepts, and checks that no two destinations overlap.
+//
+// `bus` is optional: a destination without one starts where the previous ended
+// (previous bus + previous chans). An explicit `bus:` anchors that destination
+// and re-bases everything after it. The first entry needs one.
+~sends = [
+    ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
+    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2 ),      // anchors the private
+                                                                 // block. FreeVerb2 is a
+                                                                 // true stereo reverb
+    ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102
+    ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104
+    ( name: \aux2,             accepts: \mono,   chans: 2 )       // -> 106
 
-// Send Bus IDs (order matters for lua map): Main Output, FX Returns, Spares
-~sendIDs = [
-    0,                          // Main Out
-    ~id_bus_defs.reverb.inBus,  // 100
-    ~id_bus_defs.delay.inBus,   // 102
-    104,                        // Spare 1
-    106                         // Spare 2
+    // with ~ambi.ambiMain above, order 1 -> 4 harmonics:
+    // , ( name: \ambi, accepts: \ambiMain, chans: 4 )            // -> 108
 ];
+
+// Fixed node IDs for the persistent processes, so Lua can address them without
+// knowing a dynamic ID. Mirrored into sc_send_map.lua on every boot.
+//
+// The BUSES used to be restated here and are not any more: ~sends above is the
+// one place the map lives, and ~bootServer reads a process's in/out from it
+// with ~sendNamed. Two statements of the same bus number is how they drift.
+~id_bus_defs = (
+    reverb: ( id: 2000 ),
+    delay:  ( id: 2001 )
+);
 
 // What this project adds to the shared ~help.() banner: rows in the table,
 // then closing lines. The generic rows live in ServerFramework.printHelp.
@@ -212,8 +248,17 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         ~serverFramework.loadIfExists(~libPath +/+ "PanLib.scd");
         m.sync;
 
+        // Fill in every ~sends entry that left `bus` out, then check the whole
+        // map -- widths against the arrays they claim to serve, overlaps,
+        // hardware ranges. Both come FIRST, before a buffer is allocated or a
+        // def compiled, because everything below reads these numbers and a bad
+        // map should cost a boot rather than a rehearsal.
+        ~serverFramework.packSends(~sends);
+        ~serverFramework.validateSends(m, ~sends, ~speakers, ~ambi);
+
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
-        ~bAuxBusMap = ~serverFramework.makeSendBusMap(m, ~sendIDs);
+        ~bAuxBusMap = ~serverFramework.makeSendBusMap(m,
+            ~sends.collect { |dest| dest[\bus] });
         ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
 
         // load sample library and create lookup table
@@ -233,17 +278,22 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         ~panLib.buildSpeakerBuffers(m, ~speakers);
         m.sync;
 
+        // One SynthDef per ~decoders entry, built from ~ambi + ~speakers. Same
+        // timing rule and the same reason as the VBAP buffers above: the decode
+        // matrix and the harmonic count bake in when a def compiles. A no-op
+        // while ~decoders is empty, which is how the project ships.
+        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~ambi);
+        m.sync;
+
         // No panning wrapper here on purpose: each SynthDef calls the ~panLib
         // method it wants directly, so one instrument can be VBAP'd while
         // another stays on a stereo line. See the PANNING block above.
 
-        // reusable output mapping, out, and busses as per sendIDs
-        ~synthOutputWrapper = { |sig|
-            ~sendIDs.do { |bus, i|
-                var amp = Index.kr(\auxAmpBuf.kr(0), i);
-                Out.ar(bus, sig * amp);
-            };
-        };
+        // ~synthOutputWrapper is NOT defined here any more -- it is generic
+        // mechanics over ~sends and lives in ServerFramework.scd, so that
+        // tests/sc/test_sends.scd can exercise it against a scratch destination
+        // map without booting a show. What stays project-specific is ~sends
+        // itself, in the SETTINGS block above.
 
         // This m.sync is the one that matters: it waits for /d_recv to land, so
         // the server knows \reverb before startPersistentSynth's /s_new asks for
@@ -257,16 +307,41 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         // describes the server that is running.
         ~writeControls.();
 
+        // Mirror the destination map and the node IDs to Lua, so a cue's
+        // `mix{ reverb = 0.5 }` indexes the same array the server unrolled.
+        ~writeSendMap.();
+
         // persistent processes -- fixed Node IDs so Lua can control them blindly
-        // without knowing the dynamic ID (see id_bus_defs)
+        // without knowing the dynamic ID (see id_bus_defs). Buses come from
+        // ~sends: the reverb's input IS the \reverb destination, and its output
+        // is wherever the main array lives.
         ~reverb = ~serverFramework.startPersistentSynth(m, \reverb, ~id_bus_defs.reverb.id, [
-            \out, ~id_bus_defs.reverb.outBus,
-            \in, ~id_bus_defs.reverb.inBus,
+            \out, ~sendNamed.(\main)[\bus],
+            \in, ~sendNamed.(\reverb)[\bus],
             \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
             \damping, 0.2,
             \mix, 1.0,
             \gain, 2.0 // Boost wet signal
         ]);
+
+        // One decoder node per ~decoders entry, reading the ~ambi bus every
+        // encoded voice writes to and rendering it to that decoder's speaker
+        // array. startPersistentSynth adds to the TAIL of group 1, which is
+        // what a decoder requires: the voice group (~voiceGroupID) sits at the
+        // HEAD of group 1, so everything encoding has already run this block.
+        // A decoder added with Synth.tail(nil, ...) would land in the boot
+        // script's own default group, which precedes group 1, and read a
+        // cleared bus -- silence that looks exactly like a broken encoder.
+        ~decoderNodes = ();
+        ~decoders.keysValuesDo { |key, cfg|
+            ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
+                m, cfg[\defName], cfg[\id], [
+                    \in,   ~sendFor.(cfg[\ambi])[\bus],
+                    \out,  ~sendFor.(cfg[\speakers])[\bus],
+                    \gain, cfg[\gain] ? 1
+                ]);
+            ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;
+        };
 
         // Tell the app to resync LAST, not first. It responds by clearing the
         // voice group and re-registering for /notify, both of which have to

@@ -103,17 +103,40 @@ s.waitForBoot({
                     { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
                 [0.6, 0.4]);
 
-            ~ok.("widen rejects a position/signal count mismatch",
-                { ~panLib.widen([1.0, 1.0], [0.5], { |s, p| [s] }); false }
-                    .try { true });
-            ~ok.("hoa.encode is an honest stub, not a silent no-op",
-                { ~panLib.hoa.encode(1); false }.try { true });
-            ~ok.("vbap without a speaker config says so instead of failing on nil",
-                { ~panLib.vbapGains(0, nil); false }.try { true });
-            ~ok.("a config without directions says so instead of failing on nil",
-                { ~panLib.vbapBufnum(( nChans: 2 )); false }.try { true });
-            ~ok.("a bare channel count is rejected, not silently accepted",
-                { ~panLib.linearGains(0.5, 2); false }.try { true });
+            // SEQUENCED, not nested. Written as
+            //     ~ok.(name, { thatThrows; false }.try { true })
+            // these assertions can silently never run: sclang discards the
+            // pending ~ok frame when the throw happens deep enough inside an
+            // argument, and the suite gets shorter rather than redder. Two of
+            // the five below were doing exactly that. Full note above ~report
+            // in lib/harness.scd; ~report is given an expected count at the end
+            // of this file so a repeat is a FAIL rather than a quiet shrink.
+            {
+                var threw = { |f| { f.value; false }.try { true } };
+                var widenMismatch, encodeNoOrder, vbapNoConfig;
+                var vbapNoDirections, bareCount;
+
+                widenMismatch = threw.({
+                    ~panLib.widen([1.0, 1.0], [0.5], { |s, p| [s] }) });
+                ~ok.("widen rejects a position/signal count mismatch", widenMismatch);
+
+                // hoa.encode is implemented now (see test_hoa.scd); what is
+                // asserted here is that its config errors still name the fix
+                encodeNoOrder = threw.({ ~panLib.hoa.nHarm(( nChans: 2 )) });
+                ~ok.("hoa rejects an ~ambi config with no order", encodeNoOrder);
+
+                vbapNoConfig = threw.({ ~panLib.vbapGains(0, nil) });
+                ~ok.("vbap without a speaker config says so instead of failing on nil",
+                    vbapNoConfig);
+
+                vbapNoDirections = threw.({ ~panLib.vbapBufnum(( nChans: 2 )) });
+                ~ok.("a config without directions says so instead of failing on nil",
+                    vbapNoDirections);
+
+                bareCount = threw.({ ~panLib.linearGains(0.5, 2) });
+                ~ok.("a bare channel count is rejected, not silently accepted",
+                    bareCount);
+            }.value;
         }.value;
 
         // ------------------------------------------------------------------
@@ -251,6 +274,9 @@ s.waitForBoot({
             s.sync;
         }.value;
 
-        ~report.("pan methods");
+        // The count is not decoration: this file asserts on thrown errors, and
+        // an assertion of that shape can vanish rather than fail. It reported
+        // 32 for a while with 33 written.
+        ~report.("pan methods", 33);
     };
 });

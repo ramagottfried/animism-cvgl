@@ -582,9 +582,11 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, buses, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
-block, `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
-`~writeControls`, `~watchSynths`, `~help` — are *not* project code: `ServerFramework.scd` defines
+(ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`, `~ambi`,
+`~decoders`, `~sends`, `~id_bus_defs`,
+`~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
+`~writeControls`, `~writeSendMap`, `~watchSynths`, `~sendNamed`/`~sendFor`, `~synthOutputWrapper`,
+`~help` — are *not* project code: `ServerFramework.scd` defines
 them when it loads and they read those settings at call time. `proj/sc-dev/backup/` is an
 old monolithic snapshot kept as reference, not live code.
 
@@ -686,8 +688,8 @@ its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer
 into a rate input is silence or a frozen sample rather than a quiet sound: `noiseSynth` without
 `downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
 voice is a DC click. `auxAmpBuf` is the same trap outside the phrase families and total —
-`~synthOutputWrapper` reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, so an unset
-one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for both unconditional cases — a
+`~synthOutputWrapper` reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, where `i` is
+the destination's position in `~sends`, so an unset one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for both unconditional cases — a
 phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `sc_lib.describe(params)`
 prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
 read, and is left alone. Details and the deliberate non-warnings are in `CHANGELOG.md`.
@@ -695,14 +697,37 @@ read, and is left alone. Details and the deliberate non-warnings are in `CHANGEL
 **Panning method is a per-synth decision; the venue is a project setting.** `lib/PanLib.scd`
 holds independent methods — `linear`/`linearGains` (a line of channels, needs only a channel
 count), `ring`/`ringGains` (a ring of equidistant speakers, wrapping SC's `PanAz`),
-`vbap`/`vbapGains` (explicit speaker angles in degrees, the sc3-plugins Pulkki UGen), a `hoa`
-stub, and `widen` for sources made of several sub-signals. Two things stay explicit at every call
+`vbap`/`vbapGains` (explicit speaker angles in degrees, the sc3-plugins Pulkki UGen),
+`hoa.encode`/`encodeGains` (ambisonics over the atk-sc3 quark, also in degrees), and `widen` for
+sources made of several sub-signals. Two things stay explicit at every call
 site because both vary per instrument: **the method** and **the speaker array**, the latter passed
 in as a config. There is no dispatcher, no project-wide wrapper, and no single output width — one
 voice can be VBAP'd over a 4-channel house ring while another plays a stereo pair and a third
 feeds differently-ordered subs. What the boot script's PANNING block owns is the *venue*: the
 named `~speakers` configs (`nChans`, and `directions`/`dim` for VBAP), turned into speaker buffers
 by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
+
+**Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
+decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue
+infrastructure, like `~speakers` and the persistent `\reverb`. `~ambi` names B-format buses by
+format (`( ambiMain: ( order: 1 ) )`, width `(order+1)²`) and `~decoders` names the nodes;
+`~panLib.hoa.buildDecoders` generates one SynthDef per entry alongside `buildSpeakerBuffers` and
+for the same reason — the decode matrix and the harmonic count bake in at build time — and
+`~bootServer` starts each as a persistent fixed-ID node at the **tail of group 1**, after the voice
+group. Both configs ship empty; a stereo array cannot decode first order at all (it needs W, X and
+Y, hence three speakers minimum).
+
+**Every def's output goes through a typed destination map.** `~sends` lists destinations, each
+declaring what it `accepts` — `\mono`/`\stereo` (unrendered taps, for an fx input) or the name of a
+`~speakers` array / `~ambi` bus — and a def offers an Event of what it produced keyed by what it
+produced it for; `~serverFramework.routeOutput` matches by name, so a signal rendered for one array
+cannot reach another's buses at equal width. A `\stereo` destination prefers a real pair and falls
+back to duplicating a mono tap, so a mono def needs no special case. Mismatches throw at SynthDef
+build time, `~serverFramework.validateSends` rejects a bad bus map at boot (overlaps, hardware
+ranges, declared vs actual widths), and `proj/<name>/sc_send_map.lua` is generated from `~sends` on
+every boot so the Lua `auxAmpBuf` index order cannot drift from the server's. `bus:` is optional —
+`~serverFramework.packSends` starts a destination where the previous one ended, deterministically,
+while an explicit `bus:` anchors that destination and re-bases everything packed after it.
 
 `xGains` returns the per-channel gain array; bare `x` applies it and returns the signal. Prefer
 the signal form — for `linear` they are identical arithmetic, and for the UGen-backed panners the

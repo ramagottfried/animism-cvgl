@@ -2,8 +2,8 @@
 
 Working document for the spatialization layer — `~/Documents/SuperCollider/lib/PanLib.scd`
 (outside this repo), the `~speakers` venue config in `proj/sc-dev/start_sc_server.scd`, and the
-SynthDefs that call them. Items 0–4 have landed; **item 5, the ATK/ambisonics wrapper, is the
-open work** and most of this document exists to brief it.
+SynthDefs that call them. **Items 0–5 have landed**, including the ATK/ambisonics wrapper and the
+typed output contract it needed. Item 6 is what remains.
 
 ## Context: what varies, and where it is decided
 
@@ -38,8 +38,8 @@ granulator, where a panner on the output cannot reach.
 | 2 | **`ring`/`ringGains` over `PanAz`** (equidistant, equal-power) | **DONE** |
 | 3 | **`vbap`/`vbapGains`** + the speaker-buffer fix | **DONE** — see below, this one had a real bug |
 | 4 | **Per-instrument speaker arrays** (`~speakers`, replacing a single `~nOuts`) | **DONE** |
-| 5 | **ATK / ambisonics wrapper** | **NOT STARTED** — the brief is below |
-| 6 | Retire `~nOuts` as a pan input entirely | Not started. It survives only as the main array's width and for bus math. |
+| 5 | **ATK / ambisonics wrapper** + the typed output contract | **DONE** — see below |
+| 6 | Retire `~nOuts` as a pan input entirely | Not started. Closer: destinations now carry their own bus, so `~nOuts` survives only as `~speakers[\main]`'s width and for bus math. |
 
 ### What landed (items 0–4)
 
@@ -54,7 +54,7 @@ granulator, where a panner on the output cannot reach.
 | `makeVbapBuffer(server, directions, dim)` | builds VBAP's speaker-set buffer — see the hazard below. |
 | `buildSpeakerBuffers(server, speakers)` | fills in `buffer` for every `~speakers` config declaring `directions`. Called by `~bootServer` before `~reloadSynths`. |
 | `chansOf(cfg)` | config validation with errors that name the fix. |
-| `hoa.encode` / `hoa.decode` | **stubs that throw.** Item 5. |
+| `hoa.encode` / `encodeGains` / `decode` / `decodeMatrix` / `buildDecoders` / `nHarm` | ambisonics over atk-sc3 — item 5, below. |
 
 `~speakers` (boot script SETTINGS) is an Event of named arrays:
 
@@ -96,119 +96,186 @@ regression, and no plugin version avoids it. Full write-up sits next to the meth
 
 | file | what it covers |
 |---|---|
-| `tests/sc/test_pan_methods.scd` | 32 assertions. `PanAz` is a **pure per-channel gain** (which is what makes the `*Gains` variants exact rather than a model), orientation 0 vs PanAz's 0.5, the `width < 2` dead zone, and `linear`/`widen` checked against the real file. |
+| `tests/sc/test_pan_methods.scd` | 33 assertions. `PanAz` is a **pure per-channel gain** (which is what makes the `*Gains` variants exact rather than a model), orientation 0 vs PanAz's 0.5, the `width < 2` dead zone, and `linear`/`widen` checked against the real file. |
 | `tests/sc/test_vbap.scd` | 19 assertions, end to end: `~speakers` → `buildSpeakerBuffers` → `vbap`/`vbapGains` → `widen`. **Its own file** so a VBAP crash costs one suite; `run.sh` gives each file its own process. |
 | `tests/sc/probe_audio_chain.scd` | Not a `test_`. Boots the **real** project on 9999 and meters actual output buses for every def. Needs port 9999 free. |
 | `tests/sc/probe_vbap.scd` | Not a `test_`. By-ear/scope check; deliberately exercises the **unsafe** buffer path. |
 
 ---
 
-## Item 5: the ATK / ambisonics wrapper
+## Item 5: ambisonics, and the typed output contract — WHAT LANDED
 
-### Decision 0 — which library
+### The library chosen, and what it actually needed
 
-**Two unrelated codebases are installed.** Picking one is the first decision, and they are not
-interchangeable:
+**`atk-sc3`** (the quark), not `HOAUGens` — the latter's decoders are fixed Lebedev grids and
+cannot render an arbitrary speaker ring.
 
-- **`atk-sc3`** — a *quark* (`downloaded-quarks/atk-sc3`), on the class path with its companions
-  `SphericalDesign`, `MatrixArray`, `PointView`, `SignalBox`, `Hilbert`. The full Ambisonic
-  Toolkit: FOA/HOA encoders, transforms and decoders driven by matrix and kernel data files.
-- **`HOAUGens`** — a separate sc3-plugins folder (`Extensions/SC3plugins/HOAUGens`), plain UGens.
+Two things the earlier brief got wrong, both measured:
 
-**ATK's prerequisites are not met on this machine.** It warns twice at every sclang start, and
-both are required before its encoders/decoders work:
+- **ATK's kernel/matrix warnings are irrelevant to this.** They back the FOA file-based decoders
+  and `*newFromFile`; every HOA matrix used here is computed in the language. `Atk.downloadKernels`
+  is *not* a prerequisite, and `tests/sc/test_hoa.scd` passes with both warnings on screen.
+- **The quark class path is a prerequisite**, and `tests/sc/run.sh` did not have it. A bare
+  `sclang` gets Extensions only, so VBAP resolved and every ATK class was "not defined". `run.sh`
+  now passes `-l ~/Documents/SuperCollider/config.yaml`; the whole existing suite was re-run under
+  the changed class library to confirm it broke nothing.
 
-```
-WARNING: Atk: kernels don't appear to be installed   -> Atk.downloadKernels
-WARNING: Atk: matrices don't appear to be installed  -> Atk.downloadMatrices
-```
+`HoaEncodeDirection` is the encoder: its coefficients are language-side constants and the
+placement is `HoaRotate`/`HoaTumble`, which are plain sin/cos arithmetic — so azimuth is fully
+modulatable at no plugin cost. `radius` branches in the language and stays a build-time choice.
 
-Given the VBAP experience, budget time to verify whatever is chosen actually *works* here before
-building on it — and verify it interactively as well as headlessly.
+### The output contract — the substance of the item
 
-### The real work: the output contract
-
-Ambisonics does not decompose the way the rest of PanLib does, and the per-instrument rule only
-covers half of it:
-
-- **ENCODE is per-source** and fits the existing shape. At first order it is literally a gain
-  array (`W, X, Y, Z = sig * [0.707, cos·cos, sin·cos, sin]`), so an `encodeGains` would fit the
-  naming convention *and* would let `granubuf` encode per grain through `amps:`, exactly as it
-  does for `linearGains`/`vbapGains` today.
-- **DECODE is venue infrastructure**: one node, reading one shared B-format bus, rendering to
-  speakers. It belongs with `~speakers` and the persistent `\reverb` — a fixed-ID node in group 1,
-  started by `~bootServer` — not to any SynthDef.
-
-**That means `~synthOutputWrapper` has to change, and that is the substance of item 5.** Today it
-is built at boot inside `~bootServer` and unrolls `~sendIDs` at SynthDef-build time:
+The old `~synthOutputWrapper` wrote one speaker-width signal to every bus in `~sendIDs` at a fixed
+spacing of 2. That is now a list of **typed destinations**, each declaring the one thing it
+accepts, with a voice offering an Event of what it made:
 
 ```supercollider
-~synthOutputWrapper = { |sig|
-    ~sendIDs.do { |bus, i|
-        var amp = Index.kr(\auxAmpBuf.kr(0), i);
-        Out.ar(bus, sig * amp);
-    };
-};
+~sends = [
+    ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
+    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2 ),      // anchors the private block
+    ...
+    // , ( name: \ambi, accepts: \ambiMain, chans: 4 )            // -> 108
+];
+
+// every SynthDef ends with this shape
+~synthOutputWrapper.value((
+    mono: sig,                                            // -> the fx sends
+    main: ~panLib.linear(sig, panSig, ~speakers[\main])   // -> the main array
+));
 ```
 
-with `~sendIDs = [0, 100, 102, 104, 106]` — main out plus reverb/delay/two spares. Every
-assumption in that line is stereo-shaped and breaks for an encoded voice:
+`accepts` is `\mono`/`\stereo` (unrendered source taps) or the **name of a `~speakers` array /
+`~ambi` bus**. The
+array name is the type, which is the point: `\main` and `\front` can both be 2 wide and still not
+be interchangeable. An offer nothing accepts, and a width that disagrees with its destination,
+both throw while the def compiles.
 
-- **Bus spacing is 2.** `Out.ar(bus, sig)` with an N-wide `sig` writes `bus … bus+N-1`, so sends
-  spaced by 2 collide the moment a voice is wider than stereo. Already true for a 4-channel
-  speaker array; a 3rd-order ambisonic voice is 16 wide.
-- **The fx returns are stereo.** `\reverb` does `In.ar(in, 2)` and `~id_bus_defs` says
-  `inChans: 2`. An encoded voice cannot feed them as-is — decide whether aux sends are taken
-  **pre-encode** (mono/stereo, the simple answer) or whether the fx chain becomes ambisonic too.
-- **`auxAmpBuf` is per-send, not per-channel**, and `sc_id_bus_defs.lua` mirrors `~sendIDs` by
-  hand with `total_sends = 5`. Any change to the send layout has to be mirrored there or Lua and
-  SC drift silently — nothing checks it.
+**Fx sends are now taken pre-pan.** A reverb has no use for a signal already placed in a room,
+and taking the source means every voice can feed it whatever array — or `~ambi` bus — it renders
+to. Audible change, recorded in `CHANGELOG.md`: a hard-panned voice used to reverb hard-panned and
+no longer does.
 
-So the design question to settle **before writing any encoder**: does an encoded voice get its own
-ambisonic bus and its own send discipline, with the decoder as a persistent node writing to the
-speaker buses — and can encoded and speaker-panned voices coexist in one show? (They probably
-must: `bufPlayer` has no reason to become ambisonic.) An encoder written against the current
-output contract will be built against the wrong one.
+`\stereo` is the same *kind* as `\mono` at a second width: it prefers a def's real L/R pair and
+falls back to duplicating its mono tap, so `sineSlider`'s two detuned oscillators reach
+`FreeVerb2` decorrelated while a genuinely mono def needs no special case. The boot line prints
+`reverb(mono)` when the fallback is what happened. `\mono` takes only `\mono` — summing a pair
+down would be a decision made silently, in the wrong place.
 
-### Constraints any design must respect
+**`bus:` is optional**, and one rule fills it in: a destination without one starts where the
+previous one ended, at `previous bus + previous chans`. So the list reads downward as the bus map,
+and widening an array or inserting a send shifts everything after it rather than being arithmetic
+to redo by hand. Deterministic — a pure function of the list — so a bus number is identical on
+every boot and still means something in a node tree or a `dumpOSC` trace.
 
-1. **Per-instrument choice survives.** A def picks `~panLib.hoa.encode(...)` the way it picks
-   `~panLib.vbap(...)`. No global switch, no wrapper. If ambisonics needs a project-wide decoder,
-   that is venue infrastructure — it does not license a project-wide *encoder* choice.
-2. **`~speakers` is the venue vocabulary.** A decoder needs its own config entry (speaker layout,
-   plus HOA order and decoder type). Extend the config shape rather than adding parallel globals.
-3. **Build-time is build-time.** Channel counts, bus numbers and HOA order bake in when a def
-   compiles. A venue change is `~reloadSynths.()` at minimum, a reboot in practice.
-4. **`granubuf` needs a gains form** if it is ever to be encoded, because it pans per grain.
-   First-order encode can supply one; higher orders still can, since encoding stays a per-channel
-   gain on a mono source.
-5. **Don't break the two defaults.** `linear` must keep needing no configuration at all, and the
-   shipped project must keep booting with `~speakers` holding only `main`.
-6. **Check every new name against Event's method table before using it.** A dispatch library can
-   only have methods whose names are not already methods, and a config key read as `cfg.name`
-   has the same problem — method lookup wins and the stored value is never reached. Test with
-   `().respondsTo(\yourName)`; true means unusable via dot access. Measured taken: `order`,
-   `pair`, `size`, `sum`, `value`, `play`, `stop`, `next`, `free`, `keys`, `at`. Measured free:
-   `encode`, `decode`, `encodeGains`, `decodeGains`, `matrix`, `kernel`, `format`.
-   **`order` is taken**, so HOA order must be `cfg[\order]` — never `cfg.order`.
+An explicit `bus:` is an **anchor**, not an exception: it sets that destination *and* re-bases
+everything after it, which is how a group gets its own region. The first entry needs one, since
+there is nothing before it to continue from. Anchor anything whose number matters outside the boot
+script, since reordering renumbers what follows.
 
-### How to verify it
+Two bugs died with the old shape. `Out.ar(bus, sig)` writes `bus … bus+N-1`, so a voice on a
+4-channel array wrote its reverb send over 100–103 while the delay read 102–103; and nothing
+noticed that a voice rendered for `~speakers[\house]` still landed on bus 0. Destinations now
+carry their own bus, and `~serverFramework.validateSends` rejects overlaps, widths that disagree
+with the array they claim to serve, and anything private sitting in the hardware range — at boot,
+before a note sounds.
 
-The measurement traps here are worse than the code. Read the "measuring the server without
-fooling yourself" and "sclang traps" sections of `CLAUDE.md` first — they exist because a faulty
-instrument produced a confident, committed, and completely wrong "this UGen is broken" twice in
-the VBAP work. In particular:
+`chans` is **declared** rather than derived on purpose: a derived number cannot be wrong, but it
+also cannot catch anything.
 
-- Validate the meter against a known signal **in the same run**, before trusting any reading.
-- A dead scsynth does not stop the readings — an `OSCFunc` holds its last value. Assert
-  `s.serverRunning` beside each reading, or give each variant its own sclang process.
-- Node order decides what a meter sees: this server is `clientID` 1, so its default group precedes
-  group 1 and `Synth.tail(nil, …)` runs *before* the voices. Meters go at the tail of group **1**.
-- A voice with no real `auxAmpBuf` is routed nowhere **by design** and looks exactly like broken
-  panning.
+### Encode per source, decode per venue
 
-`probe_audio_chain.scd` already does all of this for the existing defs and is the natural place to
-extend. Anything that can crash the server belongs in its own `test_*.scd` file, as VBAP does.
+```supercollider
+~ambi     = ( ambiMain: ( order: 1 ) );          // a B-format FORMAT: (order+1)^2 wide
+~decoders = ( mainDec: ( ambi: \ambiMain, speakers: \main, kind: \panto, id: 2010 ) );
+```
+
+`~panLib.hoa.encode(sig, azi, cfg)` / `encodeGains` are per-instrument like any other method, in
+**degrees**, same sense as `vbap`, so a def moves between the two without rewriting cue values.
+`buildDecoders` is the exact counterpart of `buildSpeakerBuffers` — called from the same place for
+the same reason (the matrix and the harmonic count bake in at build time) — and generates one
+SynthDef per `~decoders` entry, started as a persistent fixed-ID node at the tail of group 1,
+after the voice group. `kind: \panto` needs no geometry; the others reuse the same `directions`
+key VBAP already reads. `~decoders[\x][\def]` names a hand-written def instead, for a decoder
+that needs a limiter.
+
+Both configs **ship empty**, so the stereo boot is unchanged.
+
+### ATK has no 2D format, and its own guide says so
+
+Checked against ATK's `HOA-2D-Decoding` guide and both installed libraries:
+
+- **ATK**: `newPanto` builds a horizontal *ring of directions*, but the matrix input stays full
+  3D — measured, `newPanto(6, …, order 2)` is 6 outputs and **9** inputs. Pantophonic decoder,
+  periphonic format. The guide's "2D array decoding" is exactly that: 3D HOA rendered to a
+  horizontal array via `newPanto`/`newModeMatch`/`newDiametric`, which is what `~decoders` does.
+- **HOAUGens** (sc3-plugins, Faust-generated): also 3D — `HOAAzimuthRotator10` is 121-in/121-out,
+  121 = 11². Its decoders are fixed Lebedev grids, so it cannot render an arbitrary ring.
+
+So a `dim: 2` on an `~ambi` entry could only be **declarative** unless the `|m| = l` ACN
+selection is hand-rolled. The cost of carrying the full set on a ring is idle channels, not
+wrong sound — at elevation 0 the purely-vertical harmonics encode to exactly zero (measured:
+`[W 0.061, Y 0.0, Z 0.0, X 0.105]` at azimuth 0):
+
+| order | 3D carried | 2D needed | idle |
+|---|---|---|---|
+| 1 | 4 | 3 | 1 |
+| 2 | 9 | 5 | 4 |
+| 3 | 16 | 7 | 9 |
+
+Accepted for now: bus width and CPU, no correctness impact. Porting the ICST toolkit is the
+other option and belongs with a real rig, not here.
+
+### The radial half of the panning law
+
+The guide applies `HoaNFCtrl` before the decode matrix; we were doing only the angular half.
+`~decoders` now takes `radius:` — the physical speaker distance — and `~panLib.hoa.decode`
+inserts `HoaNFCtrl(refRadius -> radius)` when it is present. Omitted, no filters are added at
+all. At `radius: AtkHoa.refRadius` it is exactly unity: degree 1 gives `g = 1.0` and
+`FOS(1.0, -0.995247, 0.995247)`, whose pole and zero cancel.
+
+The guide uses `beamShape: \energy, match: \energy` for horizontal arrays. The defaults here
+stay ATK's own `\basic`/`\amp`; set them per decoder.
+
+**A measurement trap this turned up**, now recorded in `CLAUDE.md`: the first version of the
+radius test compared two `PinkNoise` renders and "showed" a 1.7 dB change across a filter that
+is provably unity. `recRMS` gives each render its own synth, so a noise source is a different
+realisation every call. Comparative measurements need a deterministic source.
+
+### Fewer than three speakers cannot do ambisonics
+
+Measured on the stereo rig, end to end through the real boot script: an encoded voice swept
+0/+90/−90 degrees comes out of a 2-speaker `\panto` decode at an **identical level either side**,
+while the B-format bus behind it moves correctly (energy shifts from X to Y). First order in the
+horizontal plane carries W, X and Y, so two speakers cannot resolve azimuth. That is the array,
+not a broken encoder — and it is why `~ambi`/`~decoders` ship empty rather than pointing at
+`~speakers[\main]`. Use `linear` or `vbap` on a stereo pair.
+
+### A test harness that was hiding a skipped assertion
+
+Found while writing these tests, and worth more than the feature: **sclang discards a pending call
+frame when an exception is thrown and caught deep inside one of its arguments.** Written as
+
+```supercollider
+~ok.("name", tryHelper.({ thing.that.throws }).contains("x"));
+```
+
+the condition evaluates correctly, `try` catches correctly, and `~ok` is **never called** — nothing
+prints, nothing fails, the suite just gets shorter. It bites once the throw is two Event-dispatch
+frames deep, not at one, so it appears when a library grows a level. `test_pan_methods.scd` had
+been reporting 32 assertions with 33 written.
+
+Fixes: sequence rather than nest (assign the try's result to a variable, then assert on it), and
+`~report` now takes an expected assertion count. Any file asserting on thrown errors should pass
+one. Also recorded in `CLAUDE.md` under the sclang traps, next to the `\%`-in-a-format-string trap
+that ate one substitution and shifted every argument after it.
+
+### Tests added
+
+| file | what it covers |
+|---|---|
+| `tests/sc/test_sends.scd` | 21 assertions. Typed destinations: `\mono` vs a rendered array, two equal-width arrays that are still not interchangeable, a misspelled offer key, a width mismatch — plus every `validateSends` rejection and the generated Lua mirror. |
+| `tests/sc/test_hoa.scd` | 25 assertions, end to end: `~ambi` → `buildDecoders` → `encode` → `decode`, azimuth landing on the right speaker at 0/90/180/−90°, the first-order opposite-speaker leak, two decoders off one B-format, and order 3 measured against order 1 on the same array. Its own file, as VBAP is. |
 
 ---
 

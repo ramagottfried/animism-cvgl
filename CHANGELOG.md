@@ -8,6 +8,158 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-10 — sends have types, and ambisonics arrives
+
+### A SynthDef now says what it produced, and what it produced it *for*
+
+`~synthOutputWrapper` used to take a bare signal and write it to every bus in `~sendIDs`, spaced
+by 2. It now takes an **offer Event**, and each destination in the new `~sends` takes the offer
+matching what it `accepts`:
+
+```supercollider
+// before -- one signal, sprayed at five buses
+sig = ~panLib.linear(sig, panSig, ~speakers[\main]);
+~synthOutputWrapper.value(sig);
+
+// after -- what it is, and what it is for
+~synthOutputWrapper.value((
+    mono: sig,                                            // -> the fx sends
+    main: ~panLib.linear(sig, panSig, ~speakers[\main])   // -> the main array
+));
+```
+
+```supercollider
+// start_sc_server.scd SETTINGS -- replaces ~sendIDs = [0, 100, 102, 104, 106]
+~sends = [
+    ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
+    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2 ),      // anchors the private block
+    ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102
+    ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104
+    ( name: \aux2,             accepts: \mono,   chans: 2 )       // -> 106
+];
+```
+
+`accepts` is `\mono` or `\stereo` — unrendered source taps, which is what an fx input wants — or the
+**name of a `~speakers` array or `~ambi` bus**.
+
+**`bus` is optional**, and one rule fills it in: a destination without one starts where the
+previous one ended, at `previous bus + previous chans`. The list reads downward as the bus map, and
+widening an array or inserting a send shifts everything after it instead of being arithmetic to
+redo by hand. It stays deterministic — a pure function of the list, identical on every boot — so a
+bus number still means something in a node tree or a `dumpOSC` trace.
+
+An explicit `bus:` is an **anchor**: it sets that destination *and* re-bases everything after it,
+which is how a group of destinations gets its own region. `\main` anchors at 0 because it is the
+hardware output, `\reverb` at 100 to clear the hardware range. Anchor anything whose number matters
+outside the boot script, since reordering renumbers what follows.
+
+**`\stereo` prefers a def's real L/R pair and falls back to duplicating its mono tap**, so a mono
+def needs no special case while a genuinely stereo one stops arriving as dual mono. `\reverb` now
+accepts `\stereo` — `FreeVerb2` is a true stereo reverb, and `sineSlider`'s two detuned oscillators
+reach it decorrelated instead of summed. A `\mono` destination takes only `\mono`: summing a pair
+down would be a decision made silently, in the wrong place. The boot line names the tap taken when
+it is not the one asked for, so the fallback is visible:
+
+```
+-> main, reverb, delay, aux1, aux2          <- sineSlider: real stereo pair
+-> main, reverb(mono), delay, aux1, aux2    <- noiseSynth: duplicated mono tap
+``` The array name *is* the type: `\main` and `\front` can both
+be 2 channels wide and still not be interchangeable, because a signal panned for one room is not a
+signal panned for another. An offer that no destination accepts (a typo, or an array with no
+destination) and a width that disagrees with its destination both **throw while the def compiles**,
+rather than producing a voice that is quietly inaudible or audible in the wrong place.
+
+**`auxAmpBuf` indices are unchanged**, so no cue needs touching: `id_bus_defs.mix{ main = 1.0,
+reverb = 0.5 }` still means what it meant.
+
+**Audible change: fx sends are now taken pre-pan, in mono.** A hard-left voice used to reverb
+hard-left-ish, because the reverb was fed the already-panned signal; now it is fed the source and
+the stereo return sits wide for every voice. This is what lets a voice on *any* array — or an
+ambisonic one — feed the same fx with no special case. `granubuf` has no pre-pan tap to give (it
+applies pan gains per grain, inside the granulator), so it offers the sum of its placed channels,
+which for `linearGains` reconstructs the source exactly.
+
+Two bugs died with the old shape:
+
+- `Out.ar(bus, sig)` writes `bus … bus+N-1`, so a voice on a 4-channel array wrote its reverb send
+  over buses 100–103 while the delay read 102–103.
+- Nothing noticed that a voice rendered for `~speakers[\house]` still landed on bus 0. Destinations
+  carry their own bus now.
+
+`~serverFramework.validateSends` checks the whole map at boot — overlapping bus ranges, a width
+that disagrees with the array it claims to serve, a private destination inside the hardware range,
+duplicate names — and prints the map it accepted. `chans` is declared rather than derived on
+purpose: a derived number cannot be wrong, but it also cannot catch a mistake.
+
+### `sc_id_bus_defs.lua` is generated, not typed
+
+That file used to carry the send order under a comment saying "nothing checks it", which matters
+because `auxAmpBuf` is indexed by **position** — a map one entry out of step turns a cue's reverb
+level into its delay level, silently. The server now writes `proj/<name>/sc_send_map.lua` on every
+boot (`~writeSendMap.()` to regenerate by hand), and `sc_id_bus_defs.lua` reads it while keeping
+the same public API. Node IDs come along, including generated decoders. Cues are unaffected; the
+fallback for a checkout that has never booted the server is still there.
+
+### Ambisonics: `~panLib.hoa`, over the Ambisonic Toolkit
+
+Encoding is per instrument, like every other panning method, in **degrees** with the same sense as
+`vbap` — so a def moves between the two without rewriting cue values:
+
+```supercollider
+~synthOutputWrapper.value((
+    mono:     sig,
+    ambiMain: ~panLib.hoa.encode(sig, panSig, ~ambi[\ambiMain])
+));
+```
+
+Decoding is not per instrument: it is venue infrastructure. `~ambi` names B-format buses by format
+(`( ambiMain: ( order: 1 ) )`, width `(order+1)²`) and `~decoders` names the nodes that render them
+to a `~speakers` array. `~bootServer` generates one SynthDef per decoder entry and starts it as a
+persistent fixed-ID node at the tail of group 1 — after the voice group, which is what a decoder
+requires. `kind: \panto` needs no geometry; `\modeMatch`, `\projection`, `\directions` and
+`\diametric` reuse the same `directions` key VBAP already reads. Several decoders can read one
+bus, several buses can exist at different orders, and `~decoders[\x][\def]` names a hand-written
+def instead when a decoder needs something this shape cannot say.
+
+**Both configs ship empty and the stereo boot is unchanged.** Deliberately: first order carries W,
+X and Y, so **fewer than three speakers cannot resolve azimuth at all** — measured end to end, an
+encoded voice swept 0/+90/−90° leaves a 2-speaker decode at an identical level either side while
+the B-format bus behind it moves correctly. Use `linear` or `vbap` on a stereo pair.
+
+ATK's two "kernels/matrices not installed" warnings are irrelevant here — they back the FOA
+file-based decoders, while every HOA matrix used is computed in the language. What *is* required is
+the quark class path: a bare `sclang` has no ATK at all, so `tests/sc/run.sh` now passes
+`-l ~/Documents/SuperCollider/config.yaml` (override with `SCLANG_CONF`).
+
+### Decoder settings, and the radial half of the panning law
+
+Every ATK decoder parameter is reachable from a `~decoders` entry: `kind`, `beamShape`, `match`,
+`orientation`, and now `radius` — the physical speaker distance, which inserts `HoaNFCtrl` ahead
+of the decode matrix. ATK's own `HOA-2D-Decoding` guide does both halves; we were doing only the
+angular one. Omit `radius` and no filters are added; at `AtkHoa.refRadius` it is exactly unity.
+
+Also settled by that guide: **ATK has no 2D/circular-harmonic format**, and neither does
+sc3-plugins' HOAUGens. "2D decoding" in ATK means full 3D harmonics rendered to a horizontal
+array — which is what `~decoders` already does. On a ring the vertical harmonics are idle rather
+than wrong (they encode to exactly zero at elevation 0), costing 9 of 16 channels at order 3.
+Accepted; see `docs/panning-plan.md`.
+
+### The test harness was hiding a skipped assertion
+
+Worth more than the feature. **sclang discards a pending call frame when an exception is thrown and
+caught deep inside one of its arguments** — so `~ok.(name, tryHelper.({ throws }).contains("x"))`
+evaluates the condition, catches correctly, and then never calls `~ok`: nothing printed, nothing
+failed, the suite just got shorter. It bites at two Event-dispatch frames deep and not at one, so
+it stays hidden until a library grows a level. `test_pan_methods.scd` had been reporting 32
+assertions with 33 written.
+
+Fixed by sequencing rather than nesting (assign the try's result, then assert on it), and `~report`
+now takes an expected assertion count — pass it in any file that asserts on thrown errors. Both
+this and the `\%`-in-a-format-string trap (which silently eats one substitution and shifts every
+argument after it) are recorded in `CLAUDE.md`.
+
+New: `tests/sc/test_sends.scd` (21 assertions) and `tests/sc/test_hoa.scd` (25). Full suite: 141.
+
 ## 2026-08-09 — every synth pans, and the panner is chosen in one place
 
 `~panLib` was one function, `makeLinearPan`, called by `granubuf` alone. `bufPlayer` and

@@ -16,6 +16,18 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCLANG="${SCLANG:-/Applications/SuperCollider.app/Contents/MacOS/sclang}"
 TIMEOUT="${SC_TEST_TIMEOUT:-120}"
 
+# Which CLASSES exist comes from a config file, and a bare sclang gets neither
+# the QUARKS nor lib/ -- only the default paths plus Extensions. That is enough
+# for VBAP (an Extensions plugin) but not for ATK, which is a quark: without
+# this every Atk/Hoa class is simply "not defined", with an error that points at
+# the test rather than at the missing path. Same config the IDE and sclang-run.sh
+# use. Override with SCLANG_CONF=/path/to/other.yaml, or SCLANG_CONF= for none.
+if [[ -z "${SCLANG_CONF+x}" && -f "$HOME/Documents/SuperCollider/config.yaml" ]]; then
+  SCLANG_CONF="$HOME/Documents/SuperCollider/config.yaml"
+fi
+SCLANG_ARGS=()
+[[ -n "${SCLANG_CONF:-}" ]] && SCLANG_ARGS+=(-l "$SCLANG_CONF")
+
 if [[ ! -x "$SCLANG" ]]; then
   echo "sclang not found at: $SCLANG"
   echo "set SCLANG=/path/to/sclang"
@@ -48,7 +60,9 @@ for t in "${tests[@]}"; do
 
   echo "== $name"
   # sclang prints a lot of boot noise; keep only harness lines and errors.
-  out="$(run_with_timeout "$SCLANG" "$t" < /dev/null 2>&1)"
+  # ${arr[@]+"${arr[@]}"} rather than "${arr[@]}": macOS ships bash 3.2, where
+  # expanding an empty array under `set -u` is an unbound-variable error.
+  out="$(run_with_timeout "$SCLANG" ${SCLANG_ARGS[@]+"${SCLANG_ARGS[@]}"} "$t" < /dev/null 2>&1)"
   status=$?
 
   echo "$out" | grep -E '^\s*(PASS|HAZARD|FAIL|\.)\s|^----|^ +[0-9]+ known defect|^ERROR|^EXCEPTION|Command line parse error'
