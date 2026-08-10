@@ -427,6 +427,16 @@ Rules when writing cue code:
   here (they back the FOA file-based decoders), but the **quark class path is required**: a bare
   `sclang` has no ATK, which is why `tests/sc/run.sh` passes `-l ~/Documents/SuperCollider/config.yaml`.
   `tests/sc/test_hoa.scd`.
+- **A decoder can be designed outside SuperCollider.** A `~decoders` entry takes **either**
+  `kind:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
+  on `spaudiopy` and loaded by `~panLib.hoa.loadMatrix`) — both is an error, not a precedence
+  rule. That toolkit exists for AllRAD, the standard decoder for irregular and horizontal-only
+  arrays, which ATK has no equivalent for, and for the performance plots that make the choice
+  visible; setup is `python/README.md`. Geometry only ever travels *out* — `~writeVenue` exports
+  `~speakers`/`~ambi`/`~decoders` to `venue/venue.json` on every boot, so the room stays described
+  in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
+  scalar of `2*sqrt(pi)`, measured elementwise against ATK's own matrices — never re-derive this
+  by reasoning; run `compare_atk.py`. `tests/sc/test_hoa_matrix.scd`.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

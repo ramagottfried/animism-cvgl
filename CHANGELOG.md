@@ -8,6 +8,70 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-10 — decoders can be designed in Python
+
+Nothing Lua-facing changed. This is boot-script and tooling behavior: a `~decoders` entry can now
+take a **matrix designed outside SuperCollider**, and every boot writes one more generated file.
+
+### `matrixFile:` instead of `kind:`
+
+ATK builds only the decoders it ships constructors for. A new Python toolkit in the SuperCollider
+repo (`~/Documents/SuperCollider/python/`, on [spaudiopy](https://spaudiopy.readthedocs.io))
+designs them instead — most usefully **AllRAD**, the standard decoder for irregular and
+horizontal-only arrays, which ATK has no equivalent for — and plots them so the choice is made by
+looking rather than by reading a manual.
+
+```supercollider
+// ATK builds it, as before
+ringDec: ( ambi: \ambiMain, speakers: \ring, kind: \modeMatch, id: 2010 )
+
+// ...or load one designed in python/. Both keys together is an error, not a
+// precedence rule.
+ringDec: ( ambi: \ambiMain, speakers: \ring, matrixFile: "ringDec.scd", id: 2010 )
+```
+
+Measured on an 8-channel ring at order 3 — `rE` is energy concentration, higher is tighter
+localisation: `allrad` 0.9152, `allrad2` 0.8868, `mad` 0.8571 (= ATK's `newModeMatch`), `epad`
+0.8547, `sad` 0.8378 (= ATK's `newProjection`).
+
+The workflow, in `python/README.md`:
+
+```bash
+brew install uv && cd ~/Documents/SuperCollider/python && uv sync
+uv run python design_decoder.py --array ring --order 3 --compare      # look first
+uv run python design_decoder.py --array ring --order 3 --method allrad
+```
+
+### `~writeVenue`, and a new generated file
+
+`~bootServer` now also writes `venue/venue.json` — `~speakers`, `~ambi`, `~decoders` and `~sends`
+as the running server sees them — beside the existing `synth_controls.lua` and `sc_send_map.lua`.
+It goes in the SuperCollider repo's `venue/`, **not** `~projDir`, because nothing on the Lua side
+reads it and `~projDir` is watched by the cue hot-reloader. Its only consumer is the Python
+toolkit, which reads it and never writes back: geometry stays described in the boot script alone.
+
+Matrices travel the other way as `.scd`, not JSON. sclang has no JSON writer (it does have a
+reader, `parseJSONFile`), while a `.scd` Event literal is evaluated natively by `.load` — so
+importing a matrix depends on no parser and yields real Floats rather than Strings.
+
+### Conventions were measured, not assumed
+
+ATK and spaudiopy both claim ACN/N3D real spherical harmonics and differ by exactly one scalar:
+spaudiopy returns the orthonormal mathematical SH (`Y_00 = 1/(2√π)`), ATK normalises so a unit
+plane wave gives `W = 1`. Factor `2√π`, no sign flips and no permutation, verified elementwise
+against matrices ATK wrote itself — agreement to 1.8e-15 through order 3. `uv run python
+compare_atk.py fixtures/*.json` re-checks it after an atk-sc3 update; don't re-derive it by
+reasoning.
+
+Also corrected a claim in `docs/panning-plan.md`: the harmonics that vanish on the horizontal
+plane are those with `l − |m|` **odd** (6 of 16 at order 3), not all the non-sectoral ones. ACN 6,
+11 and 13 carry real signal there, and ATK's `dim: 2` decoders discard them deliberately.
+
+New tests: `tests/sc/test_hoa_matrix.scd` (28 assertions, end to end through scsynth) and
+`python/tests/` (46, run with `uv run pytest`).
+
+---
+
 ## 2026-08-10 — sends have types, and ambisonics arrives
 
 ### A SynthDef now says what it produced, and what it produced it *for*

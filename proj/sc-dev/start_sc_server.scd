@@ -121,6 +121,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   radius         speaker distance in metres. Adds HoaNFCtrl ahead of the
 //                  decode -- the radial half of the panning law, where the
 //                  matrix is the angular half. Omitted, no filters are added.
+//   matrixFile     INSTEAD of kind: load a matrix designed outside SC, in the
+//                  SuperCollider repo's python/ toolkit (spaudiopy). That is
+//                  where AllRAD lives -- the standard decoder for irregular and
+//                  horizontal-only arrays, which ATK has no equivalent for --
+//                  along with the plots for choosing between candidates.
+//                  Relative to ~venueDir. Giving both matrixFile and kind is an
+//                  error, not a precedence rule. See python/README.md.
 //   id             fixed node ID, for /n_set from Lua
 //   def            optional: use this hand-written SynthDef instead of a
 //                  generated one (a subs decoder wanting a crossover, say)
@@ -310,6 +317,12 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         // Mirror the destination map and the node IDs to Lua, so a cue's
         // `mix{ reverb = 0.5 }` indexes the same array the server unrolled.
         ~writeSendMap.();
+
+        // Export the room for the python/ decoder-design toolkit in the
+        // SuperCollider repo. Nothing reads this at runtime -- it exists so the
+        // geometry is described in exactly one place (here) rather than
+        // restated in Python. See python/README.md.
+        ~writeVenue.();
 
         // persistent processes -- fixed Node IDs so Lua can control them blindly
         // without knowing the dynamic ID (see id_bus_defs). Buses come from

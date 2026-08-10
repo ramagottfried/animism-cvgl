@@ -214,8 +214,7 @@ Checked against ATK's `HOA-2D-Decoding` guide and both installed libraries:
 
 So a `dim: 2` on an `~ambi` entry could only be **declarative** unless the `|m| = l` ACN
 selection is hand-rolled. The cost of carrying the full set on a ring is idle channels, not
-wrong sound — at elevation 0 the purely-vertical harmonics encode to exactly zero (measured:
-`[W 0.061, Y 0.0, Z 0.0, X 0.105]` at azimuth 0):
+wrong sound:
 
 | order | 3D carried | 2D needed | idle |
 |---|---|---|---|
@@ -225,6 +224,35 @@ wrong sound — at elevation 0 the purely-vertical harmonics encode to exactly z
 
 Accepted for now: bus width and CPU, no correctness impact. Porting the ICST toolkit is the
 other option and belongs with a real rig, not here.
+
+#### Correction: *which* harmonics are idle, and why
+
+An earlier version of this section said the non-sectoral harmonics "encode to exactly zero" at
+elevation 0, on the strength of the first-order measurement `[W 0.061, Y 0.0, Z 0.0, X 0.105]`.
+That generalised from a case where it happens to be true. Measured properly against ATK's own
+order-3 encoder (`python/fixtures/atk_encoder_ring8_o3.json`, and pinned in
+`python/tests/test_conventions.py`), the harmonics that vanish on the horizontal plane are those
+with **`l − |m|` odd** — 6 of 16 at order 3, not 9. ACN 6, 11 and 13 are non-sectoral *and
+non-zero*: they carry real signal from a horizontal source.
+
+At order 1 the only non-sectoral harmonic is Z (`l=1, m=0`, so `l − |m|` odd), which is why the
+first-order reading looked like a general rule.
+
+What actually makes a 2D format lossless for horizontal work is weaker but sufficient: the
+azimuthal dependence of those three duplicates a sectoral harmonic's, so for sources *and*
+speakers on the plane they add no directional information. **ATK proves this by construction** —
+`initMMD`/`initSAD` discard the non-sectoral harmonics whenever `dim == 2`, which is visible as
+nine all-zero columns in any `newModeMatch` matrix built from flat directions. So ATK's
+horizontal decoders are genuinely 2D internally; only the *bus* stays 3D. The idle-channel table
+above still holds — it just describes a decoder's deliberate choice rather than an arithmetic
+accident.
+
+Practical consequence, since it is a real difference and not a rounding one: an ATK `dim: 2`
+decoder ignores elevated content on the bus entirely, while a mode-matching decoder designed in
+`python/` (which keeps those columns) will fold an elevated source down onto the ring. Both
+decode horizontal sources to *identical* speaker gains — verified in
+`python/tests/test_design.py::test_mode_matching_decodes_identically_to_atk` — so this only
+matters if something ever encodes above the horizon.
 
 ### The radial half of the panning law
 
@@ -276,6 +304,63 @@ that ate one substitution and shifted every argument after it.
 |---|---|
 | `tests/sc/test_sends.scd` | 21 assertions. Typed destinations: `\mono` vs a rendered array, two equal-width arrays that are still not interchangeable, a misspelled offer key, a width mismatch — plus every `validateSends` rejection and the generated Lua mirror. |
 | `tests/sc/test_hoa.scd` | 25 assertions, end to end: `~ambi` → `buildDecoders` → `encode` → `decode`, azimuth landing on the right speaker at 0/90/180/−90°, the first-order opposite-speaker leak, two decoders off one B-format, and order 3 measured against order 1 on the same array. Its own file, as VBAP is. |
+| `tests/sc/test_hoa_matrix.scd` | 27 assertions: a matrix designed in Python loading through `matrixFile:`, placement on all 8 speakers of a ring, an even split between neighbours, an imported and an ATK-built decoder side by side, and five error cases. |
+
+---
+
+## Item 7: designing decoders outside SuperCollider — WHAT LANDED
+
+ATK can only build the decoders it ships constructors for, and gives no way to see what one does
+before committing. The `python/` toolkit in the SuperCollider repo (`spaudiopy`) designs them
+instead, plots them, and exports the chosen matrix; `~decoders` takes `matrixFile:` in place of
+`kind:`. Setup and workflow: `~/Documents/SuperCollider/python/README.md`.
+
+**What it adds that ATK cannot do.** AllRAD (Zotter & Frank) is the standard decoder for
+irregular and horizontal-only arrays and ATK has no equivalent. Measured on the 8-channel ring
+fixture at order 3, `rE` (energy concentration, higher is tighter localisation):
+
+| method | rE | in ATK? |
+|---|---|---|
+| `allrad` | 0.9152 | no |
+| `allrad2` | 0.8868 | no |
+| `mad` (mode matching) | 0.8571 | yes — `newModeMatch` |
+| `epad` (energy preserving) | 0.8547 | no |
+| `sad` (sampling) | 0.8378 | yes — `newProjection`/`newPanto` |
+
+Plus `plot.decoder_performance` and a per-matrix ring-response plot, so the choice is made by
+looking rather than by reading a manual.
+
+**The conventions agree, measured not assumed.** Both libraries claim ACN/N3D real spherical
+harmonics, and they differ by exactly one scalar: spaudiopy returns the orthonormal mathematical
+SH (`Y_00 = 1/(2√π)`), ATK normalises so a unit plane wave gives `W = 1`. Factor `2√π`, applied
+in `spatial/conventions.py`; **no sign flips and no permutation**, verified elementwise against
+matrices ATK wrote itself (`compare_atk.py`, agreement to 1.8e-15 through order 3). Angles map as
+`zen = π/2 − phi` — ATK takes elevation, spaudiopy colatitude — with azimuth identical.
+
+`match:` was measured the same way rather than reasoned about. `HoaOrder.matchWeight` returns
+`1.0` for `\amp` and `sqrt(n / meanE)` otherwise, which a foreign decoder cannot inherit; what
+transfers is the effect, and on the ring it is exactly *gains sum to 1* (`amp`), *sum of squares
+= 1* (`energy`), and — because `meanE` is exactly `2·order+1` for a basic 2D beam — `rms`
+coinciding with `amp`.
+
+**Direction of data.** Geometry goes out as JSON (`~writeVenue` → `venue/venue.json`), matrices
+come back as `.scd`. Deliberately asymmetric: sclang has no JSON *writer* but Python has a
+stdlib reader, while a `.scd` Event literal is evaluated natively by `.load` so importing a
+matrix depends on no parser at all and yields real Floats rather than Strings.
+
+**Two traps worth recording.**
+- `np.format_float_positional(0.0)` renders `0.`, a legal float in Python and **illegal in
+  sclang**, which rejects the entire file with `syntax error, unexpected ','`. A symmetric array
+  is full of exact zeros, so this is the common case, not an edge case. `trim='0'` fixes it;
+  pinned in `test_export.py::test_every_number_is_valid_supercollider`.
+- AllRAD is not exactly rotationally uniform — it VBAP-pans virtual sources over a finite
+  t-design kernel, leaving ~6e-6 residual ripple where the algebraic decoders hit machine
+  precision. Real, expected, and worth knowing before treating a tiny ripple as a bug.
+
+Still open: HOA → 5.1 needs no new code (an ITU `~speakers` array plus a decoder entry; only the
+LFE, which is not a decode output, needs thought). Binaural (`magls_bin`/`sh2bin`) produces FIR
+kernels rather than a matrix, so it needs `PartConv` and an HRIR dataset — a distinctly larger
+job, not started.
 
 ---
 

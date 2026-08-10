@@ -585,9 +585,14 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 (ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`, `~ambi`,
 `~decoders`, `~sends`, `~id_bus_defs`,
 `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
-`~writeControls`, `~writeSendMap`, `~watchSynths`, `~sendNamed`/`~sendFor`, `~synthOutputWrapper`,
-`~help` — are *not* project code: `ServerFramework.scd` defines
-them when it loads and they read those settings at call time. `proj/sc-dev/backup/` is an
+`~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
+`~synthOutputWrapper`, `~help` — are *not* project code: `ServerFramework.scd` defines
+them when it loads and they read those settings at call time (which is why they are Functions
+rather than values — `~venueDir`'s default is derived from `~libPath`, still nil at load).
+A boot writes three generated files: `synth_controls.lua` and `sc_send_map.lua` into `~projDir`
+for the Lua side, and `venue/venue.json` into the SuperCollider repo for the Python
+decoder-design toolkit — that last one deliberately *not* in `~projDir`, which the cue
+hot-reloader watches. `proj/sc-dev/backup/` is an
 old monolithic snapshot kept as reference, not live code.
 
 **Sequencing is split between client and server on purpose.** `SeqLib` runs phrases on the server at
