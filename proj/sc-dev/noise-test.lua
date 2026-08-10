@@ -32,28 +32,37 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         end
     elseif source == "key" and event:get("/key/state", 0) == 1 then
             local key = event:get("/key/name", "?")
-            if key == "x" then
+            if key == "x" then 
+                -- ok this is fine, 
+                -- but toggling over to the gl window to press the button is annoying
+                -- better to use a midi controller for this or automate the call with a timer
+                -- for testing.
                 local noise_event = {
                     def = "noiseSynth",
                     args = {
-                        dur = 5,
+                        dur = 0.5,
                         ampEnv = sc_lib.env{ 
-                            x = {0.0, 0.1, 1.0}, 
-                            y = {0.0, 1.0, 0.0} 
-                        },
-                        henonFreqEnv = sc_lib.env{ 
                             x = {0.0, 1.0}, 
-                            y = {10.0, 20000.0} 
+                            y = {1.0, 0.0} 
                         },
-                        henonFreqScale = 0,
-                        henonFreqOffset = 20000,
-                        downSampOffset = 1000,
-                        downSampScale = 0,
-                        auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0 })
+                        henon_freq_mode = 1, henonFreqOffset = 0, henonFreqScale = 1,
+                        henonFreqEnv = sc_lib.env{ 
+                            x = {0.0, 0.3, 0.5}, 
+                            y = {125.0, 10.0, 127.0} 
+                        },
+                        lpFreqEnv = sc_lib.env{ 
+                            x = {0.0, 1.0}, 
+                            y = {127.0, 20.0} 
+                        },
+                        lpFreqScale = 1, lpFreqOffset = 0,
+                        
+                        downSampOffset = 10000, downSampScale = 0,
+
+                        auxAmpBuf = id_bus_defs.mix({ main=1.0, reverb=0.125 })
                     }
                 }
                 sc_lib.spawn(outputBundle, noise_event) 
-                --sc_lib.describe(noise_event)
+                sc_lib.describe(noise_event)
             end
 
     end

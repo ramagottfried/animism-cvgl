@@ -591,6 +591,44 @@ sc_lib.describe("noisy", { rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 
 check("describe reports an env with its range",
     table.concat(warnings, "\n"):find("rate%s+env 2 pts, y 100..4000") ~= nil, true)
 
+-- A control that is neither a phrase family, a buffer arg nor a driver scalar
+-- still has to be listed. It cannot fail the null-buffer way, so it is never
+-- counted as a problem -- but a param describe stays silent about reads as a
+-- param the SynthDef does not have, which is how a newly added arg looks
+-- exactly like a manifest that has not been regenerated.
+sc_lib.set_synth_controls({
+    noisy = {
+        dur = { default = 1 }, loop = { default = 0 },
+        rateOffset = { default = 0 }, rateScale = { default = 0 },
+        rateTimeBuf = { default = 0 }, rateValBuf = { default = 0 },
+        rateInterp = { default = 1 },
+        auxAmpBuf = { default = 0 },
+        t_trig = { default = 1 },
+        henon_freq_mode = { default = 0 },
+    },
+})
+warnings = {}
+local n_plain = sc_lib.describe("noisy", { henon_freq_mode = 2, auxAmpBuf = AUX })
+local plain = table.concat(warnings, "\n")
+check("describe lists a plain control that was sent",
+    plain:find("henon_freq_mode%s+sent 2") ~= nil, true)
+check("and one left at its default", plain:find("t_trig%s+default 1") ~= nil, true)
+check("a plain control is never a problem", n_plain, 0)
+-- The family's own line already reports all five of its members, and the
+-- driver line reports dur/loop, so neither may reappear as a plain control.
+check("family members are not listed twice", plain:find("rateInterp") == nil, true)
+check("driver scalars are not listed twice", plain:find("loop%s+default") == nil, true)
+
+-- A def with no phrase params at all used to describe as a bare driver line.
+sc_lib.set_synth_controls({
+    reverb = { roomSize = { default = 0.85 }, mix = { default = 1 } },
+})
+warnings = {}
+sc_lib.describe("reverb", { mix = 0.3 })
+local rv = table.concat(warnings, "\n")
+check("a def with no phrase params still describes",
+    rv:find("roomSize%s+default 0.85") ~= nil and rv:find("mix%s+sent 0.3") ~= nil, true)
+
 warnings = {}
 sc_lib.describe("nosiy", {})
 check("describe warns on a misspelled def", last_warning() ~= nil and

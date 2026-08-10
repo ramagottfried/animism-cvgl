@@ -276,6 +276,32 @@ orientation 0 is what makes `ring` and `linear` agree on position units; and tha
 `ring`'s `width` below 2 **drops a source between speakers into silence**, which is the one
 way to configure it into no sound.
 
+## 2026-08-09 — `describe` lists plain controls, not only phrase params
+
+`sc_lib.describe` printed three things: phrase-param families, buffer args, and the
+`[driver]` line. Anything else a SynthDef declared — `t_trig`, `bufPlayer`'s `rate`, a mode
+switch you just added — was dropped silently, and a def with no phrase params at all
+(`reverb`) described as a row of dashes. Adding `henon_freq_mode` to `noiseSynth` and not
+seeing it is indistinguishable from a manifest that never regenerated, which is exactly the
+question `describe` exists to answer.
+
+Every argument in `synth_controls.lua` now appears exactly once, under one of four headings:
+
+```
+[sc.lua] noiseSynth -- what this spawn will do
+           amp              HARD 0  (scale 1 wants a buffer, none sent)
+           lpHz             constant 1000  (scale 0, buffer never read)
+           auxAmpBuf        NOT SENT -> buffer 0, the null buffer -- synth is routed nowhere, silent
+           henon_freq_mode  sent 1          <- new: plain controls, sent or default
+           t_trig           default 1
+           [driver]         dur 3  loop 0  phrase 0..1
+```
+
+Nothing is filtered, so **an argument missing from the listing is missing from the manifest**
+— regenerate with `~writeControls.()` (or just save the SynthDef). Plain controls have no
+null-buffer failure mode, so they are never counted in the verdict line; the count still means
+what it did.
+
 ## 2026-08-09 — editing a SynthDef can drive the whole loop by itself
 
 The SC boot script now starts a watcher over the files in `~synthList`. On save it runs

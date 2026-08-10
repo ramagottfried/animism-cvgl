@@ -520,6 +520,42 @@ local function buffer_args(spec)
     return bufs
 end
 
+--- The scalars that decide the phrase itself rather than any one parameter.
+--- `describe` prints these four together on its `[driver]` line, so they are
+--- also the four `plain_args` must leave out.
+local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
+
+--- The suffixes `makeXYParam` adds to a phrase param's base name. A family is
+--- recognised by Offset/Scale/ValBuf (see `phrase_params`), but all five are
+--- reported by the family's own line, so all five are consumed by it.
+local FAMILY_SUFFIXES = { "Offset", "Scale", "TimeBuf", "ValBuf", "Interp" }
+
+--- Everything a SynthDef declares that is none of the above: plain controls
+--- like `t_trig`, `bufPlayer`'s `rate`, or a mode switch you have just added --
+--- and every argument of a def that uses no phrase params at all (`reverb`).
+---
+--- Nothing here can fail the null-buffer way, so none of it is ever counted as
+--- a problem. It is listed because `describe` is read as the full picture of a
+--- def: a param it stays silent about reads as a param that does not exist, so
+--- an arg missing from this listing means the manifest has not caught up with
+--- the SynthDef, which is worth being able to see at a glance.
+--- @return table sorted array of arg names
+local function plain_args(spec, fams)
+    local claimed = {}
+    for _, name in ipairs(DRIVER_ARGS) do claimed[name] = true end
+    for _, name in ipairs(buffer_args(spec)) do claimed[name] = true end
+    for base in pairs(fams) do
+        for _, suffix in ipairs(FAMILY_SUFFIXES) do claimed[base .. suffix] = true end
+    end
+
+    local rest = {}
+    for name in pairs(spec) do
+        if not claimed[name] then rest[#rest + 1] = name end
+    end
+    table.sort(rest)
+    return rest
+end
+
 --- Warns once per (def, arg) about the spawns that will make no sound. Two
 --- cases, both of which resolve to the same cause -- an unsent buffer arg reads
 --- bufnum 0, the zeroed null buffer that `allocNullBuffer` pins there:
@@ -598,6 +634,12 @@ end
 --- Also accepts `(def, args)` separately, and a bare `def` to see the
 --- SynthDef's resting state -- what its defaults alone would do, which is how
 --- to read a def you have just written.
+---
+--- Every argument in the manifest appears exactly once, under one of four
+--- headings: phrase families (`freq` for `freqOffset`/`freqScale`/`freqEnv`),
+--- buffer args, plain controls, and the `[driver]` line. Nothing is filtered,
+--- so an argument that does NOT appear is not in the manifest -- regenerate
+--- with `~writeControls.()`.
 ---
 --- Reads the generated manifest only. No server round-trip and no side effects
 --- (it touches neither the buffer pool nor an output bundle), so it is safe to
@@ -717,10 +759,29 @@ function M.describe(def, args)
         end
     end
 
+    -- Plain controls -- no buffer behind them, so the only question is whether
+    -- this spawn overrides the default, and neither answer is a defect. They
+    -- are printed anyway: a def with no phrase params at all (`reverb`) would
+    -- otherwise describe as nothing but a row of dashes, and a control added to
+    -- a SynthDef since the last `~writeControls.()` shows up as absent here
+    -- rather than as no output at all.
+    for _, name in ipairs(plain_args(spec, fams)) do
+        local v = sent[name]
+        if v ~= nil then
+            local n = type(v) == "table" and #v or nil
+            printc("green", string.format("           %-16s sent%s", name,
+                n and (" (" .. n .. " vals)") or (" " .. tostring(v))))
+        else
+            printc("dim", string.format("           %-16s default %s", name,
+                tostring(spec[name].default)))
+        end
+    end
+
     -- Scalars worth seeing next to the above: they decide the phrase itself, and
     -- an env's x values are phrase phase (0..1), not seconds, so `dur` is what
     -- turns them into time. "-" means the SynthDef has no such arg -- granubuf
     -- calls its own `macroDur`, so its driver line is mostly dashes.
+    -- Kept to DRIVER_ARGS, which is what `plain_args` withholds for this line.
     local function scalar(name)
         local v = sent[name]
         if v == nil and spec[name] then v = spec[name].default end
