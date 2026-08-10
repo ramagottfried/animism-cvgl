@@ -45,18 +45,27 @@ values mean):
 | `~panLib.hoa.encode/decode` | ambisonics. Stub that throws; ATK also needs `Atk.downloadKernels`. |
 | `~panLib.widen(sigs, poss, panFn)` | the sub-signal decompose-and-sum helper the wrappers are built on. |
 
-**VBAP needs a speaker array, and that is the only thing it needs.** Set `~vbapDirections`
-(azimuths in degrees, one per output channel, in channel order) and `~vbapDim` in the boot
-script's SETTINGS block; `~bootServer` builds `~vbapBuffer` from them before `~reloadSynths`,
-and the wrappers default to it. It is `nil` out of the box because a speaker layout is a
-per-venue fact, not because anything is wrong with it. VBAP is also the only method here that
-handles **unevenly** spaced speakers — `ring` assumes an equidistant layout.
+**VBAP needs a speaker array.** Set `~vbapDirections` (azimuths in degrees, one per output
+channel, in channel order) and `~vbapDim` in the boot script's SETTINGS block; `~bootServer`
+builds `~vbapBuffer` from them before `~reloadSynths`, and the wrappers default to it. It is
+`nil` out of the box because a speaker layout is a per-venue fact. VBAP is the only method here
+that handles **unevenly** spaced speakers — `ring` assumes an equidistant layout.
 
-> A caution earned the hard way: a headless probe of VBAP in this repo's `tests/sc` harness
-> reported all-zero gains and crashed scsynth, and none of that reproduced interactively —
-> VBAP pans correctly in a normal sclang/IDE session. Verify VBAP by ear or on a scope, not
-> through the headless harness. `tests/sc/probe_vbap.scd` exists for that, and is kept out of
-> the suite's `test_*` glob.
+**Build that buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s own
+`loadToBuffer`.** The latter crashes scsynth. For 2D, `vbap.sc` writes 10 floats per speaker set
+(`list_length = amount * 10 + 2`) while `VBAP.cpp` both reads and strides **6**
+(`counter = (numvals - 2) / ((dim*dim) + dim)`, then 2 ints + `dim*dim` floats, the extra matrix
+block read only when `dim == 3`). The plugin therefore believes there are more sets than exist —
+a 4-speaker ring: 6 claimed, 4 real — and parses later "sets" out of the middle of earlier ones.
+Those garbage floats become speaker *indices*, and an index past the output count writes outside
+the array. Measured: as-shipped kills a 4-speaker ring on the first synth; repacked to 6 it pans
+correctly all the way round. The 3D path is self-consistent at 21 and is passed through
+untouched. Checked against sc3-plugins `main`, the 3.14.0 release, 3.13.0 and the 2018 tree —
+identical throughout, so this is not a regression and no plugin version avoids it.
+
+`tests/sc/test_vbap.scd` covers the whole chain (`~vbapDirections` → `~vbapBuffer` →
+`~panLib.vbap`/`vbapGains` → `~panWrapper`/`~panGains`) and lives in its own file so a VBAP crash
+can only cost that one suite. `tests/sc/probe_vbap.scd` is the by-ear/scope version.
 
 ### What this changes in existing cues
 

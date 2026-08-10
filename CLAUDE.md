@@ -111,6 +111,33 @@ move to `~ok` and are reworded as the constraint the fix exists for; SuperCollid
 specified is never a hazard, however inconvenient. The suite is currently green, so any `HAZARD` is
 news. See `tests/sc/README.md`.
 
+### Measuring the server without fooling yourself
+
+Hard-won on the VBAP work, where a wrong measurement produced a confident, committed, and
+completely wrong "this UGen is broken" — twice. Every one of these is cheap; skipping them cost
+most of a session.
+
+- **Validate the instrument in the same run, through the same code path, before trusting one
+  number it produces.** Not once, in another file, against a different signal. One probe here
+  used `RunningMax` and reported `0.0` for a plain `SinOsc`; another read the right values for a
+  constant `DC` array and zeros for everything real. Start the file with a known-answer
+  assertion — that is what section 0 of `test_vbap.scd` and `test_pan_methods.scd` is for.
+- **A dead scsynth does not stop the readings.** An `OSCFunc` holds its last value, so after the
+  server exits the numbers keep arriving and keep looking plausible. A whole "A vs B" comparison
+  got written up here from a B block that never ran. Assert `s.serverRunning` beside each
+  reading, and give each variant its own sclang process — `run.sh` already does that per file,
+  which is why VBAP lives in its own `test_vbap.scd`.
+- **Prefer a measurement with fewer moving parts.** `RecordBuf` on the graph's own output needs
+  no buses, no `In.ar`, no node order; reading output buses got the answer wrong here more than
+  once. Getting `A2K`/`SendReply`/`Amplitude` right is a second thing that can be broken.
+- **When a source-reading and a measurement disagree, neither wins by default.** A real
+  10-vs-6 buffer-layout bug was found in sc3-plugins, and then used to explain a silence it did
+  not cause. The test that should have settled it — the minimal one-set case — failed and was
+  filed as an "unexplained residual" instead of as the disconfirmation it was.
+- **Weigh the prior.** "A widely used feature has been broken for seven years" should raise
+  suspicion of the harness long before it becomes a conclusion. Reproduce interactively in the
+  IDE before writing any claim of that shape into a doc.
+
 ## Code style
 
 - `.clang-format`: Allman braces, 2-space indent, 100 column limit, LLVM base style. Run
@@ -268,9 +295,10 @@ Rules when writing cue code:
   (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`). Positions are
   channel-index units, so `0.5` is centre only at `~nOuts = 2`. `vbap` takes degrees and is the
   only method handling unevenly spaced speakers; it needs `~vbapDirections` set in the boot
-  script. **Do not test VBAP through the headless `tests/sc` harness** — it reported all-zero
-  gains and crashes there that do not reproduce in a normal sclang session. Check it by ear or
-  on a scope with `tests/sc/probe_vbap.scd`.
+  script. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
+  per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
+  `tests/sc/test_vbap.scd`.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

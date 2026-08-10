@@ -139,23 +139,29 @@ source between speakers into **silence** — the one way to configure `ring` int
 sound. `linear` and `widen` are pure sclang and are checked against the real file
 in the same run.
 
-**`probe_vbap.scd` is deliberately not a `test_`, and it is the cautionary tale of
-this directory.** Probed inside this harness, VBAP read all-zero gains at every
-azimuth and repeatedly took scsynth down — and *none of it reproduced* in a normal
-sclang/IDE session, where VBAP pans correctly. A confident "the UGen is broken" was
-written up from those readings and was simply wrong.
+`test_vbap.scd` — the VBAP chain end to end: `~vbapDirections` → `~vbapBuffer` →
+`~panLib.vbap`/`vbapGains` → `~panWrapper`/`~panGains`. Its own file because VBAP can
+take scsynth down and `run.sh` gives each file its own process. What it guards: the
+speaker buffer **must** come from `~panLib.makeVbapBuffer`, not `VBAPSpeakerArray`'s
+`loadToBuffer`. For 2D the latter writes 10 floats per speaker set where the UGen reads
+and strides 6, so the plugin counts more sets than exist and reads speaker *indices* out
+of neighbouring sets' unread data — an index past the output count writes outside the
+array and the server dies. Swap the repack back out and this file stops passing by
+crashing, which `run.sh` reports as a timeout.
 
-Two lessons worth keeping:
+`probe_vbap.scd` is the by-ear/scope version, deliberately not a `test_` so the glob
+skips it.
 
-- **Validate the instrument in the same run as the measurement.** `test_pan_methods.scd`
-  now opens by reading a known DC array back through the exact path it will use for
-  every later reading. An earlier version of that file used `RunningMax` and quietly
-  reported `0.0` for a plain `SinOsc`; a whole line of reasoning was built on it.
-- **A dead server invalidates every later reading, silently.** An OSC responder holds
-  its last value, so once scsynth exits the numbers keep arriving and keep looking
-  plausible. Assert liveness alongside each reading, or run each variant in its own
-  sclang process.
+**This directory's cautionary tale.** Getting to that one-line fix took a long detour
+through a confident, committed, and completely wrong "the VBAP UGen is broken". The
+readings behind it came from a faulty measurement, twice. The general lessons are in
+`CLAUDE.md` under "measuring the server without fooling yourself"; the two that bite
+hardest here:
 
-So VBAP is checked by ear or on a scope, by evaluating `probe_vbap.scd` in the IDE —
-not by assertion here. Not every property is measurable in this harness, and a
-confident wrong number is worse than no number.
+- **Validate the instrument in the same run, through the same path, before trusting it.**
+  Both pan test files now open with a known-answer assertion. An earlier version used
+  `RunningMax` and quietly reported `0.0` for a plain `SinOsc`.
+- **A dead server does not stop the readings.** An `OSCFunc` holds its last value, so
+  after scsynth exits the numbers keep arriving and keep looking plausible. A whole
+  "A vs B" comparison was written up from a B block that never ran. Assert
+  `s.serverRunning` beside each reading, or give each variant its own process.

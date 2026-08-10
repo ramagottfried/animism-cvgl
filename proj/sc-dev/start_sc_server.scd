@@ -191,8 +191,11 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         // the bufnum is baked into each SynthDef at build time, like ~nOuts.
         // A no-op until ~vbapDirections is set, so enabling VBAP is a settings
         // change and a re-boot, nothing more.
+        // ~panLib.makeVbapBuffer, NOT VBAPSpeakerArray's own loadToBuffer --
+        // that buffer crashes scsynth outright (2D layout bug in sc3-plugins;
+        // the whole story is in PanLib.scd next to the method).
         if (~vbapDirections.notNil) {
-            ~vbapBuffer = VBAPSpeakerArray(~vbapDim, ~vbapDirections).loadToBuffer(m);
+            ~vbapBuffer = ~panLib.makeVbapBuffer(m, ~vbapDirections, ~vbapDim);
             m.sync;
         };
 

@@ -705,15 +705,22 @@ while `~panGains` returns the gain vector instead, because `granubuf` applies `a
 channel-index position units so swapping them does not reinterpret any cue's pan values.
 Everything resolves at SynthDef **build** time, so `~nOuts` is fixed when a def compiles.
 
-`vbap` is the sc3-plugins Pulkki UGen and is the only method here that handles **unevenly**
-spaced speakers; it needs `~vbapDirections` set in the boot script, from which `~bootServer`
-builds `~vbapBuffer` before `~reloadSynths`. `tests/sc/test_pan_methods.scd` measures what
-`PanAz` guarantees (notably that it is a pure per-channel gain, which is what makes
-`~panGains` exact). It deliberately does **not** assert anything about VBAP: a headless probe
-of it reported all-zero gains and crashed the server, and none of that reproduced in a normal
-sclang session, so those readings were an artefact of the harness rather than a property of
-the UGen. Check VBAP by ear or on a scope via `tests/sc/probe_vbap.scd`, which is kept out of
-the suite's `test_*` glob.
+`vbap` is the sc3-plugins Pulkki UGen and the only method here that handles **unevenly** spaced
+speakers; it needs `~vbapDirections` in the boot script, from which `~bootServer` builds
+`~vbapBuffer` before `~reloadSynths`. That buffer must come from `~panLib.makeVbapBuffer` and
+**not** from `VBAPSpeakerArray`'s own `loadToBuffer`, which crashes scsynth: for 2D, `vbap.sc`
+writes 10 floats per speaker set while `VBAP.cpp` reads and strides 6, so the plugin counts more
+sets than exist and parses speaker *indices* out of neighbouring sets' unread data — an index
+past the output count writes outside the array. `makeVbapBuffer` repacks to 6 and passes 3D
+through untouched. Present in every plugin version checked (2018 through 3.14.0), so it is not
+a regression and not fixable by reinstalling.
+
+`tests/sc/test_pan_methods.scd` measures what `PanAz` guarantees (notably that it is a pure
+per-channel gain, which is what makes `~panGains` exact); `tests/sc/test_vbap.scd` covers the
+VBAP chain end to end and is a separate file so a crash there cannot take the other suite with
+it. Both open by validating their measurement against a known signal — see the "measuring the
+server without fooling yourself" notes in `CLAUDE.md`, which exist because a faulty instrument
+here produced a confident and entirely wrong "the UGen is broken" conclusion.
 
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.

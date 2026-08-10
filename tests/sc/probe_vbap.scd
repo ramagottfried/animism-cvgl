@@ -6,12 +6,13 @@ Named probe_ rather than test_ so run.sh's test_*.scd glob skips it, and
 because VBAP is the one thing in this project that must be checked with EARS
 OR A SCOPE rather than by assertion.
 
-Why: probed inside the headless tests/sc harness, VBAP reported all-zero gains
-at every azimuth and repeatedly took scsynth down. None of that reproduces in a
-normal sclang or IDE session, where it pans correctly. So those headless
-readings were an artefact of the measurement, not a property of the UGen --
-do not reintroduce them as assertions, and do not conclude VBAP is broken from
-a harness result.
+NOTE: this file uses VBAPSpeakerArray's own `loadToBuffer`, which is the
+UNSAFE path -- it is here precisely to exercise what the project does not do.
+That buffer crashes scsynth (2D layout bug: vbap.sc writes 10 floats per
+speaker set, VBAP.cpp reads and strides 6), so expect this to die partway,
+especially with few speakers. Project code goes through
+`~panLib.makeVbapBuffer`, which repacks to 6 and is asserted in
+tests/sc/test_vbap.scd.
 
 Run this by EVALUATING IT IN THE IDE (or sclang-run.sh), not by piping it to a
 headless sclang, and watch the scope:
@@ -31,7 +32,10 @@ s.waitForBoot({
     var a, b, x;
 
     a = VBAPSpeakerArray.new(2, [0, 45, 90, 135, 180, -135, -90, -45]);
-    b = a.loadToBuffer;
+    b = a.loadToBuffer;          // the UNSAFE buffer -- see the header
+    // For the safe one, and what project code actually uses:
+    //   "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
+    //   b = ~panLib.makeVbapBuffer(s, [0, 45, 90, 135, 180, -135, -90, -45], 2);
     s.sync;
 
     x = { |azi = 0, ele = 0, spr = 0|
