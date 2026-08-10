@@ -23,9 +23,9 @@ voice can be VBAP'd across the room while another stays on a stereo line:
 
 ```supercollider
 // noiseSynth.scd -- method AND speaker array, both chosen here
-sig = ~panLib.linear(sig, panSig, ~speakers.main);
+sig = ~panLib.linear(sig, panSig, ~speakers[\main]);
 // ...or, for a real speaker layout, on its own array:
-sig = ~panLib.vbap(sig, panSig, ~speakers.house);      // degrees
+sig = ~panLib.vbap(sig, panSig, ~speakers[\house]);      // degrees
 
 // granubuf.scd -- GAINS, not a panned signal: GranuBuf applies `amps:` per
 // grain inside the granulator, where a panner on the output cannot reach
@@ -33,7 +33,7 @@ ampArray = ~panLib.linearGains(panSig, spk) * ampSig;
 
 // sineSlider.scd -- two sub-sources, placed and summed
 sig = ~panLib.widen([sigL, sigR], [panSig - halfWidth, panSig + halfWidth],
-    { |s, p| ~panLib.linear(s, p, ~speakers.main) });
+    { |s, p| ~panLib.linear(s, p, ~speakers[\main]) });
 ```
 
 Two things stay explicit at every call site, because both vary per instrument: **the method**
