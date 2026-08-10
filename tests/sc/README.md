@@ -152,6 +152,16 @@ crashing, which `run.sh` reports as a timeout.
 `probe_vbap.scd` is the by-ear/scope version, deliberately not a `test_` so the glob
 skips it.
 
+`probe_audio_chain.scd` — also `probe_`, and the only file here that boots the **real**
+project (`start_sc_server.scd`, port 9999) and plays every SynthDef through the whole
+chain, printing L/R RMS off the actual output buses. It prints numbers rather than
+asserting, because the right balance for a def is a musical judgement. Needs port 9999
+free. Its header carries the three things that silently produce zeros: the meter must be
+at the tail of **group 1** (this server is `clientID` 1, so its default group precedes
+group 1 and `Synth.tail(nil, …)` runs *before* the voices), the meter must be validated
+against a known signal in the same run, and `auxAmpBuf` must be a real buffer or
+`~synthOutputWrapper` routes the voice nowhere by design.
+
 **This directory's cautionary tale.** Getting to that one-line fix took a long detour
 through a confident, committed, and completely wrong "the VBAP UGen is broken". The
 readings behind it came from a faulty measurement, twice. The general lessons are in
