@@ -125,8 +125,8 @@ The shape to keep:
 - **A SynthDef names its own panning method** (`~panLib.vbap(...)` vs `~panLib.linear(...)`).
   There is no dispatcher and no wrapper. One voice can be VBAP'd across the house ring while
   another plays a stereo pair.
-- **A SynthDef names its own speaker array** — `~speakers.main`, `~speakers.house`,
-  `~speakers.subs` — passed explicitly as an argument. Arrays differ in channel count, layout
+- **A SynthDef names its own speaker array** — `~speakers[\main]`, `~speakers[\house]`,
+  `~speakers[\subs]` — passed explicitly as an argument. Arrays differ in channel count, layout
   and channel order (subs are not the mains), so there is no single "the" output width.
   `~nOuts` is only the main array's width; it is not a global answer to "how many channels".
 - **The boot script owns the venue, not the artistic choice.** `~speakers` describes the room;
@@ -368,7 +368,9 @@ Rules when writing cue code:
   channel-index units, so `0.5` is centre only on a 2-channel array. `vbap` takes degrees and is
   the only method handling unevenly spaced speakers; it needs a `~speakers` config carrying
   `directions`. Every method also has an `xGains` form returning the gain array instead of the
-  signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere.
+  `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
+  brief for the not-yet-started ATK/ambisonics wrapper. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
   per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.

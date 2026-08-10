@@ -725,6 +725,8 @@ past the output count writes outside the array. `makeVbapBuffer` repacks to 6 an
 through untouched. Present in every plugin version checked (2018 through 3.14.0), so it is not
 a regression and not fixable by reinstalling.
 
+Design rationale, what has landed, and the open ambisonics work are in `docs/panning-plan.md`.
+
 `tests/sc/test_pan_methods.scd` measures what `PanAz` guarantees (notably that it is a pure
 per-channel gain, which is what makes the `*Gains` variants exact); `tests/sc/test_vbap.scd` covers the
 VBAP chain end to end and is a separate file so a crash there cannot take the other suite with
