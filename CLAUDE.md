@@ -437,6 +437,14 @@ Rules when writing cue code:
   in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
   scalar of `2*sqrt(pi)`, measured elementwise against ATK's own matrices — never re-derive this
   by reasoning; run `compare_atk.py`. `tests/sc/test_hoa_matrix.scd`.
+- **A bank of decoders is auditioned live, not chosen from a plot.** `--bank` writes every
+  candidate into one file; `~decoders` names it plus `matrixKey:`, and
+  `~switchDecoder.(\houseDec, \epad)` swaps it with the music playing. Naming a bank with no key
+  errors listing the keys. The swap rebuilds that def and respawns its node — a ~50ms dip,
+  because the matrix bakes in at SynthDef build time (same as the VBAP buffer) and a playing node
+  keeps its original graph. Python can read `~speakers` straight out of the boot script with
+  `--from-scd`, so designing needs no SC run; it strips `//` comments first, because the shipped
+  block has commented-out arrays that a regex would return as real ones.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

@@ -362,6 +362,54 @@ LFE, which is not a decode output, needs thought). Binaural (`magls_bin`/`sh2bin
 kernels rather than a matrix, so it needs `PartConv` and an HRIR dataset — a distinctly larger
 job, not started.
 
+### Two flows: analysing, and choosing in the room
+
+The plots narrow the field; the room decides. So the toolkit has two entry points, and the
+second one is what a venue actually needs.
+
+**No SuperCollider at all.** `--from-scd` reads the `~speakers` block straight out of the boot
+script, removing the last ordering dependency — `venue.json` still gets written on every boot,
+but nothing has to wait for it. It is a tokenizer rather than a pattern match for one measured
+reason: the real block ships with `house`, `subs` and `front` commented out in leading-comma
+style, and a regular expression returns all three as live arrays. Silently designing for a rig
+that does not exist is worse than not parsing at all, so `//` comments are stripped before
+anything else looks at the text. `nChans: ~nOuts` is skipped with a printed reason and costs
+nothing: an array with no `directions` has no geometry to design against anyway.
+
+**A bank, auditioned by ear.** `--bank` writes every candidate into one `.scd` as a named Event
+of matrices, with the comparison table in the header. `~decoders` names the file plus a
+`matrixKey:`, and `~switchDecoder.(\houseDec, \epad)` swaps it live.
+
+The swap costs a **~50ms gain dip** and nothing else. The matrix bakes into the SynthDef when it
+compiles — same as the VBAP buffer, same reason — so a different matrix is a different def, and
+`.add` replaces a def by name but a node already playing keeps the graph it started with. Hence
+rebuild plus respawn. `~switchDecoder` re-reads the file each time, so a bank regenerated in
+Python is picked up without a reboot.
+
+#### The gapless version, measured but not built
+
+If decoder choice ever needs to be *continuous* rather than a decision — a performance
+parameter — the mechanism is to put the coefficients in a **buffer** and make the bank index an
+offset, hand-rolling the matrix multiply with `Index.kr` instead of calling
+`HoaDecodeMatrix.ar`. This was probed rather than assumed, and it works:
+
+```
+azimuth     0: max |diff| = 0.0   MATCH      (vs HoaDecodeMatrix.ar)
+azimuth  22.5: max |diff| = 0.0   MATCH
+azimuth    90: max |diff| = 0.0   MATCH
+bank 1 vs ATK modeMatch: max |diff| = 0.0   MATCH
+```
+
+Bit-exact, and the offset selects banks correctly. Costs: 429 UGens against 126 for one decode
+(scaling as roughly `nSpk × nHarm × 3`), and it replaces an ATK UGen with our own arithmetic —
+justified only because ATK cannot switch at runtime, which is a capability gap rather than a
+suspected bug. Two things it would need: lag the *coefficient values*, never the bank index
+(`Index.kr` truncates, so a lagged index reads wrong rows rather than blending), and an actual
+CPU measurement rather than the UGen count.
+
+Not built, because "switch, listen for ten seconds, switch back" does not notice a 50ms dip.
+Recorded here so the probe does not have to be rediscovered.
+
 ---
 
 ## Superseded — do not re-propose

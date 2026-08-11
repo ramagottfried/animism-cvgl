@@ -8,6 +8,56 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-11 — audition a bank of decoders in the room
+
+Follow-on to the entry below, closing the two things that made that workflow awkward: it needed
+SuperCollider booted before you could design anything, and comparing decoders meant editing
+`~decoders` and reloading for each one.
+
+### Designing needs no SC run
+
+```bash
+uv run python design_decoder.py --from-scd proj/sc-dev/start_sc_server.scd \
+    --array house --order 3 --bank
+```
+
+`--from-scd` reads the `~speakers` block straight out of the boot script. `venue.json` is still
+written on every boot; nothing has to wait for it now.
+
+It is a tokenizer, not a regular expression, for a measured reason: the shipped block has
+`house`, `subs` and `front` commented out in leading-comma style, and a pattern match returns all
+three as live arrays. Designing a decoder for a rig that does not exist, silently, is worse than
+not parsing — so `//` comments are stripped first. `nChans: ~nOuts` is skipped with a printed
+reason and costs nothing, since an array with no `directions` has no geometry to design against.
+`/* */` block comments are not handled.
+
+### A bank, switched live
+
+`--bank` writes every candidate into one file with the comparison table in its header. A
+`~decoders` entry names the file and a key; naming a bank *without* a key errors with the list.
+
+```supercollider
+houseDec: ( ambi: \ambiMain, speakers: \house,
+            matrixFile: "house_bank.scd", matrixKey: \allrad, id: 2010 )
+
+~switchDecoder.(\houseDec, \epad);   // live, music playing
+```
+
+`~switchDecoder` rebuilds that one decoder's def and respawns its node at the same fixed ID,
+fading the old one first — a **~50ms dip, not a click**. It re-reads the file each time, so a
+bank regenerated in Python is picked up with no reboot. The dip exists because the matrix bakes
+into the SynthDef when it compiles (as the VBAP buffer does) and a node already playing keeps the
+graph it started with.
+
+A gapless version was probed and deliberately not built: coefficients in a buffer with the bank
+index as an offset measures **bit-exact** against `HoaDecodeMatrix.ar` (`max |diff| = 0.0` at
+four azimuths), at 429 UGens against 126. It is written up in `docs/panning-plan.md` for the day
+decoder position becomes a performance parameter rather than a choice.
+
+Tests: `tests/sc/test_hoa_matrix.scd` grows to 36 assertions; `python/tests/` to 65.
+
+---
+
 ## 2026-08-10 — decoders can be designed in Python
 
 Nothing Lua-facing changed. This is boot-script and tooling behavior: a `~decoders` entry can now

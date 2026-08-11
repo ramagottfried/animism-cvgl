@@ -128,6 +128,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //                  along with the plots for choosing between candidates.
 //                  Relative to ~venueDir. Giving both matrixFile and kind is an
 //                  error, not a precedence rule. See python/README.md.
+//   matrixKey      which decoder, when matrixFile is a --bank holding several
+//                  candidates for the same array. Audition them in the room with
+//                  ~switchDecoder.(\<name>, \<key>) -- rebuilds that one def and
+//                  respawns its node, a ~50ms dip, nothing else touched.
 //   id             fixed node ID, for /n_set from Lua
 //   def            optional: use this hand-written SynthDef instead of a
 //                  generated one (a subs decoder wanting a crossover, say)

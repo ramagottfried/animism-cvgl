@@ -26,6 +26,7 @@ s.waitForBoot({
     fork {
         var n = 0, recRMS, live, loudest, gains, dirsDeg, fixtures;
         var speakers, ambi, decoders, imported, built, mtx;
+        var bankA, bankB, bankCfg;
 
         recRMS = { |func, chans = 4, dur = 0.25|
             var frames = (dur * s.sampleRate).ceil.asInteger;
@@ -198,7 +199,62 @@ s.waitForBoot({
                 bothWays.contains("drop one"), bothWays);
         }.value;
 
+        // ------------------------------------------------------------------
+        // 6. BANKS -- several decoders for one array in one file, so they can
+        // be auditioned against each other at a venue.
+        // ------------------------------------------------------------------
+        bankA = ~panLib.hoa.loadMatrix("ring8_bank.scd", nil, \allrad);
+        bankB = ~panLib.hoa.loadMatrix("ring8_bank.scd", nil, \sad);
+
+        ~ok.("a bank entry loads as a decoder of the right shape",
+            bankA.isKindOf(HoaMatrixDecoder)
+                and: { bankA.order == 3 }
+                and: { bankA.numChannels == 8 }
+                and: { bankA.numInputs == 16 });
+        ~ok.("...and two keys really are different decoders",
+            (bankA.matrix.asArray.flat - bankB.matrix.asArray.flat).abs.maxItem > 0.01,
+            "the bank returned the same matrix for allrad and sad");
+
+        bankCfg = ( ambi: \third, speakers: \ring,
+                    matrixFile: "ring8_bank.scd", matrixKey: \allrad, id: 2030 );
+        ~panLib.hoa.decodeMatrix(bankCfg, speakers, ambi);
+        ~ok.("a ~decoders entry can name a key out of a bank",
+            (bankCfg[\matrix].matrix.asArray.flat - bankA.matrix.asArray.flat)
+                .abs.maxItem < 1e-9);
+        ~ok.("...and the config records which keys the file offers",
+            (bankCfg[\matrixKeys] ? []).asArray.sort
+                == [\allrad, \allrad2, \epad, \mad, \sad],
+            "got " ++ bankCfg[\matrixKeys]);
+
+        // The bank must decode as well as the single file did -- same matrix,
+        // so this is really checking that key selection did not shuffle rows.
+        gains = recRMS.value({
+            ~panLib.hoa.decode(
+                ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 90, ambi[\third]),
+                bankCfg)
+        }, 8);
+        ~eq.("a source at 90 deg through a bank entry lands on speaker 2",
+            loudest.value(gains), 2);
+
+        {
+            var noKey, badKey, keyOnSingle;
+            var msg = { |f| try { f.value; "NO ERROR THROWN" } { |e| e.errorString } };
+
+            noKey = msg.({ ~panLib.hoa.loadMatrix("ring8_bank.scd", nil, nil) });
+            ~ok.("naming a bank without a key lists the keys",
+                noKey.contains("allrad") and: { noKey.contains("matrixKey") }, noKey);
+
+            badKey = msg.({ ~panLib.hoa.loadMatrix("ring8_bank.scd", nil, \nope) });
+            ~ok.("an unknown key lists the real ones",
+                badKey.contains("allrad"), badKey);
+
+            keyOnSingle = msg.({
+                ~panLib.hoa.loadMatrix("ring8_o3_allrad.scd", nil, \allrad) });
+            ~ok.("a key on a single-decoder file says so rather than ignoring it",
+                keyOnSingle.contains("not a bank"), keyOnSingle);
+        }.value;
+
         ~ok.("scsynth survived the whole suite", live.value);
-        ~report.("hoa matrix import", 28);
+        ~report.("hoa matrix import", 36);
     };
 });
