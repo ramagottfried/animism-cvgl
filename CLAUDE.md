@@ -139,6 +139,13 @@ cheaper than an abstraction that has to be torn out.
 
 ### sclang traps that silently produce wrong results
 
+**This list is duplicated knowledge by nature** — sclang traps are not specific to this repo,
+and the SuperCollider repo's own `CLAUDE.md` carries some of the same facts (plus `var`
+placement, nested block comments, and Event-key shadowing) because that is where `lib/` and
+`synths/` are edited. When you change an entry here, grep the other file for the old wording.
+Anything about `lib/ServerFramework.scd` or `lib/PanLib.scd` specifically belongs *there*, not
+here; this section is for sclang itself.
+
 sclang is not Python and does not fail like Python. Every one of these was hit for real
 while building the panning work, and most of them cost a full test cycle each because they
 produce a *plausible wrong answer* or *no output at all* rather than an error.
@@ -212,49 +219,29 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   `format_float_positional(0.0)` is `"0."` unless told `trim='0'`, and a decoder matrix for a
   symmetric array is full of exact zeros. Anything writing `.scd` from another language needs
   a test that no emitted number ends in `.` — `python/tests/test_export.py` has one.
-- **In `ServerFramework.scd`, settings are resolved at CALL time, and that is load-bearing.**
-  Every `~` helper there is a Function for this reason. Writing `~venueDir = ~venueDir ??
-  { ~libPath +/+ "../venue" }` at file scope instead evaluates against a `~libPath` that is
-  still nil in any context loading the framework directly — `tests/sc/test_sends.scd` does
-  exactly that — and takes the whole file down. If a default depends on another setting, wrap
-  it: `~venuePath = { ~venueDir ?? { ~libPath +/+ "../venue" } }`.
 
-### Making the SC loop faster
+### Working on the SC suite faster
 
-SC development is slow here mostly because the default loop is "edit, boot a server, wait,
-read a wall of text". Most of that is avoidable. In rough order of payoff:
+The general sclang speed-ups live where sclang does — **the SuperCollider repo's `CLAUDE.md`,
+under "Checking a file parses, without booting anything"**: the `.compile` pre-flight check,
+with what it was measured to catch and miss, and the `perl -e 'alarm N'` timeout wrapper that
+every headless probe needs. Read that first; neither is repeated here.
 
-- **Syntax-check without booting anything.** `File.readAllString(path).compile` returns nil for
-  a file sclang would otherwise discard *silently*, and it takes ~2 s for the whole library.
-  Measured on what it does and does not catch:
+What is specific to *this* repo's harness (`tests/sc/`, `run.sh`, `lib/harness.scd`):
 
-  | catches | misses |
-  |---|---|
-  | `var` after a statement (the silent-discard trap) | nested `/* /* */` — compiles the truncated remainder |
-  | unbalanced parens | undefined `~globals` (runtime, not parse) |
-  | a trailing decimal point (`0.` — see below) | anything semantic |
-  | **undefined classes**, i.e. a missing quark path | |
-
-  That last one is worth the trick on its own: a missing `-l config.yaml` shows up in seconds
-  as `REJECTED` rather than as a confusing failure inside a booted test.
-- **Most of PanLib needs no server at all.** `positionsOf`, `dimOf`, `chansOf`, `nHarm`,
-  `directionsOf`, `decodeMatrix`, `loadMatrix` and every error path are pure language. A probe
-  that loads `PanLib.scd` and prints is a ~3 s round trip; only *audio* placement needs
-  `s.waitForBoot`. Split probes accordingly rather than booting to check an error message.
-- **Write a scratch probe before editing the suite.** `tests/sc/probe_*.scd` are deliberately
-  not `test_*` so `run.sh` skips them. Measuring first, then writing the assertion with the
-  number already in hand, is faster than iterating a test that boots each time.
-- **Always run a probe under a timeout**: `perl -e 'alarm 120; exec @ARGV' sclang ...`. macOS
-  has no `timeout`, and a `fork` that dies takes the process with it into a hang that looks
-  exactly like a slow boot.
-- **A stray `scsynth`/`sclang` from a killed run poisons the next one.** Symptom seen: every
-  suite reports `0 failed` and `run.sh` still exits 1, or a file hangs far past its own
-  timeout. `pgrep -l sclang scsynth` before believing an intermittent failure; an
-  individually-passing file that fails in the batch is almost always this, not the file.
-- **`~report`'s expected count is a real assertion.** Getting it wrong reads as a failure of
-  the suite. Run once, take the printed count, then set it — do not try to count by eye.
-- **The harness `~eq` is numeric** (it subtracts and takes a tolerance), so comparing Symbols
-  with it fails while printing two identical-looking values. Use `~ok.(name, a == b, ...)`.
+- **Probe before you assert.** `tests/sc/probe_*.scd` are deliberately not `test_*`, so
+  `run.sh` skips them. Measuring first and then writing the assertion with the number already
+  in hand beats iterating a test that boots a server every time.
+- **A stray `scsynth`/`sclang` from a killed run poisons the next one.** Symptom: every suite
+  reports `0 failed` and `run.sh` still exits 1, or one file hangs far past its own timeout.
+  Check `pgrep -l sclang scsynth` before investigating the file — a test that passes alone and
+  fails in the batch is almost always this.
+- **`~report`'s expected count is a real assertion**, and getting it wrong reads as a suite
+  failure. Run once, take the printed count, then set it; do not count by eye.
+- **`~eq` is numeric** — it subtracts and applies a tolerance — so comparing Symbols with it
+  fails while printing two identical-looking values. Use `~ok.(name, a == b, ...)`.
+- **Most of `PanLib` needs no server**, so a suite that only checks config validation or error
+  messages should not call `s.waitForBoot` at all. Detail in the SuperCollider repo.
 
 ### Measuring the server without fooling yourself
 
