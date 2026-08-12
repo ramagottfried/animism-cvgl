@@ -53,6 +53,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname }
     ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
+// Where designed decoder matrices live, and where ~writeVenue exports the room.
+// Declared here rather than left to its default because lib/ READS it: an
+// undeclared setting is invisible in this block, which is the one place the
+// project is supposed to be described. tools/audit_globals.py fails if lib/
+// reads a global no boot script sets.
+~venueDir = ~libPath +/+ "../venue";
+
 // 8-channel surround test rig.
 //
 // The device does NOT have to have 8 outputs. scsynth boots whatever it is

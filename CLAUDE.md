@@ -190,10 +190,71 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
 - **A file argument to `sclang` runs and exits; piping to stdin does not.** `echo ... |
   sclang` closes stdin immediately and sclang quits before the class library is even
   compiled ("Exiting sclang (ctrl-D)"), printing nothing. Use `sclang file.scd < /dev/null`
-  as `tests/sc/run.sh` does, or a fifo like `sclang-run.sh`.
+  as `tests/sc/run.sh` does, or a fifo like `sclang-run.sh`. There is **no `-e` flag** —
+  `sclang -e '...'` is "unrecognised option". Everything goes through a file.
+- **A `~` name inside a STRING is not a reference.** Auditing which globals a file needs by
+  grepping for `~foo` over-reports badly: `ServerFramework.scd`'s help banner contains the
+  literal text `"does the device have ~nOuts outs?"`, which made `~nOuts` look like a library
+  dependency when nothing outside the boot script reads it. Strip `//`, `/* */` **and
+  double-quoted strings** before believing such a scan.
+- **A non-local return (`^`) inside a Function stored in an Event is not a tool to reach for.**
+  These libraries are Events of Functions; `^` there does not mean "return from this method".
+  Assign to a variable and let the last expression be the result. Hit twice in one session.
+- **`.wait` only exists inside a Routine.** A REPL-facing helper that needs to wait (ramp a
+  gain, then free a node) must wrap its body in `fork`, which also means it returns a Routine
+  rather than the thing it made — `~switchDecoder` parks its result in `~decoderNodes`.
 - **`0.exit` is the only reliable way to end a headless run**, and it must be reached — an
   exception inside a `fork` kills the routine silently and the process then hangs until the
   harness timeout, which looks identical to a crash.
+- **A trailing decimal point is not a valid sclang float.** `0.` is legal in Python and C and
+  makes sclang reject the *entire file* with `syntax error, unexpected ','` pointing at a line
+  that looks fine. It matters because generators produce it: numpy's
+  `format_float_positional(0.0)` is `"0."` unless told `trim='0'`, and a decoder matrix for a
+  symmetric array is full of exact zeros. Anything writing `.scd` from another language needs
+  a test that no emitted number ends in `.` — `python/tests/test_export.py` has one.
+- **In `ServerFramework.scd`, settings are resolved at CALL time, and that is load-bearing.**
+  Every `~` helper there is a Function for this reason. Writing `~venueDir = ~venueDir ??
+  { ~libPath +/+ "../venue" }` at file scope instead evaluates against a `~libPath` that is
+  still nil in any context loading the framework directly — `tests/sc/test_sends.scd` does
+  exactly that — and takes the whole file down. If a default depends on another setting, wrap
+  it: `~venuePath = { ~venueDir ?? { ~libPath +/+ "../venue" } }`.
+
+### Making the SC loop faster
+
+SC development is slow here mostly because the default loop is "edit, boot a server, wait,
+read a wall of text". Most of that is avoidable. In rough order of payoff:
+
+- **Syntax-check without booting anything.** `File.readAllString(path).compile` returns nil for
+  a file sclang would otherwise discard *silently*, and it takes ~2 s for the whole library.
+  Measured on what it does and does not catch:
+
+  | catches | misses |
+  |---|---|
+  | `var` after a statement (the silent-discard trap) | nested `/* /* */` — compiles the truncated remainder |
+  | unbalanced parens | undefined `~globals` (runtime, not parse) |
+  | a trailing decimal point (`0.` — see below) | anything semantic |
+  | **undefined classes**, i.e. a missing quark path | |
+
+  That last one is worth the trick on its own: a missing `-l config.yaml` shows up in seconds
+  as `REJECTED` rather than as a confusing failure inside a booted test.
+- **Most of PanLib needs no server at all.** `positionsOf`, `dimOf`, `chansOf`, `nHarm`,
+  `directionsOf`, `decodeMatrix`, `loadMatrix` and every error path are pure language. A probe
+  that loads `PanLib.scd` and prints is a ~3 s round trip; only *audio* placement needs
+  `s.waitForBoot`. Split probes accordingly rather than booting to check an error message.
+- **Write a scratch probe before editing the suite.** `tests/sc/probe_*.scd` are deliberately
+  not `test_*` so `run.sh` skips them. Measuring first, then writing the assertion with the
+  number already in hand, is faster than iterating a test that boots each time.
+- **Always run a probe under a timeout**: `perl -e 'alarm 120; exec @ARGV' sclang ...`. macOS
+  has no `timeout`, and a `fork` that dies takes the process with it into a hang that looks
+  exactly like a slow boot.
+- **A stray `scsynth`/`sclang` from a killed run poisons the next one.** Symptom seen: every
+  suite reports `0 failed` and `run.sh` still exits 1, or a file hangs far past its own
+  timeout. `pgrep -l sclang scsynth` before believing an intermittent failure; an
+  individually-passing file that fails in the batch is almost always this, not the file.
+- **`~report`'s expected count is a real assertion.** Getting it wrong reads as a failure of
+  the suite. Run once, take the printed count, then set it — do not try to count by eye.
+- **The harness `~eq` is numeric** (it subtracts and takes a tolerance), so comparing Symbols
+  with it fails while printing two identical-looking values. Use `~ok.(name, a == b, ...)`.
 
 ### Measuring the server without fooling yourself
 
@@ -445,6 +506,24 @@ Rules when writing cue code:
   keeps its original graph. Python can read `~speakers` straight out of the boot script with
   `--from-scd`, so designing needs no SC run; it strips `//` comments first, because the shipped
   block has commented-out arrays that a regex would return as real ones.
+- **Speaker positions use IRCAM Spat's names**, in `~speakers`, in `venue.json` and in the
+  generated matrix files: `channels` plus exactly one of `azim` / `ad` / `aed` / `xy` / `xyz`,
+  flat and interleaved, degrees and metres. Azimuth 0 is ahead, positive counter-clockwise (90
+  is LEFT); cartesian is x front, y left, z up. **Everything is 3D** — elevation and z are zero
+  unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~panLib.dimOf`)
+  so it cannot contradict the positions. Read a layout with `~panLib.positionsOf(cfg, name)`,
+  which returns `[azimuth, elevation, distance]` triples whichever key was written, so nothing
+  branches on the spelling. Signed and unsigned azimuths are interchangeable and may be mixed
+  (`-135` == `225`, measured to 1e-16 on both sides); `xy`/`xyz` return ±180 because that is
+  `atan2`, so compare modulo 360. `channels` disagreeing with the position count throws at boot,
+  in either direction, naming both.
+- **scsynth does NOT refuse more output channels than the device has.** Measured at 2, 8 and 64
+  on a 2-channel output, all booting cleanly — it allocates buses the hardware never reads, which
+  is what makes an 8-channel piece workable at a stereo desk. So `~nOuts = 8` is safe anywhere;
+  `~serverFramework.checkOutputChannels` warns which channels are inaudible. `validateSends`
+  covers the other half and *throws* if a `~speakers` destination runs past
+  `numOutputBusChannels`. Do not repeat the guess that a wide `~nOuts` blocks the boot — it does
+  not.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.
