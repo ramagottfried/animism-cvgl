@@ -8,6 +8,90 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-12 — Spat naming for speaker positions, and an 8-channel test rig
+
+**Breaking, in the boot script's `~speakers`.** Two renames and one deletion, in both the
+boot script and the Python side. Old spellings do not silently keep working — `nChans` and
+`directions` each throw with the replacement named.
+
+```supercollider
+// before
+main:  ( nChans: 8, dim: 2, directions: [0, 45, 90, 135, 180, 225, 270, 315] )
+
+// after
+main:  ( channels: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] )
+subs:  ( channels: 2, ad:  [-90, 3.5, 90, 3.5] )                    // with distance
+dome:  ( channels: 4, aed: [0, 30, 2,  90, 30, 2,  180, 30, 2,  270, 30, 2] )
+room:  ( channels: 2, xy:  [1, 0,  0, 1] )                          // cartesian
+```
+
+- `nChans` → **`channels`**.
+- `directions` → one of **`azim` / `ad` / `aed` / `xy` / `xyz`**, IRCAM Spat's names, flat and
+  interleaved, angles in degrees and distances in metres. Cartesian is x front, y left, z up,
+  so 90° is the left speaker in either spelling.
+- **`dim` is gone.** Everything is 3D: elevation and z are zero unless set. VBAP still needs a
+  ring-vs-dome distinction, but it is now *derived* (`~panLib.dimOf`, 2 when every elevation is
+  zero) rather than declared, so it cannot contradict the positions beside it.
+
+`~panLib.positionsOf(cfg, name)` returns `[azimuth, elevation, distance]` triples whichever key
+was used, so no consumer branches on the spelling. Distance is carried but unused: a decoder
+places by direction, and the radial half of the panning law is the `radius:` on the `~decoders`
+entry. Generated matrix files use the same keys — a ring writes `azim`, a dome `aed`.
+
+**Azimuth may be signed or unsigned.** `-135` and `225` are the same speaker and the two can be
+mixed within one array; nothing normalises, because angles go through `degrad` into sin/cos.
+Measured on both sides — the decoder matrices differ by 1.1e-16, and ATK and `VBAPSpeakerArray`
+agree. `xy`/`xyz` return azimuths in ±180 (`atan2`), so compare modulo 360 rather than expecting
+a branch.
+
+**`channels` and the positions must agree.** A mismatch throws in either direction, naming both
+counts, rather than truncating or padding. Omitting `channels` is fine — the position count is
+the channel count. `~bootServer` runs `positionsOf` over every array via `buildSpeakerBuffers`,
+so a mismatch fails the *boot*, not a later silence on a channel that never sounds.
+
+### The shipped config is now an 8-channel ring
+
+`~speakers.main` was a bare stereo width with the interesting arrays commented out, which meant
+nothing in the ambisonic path could actually be run. It is now the test rig:
+
+```supercollider
+~nOuts   = 8;
+~speakers = ( main: ( channels: ~nOuts, azim: [0, 45, 90, 135, 180, 225, 270, 315] ) );
+~ambi     = ( ambiMain: ( order: 3 ) );
+~decoders = ( mainDec: ( ambi: \ambiMain, speakers: \main, kind: \modeMatch, id: 2010 ) );
+```
+
+`~ambi` and `~decoders` had shipped empty because two speakers cannot resolve azimuth from
+B-format; eight can, so they are populated and a 16-channel `\ambi` destination is added to
+`~sends`. `\modeMatch` rather than a `matrixFile` so the boot depends on no generated file —
+the comment beside it shows how to design an AllRAD bank and switch to it.
+
+**`m.options.numOutputBusChannels = ~nOuts` is now set**, which it never was. It defaulted to
+2, so `~sends` putting `\main` at bus 0 meant anything past the second channel was writing to
+a private bus — silence rather than an error.
+
+**The device does not need 8 outputs.** scsynth boots whatever it is asked for — measured at 2,
+8 and 64 on a 2-channel built-in output, all of which start cleanly — and simply allocates
+buses the hardware never reads. So an 8-channel piece is workable at a stereo desk, which is
+the point. What was missing is any indication of it, so `~serverFramework.checkOutputChannels`
+now runs at boot:
+
+```
+WARNING:   AUDIO OUT: 8 channels requested, but "MacBook Pro Speakers" has 2.
+Channels 2..7 exist as buses and reach no speaker. Fine for working; pick a wider
+device to hear them all.
+```
+
+It warns rather than throwing, because the config is not wrong — only partly audible. sclang
+cannot ask for a device's channel count (`ServerOptions` lists names only), so this shells out
+to `system_profiler` on macOS, ~0.2 s, wrapped so any failure degrades to printing the
+requested width. `validateSends` already covers the *config* half: a `~speakers` destination
+running past `numOutputBusChannels` still throws.
+
+Back to stereo is `~nOuts = 2` plus a two-entry `azim` (or no positions at all).
+
+---
+
 ## 2026-08-11 — audition a bank of decoders in the room
 
 Follow-on to the entry below, closing the two things that made that workflow awkward: it needed

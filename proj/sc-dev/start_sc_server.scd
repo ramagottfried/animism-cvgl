@@ -53,7 +53,18 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname }
     ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
-~nOuts = 2; // n.b. for now assuming that granubuf outputs the same n chans as main outs
+// 8-channel surround test rig.
+//
+// The device does NOT have to have 8 outputs. scsynth boots whatever it is
+// asked for -- measured at 2, 8 and 64 on a 2-channel built-in output, all of
+// which start cleanly -- and simply allocates buses the hardware never reads.
+// So an 8-channel piece can be worked on at a stereo desk; ~bootServer calls
+// ~serverFramework.checkOutputChannels and warns which channels are inaudible,
+// rather than refusing.
+//
+// Back to a genuinely stereo setup: set this to 2 and give ~speakers.main an
+// `azim` pair, or drop its positions entirely.
+~nOuts = 8; // n.b. for now assuming that granubuf outputs the same n chans as main outs
 
 // -------------------------------- PANNING --------------------------------
 // This block is the VENUE. It does NOT choose a panning method: each SynthDef
@@ -66,7 +77,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   ~panLib.ringGains(pan, cfg)        equal-power (PanAz). CHANNEL-INDEX units.
 //   ~panLib.vbap(sig, azi, cfg)        explicit speaker angles, in DEGREES. The
 //   ~panLib.vbapGains(azi, cfg)        only method handling UNEVEN spacing.
-//                                      Needs a cfg with `directions`.
+//                                      Needs a cfg with positions (azim etc).
 //   ~panLib.hoa.encode(sig, azi, cfg)  spherical harmonics, in DEGREES. `cfg` is
 //   ~panLib.hoa.encodeGains(azi, cfg)  an ~ambi format, NOT a speaker array --
 //                                      a decoder turns it into speaker feeds.
@@ -82,20 +93,38 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // SPEAKER ARRAYS, by name. A SynthDef picks the one it plays through, so two
 // instruments can use different arrays and different methods.
 //
-//   nChans      how many channels this array has. Required.
-//   directions  VBAP and the geometry-based decoders: azimuths in degrees, one
-//               per channel, in CHANNEL order. ~bootServer turns this into a
-//               VBAP `buffer` before the synths compile.
-//   dim         2 = ring (bare azimuths), 3 = dome ([azi, ele] pairs).
+//   channels  how many channels this array has. Required.
+//   POSITIONS in IRCAM Spat's naming -- one key per array, flat and interleaved,
+//             angles in DEGREES, distances in metres:
+//
+//               azim: [a, ...]        just angles, the common case
+//               ad:   [a, d, ...]     azimuth + distance
+//               aed:  [a, e, d, ...]  + elevation, for a dome
+//               xy:   [x, y, ...]     cartesian, x front, y left
+//               xyz:  [x, y, z, ...]  + z up
+//
+// Azimuth 0 is straight ahead, positive counter-clockwise (so 90 is LEFT).
+// Everything is 3D: elevation and z are zero unless you say otherwise, and there
+// is no `dim` key -- VBAP's ring-vs-dome distinction is derived from whether any
+// elevation is non-zero, so it cannot contradict the positions beside it.
+// Positions are what VBAP and the geometry-based decoders need; ~bootServer
+// turns them into a VBAP `buffer` before the synths compile.
 //
 // Read these as ~speakers[\name], NOT ~speakers.name -- a real method wins over
 // the key, so an array called `pair` or `front` would return something else.
 ~speakers = (
-    main: ( nChans: ~nOuts )
+    // The test rig: 8 speakers on an even ring, speaker 0 straight ahead,
+    // counter-clockwise. Even spacing means `ring` (PanAz) works on it as well
+    // as `vbap`, and 8 speakers is enough for ambisonics to actually resolve
+    // azimuth -- which two never was.
+    main: ( channels: ~nOuts,
+            azim: [0, 45, 90, 135, 180, 225, 270, 315] )
 
-    // , house: ( nChans: 4, dim: 2, directions: [-135, -45, 45, 135] )
-    // , subs:  ( nChans: 2, dim: 2, directions: [-90, 90] )
-    // , front: ( nChans: 2 )
+    // , house: ( channels: 4, azim: [-135, -45, 45, 135] )      // uneven: VBAP
+    // , subs:  ( channels: 2, ad: [-90, 3.5, 90, 3.5] )         // with distance
+    // , dome:  ( channels: 4, aed: [0, 30, 2,  90, 30, 2,       // with elevation
+    //                               180, 30, 2,  270, 30, 2] )
+    // , front: ( channels: 2 )                                  // no geometry
 );
 
 // AMBISONIC BUSES -- spherical harmonic signals, one entry per format.
@@ -103,15 +132,19 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // A voice encodes into one of these; a ~decoders entry renders it to speakers.
 // Read the order as cfg[\order] -- Object:order shadows the key.
 ~ambi = (
-    // ambiMain: ( order: 1 )
+    // Order 3 over the 8-speaker ring: a ring resolves order N with 2N+1
+    // sectoral harmonics, so 8 speakers carry 3rd order comfortably. On a
+    // stereo rig this had to stay empty -- fewer than three speakers cannot
+    // resolve azimuth from B-format at all, measured.
+    ambiMain: ( order: 3 )
 );
 
 // DECODERS -- one persistent node per entry, reading an ~ambi bus and writing
 // a ~speakers array. Several may read the same bus.
 //
 //   ambi/speakers  which ~ambi format and which ~speakers array, by name
-//   kind           \panto      even ring derived from nChans; needs no directions
-//                  \modeMatch  mode matching over the array's directions
+//   kind           \panto      even ring derived from `channels`; needs no positions
+//                  \modeMatch  mode matching over the array's positions
 //                  \projection projection (sampling) decode
 //                  \directions basic per-direction decode
 //                  \diametric  Gerzon diametric, for opposing pairs
@@ -143,7 +176,16 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // Built before the synths compile: the matrix and harmonic count bake in at
 // SynthDef build time, so a change here is ~reloadSynths.() at minimum.
 ~decoders = (
-    // mainDec: ( ambi: \ambiMain, speakers: \main, kind: \panto, id: 2010 )
+    // \modeMatch rather than a matrixFile so this boots with no generated file
+    // to depend on. For the ring, an AllRAD decoder localises noticeably tighter
+    // (rE 0.915 against 0.857 at order 3) -- design a bank and switch to it:
+    //
+    //   cd ~/Documents/SuperCollider/python
+    //   uv run python design_decoder.py --from-scd <this file> --array main \
+    //       --order 3 --bank
+    //   then:  matrixFile: "main_bank.scd", matrixKey: \allrad   (drop `kind`)
+    //   and live:  ~switchDecoder.(\mainDec, \epad)
+    mainDec: ( ambi: \ambiMain, speakers: \main, kind: \modeMatch, id: 2010 )
 );
 
 // Group the CVGL app spawns every dynamic voice into. Mirror of
@@ -190,10 +232,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
                                                                  // true stereo reverb
     ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102
     ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104
-    ( name: \aux2,             accepts: \mono,   chans: 2 )       // -> 106
+    ( name: \aux2,             accepts: \mono,   chans: 2 ),      // -> 106
 
-    // with ~ambi.ambiMain above, order 1 -> 4 harmonics:
-    // , ( name: \ambi, accepts: \ambiMain, chans: 4 )            // -> 108
+    // The B-format bus every encoded voice writes to and ~decoders.mainDec
+    // reads. Order 3 is (3+1)^2 = 16 harmonics; validateSends checks that
+    // against ~ambi.ambiMain rather than taking the number on trust.
+    ( name: \ambi,             accepts: \ambiMain, chans: 16 )    // -> 108
 ];
 
 // Fixed node IDs for the persistent processes, so Lua can address them without
@@ -239,6 +283,13 @@ m.options.numWireBufs = 1024;         // Increase wire buffers (needed if synths
 m.options.numBuffers = 2048;
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
+// Hardware width. ~sends puts \main at bus 0, so these ARE the first ~nOuts
+// buses -- ask for fewer than the array declares and validateSends throws,
+// because the far speakers would be writing into private buses instead.
+// Asking for MORE than the device has is fine and boots; checkOutputChannels
+// says which channels will be inaudible.
+m.options.numOutputBusChannels = ~nOuts;
+
 ~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
 ~bootServer = {
@@ -267,6 +318,11 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         ~serverFramework.packSends(~sends);
         ~serverFramework.validateSends(m, ~sends, ~speakers, ~ambi);
 
+        // Does the interface actually have the channels ~nOuts asks for?
+        // scsynth boots either way -- measured -- so this warns rather than
+        // throwing: working on an 8-channel piece at a stereo desk is normal.
+        ~serverFramework.checkOutputChannels(m);
+
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
         ~bAuxBusMap = ~serverFramework.makeSendBusMap(m,
             ~sends.collect { |dest| dest[\bus] });
@@ -278,10 +334,10 @@ m.options.numAudioBusChannels = 1024; // Ensure enough buses
         m.sync;
         ~sampManager.print();
 
-        // Give every ~speakers config that declares `directions` its VBAP
+        // Give every ~speakers config that declares positions its VBAP
         // buffer. Must happen BEFORE ~reloadSynths: the bufnum is baked into
         // each SynthDef at build time, like the channel count. A no-op for
-        // configs with no directions.
+        // configs with no positions.
         //
         // Note this uses ~panLib.makeVbapBuffer, NOT VBAPSpeakerArray's own
         // loadToBuffer -- that buffer corrupts scsynth's real-time heap (2D

@@ -76,8 +76,8 @@ s.waitForBoot({
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         // exactly what the boot script does: named arrays, buffers built for
         // whichever declare directions
-        ~speakers = ( house:  ( nChans: nch, dim: 2, directions: dirs ),
-                      stereo: ( nChans: 2 ) );
+        ~speakers = ( house:  ( channels: nch, azim: dirs ),
+                      stereo: ( channels: 2 ) );
         ~panLib.buildSpeakerBuffers(s, ~speakers);
         s.sync; 0.4.wait;
         spk = ~speakers[\house];

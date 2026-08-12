@@ -8,17 +8,20 @@ return {
         ["delay"] = 3,
         ["aux1"] = 4,
         ["aux2"] = 5,
+        ["ambi"] = 6,
     },
-    total_sends = 5,
+    total_sends = 6,
     sends = {
-        { name = "main", bus = 0, chans = 2, accepts = "main" },
+        { name = "main", bus = 0, chans = 8, accepts = "main" },
         { name = "reverb", bus = 100, chans = 2, accepts = "stereo" },
         { name = "delay", bus = 102, chans = 2, accepts = "mono" },
         { name = "aux1", bus = 104, chans = 2, accepts = "mono" },
         { name = "aux2", bus = 106, chans = 2, accepts = "mono" },
+        { name = "ambi", bus = 108, chans = 16, accepts = "ambiMain" },
     },
     nodes = {
         ["delay"] = { id = 2001 },
         ["reverb"] = { id = 2000 },
+        ["mainDec"] = { id = 2010, def = "hoaDecode_mainDec" },
     },
 }

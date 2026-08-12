@@ -47,12 +47,12 @@ granulator, where a panner on the output cannot reach.
 
 | | |
 |---|---|
-| `linear(sig, pan, cfg)` / `linearGains(pan, cfg)` | a **line** of channels, no wraparound, amplitude-preserving. Needs only `nChans`. Pure sclang. |
+| `linear(sig, pan, cfg)` / `linearGains(pan, cfg)` | a **line** of channels, no wraparound, amplitude-preserving. Needs only `channels`. Pure sclang. |
 | `ring(sig, pan, cfg, width=2)` / `ringGains(…)` | a **ring** of **equidistant** speakers, equal-power. Wraps `PanAz` (SC core). `width` below 2 leaves **dead zones** — measured. |
 | `vbap(sig, azi, cfg, ele=0, spread=0)` / `vbapGains(…)` | explicit, possibly **uneven** speaker angles in degrees. The real Pulkki VBAP UGen from sc3-plugins. |
 | `widen(sigs, poss, panFn)` | a source made of several sub-signals, placed and summed (`sineSlider`'s two detuned oscillators). |
-| `makeVbapBuffer(server, directions, dim)` | builds VBAP's speaker-set buffer — see the hazard below. |
-| `buildSpeakerBuffers(server, speakers)` | fills in `buffer` for every `~speakers` config declaring `directions`. Called by `~bootServer` before `~reloadSynths`. |
+| `makeVbapBuffer(server, directions, dim)` | builds VBAP's speaker-set buffer — see the hazard below. `dim` is derived by `dimOf`, not declared. |
+| `buildSpeakerBuffers(server, speakers)` | fills in `buffer` for every `~speakers` config declaring positions. Called by `~bootServer` before `~reloadSynths`. |
 | `chansOf(cfg)` | config validation with errors that name the fix. |
 | `hoa.encode` / `encodeGains` / `decode` / `decodeMatrix` / `buildDecoders` / `nHarm` | ambisonics over atk-sc3 — item 5, below. |
 
@@ -60,9 +60,9 @@ granulator, where a panner on the output cannot reach.
 
 ```supercollider
 ~speakers = (
-    main:  ( nChans: ~nOuts ),
-    house: ( nChans: 4, dim: 2, directions: [-135, -45, 45, 135] ),
-    subs:  ( nChans: 2, dim: 2, directions: [-90, 90] )
+    main:  ( channels: ~nOuts, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+    house: ( channels: 4, azim: [-135, -45, 45, 135] ),
+    subs:  ( channels: 2, ad: [-90, 3.5, 90, 3.5] )
 );
 ```
 
@@ -195,7 +195,7 @@ also cannot catch anything.
 `buildDecoders` is the exact counterpart of `buildSpeakerBuffers` — called from the same place for
 the same reason (the matrix and the harmonic count bake in at build time) — and generates one
 SynthDef per `~decoders` entry, started as a persistent fixed-ID node at the tail of group 1,
-after the voice group. `kind: \panto` needs no geometry; the others reuse the same `directions`
+after the voice group. `kind: \panto` needs no geometry; the others reuse the same positions
 key VBAP already reads. `~decoders[\x][\def]` names a hand-written def instead, for a decoder
 that needs a limiter.
 
@@ -373,8 +373,9 @@ but nothing has to wait for it. It is a tokenizer rather than a pattern match fo
 reason: the real block ships with `house`, `subs` and `front` commented out in leading-comma
 style, and a regular expression returns all three as live arrays. Silently designing for a rig
 that does not exist is worse than not parsing at all, so `//` comments are stripped before
-anything else looks at the text. `nChans: ~nOuts` is skipped with a printed reason and costs
-nothing: an array with no `directions` has no geometry to design against anyway.
+anything else looks at the text. An array with no positions is skipped with a printed reason and
+costs nothing, and a computed `channels: ~nOuts` beside literal positions still reads, since one
+position per channel settles the count.
 
 **A bank, auditioned by ear.** `--bank` writes every candidate into one `.scd` as a named Event
 of matrices, with the comparison table in the header. `~decoders` names the file plus a

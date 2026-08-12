@@ -81,26 +81,26 @@ s.waitForBoot({
             "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
             ~ok.("PanLib loads", ~panLib.notNil);
 
-            eqArr.value("linearGains centre of 2 channels", ~panLib.linearGains(0.5, ( nChans: 2 )), [0.5, 0.5]);
-            eqArr.value("linear hard left", ~panLib.linearGains(0, ( nChans: 2 )), [1.0, 0.0]);
-            eqArr.value("linear hard right", ~panLib.linearGains(1, ( nChans: 2 )), [0.0, 1.0]);
+            eqArr.value("linearGains centre of 2 channels", ~panLib.linearGains(0.5, ( channels: 2 )), [0.5, 0.5]);
+            eqArr.value("linear hard left", ~panLib.linearGains(0, ( channels: 2 )), [1.0, 0.0]);
+            eqArr.value("linear hard right", ~panLib.linearGains(1, ( channels: 2 )), [0.0, 1.0]);
             eqArr.value("linear sits on channel 1 of 4",
-                ~panLib.linearGains(1, ( nChans: 4 )), [0.0, 1.0, 0.0, 0.0]);
+                ~panLib.linearGains(1, ( channels: 4 )), [0.0, 1.0, 0.0, 0.0]);
             eqArr.value("linear does NOT wrap (that is what ring is for)",
-                ~panLib.linearGains(3.5, ( nChans: 4 )), [0.0, 0.0, 0.0, 0.5]);
+                ~panLib.linearGains(3.5, ( channels: 4 )), [0.0, 0.0, 0.0, 0.5]);
 
             // widen: the mono / stereo / wide contract every SynthDef relies on
             eqArr.value("widen of one mono source is just the pan",
-                ~panLib.widen([1.0], [0.5], { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
+                ~panLib.widen([1.0], [0.5], { |s, p| ~panLib.linear(s, p, ( channels: 2 )) }),
                 [0.5, 0.5]);
             eqArr.value("widen of a stereo pair at width 1.0 is hard L/R -- "
                 ++ "sineSlider's old behaviour, preserved by its default",
                 ~panLib.widen([1.0, 1.0], [0.5 - 0.5, 0.5 + 0.5],
-                    { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
+                    { |s, p| ~panLib.linear(s, p, ( channels: 2 )) }),
                 [1.0, 1.0]);
             eqArr.value("widen narrows toward centre as width shrinks",
                 ~panLib.widen([1.0, 0.0], [0.4, 0.6],
-                    { |s, p| ~panLib.linear(s, p, ( nChans: 2 )) }),
+                    { |s, p| ~panLib.linear(s, p, ( channels: 2 )) }),
                 [0.6, 0.4]);
 
             // SEQUENCED, not nested. Written as
@@ -122,16 +122,37 @@ s.waitForBoot({
 
                 // hoa.encode is implemented now (see test_hoa.scd); what is
                 // asserted here is that its config errors still name the fix
-                encodeNoOrder = threw.({ ~panLib.hoa.nHarm(( nChans: 2 )) });
+                encodeNoOrder = threw.({ ~panLib.hoa.nHarm(( channels: 2 )) });
                 ~ok.("hoa rejects an ~ambi config with no order", encodeNoOrder);
 
                 vbapNoConfig = threw.({ ~panLib.vbapGains(0, nil) });
                 ~ok.("vbap without a speaker config says so instead of failing on nil",
                     vbapNoConfig);
 
-                vbapNoDirections = threw.({ ~panLib.vbapBufnum(( nChans: 2 )) });
-                ~ok.("a config without directions says so instead of failing on nil",
+                vbapNoDirections = threw.({ ~panLib.vbapBufnum(( channels: 2 )) });
+                ~ok.("a config without positions says so instead of failing on nil",
                     vbapNoDirections);
+
+                // `channels` and the positions describe the same array, so a
+                // disagreement is a config bug and never a thing to guess at.
+                // buildSpeakerBuffers runs positionsOf over every ~speakers
+                // entry at boot, so this fails the BOOT rather than surfacing
+                // later as a channel that never sounds.
+                ~ok.("channels fewer than positions is refused",
+                    threw.({ ~panLib.positionsOf(( channels: 2, azim: [0, 90, 180, 270] ), \x) }));
+                ~ok.("...and more than positions, equally",
+                    threw.({ ~panLib.positionsOf(( channels: 8, azim: [0, 90] ), \x) }));
+                ~ok.("...caught at boot, by buildSpeakerBuffers",
+                    threw.({ ~panLib.buildSpeakerBuffers(s, ( bad: ( channels: 8, azim: [0, 90] ) )) }));
+                ~ok.("omitting channels is fine -- the positions are the count",
+                    ~panLib.positionsOf(( azim: [0, 120, 240] ), \x).size == 3);
+
+                // Spat's angles wrap: -180..180 and 0..360 are the same ring,
+                // and nothing here normalises, because sin/cos are periodic.
+                ~ok.("signed and unsigned azimuths give the same directions",
+                    (~panLib.hoa.directionsOf(( azim: [-135, -45] ), \a).flop[0]
+                        - ~panLib.hoa.directionsOf(( azim: [225, 315] ), \b).flop[0])
+                        .collect { |r| (r / 2pi).round.absdif(r / 2pi) }.every { |d| d < 1e-9 });
 
                 bareCount = threw.({ ~panLib.linearGains(0.5, 2) });
                 ~ok.("a bare channel count is rejected, not silently accepted",
@@ -277,6 +298,6 @@ s.waitForBoot({
         // The count is not decoration: this file asserts on thrown errors, and
         // an assertion of that shape can vanish rather than fail. It reported
         // 32 for a while with 33 written.
-        ~report.("pan methods", 33);
+        ~report.("pan methods", 38);
     };
 });

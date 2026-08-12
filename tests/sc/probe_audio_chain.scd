@@ -64,8 +64,9 @@ fork {
     ("  ~nOuts        = " ++ ~nOuts).postln;
     ("  ~speakers     = " ++ ~speakers.keys).postln;
     ~speakers.keysValuesDo { |name, cfg|
-        ("      " ++ name ++ ": nChans " ++ cfg[\nChans]
-            ++ ", directions " ++ cfg[\directions]
+        ("      " ++ name ++ ": channels " ++ cfg[\channels]
+            ++ ", positions " ++ (~panLib.positionKeys.detect { |k| cfg[k].notNil }
+                !? { |k| k ++ ": " ++ cfg[k] } ? "none")
             ++ ", buffer " ++ (cfg[\buffer] !? { |b| b.bufnum })).postln;
     };
     ("  voice group   = " ++ ~voiceGroupID).postln;

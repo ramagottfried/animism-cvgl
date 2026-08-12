@@ -709,7 +709,7 @@ site because both vary per instrument: **the method** and **the speaker array**,
 in as a config. There is no dispatcher, no project-wide wrapper, and no single output width — one
 voice can be VBAP'd over a 4-channel house ring while another plays a stereo pair and a third
 feeds differently-ordered subs. What the boot script's PANNING block owns is the *venue*: the
-named `~speakers` configs (`nChans`, and `directions`/`dim` for VBAP), turned into speaker buffers
+named `~speakers` configs (`channels`, plus Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers
 by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
@@ -746,7 +746,7 @@ Everything resolves at SynthDef **build** time, so channel counts and speaker bu
 a def compiles — changing either needs `~reloadSynths.()`, not an `/n_set`.
 
 `vbap` is the sc3-plugins Pulkki UGen and the only method here that handles **unevenly** spaced
-speakers; it needs a `~speakers` config with `directions`, from which `~bootServer` builds that
+speakers; it needs a `~speakers` config with positions, from which `~bootServer` builds that
 config's `buffer` before `~reloadSynths`. It must come from `~panLib.makeVbapBuffer` and
 **not** from `VBAPSpeakerArray`'s own `loadToBuffer`, which crashes scsynth: for 2D, `vbap.sc`
 writes 10 floats per speaker set while `VBAP.cpp` reads and strides 6, so the plugin counts more

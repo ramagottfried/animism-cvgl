@@ -70,8 +70,8 @@ s.waitForBoot({
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         0.2.wait;
 
-        speakers = ( ring:   ( nChans: 8, dim: 2, directions: dirsDeg ),
-                     stereo: ( nChans: 2 ) );
+        speakers = ( ring:   ( channels: 8, azim: dirsDeg ),
+                     stereo: ( channels: 2 ) );
         ambi = ( first: ( order: 1 ), third: ( order: 3 ) );
         decoders = (
             ringDec:   ( ambi: \first, speakers: \ring,   kind: \modeMatch, id: 2010 ),
@@ -100,10 +100,10 @@ s.waitForBoot({
         ~eq.("...and it is as wide as the array it serves",
             spkDec[\matrix].numChannels, 8);
 
-        ~ok.("\\panto needs no geometry, so a bare nChans array still decodes",
+        ~ok.("\\panto needs no geometry, so a bare `channels` array still decodes",
             decoders[\stereoDec][\matrix].notNil,
-            "~speakers[\\stereo] has no `directions` -- this is the kind that"
-            ++ " works for the shipped ~speakers[\\main]");
+            "~speakers[\\stereo] has no positions -- this is the kind that"
+            ++ " works for an array declared by width alone");
 
         // ------------------------------------------------------------------
         // 2. encode -- a mono source becomes B-format

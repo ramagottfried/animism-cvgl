@@ -92,7 +92,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. Through a ~decoders config, as ~bootServer does it
         // ------------------------------------------------------------------
-        speakers = ( ring: ( nChans: 8, dim: 2, directions: dirsDeg ) );
+        speakers = ( ring: ( channels: 8, azim: dirsDeg ) );
         ambi = ( third: ( order: 3 ) );
         decoders = (
             imported: ( ambi: \third, speakers: \ring,
@@ -169,7 +169,7 @@ s.waitForBoot({
         // message is captured to a variable first, then asserted on.
         // ------------------------------------------------------------------
         {
-            var msg, missing, noOrder, badRows, wrongOrder, bothWays;
+            var msg, missing, noOrder, badRows, oldKey, wrongOrder, bothWays;
             msg = { |f| try { f.value; "NO ERROR THROWN" } { |e| e.errorString } };
 
             missing = msg.({ ~panLib.hoa.loadMatrix("does_not_exist.scd", nil) });
@@ -181,9 +181,14 @@ s.waitForBoot({
                 noOrder.contains("order"), noOrder);
 
             badRows = msg.({ ~panLib.hoa.loadMatrix("bad_row_count.scd", nil) });
-            ~ok.("rows disagreeing with directions says so, with both counts",
-                badRows.contains("2 matrix rows") and: { badRows.contains("3 directions") },
+            ~ok.("rows disagreeing with positions says so, with both counts",
+                badRows.contains("2 matrix rows")
+                    and: { badRows.contains("3 speaker positions") },
                 badRows);
+
+            oldKey = msg.({ ~panLib.hoa.loadMatrix("bad_old_directions.scd", nil) });
+            ~ok.("the pre-Spat `directions` key names what replaced it",
+                oldKey.contains("azim") and: { oldKey.contains("replaced") }, oldKey);
 
             wrongOrder = msg.({ ~panLib.hoa.decodeMatrix(
                 ( ambi: \first, speakers: \ring, matrixFile: "ring8_o3_allrad.scd" ),
@@ -255,6 +260,6 @@ s.waitForBoot({
         }.value;
 
         ~ok.("scsynth survived the whole suite", live.value);
-        ~report.("hoa matrix import", 36);
+        ~report.("hoa matrix import", 37);
     };
 });

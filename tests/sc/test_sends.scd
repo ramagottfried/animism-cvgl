@@ -38,9 +38,9 @@ s.waitForBoot({
         0.2.wait;
 
         speakers = (
-            main:  ( nChans: 2 ),
-            front: ( nChans: 2 ),
-            house: ( nChans: 4, dim: 2, directions: [-135, -45, 45, 135] )
+            main:  ( channels: 2 ),
+            front: ( channels: 2 ),
+            house: ( channels: 4, azim: [-135, -45, 45, 135] )
         );
         ambi = ( ambiMain: ( order: 1 ) );   // 4 harmonics
 

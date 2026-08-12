@@ -393,7 +393,7 @@ Rules when writing cue code:
   (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`). Positions are
   channel-index units, so `0.5` is centre only on a 2-channel array. `vbap` takes degrees and is
   the only method handling unevenly spaced speakers; it needs a `~speakers` config carrying
-  `directions`. Every method also has an `xGains` form returning the gain array instead of the
+  positions. Every method also has an `xGains` form returning the gain array instead of the
   signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
   ambisonics design. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s

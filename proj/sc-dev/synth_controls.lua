@@ -139,4 +139,9 @@ return {
         ["henon_freq_mode"] = { rate = "control", default = 0.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
+    ["hoaDecode_mainDec"] = {
+        ["in"] = { rate = "control", default = 0.0, channels = 1 },
+        ["out"] = { rate = "control", default = 0.0, channels = 1 },
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
+    },
 }
