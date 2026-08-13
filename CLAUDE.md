@@ -216,6 +216,15 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
 - **`0.exit` is the only reliable way to end a headless run**, and it must be reached — an
   exception inside a `fork` kills the routine silently and the process then hangs until the
   harness timeout, which looks identical to a crash.
+- **`Array:includes` is IDENTITY-based.** Two equal-but-distinct Strings compare `false`, so
+  `["reverb"].includes("reverb")` built from separate literals is `false`. Symbol comparisons are
+  safe because Symbols are interned, which is why this stays hidden until something returns Strings
+  — a test comparing names, say. Use `indexOfEqual`. Measured.
+- **`Buffer.alloc` is asynchronous, so `alloc`-then-`fill` can silently leave zeros.** The `/b_fill`
+  lands on a buffer the server has not created yet and is dropped; the buffer reads as all zeros
+  with no error anywhere. `Buffer.sendCollection(server, values)` does both in one message. This
+  bit the buffer whose entire job was to hold non-zero defaults, and only a test that read the
+  contents back caught it.
 - **A trailing decimal point is not a valid sclang float.** `0.` is legal in Python and C and
   makes sclang reject the *entire file* with `syntax error, unexpected ','` pointing at a line
   that looks fine. It matters because generators produce it: numpy's
@@ -301,9 +310,40 @@ discard a lot on the way — naming, whole mechanisms, options that turned out t
 bought. Without a "decided against" section the next session re-proposes them, and the reasoning has
 to be rebuilt from scratch. `docs/sc-routing-plan.md` has one.
 
+**The plan is the SPEC, and the code is what has to move.** When the two disagree, change the code.
+Editing a plan doc so it matches what was built destroys the only record of what was actually
+agreed — and it is an easy mistake to make while writing up "what landed", because the two edits
+look the same from inside. Notes about a stage as built are for the reasoning and the measurements;
+they are not a place to legitimise a departure.
+
+**Do not change the config API without asking, however obviously better it looks.** Every block in
+`~speakers` / `~sends` / `~renders` / `~nodes` / `~decoders` / `~hardware` was designed before it
+was implemented. An improvement noticed mid-implementation is a proposal, not a decision: raise it,
+in one or two sentences, and wait. Three separate departures had to be unwound in the routing work
+— a whole invented config block among them — and each cost more to remove than asking would have.
+
+**A `~decided against~` row is only as good as the discussion behind it.** Two rows in
+`docs/sc-routing-plan.md` turned out to be inventions written during implementation, and they then
+read as authority for exactly the departures they were rationalising. If a row cannot be traced to
+a discussion, treat it as suspect rather than as settled.
+
 **Then start the implementation in a fresh session**, reading the plan doc rather than the
 discussion. A long design thread is mostly superseded turns, and every later turn pays to re-read
 them. Commit the finished work first, so the new session sees a clean tree and can read the history.
+
+## The two boot scripts
+
+`proj/sc-dev/start_sc_server.scd` is the one that runs; `~/Documents/SuperCollider/start_sc_server_example.scd`
+is the template. They carry the same blocks in the same order and differ only in commentary:
+
+- **The project script stays terse.** Short block markers, no rationale. It is read while working,
+  by someone who already knows what the blocks are.
+- **The example is documentation.** Comments explain *use and function* — what a key does, what a
+  value means, what a caller gets. No changelog entries, no "measured", no "this was wrong once",
+  no stage or deferred-fix references. It reads as a tutorial, not as a record of how it got here.
+
+Reasoning and measurements belong in `docs/*-plan.md` and `CHANGELOG.md`, which is where a reader
+looking for *why* will go.
 
 ## Code style
 
@@ -639,7 +679,7 @@ Rules when writing cue code:
   same as any cue edit.
 - **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
   reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
-  when that is 0 too, which into a rate input is silence or a frozen sample. `auxAmpBuf` unset is
+  when that is 0 too, which into a rate input is silence or a frozen sample. `outAmpBuf` unset is
   worse: every send amplitude reads 0 and the synth is routed nowhere. `spawn` warns for both
   unconditional cases; `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
   param's value comes from and counts the silent ones. A bare `sc_lib.describe("myDef")` shows what

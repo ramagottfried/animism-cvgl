@@ -180,29 +180,37 @@ crashing, which `run.sh` reports as a timeout.
 `probe_vbap.scd` is the by-ear/scope version, deliberately not a `test_` so the glob
 skips it.
 
-`test_sends.scd` — the destination map. A `~sends` entry says what it CARRIES, in one key:
-`speakers: <array>` (feeds, as wide as the array), `hoaOrder: N` (B-format, `(N+1)²`), or a
-plain `chans:`. Both of the first two are **derived** by `packSends`, so a width cannot
-disagree with the thing it describes and restating one throws. Mostly build-time assertions,
-because that is where the errors fire. Covers every `packSends` rejection (an unknown array,
-a restated width, carrying both speaker feeds and B-format, no width at all, a first
-destination with no bus), every `validateSends` rejection (bus overlaps, `inputMatrix` on a
-rendered destination, a private destination inside the hardware range, a speaker array past
-the hardware outs, duplicate names), `packSends` continuing each destination from where the
-previous one ended — including that it repacks rather than treating last boot's assignment as
-a pin — `validateRenders`, and the generated Lua mirror.
+`test_sends.scd` — the bus map. A `~sends` entry says how wide it is and nothing else:
+`chans:`, a number or a **function** resolved at pack time, because the helpers a width derives
+from (`~chansOf`, `~hoaChans`) do not exist while the block is read. What a bus carries is decided
+by whoever writes and reads it, so nothing here can disagree with anything elsewhere. Covers every
+`packSends` rejection, every `validateSends` rejection (overlaps, a destination inside the hardware
+range — every bus is private now that `~hardware` owns the converter channels — duplicate names, a
+zero width), `validateRenders`, and the generated Lua mirror including `def_slots`, which is
+**observed** rather than derived.
 
 `test_receives.scd` — the pull side. A def names the bus it reads
-(`~synthInputWrapper.value(( from: [\reverb] ))`); the bus becomes an `in` control defaulting
-to that destination while the width bakes in, and `chans:`/`order:` read a **prefix** — `order: 1`
-off the order-3 bus is 4 channels, which is why nothing truncates on write. Section 3 is the one
-that matters most: **input gains default to 1**, via an all-ones buffer rather than the zeroed
-null buffer at bufnum 0, because gating a send is the sender's job and a reader should hear what
-it is pointed at. It found a real bug doing so — `Buffer.alloc` is async, so an immediate
-`/b_fill` left the buffer all zeros. Also covers every read that can be wrong (no `from`, an
-unknown destination, `chans` and `order` together, an order on a non-ambisonic bus, reading up,
-reading wider than the bus, summing mismatched widths) and that `validateReaders` observes the
-defs rather than an annotation.
+(`~synthInputWrapper.value(( from: [\reverb] ))`); the bus becomes an `in` control defaulting to
+that destination while the width bakes in, and `chans:`/`order:` read a **prefix** — `order: 1` off
+the order-3 bus is 4 channels, which is why nothing truncates on write. `inAmpBuf` mirrors
+`outAmpBuf`, default included: bufnum 0, so a node that reads a bus declares its level in `~nodes`.
+
+`test_hoa_matrix.scd` — a decoder matrix designed in `python/` on spaudiopy, loaded by
+`~panLib.hoa.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D
+conventions agree to 1.8e-15 up to one scalar of `2*sqrt(pi)`. Also the `--bank` form and
+`~switchDecoder`.
+
+`test_group_clear.scd` — `/g_freeAll` on a parent **deletes** its sub-groups; `/g_deepFree`
+frees synths recursively and leaves every group standing. Both directions, each measured by
+placing a synth in the sub-group *afterwards* and listening — the difference is invisible until
+something tries to use it again. This is what `SuperColliderManager::reset()` rests on.
+
+`test_in_bus.scd` — `In.ar`'s BUS may be a UGen and follows an `/n_set`; its numChannels may not.
+That asymmetry is what the pull side is built on: the width bakes in, the bus stays a control.
+
+`test_solo_decoder.scd` — `~soloDecoder` moves one decoder onto the main bus and MUTES the rest.
+Only the second half is easy to get wrong: repointing without muting sums two decodes into the
+same outs, which sounds like a broken decode rather than like two decoders.
 
 `test_renders.scd` — spatialisation as config. A def offers `dry` / `src` / `placed` and names
 no array, format, method or bus; `~renders[<defName>]` places it. Asserts the dry tap reaching
@@ -211,7 +219,7 @@ only on the config, sub-sources placed and summed, and every way a rendering can
 while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
 method, encoding onto speaker feeds, panning onto a bus with no geometry, a source with no
 position, a width mismatch). Section 4 is structural: the gain folds in **ahead** of the panner,
-counted as consumers of the `auxAmpBuf` lookup — one per sub-source, not one per output channel.
+counted as consumers of the `outAmpBuf` lookup — one per sub-source, not one per output channel.
 
 `test_hoa.scd` — ambisonics end to end: an ambisonic `~sends` destination → `buildDecoders`
 → `encode` → `decode`,
@@ -241,7 +249,7 @@ asserting, because the right balance for a def is a musical judgement. Needs por
 free. Its header carries the three things that silently produce zeros: the meter must be
 at the tail of **group 1** (this server is `clientID` 1, so its default group precedes
 group 1 and `Synth.tail(nil, …)` runs *before* the voices), the meter must be validated
-against a known signal in the same run, and `auxAmpBuf` must be a real buffer or
+against a known signal in the same run, and `outAmpBuf` must be a real buffer or
 `~synthOutputWrapper` routes the voice nowhere by design.
 
 **This directory's cautionary tale.** Getting to that one-line fix took a long detour

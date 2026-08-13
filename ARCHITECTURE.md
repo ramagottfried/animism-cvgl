@@ -583,7 +583,7 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
 (ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
-`~decoders`, `~sends`, `~id_bus_defs`,
+`~decoders`, `~sends`, `~nodes`,
 `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
 `~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
 `~synthOutputWrapper`, `~help` — are *not* project code: `ServerFramework.scd` defines
@@ -692,8 +692,8 @@ its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer
 `<name>Offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which
 into a rate input is silence or a frozen sample rather than a quiet sound: `noiseSynth` without
 `downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
-voice is a DC click. `auxAmpBuf` is the same trap outside the phrase families and total —
-`~synthOutputWrapper` reads every send amplitude with `Index.kr(\auxAmpBuf.kr(0), i)`, where `i` is
+voice is a DC click. `outAmpBuf` is the same trap outside the phrase families and total —
+`~synthOutputWrapper` reads every send amplitude with `Index.kr(\outAmpBuf.kr(0), i)`, where `i` is
 the destination's position in `~sends`, so an unset one routes the synth nowhere at all. `lib/sc.lua` warns at spawn for both unconditional cases — a
 phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `sc_lib.describe(params)`
 prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
@@ -715,7 +715,8 @@ by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
 decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue
 infrastructure, like `~speakers` and the persistent `\reverb`. A B-format bus is simply a `~sends`
-destination declaring `hoaOrder:` — there is no separate container, because order fully determines
+destination whose WIDTH is `(order+1)²` — there is no separate container, and no `hoaOrder` key
+either: order fully determines
 an ambisonic format — and its `chans` is derived, `(order+1)²`. `~decoders` names the nodes;
 `~panLib.hoa.buildDecoders` generates one SynthDef per entry alongside `buildSpeakerBuffers` and
 for the same reason — the decode matrix and the harmonic count bake in at build time — and
@@ -749,11 +750,13 @@ reader should hear what it is pointed at. Nothing annotates who reads a bus — 
 it as each def compiles, so `validateReaders` runs after `~reloadSynths`.
 
 **A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
-`hoaOrder: N` (B-format, width `(N+1)²`), or a plain `chans:` — with the first two derived by
-`~serverFramework.packSends`, so a width cannot disagree with the thing it describes. Mismatches
+a number or a **function** resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`).
+That is all a bus says: what it CARRIES is decided by whoever writes it (a `~renders` entry, a
+`~hardware` wrapper) and whoever reads it (a `~decoders` entry, a def's `~synthInputWrapper`), so
+nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`
-is generated every boot so the Lua `auxAmpBuf` index order cannot drift from the server's — that
+is generated every boot so the Lua `outAmpBuf` index order cannot drift from the server's — that
 order being the **gain slots**: the `inputMatrix` destinations plus every distinct `~renders` name,
 not the raw `~sends` list. `bus:` is optional — `packSends` starts a destination where the previous
 one ended, deterministically, while an explicit `bus:` anchors it and re-bases everything after.

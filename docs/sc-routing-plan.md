@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0–6 have landed; stage 7 has not.**
+that currently name buses. **Stages 0–6 have landed, and every deferred fix. Stage 7 (metering) has not, and is optional.**
 
 ## Why
 
@@ -50,7 +50,20 @@ sent — the decoders and the reverb are untouched until `~groups` exists to nam
 ### Conformed to this document, 2026-08-13
 
 The stage notes below were written while each stage landed, and several record
-**departures from this document that have since been undone**. The boot scripts, the library and
+**departures from this document that have since been undone, plus a few things that no longer
+exist at all**. Read them for the reasoning and the measurements, not as a description of the
+system. Specifically:
+
+| a note may mention | what is actually true |
+|---|---|
+| `~onesBuffer`, "input gains default to ONE" | gone. `inAmpBuf` defaults to bufnum 0 like `outAmpBuf`; a node declares `in:` levels in `~nodes` |
+| `~spawnGroups` | gone. The boot script sends `~groupIDs[\source]` with `/sc/reset` |
+| `auxAmpBuf` | renamed `outAmpBuf` |
+| `~sends` with `speakers:` / `hoaOrder:` / `accepts:` | a bus is a width: `chans:`, a number or a function |
+| `~renders` without `speakers:` / `order:` | the render carries both; the bus has no geometry |
+| `~ambiFormat`, `~sendForSpeakers`, `~id_bus_defs`, `routeOutput`, `~bAuxBusMap` | all gone |
+| azimuth "positive counter-clockwise" | positive CLOCKWISE; 90 is RIGHT |
+ The boot scripts, the library and
 the tests now follow the config above: `~sends` is widths only (`chans:`, a number or a function),
 a render carries its own `speakers:`/`order:`, `~speakers` uses `chans:`, `~decoders` uses
 `from:`/`to:`/`method:`, destinations are named `\mainOut`/`\monOut`, and the blocks appear in the
@@ -482,18 +495,26 @@ came to contradict it.
 
 ## Open
 
-1. **`~nodes` references `\verbOut` before `~renders` defines it.** Harmless, but top-to-bottom
-   reading no longer introduces a name before use.
+1. **`~nodes` references `\verbOut` before `~renders` defines it.** Harmless — names are Symbols
+   resolved at boot — but top-to-bottom reading no longer introduces a name before use.
 2. **The reverb's render entry is a placeholder.** `ring` over 8 speakers wraps where `linear` would
    have dropped the -90 return on nothing, so it is at least correct — but a stereo reverb spread to
    two points of a ring is not a multichannel reverb. That question stays in
    `sc-library-contract-plan.md` item 5.
-3. **Where the clearable-group list lives** once IDs are assigned — pinned like `\source`, or
-   carried in the `/sc/reset` message.
-4. **Stage 2 owes a measurement the suite does not have.** ACN nesting is proved exact for a
-   *single* encode, not across a summing bus — and the whole prefix-reading design rests on
-   truncation commuting with summation. Two voices on the order-3 bus, read 4 channels, against the
-   same two encoded at order 1.
+3. **A MEASUREMENT THE SUITE DOES NOT HAVE, and the prefix design rests on it.** ACN nesting is
+   proved exact for a *single* encode (against spaudiopy, difference 0.0) — but not across a
+   SUMMING bus. Reading channels 0..3 of the order-3 bus is only the scene at first order if
+   truncation commutes with summation, which is true by linearity and has never been measured here.
+   Two voices encoded at order 3 onto one bus, read 4 channels, compared against the same two
+   encoded at order 1. Cheap, and exactly the shape of thing this project has been bitten by.
+4. **Decoders bypass `~renders` entirely.** They write through a plain `out` control, so a decoder's
+   output is neither width-checked by `adaptWidth` nor gain-slotted like every other signal —
+   `startDecoders` checks the width against its `to:` destination, which closes the immediate hole
+   but not the inconsistency. Routing them through `~renders` is a design change, not a fix.
+5. **`/sc/reset` carrying the clearable groups is untested end to end.** The SC side sends it and
+   the C++ side compiles and parses it, but nothing has exercised the app receiving it and
+   re-pointing its clear list — that needs `lua_core` running against a live server. The path is
+   small; it is the one part of stage 6 resting on reading rather than measurement.
 
 ## Settled during stage 1
 

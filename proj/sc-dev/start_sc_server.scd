@@ -169,9 +169,7 @@ m.options.numOutputBusChannels = ~nOuts;
 
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
         
-        
-        
-            ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
+        ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
 
         // load sample library and create lookup table
         ~sampManager = SampleManager(~samplePath, m, 1);
