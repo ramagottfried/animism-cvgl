@@ -17,7 +17,7 @@ s.waitForBoot({
         var fmt, sum0, sum90;
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         0.2.wait;
-        fmt = ( name: \ambi, accepts: \hoa, hoaOrder: 3, chans: 16 );
+        fmt = ( name: \ambi, chans: 16 );
 
         // Section 0: a known answer through this exact path, before trusting
         // any number it produces.

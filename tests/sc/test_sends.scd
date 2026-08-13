@@ -1,28 +1,26 @@
 /*
 ============================================================================
-The destination map: what each bus carries, and where it sits.
+The bus map: a destination is a WIDTH, and nothing else.
 
-`~sends` is a list of destinations. Each says what it CARRIES, in one key, and
-two of the three answers already contain its width:
+`~sends` is a list of buses. Each says how wide it is -- as a number, or as a
+FUNCTION resolved at pack time, because the helpers that answer "how wide is
+the \main array" or "how wide is order 3" do not exist yet while the block is
+being read.
 
-    speakers: \main   feeds for that ~speakers array, as wide as the array
-    hoaOrder: 3       B-format, (order+1)^2 harmonics
-    chans: 2          a plain bus, which has to say
+What a bus CARRIES is not stated here. It is decided by whoever writes to it
+(a ~renders entry, a ~hardware wrapper) and whoever reads it (a ~decoders
+entry, a def's ~synthInputWrapper) -- so nothing here can disagree with
+anything there, because nothing here restates it. That is the property this
+file exists to hold onto.
 
-`inputMatrix: true` marks the buses every voice's dry tap feeds. WHICH signal
-reaches a destination, and how it was placed, is ~renders -- test_renders.scd.
-This file is the map itself: widths derived, buses packed, nothing overlapping,
-and the Lua mirror generated rather than typed.
-
-Everything here needs no audio, and most of it needs no server: these are
-config-level errors, caught before a buffer is allocated or a def compiled,
-because every number here bakes into SynthDefs at build time.
+Everything here is config-level, caught before a buffer is allocated or a def
+compiled, because every number bakes into SynthDefs at build time.
 
 The bug this whole shape exists to kill: the old wrapper wrote one
 speaker-width signal to every send at a fixed spacing of 2, so a voice on a
-4-channel array wrote its reverb send over buses 100..103 and the delay, reading
-102..103, got the back half of it. Section 2 asserts that overlap is now
-impossible to declare.
+4-channel array wrote its reverb send over buses 100..103 and the delay,
+reading 102..103, got the back half of it. Section 2 asserts that overlap is
+now impossible to declare.
 ============================================================================
 */
 
@@ -32,157 +30,124 @@ s.options.numOutputBusChannels = 2;
 
 s.waitForBoot({
     fork {
-        var sends, speakers, renders;
+        var sends, renders;
 
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
         0.2.wait;
 
-        speakers = (
-            main:  ( channels: 2 ),
-            front: ( channels: 2 ),
-            house: ( channels: 4, azim: [-135, -45, 45, 135] )
+        // ~chansOf resolves through ~speakerArray, so the venue has to be set
+        // before a `chans:` function is evaluated at pack time.
+        ~speakers = (
+            main:  ( chans: 2 ),
+            house: ( chans: 4, azim: [-135, -45, 45, 135] )
         );
         sends = ~serverFramework.packSends([
-            ( name: \main,   bus: 0,   speakers: \main ),
-            ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),
-            ( name: \delay,            chans: 2, inputMatrix: true ),
-            ( name: \house,  bus: 200, speakers: \house ),
-            ( name: \ambi,   bus: 300, hoaOrder: 1 )
-        ], speakers);
-        renders = (
-            voice: [ ( name: \main, method: \hoa, to: \ambi ) ]
-        );
+            ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
+            ( name: \house,             chans: { ~chansOf.(\house) } ),
+            ( name: \ambi,              chans: { ~hoaChans.(1) } ),
+            ( name: \reverb,  bus: 100, chans: 2, inputMatrix: true ),
+            ( name: \delay,             chans: 2, inputMatrix: true )
+        ]);
+        renders = ( voice: [ ( name: \encoded, method: \hoa, order: 1, to: \ambi ) ] );
 
         // ------------------------------------------------------------------
-        // 0. Widths are DERIVED from what a destination carries
+        // 0. `chans:` is a number OR a function, resolved at pack time
         // ------------------------------------------------------------------
-        // So the number that decides the bus layout cannot disagree with the
-        // number that decides the harmonic count or the speaker count.
-        ~ok.("the good map passes and every width was derived",
-            sends.collect { |d| d[\chans] } == [2, 2, 2, 4, 4],
+        // The function is the point: ~speakers and ~panLib are not necessarily
+        // loaded when the ~sends block is read, so a width that comes FROM one
+        // of them cannot be a value yet.
+        ~ok.("every width resolved, functions included",
+            sends.collect { |d| d[\chans] } == [2, 4, 4, 2, 2],
             "the harness itself is wrong if this fails. got "
             ++ sends.collect { |d| d[\chans] });
+
+        ~ok.("...and the widths lay the buses out",
+            sends.collect { |d| d[\bus] } == [64, 66, 70, 100, 102],
+            sends.collect { |d| d[\bus] }.asString);
 
         {
             var bad = { |map|
                 var msg = nil;
-                try { ~serverFramework.packSends(map, speakers) }
-                { |e| msg = e.errorString };
+                try { ~serverFramework.packSends(map) } { |e| msg = e.errorString };
                 msg.asString
             };
-            var unknownArray, restated, bothKinds, noWidth, headless;
+            var noWidth, headless, unknownArray;
 
-            unknownArray = bad.([( name: \x, bus: 0, speakers: \mian )]);
-            ~ok.("a destination naming an array ~speakers does not define",
-                unknownArray.contains("~speakers does not define"), unknownArray);
-
-            restated = bad.([( name: \x, bus: 0, speakers: \house, chans: 2 )]);
-            ~ok.("restating a width the array already decides",
-                restated.contains("already decided"),
-                "~speakers[\\house] declares 4. got " ++ restated);
-
-            bothKinds = bad.([( name: \x, bus: 0, speakers: \main, hoaOrder: 1 )]);
-            ~ok.("carrying both speaker feeds and B-format",
-                bothKinds.contains("carries ONE thing"),
-                "a decoder is what turns the second into the first. got "
-                ++ bothKinds);
-
-            noWidth = bad.([( name: \x, bus: 0 )]);
+            noWidth = bad.([( name: \x, bus: 64 )]);
             ~ok.("a destination that says nothing about its width",
-                noWidth.contains("no width"), noWidth);
+                noWidth.contains("no `chans`"), noWidth);
 
             headless = bad.([( name: \x, chans: 2 )]);
             ~ok.("a first destination with no bus has nothing to continue from",
                 headless.contains("nothing for it to continue from"), headless);
+
+            // The function is evaluated here, so a bad array name surfaces here
+            // rather than as a nil width three checks later.
+            unknownArray = bad.([( name: \x, bus: 64, chans: { ~chansOf.(\mian) } )]);
+            ~ok.("a `chans:` function naming an array that does not exist",
+                unknownArray.contains("no array called"), unknownArray);
         }.value;
 
         // ------------------------------------------------------------------
         // 1. `bus` is optional, and packing is idempotent
         // ------------------------------------------------------------------
         {
-            var packed, repacked, reanchored, wide, hoaPacked;
+            var packed, repacked, reanchored;
             var buses = { |map| map.collect { |d| d[\bus] } };
 
             packed = ~serverFramework.packSends([
-                ( name: \main,   bus: 0,   speakers: \main ),
-                ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),
-                ( name: \delay,            chans: 2, inputMatrix: true ),
-                ( name: \ambi,             hoaOrder: 1 )
-            ], speakers);
+                ( name: \a, bus: 64, chans: 2 ),
+                ( name: \b,          chans: 2 ),
+                ( name: \c,          chans: 4 ),
+                ( name: \d,          chans: 2 )
+            ]);
             ~ok.("a destination with no bus starts where the previous one ended",
-                buses.(packed) == [0, 100, 102, 104], buses.(packed).asString);
+                buses.(packed) == [64, 66, 68, 72], buses.(packed).asString);
             ~ok.("...and an explicit bus stays exactly where it was written",
-                (packed[1][\bus] == 100) and: { packed[1][\autoBus].isNil },
+                (packed[0][\bus] == 64) and: { packed[0][\autoBus].isNil },
                 "an anchor is not something to repack");
-
-            // the point of the whole thing: change one width, everything after
-            // it moves, and nothing had to be hand-edited
-            wide = ~serverFramework.packSends([
-                ( name: \main,   bus: 0,   speakers: \main ),
-                ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),
-                ( name: \house,            speakers: \house ),
-                ( name: \delay,            chans: 2, inputMatrix: true )
-            ], speakers);
-            ~ok.("a wider destination pushes everything after it along",
-                buses.(wide) == [0, 100, 102, 106], buses.(wide).asString);
-
-            hoaPacked = ~serverFramework.packSends([
-                ( name: \main,     bus: 0, speakers: \main ),
-                ( name: \ambi,             hoaOrder: 3 ),
-                ( name: \tail,             chans: 2 )
-            ], speakers);
-            ~ok.("hoaOrder derives chans -- 3 -> 16",
-                hoaPacked.collect { |d| d[\chans] } == [2, 16, 2],
-                hoaPacked.collect { |d| d[\chans] }.asString);
-            ~ok.("...and the derived widths lay the buses out",
-                buses.(hoaPacked) == [0, 2, 18], buses.(hoaPacked).asString);
 
             // an anchor RE-BASES what follows -- that is how a group of
             // destinations gets its own region
             reanchored = ~serverFramework.packSends([
-                ( name: \head,   bus: 100, chans: 2 ),
-                ( name: \a,                chans: 2 ),
-                ( name: \b,                chans: 2 ),
-                ( name: \anchor, bus: 200, chans: 2 ),
-                ( name: \c,                chans: 2 )
-            ], speakers);
+                ( name: \a, bus: 64,  chans: 2 ),
+                ( name: \b,           chans: 2 ),
+                ( name: \c, bus: 200, chans: 2 ),
+                ( name: \d,           chans: 2 )
+            ]);
             ~ok.("an explicit bus re-bases everything packed after it",
-                buses.(reanchored) == [100, 102, 104, 200, 202],
+                buses.(reanchored) == [64, 66, 200, 202],
                 buses.(reanchored).asString);
 
             // idempotent: a second ~bootServer.() must repack, not treat the
             // first pass's assignment as an anchor
-            repacked = ~serverFramework.packSends(packed, speakers);
+            repacked = ~serverFramework.packSends(packed);
             ~ok.("re-packing an already-packed map is stable",
-                buses.(repacked) == [0, 100, 102, 104], buses.(repacked).asString);
+                buses.(repacked) == [64, 66, 68, 72], buses.(repacked).asString);
 
-            packed[2][\chans] = 4;
-            repacked = ~serverFramework.packSends(packed, speakers);
+            packed[1][\chans] = 8;
+            repacked = ~serverFramework.packSends(packed);
             ~ok.("...but a changed width DOES repack on the next boot",
-                buses.(repacked) == [0, 100, 102, 106],
+                buses.(repacked) == [64, 66, 74, 78],
                 "an auto-assigned bus must not survive as an anchor, or a"
                 ++ " re-boot keeps the stale layout. got " ++ buses.(repacked));
         }.value;
 
         // ------------------------------------------------------------------
-        // 2. validateSends -- the map, checked before anything is built
+        // 2. validateSends -- checked before anything is built
         // ------------------------------------------------------------------
-        // Each of these is a map that USED to be expressible and produce a
-        // wrong sound rather than an error. Sequenced, never nested: sclang
-        // discards a pending call frame when an exception is thrown and caught
-        // deep inside an argument, so the result of every `bad.(...)` lands in a
-        // variable before it is asserted on.
+        // Sequenced, never nested: sclang discards a pending call frame when an
+        // exception is thrown and caught deep inside an argument, so the result
+        // of every `bad.(...)` lands in a variable before it is asserted on.
         {
             var bad = { |map|
                 var msg = nil;
                 try { ~serverFramework.validateSends(s,
-                    ~serverFramework.packSends(map, speakers)) }
-                { |e| msg = e.errorString };
+                    ~serverFramework.packSends(map)) } { |e| msg = e.errorString };
                 msg.asString
             };
-            var good, overlap, matrixOnRendered, inHardware, pastOutputs, dupName;
-            var empty;
+            var good, overlap, inHardware, dupName, empty, zeroWide;
 
             good = bad.(sends);
             ~ok.("the good map passes", good == "nil", "got " ++ good);
@@ -196,32 +161,24 @@ s.waitForBoot({
                 "this exact overlap is what a 4-channel voice used to write."
                 ++ " got " ++ overlap);
 
-            // A matrix bus takes every voice's UNPLACED tap, which is the one
-            // thing a speaker array or a B-format bus must never receive.
-            matrixOnRendered = bad.([
-                ( name: \x, bus: 0, speakers: \main, inputMatrix: true )
-            ]);
-            ~ok.("inputMatrix on a rendered destination is caught",
-                matrixOnRendered.contains("Drop one"), matrixOnRendered);
-
-            inHardware = bad.([( name: \reverb, bus: 2, chans: 2 )]);
-            ~ok.("a private destination inside the hardware range is caught",
+            // EVERY destination is private now: ~hardware owns the converter
+            // channels in both directions, and its wrappers are the only synths
+            // that name one.
+            inHardware = bad.([( name: \x, bus: 0, chans: 2 )]);
+            ~ok.("a destination inside the hardware range is caught",
                 inHardware.contains("hardware range"),
-                "bus 2 is a hardware input here, written every block. got "
-                ++ inHardware);
-
-            pastOutputs = bad.([( name: \house, bus: 0, speakers: \house )]);
-            ~ok.("a speaker array running past the hardware outs is caught",
-                pastOutputs.contains("hardware output"),
-                "4 channels on a 2-output device. got " ++ pastOutputs);
+                "the converter patch owns everything below. got " ++ inHardware);
 
             dupName = bad.([
-                ( name: \main, bus: 0,   speakers: \main ),
+                ( name: \main, bus: 64,  chans: 2 ),
                 ( name: \main, bus: 100, chans: 2 )
             ]);
             ~ok.("two destinations with one name are caught",
                 dupName.contains("two destinations"),
-                "Lua addresses a slot by name. got " ++ dupName);
+                "everything else addresses a bus by name. got " ++ dupName);
+
+            zeroWide = bad.([( name: \x, bus: 64, chans: 0 )]);
+            ~ok.("a width of zero is caught", zeroWide.contains("chans"), zeroWide);
 
             empty = bad.([]);
             ~ok.("an empty map is caught", empty.contains("~sends is empty"), empty);
@@ -241,11 +198,11 @@ s.waitForBoot({
             };
             var nowhere, dup, noName, orphans;
 
-            nowhere = bad.(( voice: [( name: \main, to: \nowhere )] ), [\voice]);
+            nowhere = bad.(( voice: [( name: \a, to: \nowhere )] ), [\voice]);
             ~ok.("a rendering writing to a destination that does not exist",
                 nowhere.contains("not a ~sends destination"), nowhere);
 
-            dup = bad.(( voice: [( name: \a, to: \ambi ), ( name: \a, to: \main )] ),
+            dup = bad.(( voice: [( name: \a, to: \ambi ), ( name: \a, to: \mainOut )] ),
                 [\voice]);
             ~ok.("two renderings of one def sharing a name",
                 dup.contains("two renderings"),
@@ -267,33 +224,35 @@ s.waitForBoot({
         // 4. The Lua mirror is generated, not typed
         // ------------------------------------------------------------------
         // The slot list is NOT the ~sends list: it is the inputMatrix
-        // destinations plus every distinct ~renders name. \main and \ambi
-        // receive only placed signals, so neither has a slot of its own.
+        // destinations plus every distinct ~renders name. A bus that only ever
+        // receives placed signals has no slot of its own.
         {
             var path = PathName.tmp +/+ "test_send_map.lua";
             var text;
             ~serverFramework.writeSendMap(path, sends,
                 ( reverb: ( id: 2000 ) ),
                 ( mainDec: ( id: 2010, defName: \hoaDecode_mainDec ) ),
-                renders);
+                renders, ( source: 1500, fx: 1600 ));
             text = File.readAllString(path);
 
             ~ok.("the map names every gain slot in order",
                 text.contains("[\"reverb\"] = 1")
-                    and: { text.contains("[\"main\"] = 3") },
+                    and: { text.contains("[\"encoded\"] = 3") },
                 "auxAmpBuf is indexed by POSITION -- one entry out of step and a"
                 ++ " cue's reverb level becomes its delay level");
             ~ok.("...and reports the count mix() pads against",
                 text.contains("total_slots = 3"), text);
             ~ok.("...and which slots each def can address",
-                text.contains("[\"voice\"] = { \"main\", \"reverb\", \"delay\" }"),
+                text.contains("[\"voice\"] = { \"encoded\", \"reverb\", \"delay\" }"),
                 text);
-            ~ok.("...and carries node IDs, including generated decoders",
+            ~ok.("...and the group map, so Lua need not mirror those IDs",
+                text.contains("[\"source\"] = 1500"), text);
+            ~ok.("...and node IDs, including generated decoders",
                 text.contains("[\"reverb\"] = { id = 2000 }")
                     and: { text.contains("[\"mainDec\"] = { id = 2010") });
             File.delete(path);
         }.value;
 
-        ~report.("destination map", 29);
+        ~report.("bus map", 25);
     };
 });

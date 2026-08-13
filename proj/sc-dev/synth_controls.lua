@@ -7,7 +7,7 @@ return {
         ["damping"] = { rate = "control", default = 0.20000000298023, channels = 1 },
         ["mix"] = { rate = "control", default = 1.0, channels = 1 },
         ["gain"] = { rate = "control", default = 2.0, channels = 1 },
-        ["in"] = { rate = "control", default = 100.0, channels = 1 },
+        ["in"] = { rate = "control", default = 90.0, channels = 1 },
         ["inAmpBuf"] = { rate = "control", default = 1024.0, channels = 1 },
         ["posL"] = { rate = "control", default = 90.0, channels = 1 },
         ["posR"] = { rate = "control", default = -90.0, channels = 1 },
@@ -142,7 +142,7 @@ return {
         ["henon_freq_mode"] = { rate = "control", default = 0.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
-    ["hoaDecode_monitorDec"] = {
+    ["hoaDecode_monDec"] = {
         ["in"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = 0.0, channels = 1 },
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },
@@ -152,7 +152,7 @@ return {
         ["out"] = { rate = "control", default = 0.0, channels = 1 },
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },
     },
-    ["hwOut_main"] = {
+    ["hwOut_mainOut"] = {
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },
         ["mute"] = { rate = "control", default = 0.0, channels = 1 },
     },

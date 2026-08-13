@@ -8,6 +8,46 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-13 — Conformed to `docs/sc-routing-plan.md`
+
+The routing work landed in stages, and several of those stages departed from the plan without
+being asked about. They are now conformed to it — the plan is the spec, and where a stage note in
+that document disagrees with its config block, the config is right.
+
+**Breaking, throughout the boot script.**
+
+```supercollider
+~speakers = ( main: ( chans: 8, azim: [...] ) );              // chans:, was channels:
+~sends    = [ ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),
+              ( name: \ambi,             chans: { ~hoaChans.(3) } ) ];
+~renders  = ( noiseSynth: [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ] );
+~decoders = ( mainDec: ( from: \ambi, speakers: \main, to: \mainOut,
+                         method: \modeMatch, group: \decode ) );
+```
+
+- **A `~sends` destination is a WIDTH and nothing else.** `chans:` is a number or a **function**
+  resolved at pack time — the helpers a width derives from do not exist while the block is read.
+  `speakers:` and `hoaOrder:` are gone from a destination; what a bus carries is decided by whoever
+  writes and reads it, so nothing in `~sends` can disagree with anything elsewhere.
+- **The render carries the geometry**: `speakers:` for the panning methods, `order:` for `\hoa`.
+- **`~speakers` uses `chans:`**, not `channels:`. An old config gets a named migration error.
+- **`~decoders` uses `from:` / `to:` / `method:`**, replacing `ambi:` / implicit output / `kind:`.
+  A decoder now names the destination it writes rather than having it looked up.
+- **Destinations are `\mainOut` / `\monOut`**, distinct from the `~speakers` names they serve.
+- **The settings blocks are in the plan's order**: `~hardware`, `~speakers`, `~sends`, `~groups`,
+  `~synthList`, `~nodes`, `~renders`, `~decoders`. `~groups` gained `\master`.
+- **IDs are assigned**, not written: `~nodes`, `~hardware` and `~decoders` entries take an optional
+  `id:` and get one in name order otherwise, exported either way.
+
+An ambisonic bus's ORDER is now derived from its width by `~panLib.hoa.orderFromChans` — a width
+that is not `(order+1)²` was never B-format. `~ambiFormat` and `~sendForSpeakers` are gone with the
+keys they read; `~chansOf` and `~hoaChans` are new.
+
+**Cue change:** `mix{ main = ... }` becomes `mix{ encoded = ... }`, since the render every voice
+uses is now named `\encoded`. `noiseSynth` additionally carries `\mainFlat` and `\mainRound` — two
+renderings to one bus, as a proof of concept that they get two gain slots and crossfade. No cue
+uses those.
+
 ## 2026-08-13 — Spatialisation leaves the SynthDefs: `~renders`
 
 **Breaking, in the boot script and in every SynthDef.** A def no longer names a speaker array, an

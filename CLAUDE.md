@@ -504,30 +504,30 @@ Rules when writing cue code:
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
   per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.
-- **A `~sends` destination says what it CARRIES, in one key** — `speakers: \main` (feeds, width
-  from the array), `hoaOrder: N` (B-format, width `(N+1)²`), or a plain `chans: N`. The first two
-  are **derived** by `packSends`, so a width cannot disagree with the thing it describes, and
-  restating one throws. `inputMatrix: true` marks the buses every voice's dry tap feeds — declared
-  once on the bus rather than per synth, so a rig-wide effect send is one line and no def edit; it
-  is exclusive with the other two, because a matrix bus takes *unplaced* signals.
-  `~serverFramework.validateSends` checks the whole map at boot (overlaps, hardware ranges) and
-  `validateRenders` checks every rendering is attached to something real. `proj/*/sc_send_map.lua`
-  is **generated** every boot — never hand-edit it, and never restate a bus number `~sends` owns.
-  **`bus:` is optional**: omitted, a destination starts where the previous one ended
-  (deterministic, so numbers are stable across boots); given, it anchors that destination and
-  re-bases everything after it. `tests/sc/test_sends.scd`.
+- **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
+  resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
+  is derived from do not exist yet while the block is read. What a bus *carries* is decided by
+  whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
+  entry, a def's `~synthInputWrapper`) — so nothing in `~sends` can disagree with anything
+  elsewhere, because nothing in `~sends` restates it. `inputMatrix: true` marks the buses every
+  voice's dry tap feeds. **Every destination is private**: `~hardware` owns the converter channels
+  in both directions and its wrappers are the only synths that name one. `bus:` is optional and
+  anchors what follows. `tests/sc/test_sends.scd`.
+- **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`
+  for `\linear`/`\ring`/`\vbap`, `order:` for `\hoa`. Then `adaptWidth` insists the result fits
+  the bus, which is the only cross-check needed.
 - **`mix{}` addresses gain SLOTS, not sends.** A slot is an `inputMatrix` destination or a
   *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
   its own, because the renderings writing to it each have one. Two renderings to one destination
   get two names and so crossfade rather than sum. The generated map exports `slot_map` /
   `total_slots` / `def_slots`; `mix()`'s signature is unchanged.
-- **An ambisonic bus is a `~sends` destination, not a separate container.** It declares
-  `hoaOrder: N` and its `chans` is derived. There is no `~ambi`: order fully determines an
+- **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width
+  like any other bus (`chans: { ~hoaChans.(3) }`); its ORDER is derived from that width by
+  `~panLib.hoa.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
   ambisonic format, so a second set of names discriminated nothing. (`~speakers` stays separate
   precisely because it does not have that property — `house` and `subs` can be the same width and
   utterly different things, so there the **name** carries what the width cannot.) Read one with
-  `~ambiFormat.(\name)`, which resolves the destination and asserts it is ambisonic; read its
-  order through `~panLib.hoa.orderOf`, never `cfg[\hoaOrder]` directly.
+  `~sendNamed.(\name)` and read its order with `~panLib.hoa.orderFromChans`.
   **A lower-order consumer READS A PREFIX of the bus; nothing truncates on write.** ACN is
   order-nested, so the first 4 channels of an order-3 signal *are* the order-1 signal (measured
   against spaudiopy at exactly 0.0) — and because encoding is linear and buses sum, those 4
@@ -600,11 +600,9 @@ Rules when writing cue code:
 - **Every name typed by hand goes through a guard that throws.** `~speakerArray.(\main)` reports
   `~speakers has no array called \mian. Known: [...]` where a bare `~speakers[\mian]` returns nil
   and surfaces later as `~panLib` reporting "no speaker config passed" — a message that suggests
-  the array you meant and hides that the fault is the name. Same shape: `~ambiFormat.(\name)`
-  (resolves a `~sends` destination and asserts it declares `hoaOrder`), `~sendNamed.(\name)`, and
-  `~sendForSpeakers.(\array)` — which is the *only* way to ask "where does this array's feed live"
-  (renamed from `~sendFor`, which matched on the departed `accepts:`). Since stage 1 no def in
-  `synths/` names any of them: `~renders` does, and `validateRenders` checks it at boot.
+  the array you meant and hides that the fault is the name. Same shape: `~sendNamed.(\name)`, and
+  `~chansOf.(\array)` / `~hoaChans.(order)`, the two helpers a `chans:` function calls. No def in
+  `synths/` names any of them: the config does, and `validateRenders` checks it at boot.
 - **What a boot script must provide is declared, not documented.**
   `~serverFramework.requirements` lists every setting `lib/` reads, what it is for, and whether
   it is `\required` / `\default` / `\optional` / `\written`; `~bootServer` checks it *before*

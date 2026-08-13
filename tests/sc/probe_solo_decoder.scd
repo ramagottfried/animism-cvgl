@@ -17,14 +17,14 @@ s.waitForBoot({
         (lib +/+ "ServerFramework.scd").load;
         0.2.wait;
 
-        ~speakers = ( main:    ( channels: 8, azim: [0,45,90,135,180,225,270,315] ),
-                      monitor: ( channels: 2, azim: [30, -30] ) );
-        ~sends = [ ( name: \main,    bus: 0, accepts: \main,    chans: 8 ),
+        ~speakers = ( main:    ( chans: 8, azim: [0,45,90,135,180,225,270,315] ),
+                      monitor: ( chans: 2, azim: [30, -30] ) );
+        ~sends = [ ( name: \main,    bus: 0, chans: 8 ),
                    // anchored above the hardware range, as the boot script does
-                   ( name: \ambi,   bus: 100, accepts: \hoa,     hoaOrder: 3 ),
-                   ( name: \monitor,         accepts: \monitor, chans: 2 ) ];
-        ~decoders = ( mainDec:    ( ambi: \ambi, speakers: \main,    kind: \modeMatch,  id: 2010 ),
-                      monitorDec: ( ambi: \ambi, speakers: \monitor, kind: \projection, id: 2011 ) );
+                   ( name: \ambi,   bus: 100, chans: 16 ),
+                   ( name: \monitor,         chans: 2 ) ];
+        ~decoders = ( mainDec:    ( from: \ambi, speakers: \main,    method: \modeMatch,  id: 2010 ),
+                      monitorDec: ( from: \ambi, speakers: \monitor, method: \projection, id: 2011 ) );
         ~serverFramework.packSends(~sends);
         ~serverFramework.validateSends(s, ~sends, ~speakers);
         ~panLib.hoa.buildDecoders(s, ~decoders, ~speakers, ~sends);

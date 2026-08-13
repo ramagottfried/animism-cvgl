@@ -38,12 +38,15 @@ s.waitForBoot({
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
         0.2.wait;
 
-        speakers = ( main: ( channels: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ) );
+        speakers = ( main: ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ) );
+        ~speakers = speakers;   // ~chansOf resolves through ~speakerArray
+        // Widths only. The ambisonic bus says 16 and nothing else; "which order
+        // is that" is derived by orderFromChans when a read asks for one.
         sends = ~serverFramework.packSends([
-            ( name: \main,   bus: 0,   speakers: \main ),
-            ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),
-            ( name: \ambi,             hoaOrder: 3 )
-        ], speakers);
+            ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
+            ( name: \reverb,  bus: 100, chans: 2, inputMatrix: true ),
+            ( name: \ambi,              chans: { ~hoaChans.(3) } )
+        ]);
 
         // The default inAmpBuf, exactly as ~bootServer allocates it. It bakes
         // into every def below, so it has to exist before any of them build.
@@ -169,8 +172,9 @@ s.waitForBoot({
                 "order is the ambisonic spelling of a width. got " ++ both);
 
             notAmbi = readErr.({ ( from: [\reverb], order: 1 ) });
-            ~ok.("an order on a bus that carries no harmonics",
-                notAmbi.contains("not ambisonic"), notAmbi);
+            ~ok.("an order on a bus whose width is no order at all",
+                notAmbi.contains("not"),
+                "2 channels is not (order+1)^2. got " ++ notAmbi);
 
             tooHigh = readErr.({ ( from: [\ambi], order: 5 ) });
             ~ok.("reading a bus at a HIGHER order than it carries",
@@ -194,7 +198,12 @@ s.waitForBoot({
         // records what it read as each def compiled, which is why ~bootServer
         // validates readers AFTER ~reloadSynths. One statement, so no drift.
         {
-            var unread = ~serverFramework.validateReaders(sends, (), []);
+            // A destination is read three ways now: a ~hardware.out wrapper
+            // carries it to the converter, a ~decoders entry names it as its
+            // `from:`, or a def did In.ar on it -- which routeInput recorded
+            // above, as each def compiled.
+            var hardware = ( out: [ ( from: \mainOut, startCh: 0 ) ] );
+            var unread = ~serverFramework.validateReaders(sends, (), [], hardware);
             ~ok.("a destination a def actually read is not reported unread",
                 unread.includes(\reverb).not,
                 "sections 0-4 above read \\reverb and \\ambi. got "
@@ -202,8 +211,8 @@ s.waitForBoot({
 
             ~ok.("...while one nothing has read still is",
                 ~serverFramework.validateReaders(
-                    sends ++ [( name: \orphan, bus: 900, chans: 2 )], (), [])
-                    == [\orphan],
+                    sends ++ [( name: \orphan, bus: 900, chans: 2 )], (), [],
+                    hardware) == [\orphan],
                 "a voice can send there and the signal is dropped");
         }.value;
 

@@ -24,7 +24,7 @@ s.options.memSize = 8192 * 32;
 s.waitForBoot({
     fork {
         var n = 0, recRMS, live, loudest, gains, dirsDeg;
-        var speakers, ambi, fmt, decoders, spkDec, enc;
+        var speakers, ambi, fmt, busOf, decoders, spkDec, enc;
 
         // Record a multichannel graph straight into a buffer and return per
         // channel RMS. No Out.ar, no In.ar, no node ordering to get wrong.
@@ -70,20 +70,32 @@ s.waitForBoot({
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         0.2.wait;
 
-        speakers = ( ring:   ( channels: 8, azim: dirsDeg ),
-                     stereo: ( channels: 2 ) );
-        // Ambisonic formats are ~sends DESTINATIONS declaring hoaOrder -- there
-        // is no separate container, because order fully determines the format.
-        ambi = [ ( name: \first, bus: 100, accepts: \hoa, hoaOrder: 1, chans: 4 ),
-                 ( name: \third, bus: 200, accepts: \hoa, hoaOrder: 3, chans: 16 ) ];
-        fmt = { |n| ambi.detect { |d| d[\name] == n } };
+        speakers = ( ring:   ( chans: 8, azim: dirsDeg ),
+                     stereo: ( chans: 2 ) );
+        // A ~sends destination is a WIDTH and nothing else. "Which order does
+        // this bus carry" is derived from that width, by orderFromChans -- the
+        // bus never declares it, because a width that is not (order+1)^2 was
+        // never B-format anyway.
+        ambi = [ ( name: \first, bus: 100, chans: 4 ),
+                 ( name: \third, bus: 200, chans: 16 ) ];
+        // The config an ENCODE takes is built from a ~renders entry's `order:`,
+        // not from the bus -- a ~sends destination is a width. Derived from that
+        // width here so the fixture cannot encode at an order the bus cannot
+        // hold, which is exactly the check routeRenders' adaptWidth performs.
+        fmt = { |n|
+            ( hoaOrder: ~panLib.hoa.orderFromChans(
+                ambi.detect { |d| d[\name] == n }[\chans], n) )
+        };
+        busOf = { |n| ambi.detect { |d| d[\name] == n } };
         decoders = (
-            ringDec:   ( ambi: \first, speakers: \ring,   kind: \modeMatch, id: 2010 ),
-            stereoDec: ( ambi: \first, speakers: \stereo, kind: \panto,     id: 2011 )
+            ringDec:   ( from: \first, speakers: \ring,   method: \modeMatch, id: 2010 ),
+            stereoDec: ( from: \first, speakers: \stereo, method: \panto,     id: 2011 )
         );
 
-        ~eq.("order 1 is 4 harmonics", ~panLib.hoa.nHarm(fmt.(\first)), 4);
-        ~eq.("order 3 is 16", ~panLib.hoa.nHarm(fmt.(\third)), 16);
+        ~eq.("4 harmonics is order 1",
+            ~panLib.hoa.orderFromChans(busOf.(\first)[\chans], \first), 1);
+        ~eq.("16 is order 3",
+            ~panLib.hoa.orderFromChans(busOf.(\third)[\chans], \third), 3);
 
         ~ok.("buildDecoders returns one def name per entry",
             ~panLib.hoa.buildDecoders(s, decoders, speakers, ambi).asArray.sort
@@ -173,7 +185,7 @@ s.waitForBoot({
         // Compared against order 1 on the SAME array, rather than against a
         // threshold someone once read off this machine.
         {
-            var dec3 = ( d: ( ambi: \third, speakers: \ring, kind: \modeMatch, id: 2012 ) );
+            var dec3 = ( d: ( from: \third, speakers: \ring, method: \modeMatch, id: 2012 ) );
             var g1, g3;
             ~panLib.hoa.buildDecoders(s, dec3, speakers, ambi);
             s.sync;
@@ -203,7 +215,7 @@ s.waitForBoot({
 
             // beamShape/match are ATK's, and different settings must produce
             // different matrices -- otherwise the config keys are decorative
-            energy = ( ambi: \first, speakers: \ring, kind: \modeMatch,
+            energy = ( from: \first, speakers: \ring, method: \modeMatch,
                        beamShape: \energy, match: \energy );
             ~panLib.hoa.decodeMatrix(energy, speakers, ambi);
             ~ok.("beamShape/match reach the decoder design",
@@ -252,22 +264,23 @@ s.waitForBoot({
             };
             var noOrder, notBuilt, noGeometry, badKind;
 
-            noOrder = msg.({ ~panLib.hoa.nHarm(( x: 1 )) });
-            ~ok.("a config with no hoaOrder says so",
-                noOrder.contains("hoaOrder"), noOrder);
+            noOrder = msg.({ ~panLib.hoa.orderFromChans(7, \odd) });
+            ~ok.("a width that is no order at all says so",
+                noOrder.contains("not"),
+                "7 is not (order+1)^2 for any order. got " ++ noOrder);
 
             notBuilt = msg.({ ~panLib.hoa.decode(nil, ( )) });
             ~ok.("decoding before buildDecoders points at buildDecoders",
                 notBuilt.contains("buildDecoders"), notBuilt);
 
             noGeometry = msg.({ ~panLib.hoa.decodeMatrix(
-                ( ambi: \first, speakers: \stereo, kind: \modeMatch ),
+                ( from: \first, speakers: \stereo, method: \modeMatch ),
                 speakers, ambi) });
             ~ok.("a geometry-less array with a geometry-needing kind names \\panto",
                 noGeometry.contains("panto"), noGeometry);
 
             badKind = msg.({ ~panLib.hoa.decodeMatrix(
-                ( ambi: \first, speakers: \ring, kind: \bogus ),
+                ( from: \first, speakers: \ring, method: \bogus ),
                 speakers, ambi) });
             ~ok.("an unknown kind lists the real ones",
                 badKind.contains("modeMatch"), badKind);

@@ -37,25 +37,29 @@ s.waitForBoot({
         0.2.wait;
 
         speakers = (
-            main:  ( channels: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
-            front: ( channels: 2 )
+            main:  ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+            front: ( chans: 2 )
         );
+        // Widths only -- a bus states how wide it is and nothing about what it
+        // carries. `chans:` may be a function, resolved at pack time.
         sends = ~serverFramework.packSends([
-            ( name: \main,     bus: 0,   speakers: \main ),
+            ( name: \mainOut,  bus: 64,  chans: 8 ),
             ( name: \reverb,   bus: 100, chans: 2, inputMatrix: true ),
             ( name: \delay,              chans: 2, inputMatrix: true ),
-            ( name: \ambi,               hoaOrder: 3 ),
-            ( name: \frontOut,           speakers: \front )
-        ], speakers);
+            ( name: \ambi,               chans: 16 ),
+            ( name: \frontOut,           chans: 2 )
+        ]);
         // VBAP bakes a speaker buffer into the def at build time, so the arrays
         // need theirs before anything below compiles -- the same ordering rule
         // ~bootServer follows.
         ~panLib.buildSpeakerBuffers(s, speakers);
         s.sync;
 
+        // The RENDER carries the geometry -- `order:` for an encode, `speakers:`
+        // for a panning method. The bus it writes to is only a width.
         renders = (
-            voice:  [ ( name: \main, method: \hoa, to: \ambi ) ],
-            spread: [ ( name: \main, method: \vbap, to: \main ) ]
+            voice:  [ ( name: \main, method: \hoa,  order: 3,        to: \ambi ) ],
+            spread: [ ( name: \main, method: \vbap, speakers: \main, to: \mainOut ) ]
         );
 
         // Build a def whose body is just the wrapper, under a given def NAME --
@@ -119,7 +123,7 @@ s.waitForBoot({
         ~ok.("a def offering only a dry tap feeds every inputMatrix destination",
             buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
                 == ["reverb", "delay"],
-            "and nothing else -- \\main and \\ambi take placed signals only");
+            "and nothing else -- \\mainOut and \\ambi take placed signals only");
 
         ~ok.("...and a def offering NO dry tap feeds none of them",
             buildDef.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) })
@@ -154,7 +158,7 @@ s.waitForBoot({
             // whole stage exists for.
             vbapFed = buildDef.(\spread, { ( src: ( sig: DC.ar(0.1), pos: 45 ) ) });
             ~ok.("...and the same offer VBAPs onto the ring when config says so",
-                vbapFed == ["main->main"],
+                vbapFed == ["main->mainOut"],
                 "no edit to the def -- only ~renders changed. got "
                 ++ vbapFed.asString);
         }.value;
@@ -188,12 +192,12 @@ s.waitForBoot({
                 ++ " got " ++ noEntry);
 
             badDest = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
-                nil, ( voice: [( name: \main, method: \hoa, to: \nowhere )] ));
+                nil, ( voice: [( name: \main, method: \hoa, order: 3, to: \nowhere )] ));
             ~ok.("a rendering writing to a destination that does not exist",
                 badDest.contains("not a ~sends destination"), badDest);
 
             badMethod = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
-                nil, ( voice: [( name: \main, method: \pan2, to: \ambi )] ));
+                nil, ( voice: [( name: \main, method: \pan2, order: 3, to: \ambi )] ));
             ~ok.("a method that is not one of the four",
                 badMethod.contains("which is not"), badMethod);
 
@@ -201,14 +205,16 @@ s.waitForBoot({
             // replaces the old "a signal rendered for one array reached
             // another's buses" error -- caught earlier, from the config.
             notAmbi = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
-                nil, ( voice: [( name: \main, method: \hoa, to: \main )] ));
-            ~ok.("encoding onto a destination carrying speaker feeds",
-                notAmbi.contains("not ambisonic"), notAmbi);
+                nil, ( voice: [( name: \main, method: \hoa, to: \ambi )] ));
+            ~ok.("an encode that declares no order:",
+                notAmbi.contains("no `order:`"),
+                "the bus states a width, so the render has to say what it"
+                ++ " produces. got " ++ notAmbi);
 
             noGeometry = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
                 nil, ( voice: [( name: \main, method: \vbap, to: \reverb )] ));
-            ~ok.("panning onto a destination that carries no speaker array",
-                noGeometry.contains("no geometry"), noGeometry);
+            ~ok.("a panning method that declares no speakers:",
+                noGeometry.contains("no `speakers:`"), noGeometry);
 
             noPos = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1) ) ) });
             ~ok.("a source with no position, for a method that needs one",
@@ -224,7 +230,7 @@ s.waitForBoot({
                     wrongWidth.contains("\\main") }, wrongWidth);
 
             ~ok.("...and says to read a PREFIX rather than write a narrow copy",
-                wrongWidth.contains("read a prefix"),
+                wrongWidth.contains("READ a prefix"),
                 "ACN is order-nested, so a lower-order consumer reads channels"
                 ++ " 0..3 of this same bus. got " ++ wrongWidth);
 

@@ -92,13 +92,19 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. Through a ~decoders config, as ~bootServer does it
         // ------------------------------------------------------------------
-        speakers = ( ring: ( channels: 8, azim: dirsDeg ) );
-        ambi = [ ( name: \third, bus: 200, accepts: \hoa, hoaOrder: 3, chans: 16 ) ];
-        fmt = { |n| ambi.detect { |d| d[\name] == n } };
+        speakers = ( ring: ( chans: 8, azim: dirsDeg ) );
+        ambi = [ ( name: \third, bus: 200, chans: 16 ) ];
+        // The config an ENCODE takes comes from a ~renders `order:`, not from
+        // the bus -- a ~sends destination is a width. Derived from that width,
+        // which is what routeRenders effectively does.
+        fmt = { |n|
+            ( hoaOrder: ~panLib.hoa.orderFromChans(
+                ambi.detect { |d| d[\name] == n }[\chans], n) )
+        };
         decoders = (
-            imported: ( ambi: \third, speakers: \ring,
+            imported: ( from: \third, speakers: \ring,
                         matrixFile: "ring8_o3_allrad.scd", id: 2020 ),
-            builtIn:  ( ambi: \third, speakers: \ring, kind: \modeMatch, id: 2021 )
+            builtIn:  ( from: \third, speakers: \ring, method: \modeMatch, id: 2021 )
         );
 
         ~ok.("buildDecoders makes a def for a matrixFile entry too",
@@ -192,15 +198,14 @@ s.waitForBoot({
                 oldKey.contains("azim") and: { oldKey.contains("replaced") }, oldKey);
 
             wrongOrder = msg.({ ~panLib.hoa.decodeMatrix(
-                ( ambi: \first, speakers: \ring, matrixFile: "ring8_o3_allrad.scd" ),
-                speakers, [( name: \first, bus: 100, accepts: \hoa,
-                             hoaOrder: 1, chans: 4 )]) });
+                ( from: \first, speakers: \ring, matrixFile: "ring8_o3_allrad.scd" ),
+                speakers, [( name: \first, bus: 100, chans: 4 )]) });
             ~ok.("a matrix built for another order says which to regenerate at",
                 wrongOrder.contains("--order"), wrongOrder);
 
             bothWays = msg.({ ~panLib.hoa.decodeMatrix(
-                ( ambi: \third, speakers: \ring,
-                  matrixFile: "ring8_o3_allrad.scd", kind: \modeMatch ),
+                ( from: \third, speakers: \ring,
+                  matrixFile: "ring8_o3_allrad.scd", method: \modeMatch ),
                 speakers, ambi) });
             ~ok.("giving both matrixFile and kind is refused, not silently ranked",
                 bothWays.contains("drop one"), bothWays);
@@ -222,7 +227,7 @@ s.waitForBoot({
             (bankA.matrix.asArray.flat - bankB.matrix.asArray.flat).abs.maxItem > 0.01,
             "the bank returned the same matrix for allrad and sad");
 
-        bankCfg = ( ambi: \third, speakers: \ring,
+        bankCfg = ( from: \third, speakers: \ring,
                     matrixFile: "ring8_bank.scd", matrixKey: \allrad, id: 2030 );
         ~panLib.hoa.decodeMatrix(bankCfg, speakers, ambi);
         ~ok.("a ~decoders entry can name a key out of a bank",

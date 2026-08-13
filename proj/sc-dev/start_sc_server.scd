@@ -29,14 +29,12 @@ See ARCHITECTURE.md section 9 dev notes.
 (
 
 // ==========================================================================
-// PROJECT SETTINGS -- everything specific to this project, in one place.
-//
-// Nothing below this block is project configuration: ~reloadSynths,
-// ~writeControls, ~watchSynths and ~help are all defined by ServerFramework.scd
-// and read these settings at call time. Change what this project *is* here;
-// change how a server boots in ServerFramework.scd.
+// PROJECT SETTINGS -- paths and ports first, then the routing blocks.
 // ==========================================================================
 
+// `var` FIRST, before every other statement in the file: sclang compiles a file
+// as one function body, and a declaration after any statement makes it discard
+// the whole file silently -- no error, no output, exit 0.
 var udpPort = 9999;    // << make sure this matches the config.json for send to from lua
 var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
@@ -54,59 +52,61 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
 // Where designed decoder matrices live, and where ~writeVenue exports the room.
-// Declared here rather than left to its default because lib/ READS it: an
-// undeclared setting is invisible in this block, which is the one place the
-// project is supposed to be described. tools/audit_globals.py fails if lib/
-// reads a global no boot script sets.
 ~venueDir = ~libPath +/+ "../venue";
 
-// 8-channel surround test rig.
-//
-// The device does NOT have to have 8 outputs. scsynth boots whatever it is
-// asked for -- measured at 2, 8 and 64 on a 2-channel built-in output, all of
-// which start cleanly -- and simply allocates buses the hardware never reads.
-// So an 8-channel piece can be worked on at a stereo desk; ~bootServer calls
-// ~serverFramework.checkOutputChannels and warns which channels are inaudible,
-// rather than refusing.
-//
-// Back to a genuinely stereo setup: set this to 2 and give ~speakers.main an
-// `azim` pair, or drop its positions entirely.
-~nOuts = 8; // n.b. for now assuming that granubuf outputs the same n chans as main outs
+// 8-channel surround test rig. The device does NOT have to have 8 outputs:
+// scsynth boots whatever it is asked for -- measured at 2, 8 and 64 on a
+// 2-channel built-in output -- and simply allocates buses the hardware never
+// reads. ~bootServer warns which channels are inaudible rather than refusing.
+~nOuts = 8;
 
-// -------------------------------- PANNING --------------------------------
-// This block is the VENUE -- the rooms this project can play in. WHICH of them
-// an instrument plays through, and how, is the ~renders block further down: a
-// SynthDef no longer names a speaker array, an ambisonic format or a panning
-// method, so the same def can be VBAP'd across a house rig in one piece and
-// encoded to B-format in another.
-//
-// The methods a ~renders entry can name (lib/PanLib.scd, wrapped by
-// ~serverFramework.renderMethods):
-//
-//   \linear   a LINE of channels, no wraparound, amplitude-preserving
-//   \ring     a RING of EQUIDISTANT speakers, equal-power (PanAz)
-//   \vbap     explicit speaker angles -- the only method handling UNEVEN
-//             spacing. Needs a ~speakers config with positions (azim etc).
-//   \hoa      spherical harmonics. Writes to an ambisonic destination; a
-//             decoder turns it into speaker feeds.
-//
-// POSITIONS ARE DEGREES, for every method -- 0 straight ahead, positive
-// counter-clockwise, the same convention ~speakers is written in. They have to
-// be method-independent now that this config picks the method: a channel-index
-// position would silently change meaning the moment a piece re-routed an
-// instrument. \linear and \ring convert internally.
-//
-// Channel counts and speaker bufnums bake in when a SynthDef compiles, so
-// changing anything here is ~reloadSynths.() at minimum.
+// Re-run ~reloadSynths/~writeControls on every save. Set false for a show: the
+// cost is not the polling (~80us/s) but that saving a SynthDef rewrites
+// synth_controls.lua, which reloads the cue and resets cueTime.
+~autoWatchSynths = true;
 
-// SPEAKER ARRAYS, by name. A ~sends destination carries feeds for one of them
-// (`speakers: \main`), and a ~renders entry reaches an array by naming that
-// destination -- so two instruments can play through different arrays with
-// different methods, decided here rather than in their SynthDef files.
+// ==========================================================================
+// PROJECT SETTINGS -- everything specific to this project, in one place.
 //
-//   channels  how many channels this array has. Required.
-//   POSITIONS in IRCAM Spat's naming -- one key per array, flat and interleaved,
-//             angles in DEGREES, distances in metres:
+// The blocks below read top to bottom. Names are Symbols resolved at boot, so
+// forward references between them are fine: ~hardware names a ~sends
+// destination declared after it, and ~renders names one too.
+//
+// The through-line: a SynthDef names NONE of this. It offers a source and a
+// position, and reads a bus by name. Where that goes, how it is placed, which
+// speakers it ends on and which converter channel it leaves by are all decided
+// here, per piece -- so the same def follows the piece rather than the piece
+// following the def.
+// ==========================================================================
+
+// 1. THE CONVERTER PATCH -- the only place hardware channel numbers appear,
+// and the generated wrappers are the only synths that touch them. Everything
+// else writes to a private bus and never knows where the room is patched, so
+// moving the rig to different converter channels is one number here.
+//
+//   out.from  a ~sends destination, carried OUT to `startCh`..
+//   in.to     a ~sends destination, filled FROM input channel `startCh`..
+//
+// The width comes from the destination, so it is stated once. Each wrapper gets
+// a lagged `gain` and an instant `mute`, and NO gains buffer -- an unset buffer
+// reads bufnum 0 and every gain is zero, which here is the whole rig, silent,
+// with no error. IDs are assigned and exported, so Lua can mute a stream.
+~hardware = (
+    out: [ ( from: \mainOut, startCh: 0 ) ],       // -> outs 0..7
+
+    // The stereo monitor feed, if the interface has the channels for it:
+    // , ( from: \monOut, startCh: 8 )             // -> outs 8..9
+
+    in:  [ ( to:   \liveIn,  startCh: 0 ) ]        // ins 0..1 ->
+);
+
+// 2. THE ROOM -- geometry, and nothing else. Independent of the patch above:
+// the same array moves to different converter channels at a different venue
+// without its geometry changing.
+//
+//   chans     how many channels this array has. Required.
+//   POSITIONS in IRCAM Spat's naming -- one key per array, flat and
+//             interleaved, angles in DEGREES, distances in metres:
 //
 //               azim: [a, ...]        just angles, the common case
 //               ad:   [a, d, ...]     azimuth + distance
@@ -114,336 +114,172 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //               xy:   [x, y, ...]     cartesian, x front, y left
 //               xyz:  [x, y, z, ...]  + z up
 //
-// Azimuth 0 is straight ahead, positive counter-clockwise (so 90 is LEFT).
-// Everything is 3D: elevation and z are zero unless you say otherwise, and there
-// is no `dim` key -- VBAP's ring-vs-dome distinction is derived from whether any
-// elevation is non-zero, so it cannot contradict the positions beside it.
-// Positions are what VBAP and the geometry-based decoders need; ~bootServer
-// turns them into a VBAP `buffer` before the synths compile.
+// Azimuth 0 is straight ahead, currently positive counter-clockwise (so 90 is
+// LEFT) -- see the deferred fix in docs/sc-routing-plan.md; it is due to become
+// positive clockwise. Everything is 3D: elevation and z are zero unless set,
+// and VBAP's ring-vs-dome choice is derived from the positions rather than
+// declared, so it cannot contradict them.
 //
-// Read these as ~speakers[\name], NOT ~speakers.name -- a real method wins over
-// the key, so an array called `pair` or `front` would return something else.
+// Read these with ~speakerArray.(\name), which throws naming the known arrays;
+// a bare ~speakers[\mian] returns nil and surfaces somewhere else entirely.
 ~speakers = (
-    // The test rig: 8 speakers on an even ring, speaker 0 straight ahead,
-    // counter-clockwise. Even spacing means `ring` (PanAz) works on it as well
-    // as `vbap`, and 8 speakers is enough for ambisonics to actually resolve
-    // azimuth -- which two never was.
-    main: ( channels: ~nOuts,
-            azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+    // The test rig: 8 speakers on an even ring, speaker 0 straight ahead. Even
+    // spacing means `ring` (PanAz) works as well as `vbap`, and 8 speakers is
+    // enough for ambisonics to actually resolve azimuth -- which two never was.
+    main:    ( chans: ~nOuts,
+               azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
 
-    // A conventional stereo pair, for the monitor decode below. Its buses are
-    // PRIVATE (see ~sends): \main owns the hardware outs, so this is a feed to
-    // record or route, not something the desk plays. To actually listen on it,
-    // set ~nOuts = 2 and give this destination bus 0 instead of \main.
-    monitor: ( channels: 2, azim: [30, -30] )
+    // A conventional stereo pair, for the monitor decode below.
+    monitor: ( chans: 2, azim: [30, -30] )
 
-    // , house: ( channels: 4, azim: [-135, -45, 45, 135] )      // uneven: VBAP
-    // , subs:  ( channels: 2, ad: [-90, 3.5, 90, 3.5] )         // with distance
-    // , dome:  ( channels: 4, aed: [0, 30, 2,  90, 30, 2,       // with elevation
-    //                               180, 30, 2,  270, 30, 2] )
-    // , front: ( channels: 2 )                                  // no geometry
+    // , house: ( chans: 4, azim: [-135, -45, 45, 135] )       // uneven: VBAP
+    // , subs:  ( chans: 2, ad: [-90, 3.5, 90, 3.5] )          // with distance
+    // , dome:  ( chans: 4, aed: [0, 30, 2,  90, 30, 2,        // with elevation
+    //                            180, 30, 2,  270, 30, 2] )
+    // , front: ( chans: 2 )                                   // no geometry
 );
 
-// AMBISONIC BUSES are NOT declared here. They are ~sends destinations that
-// declare `hoaOrder:` -- see the OUTPUT DESTINATIONS block below. There is no
-// separate container, because order fully determines an ambisonic format: any
-// order-3 ACN/N3D signal is interchangeable with any other, so a second set of
-// names discriminated nothing. (Speaker arrays are different, and that is why
-// ~speakers survives: `house` and `subs` can be the same width and utterly
-// different things, so the NAME carries information the width does not.)
+// 3. INTERNAL BUSES -- every bus a signal can be written to. NO bus numbers
+// except the first anchor, and all of them private: ~hardware owns the
+// converter channels in both directions, so nothing here may sit in the
+// hardware range.
+//
+// A destination states a WIDTH and nothing else. What it CARRIES is decided by
+// whoever writes to it (a ~renders entry, a ~hardware wrapper) and whoever
+// reads it (a ~decoders entry, a def's ~synthInputWrapper) -- so nothing here
+// can disagree with anything there, because nothing here restates it.
+//
+//   chans        a number, or a FUNCTION resolved at pack time. A function
+//                because the helpers that answer "how wide is \main" or "how
+//                wide is order 3" do not exist yet while this block is read.
+//   inputMatrix  every voice's dry tap feeds this one -- the effect sends.
+//                Declared once here rather than per synth, so adding a rig-wide
+//                send is one line and no SynthDef edit; a def opts out by not
+//                offering a `dry` tap, which is how the reverb avoids feeding
+//                the bus it reads.
+//   bus          optional: a destination without one starts where the previous
+//                ended. An explicit bus ANCHORS it and re-bases what follows.
+//                The first entry needs one, above the hardware range.
+//
+// The auxAmpBuf INDEX ORDER is NOT this list -- it is the gain slots: the
+// inputMatrix destinations here, then every distinct ~renders name.
+~sends = [
+    ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
+    ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
+    ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
+    ( name: \reverb,           chans: 2, inputMatrix: true ),   // -> 90..91
+    ( name: \delay,            chans: 2, inputMatrix: true ),   // -> 92..93
+    ( name: \aux1,             chans: 2, inputMatrix: true ),   // -> 94..95
+    ( name: \aux2,             chans: 2, inputMatrix: true ),   // -> 96..97
+    ( name: \liveIn,           chans: 2 )                       // -> 98..99
+];
 
-// DECODERS -- one persistent node per entry, reading a B-format bus and writing
-// a ~speakers array. Several may read the same bus.
+// 4. EXECUTION ORDER -- ORDER ONLY, this routes nothing. It decides what runs
+// before what, which is what makes a decoder hear the voices that encoded and
+// a master processor hear both.
 //
-//   ambi/speakers  which ambisonic ~sends destination (by its `name`, and it
-//                  must declare hoaOrder) and which ~speakers array, by name
-//   kind           \panto      even ring derived from `channels`; needs no positions
-//                  \modeMatch  mode matching over the array's positions
-//                  \projection projection (sampling) decode
-//                  \directions basic per-direction decode
-//                  \diametric  Gerzon diametric, for opposing pairs
-//   beamShape      \basic (default), \energy, \controlled
-//   match          \amp (default), \rms, \energy
-//   orientation    \panto only: \flat or \point
-//   radius         speaker distance in metres. Adds HoaNFCtrl ahead of the
-//                  decode -- the radial half of the panning law, where the
-//                  matrix is the angular half. Omitted, no filters are added.
-//   matrixFile     INSTEAD of kind: load a matrix designed outside SC, in the
-//                  SuperCollider repo's python/ toolkit (spaudiopy). That is
-//                  where AllRAD lives -- the standard decoder for irregular and
-//                  horizontal-only arrays, which ATK has no equivalent for --
-//                  along with the plots for choosing between candidates.
-//                  Relative to ~venueDir. Giving both matrixFile and kind is an
-//                  error, not a precedence rule. See python/README.md.
-//   matrixKey      which decoder, when matrixFile is a --bank holding several
-//                  candidates for the same array. Audition them in the room with
-//                  ~switchDecoder.(\<name>, \<key>) -- rebuilds that one def and
-//                  respawns its node, a ~50ms dip, nothing else touched.
-//   id             fixed node ID, for /n_set from Lua
-//   def            optional: use this hand-written SynthDef instead of a
-//                  generated one (a subs decoder wanting a crossover, say)
-//
-// ATK's own HOA-2D-Decoding guide uses beamShape: \energy, match: \energy for
-// horizontal arrays, and applies HoaNFCtrl. The defaults here are ATK's
-// (\basic/\amp); set them per decoder.
-//
-// Built before the synths compile: the matrix and harmonic count bake in at
-// SynthDef build time, so a change here is ~reloadSynths.() at minimum.
-~decoders = (
-    // \modeMatch rather than a matrixFile so this boots with no generated file
-    // to depend on. For the ring, an AllRAD decoder localises noticeably tighter
-    // (rE 0.915 against 0.857 at order 3) -- design a bank and switch to it:
-    //
-    //   cd ~/Documents/SuperCollider/python
-    //   uv run python design_decoder.py --from-scd <this file> --array main \
-    //       --order 3 --bank
-    //   then:  matrixFile: "main_bank.scd", matrixKey: \allrad   (drop `kind`)
-    //   and live:  ~switchDecoder.(\mainDec, \epad)
-    mainDec: ( ambi: \ambi, speakers: \main, kind: \modeMatch, id: 2010,
-               group: \decode ),
-
-    // A SECOND decoder on the same B-format bus -- which is the point of
-    // decoding per venue rather than per voice: one encode, several renders.
-    // This one is a stereo monitor/record feed.
-    //
-    // Be clear about what it can and cannot do. Two speakers cannot resolve
-    // azimuth from B-format -- measured, and the reason ~decoders shipped empty
-    // while this was a stereo rig: a swept source comes out at an identical
-    // level either side while the bus behind it moves correctly. So this is a
-    // DOWNMIX, useful for checking balance, levels and mono compatibility, not
-    // for judging placement. Judge placement on \main.
-    //
-    // \projection over the pair's actual positions rather than \panto, which
-    // would derive an even ring from `channels` and put the two speakers at 0
-    // and 180 degrees instead of the +/-30 they are declared at.
-    //
-    // To LISTEN on it, as an alternative to the 8-channel decode:
-    //     ~soloDecoder.(\monitorDec)   // stereo downmix on outs 0..1
-    //     ~soloDecoder.(\mainDec)      // back to the ring
-    // That points the soloed decoder at bus 0 and mutes the others in one go.
-    // Repointing without muting would sum two decodes into the same outs.
-    monitorDec: ( ambi: \ambi, speakers: \monitor, kind: \projection, id: 2011,
-                  group: \decode )
-);
-
-// ------------------------------ EXECUTION ORDER --------------------------
-// An ORDERED LIST of group names. It routes nothing -- it decides only what
-// runs before what, which is what makes the decoders hear the voices that
-// encoded and the reverb's return reach the same block as everything else.
-//
-//   \name -> id   PINS that group's ID. \source is pinned because the CVGL app
-//                 has to agree with it: it clears that group on startup and its
-//                 clears that group on startup. It no longer mirrors the ID in
-//                 config.json -- ~spawnGroups below sends it with /sc/reset.
+//   \name -> id   PINS that group's ID. \source is pinned because the app
+//                 clears that group and needs a value before /sc/reset arrives.
 //   \name         gets an ID assigned in list order.
 //
 // Reading a LATER group's bus with In.ar gets SILENCE, not last block's signal
 // (measured) -- so post-processing adds a bus rather than reading backwards.
 // Spawned fx run after \source, never in it: inside it they are ordered by
 // creation time, so one spawned before a voice would read a cleared bus.
-//
-// Created as children of group 1, in this order. Not at the root, because the
-// app still asserts `/g_new 1500 0 1` when it repairs a missing voice group --
-// that moves in stage 6 of docs/sc-routing-plan.md.
-~groups = [ \hwIn, \source -> 1500, \fx, \decode, \hwOut ];
+~groups      = [ \hwIn, \source -> 1500, \fx, \decode, \master, \hwOut ];
 
-// Which of those the APP may empty on reset -- the spawnable regions. Named
-// rather than derived: "the group with nothing persistent in it" would be a
-// rule living in code and invisible here, and it would break the moment a
-// spawnable region legitimately held something.
-//
-// Sent to the app with /sc/reset, so config.json does not mirror these IDs.
+// ...and which of those the APP may EMPTY on reset -- the spawnable regions.
+// Named rather than derived: "the group with nothing persistent in it" would be
+// a rule living in code and invisible here. Sent with /sc/reset, so config.json
+// does not mirror these IDs.
 ~spawnGroups = [ \source ];
 
-// Kept as the name the rest of this file and the app's config use for the
-// spawnable group; it is now just \source's pinned ID, stated once.
-~voiceGroupID = 1500;
-
-// Which SynthDefs to load, in this order. A def missing from this list is not
-// loaded at boot and not watched for edits either.
+// 5. SYNTHS TO LOAD -- load order, and what SynthWatcher watches. A def missing
+// from this list is not loaded at boot and not watched for edits either.
 ~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth];
 
-// Re-run ~reloadSynths/~writeControls on every save (started at the end of
-// ~bootServer). Set false for a show: the cost is not the polling (~80us/s) but
-// that saving a SynthDef rewrites synth_controls.lua, which reloads the cue and
-// resets cueTime -- fine while building, not something to risk mid-piece.
-~autoWatchSynths = true;
-
-// ---------------------------- CONVERTER PATCH ----------------------------
-// The ONLY place hardware channel numbers appear, and the generated wrappers
-// are the only synths that touch them. Everything else -- every voice, every
-// decoder, every fx -- writes to a private bus and never knows where the room
-// is patched, so moving the rig to different converter channels is one number
-// here with no ~speakers, ~renders or SynthDef touched.
+// 6. PERSISTENT INSTANCES -- the long-lived synths. IDs assigned and exported,
+// addressed by name.
 //
-//   from     a ~sends destination, by name. It must be PRIVATE: a wrapper that
-//            read a bus inside the hardware range would read the same channels
-//            it writes.
-//   startCh  the first hardware channel it lands on. Two wrappers may not
-//            overlap -- they would sum into the same outputs.
-//   id       fixed node ID, so Lua can set `gain` or `mute` on a stream.
-//
-// Each wrapper gets a lagged `gain` and an instant `mute`, and NO gains buffer:
-// an unset buffer reads bufnum 0 and every gain is zero, which on a voice is
-// one silent voice and here would be the whole rig, with no error.
-~hardware = (
-    out: [ ( from: \main, startCh: 0, id: 2100 )       // 64..71 -> outs 0..7
-
-           // The stereo monitor feed, if the interface has channels for it:
-           // , ( from: \monitor, startCh: 8, id: 2101 )   // -> outs 8..9
-    ],
-
-    // The way in. `to` names the destination the live signal lands on, and
-    // its width decides how many channels are taken -- \liveIn is 2 wide, so
-    // this is channels 0..1. On the built-in input that is the microphone.
-    //
-    // HARDWARE INPUTS ARE NOT BUSES 0.. -- they sit above the outputs, and the
-    // wrapper does that arithmetic so nothing else has to.
-    in:  [ ( to: \liveIn, startCh: 0, id: 2110 ) ]     // ins 0..1 -> 126..127
+//   group  a ~groups name. Required: "where does this run" has no default worth
+//          guessing, and it is what decides what this node can hear.
+//   out    levels for this node's RENDERINGS, by gain-slot name. WITHOUT THIS
+//          THE NODE IS SILENT -- auxAmpBuf defaults to the zeroed null buffer,
+//          so every render gain reads 0. Measured: the reverb's return was
+//          silent exactly this way.
+//   in     levels for what it READS, by ~sends name. Optional -- inAmpBuf
+//          already defaults to all ones, so a reader hears what it points at.
+~nodes = (
+    reverb: ( group: \fx, in: ( reverb: 1.0 ), out: ( verbOut: 1.0 ) )
 );
 
-// -------------------------- OUTPUT DESTINATIONS --------------------------
-// Every bus a signal can be written to. A destination says what it CARRIES, in
-// ONE key, and two of the three answers already contain its width:
+// 7. HOW EACH SYNTH REACHES A BUS -- every entry names itself and its
+// destination, no defaults. The name is the mix{} slot name. Synth files know
+// none of this. No `method:` means write through unchanged.
 //
-//   speakers: \main   feeds for that ~speakers array -- as wide as the array is,
-//                     and the only kind allowed to sit on the hardware outs
-//   hoaOrder: 3       B-format: (order+1)^2 harmonics, so 1 -> 4, 3 -> 16.
-//                     Nothing hears it until a ~decoders entry renders it.
-//   chans: 2          a plain bus, which has to say how wide it is
+//   name      what this rendering is called, and its gain slot. Two renderings
+//             to one bus get two names, so they CROSSFADE rather than sum.
+//   method    \linear | \ring | \vbap | \hoa
+//   speakers  which ~speakers array, for the geometric methods
+//   order     which ambisonic order, for \hoa
+//   to        a ~sends destination, by name
 //
-// `inputMatrix: true` marks the buses EVERY voice's dry tap feeds -- the effect
-// sends. Declared once here rather than listed per synth, so adding a rig-wide
-// send is one line and no SynthDef edit; a def opts out simply by not offering a
-// `dry` tap, which is how the reverb avoids feeding itself. What stays per voice
-// is the LEVEL, through auxAmpBuf.
-//
-// The auxAmpBuf INDEX ORDER is NOT this list any more -- it is the gain slots:
-// the inputMatrix destinations here, then every distinct ~renders name. A
-// destination that only ever receives placed signals (\main, \ambi) has no slot
-// of its own, because the renderings writing to it each have one.
-// sc_send_map.lua is generated from that on every boot.
-//
-// `bus` is optional: a destination without one starts where the previous ended
-// (previous bus + previous chans). An explicit `bus:` anchors that destination
-// and re-bases everything after it. The first entry needs one.
-//
-// Nothing here says who READS a destination -- that is derived. A destination
-// carrying speaker feeds is read by the HARDWARE, an ambisonic one by whichever
-// ~decoders entry names it as its `ambi:` source, and anything else by a
-// a def that does In.ar on it -- which routeInput records as the def compiles,
-// so nothing has to be annotated here. A destination read by none of those
-// three routes is warned about at boot -- voices can write to it and the
-// signal is dropped.
-~sends = [
-    ( name: \main,   bus: 64,  speakers: \main ),                 // -> 64..71, PRIVATE
-    ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),     // anchors the private
-                                                                  // block. FreeVerb2 is a
-                                                                  // true stereo reverb
-    ( name: \delay,            chans: 2, inputMatrix: true ),     // -> 102, NO READER YET
-    ( name: \aux1,             chans: 2, inputMatrix: true ),     // -> 104, NO READER YET
-    ( name: \aux2,             chans: 2, inputMatrix: true ),     // -> 106, NO READER YET
-
-    // The B-format bus every encoded voice writes to and ~decoders.mainDec
-    // reads. No `chans`: it is derived from hoaOrder, so the two cannot
-    // disagree. Order 3 over the 8-speaker ring -- a ring resolves order N with
-    // 2N+1 sectoral harmonics, so 8 speakers carry 3rd order comfortably. Fewer
-    // than three speakers cannot resolve azimuth from B-format at all
-    // (measured), which is why this stayed absent on a stereo rig.
-    //
-    // An effect wanting FIRST order off this same encode does NOT get its own
-    // narrower destination: it reads the first 4 channels of this bus. Encoding
-    // is linear and buses sum, so those 4 channels already are the whole scene
-    // at first order -- no second write per voice, and no gain slot spent. What
-    // that costs is per-voice wetness, which makes such an effect an insert
-    // rather than a send; one that genuinely needs per-voice wetness gets its
-    // own destination and its own ~renders entry encoding at that order.
-    ( name: \ambi,             hoaOrder: 3 ),                     // -> 108..123
-
-    // Where ~decoders.monitorDec writes. A speaker destination may sit in the
-    // private range -- validateSends only insists the HARDWARE range holds
-    // nothing but speaker feeds, not the reverse -- so this is legal and silent
-    // until something reads it.
-    ( name: \monitor,          speakers: \monitor ),              // -> 124..125
-
-    // Where the converter patch puts the live input. Nothing reads it yet, so
-    // validateReaders warns about it -- which is correct: a bus written and
-    // never read drops what arrives on it.
-    ( name: \liveIn,           chans: 2 )                     // -> 126..127
-];
-
-// ------------------------------- RENDERS ---------------------------------
-// How each SynthDef's source reaches a bus. This is the block that used to live
-// inside the SynthDef files, and moving it here is the point: a def offers a
-// source and a position, and this says how that source is placed and where it
-// lands. The same def now follows the piece rather than the piece following it.
-//
-//   name      what this rendering is called. It IS the mix{} gain slot, so
-//             `mix{ main = 1.0 }` in a cue sets the level of every rendering
-//             called \main. Two renderings to one destination get two names and
-//             so CROSSFADE rather than sum.
-//   method    \linear | \ring | \vbap | \hoa. Omitted, the def's signal is
-//             written through unchanged, which needs it to already be the
-//             destination's width.
-//   to        a ~sends destination by name. It supplies the geometry: a \hoa
-//             render needs a destination declaring hoaOrder, the others need
-//             one carrying a ~speakers array. Nothing is restated here, so
-//             nothing here can disagree with it.
-//
-// A def missing from this map places nothing -- it can still feed the matrix
-// sends with its dry tap, and validateRenders warns about the reverse (an entry
-// for a def ~synthList never loads).
+// POSITIONS ARE DEGREES for every method -- they have to be method-independent
+// once this block picks the method, or re-routing an instrument would silently
+// change what its pan values mean.
 ~renders = (
-    // All four voices encode, and ~decoders.mainDec renders the result onto the
-    // ring. To hear one of them panned STRAIGHT to the speakers instead, with no
-    // decoder in between, point it at \main and give it a method with geometry:
-    //     noiseSynth: [ ( name: \main, method: \vbap, to: \main ) ]
-    // One or the other, never both at once: \main and a decoded \ambi land on
-    // the same speakers, so a def rendering to both is heard twice.
-    noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ],
-    sineSlider: [ ( name: \main, method: \hoa, to: \ambi ) ],
-    bufPlayer:  [ ( name: \main, method: \hoa, to: \ambi ) ],
-    granubuf:   [ ( name: \main, method: \hoa, to: \ambi ) ],
+    // Two renderings to one bus, as a proof of concept: same source, two
+    // panning laws, two gain slots, so a cue can crossfade between them.
+    // Neither is used by the cues -- \encoded is what they set.
+    noiseSynth: [
+        ( name: \mainFlat,  method: \linear, speakers: \main, to: \mainOut ),
+        ( name: \mainRound, method: \vbap,   speakers: \main, to: \mainOut ),
+        ( name: \encoded,   method: \hoa,    order: 3,        to: \ambi    )
+    ],
+    sineSlider: [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
+    bufPlayer:  [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
+    granubuf:   [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
 
     // The reverb RETURN. \ring rather than \linear because a return at -90 has
     // to wrap around the circle, and linear has no wraparound -- it would land
     // on nothing. Still a placeholder musically: a stereo reverb spread to two
-    // points of a ring is not a multichannel reverb, and that question is open
-    // (docs/sc-library-contract-plan.md item 5).
-    reverb:     [ ( name: \verbOut, method: \ring, to: \main ) ]
+    // points of a ring is not a multichannel reverb.
+    reverb:     [ ( name: \verbOut, method: \ring, speakers: \main, to: \mainOut ) ]
 );
 
-
-// ---------------------------- PERSISTENT INSTANCES -----------------------
-// The long-lived synths -- the fx, anything that is not a spawned voice. Each
-// says which ~groups group it runs in and what its gain vectors hold.
+// 8. AMBISONIC DECODING -- one persistent node per entry, reading a B-format
+// bus and writing speaker feeds. Several decoders may read one bus, which is
+// the point of decoding per venue: one encode, several renders.
 //
-//   group  a ~groups name. Required -- "where does this run" has no default
-//          worth guessing, and it is what decides what this node can hear.
-//   out    levels for this node's RENDERINGS, by gain-slot name (a ~renders
-//          name, or an inputMatrix destination). WITHOUT THIS THE NODE IS
-//          SILENT: auxAmpBuf defaults to bufnum 0, the zeroed null buffer, so
-//          every render gain reads 0. Measured -- the reverb's return was
-//          silent exactly this way before ~nodes existed.
-//   in     levels for what it READS, by ~sends name. Optional: inAmpBuf already
-//          defaults to all ones, so a reader hears what it is pointed at.
-//   id     a fixed node ID, so Lua can address it without knowing a dynamic
-//          one. Assigned in name order if absent, and exported either way.
+//   from      the ~sends destination it reads. Its WIDTH gives the order.
+//   speakers  which ~speakers array it renders for
+//   to        the ~sends destination it writes
+//   method    \panto (even ring from `chans`, needs no positions), \modeMatch,
+//             \projection, \directions, \diametric
+//   matrixFile  INSTEAD of method: a matrix designed in the python/ toolkit,
+//             relative to ~venueDir. Both is an error, not a precedence rule.
+//   matrixKey which decoder, when matrixFile is a --bank of candidates
+//   group     which ~groups group the node runs in
+//   id        fixed node ID, assigned if absent
 //
-// The BUSES are not here and never were: ~sends owns those, ~receives-side
-// lookups resolve them, and two statements of one bus number is how they drift.
-~nodes = (
-    reverb: ( group: \fx, id: 2000, out: ( verbOut: 1.0 ) ),
+// Built before the synths compile: the matrix and harmonic count bake in when
+// a def compiles, so a change here is ~reloadSynths.() at minimum.
+~decoders = (
+    mainDec: ( from: \ambi, speakers: \main,    to: \mainOut,
+               method: \modeMatch,  group: \decode ),
 
-    // Reserved: an ID and a place in the order, for a delay that does not
-    // exist yet. Nothing starts it -- there is no \delay SynthDef.
-    delay:  ( group: \fx, id: 2001 )
+    // A SECOND decoder on the same B-format bus -- a stereo monitor/record
+    // feed. Two speakers cannot resolve azimuth from B-format (measured), so
+    // this is a DOWNMIX for checking balance and mono compatibility, not for
+    // judging placement. Judge placement on \main.
+    monDec:  ( from: \ambi, speakers: \monitor, to: \monOut,
+               method: \projection, group: \decode )
 );
 
 // What this project adds to the shared ~help.() banner: rows in the table,
 // then closing lines. The generic rows live in ServerFramework.printHelp.
 ~helpExtraRows = [
-    ["m.sendMsg(\"/g_deepFree\", ~voiceGroupID)", "panic: free voices, KEEP the fx"]
+    ["m.sendMsg(\"/g_deepFree\", ~groupIDs[\\source])", "panic: free voices, KEEP the fx"]
 ];
 ~helpFooters = [
     "more, incl. panic notes:  quick_cmds.scd"
@@ -514,7 +350,7 @@ m.options.numOutputBusChannels = ~nOuts;
         // hardware ranges. Both come FIRST, before a buffer is allocated or a
         // def compiled, because everything below reads these numbers and a bad
         // map should cost a boot rather than a rehearsal.
-        ~serverFramework.packSends(~sends, ~speakers);
+        ~serverFramework.packSends(~sends);
         ~serverFramework.validateSends(m, ~sends);
 
         // ...and is every rendering attached to something real? Checked here
@@ -590,7 +426,7 @@ m.options.numOutputBusChannels = ~nOuts;
         // because that is when routeInput records which buses were pulled --
         // there is no `reader:` annotation on ~sends to go stale. Warns rather
         // than throws: declaring a send before writing the fx is normal.
-        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList);
+        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList, ~hardware);
 
         // Export what the SynthDefs actually accept, so lib/sc.lua can check
         // the argument names cues send. Written every boot, so it always
@@ -659,8 +495,8 @@ m.options.numOutputBusChannels = ~nOuts;
         ~decoders.keysValuesDo { |key, cfg|
             ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
                 m, cfg[\defName], cfg[\id], [
-                    \in,   ~sendNamed.(cfg[\ambi])[\bus],
-                    \out,  ~sendForSpeakers.(cfg[\speakers])[\bus],
+                    \in,   ~sendNamed.(cfg[\from])[\bus],
+                    \out,  ~sendNamed.(cfg[\to])[\bus],
                     \gain, cfg[\gain] ? 1
                 ], ~groupIDs[cfg[\group] ? \decode]);
             ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;

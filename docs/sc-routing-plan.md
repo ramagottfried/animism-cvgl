@@ -47,6 +47,18 @@ destinations that got *no* offer, which `adaptWidth` never sees, and its message
 `packSends`. And `startPersistentSynth`'s new `target` defaults to `1`, which is what it always
 sent — the decoders and the reverb are untouched until `~groups` exists to name something else.
 
+### Conformed to this document, 2026-08-13
+
+The stage notes below were written while each stage landed, and several record
+**departures from this document that have since been undone**. The boot scripts, the library and
+the tests now follow the config above: `~sends` is widths only (`chans:`, a number or a function),
+a render carries its own `speakers:`/`order:`, `~speakers` uses `chans:`, `~decoders` uses
+`from:`/`to:`/`method:`, destinations are named `\mainOut`/`\monOut`, and the blocks appear in the
+order this document lists them. Where a stage note and the config disagree, **the config is right**.
+
+What the notes are still good for is the reasoning and the measurements — why the reverb was silent,
+why input gains default to one, what `/g_deepFree` does that `/g_freeAll` does not.
+
 ### Stage 1, as built — where it diverged from the sketch
 
 The config above was a sketch. Five things came out simpler, and one harder.
@@ -459,15 +471,22 @@ negation stayed outside the ACN/N3D maths.
 
 Each of these was worked through and dropped. Recorded so they are not re-proposed.
 
+Two rows that used to sit here were **wrong** and have been removed: one claimed typed buses
+"blocked nothing wanted", the other framed collapsing `array:`/`hoaOrder:` into `chans:` as a
+rejection rather than as the spec. `chans:` — a number or a function — IS the spec: a bus states a
+width and nothing else, and what it carries is decided by whoever writes and reads it. Both rows
+were written into this doc during implementation rather than during the design, which is how they
+came to contradict it.
+
 | | why |
 |---|---|
-| **Typed buses** (`accepts:` matched against the offer key) | blocked nothing wanted — a def could already offer a panned *or* a raw array — and the only error it caught was a signal for one 4-channel array reaching a different one. The fan-out it enabled is kept as `inputMatrix:` |
+
 | **Optional `as:` names** in `~renders` | two syntaxes for one thing; the reader has to know the defaulting rule to know a slot's name |
 | **Per-synth gain slot numbering** | `mix{}` exists so bus numbers never have to be remembered; per-synth numbering forces `mix("def", …)` and two index spaces |
 | **Per-block group assignment** | the rule lives in code, invisible from config, and blocks placing one decoder unusually |
 | **A fixed set of stage groups** | `~groups` is a user-written ordered list; add a stage where one is needed |
 | **Speaker-array fold-down** (8 ch into a 2-ch effect) | no single right normalisation — ÷n suits coherent content, ÷√n incoherent, and real material moves between them. Route the dry signal, or put the processor after the decoder |
-| **`array:` / `hoaOrder:` as width declarations** | collapsed into `chans:`, a number or a function — one way to say how wide a bus is |
+
 | **Merging `~hardware` into `~speakers`** | geometry and patching change independently; the same array moves channels at a new venue without its geometry changing |
 | **Nesting spawnable groups under `\source`** | `/g_freeAll` deletes sub-groups (measured), so the app's reset would destroy them. Viable only after the `/g_deepFree` change |
 | **Kind-based pull selection** (`wants: \stereo`) | no caller — the reverb, one-shot filters and the hardware wrappers each name one bus |
