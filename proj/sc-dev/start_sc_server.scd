@@ -199,7 +199,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     //       --order 3 --bank
     //   then:  matrixFile: "main_bank.scd", matrixKey: \allrad   (drop `kind`)
     //   and live:  ~switchDecoder.(\mainDec, \epad)
-    mainDec: ( ambi: \ambi, speakers: \main, kind: \modeMatch, id: 2010 ),
+    mainDec: ( ambi: \ambi, speakers: \main, kind: \modeMatch, id: 2010,
+               group: \decode ),
 
     // A SECOND decoder on the same B-format bus -- which is the point of
     // decoding per venue rather than per voice: one encode, several renders.
@@ -221,14 +222,32 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     //     ~soloDecoder.(\mainDec)      // back to the ring
     // That points the soloed decoder at bus 0 and mutes the others in one go.
     // Repointing without muting would sum two decodes into the same outs.
-    monitorDec: ( ambi: \ambi, speakers: \monitor, kind: \projection, id: 2011 )
+    monitorDec: ( ambi: \ambi, speakers: \monitor, kind: \projection, id: 2011,
+                  group: \decode )
 );
 
-// Group the CVGL app spawns every dynamic voice into. Mirror of
-// config.json "osc.voice_group" -- the app clears THIS group on startup, and
-// only this one, so the persistent synths below (which live in group 1) survive
-// an app restart. Created at the head of group 1 so voices run before the fx
-// sitting at its tail.
+// ------------------------------ EXECUTION ORDER --------------------------
+// An ORDERED LIST of group names. It routes nothing -- it decides only what
+// runs before what, which is what makes the decoders hear the voices that
+// encoded and the reverb's return reach the same block as everything else.
+//
+//   \name -> id   PINS that group's ID. \source is pinned because the CVGL app
+//                 has to agree with it: it clears that group on startup and its
+//                 own fallback (config.json "osc.voice_group") is a literal.
+//   \name         gets an ID assigned in list order.
+//
+// Reading a LATER group's bus with In.ar gets SILENCE, not last block's signal
+// (measured) -- so post-processing adds a bus rather than reading backwards.
+// Spawned fx run after \source, never in it: inside it they are ordered by
+// creation time, so one spawned before a voice would read a cleared bus.
+//
+// Created as children of group 1, in this order. Not at the root, because the
+// app still asserts `/g_new 1500 0 1` when it repairs a missing voice group --
+// that moves in stage 6 of docs/sc-routing-plan.md.
+~groups = [ \source -> 1500, \fx, \decode ];
+
+// Kept as the name the rest of this file and the app's config use for the
+// spawnable group; it is now just \source's pinned ID, stated once.
 ~voiceGroupID = 1500;
 
 // Which SynthDefs to load, in this order. A def missing from this list is not
@@ -348,15 +367,30 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 );
 
 
-// Fixed node IDs for the persistent processes, so Lua can address them without
-// knowing a dynamic ID. Mirrored into sc_send_map.lua on every boot.
+// ---------------------------- PERSISTENT INSTANCES -----------------------
+// The long-lived synths -- the fx, anything that is not a spawned voice. Each
+// says which ~groups group it runs in and what its gain vectors hold.
 //
-// The BUSES used to be restated here and are not any more: ~sends above is the
-// one place the map lives, and ~bootServer reads a process's in/out from it
-// with ~sendNamed. Two statements of the same bus number is how they drift.
-~id_bus_defs = (
-    reverb: ( id: 2000 ),
-    delay:  ( id: 2001 )
+//   group  a ~groups name. Required -- "where does this run" has no default
+//          worth guessing, and it is what decides what this node can hear.
+//   out    levels for this node's RENDERINGS, by gain-slot name (a ~renders
+//          name, or an inputMatrix destination). WITHOUT THIS THE NODE IS
+//          SILENT: auxAmpBuf defaults to bufnum 0, the zeroed null buffer, so
+//          every render gain reads 0. Measured -- the reverb's return was
+//          silent exactly this way before ~nodes existed.
+//   in     levels for what it READS, by ~sends name. Optional: inAmpBuf already
+//          defaults to all ones, so a reader hears what it is pointed at.
+//   id     a fixed node ID, so Lua can address it without knowing a dynamic
+//          one. Assigned in name order if absent, and exported either way.
+//
+// The BUSES are not here and never were: ~sends owns those, ~receives-side
+// lookups resolve them, and two statements of one bus number is how they drift.
+~nodes = (
+    reverb: ( group: \fx, id: 2000, out: ( verbOut: 1.0 ) ),
+
+    // Reserved: an ID and a place in the order, for a delay that does not
+    // exist yet. Nothing starts it -- there is no \delay SynthDef.
+    delay:  ( group: \fx, id: 2001 )
 );
 
 // What this project adds to the shared ~help.() banner: rows in the table,
@@ -414,8 +448,12 @@ m.options.numOutputBusChannels = ~nOuts;
         // Recreate the app's voice group -- m.freeAll above just removed it
         // along with everything else. Must exist before /sc/reset tells the app
         // to clear it, and before any voice is spawned into it.
-        m.sendMsg("/g_new", ~voiceGroupID, 0, 1);
-        m.sync;
+        // Build the execution order from ~groups -- including \source, the
+        // group the app clears, which m.freeAll above just removed along with
+        // everything else. Must exist before /sc/reset tells the app to clear
+        // it, and before any voice is spawned into it.
+        ~groupIDs = ~serverFramework.buildGroups(m, ~groups);
+        ~serverFramework.packNodes(~nodes, 2000, ~renders);
 
         ~serverFramework.freeTrackedBuffers;
         m.sync;
@@ -516,28 +554,54 @@ m.options.numOutputBusChannels = ~nOuts;
         // restated in Python. See python/README.md.
         ~writeVenue.();
 
-        // persistent processes -- fixed Node IDs so Lua can control them blindly
-        // without knowing the dynamic ID (see id_bus_defs). It takes no bus
-        // arguments at all now: the def names the \reverb destination it reads
-        // and ~renders[\reverb] decides where its return lands, both baked in
-        // when the def compiled. The `in` control still exists and still
-        // defaults to that destination -- pass one here only to point this
-        // instance somewhere else.
-        ~reverb = ~serverFramework.startPersistentSynth(m, \reverb, ~id_bus_defs.reverb.id, [
-            \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
-            \damping, 0.2,
-            \mix, 1.0,
-            \gain, 2.0 // Boost wet signal
-        ]);
+        // Persistent instances, from ~nodes: each in the group it names, with
+        // the gain vectors it declares. `out` is what makes it audible at all --
+        // an unset auxAmpBuf reads the zeroed null buffer, so every render gain
+        // would be 0. Buses are not passed: the def resolved them from ~sends
+        // when it compiled.
+        ~levelBufs = List.new;
+        // The Synth objects, by name -- so ~reverb.set(\roomSize, 0.5) still
+        // works at the prompt. ~nodes is the CONFIG; this is what is running.
+        ~nodeSynths = ();
+        ~nodes.keys.asArray.sort.do { |name|
+            var cfg = ~nodes[name];
+            var args = List.new;
+            var slots = ~serverFramework.gainSlots(~sends, ~renders);
+            var busy;
+            if(cfg[\out].notNil) {
+                busy = ~serverFramework.makeLevelBuffer(m, cfg[\out], slots, "out");
+                ~levelBufs.add(busy);
+                args.addAll([\auxAmpBuf, busy.bufnum]);
+            };
+            if(cfg[\in].notNil) {
+                busy = ~serverFramework.makeLevelBuffer(m, cfg[\in],
+                    ~sends.collect { |d| d[\name] }, "in");
+                ~levelBufs.add(busy);
+                args.addAll([\inAmpBuf, busy.bufnum]);
+            };
+            // Only start what there is a SynthDef for -- \delay reserves an ID
+            // and a place in the order without existing yet.
+            if(SynthDescLib.global[cfg[\def] ? name].notNil) {
+                ~nodeSynths[name] = ~serverFramework.startPersistentSynth(
+                    m, cfg[\def] ? name, cfg[\id], args.asArray,
+                    ~groupIDs[cfg[\group]]);
+                ("  node " ++ name ++ " (id " ++ cfg[\id] ++ ") in group "
+                    ++ cfg[\group] ++ " " ++ ~groupIDs[cfg[\group]]).postln;
+            } {
+                ("  node " ++ name ++ " reserved (id " ++ cfg[\id]
+                    ++ ") -- no SynthDef, nothing started").postln;
+            };
+        };
+        ~reverb = ~nodeSynths[\reverb];   // the running Synth, not its config
 
         // One decoder node per ~decoders entry, reading the B-format bus every
         // encoded voice writes to and rendering it to that decoder's speaker
-        // array. startPersistentSynth adds to the TAIL of group 1, which is
-        // what a decoder requires: the voice group (~voiceGroupID) sits at the
-        // HEAD of group 1, so everything encoding has already run this block.
-        // A decoder added with Synth.tail(nil, ...) would land in the boot
-        // script's own default group, which precedes group 1, and read a
-        // cleared bus -- silence that looks exactly like a broken encoder.
+        // array. Each entry names the ~groups group it runs in -- \decode by
+        // default, which sits after \source in the list, so every voice has
+        // already encoded by the time these read. A decoder placed before the
+        // voices reads a cleared bus: silence that looks exactly like a broken
+        // encoder. Naming it per entry rather than per KIND is deliberate, so
+        // one decoder can be placed unusually without a rule in code.
         ~decoderNodes = ();
         ~decoders.keysValuesDo { |key, cfg|
             ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
@@ -545,7 +609,7 @@ m.options.numOutputBusChannels = ~nOuts;
                     \in,   ~sendNamed.(cfg[\ambi])[\bus],
                     \out,  ~sendForSpeakers.(cfg[\speakers])[\bus],
                     \gain, cfg[\gain] ? 1
-                ]);
+                ], ~groupIDs[cfg[\group] ? \decode]);
             ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;
         };
 

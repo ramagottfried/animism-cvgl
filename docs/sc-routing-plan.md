@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0–2 have landed; stages 3–7 have not.**
+that currently name buses. **Stages 0–3 have landed; stages 4–7 have not.**
 
 ## Why
 
@@ -28,7 +28,7 @@ and nothing can see them.
 | 0 | **Prep** — extract `adaptWidth` from `routeOutput`, add `target` to `startPersistentSynth` | **landed**, no behaviour change |
 | 1 | **`~renders`** — spatialisation leaves the synths | **landed**, the core |
 | 2 | **Pull side** — `routeInput`, `reverb.scd` converted | **landed** |
-| 3 | **`~groups`** — execution order as config | before 4 |
+| 3 | **`~groups`** — execution order as config | **landed**, with `~nodes` |
 | 4 | **Hardware output wrappers** | everything audible moves |
 | 5 | **Hardware input** | not testable headless |
 | 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | gates flat groups |
@@ -115,6 +115,31 @@ Measured on the way: **`Buffer.alloc` is asynchronous**, so a `/b_fill` sent str
 land on a buffer that does not exist yet and leave the contents zero. `allocOnesBuffer` uses
 `Buffer.sendCollection` instead. `test_receives.scd` caught this, which is the whole argument for
 asserting on the instrument in the same run.
+
+### Stage 3, as built
+
+`~groups` is the plan's ordered list, `\name -> id` pinning where the app has to agree. It pulled in
+**block 6, `~nodes`**, which the stage list does not name — because a persistent node has to say
+which group it runs in, and "per-block group assignment" is decided against, so there was nowhere
+else for that to live. `~nodes` replaces `~id_bus_defs`; `id:` is still accepted and assigned in
+name order when absent.
+
+**It also fixed a live defect stage 1 introduced.** Going through `routeRenders` meant every write
+was scaled by `auxAmpBuf`, and a persistent node is not spawned by a cue, so nothing ever set it —
+bufnum 0 is the zeroed null buffer, so **the reverb's return was silent**. Measured at 0.0 against a
+known-good meter reading 0.6, and 3.46 once `~nodes` gave it `out: ( verbOut: 1.0 )`. The plan
+called this exactly (*"without them the node reads the null buffer and is silent"*), which is the
+argument for building block 6 with block 4 rather than after it. `packNodes` now warns for any node
+with renderings and no `out`, so the class cannot come back quietly.
+
+Groups are created as children of **group 1**, not at the root, because `ensureVoiceGroup` still
+sends `/g_new 1500 0 1` when it repairs a missing voice group — a flat root layout would disagree
+with the app after any repair. That moves in stage 6. `~voiceGroupID` survives as `\source`'s pinned
+ID, stated once.
+
+`~reverb` stays the running **Synth** (`~nodeSynths[\reverb]`), not its config entry, so
+`~reverb.set(\roomSize, 0.5)` still works at the prompt — caught by a probe that hung when it did
+not.
 
 ---
 
