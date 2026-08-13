@@ -184,18 +184,11 @@ m.options.numOutputBusChannels = ~nOuts;
         m.sync;
 
 
-        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends);
-
-        // no sync needed between these two: both only call SynthDef.add, which
-        // fills SynthDescLib in the language and queues /d_recv. The m.sync
-        // below is what waits for all of it to land.
-        ~generatedDefs = ~generatedDefs ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
+        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends) 
+            ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
+        
         m.sync;
 
-        // This m.sync is the one that matters: it waits for /d_recv to land, so
-        // the server knows \reverb before startPersistentSynth's /s_new asks for
-        // it. (~writeControls needs no sync -- it reads SynthDescLib, which
-        // SynthDef.add fills synchronously in the language.)
         ~reloadSynths.();
         m.sync;
 
@@ -225,39 +218,8 @@ m.options.numOutputBusChannels = ~nOuts;
         // an unset auxAmpBuf reads the zeroed null buffer, so every render gain
         // would be 0. Buses are not passed: the def resolved them from ~sends
         // when it compiled.
-        ~levelBufs = List.new;
-        // The Synth objects, by name -- so ~reverb.set(\roomSize, 0.5) still
-        // works at the prompt. ~nodes is the CONFIG; this is what is running.
-        ~nodeSynths = ();
-        ~nodes.keys.asArray.sort.do { |name|
-            var cfg = ~nodes[name];
-            var args = List.new;
-            var slots = ~serverFramework.gainSlots(~sends, ~renders);
-            var busy;
-            if(cfg[\out].notNil) {
-                busy = ~serverFramework.makeLevelBuffer(m, cfg[\out], slots, "out");
-                ~levelBufs.add(busy);
-                args.addAll([\auxAmpBuf, busy.bufnum]);
-            };
-            if(cfg[\in].notNil) {
-                busy = ~serverFramework.makeLevelBuffer(m, cfg[\in],
-                    ~sends.collect { |d| d[\name] }, "in");
-                ~levelBufs.add(busy);
-                args.addAll([\inAmpBuf, busy.bufnum]);
-            };
-            // Only start what there is a SynthDef for -- \delay reserves an ID
-            // and a place in the order without existing yet.
-            if(SynthDescLib.global[cfg[\def] ? name].notNil) {
-                ~nodeSynths[name] = ~serverFramework.startPersistentSynth(
-                    m, cfg[\def] ? name, cfg[\id], args.asArray,
-                    ~groupIDs[cfg[\group]]);
-                ("  node " ++ name ++ " (id " ++ cfg[\id] ++ ") in group "
-                    ++ cfg[\group] ++ " " ++ ~groupIDs[cfg[\group]]).postln;
-            } {
-                ("  node " ++ name ++ " reserved (id " ++ cfg[\id]
-                    ++ ") -- no SynthDef, nothing started").postln;
-            };
-        };
+        ~nodeSynths = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders,
+            ~groupIDs);
         ~reverb = ~nodeSynths[\reverb];   // the running Synth, not its config
 
         // One decoder node per ~decoders entry, reading the B-format bus every
