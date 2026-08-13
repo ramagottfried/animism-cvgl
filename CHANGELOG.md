@@ -152,6 +152,12 @@ recorded. Wrappers use a fixed form — literal bus, literal width, **no gains b
 unset buffer would silence the whole rig with no error — plus a lagged `gain` and an instant
 `mute`. Moving the rig to different converter channels is now one number.
 
+**`~hardware.in` is the way in** (stage 5): a wrapper reads hardware input channels into a private
+destination, in a `\hwIn` group that runs first. Hardware inputs are **not** buses 0.. — they sit at
+`NumOutputBuses + channel`, and reading `In.ar(0, 2)` for the first two inputs gets the first two
+*outputs*, which on a working rig is a feedback path rather than silence. The wrapper owns that
+arithmetic so nothing else has to.
+
 `~soloDecoder` means "the destination the first wrapper reads" rather than "outs 0..", via the new
 `~hardwareOutBus`; pointing a decoder at bus 0 would now write underneath the wrapper.
 

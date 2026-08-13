@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0–4 have landed; stages 5–7 have not.**
+that currently name buses. **Stages 0–5 have landed; stages 6–7 have not.**
 
 ## Why
 
@@ -30,7 +30,7 @@ and nothing can see them.
 | 2 | **Pull side** — `routeInput`, `reverb.scd` converted | **landed** |
 | 3 | **`~groups`** — execution order as config | **landed**, with `~nodes` |
 | 4 | **Hardware output wrappers** | **landed**, everything audible moved |
-| 5 | **Hardware input** | not testable headless |
+| 5 | **Hardware input** | **landed**; it IS testable headless |
 | 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | gates flat groups |
 | 7 | **Metering** | optional, off by default |
 
@@ -169,6 +169,32 @@ silent rig and a broken decoder look identical from one:
 
 (The two signal readings differ because a `roomSize: 0.9` reverb tail was still rising between them,
 not because the wrapper has gain — it is unity.)
+
+### Stage 5, as built
+
+`~hardware.in` is the other half of the converter patch: a wrapper reads hardware input channels and
+writes them to a private destination, in the `\hwIn` group, which is now first in `~groups`.
+
+**Hardware inputs are not buses 0..** — they sit above the outputs, at `NumOutputBuses.ir + channel`.
+`In.ar(0, 2)` to get the first two inputs gets the first two OUTPUTS, which on a working rig is a
+feedback path rather than silence. `SoundIn.ar` exists to hide that; the wrapper writes it out so the
+arithmetic is visible beside the channel number.
+
+The plan called this "not testable headless" and that turned out to be wrong — the built-in
+input is enough. Measured (`probe_hw_in.scd`, scratch), structural first because what a microphone
+happens to be picking up is not deterministic:
+
+| | |
+|---|---|
+| known DC on `\liveIn` (instrument check) | 0.476 |
+| injected at bus 8 = `NumOutputBuses + 0`, read at `\liveIn` | 0.841 — so the wrapper reads the INPUT buses |
+| the built-in microphone, nothing injected | 0.0176 — live audio |
+
+That middle row is the assertion worth keeping: a wrapper reading `In.ar(0, ...)` would not see an
+injection at `NumOutputBuses + 0` at all. It only survives being written because `\hwIn` runs after
+the server has copied the device in at the top of the block.
+
+`\liveIn` is warned about by `validateReaders` — correctly, since nothing reads it yet.
 
 ---
 
@@ -362,7 +388,8 @@ system comes first. Each is self-contained and blocks nothing in stages 2–7.
 | **2. `~bAuxBusMap` is dead** | built every boot from `~sends` bus numbers and read by nothing. Its name implies an `auxAmpBuf` ordering it has not had since stage 1 split slots from destinations. Delete it, its `freeTrackedBuffers` line and its audit row — or give it a reader |
 | **3. `def_slots` is permissive** | the generated Lua lists every `inputMatrix` destination for every def, including defs like `reverb` that offer no `dry` tap and so never feed them. Whether a def offers `dry` is build-time knowledge the config cannot see, so the check it feeds under-warns rather than mis-warns. Fix needs `routeRenders` to report what it actually fed, back into the export |
 | **4. `auxAmpBuf` should be `outAmpBuf`** | now that there is an `inAmpBuf` beside it, `aux` names nothing — the two are the output and input gain vectors. Breaking for cues: the arg name appears in every `spawn` call that sets a mix, in `sc.lua`'s unset-buffer warning, and in `synth_controls.lua` (generated, so it follows). Do it with a deprecation pass, not a rename |
-| **5. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
+| **5. `~soloDecoder` predates the routing layer** | four concerns, all deferred. (a) "Solo" now resolves through `~hardwareOutBus` to whatever the **first** `~hardware.out` entry reads — arbitrary once there are several wrappers, and nothing says which one is "the" main. (b) Soloing a 2-channel decode onto an 8-wide destination writes channels 0..1 of a ring, which is a front pair, not a stereo image — true before stage 4 too. (c) Decoders write through a plain `out` control, **bypassing `~renders` entirely**, so their output is neither width-checked nor gain-slotted like everything else now is. (d) It is covered by `probe_solo_decoder.scd` only, never by a test |
+| **6. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
 
 ### 1. Azimuth sign, in detail
 

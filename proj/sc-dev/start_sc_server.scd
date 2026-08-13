@@ -244,7 +244,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // Created as children of group 1, in this order. Not at the root, because the
 // app still asserts `/g_new 1500 0 1` when it repairs a missing voice group --
 // that moves in stage 6 of docs/sc-routing-plan.md.
-~groups = [ \source -> 1500, \fx, \decode, \hwOut ];
+~groups = [ \hwIn, \source -> 1500, \fx, \decode, \hwOut ];
 
 // Kept as the name the rest of this file and the app's config use for the
 // spawnable group; it is now just \source's pinned ID, stated once.
@@ -282,7 +282,15 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
            // The stereo monitor feed, if the interface has channels for it:
            // , ( from: \monitor, startCh: 8, id: 2101 )   // -> outs 8..9
-    ]
+    ],
+
+    // The way in. `to` names the destination the live signal lands on, and
+    // its width decides how many channels are taken -- \liveIn is 2 wide, so
+    // this is channels 0..1. On the built-in input that is the microphone.
+    //
+    // HARDWARE INPUTS ARE NOT BUSES 0.. -- they sit above the outputs, and the
+    // wrapper does that arithmetic so nothing else has to.
+    in:  [ ( to: \liveIn, startCh: 0, id: 2110 ) ]     // ins 0..1 -> 126..127
 );
 
 // -------------------------- OUTPUT DESTINATIONS --------------------------
@@ -347,7 +355,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // private range -- validateSends only insists the HARDWARE range holds
     // nothing but speaker feeds, not the reverse -- so this is legal and silent
     // until something reads it.
-    ( name: \monitor,          speakers: \monitor )               // -> 124..125
+    ( name: \monitor,          speakers: \monitor ),              // -> 124..125
+
+    // Where the converter patch puts the live input. Nothing reads it yet, so
+    // validateReaders warns about it -- which is correct: a bus written and
+    // never read drops what arrives on it.
+    ( name: \liveIn,           chans: 2 )                     // -> 126..127
 ];
 
 // ------------------------------- RENDERS ---------------------------------
@@ -649,6 +662,13 @@ m.options.numOutputBusChannels = ~nOuts;
         // channel at all -- so each stream has one place to be gained, muted,
         // metered or recorded.
         ~hardwareNodes = ();
+        ((~hardware ? ())[\in] ? []).do { |entry|
+            ~hardwareNodes[entry[\to]] = ~serverFramework.startPersistentSynth(
+                m, entry[\defName], entry[\id], [\gain, entry[\gain] ? 1],
+                ~groupIDs[\hwIn]);
+            ("  hardware wrapper " ++ entry[\to] ++ " (node " ++ entry[\id]
+                ++ ") running").postln;
+        };
         ((~hardware ? ())[\out] ? []).do { |entry|
             ~hardwareNodes[entry[\from]] = ~serverFramework.startPersistentSynth(
                 m, entry[\defName], entry[\id], [\gain, entry[\gain] ? 1],

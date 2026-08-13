@@ -156,4 +156,8 @@ return {
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },
         ["mute"] = { rate = "control", default = 0.0, channels = 1 },
     },
+    ["hwIn_liveIn"] = {
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
+        ["mute"] = { rate = "control", default = 0.0, channels = 1 },
+    },
 }

@@ -26,11 +26,13 @@ return {
         { name = "aux2", bus = 106, chans = 2, speakers = nil, hoaOrder = nil, inputMatrix = true },
         { name = "ambi", bus = 108, chans = 16, speakers = nil, hoaOrder = 3, inputMatrix = false },
         { name = "monitor", bus = 124, chans = 2, speakers = "monitor", hoaOrder = nil, inputMatrix = false },
+        { name = "liveIn", bus = 126, chans = 2, speakers = nil, hoaOrder = nil, inputMatrix = false },
     },
     groups = {
-        ["decode"] = 1601,
-        ["fx"] = 1600,
-        ["hwOut"] = 1602,
+        ["decode"] = 1602,
+        ["fx"] = 1601,
+        ["hwIn"] = 1600,
+        ["hwOut"] = 1603,
         ["source"] = 1500,
     },
     nodes = {
