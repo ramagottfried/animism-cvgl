@@ -282,15 +282,35 @@ valid. Everything is currently positive *counter*-clockwise (90 = left), and eve
 during stage 1 says so because that is what the code does.
 
 Note what that convention actually follows, because the repo said otherwise until now: **ATK and
-spaudiopy**, which agree with each other — measured in `python/tests/test_conventions.py`, and the
-fact the sign fix between the two libraries rests on. It is **not** IRCAM Spat's, which is positive
-clockwise; only the *key names* (`azim`/`ad`/`aed`/`xy`/`xyz`) are Spat's. So the flip is not a
-deviation from a standard, it is picking the other one of two.
+spaudiopy**, which agree with each other. Not from documentation — `python/spatial/conventions.py`
+measured it against fixtures ATK generated itself: *"ATK puts +sqrt(3) at azimuth 90 degrees, i.e.
+Y is positive to the LEFT."* It is **not** Spat's, nor ICST's or IEM's, all of which are positive
+clockwise; only the *key names* (`azim`/`ad`/`aed`/`xy`/`xyz`) are Spat's. So the flip is picking
+the other of two live conventions, and ATK is the odd one out.
 
-The flip touches `~panLib.positionsOf`, every method taking degrees, `~writeVenue`'s `aed` export
-and the Python toolkit reading it — and `compare_atk.py` asserts elementwise against ATK's own
-matrices, so it has to live at a boundary rather than inside the ACN/N3D maths. Where that boundary
-is (config read, or per method) is the open decision.
+Two things found while scoping it, neither obvious:
+
+**It is mostly a RELABELING, and it changes nothing audible.** Speaker declarations and source
+positions both pass through the same libraries, so as long as they agree with each other the
+rendering is identical whichever convention they are in — a source at `+90` lands on the speaker
+declared at `+90` either way. What changes is what those numbers mean when read against the actual
+room. So this **cannot be verified by ear on a symmetric ring**, and a test that renders a swept
+source will pass before and after. Verify it by checking the number against where the sound
+physically is, on an array declared asymmetrically.
+
+**One genuine defect today, independent of preference.** `positionsOf` converts `xy`/`xyz` with
+`atan2(y, x)`, which is CCW-positive with y = left. Under a CW-positive `azim` that silently
+disagrees with itself: the *same* physical array declared as `azim` and as `xy` yields mirrored
+positions. The fix is `atan2(y, x).raddeg.neg`, keeping the cartesian axes exactly as they are
+(x front, y left) — a speaker at azimuth +90 (right) has y = -1, and `atan2(-1, 0).neg` is +90.
+
+Given that, the boundary answer is: keep `~speakers` and every `pos` in the USER's convention, and
+negate at each library boundary — `hoa.encode`, `vbap`, the decode-matrix build, and the venue
+export — through one named helper rather than four inline `.neg`s. VBAP's own sense needs
+**measuring** first, not assuming; `test_vbap.scd` currently asserts only that declared and
+runtime azimuths agree with each other, which is true in either convention. `compare_atk.py`
+asserts elementwise against ATK's own matrices and must keep passing untouched, which is the
+check that the negation stayed outside the ACN/N3D maths.
 
 ## Decided against
 
