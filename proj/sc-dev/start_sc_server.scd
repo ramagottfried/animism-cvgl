@@ -74,32 +74,35 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~nOuts = 8; // n.b. for now assuming that granubuf outputs the same n chans as main outs
 
 // -------------------------------- PANNING --------------------------------
-// This block is the VENUE. It does NOT choose a panning method: each SynthDef
-// names the one it wants, in its own file, because that is a per-instrument
-// musical decision. Methods are in lib/PanLib.scd:
+// This block is the VENUE -- the rooms this project can play in. WHICH of them
+// an instrument plays through, and how, is the ~renders block further down: a
+// SynthDef no longer names a speaker array, an ambisonic format or a panning
+// method, so the same def can be VBAP'd across a house rig in one piece and
+// encoded to B-format in another.
 //
-//   ~panLib.linear(sig, pan, cfg)      a LINE of channels, no wraparound,
-//   ~panLib.linearGains(pan, cfg)      amplitude-preserving. CHANNEL-INDEX units.
-//   ~panLib.ring(sig, pan, cfg)        a RING of EQUIDISTANT speakers,
-//   ~panLib.ringGains(pan, cfg)        equal-power (PanAz). CHANNEL-INDEX units.
-//   ~panLib.vbap(sig, azi, cfg)        explicit speaker angles, in DEGREES. The
-//   ~panLib.vbapGains(azi, cfg)        only method handling UNEVEN spacing.
-//                                      Needs a cfg with positions (azim etc).
-//   ~panLib.hoa.encode(sig, azi, cfg)  spherical harmonics, in DEGREES. `cfg` is
-//   ~panLib.hoa.encodeGains(azi, cfg)  an ambisonic ~sends destination, NOT a
-//                                      speaker array -- ~ambiFormat.(\ambi).
-//                                      A decoder turns it into speaker feeds.
-//   ~panLib.widen(sigs, poss, f)       a source made of several sub-signals
+// The methods a ~renders entry can name (lib/PanLib.scd, wrapped by
+// ~serverFramework.renderMethods):
 //
-// The *Gains variants return a per-channel gain array instead of a signal, for
-// UGens that do their own mixing -- granubuf applies `amps:` per grain, inside
-// the granulator. Prefer the signal form otherwise.
+//   \linear   a LINE of channels, no wraparound, amplitude-preserving
+//   \ring     a RING of EQUIDISTANT speakers, equal-power (PanAz)
+//   \vbap     explicit speaker angles -- the only method handling UNEVEN
+//             spacing. Needs a ~speakers config with positions (azim etc).
+//   \hoa      spherical harmonics. Writes to an ambisonic destination; a
+//             decoder turns it into speaker feeds.
+//
+// POSITIONS ARE DEGREES, for every method -- 0 straight ahead, positive
+// counter-clockwise, the same convention ~speakers is written in. They have to
+// be method-independent now that this config picks the method: a channel-index
+// position would silently change meaning the moment a piece re-routed an
+// instrument. \linear and \ring convert internally.
 //
 // Channel counts and speaker bufnums bake in when a SynthDef compiles, so
 // changing anything here is ~reloadSynths.() at minimum.
 
-// SPEAKER ARRAYS, by name. A SynthDef picks the one it plays through, so two
-// instruments can use different arrays and different methods.
+// SPEAKER ARRAYS, by name. A ~sends destination carries feeds for one of them
+// (`speakers: \main`), and a ~renders entry reaches an array by naming that
+// destination -- so two instruments can play through different arrays with
+// different methods, decided here rather than in their SynthDef files.
 //
 //   channels  how many channels this array has. Required.
 //   POSITIONS in IRCAM Spat's naming -- one key per array, flat and interleaved,
@@ -239,29 +242,26 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~autoWatchSynths = true;
 
 // -------------------------- OUTPUT DESTINATIONS --------------------------
-// Where a voice's signal can go. Each destination declares the ONE thing it
-// ACCEPTS, and ~synthOutputWrapper hands it whatever the voice offered under
-// that name:
+// Every bus a signal can be written to. A destination says what it CARRIES, in
+// ONE key, and two of the three answers already contain its width:
 //
-//   \mono / \stereo   an unrendered tap, for an fx input. \stereo prefers a
-//                     def's real pair and falls back to duplicating its mono
-//                     tap; \mono takes only \mono.
-//   \hoa              B-format. The destination declares `hoaOrder:` and its
-//                     `chans` is DERIVED -- (order+1)^2, so 1 -> 4, 3 -> 16.
-//                     An offer wider than the destination TRUNCATES, because
-//                     ACN is order-nested: the first 4 channels of an order-3
-//                     signal are exactly the order-1 signal (measured, 0.0
-//                     difference). So a first-order effect send reads the same
-//                     order-3 encode with no second encoder. Narrower throws --
-//                     harmonics cannot be invented.
-//   \<array>          a signal rendered for that ~speakers array
+//   speakers: \main   feeds for that ~speakers array -- as wide as the array is,
+//                     and the only kind allowed to sit on the hardware outs
+//   hoaOrder: 3       B-format: (order+1)^2 harmonics, so 1 -> 4, 3 -> 16.
+//                     Nothing hears it until a ~decoders entry renders it.
+//   chans: 2          a plain bus, which has to say how wide it is
 //
-// ORDER IS THE auxAmpBuf INDEX ORDER -- a cue sets levels by position, so
-// append rather than insert. sc_send_map.lua is generated from this every boot.
+// `inputMatrix: true` marks the buses EVERY voice's dry tap feeds -- the effect
+// sends. Declared once here rather than listed per synth, so adding a rig-wide
+// send is one line and no SynthDef edit; a def opts out simply by not offering a
+// `dry` tap, which is how the reverb avoids feeding itself. What stays per voice
+// is the LEVEL, through auxAmpBuf.
 //
-// `chans` is declared for a speaker or source destination and validateSends
-// checks it against the array it accepts; an ambisonic destination DERIVES it
-// from hoaOrder instead. Either way, no two destinations may overlap.
+// The auxAmpBuf INDEX ORDER is NOT this list any more -- it is the gain slots:
+// the inputMatrix destinations here, then every distinct ~renders name. A
+// destination that only ever receives placed signals (\main, \ambi) has no slot
+// of its own, because the renderings writing to it each have one.
+// sc_send_map.lua is generated from that on every boot.
 //
 // `bus` is optional: a destination without one starts where the previous ended
 // (previous bus + previous chans). An explicit `bus:` anchors that destination
@@ -269,18 +269,18 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //
 // `reader` names the SynthDef that does In.ar on this bus, and is how
 // validateReaders knows the signal is picked back up. It is only needed for a
-// destination fed to an fx: one accepting a ~speakers array is read by the
-// HARDWARE, and an ambisonic one is read by whichever ~decoders entry names it
-// as its `ambi:` source. A destination with no reader by any of those three routes is
-// warned about at boot -- voices can write to it and the signal is dropped.
+// destination fed to an fx: one carrying speaker feeds is read by the HARDWARE,
+// and an ambisonic one by whichever ~decoders entry names it as its `ambi:`
+// source. A destination with no reader by any of those three routes is warned
+// about at boot -- voices can write to it and the signal is dropped.
 ~sends = [
-    ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
-    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2,        // anchors the private
+    ( name: \main,   bus: 0,   speakers: \main ),                 // hardware out, 0..7
+    ( name: \reverb, bus: 100, chans: 2, inputMatrix: true,       // anchors the private
         reader: \reverb ),                                        // block. FreeVerb2 is a
                                                                   // true stereo reverb
-    ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102, NO READER YET
-    ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104, NO READER YET
-    ( name: \aux2,             accepts: \mono,   chans: 2 ),      // -> 106, NO READER YET
+    ( name: \delay,            chans: 2, inputMatrix: true ),     // -> 102, NO READER YET
+    ( name: \aux1,             chans: 2, inputMatrix: true ),     // -> 104, NO READER YET
+    ( name: \aux2,             chans: 2, inputMatrix: true ),     // -> 106, NO READER YET
 
     // The B-format bus every encoded voice writes to and ~decoders.mainDec
     // reads. No `chans`: it is derived from hoaOrder, so the two cannot
@@ -288,19 +288,63 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // 2N+1 sectoral harmonics, so 8 speakers carry 3rd order comfortably. Fewer
     // than three speakers cannot resolve azimuth from B-format at all
     // (measured), which is why this stayed absent on a stereo rig.
-    ( name: \ambi,             accepts: \hoa,    hoaOrder: 3 ),   // -> 108..123
+    //
+    // An effect wanting FIRST order off this same encode does NOT get its own
+    // narrower destination: it reads the first 4 channels of this bus. Encoding
+    // is linear and buses sum, so those 4 channels already are the whole scene
+    // at first order -- no second write per voice, and no gain slot spent. What
+    // that costs is per-voice wetness, which makes such an effect an insert
+    // rather than a send; one that genuinely needs per-voice wetness gets its
+    // own destination and its own ~renders entry encoding at that order.
+    ( name: \ambi,             hoaOrder: 3 ),                     // -> 108..123
 
     // Where ~decoders.monitorDec writes. A speaker destination may sit in the
     // private range -- validateSends only insists the HARDWARE range holds
     // nothing but speaker feeds, not the reverse -- so this is legal and silent
     // until something reads it.
-    ( name: \monitor,          accepts: \monitor, chans: 2 )      // -> 124..125
-
-    // A first-order send, for an effect that wants FOA off the same encode.
-    // Note it takes the SAME order-3 offer every voice already makes: a \hoa
-    // destination truncates, because ACN is order-nested.
-    // , ( name: \ambiVerb,     accepts: \hoa,    hoaOrder: 1 )    // -> 126..129
+    ( name: \monitor,          speakers: \monitor )               // -> 124..125
 ];
+
+// ------------------------------- RENDERS ---------------------------------
+// How each SynthDef's source reaches a bus. This is the block that used to live
+// inside the SynthDef files, and moving it here is the point: a def offers a
+// source and a position, and this says how that source is placed and where it
+// lands. The same def now follows the piece rather than the piece following it.
+//
+//   name      what this rendering is called. It IS the mix{} gain slot, so
+//             `mix{ main = 1.0 }` in a cue sets the level of every rendering
+//             called \main. Two renderings to one destination get two names and
+//             so CROSSFADE rather than sum.
+//   method    \linear | \ring | \vbap | \hoa. Omitted, the def's signal is
+//             written through unchanged, which needs it to already be the
+//             destination's width.
+//   to        a ~sends destination by name. It supplies the geometry: a \hoa
+//             render needs a destination declaring hoaOrder, the others need
+//             one carrying a ~speakers array. Nothing is restated here, so
+//             nothing here can disagree with it.
+//
+// A def missing from this map places nothing -- it can still feed the matrix
+// sends with its dry tap, and validateRenders warns about the reverse (an entry
+// for a def ~synthList never loads).
+~renders = (
+    // All four voices encode, and ~decoders.mainDec renders the result onto the
+    // ring. To hear one of them panned STRAIGHT to the speakers instead, with no
+    // decoder in between, point it at \main and give it a method with geometry:
+    //     noiseSynth: [ ( name: \main, method: \vbap, to: \main ) ]
+    // One or the other, never both at once: \main and a decoded \ambi land on
+    // the same speakers, so a def rendering to both is heard twice.
+    noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ],
+    sineSlider: [ ( name: \main, method: \hoa, to: \ambi ) ],
+    bufPlayer:  [ ( name: \main, method: \hoa, to: \ambi ) ],
+    granubuf:   [ ( name: \main, method: \hoa, to: \ambi ) ],
+
+    // The reverb RETURN. \ring rather than \linear because a return at -90 has
+    // to wrap around the circle, and linear has no wraparound -- it would land
+    // on nothing. Still a placeholder musically: a stereo reverb spread to two
+    // points of a ring is not a multichannel reverb, and that question is open
+    // (docs/sc-library-contract-plan.md item 5).
+    reverb:     [ ( name: \verbOut, method: \ring, to: \main ) ]
+);
 
 // Fixed node IDs for the persistent processes, so Lua can address them without
 // knowing a dynamic ID. Mirrored into sc_send_map.lua on every boot.
@@ -383,15 +427,22 @@ m.options.numOutputBusChannels = ~nOuts;
         // hardware ranges. Both come FIRST, before a buffer is allocated or a
         // def compiled, because everything below reads these numbers and a bad
         // map should cost a boot rather than a rehearsal.
-        ~serverFramework.packSends(~sends);
-        ~serverFramework.validateSends(m, ~sends, ~speakers);
+        ~serverFramework.packSends(~sends, ~speakers);
+        ~serverFramework.validateSends(m, ~sends);
+
+        // ...and is every rendering attached to something real? Checked here
+        // rather than at build time because ~renders is read while a SynthDef
+        // COMPILES, so a def that never loads takes its renderings with it
+        // silently. Throws for a broken reference, warns for a def ~synthList
+        // does not load.
+        ~serverFramework.validateRenders(~renders, ~sends, ~synthList);
 
         // ...and does anything READ each destination? validateSends checks a
         // bus is writable; this checks the signal is picked back up, which is
         // invisible from the cue side -- `mix{ delay = 0.8 }` succeeds whether
         // or not a delay exists. Warns rather than throws: declaring the send
         // before writing the fx is a normal state while building.
-        ~serverFramework.validateReaders(~sends, ~speakers, ~decoders, ~synthList);
+        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList);
 
         // Does the interface actually have the channels ~nOuts asks for?
         // scsynth boots either way -- measured -- so this warns rather than
@@ -460,11 +511,11 @@ m.options.numOutputBusChannels = ~nOuts;
         ~writeVenue.();
 
         // persistent processes -- fixed Node IDs so Lua can control them blindly
-        // without knowing the dynamic ID (see id_bus_defs). Buses come from
-        // ~sends: the reverb's input IS the \reverb destination, and its output
-        // is wherever the main array lives.
+        // without knowing the dynamic ID (see id_bus_defs). Its INPUT comes from
+        // ~sends: the reverb's input IS the \reverb destination. It takes no
+        // `out` any more -- where its return lands is ~renders[\reverb], baked
+        // in when the def compiled.
         ~reverb = ~serverFramework.startPersistentSynth(m, \reverb, ~id_bus_defs.reverb.id, [
-            \out, ~sendNamed.(\main)[\bus],
             \in, ~sendNamed.(\reverb)[\bus],
             \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
             \damping, 0.2,
@@ -485,7 +536,7 @@ m.options.numOutputBusChannels = ~nOuts;
             ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
                 m, cfg[\defName], cfg[\id], [
                     \in,   ~sendNamed.(cfg[\ambi])[\bus],
-                    \out,  ~sendFor.(cfg[\speakers])[\bus],
+                    \out,  ~sendForSpeakers.(cfg[\speakers])[\bus],
                     \gain, cfg[\gain] ? 1
                 ]);
             ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;

@@ -3,12 +3,14 @@
 -- Consumed by lua-lib/lib/sc.lua to check argument names before sending.
 return {
     ["reverb"] = {
-        ["out"] = { rate = "control", default = 0.0, channels = 1 },
         ["in"] = { rate = "control", default = 100.0, channels = 1 },
         ["roomSize"] = { rate = "control", default = 0.85000002384186, channels = 1 },
         ["damping"] = { rate = "control", default = 0.20000000298023, channels = 1 },
         ["mix"] = { rate = "control", default = 1.0, channels = 1 },
         ["gain"] = { rate = "control", default = 2.0, channels = 1 },
+        ["posL"] = { rate = "control", default = 90.0, channels = 1 },
+        ["posR"] = { rate = "control", default = -90.0, channels = 1 },
+        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["sineSlider"] = {
         ["dur"] = { rate = "control", default = 1.0, channels = 1 },
@@ -26,12 +28,12 @@ return {
         ["ampTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampInterp"] = { rate = "control", default = 1.0, channels = 1 },
-        ["panOffset"] = { rate = "control", default = 0.5, channels = 1 },
+        ["panOffset"] = { rate = "control", default = 0.0, channels = 1 },
         ["panScale"] = { rate = "control", default = 0.0, channels = 1 },
         ["panTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panInterp"] = { rate = "control", default = 1.0, channels = 1 },
-        ["width"] = { rate = "control", default = 1.0, channels = 1 },
+        ["width"] = { rate = "control", default = 45.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["bufPlayer"] = {
@@ -40,7 +42,7 @@ return {
         ["rate"] = { rate = "control", default = 1.0, channels = 1 },
         ["loop"] = { rate = "control", default = 0.0, channels = 1 },
         ["startPos"] = { rate = "control", default = 0.0, channels = 1 },
-        ["pan"] = { rate = "control", default = 0.5, channels = 1 },
+        ["pan"] = { rate = "control", default = 0.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["granubuf"] = {
@@ -94,7 +96,7 @@ return {
         ["ampTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampInterp"] = { rate = "control", default = 1.0, channels = 1 },
-        ["panOffset"] = { rate = "control", default = 0.5, channels = 1 },
+        ["panOffset"] = { rate = "control", default = 0.0, channels = 1 },
         ["panScale"] = { rate = "control", default = 0.0, channels = 1 },
         ["panTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panValBuf"] = { rate = "control", default = 0.0, channels = 1 },
@@ -131,13 +133,18 @@ return {
         ["ampTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["ampInterp"] = { rate = "control", default = 1.0, channels = 1 },
-        ["panOffset"] = { rate = "control", default = 0.5, channels = 1 },
+        ["panOffset"] = { rate = "control", default = 0.0, channels = 1 },
         ["panScale"] = { rate = "control", default = 0.0, channels = 1 },
         ["panTimeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panInterp"] = { rate = "control", default = 1.0, channels = 1 },
         ["henon_freq_mode"] = { rate = "control", default = 0.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["hoaDecode_monitorDec"] = {
+        ["in"] = { rate = "control", default = 0.0, channels = 1 },
+        ["out"] = { rate = "control", default = 0.0, channels = 1 },
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
     },
     ["hoaDecode_mainDec"] = {
         ["in"] = { rate = "control", default = 0.0, channels = 1 },

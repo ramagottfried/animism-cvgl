@@ -726,18 +726,28 @@ one of them on outs 0.. and muting the rest for A/B-ing. A stereo array cannot d
 at all (it needs W, X and Y, hence three speakers minimum), so a two-speaker decode is a downmix
 for balance and mono-compatibility, not a spatial render.
 
-**Every def's output goes through a typed destination map.** `~sends` lists destinations, each
-declaring what it `accepts` — `\mono`/`\stereo` (unrendered taps, for an fx input), `\hoa`
-(B-format, width from `hoaOrder`), or the name of a `~speakers` array — and a def offers an Event
-of what it produced keyed by what it
-produced it for; `~serverFramework.routeOutput` matches by name, so a signal rendered for one array
-cannot reach another's buses at equal width. A `\stereo` destination prefers a real pair and falls
-back to duplicating a mono tap, so a mono def needs no special case. Mismatches throw at SynthDef
-build time, `~serverFramework.validateSends` rejects a bad bus map at boot (overlaps, hardware
-ranges, declared vs actual widths), and `proj/<name>/sc_send_map.lua` is generated from `~sends` on
-every boot so the Lua `auxAmpBuf` index order cannot drift from the server's. `bus:` is optional —
-`~serverFramework.packSends` starts a destination where the previous one ended, deterministically,
-while an explicit `bus:` anchors that destination and re-bases everything packed after it.
+**Spatialisation is config, not part of a SynthDef.** A def offers a source and where it is —
+`( dry: sig, src: ( sig: sig, pos: panDeg ) )` — and names no speaker array, no ambisonic format,
+no panning method and no bus. `~renders`, in the boot script, says per def how that source is
+placed (`method:`) and onto which `~sends` destination (`to:`), so the same def can be VBAP'd
+across a house rig in one piece and encoded to B-format in another with no edit. `dry` reaches
+every `inputMatrix: true` destination — the effect sends, declared once on the bus rather than per
+synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
+bus it reads. `src` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
+placed and the results summed; `placed:` is the exception for a def that mixes internally
+(`granubuf`, via `~renderSlot.()`). Positions are **degrees** throughout, because the config picks
+the method and a channel-index position would change meaning when a piece re-routes an instrument.
+Gains fold in ahead of the panner: one multiply per sub-source rather than per output channel.
+
+**A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
+`hoaOrder: N` (B-format, width `(N+1)²`), or a plain `chans:` — with the first two derived by
+`~serverFramework.packSends`, so a width cannot disagree with the thing it describes. Mismatches
+throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
+ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`
+is generated every boot so the Lua `auxAmpBuf` index order cannot drift from the server's — that
+order being the **gain slots**: the `inputMatrix` destinations plus every distinct `~renders` name,
+not the raw `~sends` list. `bus:` is optional — `packSends` starts a destination where the previous
+one ended, deterministically, while an explicit `bus:` anchors it and re-bases everything after.
 
 `xGains` returns the per-channel gain array; bare `x` applies it and returns the signal. Prefer
 the signal form — for `linear` they are identical arithmetic, and for the UGen-backed panners the

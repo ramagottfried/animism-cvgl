@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Nothing here has landed.**
+that currently name buses. **Stages 0 and 1 have landed; stages 2–7 have not.**
 
 ## Why
 
@@ -25,8 +25,8 @@ and nothing can see them.
 
 | | | |
 |---|---|---|
-| 0 | **Prep** — extract `adaptWidth` from `routeOutput`, add `target` to `startPersistentSynth` | no behaviour change |
-| 1 | **`~renders`** — spatialisation leaves the synths | the core |
+| 0 | **Prep** — extract `adaptWidth` from `routeOutput`, add `target` to `startPersistentSynth` | **landed**, no behaviour change |
+| 1 | **`~renders`** — spatialisation leaves the synths | **landed**, the core |
 | 2 | **Pull side** — `routeInput`, `reverb.scd` converted | independent of 1 |
 | 3 | **`~groups`** — execution order as config | before 4 |
 | 4 | **Hardware output wrappers** | everything audible moves |
@@ -34,11 +34,75 @@ and nothing can see them.
 | 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | gates flat groups |
 | 7 | **Metering** | optional, off by default |
 
+### Stage 0, as built
+
+`~serverFramework.adaptWidth(sig, dest, label, who)` holds the whole width rule — mono fill,
+B-format truncation, exact match otherwise — and returns `( sig:, truncated: )` rather than a bare
+array, so the caller can print that a truncation happened without re-deriving it from the widths.
+`who` defaults to `"~synthOutputWrapper"`; `~renders` passes its own, because "offered 3 channels
+for `\mainRound`" and "offered 3 channels for `\mono`" are different mistakes.
+
+Two things stayed where they were. The `chans`-is-nil guard is still in `routeOutput`: it fires for
+destinations that got *no* offer, which `adaptWidth` never sees, and its message points at
+`packSends`. And `startPersistentSynth`'s new `target` defaults to `1`, which is what it always
+sent — the decoders and the reverb are untouched until `~groups` exists to name something else.
+
+### Stage 1, as built — where it diverged from the sketch
+
+The config above was a sketch. Five things came out simpler, and one harder.
+
+**A render names a method and a destination; the destination supplies the geometry.** The sketch
+had `( name: \mainRound, method: \vbap, speakers: \main, to: \mainOut )`. `speakers:` and `order:`
+are both redundant — the destination already declares `speakers: \main` or `hoaOrder: 3` — so they
+are gone, and with them two ways for a render to contradict its own destination. Wanting the same
+array on a different bus is a second `~sends` destination naming that array, which also brings back
+"the name is the type" for free.
+
+**`accepts:` did not collapse entirely into `chans:`.** Open question 6 settled as *the destination
+declares what it carries*: `speakers: \main`, `hoaOrder: 3`, or a plain `chans:`. Both of the first
+two derive the width, so there is still one place a width is stated — but a bus is not merely a
+number, because `validateReaders`, `~ambiFormat`, `buildDecoders` and `writeVenue` all need to know
+which kind it is.
+
+**The `inputMatrix` opt-out needed no mechanism.** The worry was that `reverb`, being in `~renders`,
+would feed the reverb bus it reads. It does not, because a def opts out simply by **not offering a
+`dry` tap** — already in the contract. No `matrix: false`.
+
+**Gain slots are the matrix destinations plus the render names — not all of `~sends`.** A
+destination that only ever receives placed signals has no slot of its own. Renders were named
+`\main` rather than `\encoded` so the ~20 existing `mix{ main = ..., reverb = ... }` call sites in
+`proj/sc-dev/` kept working unchanged.
+
+**Positions had to become degrees**, which the sketch never addressed. Once the config picks the
+method, a channel-index position changes meaning when a piece re-routes an instrument — and the
+old per-def conversion (`* 360 / chansOf(main)`) needed the def to know its speaker array, which is
+exactly what stage 1 removes. Degrees is also what `~speakers` is written in.
+
+**`granubuf` needed more than `~panGainsFor.(pos)`.** It asks `~renderSlot.()` for three things:
+the width to produce, the gains for a position, and `dryTap` — *which* channel of what it produced
+is the unplaced tap, since that is W for an encode and the channel sum for speaker gains, and the
+def no longer knows which it did. A def that places its own signal may have exactly **one** render
+entry, since it produces a single array at a single width; that is asserted, not discovered.
+
+Measured on the way, and not previously written down: **`Array:includes` is identity-based**, so two
+equal-but-distinct Strings compare false. Symbol comparisons are safe because Symbols are interned,
+which is why it only bit in a test comparing returned names. Use `indexOfEqual`.
+
+Still open after stage 1: `~bAuxBusMap` is built from `~sends` bus numbers and **nothing reads it**
+— its name implies an auxAmpBuf ordering it no longer has. And `def_slots` in the Lua mirror lists
+the matrix destinations for every def, including ones like `reverb` that offer no `dry` tap; that
+is build-time knowledge the config cannot see, so the check it feeds is permissive rather than
+wrong.
+
 ---
 
 ## The config
 
 Read top to bottom. Names are Symbols resolved at boot, so forward references are fine.
+
+**This is still the sketch, and blocks 3 and 7 are now out of date** — see "Stage 1, as built"
+above for what `~sends` and `~renders` actually look like. Blocks 1, 4 and 6 (`~hardware`,
+`~groups`, `~nodes`) are unbuilt and remain the plan for stages 3–5.
 
 ```supercollider
 // 1. THE CONVERTER PATCH -- the only place hardware channel numbers appear,
@@ -211,6 +275,23 @@ asserting signal one way and **silence** the other. Promote `probe_in_bus.scd` a
 `probe_group_clear.scd` to tests. Stages 4–5 need a real boot at the desk — converter behaviour is
 not reachable headless.
 
+## Deferred
+
+**Azimuth sign is wrong.** Positive should be **clockwise**; negative counter-clockwise remains
+valid. Everything is currently positive *counter*-clockwise (90 = left), and every comment written
+during stage 1 says so because that is what the code does.
+
+Note what that convention actually follows, because the repo said otherwise until now: **ATK and
+spaudiopy**, which agree with each other — measured in `python/tests/test_conventions.py`, and the
+fact the sign fix between the two libraries rests on. It is **not** IRCAM Spat's, which is positive
+clockwise; only the *key names* (`azim`/`ad`/`aed`/`xy`/`xyz`) are Spat's. So the flip is not a
+deviation from a standard, it is picking the other one of two.
+
+The flip touches `~panLib.positionsOf`, every method taking degrees, `~writeVenue`'s `aed` export
+and the Python toolkit reading it — and `compare_atk.py` asserts elementwise against ATK's own
+matrices, so it has to live at a boundary rather than inside the ACN/N3D maths. Where that boundary
+is (config read, or per method) is the open decision.
+
 ## Decided against
 
 Each of these was worked through and dropped. Recorded so they are not re-proposed.
@@ -232,14 +313,24 @@ Each of these was worked through and dropped. Recorded so they are not re-propos
 
 ## Open
 
-1. **`inputMatrix:`** — declare once on the bus, or list dry sends per synth in `~renders`. Both
-   explicit; one is terser, the other makes a synth's full output visible in one place.
-2. **`~nodes` references `\verbOut` before `~renders` defines it.** Harmless, but top-to-bottom
+1. **`~nodes` references `\verbOut` before `~renders` defines it.** Harmless, but top-to-bottom
    reading no longer introduces a name before use.
-3. **`~synthList` and `~renders` name overlapping sets.** A def in `~renders` but not `~synthList`
-   never loads and its renderings silently do nothing — warn at boot, naming both.
-4. **The reverb's render entry is a placeholder.** `linear` across 8 speakers fits the config and is
-   still wrong musically; the multichannel reverb question is untouched here and stays in
+2. **The reverb's render entry is a placeholder.** `ring` over 8 speakers wraps where `linear` would
+   have dropped the -90 return on nothing, so it is at least correct — but a stereo reverb spread to
+   two points of a ring is not a multichannel reverb. That question stays in
    `sc-library-contract-plan.md` item 5.
-5. **Where the clearable-group list lives** once IDs are assigned — pinned like `\source`, or
+3. **Where the clearable-group list lives** once IDs are assigned — pinned like `\source`, or
    carried in the `/sc/reset` message.
+4. **Stage 2 owes a measurement the suite does not have.** ACN nesting is proved exact for a
+   *single* encode, not across a summing bus — and the whole prefix-reading design rests on
+   truncation commuting with summation. Two voices on the order-3 bus, read 4 channels, against the
+   same two encoded at order 1.
+
+## Settled during stage 1
+
+| | |
+|---|---|
+| **`inputMatrix:` — on the bus, or per synth?** | **On the bus.** Per-synth costs a naming convention to keep `mix{}` uniform across defs, and the visibility it buys is available from the boot print instead. The feared cost — an fx def feeding the bus it reads — turned out to need no mechanism: a def opts out by not offering a `dry` tap |
+| **`~synthList` and `~renders` name overlapping sets** | `validateRenders` warns at boot, naming the defs `~synthList` does not load. Throws instead for a broken reference or a duplicate render name, which have no valid reading |
+| **Who truncates a B-format stream?** | **The reader.** A lower-order consumer reads the first 4 channels of the order-3 bus; encoding is linear and buses sum, so those channels already are the scene at first order. `adaptWidth` lost the rule entirely. The cost is per-voice wetness, making such an effect an insert rather than a send — one that needs per-voice wetness gets its own destination and its own `~renders` entry at that order |
+| **What marks a bus as ambisonic, once `accepts:` is gone** | The destination keeps `hoaOrder:`. Four other things read it (`~ambiFormat`'s guard, `buildDecoders`, `writeVenue`'s ambi block, and the legality check on a reader's `order:`), so it was never only about truncation |

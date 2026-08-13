@@ -180,20 +180,26 @@ crashing, which `run.sh` reports as a timeout.
 `probe_vbap.scd` is the by-ear/scope version, deliberately not a `test_` so the glob
 skips it.
 
-`test_sends.scd` — the output contract. `~sends` is a list of typed destinations, each
-declaring the one thing it `accepts`: `\mono`/`\stereo` (unrendered source taps, what an
-fx input wants), `\hoa` (B-format, width derived from `hoaOrder`), or the name of a `~speakers`
-array. A def offers an Event of what it made,
-and `~serverFramework.routeOutput` matches by **name**, not width — which is the property
-this file exists to pin down: `\main` and `\front` can both be 2 channels and are still
-not interchangeable. Mostly build-time assertions, because that is where the errors fire.
-Also covers `\stereo` preferring a real pair and falling back to a duplicated mono one,
-every `validateSends` rejection (bus overlaps, a width that disagrees with its array, a
-private destination inside the hardware range, `\hoa` and `hoaOrder` declared without each other),
-`packSends` continuing each destination from where the previous one ended — including that it
-repacks rather than treating last boot's assignment as a pin, and that it DERIVES `chans` from
-`hoaOrder` — the generated Lua mirror, and B-format truncation: one order-3 offer feeding an
-order-3 and an order-1 destination, and an order-1 offer into an order-3 destination refused.
+`test_sends.scd` — the destination map. A `~sends` entry says what it CARRIES, in one key:
+`speakers: <array>` (feeds, as wide as the array), `hoaOrder: N` (B-format, `(N+1)²`), or a
+plain `chans:`. Both of the first two are **derived** by `packSends`, so a width cannot
+disagree with the thing it describes and restating one throws. Mostly build-time assertions,
+because that is where the errors fire. Covers every `packSends` rejection (an unknown array,
+a restated width, carrying both speaker feeds and B-format, no width at all, a first
+destination with no bus), every `validateSends` rejection (bus overlaps, `inputMatrix` on a
+rendered destination, a private destination inside the hardware range, a speaker array past
+the hardware outs, duplicate names), `packSends` continuing each destination from where the
+previous one ended — including that it repacks rather than treating last boot's assignment as
+a pin — `validateRenders`, and the generated Lua mirror.
+
+`test_renders.scd` — spatialisation as config. A def offers `dry` / `src` / `placed` and names
+no array, format, method or bus; `~renders[<defName>]` places it. Asserts the dry tap reaching
+every `inputMatrix` destination and only those, the same offer encoding *or* VBAP-ing depending
+only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
+while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
+method, encoding onto speaker feeds, panning onto a bus with no geometry, a source with no
+position, a width mismatch). Section 4 is structural: the gain folds in **ahead** of the panner,
+counted as consumers of the `auxAmpBuf` lookup — one per sub-source, not one per output channel.
 
 `test_hoa.scd` — ambisonics end to end: an ambisonic `~sends` destination → `buildDecoders`
 → `encode` → `decode`,

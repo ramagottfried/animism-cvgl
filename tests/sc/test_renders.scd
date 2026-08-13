@@ -1,0 +1,286 @@
+/*
+============================================================================
+Spatialisation as config: ~renders places a def's source, the def does not.
+
+A SynthDef offers a SOURCE and where it is; `~renders[<defName>]` says how that
+source is placed and onto which ~sends destination. The def names no speaker
+array, no ambisonic format, no panning method and no bus -- which is the whole
+point, because the same def then follows the piece rather than the piece
+following the def.
+
+Everything here is a BUILD-time property: the wrapper runs while a SynthDef
+compiles, so this asserts on what building a def DOES rather than on what comes
+out of a bus. That is deliberate -- these errors exist precisely so nothing has
+to be diagnosed by ear later. test_sends.scd covers the destination map itself;
+probe_audio_chain.scd measures levels.
+
+Section 4 is the one structural assertion: the gain folds in AHEAD of the
+panner, which the old offer-based shape could not do. A def used to hand over an
+already-placed array, so its level could only ever multiply afterwards -- 16
+multiplies for an order-3 encode instead of 1.
+============================================================================
+*/
+
+(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+
+// The ring below sits on the hardware outs, so the server has to claim 8 of
+// them or validateSends is right to refuse the map.
+s.options.numOutputBusChannels = 8;
+
+s.waitForBoot({
+    fork {
+        var n = 0, build, buildErr, buildDef, sends, speakers, renders;
+        var gainConsumers;
+
+        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
+        "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+        0.2.wait;
+
+        speakers = (
+            main:  ( channels: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+            front: ( channels: 2 )
+        );
+        sends = ~serverFramework.packSends([
+            ( name: \main,     bus: 0,   speakers: \main ),
+            ( name: \reverb,   bus: 100, chans: 2, inputMatrix: true ),
+            ( name: \delay,              chans: 2, inputMatrix: true ),
+            ( name: \ambi,               hoaOrder: 3 ),
+            ( name: \frontOut,           speakers: \front )
+        ], speakers);
+        // VBAP bakes a speaker buffer into the def at build time, so the arrays
+        // need theirs before anything below compiles -- the same ordering rule
+        // ~bootServer follows.
+        ~panLib.buildSpeakerBuffers(s, speakers);
+        s.sync;
+
+        renders = (
+            voice:  [ ( name: \main, method: \hoa, to: \ambi ) ],
+            spread: [ ( name: \main, method: \vbap, to: \main ) ]
+        );
+
+        // Build a def whose body is just the wrapper, under a given def NAME --
+        // the name matters, because that is how routeRenders finds the def's
+        // renderings. Returns what it fed.
+        buildDef = { |defName, offers, map, rmap|
+            var fed = nil;
+            SynthDef(defName, {
+                fed = ~serverFramework.routeRenders(map ? sends, rmap ? renders,
+                    speakers, offers.value);
+            }).add;
+            fed
+        };
+        build = { |offers, map, rmap|
+            n = n + 1;
+            buildDef.(("__sd" ++ n).asSymbol, offers, map, rmap)
+        };
+        buildErr = { |defName, offers, map, rmap|
+            var msg = nil;
+            n = n + 1;
+            try {
+                SynthDef(("__se" ++ n).asSymbol, {
+                    ~serverFramework.routeRenders(map ? sends, rmap ? renders,
+                        speakers, offers.value, defName);
+                }).add;
+            } { |e| msg = e.errorString };
+            msg.asString
+        };
+
+        // How many UGens consume the auxAmpBuf lookup. One per sub-source means
+        // the level folded in ahead of the panner; one per output channel means
+        // it did not.
+        gainConsumers = { |defName, offers, rmap|
+            var def, idx;
+            def = SynthDef(defName, {
+                ~serverFramework.routeRenders(sends, rmap ? renders, speakers,
+                    offers.value);
+            });
+            idx = def.children.detect { |u| u.class == Index };
+            // `? []` because not every child has inputs -- a Control's are nil,
+            // and nil.includes takes the whole file down with it.
+            if(idx.isNil) { 0 } {
+                def.children.count { |u| (u.inputs ? []).includes(idx) }
+            }
+        };
+
+        // ------------------------------------------------------------------
+        // 0. The instrument, checked in this run, through this exact path
+        // ------------------------------------------------------------------
+        ~ok.("a def with a dry tap and a source feeds both",
+            buildDef.(\voice, { ( dry: DC.ar(0.1),
+                src: ( sig: DC.ar(0.1), pos: 0 ) ) })
+                == ["reverb", "delay", "main->ambi"],
+            "the harness itself is wrong if this fails");
+
+        // ------------------------------------------------------------------
+        // 1. The dry tap goes to the matrix buses, and ONLY those
+        // ------------------------------------------------------------------
+        // Declared once on the bus rather than listed per synth: adding a
+        // rig-wide effect send is one line in ~sends and no SynthDef edit.
+        ~ok.("a def offering only a dry tap feeds every inputMatrix destination",
+            buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
+                == ["reverb", "delay"],
+            "and nothing else -- \\main and \\ambi take placed signals only");
+
+        ~ok.("...and a def offering NO dry tap feeds none of them",
+            buildDef.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) })
+                == ["main->ambi"],
+            "this is the opt-out: the reverb does not offer one, so it cannot"
+            ++ " feed the bus it reads");
+
+        // indexOfEqual, not includes: Array:includes is IDENTITY-based, so two
+        // equal-but-distinct Strings compare false. (Symbol comparisons are safe
+        // because Symbols are interned -- which is why this only bites here.)
+        ~ok.("one dry channel fills a wider matrix bus",
+            buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
+                .indexOfEqual("reverb").notNil,
+            "In.ar(100, 2) would otherwise read silence on 101");
+
+        ~ok.("...and a real pair goes to it unsummed",
+            buildDef.(\dryOnly, { ( dry: [DC.ar(0.1), DC.ar(0.2)] ) })
+                == ["reverb", "delay"],
+            "FreeVerb2 gets sineSlider's two oscillators decorrelated");
+
+        // ------------------------------------------------------------------
+        // 2. A rendering is placed by the CONFIG's method, onto its destination
+        // ------------------------------------------------------------------
+        {
+            var vbapFed, encFed;
+
+            encFed = buildDef.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 45 ) ) });
+            ~ok.("a \\hoa rendering reaches the ambisonic destination",
+                encFed == ["main->ambi"], encFed.asString);
+
+            // The SAME offer, a different config entry: this is the property the
+            // whole stage exists for.
+            vbapFed = buildDef.(\spread, { ( src: ( sig: DC.ar(0.1), pos: 45 ) ) });
+            ~ok.("...and the same offer VBAPs onto the ring when config says so",
+                vbapFed == ["main->main"],
+                "no edit to the def -- only ~renders changed. got "
+                ++ vbapFed.asString);
+        }.value;
+
+        ~ok.("a source made of sub-sources is placed and summed",
+            buildDef.(\voice, { ( src: [
+                ( sig: DC.ar(0.1), pos: -22.5 ),
+                ( sig: DC.ar(0.1), pos:  22.5 ) ] ) }) == ["main->ambi"],
+            "sineSlider's two detuned oscillators, each at its own azimuth");
+
+        ~ok.("a def can place its own signal and offer it as \\placed",
+            buildDef.(\voice, { ( placed: ( main: DC.ar(0.1) ! 16 ) ) })
+                == ["main->ambi"],
+            "granubuf applies gains per grain, inside the granulator");
+
+        // ------------------------------------------------------------------
+        // 3. Everything that can be wrong, caught while the def compiles
+        // ------------------------------------------------------------------
+        // Sequenced, never nested: sclang discards a pending call frame when an
+        // exception is thrown and caught deep inside an argument, so a nested
+        // `~ok.(name, buildErr.(...).contains(...))` can silently never call ~ok
+        // at all. See ~report's expected count at the end of this file.
+        {
+            var noEntry, badDest, badMethod, notAmbi, noGeometry, noPos;
+            var wrongWidth, badKey, wide;
+
+            noEntry = buildErr.(\unlisted, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) });
+            ~ok.("a def with no ~renders entry that offers a source is REJECTED",
+                noEntry.contains("~renders has no entry"),
+                "compiling, playing and going nowhere is the expensive failure."
+                ++ " got " ++ noEntry);
+
+            badDest = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+                nil, ( voice: [( name: \main, method: \hoa, to: \nowhere )] ));
+            ~ok.("a rendering writing to a destination that does not exist",
+                badDest.contains("not a ~sends destination"), badDest);
+
+            badMethod = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+                nil, ( voice: [( name: \main, method: \pan2, to: \ambi )] ));
+            ~ok.("a method that is not one of the four",
+                badMethod.contains("which is not"), badMethod);
+
+            // The destination supplies the geometry, so these two are what
+            // replaces the old "a signal rendered for one array reached
+            // another's buses" error -- caught earlier, from the config.
+            notAmbi = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+                nil, ( voice: [( name: \main, method: \hoa, to: \main )] ));
+            ~ok.("encoding onto a destination carrying speaker feeds",
+                notAmbi.contains("not ambisonic"), notAmbi);
+
+            noGeometry = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+                nil, ( voice: [( name: \main, method: \vbap, to: \reverb )] ));
+            ~ok.("panning onto a destination that carries no speaker array",
+                noGeometry.contains("no geometry"), noGeometry);
+
+            noPos = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1) ) ) });
+            ~ok.("a source with no position, for a method that needs one",
+                noPos.contains("no `pos`"), noPos);
+
+            // Widths still have to agree; adaptWidth is the one place that rule
+            // lives, and it names the RENDERING rather than an offer key.
+            wide = ( voice: [( name: \main, to: \ambi )] );  // no method: write through
+            wrongWidth = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1) ! 4 ) ) },
+                nil, wide);
+            ~ok.("a write-through of the wrong width names both sides",
+                wrongWidth.contains("4 channels") and: {
+                    wrongWidth.contains("\\main") }, wrongWidth);
+
+            ~ok.("...and says to read a PREFIX rather than write a narrow copy",
+                wrongWidth.contains("read a prefix"),
+                "ACN is order-nested, so a lower-order consumer reads channels"
+                ++ " 0..3 of this same bus. got " ++ wrongWidth);
+
+            badKey = buildErr.(\voice, { ( main: DC.ar(0.1) ) });
+            ~ok.("an offer key that is not dry/src/placed is rejected",
+                badKey.contains("not one of"),
+                "a def no longer names its destination. got " ++ badKey);
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 4. The gain folds in AHEAD of the panner
+        // ------------------------------------------------------------------
+        // What the old shape could not do. A def handed over an already-placed
+        // array, so `auxAmpBuf` could only multiply afterwards -- once per
+        // OUTPUT CHANNEL. Folding it into the mono source ahead of the encoder
+        // makes it once per SUB-SOURCE, which on an order-3 encode is 1 rather
+        // than 16, and identical arithmetic either way because every method here
+        // is linear.
+        {
+            var one, two, placed;
+
+            one = gainConsumers.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) });
+            ~ok.("one sub-source into a 16-wide encode is ONE gain multiply",
+                one == 1,
+                "16 would mean the level multiplied the encoded array instead."
+                ++ " got " ++ one);
+
+            two = gainConsumers.(\voice, { ( src: [
+                ( sig: DC.ar(0.1), pos: -22.5 ),
+                ( sig: DC.ar(0.1), pos:  22.5 ) ] ) });
+            ~ok.("...and scales with SUB-SOURCES, not with channels",
+                two == 2, "got " ++ two);
+
+            // The exception, and it is honest about being one: a def that placed
+            // its own signal has no pre-pan point left, so the level multiplies
+            // the array it produced.
+            placed = gainConsumers.(\voice,
+                { ( placed: ( main: DC.ar(0.1) ! 16 ) ) });
+            ~ok.("a def that placed its own signal pays the per-channel multiply",
+                placed == 16,
+                "there is no panner left to fold into. got " ++ placed);
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 5. Gain slots -- what a cue's mix{} can address
+        // ------------------------------------------------------------------
+        {
+            var slots = ~serverFramework.gainSlots(sends, renders);
+            ~ok.("slots are the matrix buses, then the distinct render names",
+                slots == [\reverb, \delay, \main], slots.asString);
+            ~ok.("...so two defs rendering under one name share one slot",
+                slots.occurrencesOf(\main) == 1,
+                "which is what keeps mix{ main = 1 } meaning one thing across a"
+                ++ " piece; each instance still has its own buffer");
+        }.value;
+
+        ~report.("renders", 23);
+    };
+});

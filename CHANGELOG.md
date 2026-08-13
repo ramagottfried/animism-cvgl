@@ -8,6 +8,95 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-13 — Spatialisation leaves the SynthDefs: `~renders`
+
+**Breaking, in the boot script and in every SynthDef.** A def no longer names a speaker array, an
+ambisonic format, a panning method or a bus. It offers a **source and where it is**; the new
+`~renders` block says how that source is placed and onto which destination. The same def is now
+VBAP'd across a house rig in one piece and encoded to B-format in another with no edit to it.
+
+```supercollider
+// before -- in noiseSynth.scd, a shared library file
+~synthOutputWrapper.value((
+    mono: sig,
+    hoa:  ~panLib.hoa.encode(sig, panSig * (360 / ~panLib.chansOf(~speakerArray.(\main))),
+                             ~ambiFormat.(\ambi))
+));
+
+// after -- in noiseSynth.scd
+~synthOutputWrapper.value(( dry: sig, src: ( sig: sig, pos: panSig ) ));
+
+// after -- in the boot script, per piece
+~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
+```
+
+This reverses the previous rule that *"a SynthDef names its own speaker array"*, which was an
+inference that accumulated authority rather than a decision.
+
+**Offer keys are `dry` / `src` / `placed`, and nothing else.**
+
+- `dry` — the unplaced source. Goes to every `inputMatrix: true` destination, at that
+  destination's own gain slot. One channel or an array (`sineSlider` offers its real pair, so
+  FreeVerb2 still gets the two oscillators decorrelated). A def **opts out of the effect sends by
+  not offering one** — which is how `reverb` avoids feeding the bus it reads.
+- `src` — `( sig:, pos: )`, or an **array** of those for a source made of sub-sources at their own
+  positions. Each is placed and the results summed; every method is linear, so that is just
+  addition.
+- `placed` — `( <renderName>: signal )` for a def that did the placing itself. `granubuf` is the
+  only one: it applies gains per grain *inside* the granulator, and asks the config what it needs
+  through the new `~renderSlot.()` (width, gains, and the right dry tap for the method).
+
+**Positions are DEGREES now, everywhere** — 0 ahead, the same convention `~speakers` is written in.
+They have to be method-independent once the config picks the method: a channel-index position would
+silently change meaning the moment a piece re-routed an instrument. `\linear` and `\ring` convert
+internally. Defaults moved with it: `panOffset` 0.5 → 0, and `sineSlider`'s `\width` 1.0 → 45
+(one speaker apart on an even 8-channel ring, which is what 1.0 meant there). No cue in `proj/`
+sent a pan value, so nothing needed migrating.
+
+**Gains fold in ahead of the panner**, which the old shape could not do — a def handed over an
+already-placed array, so its level could only ever multiply afterwards. One multiply per
+sub-source instead of one per output channel: 1 rather than 16 on an order-3 encode. Asserted
+structurally in `tests/sc/test_renders.scd` §4.
+
+**`~sends` says what a bus CARRIES, in one key**, replacing `accepts:`:
+
+```supercollider
+( name: \main,   bus: 0,   speakers: \main )              // feeds; width from the array
+( name: \reverb, bus: 100, chans: 2, inputMatrix: true )  // every voice's dry tap
+( name: \ambi,             hoaOrder: 3 )                  // B-format; width derived
+```
+
+`inputMatrix: true` is declared once on the bus rather than listed per synth, so adding a rig-wide
+effect send is one line and no SynthDef edit.
+
+**`mix{}` is unchanged for cues, but it addresses SLOTS, not sends.** A slot is an `inputMatrix`
+destination or a *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`)
+has no slot of its own, because the renderings writing to it each have one. `mix{ main = 1.0,
+reverb = 0.5 }` still works — `main` is now the rendering's name. `sc_send_map.lua` exports
+`slot_map` / `total_slots` (was `send_map` / `total_sends`) plus `def_slots`, and
+`sc_id_bus_defs.lua` follows; the `mix()` signature did not change.
+
+**No more B-format truncation on write.** A lower-order consumer reads the **first 4 channels of
+the order-3 bus** instead of receiving a truncated copy on its own destination. Encoding is linear
+and buses sum, so those channels already are the whole scene at first order — no second write per
+voice, no second bus, no gain slot. What it costs is per-voice wetness, making such an effect an
+insert rather than a send; one that genuinely needs per-voice wetness gets its own destination and
+its own `~renders` entry encoding at that order.
+
+Other signature changes: `packSends(sends, speakers)` and `validateSends(server, sends)` (it no
+longer needs `~speakers` — `packSends` resolves the array), `validateReaders(sends, decoders,
+synthList)`, `writeSendMap(..., renders)`, new `validateRenders(renders, sends, synthList)`,
+`~sendFor` → `~sendForSpeakers` (it only ever meant speaker feeds), and `startPersistentSynth`
+takes an optional `target` group. `routeOutput` is gone, replaced by `routeRenders`. The `reverb`
+SynthDef lost its `out` argument.
+
+Fixed on the way: `~switchDecoder` called `~sendFor.(cfg[\ambi])` with a destination *name* against
+a function that matched on `accepts`, so it could only ever have thrown — an untested path, since
+it needs a `matrixFile` bank the shipped config does not have.
+
+Not done, deliberately: **azimuth sign is still IRCAM Spat's** (positive counter-clockwise) and
+should become positive *clockwise*. Recorded in `docs/sc-routing-plan.md` under "Deferred".
+
 ## 2026-08-12 — Ambisonic buses are `~sends` destinations; the library contract is declared
 
 **Breaking, in the boot script.** `~ambi` is gone. An ambisonic bus is a `~sends` destination
