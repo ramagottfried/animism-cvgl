@@ -86,8 +86,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   ~panLib.vbapGains(azi, cfg)        only method handling UNEVEN spacing.
 //                                      Needs a cfg with positions (azim etc).
 //   ~panLib.hoa.encode(sig, azi, cfg)  spherical harmonics, in DEGREES. `cfg` is
-//   ~panLib.hoa.encodeGains(azi, cfg)  an ~ambi format, NOT a speaker array --
-//                                      a decoder turns it into speaker feeds.
+//   ~panLib.hoa.encodeGains(azi, cfg)  an ambisonic ~sends destination, NOT a
+//                                      speaker array -- ~ambiFormat.(\ambi).
+//                                      A decoder turns it into speaker feeds.
 //   ~panLib.widen(sigs, poss, f)       a source made of several sub-signals
 //
 // The *Gains variants return a per-channel gain array instead of a signal, for
@@ -125,7 +126,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // as `vbap`, and 8 speakers is enough for ambisonics to actually resolve
     // azimuth -- which two never was.
     main: ( channels: ~nOuts,
-            azim: [0, 45, 90, 135, 180, 225, 270, 315] )
+            azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+
+    // A conventional stereo pair, for the monitor decode below. Its buses are
+    // PRIVATE (see ~sends): \main owns the hardware outs, so this is a feed to
+    // record or route, not something the desk plays. To actually listen on it,
+    // set ~nOuts = 2 and give this destination bus 0 instead of \main.
+    monitor: ( channels: 2, azim: [30, -30] )
 
     // , house: ( channels: 4, azim: [-135, -45, 45, 135] )      // uneven: VBAP
     // , subs:  ( channels: 2, ad: [-90, 3.5, 90, 3.5] )         // with distance
@@ -134,22 +141,19 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // , front: ( channels: 2 )                                  // no geometry
 );
 
-// AMBISONIC BUSES -- spherical harmonic signals, one entry per format.
-// `order` sets the width: (order+1)^2 harmonics, so 1 -> 4, 2 -> 9, 3 -> 16.
-// A voice encodes into one of these; a ~decoders entry renders it to speakers.
-// Read the order as cfg[\order] -- Object:order shadows the key.
-~ambi = (
-    // Order 3 over the 8-speaker ring: a ring resolves order N with 2N+1
-    // sectoral harmonics, so 8 speakers carry 3rd order comfortably. On a
-    // stereo rig this had to stay empty -- fewer than three speakers cannot
-    // resolve azimuth from B-format at all, measured.
-    ambiMain: ( order: 3 )
-);
+// AMBISONIC BUSES are NOT declared here. They are ~sends destinations that
+// declare `hoaOrder:` -- see the OUTPUT DESTINATIONS block below. There is no
+// separate container, because order fully determines an ambisonic format: any
+// order-3 ACN/N3D signal is interchangeable with any other, so a second set of
+// names discriminated nothing. (Speaker arrays are different, and that is why
+// ~speakers survives: `house` and `subs` can be the same width and utterly
+// different things, so the NAME carries information the width does not.)
 
-// DECODERS -- one persistent node per entry, reading an ~ambi bus and writing
+// DECODERS -- one persistent node per entry, reading a B-format bus and writing
 // a ~speakers array. Several may read the same bus.
 //
-//   ambi/speakers  which ~ambi format and which ~speakers array, by name
+//   ambi/speakers  which ambisonic ~sends destination (by its `name`, and it
+//                  must declare hoaOrder) and which ~speakers array, by name
 //   kind           \panto      even ring derived from `channels`; needs no positions
 //                  \modeMatch  mode matching over the array's positions
 //                  \projection projection (sampling) decode
@@ -192,7 +196,29 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     //       --order 3 --bank
     //   then:  matrixFile: "main_bank.scd", matrixKey: \allrad   (drop `kind`)
     //   and live:  ~switchDecoder.(\mainDec, \epad)
-    mainDec: ( ambi: \ambiMain, speakers: \main, kind: \modeMatch, id: 2010 )
+    mainDec: ( ambi: \ambi, speakers: \main, kind: \modeMatch, id: 2010 ),
+
+    // A SECOND decoder on the same B-format bus -- which is the point of
+    // decoding per venue rather than per voice: one encode, several renders.
+    // This one is a stereo monitor/record feed.
+    //
+    // Be clear about what it can and cannot do. Two speakers cannot resolve
+    // azimuth from B-format -- measured, and the reason ~decoders shipped empty
+    // while this was a stereo rig: a swept source comes out at an identical
+    // level either side while the bus behind it moves correctly. So this is a
+    // DOWNMIX, useful for checking balance, levels and mono compatibility, not
+    // for judging placement. Judge placement on \main.
+    //
+    // \projection over the pair's actual positions rather than \panto, which
+    // would derive an even ring from `channels` and put the two speakers at 0
+    // and 180 degrees instead of the +/-30 they are declared at.
+    //
+    // To LISTEN on it, as an alternative to the 8-channel decode:
+    //     ~soloDecoder.(\monitorDec)   // stereo downmix on outs 0..1
+    //     ~soloDecoder.(\mainDec)      // back to the ring
+    // That points the soloed decoder at bus 0 and mutes the others in one go.
+    // Repointing without muting would sum two decodes into the same outs.
+    monitorDec: ( ambi: \ambi, speakers: \monitor, kind: \projection, id: 2011 )
 );
 
 // Group the CVGL app spawns every dynamic voice into. Mirror of
@@ -220,31 +246,60 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   \mono / \stereo   an unrendered tap, for an fx input. \stereo prefers a
 //                     def's real pair and falls back to duplicating its mono
 //                     tap; \mono takes only \mono.
+//   \hoa              B-format. The destination declares `hoaOrder:` and its
+//                     `chans` is DERIVED -- (order+1)^2, so 1 -> 4, 3 -> 16.
+//                     An offer wider than the destination TRUNCATES, because
+//                     ACN is order-nested: the first 4 channels of an order-3
+//                     signal are exactly the order-1 signal (measured, 0.0
+//                     difference). So a first-order effect send reads the same
+//                     order-3 encode with no second encoder. Narrower throws --
+//                     harmonics cannot be invented.
 //   \<array>          a signal rendered for that ~speakers array
-//   \<ambi>           spherical harmonics for that ~ambi format
 //
 // ORDER IS THE auxAmpBuf INDEX ORDER -- a cue sets levels by position, so
 // append rather than insert. sc_send_map.lua is generated from this every boot.
 //
-// `chans` is declared, and validateSends checks it against the array or ~ambi
-// format it accepts, and checks that no two destinations overlap.
+// `chans` is declared for a speaker or source destination and validateSends
+// checks it against the array it accepts; an ambisonic destination DERIVES it
+// from hoaOrder instead. Either way, no two destinations may overlap.
 //
 // `bus` is optional: a destination without one starts where the previous ended
 // (previous bus + previous chans). An explicit `bus:` anchors that destination
 // and re-bases everything after it. The first entry needs one.
+//
+// `reader` names the SynthDef that does In.ar on this bus, and is how
+// validateReaders knows the signal is picked back up. It is only needed for a
+// destination fed to an fx: one accepting a ~speakers array is read by the
+// HARDWARE, and an ambisonic one is read by whichever ~decoders entry names it
+// as its `ambi:` source. A destination with no reader by any of those three routes is
+// warned about at boot -- voices can write to it and the signal is dropped.
 ~sends = [
     ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
-    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2 ),      // anchors the private
-                                                                 // block. FreeVerb2 is a
-                                                                 // true stereo reverb
-    ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102
-    ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104
-    ( name: \aux2,             accepts: \mono,   chans: 2 ),      // -> 106
+    ( name: \reverb, bus: 100, accepts: \stereo, chans: 2,        // anchors the private
+        reader: \reverb ),                                        // block. FreeVerb2 is a
+                                                                  // true stereo reverb
+    ( name: \delay,            accepts: \mono,   chans: 2 ),      // -> 102, NO READER YET
+    ( name: \aux1,             accepts: \mono,   chans: 2 ),      // -> 104, NO READER YET
+    ( name: \aux2,             accepts: \mono,   chans: 2 ),      // -> 106, NO READER YET
 
     // The B-format bus every encoded voice writes to and ~decoders.mainDec
-    // reads. Order 3 is (3+1)^2 = 16 harmonics; validateSends checks that
-    // against ~ambi.ambiMain rather than taking the number on trust.
-    ( name: \ambi,             accepts: \ambiMain, chans: 16 )    // -> 108
+    // reads. No `chans`: it is derived from hoaOrder, so the two cannot
+    // disagree. Order 3 over the 8-speaker ring -- a ring resolves order N with
+    // 2N+1 sectoral harmonics, so 8 speakers carry 3rd order comfortably. Fewer
+    // than three speakers cannot resolve azimuth from B-format at all
+    // (measured), which is why this stayed absent on a stereo rig.
+    ( name: \ambi,             accepts: \hoa,    hoaOrder: 3 ),   // -> 108..123
+
+    // Where ~decoders.monitorDec writes. A speaker destination may sit in the
+    // private range -- validateSends only insists the HARDWARE range holds
+    // nothing but speaker feeds, not the reverse -- so this is legal and silent
+    // until something reads it.
+    ( name: \monitor,          accepts: \monitor, chans: 2 )      // -> 124..125
+
+    // A first-order send, for an effect that wants FOA off the same encode.
+    // Note it takes the SAME order-3 offer every voice already makes: a \hoa
+    // destination truncates, because ACN is order-nested.
+    // , ( name: \ambiVerb,     accepts: \hoa,    hoaOrder: 1 )    // -> 126..129
 ];
 
 // Fixed node IDs for the persistent processes, so Lua can address them without
@@ -300,6 +355,12 @@ m.options.numOutputBusChannels = ~nOuts;
 ~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
 ~bootServer = {
+    // Did the SETTINGS block above actually set everything lib/ needs? Checked
+    // BEFORE waitForBoot, so a missing setting costs no server start at all,
+    // and reported all at once rather than one nil per cycle.
+    // ~serverFramework.requirements is the list, with what each is for.
+    ~serverFramework.checkRequirements;
+
     m.waitForBoot({
         m.freeAll;
         m.sync;
@@ -323,7 +384,14 @@ m.options.numOutputBusChannels = ~nOuts;
         // def compiled, because everything below reads these numbers and a bad
         // map should cost a boot rather than a rehearsal.
         ~serverFramework.packSends(~sends);
-        ~serverFramework.validateSends(m, ~sends, ~speakers, ~ambi);
+        ~serverFramework.validateSends(m, ~sends, ~speakers);
+
+        // ...and does anything READ each destination? validateSends checks a
+        // bus is writable; this checks the signal is picked back up, which is
+        // invisible from the cue side -- `mix{ delay = 0.8 }` succeeds whether
+        // or not a delay exists. Warns rather than throws: declaring the send
+        // before writing the fx is a normal state while building.
+        ~serverFramework.validateReaders(~sends, ~speakers, ~decoders, ~synthList);
 
         // Does the interface actually have the channels ~nOuts asks for?
         // scsynth boots either way -- measured -- so this warns rather than
@@ -352,11 +420,11 @@ m.options.numOutputBusChannels = ~nOuts;
         ~panLib.buildSpeakerBuffers(m, ~speakers);
         m.sync;
 
-        // One SynthDef per ~decoders entry, built from ~ambi + ~speakers. Same
+        // One SynthDef per ~decoders entry, built from ~sends + ~speakers. Same
         // timing rule and the same reason as the VBAP buffers above: the decode
         // matrix and the harmonic count bake in when a def compiles. A no-op
         // while ~decoders is empty, which is how the project ships.
-        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~ambi);
+        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends);
         m.sync;
 
         // No panning wrapper here on purpose: each SynthDef calls the ~panLib
@@ -404,7 +472,7 @@ m.options.numOutputBusChannels = ~nOuts;
             \gain, 2.0 // Boost wet signal
         ]);
 
-        // One decoder node per ~decoders entry, reading the ~ambi bus every
+        // One decoder node per ~decoders entry, reading the B-format bus every
         // encoded voice writes to and rendering it to that decoder's speaker
         // array. startPersistentSynth adds to the TAIL of group 1, which is
         // what a decoder requires: the voice group (~voiceGroupID) sits at the
@@ -416,7 +484,7 @@ m.options.numOutputBusChannels = ~nOuts;
         ~decoders.keysValuesDo { |key, cfg|
             ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
                 m, cfg[\defName], cfg[\id], [
-                    \in,   ~sendFor.(cfg[\ambi])[\bus],
+                    \in,   ~sendNamed.(cfg[\ambi])[\bus],
                     \out,  ~sendFor.(cfg[\speakers])[\bus],
                     \gain, cfg[\gain] ? 1
                 ]);

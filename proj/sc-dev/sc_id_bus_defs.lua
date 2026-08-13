@@ -23,7 +23,7 @@ local RESERVED = { mix = true, send_map = true, total_sends = true, sends = true
 if ok and type(generated) == "table" and generated.send_map then
     M.send_map = generated.send_map
     M.total_sends = generated.total_sends
-    M.sends = generated.sends -- full description: name, bus, chans, accepts
+    M.sends = generated.sends -- full description: name, bus, chans, accepts, hoaOrder
 
     -- Node IDs, incl. any generated ambisonic decoders: id_bus_defs.reverb.id,
     -- id_bus_defs.mainDec.id, ...

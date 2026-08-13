@@ -17,7 +17,7 @@ return {
         { name = "delay", bus = 102, chans = 2, accepts = "mono" },
         { name = "aux1", bus = 104, chans = 2, accepts = "mono" },
         { name = "aux2", bus = 106, chans = 2, accepts = "mono" },
-        { name = "ambi", bus = 108, chans = 16, accepts = "ambiMain" },
+        { name = "ambi", bus = 108, chans = 16, accepts = "hoa" },
     },
     nodes = {
         ["delay"] = { id = 2001 },
