@@ -88,11 +88,8 @@ Measured on the way, and not previously written down: **`Array:includes` is iden
 equal-but-distinct Strings compare false. Symbol comparisons are safe because Symbols are interned,
 which is why it only bit in a test comparing returned names. Use `indexOfEqual`.
 
-Still open after stage 1: `~bAuxBusMap` is built from `~sends` bus numbers and **nothing reads it**
-— its name implies an auxAmpBuf ordering it no longer has. And `def_slots` in the Lua mirror lists
-the matrix destinations for every def, including ones like `reverb` that offer no `dry` tap; that
-is build-time knowledge the config cannot see, so the check it feeds is permissive rather than
-wrong.
+Two loose ends stage 1 left, both filed under "Deferred fixes" below: `~bAuxBusMap` is now dead,
+and `def_slots` in the Lua mirror is permissive.
 
 ---
 
@@ -275,11 +272,23 @@ asserting signal one way and **silence** the other. Promote `probe_in_bus.scd` a
 `probe_group_clear.scd` to tests. Stages 4–5 need a real boot at the desk — converter behaviour is
 not reachable headless.
 
-## Deferred
+## Deferred fixes
 
-**Azimuth sign is wrong.** Positive should be **clockwise**; negative counter-clockwise remains
-valid. Everything is currently positive *counter*-clockwise (90 = left), and every comment written
-during stage 1 says so because that is what the code does.
+Real, agreed, and deliberately NOT done inside the routing work — finishing the routing/config
+system comes first. Each is self-contained and blocks nothing in stages 2–7.
+
+| | |
+|---|---|
+| **1. Azimuth sign** — positive should be **clockwise** | see below; the biggest of these |
+| **2. `~bAuxBusMap` is dead** | built every boot from `~sends` bus numbers and read by nothing. Its name implies an `auxAmpBuf` ordering it has not had since stage 1 split slots from destinations. Delete it, its `freeTrackedBuffers` line and its audit row — or give it a reader |
+| **3. `def_slots` is permissive** | the generated Lua lists every `inputMatrix` destination for every def, including defs like `reverb` that offer no `dry` tap and so never feed them. Whether a def offers `dry` is build-time knowledge the config cannot see, so the check it feeds under-warns rather than mis-warns. Fix needs `routeRenders` to report what it actually fed, back into the export |
+| **4. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
+
+### 1. Azimuth sign, in detail
+
+Positive should be **clockwise**; negative counter-clockwise remains valid. Everything is currently
+positive *counter*-clockwise (90 = left), and every comment written during stage 1 says so because
+that is what the code does.
 
 Note what that convention actually follows, because the repo said otherwise until now: **ATK and
 spaudiopy**, which agree with each other. Not from documentation — `python/spatial/conventions.py`
@@ -306,11 +315,9 @@ positions. The fix is `atan2(y, x).raddeg.neg`, keeping the cartesian axes exact
 
 Given that, the boundary answer is: keep `~speakers` and every `pos` in the USER's convention, and
 negate at each library boundary — `hoa.encode`, `vbap`, the decode-matrix build, and the venue
-export — through one named helper rather than four inline `.neg`s. VBAP's own sense needs
-**measuring** first, not assuming; `test_vbap.scd` currently asserts only that declared and
-runtime azimuths agree with each other, which is true in either convention. `compare_atk.py`
-asserts elementwise against ATK's own matrices and must keep passing untouched, which is the
-check that the negation stayed outside the ACN/N3D maths.
+export — through one named helper rather than four inline `.neg`s. `compare_atk.py` asserts
+elementwise against ATK's own matrices and must keep passing untouched, which is the check that the
+negation stayed outside the ACN/N3D maths.
 
 ## Decided against
 
