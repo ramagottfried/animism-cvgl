@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0–3 have landed; stages 4–7 have not.**
+that currently name buses. **Stages 0–4 have landed; stages 5–7 have not.**
 
 ## Why
 
@@ -29,7 +29,7 @@ and nothing can see them.
 | 1 | **`~renders`** — spatialisation leaves the synths | **landed**, the core |
 | 2 | **Pull side** — `routeInput`, `reverb.scd` converted | **landed** |
 | 3 | **`~groups`** — execution order as config | **landed**, with `~nodes` |
-| 4 | **Hardware output wrappers** | everything audible moves |
+| 4 | **Hardware output wrappers** | **landed**, everything audible moved |
 | 5 | **Hardware input** | not testable headless |
 | 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | gates flat groups |
 | 7 | **Metering** | optional, off by default |
@@ -140,6 +140,35 @@ ID, stated once.
 `~reverb` stays the running **Synth** (`~nodeSynths[\reverb]`), not its config entry, so
 `~reverb.set(\roomSize, 0.5)` still works at the prompt — caught by a probe that hung when it did
 not.
+
+### Stage 4, as built
+
+`~hardware.out` is the plan's block 1, output half. `\main` moved off bus 0 to a private bus and a
+generated `hwOut_main` wrapper carries it to channels 0..7 — so **nothing but a wrapper writes to a
+hardware channel any more**, and every stream out has one place to be gained, muted, metered or
+recorded. `\hwOut` is last in `~groups`.
+
+Fixed form as specified: literal bus, literal width, **no gains buffer**. Plus a lagged `gain` and
+an instant `mute`, and the checks that make the patch safe — a wrapper may not read a bus inside the
+hardware range (it would read what it writes), two wrappers may not overlap (they would sum into the
+same outputs), and a wrapper may not run past `numOutputBusChannels`.
+
+`~soloDecoder` no longer means "outs 0.." — it means the destination the first wrapper reads, via
+the new `~hardwareOutBus`. Pointing a decoder at bus 0 would now write *underneath* the wrapper
+rather than through it.
+
+Measured end to end rather than read (`probe_hardware.scd`, scratch), at two points because a
+silent rig and a broken decoder look identical from one:
+
+| | |
+|---|---|
+| known DC on channel 0 (instrument check) | 0.6 |
+| `\main`'s private bus 64 | 3.46 |
+| hardware channels 0..7 | 6.17 — the wrapper carried it |
+| ...with the wrapper muted | 0.0 |
+
+(The two signal readings differ because a `roomSize: 0.9` reverb tail was still rising between them,
+not because the wrapper has gain — it is unity.)
 
 ---
 

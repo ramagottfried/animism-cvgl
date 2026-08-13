@@ -19,7 +19,7 @@ return {
         ["sineSlider"] = { "main", "reverb", "delay", "aux1", "aux2" },
     },
     sends = {
-        { name = "main", bus = 0, chans = 8, speakers = "main", hoaOrder = nil, inputMatrix = false },
+        { name = "main", bus = 64, chans = 8, speakers = "main", hoaOrder = nil, inputMatrix = false },
         { name = "reverb", bus = 100, chans = 2, speakers = nil, hoaOrder = nil, inputMatrix = true },
         { name = "delay", bus = 102, chans = 2, speakers = nil, hoaOrder = nil, inputMatrix = true },
         { name = "aux1", bus = 104, chans = 2, speakers = nil, hoaOrder = nil, inputMatrix = true },
@@ -30,6 +30,7 @@ return {
     groups = {
         ["decode"] = 1601,
         ["fx"] = 1600,
+        ["hwOut"] = 1602,
         ["source"] = 1500,
     },
     nodes = {

@@ -123,6 +123,38 @@ record only on a full reload, never a partial one.
 New: `~serverFramework.routeInput` / `readWidth` / `allocOnesBuffer`, `~synthInputWrapper`, and
 `tests/sc/test_receives.scd`. The `reverb` SynthDef no longer takes a bus argument of any kind.
 
+### Execution order and the converter patch (stages 3–4)
+
+```supercollider
+~groups   = [ \source -> 1500, \fx, \decode, \hwOut ];
+~nodes    = ( reverb: ( group: \fx, id: 2000, out: ( verbOut: 1.0 ) ) );
+~hardware = ( out: [ ( from: \main, startCh: 0, id: 2100 ) ] );
+```
+
+**`~groups` is execution order as config** — an ordered list, `\name -> id` pinning where the app
+has to agree (`\source` is the group it clears). It routes nothing; it decides only what runs
+before what. Groups are children of group 1 for now, because `ensureVoiceGroup` still asserts
+`/g_new 1500 0 1`; that moves at stage 6.
+
+**`~nodes` replaces `~id_bus_defs`** and says which group each persistent synth runs in, plus its
+gain vectors. `id:` is still accepted and assigned in name order when absent.
+
+**Fixes a defect the stage-1 entry above introduced.** Routing every write through `routeRenders`
+meant each was scaled by `auxAmpBuf` — and a persistent node is not spawned by a cue, so nothing
+ever set it. Bufnum 0 is the zeroed null buffer, so **the reverb's return was silent**. Measured at
+0.0 against a meter reading 0.6 for a known signal, then 3.46 once `~nodes` gave it
+`out: ( verbOut: 1.0 )`. `packNodes` now warns for any node with renderings and no `out`.
+
+**`~hardware` is the converter patch, and the only place hardware channel numbers appear.** `\main`
+moved off bus 0 to a private bus; a generated wrapper carries it to channels 0..7. Nothing else
+writes to an output channel, so every stream has one place to be gained, muted, metered or
+recorded. Wrappers use a fixed form — literal bus, literal width, **no gains buffer**, since an
+unset buffer would silence the whole rig with no error — plus a lagged `gain` and an instant
+`mute`. Moving the rig to different converter channels is now one number.
+
+`~soloDecoder` means "the destination the first wrapper reads" rather than "outs 0..", via the new
+`~hardwareOutBus`; pointing a decoder at bus 0 would now write underneath the wrapper.
+
 Not done, deliberately: **azimuth sign is still IRCAM Spat's** (positive counter-clockwise) and
 should become positive *clockwise*. Recorded in `docs/sc-routing-plan.md` under "Deferred".
 

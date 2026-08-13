@@ -244,7 +244,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // Created as children of group 1, in this order. Not at the root, because the
 // app still asserts `/g_new 1500 0 1` when it repairs a missing voice group --
 // that moves in stage 6 of docs/sc-routing-plan.md.
-~groups = [ \source -> 1500, \fx, \decode ];
+~groups = [ \source -> 1500, \fx, \decode, \hwOut ];
 
 // Kept as the name the rest of this file and the app's config use for the
 // spawnable group; it is now just \source's pinned ID, stated once.
@@ -259,6 +259,31 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // that saving a SynthDef rewrites synth_controls.lua, which reloads the cue and
 // resets cueTime -- fine while building, not something to risk mid-piece.
 ~autoWatchSynths = true;
+
+// ---------------------------- CONVERTER PATCH ----------------------------
+// The ONLY place hardware channel numbers appear, and the generated wrappers
+// are the only synths that touch them. Everything else -- every voice, every
+// decoder, every fx -- writes to a private bus and never knows where the room
+// is patched, so moving the rig to different converter channels is one number
+// here with no ~speakers, ~renders or SynthDef touched.
+//
+//   from     a ~sends destination, by name. It must be PRIVATE: a wrapper that
+//            read a bus inside the hardware range would read the same channels
+//            it writes.
+//   startCh  the first hardware channel it lands on. Two wrappers may not
+//            overlap -- they would sum into the same outputs.
+//   id       fixed node ID, so Lua can set `gain` or `mute` on a stream.
+//
+// Each wrapper gets a lagged `gain` and an instant `mute`, and NO gains buffer:
+// an unset buffer reads bufnum 0 and every gain is zero, which on a voice is
+// one silent voice and here would be the whole rig, with no error.
+~hardware = (
+    out: [ ( from: \main, startCh: 0, id: 2100 )       // 64..71 -> outs 0..7
+
+           // The stereo monitor feed, if the interface has channels for it:
+           // , ( from: \monitor, startCh: 8, id: 2101 )   // -> outs 8..9
+    ]
+);
 
 // -------------------------- OUTPUT DESTINATIONS --------------------------
 // Every bus a signal can be written to. A destination says what it CARRIES, in
@@ -294,7 +319,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // three routes is warned about at boot -- voices can write to it and the
 // signal is dropped.
 ~sends = [
-    ( name: \main,   bus: 0,   speakers: \main ),                 // hardware out, 0..7
+    ( name: \main,   bus: 64,  speakers: \main ),                 // -> 64..71, PRIVATE
     ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),     // anchors the private
                                                                   // block. FreeVerb2 is a
                                                                   // true stereo reverb
@@ -514,6 +539,12 @@ m.options.numOutputBusChannels = ~nOuts;
         // matrix and the harmonic count bake in when a def compiles. A no-op
         // while ~decoders is empty, which is how the project ships.
         ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends);
+
+        // One wrapper per ~hardware.out entry -- the only synths that name a
+        // converter channel. Built here with the decoders because both bake
+        // their numbers in when the def compiles.
+        ~generatedDefs = ~generatedDefs
+            ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
         m.sync;
 
         // No panning wrapper here on purpose: each SynthDef calls the ~panLib
@@ -611,6 +642,19 @@ m.options.numOutputBusChannels = ~nOuts;
                     \gain, cfg[\gain] ? 1
                 ], ~groupIDs[cfg[\group] ? \decode]);
             ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;
+        };
+
+        // The converter patch, last in the node order (\hwOut). Everything
+        // audible now leaves through these -- nothing else writes to an output
+        // channel at all -- so each stream has one place to be gained, muted,
+        // metered or recorded.
+        ~hardwareNodes = ();
+        ((~hardware ? ())[\out] ? []).do { |entry|
+            ~hardwareNodes[entry[\from]] = ~serverFramework.startPersistentSynth(
+                m, entry[\defName], entry[\id], [\gain, entry[\gain] ? 1],
+                ~groupIDs[\hwOut]);
+            ("  hardware wrapper " ++ entry[\from] ++ " (node " ++ entry[\id]
+                ++ ") running").postln;
         };
 
         // Tell the app to resync LAST, not first. It responds by clearing the

@@ -152,4 +152,8 @@ return {
         ["out"] = { rate = "control", default = 0.0, channels = 1 },
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },
     },
+    ["hwOut_main"] = {
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
+        ["mute"] = { rate = "control", default = 0.0, channels = 1 },
+    },
 }
