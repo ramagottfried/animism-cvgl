@@ -267,16 +267,17 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // (previous bus + previous chans). An explicit `bus:` anchors that destination
 // and re-bases everything after it. The first entry needs one.
 //
-// `reader` names the SynthDef that does In.ar on this bus, and is how
-// validateReaders knows the signal is picked back up. It is only needed for a
-// destination fed to an fx: one carrying speaker feeds is read by the HARDWARE,
-// and an ambisonic one by whichever ~decoders entry names it as its `ambi:`
-// source. A destination with no reader by any of those three routes is warned
-// about at boot -- voices can write to it and the signal is dropped.
+// Nothing here says who READS a destination -- that is derived. A destination
+// carrying speaker feeds is read by the HARDWARE, an ambisonic one by whichever
+// ~decoders entry names it as its `ambi:` source, and anything else by a
+// a def that does In.ar on it -- which routeInput records as the def compiles,
+// so nothing has to be annotated here. A destination read by none of those
+// three routes is warned about at boot -- voices can write to it and the
+// signal is dropped.
 ~sends = [
     ( name: \main,   bus: 0,   speakers: \main ),                 // hardware out, 0..7
-    ( name: \reverb, bus: 100, chans: 2, inputMatrix: true,       // anchors the private
-        reader: \reverb ),                                        // block. FreeVerb2 is a
+    ( name: \reverb, bus: 100, chans: 2, inputMatrix: true ),     // anchors the private
+                                                                  // block. FreeVerb2 is a
                                                                   // true stereo reverb
     ( name: \delay,            chans: 2, inputMatrix: true ),     // -> 102, NO READER YET
     ( name: \aux1,             chans: 2, inputMatrix: true ),     // -> 104, NO READER YET
@@ -345,6 +346,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // (docs/sc-library-contract-plan.md item 5).
     reverb:     [ ( name: \verbOut, method: \ring, to: \main ) ]
 );
+
 
 // Fixed node IDs for the persistent processes, so Lua can address them without
 // knowing a dynamic ID. Mirrored into sc_send_map.lua on every boot.
@@ -437,19 +439,17 @@ m.options.numOutputBusChannels = ~nOuts;
         // does not load.
         ~serverFramework.validateRenders(~renders, ~sends, ~synthList);
 
-        // ...and does anything READ each destination? validateSends checks a
-        // bus is writable; this checks the signal is picked back up, which is
-        // invisible from the cue side -- `mix{ delay = 0.8 }` succeeds whether
-        // or not a delay exists. Warns rather than throws: declaring the send
-        // before writing the fx is a normal state while building.
-        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList);
-
         // Does the interface actually have the channels ~nOuts asks for?
         // scsynth boots either way -- measured -- so this warns rather than
         // throwing: working on an 8-channel piece at a stereo desk is normal.
         ~serverFramework.checkOutputChannels(m);
 
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
+        // ...and its opposite: the DEFAULT for inAmpBuf, so a def that reads a
+        // bus hears it unless something says otherwise. Gating a send is the
+        // sender's job (auxAmpBuf); a reader defaults to 1. Must precede
+        // ~reloadSynths -- the bufnum bakes into every def that reads.
+        ~onesBuffer = ~serverFramework.allocOnesBuffer(m, ~sends.size);
         ~bAuxBusMap = ~serverFramework.makeSendBusMap(m,
             ~sends.collect { |dest| dest[\bus] });
         ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
@@ -495,6 +495,12 @@ m.options.numOutputBusChannels = ~nOuts;
         ~reloadSynths.();
         m.sync;
 
+        // ...and does anything READ each destination? AFTER the defs are built,
+        // because that is when routeInput records which buses were pulled --
+        // there is no `reader:` annotation on ~sends to go stale. Warns rather
+        // than throws: declaring a send before writing the fx is normal.
+        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList);
+
         // Export what the SynthDefs actually accept, so lib/sc.lua can check
         // the argument names cues send. Written every boot, so it always
         // describes the server that is running.
@@ -511,12 +517,13 @@ m.options.numOutputBusChannels = ~nOuts;
         ~writeVenue.();
 
         // persistent processes -- fixed Node IDs so Lua can control them blindly
-        // without knowing the dynamic ID (see id_bus_defs). Its INPUT comes from
-        // ~sends: the reverb's input IS the \reverb destination. It takes no
-        // `out` any more -- where its return lands is ~renders[\reverb], baked
-        // in when the def compiled.
+        // without knowing the dynamic ID (see id_bus_defs). It takes no bus
+        // arguments at all now: the def names the \reverb destination it reads
+        // and ~renders[\reverb] decides where its return lands, both baked in
+        // when the def compiled. The `in` control still exists and still
+        // defaults to that destination -- pass one here only to point this
+        // instance somewhere else.
         ~reverb = ~serverFramework.startPersistentSynth(m, \reverb, ~id_bus_defs.reverb.id, [
-            \in, ~sendNamed.(\reverb)[\bus],
             \roomSize, 0.9, // 1.0 can be slightly unstable/metallic in FreeVerb
             \damping, 0.2,
             \mix, 1.0,

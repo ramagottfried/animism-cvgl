@@ -3,11 +3,12 @@
 -- Consumed by lua-lib/lib/sc.lua to check argument names before sending.
 return {
     ["reverb"] = {
-        ["in"] = { rate = "control", default = 100.0, channels = 1 },
         ["roomSize"] = { rate = "control", default = 0.85000002384186, channels = 1 },
         ["damping"] = { rate = "control", default = 0.20000000298023, channels = 1 },
         ["mix"] = { rate = "control", default = 1.0, channels = 1 },
         ["gain"] = { rate = "control", default = 2.0, channels = 1 },
+        ["in"] = { rate = "control", default = 100.0, channels = 1 },
+        ["inAmpBuf"] = { rate = "control", default = 1024.0, channels = 1 },
         ["posL"] = { rate = "control", default = 90.0, channels = 1 },
         ["posR"] = { rate = "control", default = -90.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },

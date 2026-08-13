@@ -282,7 +282,8 @@ system comes first. Each is self-contained and blocks nothing in stages 2–7.
 | **1. Azimuth sign** — positive should be **clockwise** | see below; the biggest of these |
 | **2. `~bAuxBusMap` is dead** | built every boot from `~sends` bus numbers and read by nothing. Its name implies an `auxAmpBuf` ordering it has not had since stage 1 split slots from destinations. Delete it, its `freeTrackedBuffers` line and its audit row — or give it a reader |
 | **3. `def_slots` is permissive** | the generated Lua lists every `inputMatrix` destination for every def, including defs like `reverb` that offer no `dry` tap and so never feed them. Whether a def offers `dry` is build-time knowledge the config cannot see, so the check it feeds under-warns rather than mis-warns. Fix needs `routeRenders` to report what it actually fed, back into the export |
-| **4. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
+| **4. `auxAmpBuf` should be `outAmpBuf`** | now that there is an `inAmpBuf` beside it, `aux` names nothing — the two are the output and input gain vectors. Breaking for cues: the arg name appears in every `spawn` call that sets a mix, in `sc.lua`'s unset-buffer warning, and in `synth_controls.lua` (generated, so it follows). Do it with a deprecation pass, not a rename |
+| **5. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
 
 ### 1. Azimuth sign, in detail
 
