@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0–5 have landed; stages 6–7 have not.**
+that currently name buses. **Stages 0–6 have landed; stage 7 has not.**
 
 ## Why
 
@@ -31,7 +31,7 @@ and nothing can see them.
 | 3 | **`~groups`** — execution order as config | **landed**, with `~nodes` |
 | 4 | **Hardware output wrappers** | **landed**, everything audible moved |
 | 5 | **Hardware input** | **landed**; it IS testable headless |
-| 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | gates flat groups |
+| 6 | **C++ boundary** — `deepFree`, clear a list, drop the repair, topology over OSC | **landed** |
 | 7 | **Metering** | optional, off by default |
 
 ### Stage 0, as built
@@ -195,6 +195,35 @@ injection at `NumOutputBuses + 0` at all. It only survives being written because
 the server has copied the device in at the top of the block.
 
 `\liveIn` is warned about by `validateReaders` — correctly, since nothing reads it yet.
+
+### Stage 6, as built
+
+All four changes, and each one *reduces* what C++ knows:
+
+**`/g_deepFree` replaces `/g_freeAll`.** `freeAll` on a parent deletes its sub-groups; `deepFree`
+frees synths recursively and leaves every group standing. Now asserted in both directions by
+`test_group_clear.scd`, promoted from `probe_group_clear.scd` — which had asked the question and
+guessed the wrong answer.
+
+**A LIST of clearable groups, not one.** `m_clearGroupIDs`, defaulting to just the voice group.
+
+**`ensureVoiceGroup` is gone.** It sent `/g_new 1500 0 1` — the only place C++ asserted anything
+about the node tree, and it asserted something `~groups` now decides. A missing group is reported
+loudly and never repaired: a repair that puts the group somewhere the config did not ask for is
+worse than the failure it hides.
+
+**`osc.voice_group` left `config.json`.** The boot script sends the clearable IDs with `/sc/reset`;
+`ConfigLoader` still reads the key as a starting value and an override for a server booted without a
+script, but nothing ships it. Which groups are spawnable is declared by `~spawnGroups`, named rather
+than derived — "the group with nothing persistent in it" would be a rule living in code and
+invisible from config.
+
+**Groups stayed under group 1.** The constraint that kept them there is now lifted, but moving them
+to the root buys nothing functional today and would change ordering for anything using group 1
+(including every probe that meters at its tail). Worth doing deliberately, not as a side effect.
+
+`probe_in_bus.scd` also became `test_in_bus.scd` — `routeInput` depends on its result, so it is no
+longer a question but a constraint.
 
 ---
 

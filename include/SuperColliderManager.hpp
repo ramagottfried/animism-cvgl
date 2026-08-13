@@ -154,6 +154,16 @@ private:
   // tests/sc/test_group_topology.scd.
   int m_voiceGroupID = 1500;
 
+  // Every group the app is allowed to EMPTY on reset, in the order SC sent
+  // them. A list rather than one ID because a piece can have more than one
+  // spawnable region -- a group's children are contiguous, so two spawnable
+  // regions cannot share a parent without enclosing the persistent nodes
+  // between them. Defaults to just the voice group, which is what it was.
+  //
+  // Filled from the /sc/reset message, so the server is the one place the
+  // topology is described; the config value is only what we start with.
+  std::vector<int> m_clearGroupIDs{1500};
+
 public:
   SuperColliderManager();
 
@@ -181,6 +191,23 @@ public:
   void setVoiceGroup(int groupID)
   {
     m_voiceGroupID = groupID;
+    m_clearGroupIDs = {groupID};
+  }
+
+  /**
+   * The groups to empty on reset, as the SC boot script declared them.
+   *
+   * Sent with /sc/reset rather than configured on this side: the boot script
+   * assigns the IDs, so mirroring them in config.json is a number that must
+   * match and therefore a number that will eventually not. The first entry is
+   * also the default spawn target, which is what sc:voiceGroup() reports.
+   */
+  void setClearGroups(const std::vector<int> &groupIDs)
+  {
+    if (groupIDs.empty())
+      return;
+    m_clearGroupIDs = groupIDs;
+    m_voiceGroupID = groupIDs.front();
   }
 
   int voiceGroup() const
@@ -214,21 +241,11 @@ public:
   void reset();
 
   /**
-   * Frees everything in the voice group, leaving the group itself. Used at
-   * shutdown so persistent voices (which have no doneAction) do not outlive
-   * the app that was controlling them.
+   * Frees every synth in the clearable groups, leaving the groups themselves.
+   * Used at shutdown so persistent voices (which have no doneAction) do not
+   * outlive the app that was controlling them.
    */
   void freeVoiceGroup();
-
-  /**
-   * Creates the voice group at the head of group 1.
-   *
-   * Normally the SC boot script owns this -- it creates the group after its
-   * own freeAll and before the persistent synths, so ordering is guaranteed.
-   * This is the repair path, driven by scsynth answering reset()'s /g_freeAll
-   * with /fail, which is the only way the app learns the group is missing.
-   */
-  void ensureVoiceGroup();
 
   /**
    * Get the next available Node ID using a simple incrementer.

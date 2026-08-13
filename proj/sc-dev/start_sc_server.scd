@@ -233,7 +233,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //
 //   \name -> id   PINS that group's ID. \source is pinned because the CVGL app
 //                 has to agree with it: it clears that group on startup and its
-//                 own fallback (config.json "osc.voice_group") is a literal.
+//                 clears that group on startup. It no longer mirrors the ID in
+//                 config.json -- ~spawnGroups below sends it with /sc/reset.
 //   \name         gets an ID assigned in list order.
 //
 // Reading a LATER group's bus with In.ar gets SILENCE, not last block's signal
@@ -245,6 +246,14 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // app still asserts `/g_new 1500 0 1` when it repairs a missing voice group --
 // that moves in stage 6 of docs/sc-routing-plan.md.
 ~groups = [ \hwIn, \source -> 1500, \fx, \decode, \hwOut ];
+
+// Which of those the APP may empty on reset -- the spawnable regions. Named
+// rather than derived: "the group with nothing persistent in it" would be a
+// rule living in code and invisible here, and it would break the moment a
+// spawnable region legitimately held something.
+//
+// Sent to the app with /sc/reset, so config.json does not mirror these IDs.
+~spawnGroups = [ \source ];
 
 // Kept as the name the rest of this file and the app's config use for the
 // spawnable group; it is now just \source's pinned ID, stated once.
@@ -434,7 +443,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // What this project adds to the shared ~help.() banner: rows in the table,
 // then closing lines. The generic rows live in ServerFramework.printHelp.
 ~helpExtraRows = [
-    ["m.sendMsg(\"/g_freeAll\", ~voiceGroupID)", "panic: free voices, KEEP the fx"]
+    ["m.sendMsg(\"/g_deepFree\", ~voiceGroupID)", "panic: free voices, KEEP the fx"]
 ];
 ~helpFooters = [
     "more, incl. panic notes:  quick_cmds.scd"
@@ -681,7 +690,12 @@ m.options.numOutputBusChannels = ~nOuts;
         // voice group and re-registering for /notify, both of which have to
         // land on a server that is already fully built -- sent earlier, the
         // m.freeAll above would wipe the group straight back out again.
-        NetAddr("127.0.0.1", sendToPort).sendBundle(0, ["/sc/reset", m.addr.port]);
+        // ...and tell it which groups it may EMPTY, so that number lives here
+        // rather than being mirrored in config.json where it would have to
+        // match. The app corrects itself from this; its own value is only a
+        // starting point.
+        NetAddr("127.0.0.1", sendToPort).sendBundle(0,
+            ["/sc/reset", m.addr.port] ++ ~spawnGroups.collect { |n| ~groupIDs[n] });
         m.sync;
 
         // Watcher last: a boot that failed earlier never leaves one polling,

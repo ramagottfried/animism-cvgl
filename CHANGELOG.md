@@ -161,6 +161,26 @@ arithmetic so nothing else has to.
 `~soloDecoder` means "the destination the first wrapper reads" rather than "outs 0..", via the new
 `~hardwareOutBus`; pointing a decoder at bus 0 would now write underneath the wrapper.
 
+### The C++ boundary (stage 6)
+
+**Breaking, in `config.json`: `osc.voice_group` is gone.** The SC boot script assigns that ID
+(`~groups` pins `\source`) and sends the clearable list with `/sc/reset`, so the app corrects itself
+rather than mirroring a number that had to match. `ConfigLoader` still reads the key as the value
+used before that message arrives, and as an override for a server booted without a boot script.
+
+Three changes, all of which *reduce* what C++ knows about the node tree:
+
+- **`/g_deepFree` instead of `/g_freeAll`.** `freeAll` on a parent deletes its sub-groups; `deepFree`
+  frees synths recursively and leaves groups standing — the difference between emptying a room and
+  demolishing it. `tests/sc/test_group_clear.scd` asserts both directions.
+- **A list of clearable groups**, not one, so a piece can have more than one spawnable region.
+  Declared by `~spawnGroups` in the boot script.
+- **`ensureVoiceGroup` removed.** It sent `/g_new 1500 0 1` — the only place C++ asserted anything
+  about topology, and it asserted something `~groups` now decides. A missing group is reported and
+  never repaired.
+
+After this, C++'s entire knowledge of the node tree is "a list of IDs to empty on reset".
+
 Not done, deliberately: **azimuth sign is still IRCAM Spat's** (positive counter-clockwise) and
 should become positive *clockwise*. Recorded in `docs/sc-routing-plan.md` under "Deferred".
 

@@ -28,6 +28,12 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
         // Special port for scsynth, with backward compatibility for "sc_port"
         outConfig.scsynth_port = config["osc"].value("scsynth_port", config["osc"].value("sc_port", -1));
         outConfig.scsynth_ip = config["osc"].value("scsynth_ip", config["osc"].value("sc_ip", "127.0.0.1"));
+        // Deliberately still read, and deliberately no longer written in any
+        // shipped config: the SC boot script assigns this ID (~groups pins
+        // \source) and sends the clearable list with /sc/reset, which corrects
+        // whatever we started with. Mirroring it here made it a number that had
+        // to match on both sides. Kept as the value used before that message
+        // arrives, and as an override for a server booted without a script.
         outConfig.sc_voice_group = config["osc"].value("voice_group", 1500);
     }
 

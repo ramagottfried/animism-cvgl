@@ -77,14 +77,18 @@ void SuperColliderManager::reset()
     return;
 
   // Both of these are for scsynth, not for the general destination. Sent from
-  // the listener socket so scsynth knows where to send replies -- which
-  // matters here beyond /notify: a /fail for the /g_freeAll below is what
-  // drives ensureVoiceGroup().
+  // the listener socket so scsynth knows where to send replies.
   //
-  // Clearing the VOICE group and not group 1 is the whole point. Group 1 also
-  // holds the boot script's persistent synths (reverb at addToTail of 1), so
-  // the old "/g_freeAll 1" deleted the fx chain on every app launch and left
-  // the server running but silent. See tests/sc/test_group_topology.scd.
+  // /g_deepFree, NOT /g_freeAll: freeAll on a parent DELETES its sub-groups
+  // (measured, tests/sc/probe_group_clear.scd), so clearing a spawnable region
+  // that had any structure under it would destroy that structure rather than
+  // empty it. deepFree frees synths recursively and leaves every group standing,
+  // which is the difference between emptying a room and demolishing it.
+  //
+  // Clearing the spawnable groups and not group 1 is the whole point. Group 1
+  // also holds the boot script's persistent synths, so the old "/g_freeAll 1"
+  // deleted the fx chain on every app launch and left the server running but
+  // silent. See tests/sc/test_group_topology.scd.
   //
   // Note MapOSC is an unordered_map, so messages within one bundle have no
   // guaranteed order. Nothing here depends on it; anything that does has to be
@@ -92,7 +96,8 @@ void SuperColliderManager::reset()
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/notify", 1);
-  bundle.addMessage("/g_freeAll", m_voiceGroupID);
+  for (int groupID : m_clearGroupIDs)
+    bundle.addMessage("/g_deepFree", groupID);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
@@ -103,7 +108,8 @@ void SuperColliderManager::freeVoiceGroup()
 
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
-  bundle.addMessage("/g_freeAll", m_voiceGroupID);
+  for (int groupID : m_clearGroupIDs)
+    bundle.addMessage("/g_deepFree", groupID);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
@@ -141,22 +147,6 @@ void SuperColliderManager::reportSCFailure(const std::string &cmd, const std::st
                  "~bootServer.() to rebuild.\033[0m";
   }
   std::cerr << std::endl;
-}
-
-void SuperColliderManager::ensureVoiceGroup()
-{
-  if (!m_udp || m_sc_port <= 0)
-    return;
-
-  // addAction 0 = addToHead of group 1, so voices always run before the
-  // persistent fx sitting at that group's tail.
-  MapOSC bundle;
-  bundle.setTimetag(OSC_TIME_IMMEDIATE);
-  bundle.addMessage("/g_new", m_voiceGroupID, 0, 1);
-  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
-
-  std::cout << "[SuperColliderManager] Voice group " << m_voiceGroupID
-            << " was missing; created it at the head of group 1." << std::endl;
 }
 
 int SuperColliderManager::getNextId()
@@ -584,17 +574,28 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
   // Handle SC server reset notification
   if (bundle.addressExists("/sc/reset"))
   {
-    /*
+    // The boot script sends its sclang port, then every group the app may
+    // empty. Taking the list from here rather than from config.json is the
+    // point: the boot script ASSIGNS those IDs, so a number mirrored on this
+    // side is a number that must match and will therefore eventually not.
+    // config.json's osc.voice_group survives only as what we start with, and
+    // gets corrected the moment the server says otherwise -- the same shape as
+    // /getBuffers re-sending when the app started second.
     const auto &args = bundle.getMap().at("/sc/reset");
-    int newPort = m_sc_port;
-    if (args.size() > 0 && args[0].typetag() == 'i')
+    std::vector<int> groups;
+    for (size_t i = 1; i < args.size(); ++i)
     {
-       newPort = args[0].getInt();
-       setSCAddress(m_sc_ip, newPort);
+      if (args[i].typetag() == 'i')
+        groups.push_back(args[i].getInt());
     }
-    std::cout << "[SuperColliderManager] Received /sc/reset (port " << newPort << ") - Resetting
-    state and re-registering." << std::endl;
-    */
+    if (!groups.empty())
+    {
+      setClearGroups(groups);
+      std::cout << "[SuperColliderManager] /sc/reset: clearable group(s)";
+      for (int g : groups)
+        std::cout << " " << g;
+      std::cout << " (from the boot script)" << std::endl;
+    }
     reset();
   }
 
@@ -628,11 +629,16 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
     }
   }
 
-  // The voice group is created by the SC boot script, so under normal boot
-  // orders it already exists and the /g_freeAll in reset() just succeeds. If it
-  // does not -- an older boot script, or a server that came up without one --
-  // scsynth answers with /fail, which is the only signal we get, so use it to
-  // repair rather than letting every /s_new fail against a missing target.
+  // Reported, never repaired. The app used to answer a failed clear by creating
+  // the group itself, at a hardcoded position -- `/g_new 1500 0 1` -- which was
+  // the ONLY place C++ asserted anything about the node tree, and it asserted
+  // something the boot script now decides (~groups). Owning the ID is right;
+  // owning the placement was not, and a repair that puts the group somewhere
+  // the config did not ask for is worse than the failure it hides.
+  //
+  // So a missing group means every spawn fails, loudly, which is what wants
+  // looking at: it is a hand-run m.freeAll or a server that came up without a
+  // boot script, and re-running ~bootServer.() is the fix.
   if (bundle.addressExists("/fail"))
   {
     const auto &args = bundle.getMap().at("/fail");
@@ -641,21 +647,7 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
     std::string why =
         (args.size() > 1 && args[1].typetag() == 's') ? args[1].get<std::string>() : "";
 
-    if (cmd == "/g_freeAll")
-    {
-      ensureVoiceGroup();
-    }
-    else
-    {
-      // Everything else is reported and NOT repaired, deliberately. The case
-      // that matters is a /s_new failing with "Group N not found", which means
-      // the voice group vanished mid-session -- a hand-run m.freeAll, say. The
-      // app cannot re-create it without hiding whatever caused it to go, and
-      // the result (every spawn failing) wants looking at rather than papering
-      // over. Until now this was silent on our side: scsynth said so in its own
-      // post window and the app swallowed the reply.
-      reportSCFailure(cmd, why);
-    }
+    reportSCFailure(cmd, why);
   }
 
   if (bundle.addressExists("/n_go"))
@@ -858,7 +850,9 @@ std::vector<char> SuperColliderManager::createGroupFreeAllMessage(int groupID)
 {
   MapOSC freeAllMsg;
   freeAllMsg.setTimetag(OSC_TIME_IMMEDIATE);
-  freeAllMsg.addMessage("/g_freeAll", groupID);
+  // deepFree here too: an unused helper emitting the one command that deletes
+  // sub-groups is a trap waiting for its first caller.
+  freeAllMsg.addMessage("/g_deepFree", groupID);
 
   std::vector<char> buffer(freeAllMsg.getSerializedSizeInBytes());
   freeAllMsg.serializeIntoBuffer(buffer.data(), buffer.size());

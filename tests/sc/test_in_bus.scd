@@ -1,3 +1,15 @@
+/*
+============================================================================
+In.ar's BUS may be a UGen; its numChannels may not.
+
+That asymmetry is what the whole pull side is built on: ~synthInputWrapper
+bakes the width in and leaves the bus as a control, so a spawned filter is
+pointed at spawn time and can be moved while it runs.
+
+Promoted from probe_in_bus.scd once routeInput started depending on it.
+============================================================================
+*/
+
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
 s.waitForBoot({
     fork {
