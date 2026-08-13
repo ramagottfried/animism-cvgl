@@ -125,8 +125,8 @@ The shape to keep:
 - **A SynthDef names its own panning method** (`~panLib.vbap(...)` vs `~panLib.linear(...)`).
   There is no dispatcher and no wrapper. One voice can be VBAP'd across the house ring while
   another plays a stereo pair.
-- **A SynthDef names its own speaker array** — `~speakers[\main]`, `~speakers[\house]`,
-  `~speakers[\subs]` — passed explicitly as an argument. Arrays differ in channel count, layout
+- **A SynthDef names its own speaker array** — `~speakerArray.(\main)`,
+  `~speakerArray.(\house)`, `~speakerArray.(\subs)` — passed explicitly as an argument. Arrays differ in channel count, layout
   and channel order (subs are not the mains), so there is no single "the" output width.
   `~nOuts` is only the main array's width; it is not a global answer to "how many channels".
 - **The boot script owns the venue, not the artistic choice.** `~speakers` describes the room;
@@ -281,6 +281,26 @@ most of a session.
   reads a cleared bus: silence that looks exactly like broken audio. Add meters with
   `Synth(name, [], 1, \addToTail)`. Confirm with `m.queryAllNodes(true)` when a reading is
   suspiciously zero.
+
+## Working with plans
+
+**The plan display takes over the console, hiding the message printed immediately before it.**
+So anything that needs reading — a caveat, an open question, a "note that I changed X" — has to go
+somewhere the plan does not cover it, not in the sentence just before `ExitPlanMode`. Put it in the
+plan file itself, or say it a turn earlier.
+
+**Do not display a plan until it is asked for.** Design discussions here run long and change
+direction; presenting a plan mid-discussion interrupts it and buries the reply. Keep revising the
+plan file quietly and wait to be asked.
+
+**A finished plan doc records what was rejected, not only what was chosen.** These discussions
+discard a lot on the way — naming, whole mechanisms, options that turned out to cost more than they
+bought. Without a "decided against" section the next session re-proposes them, and the reasoning has
+to be rebuilt from scratch. `docs/sc-routing-plan.md` has one.
+
+**Then start the implementation in a fresh session**, reading the plan doc rather than the
+discussion. A long design thread is mostly superseded turns, and every later turn pays to re-read
+them. Commit the finished work first, so the new session sees a clean tree and can read the history.
 
 ## Code style
 
@@ -437,12 +457,19 @@ Rules when writing cue code:
   method it wants in its own file, so one instrument can be VBAP'd across the room while another
   stays on a stereo line, on a different array. The boot script's PANNING block holds the
   *venue* — the named `~speakers` configs — not the choice of method or array.
-  All four defs now pan: cues can send `pan` (`bufPlayer`), a `pan` phrase family incl. `panEnv`
-  (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`). Positions are
-  channel-index units, so `0.5` is centre only on a 2-channel array. `vbap` takes degrees and is
+  **All four defs now ENCODE** — they offer `hoa:` and reach the speakers through `~decoders`,
+  with the direct `~panLib.linear(...)` version kept commented out beside it. Offer one or the
+  other, never both: `main:` and a decoded `hoa:` land on the same speakers, so a def offering
+  both is heard twice. Cues send the same params as before — `pan` (`bufPlayer`), a `pan` phrase
+  family incl. `panEnv` (`noiseSynth`, `sineSlider`, `granubuf`), and `width` (`sineSlider`) —
+  and the same **channel-index** values, because each def converts to degrees itself
+  (`* (360 / chansOf(main))`) rather than silently reinterpreting the number. `vbap` takes degrees and is
   the only method handling unevenly spaced speakers; it needs a `~speakers` config carrying
   positions. Every method also has an `xGains` form returning the gain array instead of the
-  signal — `granubuf` needs it for per-grain `amps:`; prefer the signal form elsewhere.
+  signal — `granubuf` needs it for per-grain `amps:`. With `hoa.encodeGains` the "channels" it
+  spreads across are harmonics, and its fx tap becomes `sig[0]` (W) rather than `sig.sum`:
+  W's gain is 1.0 in every direction while the harmonic sum is direction-dependent. Both
+  measured, `tests/sc/probe_hoa_w.scd`. Prefer the signal form elsewhere.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
   ambisonics design. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
@@ -451,11 +478,11 @@ Rules when writing cue code:
 - **A def declares what it produced and what it produced it FOR.** Every SynthDef ends with an
   offer Event rather than a bare signal, and each `~sends` destination takes the offer matching
   what it `accepts` — `\mono`/`\stereo` (unrendered taps, which is what the fx inputs want;
-  `\stereo` prefers a real pair and falls back to duplicating the mono one) or the name
-  of a `~speakers` array / `~ambi` bus:
+  `\stereo` prefers a real pair and falls back to duplicating the mono one), `\hoa` (B-format,
+  see below), or the name of a `~speakers` array:
   ```supercollider
   ~synthOutputWrapper.value(( mono: sig,
-      main: ~panLib.linear(sig, panSig, ~speakers[\main]) ));
+      main: ~panLib.linear(sig, panSig, ~speakerArray.(\main)) ));
   ```
   The array name **is** the type, so a signal rendered for one array can never reach another's
   buses just because the widths agree; an offer nothing accepts, and a width that disagrees with
@@ -465,10 +492,26 @@ Rules when writing cue code:
   restate a bus number that `~sends` already owns. **`bus:` is optional**: omitted, a destination
   starts where the previous one ended (deterministic, so numbers are stable across boots); given,
   it anchors that destination and re-bases everything after it. `tests/sc/test_sends.scd`.
-- **Ambisonics: encode per source, decode per venue.** `~panLib.hoa.encode(sig, azi, ~ambi[\x])`
-  is per-instrument like any other method (degrees, same sense as `vbap`); decoding is *not* — it
-  is one persistent node per `~decoders` entry, its SynthDef generated at boot from `~ambi` +
-  `~speakers`. Both configs ship **empty**, and should stay that way on a stereo rig: first order
+- **An ambisonic bus is a `~sends` destination, not a separate container.** It declares
+  `accepts: \hoa` plus `hoaOrder: N`, and its `chans` is **derived** — `(N+1)²` — by `packSends`,
+  so the width and the harmonic count cannot disagree. There is no `~ambi`: order fully determines
+  an ambisonic format, so a second set of names discriminated nothing. (`~speakers` stays separate
+  precisely because it does not have that property — `house` and `subs` can be the same width and
+  utterly different things, so there the **name** carries what the width cannot.) Read one with
+  `~ambiFormat.(\name)`, which resolves the destination and asserts it is ambisonic; read its
+  order through `~panLib.hoa.orderOf`, never `cfg[\hoaOrder]` directly.
+  **A `hoa:` offer truncates to a lower-order destination**, and only downward: ACN is
+  order-nested, so the first 4 channels of an order-3 signal *are* the order-1 signal (measured
+  against spaudiopy at exactly 0.0). One encode therefore feeds a first-order effect send with no
+  second encoder — and at 16 convolutions rather than 256 for a convolution reverb, since a full
+  HOA convolution is an N×N matrix of IRs. Offering *narrower* than the destination throws;
+  harmonics cannot be invented.
+- **Ambisonics: encode per source, decode per venue.**
+  `~panLib.hoa.encode(sig, azi, ~ambiFormat.(\ambi))` is per-instrument like any other method
+  (degrees, same sense as `vbap`); decoding is *not* — it is one persistent node per `~decoders`
+  entry, its SynthDef generated at boot from the ambisonic `~sends` destinations + `~speakers`.
+  A `~decoders` entry names its source destination with `ambi: \<sendName>`. On a stereo rig,
+  leave `~decoders` empty and declare no `\hoa` destination: first order
   needs W, X and Y, so **fewer than three speakers cannot resolve azimuth at all** — a swept
   encoded voice comes out of a 2-speaker decode at an identical level either side while the
   B-format bus behind it moves correctly. ATK's kernel/matrix download warnings are irrelevant
@@ -481,10 +524,20 @@ Rules when writing cue code:
   rule. That toolkit exists for AllRAD, the standard decoder for irregular and horizontal-only
   arrays, which ATK has no equivalent for, and for the performance plots that make the choice
   visible; setup is `python/README.md`. Geometry only ever travels *out* — `~writeVenue` exports
-  `~speakers`/`~ambi`/`~decoders` to `venue/venue.json` on every boot, so the room stays described
-  in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
+  `~speakers`/`~decoders`/`~sends` to `venue/venue.json` on every boot (its `"ambi"` block is
+  derived from the ambisonic destinations, so the JSON shape and the Python reader are unchanged),
+  so the room stays described in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
   scalar of `2*sqrt(pi)`, measured elementwise against ATK's own matrices — never re-derive this
   by reasoning; run `compare_atk.py`. `tests/sc/test_hoa_matrix.scd`.
+- **Several decoders may read one B-format bus**, which is the point of decoding per venue: one
+  encode, several renders — an array plus a stereo monitor downmix, say. `~soloDecoder.(\name)`
+  puts one of them on outs 0.. and mutes the rest, in a single call: repointing without muting
+  sums two decodes into the same outs, which sounds like a broken decode rather than like two
+  decoders. No rebuild — `out` and `gain` are plain controls on the generated def and `gain` is
+  lagged, so it fades. That is the difference from `~switchDecoder`, which changes the *matrix*
+  and so costs a def rebuild and a respawn. A two-speaker decode cannot resolve azimuth at all
+  (measured), so treat it as a downmix for balance and mono-compatibility, not a spatial render.
+  `tests/sc/probe_solo_decoder.scd`.
 - **A bank of decoders is auditioned live, not chosen from a plot.** `--bank` writes every
   candidate into one file; `~decoders` names it plus `matrixKey:`, and
   `~switchDecoder.(\houseDec, \epad)` swaps it with the music playing. Naming a bank with no key
@@ -511,6 +564,26 @@ Rules when writing cue code:
   covers the other half and *throws* if a `~speakers` destination runs past
   `numOutputBusChannels`. Do not repeat the guess that a wide `~nOuts` blocks the boot — it does
   not.
+- **Name a speaker array with `~speakerArray.(\main)`, not `~speakers[\main]`.** `~speakers` is
+  still the data and still readable directly, but the accessor throws `~speakers has no array
+  called \mian. Known: [...]` where the bare index returns nil and surfaces later as `~panLib`
+  reporting "no speaker config passed" — a message that then suggests the array you meant and
+  hides that the fault is the name. `~ambiFormat.(\name)` is the same guard for an ambisonic
+  `~sends` destination — it resolves the destination and asserts it declares `hoaOrder`. No def
+  in `synths/` indexes `~speakers` directly any more.
+- **What a boot script must provide is declared, not documented.**
+  `~serverFramework.requirements` lists every setting `lib/` reads, what it is for, and whether
+  it is `\required` / `\default` / `\optional` / `\written`; `~bootServer` checks it *before*
+  `waitForBoot`, naming every missing one at once. `~/Documents/SuperCollider/tools/audit_globals.py`
+  cross-checks that table against a text scan of `lib/` and fails in either direction, so adding
+  a global to one and not the other is caught in ~0.1 s with no server. Never add a global
+  `lib/` reads without a row in the table.
+- **A destination nothing reads is warned about at boot.** `validateSends` checks a `~sends`
+  entry is writable; `validateReaders` checks the signal is picked back up — by the hardware (it
+  accepts a `~speakers` array), by a decoder (a `~decoders` entry names it as its `ambi:` source), or
+  by a `reader: \someDef` naming a SynthDef in `~synthList` that does `In.ar` on the bus. It
+  warns rather than throws, because declaring the send before writing the fx is normal while
+  building. `\delay`, `\aux1` and `\aux2` currently have no reader.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.

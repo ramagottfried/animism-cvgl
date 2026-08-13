@@ -582,7 +582,7 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`, `~ambi`,
+(ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
 `~decoders`, `~sends`, `~id_bus_defs`,
 `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
 `~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
@@ -714,17 +714,22 @@ by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
 decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue
-infrastructure, like `~speakers` and the persistent `\reverb`. `~ambi` names B-format buses by
-format (`( ambiMain: ( order: 1 ) )`, width `(order+1)²`) and `~decoders` names the nodes;
+infrastructure, like `~speakers` and the persistent `\reverb`. A B-format bus is simply a `~sends`
+destination declaring `hoaOrder:` — there is no separate container, because order fully determines
+an ambisonic format — and its `chans` is derived, `(order+1)²`. `~decoders` names the nodes;
 `~panLib.hoa.buildDecoders` generates one SynthDef per entry alongside `buildSpeakerBuffers` and
 for the same reason — the decode matrix and the harmonic count bake in at build time — and
 `~bootServer` starts each as a persistent fixed-ID node at the **tail of group 1**, after the voice
-group. Both configs ship empty; a stereo array cannot decode first order at all (it needs W, X and
-Y, hence three speakers minimum).
+group. **Several decoders may read one bus**, which is the point of decoding per venue: one encode,
+several renders (an array plus a stereo monitor downmix, say), with `~soloDecoder.(\name)` putting
+one of them on outs 0.. and muting the rest for A/B-ing. A stereo array cannot decode first order
+at all (it needs W, X and Y, hence three speakers minimum), so a two-speaker decode is a downmix
+for balance and mono-compatibility, not a spatial render.
 
 **Every def's output goes through a typed destination map.** `~sends` lists destinations, each
-declaring what it `accepts` — `\mono`/`\stereo` (unrendered taps, for an fx input) or the name of a
-`~speakers` array / `~ambi` bus — and a def offers an Event of what it produced keyed by what it
+declaring what it `accepts` — `\mono`/`\stereo` (unrendered taps, for an fx input), `\hoa`
+(B-format, width from `hoaOrder`), or the name of a `~speakers` array — and a def offers an Event
+of what it produced keyed by what it
 produced it for; `~serverFramework.routeOutput` matches by name, so a signal rendered for one array
 cannot reach another's buses at equal width. A `\stereo` destination prefers a real pair and falls
 back to duplicating a mono tap, so a mono def needs no special case. Mismatches throw at SynthDef

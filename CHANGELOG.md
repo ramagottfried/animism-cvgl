@@ -8,6 +8,75 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-12 — Ambisonic buses are `~sends` destinations; the library contract is declared
+
+**Breaking, in the boot script.** `~ambi` is gone. An ambisonic bus is a `~sends` destination
+declaring `hoaOrder:`, and its `chans` is **derived** — `(order+1)²` — so the width and the
+harmonic count cannot disagree.
+
+```supercollider
+// before
+~ambi     = ( ambiMain: ( order: 3 ) );
+~sends    = [ ..., ( name: \ambi, accepts: \ambiMain, chans: 16 ) ];
+~decoders = ( mainDec: ( ambi: \ambiMain, speakers: \main, ... ) );
+
+// after
+~sends    = [ ..., ( name: \ambi, accepts: \hoa, hoaOrder: 3 ) ];   // chans derived
+~decoders = ( mainDec: ( ambi: \ambi, speakers: \main, ... ) );      // names the destination
+```
+
+Why: order fully determines an ambisonic format — any order-3 ACN/N3D signal is interchangeable
+with any other — so a second set of names discriminated nothing. `~speakers` is the opposite case
+and stays: `house` and `subs` can be the same width and utterly different things, so there the
+name carries what the width cannot.
+
+Signatures that lost their `ambi` argument: `validateSends`, `writeVenue`,
+`~panLib.hoa.decodeMatrix`, `~panLib.hoa.buildDecoders`. Read an order through
+`~panLib.hoa.orderOf` (new) or `nHarm`, never `cfg[\hoaOrder]` directly. `~ambiFormat.(\name)`
+resolves a destination and asserts it is ambisonic.
+
+**A `hoa:` offer truncates to a lower-order destination**, and only downward. ACN is order-nested,
+so the first 4 channels of an order-3 signal *are* the order-1 signal — measured against spaudiopy
+at exactly 0.0 difference. One encode therefore feeds a first-order effect send with no second
+encoder, at 16 convolutions rather than 256 for a convolution reverb. Offering narrower throws.
+
+**All four defs now encode**, offering `hoa:` and reaching the speakers through `~decoders`, with
+the direct `~panLib.linear(...)` version kept commented out beside each. Offer one or the other,
+never both — `main:` and a decoded `hoa:` land on the same speakers, so a def offering both is
+heard twice. **Cue values are unchanged**: each def converts channel-index to degrees itself
+(`* (360 / chansOf(main))`) rather than reinterpreting the number. `granubuf`'s fx tap moved from
+`sig.sum` to `sig[0]` (W), because W's gain is 1.0 in every direction while the harmonic sum is
+direction-dependent — both measured, `tests/sc/probe_hoa_w.scd`.
+
+**New: `~soloDecoder.(\name)`** — hear one decoder on outs 0.., muting the rest, for A/B-ing
+several renders of one bus. Points the soloed decoder at bus 0 *and* mutes the others in one call,
+because doing only the first sums two decodes into the same outs. No rebuild, unlike
+`~switchDecoder`. `proj/sc-dev` now ships a `monitorDec` stereo downmix alongside the 8-channel
+`mainDec`.
+
+**Lua-facing:** `sc_send_map.lua`'s `sends` entries now carry `hoaOrder`, and the ambisonic
+destination's `accepts` reads `"hoa"` rather than a format name. Both are generated every boot;
+nothing branches on `accepts` today.
+
+### Also: the library/project contract is declared rather than documented
+
+`~serverFramework.requirements` lists every global `lib/` reads, what each is for, and whether it
+is `\required` / `\default` / `\optional` / `\written`. `~bootServer` checks it **before**
+`waitForBoot`, so a missing setting costs no server start and every one is reported at once.
+`tools/audit_globals.py` cross-checks the table against a text scan of `lib/` and fails in either
+direction, including if the table is renamed out from under it.
+
+New guards: `~speakerArray.(\name)` and `~ambiFormat.(\name)` throw with the known names instead
+of returning nil (adopted in all four panning defs — no def indexes `~speakers` directly any
+more), and `validateReaders` warns when nothing reads a `~sends` destination. `~sends` entries may
+declare `reader: \someDef` to name the SynthDef doing `In.ar` on that bus; a destination accepting
+a `~speakers` array is read by the hardware, and an ambisonic one by whichever `~decoders` entry
+names it. `\delay`, `\aux1` and `\aux2` currently have no reader, and now say so at boot.
+
+Rationale and the measurements behind it: `docs/sc-library-contract-plan.md`.
+
+---
+
 ## 2026-08-12 — Spat naming for speaker positions, and an 8-channel test rig
 
 **Breaking, in the boot script's `~speakers`.** Two renames and one deletion, in both the

@@ -135,7 +135,7 @@ accepts, with a voice offering an Event of what it made:
     ( name: \main,   bus: 0,   accepts: \main,   chans: ~nOuts ), // hardware out
     ( name: \reverb, bus: 100, accepts: \stereo, chans: 2 ),      // anchors the private block
     ...
-    // , ( name: \ambi, accepts: \ambiMain, chans: 4 )            // -> 108
+    // , ( name: \ambi, accepts: \hoa, hoaOrder: 1 )              // -> 108..111
 ];
 
 // every SynthDef ends with this shape
