@@ -14,11 +14,11 @@ Three properties, each of which costs a rehearsal to find by ear:
   (measured, test_in_bus.scd). So a spawned filter is pointed at spawn time
   through the `in` control, and can be moved while running.
 
-  INPUT GAINS DEFAULT TO 1, via an all-ones buffer rather than bufnum 0. The
-  zeroed null buffer is right for `auxAmpBuf` -- a voice that never said where
-  to go should go nowhere -- and exactly wrong here: gating a send is the
-  SENDER's job, and a reader should hear what it is pointed at. Section 3 is
-  that, and it is the difference between a working reverb and a silent one.
+  GAINS MIRROR auxAmpBuf, default included. `inAmpBuf` reads bufnum 0 -- the
+  zeroed null buffer -- until something sets it, and what sets it for a
+  persistent node is its ~nodes entry: `in: ( reverb: 1.0 )`. A level belongs
+  where the node is declared, not in a default that quietly makes an unset
+  buffer audible.
 
   A PREFIX READ IS HOW LOWER ORDERS WORK. `order: 1` on an order-3 bus reads
   channels 0..3, because ACN is order-nested and encoding is linear -- which is
@@ -32,7 +32,7 @@ s.options.numOutputBusChannels = 8;
 
 s.waitForBoot({
     fork {
-        var n = 0, sends, speakers, width, readErr, ctlDefault, ones;
+        var n = 0, sends, speakers, width, readErr, ctlDefault;
 
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
@@ -47,11 +47,6 @@ s.waitForBoot({
             ( name: \reverb,  bus: 100, chans: 2, inputMatrix: true ),
             ( name: \ambi,              chans: { ~hoaChans.(3) } )
         ]);
-
-        // The default inAmpBuf, exactly as ~bootServer allocates it. It bakes
-        // into every def below, so it has to exist before any of them build.
-        ~onesBuffer = ~serverFramework.allocOnesBuffer(s, sends.size);
-        s.sync;
 
         // Build a def whose body is just the read, and report how many channels
         // came back -- that IS the baked width.
@@ -124,29 +119,18 @@ s.waitForBoot({
             width.({ ( from: [\ambi], chans: 9 ) }) == 9);
 
         // ------------------------------------------------------------------
-        // 3. Input gains default to ONE, not to the zeroed null buffer
+        // 3. The gain buffer is the mirror of auxAmpBuf, with the same default
         // ------------------------------------------------------------------
-        // The reverb is a persistent node the boot script starts, not something
-        // a cue spawns -- so nothing sets inAmpBuf for it, and a bufnum-0
-        // default would make it silent with no error at all.
+        // Bufnum 0, the zeroed null buffer -- so a node that reads a bus has to
+        // SAY what it should hear, in ~nodes: `in: ( reverb: 1.0 )`. That is
+        // where a level belongs, and it is the same discipline the output side
+        // already has, in the same place.
         {
             var deflt = ctlDefault.({ ( from: [\reverb] ) }, \inAmpBuf);
-            var contents = nil;
-
-            ~ok.("inAmpBuf defaults to the ones buffer, not bufnum 0",
-                deflt == ~onesBuffer.bufnum,
-                "bufnum 0 is the ZEROED null buffer -- right for auxAmpBuf,"
-                ++ " silent here. got " ++ deflt);
-
-            ~onesBuffer.loadToFloatArray(action: { |a| contents = a });
-            while { contents.isNil } { 0.05.wait };
-            ~ok.("...and that buffer really is all ones",
-                contents.every { |v| v == 1.0 },
-                "gating a send is the SENDER's job, through auxAmpBuf. got "
-                ++ contents);
-            ~ok.("...with one slot per ~sends destination",
-                contents.size == sends.size,
-                "that is the index space routeInput uses. got " ++ contents.size);
+            ~ok.("inAmpBuf defaults to bufnum 0, as auxAmpBuf does",
+                deflt == 0,
+                "a reader declares its levels in ~nodes rather than having them"
+                ++ " defaulted into existence here. got " ++ deflt);
         }.value;
 
         // ------------------------------------------------------------------
@@ -216,6 +200,6 @@ s.waitForBoot({
                 "a voice can send there and the signal is dropped");
         }.value;
 
-        ~report.("receives", 18);
+        ~report.("receives", 16);
     };
 });

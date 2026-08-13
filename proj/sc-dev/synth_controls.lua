@@ -8,7 +8,7 @@ return {
         ["mix"] = { rate = "control", default = 1.0, channels = 1 },
         ["gain"] = { rate = "control", default = 2.0, channels = 1 },
         ["in"] = { rate = "control", default = 90.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 1024.0, channels = 1 },
+        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["posL"] = { rate = "control", default = 90.0, channels = 1 },
         ["posR"] = { rate = "control", default = -90.0, channels = 1 },
         ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
