@@ -94,6 +94,35 @@ Fixed on the way: `~switchDecoder` called `~sendFor.(cfg[\ambi])` with a destina
 a function that matched on `accepts`, so it could only ever have thrown — an untested path, since
 it needs a `matrixFile` bank the shipped config does not have.
 
+### The pull side (stage 2)
+
+A def names the bus it **reads**, the same way it no longer names the bus it writes:
+
+```supercollider
+var sig = ~synthInputWrapper.value(( from: [\reverb] ));   // reverb.scd
+```
+
+The bus becomes an `in` control defaulting to that destination, so a boot script or a cue can still
+point an instance somewhere else or move it while it runs; the **width** bakes in, because `In.ar`'s
+numChannels must be a build-time literal while its bus may be a UGen (measured). `chans:` or
+`order:` read a **prefix** — `order: 1` off the order-3 bus reads channels 0..3, which is how a
+lower-order effect works with no second encoder and is why nothing truncates on write.
+
+**Input gains default to 1.** `inAmpBuf` keeps the same shape as `auxAmpBuf`, but its default bufnum
+is a new all-ones buffer rather than the zeroed null buffer at bufnum 0. Zero is the right default
+for a *sender* — a voice that never said where to go should go nowhere — and exactly wrong for a
+*reader*: gating a send is the sender's job, and an fx should hear what it is pointed at. Without
+this the reverb, which is a persistent node the boot script starts rather than something a cue
+spawns, was silent with no error.
+
+**`reader:` is gone from `~sends`,** with nothing replacing it in config. `routeInput` records which
+destinations it read as each def compiles, so `validateReaders` moved after `~reloadSynths` and
+observes the defs instead of trusting an annotation that could drift. `~reloadSynths` clears that
+record only on a full reload, never a partial one.
+
+New: `~serverFramework.routeInput` / `readWidth` / `allocOnesBuffer`, `~synthInputWrapper`, and
+`tests/sc/test_receives.scd`. The `reverb` SynthDef no longer takes a bus argument of any kind.
+
 Not done, deliberately: **azimuth sign is still IRCAM Spat's** (positive counter-clockwise) and
 should become positive *clockwise*. Recorded in `docs/sc-routing-plan.md` under "Deferred".
 

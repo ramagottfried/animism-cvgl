@@ -2,7 +2,7 @@
 
 Working document for the SC routing layer — `~/Documents/SuperCollider/lib/ServerFramework.scd`
 (outside this repo), the config blocks in `proj/sc-dev/start_sc_server.scd`, and the SynthDefs
-that currently name buses. **Stages 0 and 1 have landed; stages 2–7 have not.**
+that currently name buses. **Stages 0–2 have landed; stages 3–7 have not.**
 
 ## Why
 
@@ -27,7 +27,7 @@ and nothing can see them.
 |---|---|---|
 | 0 | **Prep** — extract `adaptWidth` from `routeOutput`, add `target` to `startPersistentSynth` | **landed**, no behaviour change |
 | 1 | **`~renders`** — spatialisation leaves the synths | **landed**, the core |
-| 2 | **Pull side** — `routeInput`, `reverb.scd` converted | independent of 1 |
+| 2 | **Pull side** — `routeInput`, `reverb.scd` converted | **landed** |
 | 3 | **`~groups`** — execution order as config | before 4 |
 | 4 | **Hardware output wrappers** | everything audible moves |
 | 5 | **Hardware input** | not testable headless |
@@ -90,6 +90,31 @@ which is why it only bit in a test comparing returned names. Use `indexOfEqual`.
 
 Two loose ends stage 1 left, both filed under "Deferred fixes" below: `~bAuxBusMap` is now dead,
 and `def_slots` in the Lua mirror is permissive.
+
+### Stage 2, as built
+
+Built to the plan's shape -- `~synthInputWrapper.value(( from: [\reverb] ))`, bus a control, width
+baked, `chans:`/`order:` for the prefix read. Two things the plan left open, resolved:
+
+**Input gains default to ONE.** `inAmpBuf` keeps `auxAmpBuf`'s shape, but its default bufnum is a
+new all-ones buffer rather than bufnum 0. Zero is right for a sender and wrong for a reader: gating
+a send is the sender's job, and an fx should hear what it is pointed at. Without this the reverb --
+a persistent node the boot script starts, not something a cue spawns, so nothing ever sets its
+`inAmpBuf` -- was silent with no error, which is the hazard the plan flags for hardware wrappers
+arriving a stage early.
+
+**`reader:` is gone with nothing replacing it.** The plan's target `~sends` has no such key, and the
+answer is smaller than a config block: `routeInput` records which destinations it read as each def
+compiles, so `validateReaders` moved after `~reloadSynths` and observes rather than trusts.
+`~reloadSynths` clears that record on a full reload only.
+
+`fixed:` -- the plan's gains-buffer-free form for hardware wrappers -- is deliberately NOT built:
+no caller until stage 4.
+
+Measured on the way: **`Buffer.alloc` is asynchronous**, so a `/b_fill` sent straight after it can
+land on a buffer that does not exist yet and leave the contents zero. `allocOnesBuffer` uses
+`Buffer.sendCollection` instead. `test_receives.scd` caught this, which is the whole argument for
+asserting on the instrument in the same run.
 
 ---
 

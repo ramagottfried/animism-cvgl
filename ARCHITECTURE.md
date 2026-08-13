@@ -739,6 +739,15 @@ placed and the results summed; `placed:` is the exception for a def that mixes i
 the method and a channel-index position would change meaning when a piece re-routes an instrument.
 Gains fold in ahead of the panner: one multiply per sub-source rather than per output channel.
 
+**The pull side mirrors it.** A def names the bus it reads —
+`~synthInputWrapper.value(( from: [\reverb] ))` — and the bus becomes an `in` control defaulting to
+that destination while the width bakes in, since `In.ar`'s numChannels must be a build-time literal
+though its bus may be a UGen. `chans:`/`order:` read a prefix of a wider bus, which is how a
+lower-order effect works off the ambisonic encode with no second encoder. Input gains default to
+**1** (an all-ones buffer, not the zeroed bufnum 0): gating a send is the sender's job, and a
+reader should hear what it is pointed at. Nothing annotates who reads a bus — `routeInput` records
+it as each def compiles, so `validateReaders` runs after `~reloadSynths`.
+
 **A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
 `hoaOrder: N` (B-format, width `(N+1)²`), or a plain `chans:` — with the first two derived by
 `~serverFramework.packSends`, so a width cannot disagree with the thing it describes. Mismatches

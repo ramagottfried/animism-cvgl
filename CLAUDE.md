@@ -474,6 +474,17 @@ Rules when writing cue code:
   the channel sum for speaker gains). A def that places its own signal may have exactly **one**
   render entry. Gains fold in **ahead of the panner**: one multiply per sub-source, not per output
   channel. `tests/sc/test_renders.scd`.
+- **A def names the bus it READS the same way.** `~synthInputWrapper.value(( from: [\reverb] ))`
+  takes `~sends` names only. The bus becomes an `in` control defaulting to that destination — so a
+  spawned filter is pointed at spawn time and can be moved live — while the **width bakes in**,
+  because `In.ar`'s numChannels must be a build-time literal though its bus may be a UGen
+  (measured). `chans:` or `order:` read a **prefix**: `order: 1` off the order-3 bus is channels
+  0..3, which is how a lower-order effect works with no second encoder. **Input gains default to
+  1**, via an all-ones buffer rather than bufnum 0 — zero is right for a *sender* and wrong for a
+  *reader*, and the reverb is a persistent node no cue ever sets gains for. There is no `reader:`
+  on a `~sends` entry: `routeInput` records what it read as each def compiles, so
+  `validateReaders` runs after `~reloadSynths` and observes rather than trusts.
+  `tests/sc/test_receives.scd`.
 - **Positions handed to the routing layer are DEGREES**, 0 ahead — the same convention `~speakers`
   is written in, and method-independent because the config now picks the method. `\linear` and
   `\ring` convert internally. (Azimuth sign is currently positive *counter*-clockwise, following

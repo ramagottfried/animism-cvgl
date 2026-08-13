@@ -192,6 +192,18 @@ the hardware outs, duplicate names), `packSends` continuing each destination fro
 previous one ended — including that it repacks rather than treating last boot's assignment as
 a pin — `validateRenders`, and the generated Lua mirror.
 
+`test_receives.scd` — the pull side. A def names the bus it reads
+(`~synthInputWrapper.value(( from: [\reverb] ))`); the bus becomes an `in` control defaulting
+to that destination while the width bakes in, and `chans:`/`order:` read a **prefix** — `order: 1`
+off the order-3 bus is 4 channels, which is why nothing truncates on write. Section 3 is the one
+that matters most: **input gains default to 1**, via an all-ones buffer rather than the zeroed
+null buffer at bufnum 0, because gating a send is the sender's job and a reader should hear what
+it is pointed at. It found a real bug doing so — `Buffer.alloc` is async, so an immediate
+`/b_fill` left the buffer all zeros. Also covers every read that can be wrong (no `from`, an
+unknown destination, `chans` and `order` together, an order on a non-ambisonic bus, reading up,
+reading wider than the bus, summing mismatched widths) and that `validateReaders` observes the
+defs rather than an annotation.
+
 `test_renders.scd` — spatialisation as config. A def offers `dry` / `src` / `placed` and names
 no array, format, method or bus; `~renders[<defName>]` places it. Asserts the dry tap reaching
 every `inputMatrix` destination and only those, the same offer encoding *or* VBAP-ing depending
