@@ -81,6 +81,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 ~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth];
 
+// persistent synths
 ~nodes = (
     reverb: ( 
         group: \fx, 
@@ -169,8 +170,6 @@ m.options.numOutputBusChannels = ~nOuts;
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
         
         
-        ~bAuxBusMap = ~serverFramework.makeSendBusMap(m,
-            ~sends.collect { |dest| dest[\bus] });
         
             ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
 
@@ -192,51 +191,24 @@ m.options.numOutputBusChannels = ~nOuts;
         ~reloadSynths.();
         m.sync;
 
-        // ...and does anything READ each destination? AFTER the defs are built,
-        // because that is when routeInput records which buses were pulled --
-        // there is no `reader:` annotation on ~sends to go stale. Warns rather
-        // than throws: declaring a send before writing the fx is normal.
         ~serverFramework.validateReaders(~sends, ~decoders, ~synthList, ~hardware);
 
-        // Export what the SynthDefs actually accept, so lib/sc.lua can check
-        // the argument names cues send. Written every boot, so it always
-        // describes the server that is running.
         ~writeControls.();
-
-        // Mirror the destination map and the node IDs to Lua, so a cue's
-        // `mix{ reverb = 0.5 }` indexes the same array the server unrolled.
         ~writeSendMap.();
-
-        // Export the room for the python/ decoder-design toolkit in the
-        // SuperCollider repo. Nothing reads this at runtime -- it exists so the
-        // geometry is described in exactly one place (here) rather than
-        // restated in Python. See python/README.md.
         ~writeVenue.();
 
         // persistent instances, decoders, converter patch
-        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders,
-            ~groupIDs);
-        ~decoderNodes  = ~serverFramework.startDecoders(m, ~decoders, ~sends,
-            ~groupIDs);
+        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders, ~groupIDs);
+        ~decoderNodes  = ~serverFramework.startDecoders(m, ~decoders, ~sends, ~groupIDs);
         ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);
         ~reverb = ~nodeSynths[\reverb];
 
-        // Tell the app to resync LAST, not first. It responds by clearing the
-        // voice group and re-registering for /notify, both of which have to
-        // land on a server that is already fully built -- sent earlier, the
-        // m.freeAll above would wipe the group straight back out again.
-        // ...and tell it which groups it may EMPTY, so that number lives here
-        // rather than being mirrored in config.json where it would have to
-        // match. The app corrects itself from this; its own value is only a
-        // starting point.
+        // Tell the app to resync 
         NetAddr("127.0.0.1", sendToPort).sendBundle(0,
             ["/sc/reset", m.addr.port] ++ [ ~groupIDs[\source] ]);
         m.sync;
 
-        // Watcher last: a boot that failed earlier never leaves one polling,
-        // and by here ~reloadSynths has run, so its priming scan records the
-        // files in the state the server was actually built from. Idempotent --
-        // a second ~bootServer.() finds the job already running and says so.
+        // Watcher 
         if (~autoWatchSynths) { ~watchSynths.() };
 
         ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;

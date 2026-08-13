@@ -8,6 +8,39 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-13 — The deferred fixes
+
+Five items filed while the routing work landed, all done.
+
+**Breaking: `auxAmpBuf` is now `outAmpBuf`.** `aux` named nothing once `inAmpBuf` existed beside it —
+they are simply the output and input gain vectors. A clean rename rather than a deprecation shim,
+because every consumer is in these two repos and `test_cue_args.lua` catches a miss. It did catch
+one: the first run failed against a stale `synth_controls.lua`, which a re-boot regenerated.
+
+**Breaking: azimuth is positive CLOCKWISE** — 90 is RIGHT — as in Spat, ICST and IEM. Almost nothing
+had to change for it: speaker positions and source positions pass through the same library, so the
+sense cancels and a source at azimuth A still lands on the speaker declared at azimuth A. The one
+place it did *not* cancel was a real defect — `positionsOf` converted `xy`/`xyz` with `atan2(y, x)`,
+counter-clockwise-positive, so the same physical array declared as `azim` and as `xy` came back
+mirrored with nothing to say so. It negates now, axes unchanged. Four new assertions in
+`tests/sc/test_pan_methods.scd` pin the two spellings together.
+
+The Python toolkit is unchanged and still correct for the same cancellation reason; its plots are
+mirrored with respect to the room, which is now said in `python/spatial/positions.py`. A `\panto`
+decoder derives its own ring in ATK's sense and ignores your positions, so it mirrors on a
+clockwise-ordered rig — use `\modeMatch` or `\projection`.
+
+**`def_slots` is observed, not derived.** `routeRenders` records the slots each def actually fed as
+it compiled, so `reverb` — which offers no `dry` tap — no longer claims the effect-send slots it
+never feeds.
+
+**`~bAuxBusMap` and `makeSendBusMap` are gone**; nothing read either.
+
+**`~soloDecoder` takes its target bus by name** (`~soloDecoder.(\monDec, \mainOut)`) instead of
+assuming the first `~hardware.out` entry, and warns when a narrow decode lands on a wide bus — 2
+channels on an 8-speaker ring is a front pair, not a stereo image. `startDecoders` also checks a
+decoder's array width against the bus it writes. Promoted to `tests/sc/test_solo_decoder.scd`.
+
 ## 2026-08-13 — Conformed to `docs/sc-routing-plan.md`
 
 The routing work landed in stages, and several of those stages departed from the plan without

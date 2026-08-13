@@ -598,7 +598,7 @@ bool test_supercollider_pool()
     mgr.processInputBundle(bundle);
   }
 
-  auto stat = mgr.poolBufferFor(2000, "auxAmpBuf");
+  auto stat = mgr.poolBufferFor(2000, "outAmpBuf");
   if (stat.first < 0)
     fail("a static node ID should be able to claim a pool slot");
   if (mgr.poolSlotsInUse() != 1)

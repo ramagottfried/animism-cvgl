@@ -42,7 +42,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 def = "bufPlayer",
                 args = {
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
-                    auxAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.5 })
+                    outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.5 })
                 }
             }) 
 
@@ -62,7 +62,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     ampOffset = 0,
                     ampScale = 1,
                     
-                    auxAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.4 })
+                    outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.4 })
                 }
             }) 
             --outputBundle:print()
@@ -88,7 +88,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         freqOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
                         ampOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                                             
-                        auxAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
+                        outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
                     }
                 })
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -139,7 +139,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
                     freqEnv = sc_lib.env{ x = {0.0, 0.05}, y = {12500, 100} },
                     ampEnv = sc_lib.env{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
-                    auxAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
+                    outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
                 }
             })
 
@@ -152,7 +152,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     ampEnv = sc_lib.env{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0} },
                     aScale = 0.2,
                     
-                    auxAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1.0 })
+                    outAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1.0 })
                 }
             })
         end

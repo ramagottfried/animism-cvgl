@@ -420,52 +420,39 @@ not reachable headless.
 
 ## Deferred fixes
 
-Real, agreed, and deliberately NOT done inside the routing work — finishing the routing/config
-system comes first. Each is self-contained and blocks nothing in stages 2–7.
+**All five landed on 2026-08-13.** Kept here for the reasoning; the detail below the table is the
+azimuth one, which was the only one with a subtlety worth writing down.
 
 | | |
 |---|---|
-| **1. Azimuth sign** — positive should be **clockwise** | see below; the biggest of these |
-| **2. `~bAuxBusMap` is dead** | built every boot from `~sends` bus numbers and read by nothing. Its name implies an `auxAmpBuf` ordering it has not had since stage 1 split slots from destinations. Delete it, its `freeTrackedBuffers` line and its audit row — or give it a reader |
-| **3. `def_slots` is permissive** | the generated Lua lists every `inputMatrix` destination for every def, including defs like `reverb` that offer no `dry` tap and so never feed them. Whether a def offers `dry` is build-time knowledge the config cannot see, so the check it feeds under-warns rather than mis-warns. Fix needs `routeRenders` to report what it actually fed, back into the export |
-| **4. `auxAmpBuf` should be `outAmpBuf`** | now that there is an `inAmpBuf` beside it, `aux` names nothing — the two are the output and input gain vectors. Breaking for cues: the arg name appears in every `spawn` call that sets a mix, in `sc.lua`'s unset-buffer warning, and in `synth_controls.lua` (generated, so it follows). Do it with a deprecation pass, not a rename |
-| **5. `~soloDecoder` predates the routing layer** | four concerns, all deferred. (a) "Solo" now resolves through `~hardwareOutBus` to whatever the **first** `~hardware.out` entry reads — arbitrary once there are several wrappers, and nothing says which one is "the" main. (b) Soloing a 2-channel decode onto an 8-wide destination writes channels 0..1 of a ring, which is a front pair, not a stereo image — true before stage 4 too. (c) Decoders write through a plain `out` control, **bypassing `~renders` entirely**, so their output is neither width-checked nor gain-slotted like everything else now is. (d) It is covered by `probe_solo_decoder.scd` only, never by a test |
-| **6. VBAP's own azimuth sense is unmeasured** | `test_vbap.scd` asserts only that declared and runtime azimuths agree with *each other*, which holds in either convention. Needed before fix 1, not after |
+| **1. Azimuth sign** | done. Positive is CLOCKWISE now — 90 is RIGHT — as in Spat, ICST and IEM. Almost nothing needed flipping; see below |
+| **2. `~bAuxBusMap` is dead** | done. `makeSendBusMap` and the global are gone; nothing read either |
+| **3. `def_slots` is permissive** | done. `routeRenders` records what each def actually FED as it compiled, and `writeSendMap` exports that. `reverb` now lists only `verbOut`, where it used to claim the matrix slots it never feeds |
+| **4. `auxAmpBuf` → `outAmpBuf`** | done, as a clean rename rather than the deprecation pass this table used to call for — every consumer is in these two repos, and `test_cue_args.lua` catches a miss. It did: the first run failed on a stale `synth_controls.lua`, which a re-boot regenerated |
+| **5. `~soloDecoder`** | done, three of four concerns. It takes the target bus by name (`~soloDecoder.(\monDec, \mainOut)`) instead of assuming the first wrapper; it warns when a narrow decode lands on a wide bus, which is a front pair rather than a stereo image; `startDecoders` now checks a decoder's array width against the bus it writes. Promoted to `test_solo_decoder.scd`. **Not** done: decoders still write through a plain `out` control rather than through `~renders` — that is a design change, not a fix |
 
 ### 1. Azimuth sign, in detail
 
-Positive should be **clockwise**; negative counter-clockwise remains valid. Everything is currently
-positive *counter*-clockwise (90 = left), and every comment written during stage 1 says so because
-that is what the code does.
+**Almost nothing had to flip, and that is the interesting part.** Speaker positions and source
+positions both pass through the same library, so the sense cancels: a source at azimuth A lands on
+the speaker declared at azimuth A whichever convention both are written in. `test_vbap` and
+`test_hoa` already asserted that invariant, which is why they kept passing untouched.
 
-Note what that convention actually follows, because the repo said otherwise until now: **ATK and
-spaudiopy**, which agree with each other. Not from documentation — `python/spatial/conventions.py`
-measured it against fixtures ATK generated itself: *"ATK puts +sqrt(3) at azimuth 90 degrees, i.e.
-Y is positive to the LEFT."* It is **not** Spat's, nor ICST's or IEM's, all of which are positive
-clockwise; only the *key names* (`azim`/`ad`/`aed`/`xy`/`xyz`) are Spat's. So the flip is picking
-the other of two live conventions, and ATK is the odd one out.
+The same cancellation covers the Python toolkit: it designs a decoder that routes a spaudiopy
+azimuth `a` to the speaker whose exported number is `a`, and ATK encodes a venue azimuth `a` as
+spaudiopy `a`. Negating on import there would have broken it. `compare_atk.py` is untouched. The
+visible cost is that **plots are mirrored** with respect to the room — read them for shape, not
+handedness.
 
-Two things found while scoping it, neither obvious:
+**One place genuinely did not cancel**, and it was a real defect: `positionsOf` converts `xy`/`xyz`
+with `atan2(y, x)`, which is counter-clockwise-positive with y to the left. Under a clockwise
+`azim` the same physical array declared both ways came back mirrored, with nothing to say so. It
+negates now, axes unchanged (x front, y left) — a speaker at +90 has y = -1, and `atan2(-1, 0).neg`
+is +90. Pinned by four assertions in `test_pan_methods.scd`.
 
-**It is mostly a RELABELING, and it changes nothing audible.** Speaker declarations and source
-positions both pass through the same libraries, so as long as they agree with each other the
-rendering is identical whichever convention they are in — a source at `+90` lands on the speaker
-declared at `+90` either way. What changes is what those numbers mean when read against the actual
-room. So this **cannot be verified by ear on a symmetric ring**, and a test that renders a swept
-source will pass before and after. Verify it by checking the number against where the sound
-physically is, on an array declared asymmetrically.
-
-**One genuine defect today, independent of preference.** `positionsOf` converts `xy`/`xyz` with
-`atan2(y, x)`, which is CCW-positive with y = left. Under a CW-positive `azim` that silently
-disagrees with itself: the *same* physical array declared as `azim` and as `xy` yields mirrored
-positions. The fix is `atan2(y, x).raddeg.neg`, keeping the cartesian axes exactly as they are
-(x front, y left) — a speaker at azimuth +90 (right) has y = -1, and `atan2(-1, 0).neg` is +90.
-
-Given that, the boundary answer is: keep `~speakers` and every `pos` in the USER's convention, and
-negate at each library boundary — `hoa.encode`, `vbap`, the decode-matrix build, and the venue
-export — through one named helper rather than four inline `.neg`s. `compare_atk.py` asserts
-elementwise against ATK's own matrices and must keep passing untouched, which is the check that the
-negation stayed outside the ACN/N3D maths.
+**One caveat worth knowing:** a `\panto` decoder derives its own even ring in ATK's sense and never
+reads your positions, so on a clockwise-ordered rig it mirrors. Use `\modeMatch` or `\projection`,
+which read the positions. Nothing in this project uses `\panto`.
 
 ## Decided against
 

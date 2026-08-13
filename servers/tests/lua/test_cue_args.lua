@@ -274,14 +274,14 @@ for _, proj in ipairs(projects) do
                                         end
                                     end
                                     -- Same cause outside the phrase families:
-                                    -- auxAmpBuf unsent routes the voice to no
+                                    -- outAmpBuf unsent routes the voice to no
                                     -- bus at all. A non-zero default is a
                                     -- sentinel and is fine.
                                     for _, name in ipairs(buffer_args(spec)) do
                                         if spec[name].default == 0 and not sent[name] then
                                             warn(file .. ":" .. call.def .. ":" .. name
                                                 .. " -- not sent; reads buffer 0, the null buffer"
-                                                .. (name == "auxAmpBuf"
+                                                .. (name == "outAmpBuf"
                                                     and " -- voice is routed nowhere" or ""))
                                         end
                                     end

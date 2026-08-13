@@ -229,6 +229,14 @@ s.waitForBoot({
         {
             var path = PathName.tmp +/+ "test_send_map.lua";
             var text;
+            // def_slots is OBSERVED, not derived -- routeRenders records what
+            // each def actually fed as it compiled, because whether a def offers
+            // a `dry` tap is decided in its body. So a def has to be BUILT
+            // before the map can say anything about it.
+            SynthDef(\voice, {
+                ~serverFramework.routeRenders(sends, renders, ~speakers,
+                    ( dry: DC.ar(0.1), src: ( sig: DC.ar(0.1), pos: 0 ) ));
+            }).add;
             ~serverFramework.writeSendMap(path, sends,
                 ( reverb: ( id: 2000 ) ),
                 ( mainDec: ( id: 2010, defName: \hoaDecode_mainDec ) ),
@@ -242,8 +250,8 @@ s.waitForBoot({
                 ++ " cue's reverb level becomes its delay level");
             ~ok.("...and reports the count mix() pads against",
                 text.contains("total_slots = 3"), text);
-            ~ok.("...and which slots each def can address",
-                text.contains("[\"voice\"] = { \"encoded\", \"reverb\", \"delay\" }"),
+            ~ok.("...and which slots each def can address, in slot order",
+                text.contains("[\"voice\"] = { \"reverb\", \"delay\", \"encoded\" }"),
                 text);
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);

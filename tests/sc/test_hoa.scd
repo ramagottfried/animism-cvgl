@@ -145,7 +145,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 3. encode -> decode lands where it was asked to
         // ------------------------------------------------------------------
-        // DEGREES, same sense as vbap: 0 ahead, positive counterclockwise. This
+        // DEGREES, same sense as vbap: 0 ahead, positive clockwise (90 is RIGHT). This
         // is what keeps a def interchangeable between ~panLib.vbap and
         // ~panLib.hoa.encode without rewriting its cue values.
         [0, 90, 180, -90].do { |deg|

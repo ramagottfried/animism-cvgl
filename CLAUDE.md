@@ -485,11 +485,9 @@ Rules when writing cue code:
   on a `~sends` entry: `routeInput` records what it read as each def compiles, so
   `validateReaders` runs after `~reloadSynths` and observes rather than trusts.
   `tests/sc/test_receives.scd`.
-- **Positions handed to the routing layer are DEGREES**, 0 ahead — the same convention `~speakers`
-  is written in, and method-independent because the config now picks the method. `\linear` and
-  `\ring` convert internally. (Azimuth sign is currently positive *counter*-clockwise, following
-  ATK/spaudiopy — measured in `python/tests/test_conventions.py`, not Spat, which is positive
-  clockwise. It is due to flip — `docs/sc-routing-plan.md`, "Deferred".)
+- **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
+  RIGHT) — the same convention `~speakers` is written in, and method-independent because the config
+  picks the method. `\linear` and `\ring` convert internally.
 - **`lib/PanLib.scd` holds the methods** (`linear`, `ring`/`ringGains` over `PanAz`,
   `vbap`/`vbapGains`, the `hoa` ambisonics namespace, and the `widen` sub-signal helper). The
   dispatcher is `~serverFramework.renderMethods`, and it is per-`~renders`-entry, never
@@ -575,14 +573,17 @@ Rules when writing cue code:
   keeps its original graph. Python can read `~speakers` straight out of the boot script with
   `--from-scd`, so designing needs no SC run; it strips `//` comments first, because the shipped
   block has commented-out arrays that a regex would return as real ones.
-- **Speaker positions use IRCAM Spat's NAMES** — only the names — in `~speakers`, in `venue.json`
-  and in the generated matrix files: `channels` plus exactly one of `azim` / `ad` / `aed` / `xy` /
-  `xyz`, flat and interleaved, degrees and metres. **The sign convention is not Spat's.** Azimuth 0
-  is ahead and positive is currently *counter*-clockwise (90 is LEFT), following ATK/spaudiopy —
-  measured in `python/tests/test_conventions.py`, which is what fixes the sign between the two
-  libraries. Spat is positive *clockwise*, and this is due to flip to match it; until then, do not
-  cite Spat for anything but the key names. See `docs/sc-routing-plan.md`, "Deferred".
-  Cartesian is x front, y left, z up. **Everything is 3D** — elevation and z are zero
+- **Speaker positions use IRCAM Spat's naming** in `~speakers`, in `venue.json` and in the
+  generated matrix files: `chans` plus exactly one of `azim` / `ad` / `aed` / `xy` / `xyz`, flat and
+  interleaved, degrees and metres. **Azimuth is positive CLOCKWISE** — 90 is RIGHT — as in Spat,
+  ICST and IEM. Cartesian is x front, y left, z up.
+  ATK and spaudiopy are the opposite (positive counter-clockwise), and **nothing flips for that**:
+  speaker positions and source positions both pass through the same library, so the sense cancels
+  and a source at azimuth A lands on the speaker declared at azimuth A. The one place it does not
+  cancel is cartesian input, where `atan2` has a handedness of its own — `positionsOf` negates
+  there and nowhere else (`tests/sc/test_pan_methods.scd`). One caveat: a `\panto` decoder derives
+  its own even ring in ATK's sense and never reads your positions, so on a clockwise-ordered rig it
+  mirrors; use `\modeMatch` or `\projection`, which read the positions. **Everything is 3D** — elevation and z are zero
   unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~panLib.dimOf`)
   so it cannot contradict the positions. Read a layout with `~panLib.positionsOf(cfg, name)`,
   which returns `[azimuth, elevation, distance]` triples whichever key was written, so nothing

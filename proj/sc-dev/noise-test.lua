@@ -58,7 +58,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         
                         downSampOffset = 10000, downSampScale = 0,
 
-                        auxAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.125 })
+                        outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.125 })
                     }
                 }
                 sc_lib.spawn(outputBundle, noise_event) 

@@ -149,6 +149,28 @@ s.waitForBoot({
 
                 // Spat's angles wrap: -180..180 and 0..360 are the same ring,
                 // and nothing here normalises, because sin/cos are periodic.
+                // AZIMUTH IS CLOCKWISE-POSITIVE, so 90 is the RIGHT speaker.
+                // The two spellings have to agree about that, and only one of
+                // them has a handedness of its own: atan2 is CCW-positive with
+                // y to the left, so positionsOf negates for xy/xyz. Without
+                // that, the same physical array declared both ways comes back
+                // mirrored and nothing says so.
+                //
+                // A speaker at azimuth +90 (clockwise = right) has y = -1,
+                // because the axes are x front, y LEFT.
+                ~near.("azim +90 and xy [0, -1] are the same speaker",
+                    ~panLib.positionsOf(( chans: 1, xy: [0, -1] ), \r)[0][0],
+                    90, 1e-9);
+                ~near.("...and azim -90 is xy [0, 1], to the left",
+                    ~panLib.positionsOf(( chans: 1, xy: [0, 1] ), \l)[0][0],
+                    -90, 1e-9);
+                ~near.("straight ahead is 0 in both",
+                    ~panLib.positionsOf(( chans: 1, xy: [1, 0] ), \f)[0][0],
+                    0, 1e-9);
+                ~near.("...and xyz keeps elevation positive UP",
+                    ~panLib.positionsOf(( chans: 1, xyz: [1, 0, 1] ), \u)[0][1],
+                    45, 1e-9);
+
                 ~ok.("signed and unsigned azimuths give the same directions",
                     (~panLib.hoa.directionsOf(( azim: [-135, -45] ), \a).flop[0]
                         - ~panLib.hoa.directionsOf(( azim: [225, 315] ), \b).flop[0])
@@ -298,6 +320,6 @@ s.waitForBoot({
         // The count is not decoration: this file asserts on thrown errors, and
         // an assertion of that shape can vanish rather than fail. It reported
         // 32 for a while with 33 written.
-        ~report.("pan methods", 38);
+        ~report.("pan methods", 42);
     };
 });

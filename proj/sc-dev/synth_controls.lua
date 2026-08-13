@@ -11,7 +11,7 @@ return {
         ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["posL"] = { rate = "control", default = 90.0, channels = 1 },
         ["posR"] = { rate = "control", default = -90.0, channels = 1 },
-        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["sineSlider"] = {
         ["dur"] = { rate = "control", default = 1.0, channels = 1 },
@@ -35,7 +35,7 @@ return {
         ["panValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panInterp"] = { rate = "control", default = 1.0, channels = 1 },
         ["width"] = { rate = "control", default = 45.0, channels = 1 },
-        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["bufPlayer"] = {
         ["reTrigHz"] = { rate = "control", default = 0.0, channels = 1 },
@@ -44,7 +44,7 @@ return {
         ["loop"] = { rate = "control", default = 0.0, channels = 1 },
         ["startPos"] = { rate = "control", default = 0.0, channels = 1 },
         ["pan"] = { rate = "control", default = 0.0, channels = 1 },
-        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["granubuf"] = {
         ["macroDur"] = { rate = "control", default = 1.0, channels = 1 },
@@ -106,7 +106,7 @@ return {
         ["envMode"] = { rate = "control", default = 1.0, channels = 1 },
         ["grainLoop"] = { rate = "control", default = 0.0, channels = 1 },
         ["maxGrains"] = { rate = "control", default = 64.0, channels = 1 },
-        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["noiseSynth"] = {
         ["dur"] = { rate = "control", default = 1.0, channels = 1 },
@@ -140,7 +140,7 @@ return {
         ["panValBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["panInterp"] = { rate = "control", default = 1.0, channels = 1 },
         ["henon_freq_mode"] = { rate = "control", default = 0.0, channels = 1 },
-        ["auxAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["hoaDecode_monDec"] = {
         ["in"] = { rate = "control", default = 0.0, channels = 1 },

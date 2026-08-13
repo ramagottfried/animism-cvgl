@@ -504,7 +504,7 @@ local function phrase_params(spec)
     return fams
 end
 
---- Buffer args that are NOT half of a phrase pair -- `auxAmpBuf`, `bufPlayer`'s
+--- Buffer args that are NOT half of a phrase pair -- `outAmpBuf`, `bufPlayer`'s
 --- `bufNum`, `granubuf`'s `envBuf`. Shared by the spawn warning and `describe`
 --- so the two cannot disagree about what counts as one.
 --- @return table sorted array of arg names
@@ -563,7 +563,7 @@ end
 ---   a phrase param   `scale` wants a buffer, none was sent, and `offset` is 0,
 ---                    so the param is exactly 0 for the whole phrase -- silence,
 ---                    or a frozen sample if it feeds a rate input.
----   a routing buffer  `auxAmpBuf` unsent means `~synthOutputWrapper` reads 0 for
+---   a routing buffer  `outAmpBuf` unsent means `~synthOutputWrapper` reads 0 for
 ---                    every send amplitude and the voice goes to no bus at all.
 ---                    `bufPlayer`'s `bufNum` fails the same way.
 ---
@@ -612,10 +612,10 @@ local function check_silent_defaults(def, arg_map)
     for _, name in ipairs(buffer_args(spec)) do
         if arg_map[name] == nil and spec[name].default == 0 then
             once(name, "'" .. name .. "' was not sent, so it reads buffer 0, the "
-                .. "null buffer" .. (name == "auxAmpBuf"
+                .. "null buffer" .. (name == "outAmpBuf"
                     and " -- every send amplitude is 0 and this voice is routed nowhere."
                     or " (all zeros).")
-                .. " Send " .. name .. (name == "auxAmpBuf"
+                .. " Send " .. name .. (name == "outAmpBuf"
                     and " = id_bus_defs.mix{ main = 1.0 }." or " = <bufnum>."))
         end
     end
@@ -732,10 +732,10 @@ function M.describe(def, args)
         printc(color, string.format("           %-16s %s", base, how))
     end
 
-    -- Buffer args that are NOT part of a phrase family -- auxAmpBuf above all.
+    -- Buffer args that are NOT part of a phrase family -- outAmpBuf above all.
     -- These are the other way a spawn goes silent while looking complete, and
     -- the reason is the same null buffer: `~synthOutputWrapper` reads the send
-    -- amplitudes with Index.kr(auxAmpBuf, i), so leaving it at its default of 0
+    -- amplitudes with Index.kr(outAmpBuf, i), so leaving it at its default of 0
     -- reads 128 zeroed frames and the synth is routed nowhere at all -- every
     -- bus gets sig * 0. bufPlayer's `bufNum` fails identically.
     --
@@ -752,7 +752,7 @@ function M.describe(def, args)
         elseif spec[name].default == 0 then
             problems = problems + 1
             printc("red", string.format("           %-16s NOT SENT -> buffer 0, the null buffer%s",
-                name, name == "auxAmpBuf" and " -- synth is routed nowhere, silent" or " (reads zeros)"))
+                name, name == "outAmpBuf" and " -- synth is routed nowhere, silent" or " (reads zeros)"))
         else
             printc("dim", string.format("           %-16s not sent, default %s", name,
                 tostring(spec[name].default)))
@@ -1146,7 +1146,7 @@ end
             dur     = 0.3,
             freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} },
             ampEnv  = sc_lib.env{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
-            auxAmpBuf = id_bus_defs.mix{ main = 1.0, reverb = 0.5 },
+            outAmpBuf = id_bus_defs.mix{ main = 1.0, reverb = 0.5 },
         }
     })
 
@@ -1170,7 +1170,7 @@ end
     --    vectors that are not breakpoint pairs (routing mixes, lookup tables).
     sc_lib.spawn(output, {
         def  = "granubuf",
-        args = { auxAmpBuf = id_bus_defs.mix{ main = 1, reverb = 0.25 } }
+        args = { outAmpBuf = id_bus_defs.mix{ main = 1, reverb = 0.25 } }
     })
 
     -- 6. Buffers larger than a pool slot (128 frames) still go through
@@ -1186,7 +1186,7 @@ end
     --    there is no second copy of the def name to keep in sync. It prints
     --    where each param's value actually comes from and counts the ones that
     --    will be silent -- an unset phrase param reading the null buffer, or a
-    --    forgotten auxAmpBuf, which routes the voice nowhere at all.
+    --    forgotten outAmpBuf, which routes the voice nowhere at all.
     local params = { def = "noiseSynth", args = { dur = 5, ampEnv = e } }
     sc_lib.describe(params)
     sc_lib.spawn(output, params)
