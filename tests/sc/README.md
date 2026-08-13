@@ -214,7 +214,7 @@ same outs, which sounds like a broken decode rather than like two decoders.
 
 `test_renders.scd` — spatialisation as config. A def offers `dry` / `src` / `placed` and names
 no array, format, method or bus; `~renders[<defName>]` places it. Asserts the dry tap reaching
-every `inputMatrix` destination and only those, the same offer encoding *or* VBAP-ing depending
+every `auxBus` destination and only those, the same offer encoding *or* VBAP-ing depending
 only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
 while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
 method, encoding onto speaker feeds, panning onto a bus with no geometry, a source with no

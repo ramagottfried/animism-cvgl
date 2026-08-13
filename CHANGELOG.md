@@ -8,6 +8,23 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-13 — `inputMatrix:` is now `auxBus:`
+
+**Breaking: the `~sends` flag `inputMatrix: true` is renamed `auxBus: true`.** Pure rename, no
+behavior change — `dry`-offering voices still feed every flagged destination automatically, at
+their own gain slot, exclusive with being a `~renders` destination. `inputMatrix` read as "the
+input side," which collides with the actual input mechanism (`~synthInputWrapper`'s `from:`) — the
+flag is about a def's *output* dry tap, not anything it reads. `auxBus` says what it is: a
+traditional aux-send bus every voice can reach for free.
+
+Every reference renamed in lockstep: `~/Documents/SuperCollider/lib/ServerFramework.scd` (the
+`fromMatrix` internal variable is now `fromAux`, and the boot-print's `"   matrix"` tag is now
+`"   aux"` — the unrelated ambisonic/VBAP decode-matrix terminology elsewhere in that file is
+untouched), `start_sc_server_example.scd`, `synths/reverb.scd`, `synths/noiseSynth.scd`, this
+project's `proj/sc-dev/start_sc_server.scd`, the generated `sc_send_map.lua` (regenerates
+identically on next boot), `sc_id_bus_defs.lua`, `tests/sc/{test_receives,test_sends,test_renders}.scd`
+and `tests/sc/README.md`, plus `ARCHITECTURE.md`, `CLAUDE.md` and `docs/sc-routing-plan.md`.
+
 ## 2026-08-13 — The deferred fixes
 
 Five items filed while the routing work landed, all done.
@@ -108,7 +125,7 @@ inference that accumulated authority rather than a decision.
 
 **Offer keys are `dry` / `src` / `placed`, and nothing else.**
 
-- `dry` — the unplaced source. Goes to every `inputMatrix: true` destination, at that
+- `dry` — the unplaced source. Goes to every `auxBus: true` destination, at that
   destination's own gain slot. One channel or an array (`sineSlider` offers its real pair, so
   FreeVerb2 still gets the two oscillators decorrelated). A def **opts out of the effect sends by
   not offering one** — which is how `reverb` avoids feeding the bus it reads.
@@ -135,14 +152,14 @@ structurally in `tests/sc/test_renders.scd` §4.
 
 ```supercollider
 ( name: \main,   bus: 0,   speakers: \main )              // feeds; width from the array
-( name: \reverb, bus: 100, chans: 2, inputMatrix: true )  // every voice's dry tap
+( name: \reverb, bus: 100, chans: 2, auxBus: true )  // every voice's dry tap
 ( name: \ambi,             hoaOrder: 3 )                  // B-format; width derived
 ```
 
-`inputMatrix: true` is declared once on the bus rather than listed per synth, so adding a rig-wide
+`auxBus: true` is declared once on the bus rather than listed per synth, so adding a rig-wide
 effect send is one line and no SynthDef edit.
 
-**`mix{}` is unchanged for cues, but it addresses SLOTS, not sends.** A slot is an `inputMatrix`
+**`mix{}` is unchanged for cues, but it addresses SLOTS, not sends.** A slot is an `auxBus`
 destination or a *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`)
 has no slot of its own, because the renderings writing to it each have one. `mix{ main = 1.0,
 reverb = 0.5 }` still works — `main` is now the rendering's name. `sc_send_map.lua` exports

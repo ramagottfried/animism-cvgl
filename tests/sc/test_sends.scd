@@ -46,8 +46,8 @@ s.waitForBoot({
             ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
             ( name: \house,             chans: { ~chansOf.(\house) } ),
             ( name: \ambi,              chans: { ~hoaChans.(1) } ),
-            ( name: \reverb,  bus: 100, chans: 2, inputMatrix: true ),
-            ( name: \delay,             chans: 2, inputMatrix: true )
+            ( name: \reverb,  bus: 100, chans: 2, auxBus: true ),
+            ( name: \delay,             chans: 2, auxBus: true )
         ]);
         renders = ( voice: [ ( name: \encoded, method: \hoa, order: 1, to: \ambi ) ] );
 
@@ -223,7 +223,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 4. The Lua mirror is generated, not typed
         // ------------------------------------------------------------------
-        // The slot list is NOT the ~sends list: it is the inputMatrix
+        // The slot list is NOT the ~sends list: it is the auxBus
         // destinations plus every distinct ~renders name. A bus that only ever
         // receives placed signals has no slot of its own.
         {

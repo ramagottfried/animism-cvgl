@@ -504,7 +504,7 @@ Rules when writing cue code:
   ~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
   ```
   Three offer keys and no others. **`dry`** is the unplaced source and reaches every
-  `inputMatrix: true` destination — one channel or an array, and a def **opts out of the effect
+  `auxBus: true` destination — one channel or an array, and a def **opts out of the effect
   sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`src`** is
   `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
@@ -547,14 +547,14 @@ Rules when writing cue code:
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
   whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
   entry, a def's `~synthInputWrapper`) — so nothing in `~sends` can disagree with anything
-  elsewhere, because nothing in `~sends` restates it. `inputMatrix: true` marks the buses every
+  elsewhere, because nothing in `~sends` restates it. `auxBus: true` marks the buses every
   voice's dry tap feeds. **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
   anchors what follows. `tests/sc/test_sends.scd`.
 - **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`
   for `\linear`/`\ring`/`\vbap`, `order:` for `\hoa`. Then `adaptWidth` insists the result fits
   the bus, which is the only cross-check needed.
-- **`mix{}` addresses gain SLOTS, not sends.** A slot is an `inputMatrix` destination or a
+- **`mix{}` addresses gain SLOTS, not sends.** A slot is an `auxBus` destination or a
   *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
   its own, because the renderings writing to it each have one. Two renderings to one destination
   get two names and so crossfade rather than sum. The generated map exports `slot_map` /

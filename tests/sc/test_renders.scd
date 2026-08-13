@@ -44,8 +44,8 @@ s.waitForBoot({
         // carries. `chans:` may be a function, resolved at pack time.
         sends = ~serverFramework.packSends([
             ( name: \mainOut,  bus: 64,  chans: 8 ),
-            ( name: \reverb,   bus: 100, chans: 2, inputMatrix: true ),
-            ( name: \delay,              chans: 2, inputMatrix: true ),
+            ( name: \reverb,   bus: 100, chans: 2, auxBus: true ),
+            ( name: \delay,              chans: 2, auxBus: true ),
             ( name: \ambi,               chans: 16 ),
             ( name: \frontOut,           chans: 2 )
         ]);
@@ -120,7 +120,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // Declared once on the bus rather than listed per synth: adding a
         // rig-wide effect send is one line in ~sends and no SynthDef edit.
-        ~ok.("a def offering only a dry tap feeds every inputMatrix destination",
+        ~ok.("a def offering only a dry tap feeds every auxBus destination",
             buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
                 == ["reverb", "delay"],
             "and nothing else -- \\mainOut and \\ambi take placed signals only");

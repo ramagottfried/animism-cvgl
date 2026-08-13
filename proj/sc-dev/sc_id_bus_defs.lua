@@ -7,7 +7,7 @@
 -- decorative: `outAmpBuf` is an array indexed by POSITION, so a Lua map one
 -- entry out of step turns a cue's reverb level into its delay level, silently.
 --
--- SLOTS, not sends. A gain slot is either an `inputMatrix` destination (every
+-- SLOTS, not sends. A gain slot is either an `auxBus` destination (every
 -- voice's dry tap reaches it, so the bus name is the slot) or a *rendering*
 -- named in `~renders` (`main`, `verbOut`). A destination that only ever receives
 -- placed signals -- the speaker bus, the B-format bus -- has no slot of its own,
@@ -31,7 +31,7 @@ local RESERVED = { mix = true, slot_map = true, total_slots = true,
 if ok and type(generated) == "table" and generated.slot_map then
     M.slot_map = generated.slot_map
     M.total_slots = generated.total_slots
-    M.sends = generated.sends -- name, bus, chans, speakers, hoaOrder, inputMatrix
+    M.sends = generated.sends -- name, bus, chans, speakers, hoaOrder, auxBus
     M.def_slots = generated.def_slots -- which slots each SynthDef can address
 
     -- Node IDs, incl. any generated ambisonic decoders: id_bus_defs.reverb.id,

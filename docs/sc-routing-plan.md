@@ -89,7 +89,7 @@ two derive the width, so there is still one place a width is stated — but a bu
 number, because `validateReaders`, `~ambiFormat`, `buildDecoders` and `writeVenue` all need to know
 which kind it is.
 
-**The `inputMatrix` opt-out needed no mechanism.** The worry was that `reverb`, being in `~renders`,
+**The `auxBus` opt-out needed no mechanism.** The worry was that `reverb`, being in `~renders`,
 would feed the reverb bus it reads. It does not, because a def opts out simply by **not offering a
 `dry` tap** — already in the contract. No `matrix: false`.
 
@@ -279,13 +279,13 @@ above for what `~sends` and `~renders` actually look like. Blocks 1, 4 and 6 (`~
 
 // 3. INTERNAL BUSES -- no bus numbers, all assigned above the hardware range.
 // `chans:` is a number or a function resolved at pack time (helpers do not
-// exist yet when this block runs). `inputMatrix:` marks a bus every synth feeds.
+// exist yet when this block runs). `auxBus:` marks a bus every synth feeds.
 ~sends = [
     ( name: \mainOut, chans: { ~chansOf.(\main) } ),
     ( name: \monOut,  chans: { ~chansOf.(\monitor) } ),
     ( name: \ambi,    chans: { ~hoaChans.(3) } ),
-    ( name: \reverb,  chans: 2, inputMatrix: true ),
-    ( name: \delay,   chans: 2, inputMatrix: true ),
+    ( name: \reverb,  chans: 2, auxBus: true ),
+    ( name: \delay,   chans: 2, auxBus: true ),
     ( name: \liveIn,  chans: 2 ),
 ];
 
@@ -515,12 +515,20 @@ came to contradict it.
    the C++ side compiles and parses it, but nothing has exercised the app receiving it and
    re-pointing its clear list — that needs `lua_core` running against a live server. The path is
    small; it is the one part of stage 6 resting on reading rather than measurement.
+6. **`gainSlots`/`routeRenders` know nothing about `~groups`.** A def offering `dry` feeds every
+   `auxBus` destination regardless of which group it ends up spawned into, and `validateReaders`
+   only checks that *something* reads a destination — never that the reader's group runs after the
+   writer's. Today that's harmless (nothing spawns an fx def ahead of `\source`), but it means a
+   misordered aux send fails silently: the reader gets deterministic silence, not an error. If
+   `~synthList` named each def's group, the Lua send-map wrapper could filter which `~sends` are
+   actually *reachable* per def — turning that silent failure into a boot-time check. Not designed;
+   just noted so it isn't rediscovered from scratch later.
 
 ## Settled during stage 1
 
 | | |
 |---|---|
-| **`inputMatrix:` — on the bus, or per synth?** | **On the bus.** Per-synth costs a naming convention to keep `mix{}` uniform across defs, and the visibility it buys is available from the boot print instead. The feared cost — an fx def feeding the bus it reads — turned out to need no mechanism: a def opts out by not offering a `dry` tap |
+| **`auxBus:` — on the bus, or per synth?** | **On the bus.** Per-synth costs a naming convention to keep `mix{}` uniform across defs, and the visibility it buys is available from the boot print instead. The feared cost — an fx def feeding the bus it reads — turned out to need no mechanism: a def opts out by not offering a `dry` tap |
 | **`~synthList` and `~renders` name overlapping sets** | `validateRenders` warns at boot, naming the defs `~synthList` does not load. Throws instead for a broken reference or a duplicate render name, which have no valid reading |
 | **Who truncates a B-format stream?** | **The reader.** A lower-order consumer reads the first 4 channels of the order-3 bus; encoding is linear and buses sum, so those channels already are the scene at first order. `adaptWidth` lost the rule entirely. The cost is per-voice wetness, making such an effect an insert rather than a send — one that needs per-voice wetness gets its own destination and its own `~renders` entry at that order |
 | **What marks a bus as ambisonic, once `accepts:` is gone** | The destination keeps `hoaOrder:`. Four other things read it (`~ambiFormat`'s guard, `buildDecoders`, `writeVenue`'s ambi block, and the legality check on a reader's `order:`), so it was never only about truncation |

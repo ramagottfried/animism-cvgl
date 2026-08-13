@@ -732,7 +732,7 @@ for balance and mono-compatibility, not a spatial render.
 no panning method and no bus. `~renders`, in the boot script, says per def how that source is
 placed (`method:`) and onto which `~sends` destination (`to:`), so the same def can be VBAP'd
 across a house rig in one piece and encoded to B-format in another with no edit. `dry` reaches
-every `inputMatrix: true` destination — the effect sends, declared once on the bus rather than per
+every `auxBus: true` destination — the effect sends, declared once on the bus rather than per
 synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
 bus it reads. `src` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
 placed and the results summed; `placed:` is the exception for a def that mixes internally
@@ -757,7 +757,7 @@ nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`
 is generated every boot so the Lua `outAmpBuf` index order cannot drift from the server's — that
-order being the **gain slots**: the `inputMatrix` destinations plus every distinct `~renders` name,
+order being the **gain slots**: the `auxBus` destinations plus every distinct `~renders` name,
 not the raw `~sends` list. `bus:` is optional — `packSends` starts a destination where the previous
 one ended, deterministically, while an explicit `bus:` anchors it and re-bases everything after.
 

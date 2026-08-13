@@ -44,7 +44,7 @@ s.waitForBoot({
         // is that" is derived by orderFromChans when a read asks for one.
         sends = ~serverFramework.packSends([
             ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
-            ( name: \reverb,  bus: 100, chans: 2, inputMatrix: true ),
+            ( name: \reverb,  bus: 100, chans: 2, auxBus: true ),
             ( name: \ambi,              chans: { ~hoaChans.(3) } )
         ]);
 
