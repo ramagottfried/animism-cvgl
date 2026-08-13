@@ -213,53 +213,13 @@ m.options.numOutputBusChannels = ~nOuts;
         // restated in Python. See python/README.md.
         ~writeVenue.();
 
-        // Persistent instances, from ~nodes: each in the group it names, with
-        // the gain vectors it declares. `out` is what makes it audible at all --
-        // an unset auxAmpBuf reads the zeroed null buffer, so every render gain
-        // would be 0. Buses are not passed: the def resolved them from ~sends
-        // when it compiled.
-        ~nodeSynths = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders,
+        // persistent instances, decoders, converter patch
+        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders,
             ~groupIDs);
-        ~reverb = ~nodeSynths[\reverb];   // the running Synth, not its config
-
-        // One decoder node per ~decoders entry, reading the B-format bus every
-        // encoded voice writes to and rendering it to that decoder's speaker
-        // array. Each entry names the ~groups group it runs in -- \decode by
-        // default, which sits after \source in the list, so every voice has
-        // already encoded by the time these read. A decoder placed before the
-        // voices reads a cleared bus: silence that looks exactly like a broken
-        // encoder. Naming it per entry rather than per KIND is deliberate, so
-        // one decoder can be placed unusually without a rule in code.
-        ~decoderNodes = ();
-        ~decoders.keysValuesDo { |key, cfg|
-            ~decoderNodes[key] = ~serverFramework.startPersistentSynth(
-                m, cfg[\defName], cfg[\id], [
-                    \in,   ~sendNamed.(cfg[\from])[\bus],
-                    \out,  ~sendNamed.(cfg[\to])[\bus],
-                    \gain, cfg[\gain] ? 1
-                ], ~groupIDs[cfg[\group] ? \decode]);
-            ("  decoder " ++ key ++ " (node " ++ cfg[\id] ++ ") running").postln;
-        };
-
-        // The converter patch, last in the node order (\hwOut). Everything
-        // audible now leaves through these -- nothing else writes to an output
-        // channel at all -- so each stream has one place to be gained, muted,
-        // metered or recorded.
-        ~hardwareNodes = ();
-        ((~hardware ? ())[\in] ? []).do { |entry|
-            ~hardwareNodes[entry[\to]] = ~serverFramework.startPersistentSynth(
-                m, entry[\defName], entry[\id], [\gain, entry[\gain] ? 1],
-                ~groupIDs[\hwIn]);
-            ("  hardware wrapper " ++ entry[\to] ++ " (node " ++ entry[\id]
-                ++ ") running").postln;
-        };
-        ((~hardware ? ())[\out] ? []).do { |entry|
-            ~hardwareNodes[entry[\from]] = ~serverFramework.startPersistentSynth(
-                m, entry[\defName], entry[\id], [\gain, entry[\gain] ? 1],
-                ~groupIDs[\hwOut]);
-            ("  hardware wrapper " ++ entry[\from] ++ " (node " ++ entry[\id]
-                ++ ") running").postln;
-        };
+        ~decoderNodes  = ~serverFramework.startDecoders(m, ~decoders, ~sends,
+            ~groupIDs);
+        ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);
+        ~reverb = ~nodeSynths[\reverb];
 
         // Tell the app to resync LAST, not first. It responds by clearing the
         // voice group and re-registering for /notify, both of which have to
