@@ -25,7 +25,7 @@ s.options.memSize = 8192 * 32;
 s.waitForBoot({
     fork {
         var n = 0, recRMS, live, loudest, gains, dirsDeg, fixtures;
-        var speakers, ambi, decoders, imported, built, mtx;
+        var speakers, ambi, fmt, decoders, imported, built, mtx;
         var bankA, bankB, bankCfg;
 
         recRMS = { |func, chans = 4, dur = 0.25|
@@ -93,7 +93,8 @@ s.waitForBoot({
         // 2. Through a ~decoders config, as ~bootServer does it
         // ------------------------------------------------------------------
         speakers = ( ring: ( channels: 8, azim: dirsDeg ) );
-        ambi = ( third: ( order: 3 ) );
+        ambi = [ ( name: \third, bus: 200, accepts: \hoa, hoaOrder: 3, chans: 16 ) ];
+        fmt = { |n| ambi.detect { |d| d[\name] == n } };
         decoders = (
             imported: ( ambi: \third, speakers: \ring,
                         matrixFile: "ring8_o3_allrad.scd", id: 2020 ),
@@ -127,7 +128,7 @@ s.waitForBoot({
         dirsDeg.do { |azi, i|
             var g = recRMS.value({
                 ~panLib.hoa.decode(
-                    ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), azi, ambi[\third]),
+                    ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), azi, fmt.(\third)),
                     imported)
             }, 8);
             ~eq.("a source at " ++ azi ++ " deg is loudest on speaker " ++ i,
@@ -139,7 +140,7 @@ s.waitForBoot({
         // most of why it is worth importing one.
         gains = recRMS.value({
             ~panLib.hoa.decode(
-                ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 22.5, ambi[\third]),
+                ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 22.5, fmt.(\third)),
                 imported)
         }, 8);
         ~ok.("a source between speakers 0 and 1 splits evenly between them",
@@ -155,7 +156,7 @@ s.waitForBoot({
         // 4. An imported and a built decoder off one B-format
         // ------------------------------------------------------------------
         gains = recRMS.value({
-            var b = ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 90, ambi[\third]);
+            var b = ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 90, fmt.(\third));
             ~panLib.hoa.decode(b, built)
         }, 8);
         ~eq.("the ATK-built decoder still places the same source at 90 deg",
@@ -192,7 +193,8 @@ s.waitForBoot({
 
             wrongOrder = msg.({ ~panLib.hoa.decodeMatrix(
                 ( ambi: \first, speakers: \ring, matrixFile: "ring8_o3_allrad.scd" ),
-                speakers, ( first: ( order: 1 ) )) });
+                speakers, [( name: \first, bus: 100, accepts: \hoa,
+                             hoaOrder: 1, chans: 4 )]) });
             ~ok.("a matrix built for another order says which to regenerate at",
                 wrongOrder.contains("--order"), wrongOrder);
 
@@ -235,7 +237,7 @@ s.waitForBoot({
         // so this is really checking that key selection did not shuffle rows.
         gains = recRMS.value({
             ~panLib.hoa.decode(
-                ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 90, ambi[\third]),
+                ~panLib.hoa.encode(SinOsc.ar(300, 0, 0.5), 90, fmt.(\third)),
                 bankCfg)
         }, 8);
         ~eq.("a source at 90 deg through a bank entry lands on speaker 2",

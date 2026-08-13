@@ -4,7 +4,7 @@ The output contract: typed destinations, and the bus map that describes them.
 
 `~sends` is a list of destinations, each declaring the ONE thing it accepts --
 \mono or \stereo (unrendered source taps, what an fx input wants) or the name of
-a ~speakers array / ~ambi bus. A voice offers an Event of what it produced, keyed by what it
+a ~speakers array / a B-format bus. A voice offers an Event of what it produced, keyed by what it
 produced it FOR, and ~serverFramework.routeOutput matches the two by NAME.
 
 Matching by name rather than by width is the point, and section 2 is what makes
@@ -31,7 +31,7 @@ s.options.numOutputBusChannels = 2;
 
 s.waitForBoot({
     fork {
-        var n = 0, build, buildErr, sends, ambi, speakers;
+        var n = 0, build, buildErr, sends, speakers;
 
         "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
@@ -42,15 +42,19 @@ s.waitForBoot({
             front: ( channels: 2 ),
             house: ( channels: 4, azim: [-135, -45, 45, 135] )
         );
-        ambi = ( ambiMain: ( order: 1 ) );   // 4 harmonics
-
         sends = [
             ( name: \main,   bus: 0,   accepts: \main,     chans: 2 ),
             ( name: \reverb, bus: 100, accepts: \stereo,   chans: 2 ),
             ( name: \delay,  bus: 102, accepts: \mono,     chans: 2 ),
             ( name: \house,  bus: 200, accepts: \house,    chans: 4 ),
-            ( name: \ambi,   bus: 300, accepts: \ambiMain, chans: 4 )
+            ( name: \ambi,   bus: 300, accepts: \hoa,      hoaOrder: 1 )
         ];
+        // An ambisonic destination has its `chans` DERIVED from hoaOrder, so
+        // the fixture is packed exactly as ~bootServer packs ~sends. Skipping
+        // this leaves `chans` nil and every width check downstream comparing
+        // against it -- which routeOutput now names rather than failing as
+        // "binary operator '>' failed".
+        ~serverFramework.packSends(sends);
 
         // Build a SynthDef whose body is just the wrapper, and report which
         // destinations it fed -- routeOutput returns exactly that. Errors are
@@ -80,9 +84,34 @@ s.waitForBoot({
                 mono:     DC.ar(0.1),
                 main:     [DC.ar(0.1), DC.ar(0.1)],
                 house:    DC.ar(0.1) ! 4,
-                ambiMain: DC.ar(0.1) ! 4
+                hoa:      DC.ar(0.1) ! 4
             ) }) == [\main, \reverb, \delay, \house, \ambi],
             "the harness itself is wrong if this fails");
+
+        // ------------------------------------------------------------------
+        // 0b. B-format TRUNCATES to a lower order, and only downward
+        // ------------------------------------------------------------------
+        // ACN is order-nested: channel 0 is W, 1..3 first order, 4..8 second,
+        // 9..15 third -- so the first 4 channels of an order-3 signal ARE the
+        // order-1 signal. Measured against spaudiopy at 0.0 difference, which
+        // is what lets one encode feed effect sends at several orders.
+        {
+            var map, fed, tooNarrow;
+            map = ~serverFramework.packSends([
+                ( name: \ambi,     bus: 300, accepts: \hoa, hoaOrder: 3 ),
+                ( name: \ambiVerb,           accepts: \hoa, hoaOrder: 1 )
+            ]);
+            fed = build.({ ( hoa: DC.ar(0.1) ! 16 ) }, map);
+            ~ok.("one order-3 offer feeds an order-3 AND an order-1 destination",
+                fed == [\ambi, \ambiVerb],
+                "the order-1 send takes the first 4 harmonics. got " ++ fed);
+
+            tooNarrow = buildErr.({ ( hoa: DC.ar(0.1) ! 4 ) },
+                [( name: \ambi, bus: 300, accepts: \hoa, hoaOrder: 3, chans: 16 )]);
+            ~ok.("an order-1 offer into an order-3 destination is refused",
+                tooNarrow.contains("truncates DOWN"),
+                "harmonics cannot be invented. got " ++ tooNarrow);
+        }.value;
 
         // ------------------------------------------------------------------
         // 1. \mono is a different KIND, not a narrower speaker feed
@@ -168,11 +197,11 @@ s.waitForBoot({
         {
             var bad = { |map|
                 var msg = nil;
-                try { ~serverFramework.validateSends(s, map, speakers, ambi) }
+                try { ~serverFramework.validateSends(s, map, speakers) }
                 { |e| msg = e.errorString };
                 msg.asString
             };
-            var good, overlap, wrongArrayWidth, wrongAmbiWidth;
+            var good, overlap, wrongArrayWidth, hoaNoOrder, orderNotHoa;
             var unknownAccepts, inHardware, pastOutputs, dupName, empty;
 
             good = bad.(sends);
@@ -192,14 +221,21 @@ s.waitForBoot({
                 wrongArrayWidth.contains("4 wide"),
                 "~speakers[\\house] declares 4. got " ++ wrongArrayWidth);
 
-            wrongAmbiWidth = bad.([( name: \ambi, bus: 300, accepts: \ambiMain, chans: 16 )]);
-            ~ok.("a width that disagrees with its ~ambi order is caught",
-                wrongAmbiWidth.contains("4 wide"),
-                "order 1 is 4 harmonics, not 16. got " ++ wrongAmbiWidth);
+            // An ambisonic destination is declared by \hoa PLUS hoaOrder, and
+            // the half that is missing is always the half that sets the width.
+            hoaNoOrder = bad.([( name: \ambi, bus: 300, accepts: \hoa, chans: 4 )]);
+            ~ok.("\\hoa without hoaOrder is caught",
+                hoaNoOrder.contains("hoaOrder"),
+                "its width would be undefined. got " ++ hoaNoOrder);
+
+            orderNotHoa = bad.([( name: \x, bus: 300, accepts: \mono, chans: 2, hoaOrder: 1 )]);
+            ~ok.("hoaOrder on a destination that is not \\hoa is caught",
+                orderNotHoa.contains("not"),
+                "only an ambisonic destination has an order. got " ++ orderNotHoa);
 
             unknownAccepts = bad.([( name: \x, bus: 200, accepts: \nowhere, chans: 2 )]);
             ~ok.("an accepts naming nothing is caught",
-                unknownAccepts.contains("not \\mono or \\stereo"), unknownAccepts);
+                unknownAccepts.contains("not \\mono, \\stereo or"), unknownAccepts);
 
             inHardware = bad.([( name: \reverb, bus: 2, accepts: \mono, chans: 2 )]);
             ~ok.("a private destination inside the hardware range is caught",
@@ -228,14 +264,14 @@ s.waitForBoot({
         // 3b. packSends -- `bus` is optional, and derived from the widths
         // ------------------------------------------------------------------
         {
-            var packed, repacked, reanchored, wide, headless;
+            var packed, repacked, reanchored, wide, headless, hoaPacked, restated;
             var buses = { |map| map.collect { |d| d[\bus] } };
 
             packed = ~serverFramework.packSends([
                 ( name: \main,   bus: 0,   accepts: \main,     chans: 2 ),
                 ( name: \reverb, bus: 100, accepts: \stereo,   chans: 2 ),
                 ( name: \delay,            accepts: \mono,     chans: 2 ),
-                ( name: \ambi,             accepts: \ambiMain, chans: 4 )
+                ( name: \ambi,             accepts: \hoa,      hoaOrder: 1 )
             ]);
             ~ok.("a destination with no bus starts where the previous one ended",
                 buses.(packed) == [0, 100, 102, 104],
@@ -255,6 +291,30 @@ s.waitForBoot({
             ~ok.("a wider destination pushes everything after it along",
                 buses.(wide) == [0, 100, 102, 106],
                 "got " ++ buses.(wide));
+
+            // An ambisonic destination declares hoaOrder and its width is
+            // DERIVED, so the number that decides the bus layout cannot
+            // disagree with the number that decides the harmonic count.
+            hoaPacked = ~serverFramework.packSends([
+                ( name: \main,     bus: 0, accepts: \main, chans: 2 ),
+                ( name: \ambi,             accepts: \hoa,  hoaOrder: 3 ),
+                ( name: \ambiVerb,         accepts: \hoa,  hoaOrder: 1 ),
+                ( name: \tail,             accepts: \mono, chans: 2 )
+            ]);
+            ~ok.("hoaOrder derives chans -- 3 -> 16, 1 -> 4",
+                hoaPacked.collect { |d| d[\chans] } == [2, 16, 4, 2],
+                "got " ++ hoaPacked.collect { |d| d[\chans] });
+            ~ok.("...and the derived widths lay the buses out",
+                buses.(hoaPacked) == [0, 2, 18, 22],
+                "got " ++ buses.(hoaPacked));
+
+            restated = nil;
+            try { ~serverFramework.packSends([
+                ( name: \x, bus: 0, accepts: \hoa, hoaOrder: 1, chans: 9 )]) }
+            { |e| restated = e.errorString };
+            ~ok.("restating chans on an ambisonic destination is caught",
+                restated.asString.contains("derived"),
+                "9 is not (1+1)^2. got " ++ restated);
 
             // an anchor RE-BASES what follows -- that is how a group of
             // destinations gets its own region
@@ -312,6 +372,6 @@ s.waitForBoot({
             File.delete(path);
         }.value;
 
-        ~report.("output contract", 32);
+        ~report.("output contract", 38);
     };
 });

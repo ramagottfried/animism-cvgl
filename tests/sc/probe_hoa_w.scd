@@ -1,0 +1,42 @@
+/*
+Is harmonic 0 (W) the source at unity, independent of direction?
+
+granubuf takes its fx-send tap from sig[0] rather than sig.sum, because
+GranuBuf applies the encode gains per grain and there is no pre-pan signal to
+tap. That only works if W's gain is 1 for every direction. Documented as ATK's
+N3D convention (spaudiopy's orthonormal 1/(2*sqrt(pi)) times the 2*sqrt(pi)
+scalar the two differ by) -- measured here rather than reasoned about.
+
+A probe, not a test: run.sh skips probe_*.scd.
+    /Applications/SuperCollider.app/Contents/MacOS/sclang \
+        -l ~/Documents/SuperCollider/config.yaml tests/sc/probe_hoa_w.scd
+*/
+(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+s.waitForBoot({
+    fork {
+        var fmt, sum0, sum90;
+        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
+        0.2.wait;
+        fmt = ( name: \ambi, accepts: \hoa, hoaOrder: 3, chans: 16 );
+
+        // Section 0: a known answer through this exact path, before trusting
+        // any number it produces.
+        ~eq.("control: DC(0.5) reads back as 0.5",
+            ~at.(~render.(0.05, { DC.ar(0.5) }), 0.5), 0.5, 1e-5);
+
+        [0, 45, 90, 180, 270, 337.5].do { |deg|
+            var w = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(deg, fmt)[0] }), 0.5);
+            ~eq.("W gain at " ++ deg ++ " deg is 1.0", w, 1.0, 1e-5);
+        };
+
+        // ...and the thing granubuf's comment warns against: the SUM of all 16
+        // harmonics is direction-dependent, so it is not the source.
+        sum0  = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(0, fmt).sum }), 0.5);
+        sum90 = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(90, fmt).sum }), 0.5);
+        ~ok.("summing all harmonics is direction-dependent, so NOT the tap",
+            (sum0 - sum90).abs > 0.1,
+            "0 deg sums to " ++ sum0.round(0.0001) ++ ", 90 deg to " ++ sum90.round(0.0001));
+
+        ~report.("granubuf mono tap", 8);
+    };
+});

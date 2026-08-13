@@ -182,17 +182,21 @@ skips it.
 
 `test_sends.scd` — the output contract. `~sends` is a list of typed destinations, each
 declaring the one thing it `accepts`: `\mono`/`\stereo` (unrendered source taps, what an
-fx input wants) or the name of a `~speakers` array / `~ambi` bus. A def offers an Event of what it made,
+fx input wants), `\hoa` (B-format, width derived from `hoaOrder`), or the name of a `~speakers`
+array. A def offers an Event of what it made,
 and `~serverFramework.routeOutput` matches by **name**, not width — which is the property
 this file exists to pin down: `\main` and `\front` can both be 2 channels and are still
 not interchangeable. Mostly build-time assertions, because that is where the errors fire.
 Also covers `\stereo` preferring a real pair and falling back to a duplicated mono one,
 every `validateSends` rejection (bus overlaps, a width that disagrees with its array, a
-private destination inside the hardware range), `packSends` continuing each destination from where the
-previous one ended — including that it repacks rather than treating last boot's
-assignment as a pin — and the generated Lua mirror.
+private destination inside the hardware range, `\hoa` and `hoaOrder` declared without each other),
+`packSends` continuing each destination from where the previous one ended — including that it
+repacks rather than treating last boot's assignment as a pin, and that it DERIVES `chans` from
+`hoaOrder` — the generated Lua mirror, and B-format truncation: one order-3 offer feeding an
+order-3 and an order-1 destination, and an order-1 offer into an order-3 destination refused.
 
-`test_hoa.scd` — ambisonics end to end: `~ambi` → `buildDecoders` → `encode` → `decode`,
+`test_hoa.scd` — ambisonics end to end: an ambisonic `~sends` destination → `buildDecoders`
+→ `encode` → `decode`,
 with azimuth landing on the right speaker at 0/90/180/−90°, the first-order
 opposite-speaker leak that proves the decode is still ambisonic, two decoders rendering
 one B-format, and order 3 measured **against order 1 on the same array** rather than
@@ -200,6 +204,17 @@ against a threshold someone once read off this machine. Its own file, like `test
 Note what it does *not* need: ATK's two "kernels/matrices not installed" warnings are
 irrelevant — they back the FOA file-based decoders, and this suite passing with both on
 screen is the evidence.
+
+`probe_hoa_w.scd` — is harmonic 0 (W) the source at unity, independent of direction?
+`granubuf` takes its fx-send tap from `sig[0]` rather than `sig.sum`, because GranuBuf applies
+the encode gains per grain and there is no pre-pan signal to tap. Measures W's gain at six
+azimuths (1.0 at every one) and that the sum of all 16 harmonics is direction-dependent, so it
+is *not* the source. A probe rather than a test because it backs a comment, not a contract.
+
+`probe_solo_decoder.scd` — does `~soloDecoder` move the render to outs 0.. and **mute** the
+other decoder rather than summing with it? Read off the buses, so it catches the failure the
+helper exists to prevent: repointing without muting puts two decodes into the same outs, which
+sounds like a broken decode rather than like two decoders.
 
 `probe_audio_chain.scd` — also `probe_`, and the only file here that boots the **real**
 project (`start_sc_server.scd`, port 9999) and plays every SynthDef through the whole

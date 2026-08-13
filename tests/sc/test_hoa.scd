@@ -1,6 +1,6 @@
 /*
 ============================================================================
-Ambisonics end to end: ~ambi -> ~panLib.hoa.encode -> a B-format bus ->
+Ambisonics end to end: an ambisonic ~sends destination -> ~panLib.hoa.encode -> its bus ->
 ~panLib.hoa.buildDecoders -> ~panLib.hoa.decode -> speaker feeds.
 
 Its own file, like test_vbap.scd, so an ATK failure costs this suite only.
@@ -24,7 +24,7 @@ s.options.memSize = 8192 * 32;
 s.waitForBoot({
     fork {
         var n = 0, recRMS, live, loudest, gains, dirsDeg;
-        var speakers, ambi, decoders, spkDec, enc;
+        var speakers, ambi, fmt, decoders, spkDec, enc;
 
         // Record a multichannel graph straight into a buffer and return per
         // channel RMS. No Out.ar, no In.ar, no node ordering to get wrong.
@@ -72,14 +72,18 @@ s.waitForBoot({
 
         speakers = ( ring:   ( channels: 8, azim: dirsDeg ),
                      stereo: ( channels: 2 ) );
-        ambi = ( first: ( order: 1 ), third: ( order: 3 ) );
+        // Ambisonic formats are ~sends DESTINATIONS declaring hoaOrder -- there
+        // is no separate container, because order fully determines the format.
+        ambi = [ ( name: \first, bus: 100, accepts: \hoa, hoaOrder: 1, chans: 4 ),
+                 ( name: \third, bus: 200, accepts: \hoa, hoaOrder: 3, chans: 16 ) ];
+        fmt = { |n| ambi.detect { |d| d[\name] == n } };
         decoders = (
             ringDec:   ( ambi: \first, speakers: \ring,   kind: \modeMatch, id: 2010 ),
             stereoDec: ( ambi: \first, speakers: \stereo, kind: \panto,     id: 2011 )
         );
 
-        ~eq.("order 1 is 4 harmonics", ~panLib.hoa.nHarm(ambi[\first]), 4);
-        ~eq.("order 3 is 16", ~panLib.hoa.nHarm(ambi[\third]), 16);
+        ~eq.("order 1 is 4 harmonics", ~panLib.hoa.nHarm(fmt.(\first)), 4);
+        ~eq.("order 3 is 16", ~panLib.hoa.nHarm(fmt.(\third)), 16);
 
         ~ok.("buildDecoders returns one def name per entry",
             ~panLib.hoa.buildDecoders(s, decoders, speakers, ambi).asArray.sort
@@ -108,7 +112,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. encode -- a mono source becomes B-format
         // ------------------------------------------------------------------
-        enc = { |deg| ~panLib.hoa.encode(PinkNoise.ar(1), deg, ambi[\first]) };
+        enc = { |deg| ~panLib.hoa.encode(PinkNoise.ar(1), deg, fmt.(\first)) };
 
         gains = recRMS.value({ enc.value(0) }, 4);
         ~ok.("encoding produces 4 harmonics with signal in them",
@@ -121,7 +125,7 @@ s.waitForBoot({
             "ACN order is [W, Y, Z, X], NOT FuMa's [W, X, Y, Z]. got "
             ++ (gains !? { gains.round(1e-3) }));
 
-        gains = recRMS.value({ ~panLib.hoa.encodeGains(0, ambi[\first]) }, 4);
+        gains = recRMS.value({ ~panLib.hoa.encodeGains(0, fmt.(\first)) }, 4);
         ~ok.("encodeGains is the same thing on a unit source -- granubuf's amps:",
             gains.notNil and: { (gains[1] < 1e-3) } and: { gains[3] > 0.01 },
             "got " ++ (gains !? { gains.round(1e-3) }));
@@ -177,7 +181,7 @@ s.waitForBoot({
             g1 = recRMS.value({ ~panLib.hoa.decode(enc.value(0), spkDec) }, 8);
             g3 = recRMS.value({
                 ~panLib.hoa.decode(
-                    ~panLib.hoa.encode(PinkNoise.ar(1), 0, ambi[\third]), dec3[\d])
+                    ~panLib.hoa.encode(PinkNoise.ar(1), 0, fmt.(\third)), dec3[\d])
             }, 8);
 
             ~ok.("order 3 encodes 16 harmonics and decodes to 8 speakers",
@@ -214,7 +218,7 @@ s.waitForBoot({
             // call and the comparison measures its variance instead of the
             // filter. NFC is strongly low-frequency, hence 60 Hz.
             det = { |cfg| ~panLib.hoa.decode(
-                ~panLib.hoa.encode(SinOsc.ar(60), 0, ambi[\first]), cfg) };
+                ~panLib.hoa.encode(SinOsc.ar(60), 0, fmt.(\first)), cfg) };
             plain = recRMS.value({ det.value(spkDec) }, 8);
             near = recRMS.value({
                 det.value(( matrix: spkDec[\matrix], radius: 0.5 )) }, 8);
@@ -249,8 +253,8 @@ s.waitForBoot({
             var noOrder, notBuilt, noGeometry, badKind;
 
             noOrder = msg.({ ~panLib.hoa.nHarm(( x: 1 )) });
-            ~ok.("an ~ambi config with no order says so",
-                noOrder.contains("no order"), noOrder);
+            ~ok.("a config with no hoaOrder says so",
+                noOrder.contains("hoaOrder"), noOrder);
 
             notBuilt = msg.({ ~panLib.hoa.decode(nil, ( )) });
             ~ok.("decoding before buildDecoders points at buildDecoders",

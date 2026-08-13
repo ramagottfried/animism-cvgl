@@ -123,7 +123,7 @@ s.waitForBoot({
                 // hoa.encode is implemented now (see test_hoa.scd); what is
                 // asserted here is that its config errors still name the fix
                 encodeNoOrder = threw.({ ~panLib.hoa.nHarm(( channels: 2 )) });
-                ~ok.("hoa rejects an ~ambi config with no order", encodeNoOrder);
+                ~ok.("hoa rejects a config with no hoaOrder", encodeNoOrder);
 
                 vbapNoConfig = threw.({ ~panLib.vbapGains(0, nil) });
                 ~ok.("vbap without a speaker config says so instead of failing on nil",
