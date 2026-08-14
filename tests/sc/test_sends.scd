@@ -231,11 +231,11 @@ s.waitForBoot({
             var text;
             // def_slots is OBSERVED, not derived -- routeRenders records what
             // each def actually fed as it compiled, because whether a def offers
-            // a `dry` tap is decided in its body. So a def has to be BUILT
+            // an `aux` tap is decided in its body. So a def has to be BUILT
             // before the map can say anything about it.
             SynthDef(\voice, {
                 ~serverFramework.routeRenders(sends, renders, ~speakers,
-                    ( dry: DC.ar(0.1), src: ( sig: DC.ar(0.1), pos: 0 ) ));
+                    ( aux: DC.ar(0.1), render: ( sig: DC.ar(0.1), pos: 0 ) ));
             }).add;
             ~serverFramework.writeSendMap(path, sends,
                 ( reverb: ( id: 2000 ) ),

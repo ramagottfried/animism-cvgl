@@ -70,8 +70,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
     ( name: \reverb,           chans: 2, auxBus: true ),   // -> 90..91
     ( name: \delay,            chans: 2, auxBus: true ),   // -> 92..93
-    ( name: \aux1,             chans: 2, auxBus: true ),   // -> 94..95
-    ( name: \aux2,             chans: 2, auxBus: true ),   // -> 96..97
+    ( name: \example_fx1,      chans: 2, auxBus: true ),   // -> 94..95
+    ( name: \example_fx2,      chans: 2, auxBus: true ),   // -> 96..97
     ( name: \liveIn,           chans: 2 )                       // -> 98..99
 ];
 

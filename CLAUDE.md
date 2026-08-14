@@ -499,18 +499,18 @@ Rules when writing cue code:
   per piece, so the same def follows the piece rather than the piece following the def:
   ```supercollider
   // in the def
-  ~synthOutputWrapper.value(( dry: sig, src: ( sig: sig, pos: panSig ) ));
+  ~synthOutputWrapper.value(( aux: sig, render: ( sig: sig, pos: panSig ) ));
   // in the boot script
   ~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
   ```
-  Three offer keys and no others. **`dry`** is the unplaced source and reaches every
+  Three offer keys and no others. **`aux`** is the unplaced source and reaches every
   `auxBus: true` destination — one channel or an array, and a def **opts out of the effect
-  sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`src`** is
+  sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`render`** is
   `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
   addition because every method is linear. **`placed`** is `( <renderName>: signal )` for a def
   that did the placing itself — `granubuf` alone, which applies gains per grain inside the
-  granulator and asks `~renderSlot.()` for its width, its gains, and `dryTap` (W for an encode,
+  granulator and asks `~renderSlot.()` for its width, its gains, and `auxTap` (W for an encode,
   the channel sum for speaker gains). A def that places its own signal may have exactly **one**
   render entry. Gains fold in **ahead of the panner**: one multiply per sub-source, not per output
   channel. `tests/sc/test_renders.scd`.
@@ -548,7 +548,7 @@ Rules when writing cue code:
   whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
   entry, a def's `~synthInputWrapper`) — so nothing in `~sends` can disagree with anything
   elsewhere, because nothing in `~sends` restates it. `auxBus: true` marks the buses every
-  voice's dry tap feeds. **Every destination is private**: `~hardware` owns the converter channels
+  voice's aux tap feeds. **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
   anchors what follows. `tests/sc/test_sends.scd`.
 - **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`

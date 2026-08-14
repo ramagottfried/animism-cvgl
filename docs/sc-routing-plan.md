@@ -104,7 +104,7 @@ old per-def conversion (`* 360 / chansOf(main)`) needed the def to know its spea
 exactly what stage 1 removes. Degrees is also what `~speakers` is written in.
 
 **`granubuf` needed more than `~panGainsFor.(pos)`.** It asks `~renderSlot.()` for three things:
-the width to produce, the gains for a position, and `dryTap` — *which* channel of what it produced
+the width to produce, the gains for a position, and `auxTap` — *which* channel of what it produced
 is the unplaced tap, since that is W for an encode and the channel sum for speaker gains, and the
 def no longer knows which it did. A def that places its own signal may have exactly **one** render
 entry, since it produces a single array at a single width; that is asserted, not discovered.
@@ -332,7 +332,7 @@ above for what `~sends` and `~renders` actually look like. Blocks 1, 4 and 6 (`~
 It offers a signal and a position, and names nothing:
 
 ```supercollider
-~synthOutputWrapper.value(( dry: sig, src: ( sig: sig, pos: panSig ) ));
+~synthOutputWrapper.value(( aux: sig, render: ( sig: sig, pos: panSig ) ));
 ```
 
 `granubuf` is the exception — it applies gains per grain inside the granulator, so it asks for the

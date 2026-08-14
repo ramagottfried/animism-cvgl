@@ -212,8 +212,8 @@ That asymmetry is what the pull side is built on: the width bakes in, the bus st
 Only the second half is easy to get wrong: repointing without muting sums two decodes into the
 same outs, which sounds like a broken decode rather than like two decoders.
 
-`test_renders.scd` — spatialisation as config. A def offers `dry` / `src` / `placed` and names
-no array, format, method or bus; `~renders[<defName>]` places it. Asserts the dry tap reaching
+`test_renders.scd` — spatialisation as config. A def offers `aux` / `render` / `placed` and names
+no array, format, method or bus; `~renders[<defName>]` places it. Asserts the aux tap reaching
 every `auxBus` destination and only those, the same offer encoding *or* VBAP-ing depending
 only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
 while the def compiles (no `~renders` entry, a destination that does not exist, an unknown

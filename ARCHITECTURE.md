@@ -728,13 +728,13 @@ at all (it needs W, X and Y, hence three speakers minimum), so a two-speaker dec
 for balance and mono-compatibility, not a spatial render.
 
 **Spatialisation is config, not part of a SynthDef.** A def offers a source and where it is —
-`( dry: sig, src: ( sig: sig, pos: panDeg ) )` — and names no speaker array, no ambisonic format,
+`( aux: sig, render: ( sig: sig, pos: panDeg ) )` — and names no speaker array, no ambisonic format,
 no panning method and no bus. `~renders`, in the boot script, says per def how that source is
 placed (`method:`) and onto which `~sends` destination (`to:`), so the same def can be VBAP'd
-across a house rig in one piece and encoded to B-format in another with no edit. `dry` reaches
+across a house rig in one piece and encoded to B-format in another with no edit. `aux` reaches
 every `auxBus: true` destination — the effect sends, declared once on the bus rather than per
 synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
-bus it reads. `src` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
+bus it reads. `render` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
 placed and the results summed; `placed:` is the exception for a def that mixes internally
 (`granubuf`, via `~renderSlot.()`). Positions are **degrees** throughout, because the config picks
 the method and a channel-index position would change meaning when a piece re-routes an instrument.

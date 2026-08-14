@@ -8,6 +8,22 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-14 — `dry`/`src` are now `aux`/`render`
+
+**Breaking: the `~synthOutputWrapper` offer keys `dry:` and `src:` are renamed `aux:` and
+`render:`.** Pure rename, no behavior change. `aux` names what it does — it feeds the
+`auxBus: true` destinations from the previous rename, rather than reading as a generic audio
+term. `render` pairs with the `placed` key it sits beside (pending vs. done placement) and with
+the `~renders` block that consumes it, rather than a generic "source."
+
+Every reference renamed in lockstep: `~/Documents/SuperCollider/lib/ServerFramework.scd` (the
+`dryTap` key `~renderSlot` returns is now `auxTap`; every "dry tap" in a comment or error string
+became "aux tap"), `synths/{bufPlayer,noiseSynth,lpMoog,reverb,granubuf,sineSlider}.scd`,
+`~/Documents/SuperCollider/CLAUDE.md`, this project's `tests/sc/{test_renders,test_sends}.scd`
+and `tests/sc/README.md`, plus `ARCHITECTURE.md`, `CLAUDE.md` and `docs/sc-routing-plan.md`. The
+2026-08-13 entry below keeps its original `dry`/`src` examples as the record of that day's
+decision.
+
 ## 2026-08-13 — `inputMatrix:` is now `auxBus:`
 
 **Breaking: the `~sends` flag `inputMatrix: true` is renamed `auxBus: true`.** Pure rename, no

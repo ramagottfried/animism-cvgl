@@ -5,8 +5,8 @@ return {
     slot_map = {
         ["reverb"] = 1,
         ["delay"] = 2,
-        ["aux1"] = 3,
-        ["aux2"] = 4,
+        ["example_fx1"] = 3,
+        ["example_fx2"] = 4,
         ["encoded"] = 5,
         ["mainFlat"] = 6,
         ["mainRound"] = 7,
@@ -14,11 +14,11 @@ return {
     },
     total_slots = 8,
     def_slots = {
-        ["bufPlayer"] = { "reverb", "delay", "aux1", "aux2", "encoded" },
-        ["granubuf"] = { "reverb", "delay", "aux1", "aux2", "encoded" },
-        ["noiseSynth"] = { "reverb", "delay", "aux1", "aux2", "encoded", "mainFlat", "mainRound" },
+        ["bufPlayer"] = { "reverb", "delay", "example_fx1", "example_fx2", "encoded" },
+        ["granubuf"] = { "reverb", "delay", "example_fx1", "example_fx2", "encoded" },
+        ["noiseSynth"] = { "reverb", "delay", "example_fx1", "example_fx2", "encoded", "mainFlat", "mainRound" },
         ["reverb"] = { "verbOut" },
-        ["sineSlider"] = { "reverb", "delay", "aux1", "aux2", "encoded" },
+        ["sineSlider"] = { "reverb", "delay", "example_fx1", "example_fx2", "encoded" },
     },
     sends = {
         { name = "mainOut", bus = 64, chans = 8, auxBus = false },
@@ -26,8 +26,8 @@ return {
         { name = "ambi", bus = 74, chans = 16, auxBus = false },
         { name = "reverb", bus = 90, chans = 2, auxBus = true },
         { name = "delay", bus = 92, chans = 2, auxBus = true },
-        { name = "aux1", bus = 94, chans = 2, auxBus = true },
-        { name = "aux2", bus = 96, chans = 2, auxBus = true },
+        { name = "example_fx1", bus = 94, chans = 2, auxBus = true },
+        { name = "example_fx2", bus = 96, chans = 2, auxBus = true },
         { name = "liveIn", bus = 98, chans = 2, auxBus = false },
     },
     groups = {

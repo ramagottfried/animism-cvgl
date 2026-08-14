@@ -109,24 +109,24 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 0. The instrument, checked in this run, through this exact path
         // ------------------------------------------------------------------
-        ~ok.("a def with a dry tap and a source feeds both",
-            buildDef.(\voice, { ( dry: DC.ar(0.1),
-                src: ( sig: DC.ar(0.1), pos: 0 ) ) })
+        ~ok.("a def with an aux tap and a source feeds both",
+            buildDef.(\voice, { ( aux: DC.ar(0.1),
+                render: ( sig: DC.ar(0.1), pos: 0 ) ) })
                 == ["reverb", "delay", "main->ambi"],
             "the harness itself is wrong if this fails");
 
         // ------------------------------------------------------------------
-        // 1. The dry tap goes to the matrix buses, and ONLY those
+        // 1. The aux tap goes to the matrix buses, and ONLY those
         // ------------------------------------------------------------------
         // Declared once on the bus rather than listed per synth: adding a
         // rig-wide effect send is one line in ~sends and no SynthDef edit.
-        ~ok.("a def offering only a dry tap feeds every auxBus destination",
-            buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
+        ~ok.("a def offering only an aux tap feeds every auxBus destination",
+            buildDef.(\dryOnly, { ( aux: DC.ar(0.1) ) })
                 == ["reverb", "delay"],
             "and nothing else -- \\mainOut and \\ambi take placed signals only");
 
-        ~ok.("...and a def offering NO dry tap feeds none of them",
-            buildDef.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) })
+        ~ok.("...and a def offering NO aux tap feeds none of them",
+            buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) })
                 == ["main->ambi"],
             "this is the opt-out: the reverb does not offer one, so it cannot"
             ++ " feed the bus it reads");
@@ -134,13 +134,13 @@ s.waitForBoot({
         // indexOfEqual, not includes: Array:includes is IDENTITY-based, so two
         // equal-but-distinct Strings compare false. (Symbol comparisons are safe
         // because Symbols are interned -- which is why this only bites here.)
-        ~ok.("one dry channel fills a wider matrix bus",
-            buildDef.(\dryOnly, { ( dry: DC.ar(0.1) ) })
+        ~ok.("one aux channel fills a wider matrix bus",
+            buildDef.(\dryOnly, { ( aux: DC.ar(0.1) ) })
                 .indexOfEqual("reverb").notNil,
             "In.ar(100, 2) would otherwise read silence on 101");
 
         ~ok.("...and a real pair goes to it unsummed",
-            buildDef.(\dryOnly, { ( dry: [DC.ar(0.1), DC.ar(0.2)] ) })
+            buildDef.(\dryOnly, { ( aux: [DC.ar(0.1), DC.ar(0.2)] ) })
                 == ["reverb", "delay"],
             "FreeVerb2 gets sineSlider's two oscillators decorrelated");
 
@@ -150,13 +150,13 @@ s.waitForBoot({
         {
             var vbapFed, encFed;
 
-            encFed = buildDef.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 45 ) ) });
+            encFed = buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 45 ) ) });
             ~ok.("a \\hoa rendering reaches the ambisonic destination",
                 encFed == ["main->ambi"], encFed.asString);
 
             // The SAME offer, a different config entry: this is the property the
             // whole stage exists for.
-            vbapFed = buildDef.(\spread, { ( src: ( sig: DC.ar(0.1), pos: 45 ) ) });
+            vbapFed = buildDef.(\spread, { ( render: ( sig: DC.ar(0.1), pos: 45 ) ) });
             ~ok.("...and the same offer VBAPs onto the ring when config says so",
                 vbapFed == ["main->mainOut"],
                 "no edit to the def -- only ~renders changed. got "
@@ -164,7 +164,7 @@ s.waitForBoot({
         }.value;
 
         ~ok.("a source made of sub-sources is placed and summed",
-            buildDef.(\voice, { ( src: [
+            buildDef.(\voice, { ( render: [
                 ( sig: DC.ar(0.1), pos: -22.5 ),
                 ( sig: DC.ar(0.1), pos:  22.5 ) ] ) }) == ["main->ambi"],
             "sineSlider's two detuned oscillators, each at its own azimuth");
@@ -185,18 +185,18 @@ s.waitForBoot({
             var noEntry, badDest, badMethod, notAmbi, noGeometry, noPos;
             var wrongWidth, badKey, wide;
 
-            noEntry = buildErr.(\unlisted, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) });
+            noEntry = buildErr.(\unlisted, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) });
             ~ok.("a def with no ~renders entry that offers a source is REJECTED",
                 noEntry.contains("~renders has no entry"),
                 "compiling, playing and going nowhere is the expensive failure."
                 ++ " got " ++ noEntry);
 
-            badDest = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+            badDest = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) },
                 nil, ( voice: [( name: \main, method: \hoa, order: 3, to: \nowhere )] ));
             ~ok.("a rendering writing to a destination that does not exist",
                 badDest.contains("not a ~sends destination"), badDest);
 
-            badMethod = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+            badMethod = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) },
                 nil, ( voice: [( name: \main, method: \pan2, order: 3, to: \ambi )] ));
             ~ok.("a method that is not one of the four",
                 badMethod.contains("which is not"), badMethod);
@@ -204,26 +204,26 @@ s.waitForBoot({
             // The destination supplies the geometry, so these two are what
             // replaces the old "a signal rendered for one array reached
             // another's buses" error -- caught earlier, from the config.
-            notAmbi = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+            notAmbi = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) },
                 nil, ( voice: [( name: \main, method: \hoa, to: \ambi )] ));
             ~ok.("an encode that declares no order:",
                 notAmbi.contains("no `order:`"),
                 "the bus states a width, so the render has to say what it"
                 ++ " produces. got " ++ notAmbi);
 
-            noGeometry = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) },
+            noGeometry = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) },
                 nil, ( voice: [( name: \main, method: \vbap, to: \reverb )] ));
             ~ok.("a panning method that declares no speakers:",
                 noGeometry.contains("no `speakers:`"), noGeometry);
 
-            noPos = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1) ) ) });
+            noPos = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1) ) ) });
             ~ok.("a source with no position, for a method that needs one",
                 noPos.contains("no `pos`"), noPos);
 
             // Widths still have to agree; adaptWidth is the one place that rule
             // lives, and it names the RENDERING rather than an offer key.
             wide = ( voice: [( name: \main, to: \ambi )] );  // no method: write through
-            wrongWidth = buildErr.(\voice, { ( src: ( sig: DC.ar(0.1) ! 4 ) ) },
+            wrongWidth = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1) ! 4 ) ) },
                 nil, wide);
             ~ok.("a write-through of the wrong width names both sides",
                 wrongWidth.contains("4 channels") and: {
@@ -235,7 +235,7 @@ s.waitForBoot({
                 ++ " 0..3 of this same bus. got " ++ wrongWidth);
 
             badKey = buildErr.(\voice, { ( main: DC.ar(0.1) ) });
-            ~ok.("an offer key that is not dry/src/placed is rejected",
+            ~ok.("an offer key that is not aux/render/placed is rejected",
                 badKey.contains("not one of"),
                 "a def no longer names its destination. got " ++ badKey);
         }.value;
@@ -252,13 +252,13 @@ s.waitForBoot({
         {
             var one, two, placed;
 
-            one = gainConsumers.(\voice, { ( src: ( sig: DC.ar(0.1), pos: 0 ) ) });
+            one = gainConsumers.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) });
             ~ok.("one sub-source into a 16-wide encode is ONE gain multiply",
                 one == 1,
                 "16 would mean the level multiplied the encoded array instead."
                 ++ " got " ++ one);
 
-            two = gainConsumers.(\voice, { ( src: [
+            two = gainConsumers.(\voice, { ( render: [
                 ( sig: DC.ar(0.1), pos: -22.5 ),
                 ( sig: DC.ar(0.1), pos:  22.5 ) ] ) });
             ~ok.("...and scales with SUB-SOURCES, not with channels",
