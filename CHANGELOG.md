@@ -8,6 +8,23 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-14 — `~scopeBus`/`~meterBus`: monitor a named bus from the REPL
+
+**New: `~scopeBus.(\name)` and `~meterBus.(\name)`** in `lib/ServerFramework.scd`, resolving any
+`~sends` destination through the existing `~sendNamed` guard rather than taking a bus number --
+`~scopeBus.(\reverb)` opens a waveform scope, `~meterBus.(\reverb)` opens per-channel peak/RMS
+bars, both at the bus's full width by default (an optional second arg narrows it), which is what
+makes a panned array's per-speaker channels visible rather than just the first two.
+
+`~scopeBus` is a thin wrapper on stock `Stethoscope`, whose own tap synth already targets
+`RootNode(server) \addToTail` — placed after every group regardless of clientID, so the node-order
+trap documented elsewhere in this file (a meter added with `Synth.tail(nil, ...)` landing before
+the voices) does not apply. `~meterBus` needed its own small window: `m.meter` (`ServerMeter.sc`)
+only watches the fixed hardware in/out bus ranges, so an internal `~sends` bus like `\reverb` or
+`\ambi` is invisible to it — `~meterBus` rebuilds the same `SendPeakRMS`/`LevelIndicator` idiom
+parameterized by an arbitrary bus, placed the same `RootNode`-relative way. Both self-clean: closing
+the window frees the synth (and, for the meter, its `OSCFunc`), so neither needs a registry.
+
 ## 2026-08-14 — `~seqLib.macroParams`, and the five-suffix param names are now snake_case
 
 **New: `~seqLib.macroParams` in `lib/SeqLib.scd`.** One call replaces one
