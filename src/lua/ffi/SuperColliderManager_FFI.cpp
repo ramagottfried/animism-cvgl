@@ -179,6 +179,20 @@ static int l_sc_voiceGroup(lua_State *L)
 }
 
 /**
+ * @brief Node ID of a named group ("fx", "source", "decode", ...) declared in
+ * the boot script's ~groups. usage: id = sc:groupID("fx")
+ * Returns -1 if the boot script has not sent that name (not booted yet, or a
+ * typo) -- lib/sc.lua is the place that warns about it.
+ */
+static int l_sc_groupID(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  const char *name = luaL_checkstring(L, 2);
+  lua_pushinteger(L, mgr->groupID(name));
+  return 1;
+}
+
+/**
  * @brief Release everything a node holds, as if /n_end had arrived for it.
  * usage: sc:releaseNode(node_id)
  *
@@ -261,6 +275,7 @@ static const struct luaL_Reg sc_methods[] = {
     {"configurePool", l_sc_configurePool},
     {"poolSlotsInUse", l_sc_poolSlotsInUse},
     {"voiceGroup", l_sc_voiceGroup},
+    {"groupID", l_sc_groupID},
     {"releaseNode", l_sc_releaseNode},
     {"clearAllNodes", l_sc_clearAllNodes},
     {"getSampleBufferIdByName", l_sc_getSampleBufferIdByName},

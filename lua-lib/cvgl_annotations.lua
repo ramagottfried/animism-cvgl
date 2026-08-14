@@ -156,11 +156,19 @@ function SuperColliderManager:configurePool(size) end
 function SuperColliderManager:poolSlotsInUse() end
 
 ---Node ID of the group dynamic voices are spawned into (config.json
----osc.voice_group). lib.sc uses this as the default group_id; it is the only
+---osc.voice_group). lib.sc uses this as the default `group`; it is the only
 ---group the app clears at startup, so the boot script's persistent fx synths
 ---in group 1 survive an app restart.
 ---@return integer
 function SuperColliderManager:voiceGroup() end
+
+---Node ID of a named group ("fx", "source", "decode", ...) declared in the
+---boot script's ~groups (proj/sc-dev/start_sc_server.scd), sent over
+---/sc/groups on every SC boot. Returns -1 if that name hasn't been sent yet.
+---lib.sc resolves spawn/order's `group` param through this.
+---@param name string
+---@return integer
+function SuperColliderManager:groupID(name) end
 
 ---Release everything a node holds -- ID, pool slots, owned buffers -- as if
 ---/n_end had arrived for it. For nodes that will never exist server-side, where

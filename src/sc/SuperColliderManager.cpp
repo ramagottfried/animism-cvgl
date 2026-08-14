@@ -599,6 +599,28 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
     reset();
   }
 
+  // Every named group from the boot script's ~groups, as (name, id) pairs --
+  // separate from /sc/reset's clearable-groups list because most of these
+  // (fx, decode, master) hold persistent nodes reset() must never empty.
+  // lib/sc.lua resolves spawn/order's `group` param through this map via
+  // sc:groupID(name).
+  if (bundle.addressExists("/sc/groups"))
+  {
+    const auto &args = bundle.getMap().at("/sc/groups");
+    std::unordered_map<std::string, int> groups;
+    for (size_t i = 0; i + 1 < args.size(); i += 2)
+    {
+      if (args[i].typetag() == 's' && args[i + 1].typetag() == 'i')
+        groups[args[i].get<std::string>()] = args[i + 1].getInt();
+    }
+    if (!groups.empty())
+    {
+      setGroupIDs(groups);
+      std::cout << "[SuperColliderManager] /sc/groups: " << groups.size()
+                << " named group(s) from the boot script" << std::endl;
+    }
+  }
+
   // Inspect input for SuperCollider notifications
   if (bundle.addressExists("/n_end"))
   {

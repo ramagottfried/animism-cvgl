@@ -505,8 +505,14 @@ Rules when writing cue code:
   ```
   `x`/`y` are `lib.vector`-metatabled arrays (`e.y = e.y * 0.8` works); beyond that only `:expand`,
   `:resample(n, ease)` and `:reverse()` — anything richer belongs in `lib.Sequencer`.
-- **Never pass `group_id = 1`.** `spawn` defaults to `sc:voiceGroup()`; group 1 holds the boot
-  script's persistent fx and is not the app's to clear.
+- **Never pass `group = 1`.** `spawn`/`spawn_persistent` default to `sc:voiceGroup()`; group 1
+  holds the boot script's persistent fx and is not the app's to clear. `group` also takes a name
+  from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...), resolved through
+  `sc:groupID(name)` — filled from the `/sc/groups` message every SC boot sends alongside
+  `/sc/reset`. `before` / `after` place a voice relative to another node (by node ID or
+  `spawn_persistent` key) instead of a group, and override `group` if both are given.
+  `sc_lib.order(output, id, { before = ..., after = ..., group = ... })` repositions an
+  already-running node the same way, via `/n_order` — no rebuild, no gap in sound.
 - **A SynthDef offers a source and a position; `~renders` places it.** A def names no speaker
   array, no ambisonic format, no panning method and no bus — that all lives in the boot script,
   per piece, so the same def follows the piece rather than the piece following the def:

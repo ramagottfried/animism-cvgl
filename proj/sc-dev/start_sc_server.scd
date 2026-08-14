@@ -201,9 +201,12 @@ m.options.numOutputBusChannels = ~nOuts;
         ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);
         ~reverb = ~nodeSynths[\reverb];
 
-        // Tell the app to resync 
+        // Tell the app to resync -- /sc/reset carries only the clearable
+        // (voice) group, /sc/groups carries every named group in ~groups so
+        // lib.sc can target \fx, \decode etc. by name (sc:groupID(name)).
         NetAddr("127.0.0.1", sendToPort).sendBundle(0,
-            ["/sc/reset", m.addr.port] ++ [ ~groupIDs[\source] ]);
+            ["/sc/reset", m.addr.port] ++ [ ~groupIDs[\source] ],
+            ["/sc/groups"] ++ ~groupIDs.asAssociations.collect { |a| [a.key.asString, a.value] }.flatten);
         m.sync;
 
         // Watcher 

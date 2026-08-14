@@ -8,6 +8,35 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-14 — `lib.sc`: named groups and node ordering (`group`, `before`/`after`, `M.order`)
+
+**New: `sc_lib.spawn`/`spawn_persistent` take `group` (a name from the boot script's `~groups`, or
+a raw group ID) and `before`/`after` (a node ID or `spawn_persistent` key, placing the new synth
+immediately before/after another node instead of into a group).** `before`/`after` override `group`
+if both are given (warned, not an error). An unresolvable `before`/`after` target aborts the spawn
+entirely — there is no safe fallback placement — while an unknown group *name* warns once and falls
+back to the voice group, same shape as the existing `sc:voiceGroup()`-unavailable fallback.
+
+**New: `sc_lib.order(output, id, { before=, after=, group=, tail= })`** repositions an
+already-running node via `/n_order` — the spawn-time params only place a node at creation, this
+moves one that is already playing, with no rebuild and no gap in sound.
+
+**Breaking: `group_id` is renamed `group`, no dual-convention fallback** (no external call sites;
+the project is pre-release). `group` accepts everything `group_id` did (a raw group ID) plus a
+name, resolved through the new `sc:groupID(name)`.
+
+**Plumbing this needed, both repos:** the boot script (`proj/sc-dev/start_sc_server.scd`) now sends
+an `/sc/groups` bundle (every `~groups` name -> ID pair) alongside the existing `/sc/reset`, kept
+separate from `/sc/reset`'s clearable-groups list on purpose — most named groups (`fx`, `decode`,
+`master`) hold persistent nodes that `reset()` must never empty. `SuperColliderManager` gained
+`m_groupIDs` / `setGroupIDs()` / `groupID(name)`, exposed to Lua as `sc:groupID(name)`. No
+`lib/ServerFramework.scd` change was needed — `~groupIDs` already existed from `buildGroups`, the
+boot script just broadcasts it now.
+
+Tests: `servers/tests/lua/test_sc_env.lua` covers group resolution (known/unknown name, numeric
+passthrough), `before`/`after` (including the abort-on-unresolvable-target path, and `before`/`after`
+winning over `group`), and `M.order`'s four target shapes.
+
 ## 2026-08-14 — `~scopeBus`/`~meterBus`: monitor a named bus from the REPL
 
 **New: `~scopeBus.(\name)` and `~meterBus.(\name)`** in `lib/ServerFramework.scd`, resolving any

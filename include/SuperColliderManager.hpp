@@ -164,6 +164,13 @@ private:
   // topology is described; the config value is only what we start with.
   std::vector<int> m_clearGroupIDs{1500};
 
+  // Every group name -> ID the boot script declared in ~groups (hwIn, source,
+  // fx, decode, master, hwOut, ...), from the /sc/groups message. Separate
+  // from m_clearGroupIDs on purpose: those are the groups reset() may EMPTY
+  // (the voice group only), while this is every group a cue might target by
+  // name -- fx and decode hold persistent nodes reset() must never touch.
+  std::unordered_map<std::string, int> m_groupIDs;
+
 public:
   SuperColliderManager();
 
@@ -213,6 +220,27 @@ public:
   int voiceGroup() const
   {
     return m_voiceGroupID;
+  }
+
+  /**
+   * Every named group the boot script declared in ~groups, as sent by the
+   * /sc/groups message. Replaces the whole map, same as setClearGroups --
+   * the server is the one place the topology is described.
+   */
+  void setGroupIDs(const std::unordered_map<std::string, int> &groupIDs)
+  {
+    m_groupIDs = groupIDs;
+  }
+
+  /**
+   * Node ID of a named group ("fx", "source", "decode", ...), or -1 if the
+   * boot script has not declared one by that name -- lib/sc.lua reads this
+   * through sc:groupID() to resolve spawn/order's `group` param.
+   */
+  int groupID(const std::string &name) const
+  {
+    auto it = m_groupIDs.find(name);
+    return it != m_groupIDs.end() ? it->second : -1;
   }
 
   // Call this on startup to sync state with scsynth (e.g., after a reboot).

@@ -54,6 +54,10 @@ function FakePool:configurePool() end
 function FakePool:nextID() return 4001 end
 function FakePool:persistentID() return 5001, false end
 function FakePool:voiceGroup() return 1500 end
+function FakePool:groupID(name)
+    local known = { fx = 1601, decode = 1602 }
+    return known[name] or -1
+end
 
 -- Fake MapOSC bundle: records every message added.
 local FakeOut = {}
@@ -230,8 +234,8 @@ check("spawn targets sc:voiceGroup()", s_new.args[4], 1500)
 
 sc = newPool()
 local outG = newOut()
-sc_lib.spawn(outG, { def = "bufPlayer", args = { rate = 1.0 }, group_id = 77 })
-check("explicit group_id still wins", outG:find("/s_new$").args[4], 77)
+sc_lib.spawn(outG, { def = "bufPlayer", args = { rate = 1.0 }, group = 77 })
+check("explicit numeric group still wins", outG:find("/s_new$").args[4], 77)
 
 sc = newPool()
 sc.persistentID = function() return 5001, true end -- force the spawn branch
@@ -434,6 +438,104 @@ warnings = {}
 sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.1 } })
 sc_lib.set_persistent(newOut(), { node_id = 5001, args = { aOffset = 0.5 } })
 check("a recycled node ID drops the stale def", #warnings, 0)
+
+-- ---------------------------------------------------------------------------
+print("\n=== group targeting and node ordering ===")
+-- ---------------------------------------------------------------------------
+
+-- /s_new args are { def, node_id, action, target, ... } -- [3] is the add
+-- action, [4] the target (a group ID, or a node ID for before=/after=).
+
+sc = newPool()
+warnings = {}
+local outFx = newOut()
+sc_lib.spawn(outFx, { def = "sineSlider", args = { dur = 0.3 }, group = "fx" })
+check("group name resolves via sc:groupID", outFx:find("/s_new$").args[4], 1601)
+check("a known group name warns nothing", #warnings, 0)
+
+sc = newPool()
+warnings = {}
+local outUnknown = newOut()
+sc_lib.spawn(outUnknown, { def = "sineSlider", args = { dur = 0.3 }, group = "bogus" })
+check("an unknown group name falls back to the voice group", outUnknown:find("/s_new$").args[4], 1500)
+check("and warns once", #warnings, 1)
+check("the warning names the group", last_warning():find("bogus") ~= nil, true)
+
+warnings = {}
+for _ = 1, 3 do
+    sc = newPool()
+    sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3 }, group = "bogus" })
+end
+check("unknown-group warning repeats only once", #warnings, 0)
+
+sc = newPool()
+warnings = {}
+local outB = newOut()
+sc_lib.spawn(outB, { def = "sineSlider", args = { dur = 0.3 }, before = 900 })
+local sB = outB:find("/s_new$")
+check("before= sets add-action 2", sB.args[3], 2)
+check("before= targets the given node", sB.args[4], 900)
+
+local outA = newOut()
+sc_lib.spawn(outA, { def = "sineSlider", args = { dur = 0.3 }, after = 900 })
+check("after= sets add-action 3", outA:find("/s_new$").args[3], 3)
+
+warnings = {}
+local outBG = newOut()
+sc_lib.spawn(outBG, { def = "sineSlider", args = { dur = 0.3 }, before = 900, group = "fx" })
+check("before= wins over a group= given alongside it",
+    outBG:find("/s_new$").args[4], 900)
+check("and warns that group= was ignored",
+    #warnings == 1 and last_warning():find("ignored") ~= nil, true)
+
+-- An unresolvable before=/after= target has no safe fallback -- unlike an
+-- unknown group name, this aborts the spawn rather than guessing a placement.
+sc = missPool()
+warnings = {}
+local outMiss = newOut()
+local nMiss = sc_lib.spawn(outMiss, { def = "sineSlider", args = { dur = 0.3 }, before = "ghost_target" })
+check("an unresolvable before= aborts the spawn", nMiss, nil)
+check("and emits no /s_new", outMiss:find("/s_new$"), nil)
+check("and warns about the missing key", #warnings, 1)
+
+sc = missPool()
+warnings = {}
+local nMiss2, isNewMiss2 = sc_lib.spawn_persistent(newOut(),
+    { key = "s_before_test", def = "sineSlider", before = "ghost_target2" })
+check("spawn_persistent aborts on an unresolvable before= too", nMiss2, nil)
+check("and reports not-new", isNewMiss2, false)
+
+-- M.order repositions an already-running node via /n_order: {action, target, node}.
+sc = newPool()
+local outO1 = newOut()
+sc_lib.order(outO1, 5001, { before = 900 })
+local o1 = outO1:find("/n_order$")
+check("order emits /n_order", o1 ~= nil, true)
+check("order before=: add-action 2", o1.args[1], 2)
+check("order before=: target node", o1.args[2], 900)
+check("order before=: the node being moved", o1.args[3], 5001)
+
+local outO2 = newOut()
+sc_lib.order(outO2, 5001, { after = 900 })
+check("order after=: add-action 3", outO2:find("/n_order$").args[1], 3)
+
+local outO3 = newOut()
+sc_lib.order(outO3, 5001, { group = "fx" })
+check("order group=: defaults to HEAD (action 0)", outO3:find("/n_order$").args[1], 0)
+check("order group=: resolves the name", outO3:find("/n_order$").args[2], 1601)
+
+local outO4 = newOut()
+sc_lib.order(outO4, 5001, { group = "fx", tail = true })
+check("order group= tail=true: TAIL (action 1)", outO4:find("/n_order$").args[1], 1)
+
+local outO5 = newOut()
+sc_lib.order(outO5, 5001, {})
+check("order with none of before=/after=/group= sends nothing", outO5:find("/n_order$"), nil)
+
+sc = missPool()
+local outO6 = newOut()
+sc_lib.order(outO6, "ghost_target3", { group = "fx" })
+check("order on an unknown id emits nothing", outO6:find("/n_order$"), nil)
 
 -- ---------------------------------------------------------------------------
 print("\n=== phrase-param completeness ===")

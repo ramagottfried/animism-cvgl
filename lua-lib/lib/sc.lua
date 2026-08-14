@@ -15,10 +15,17 @@ local unpack = table.unpack or unpack
 --    - def (string): SynthDef name. NOTE: the key is `def`, not `name`.
 --    - node_id (int, optional): Explicit node ID (defaults to auto-generated)
 --    - duration (int, optional): Expected duration in ms for Janitor (defaults to 1000)
---    - group_id (int, optional): Target Group ID (defaults to the voice group,
---         see sc:voiceGroup(); do NOT pass 1, that is where the persistent
---         fx synths live and the app clears its own group at startup)
---    - action (int, optional): Add Action (0=head, 1=tail, etc. defaults to 0)
+--    - group (string|int, optional): Target group -- a name from the boot
+--         script's ~groups ("fx", "source", "decode", ...) or a raw group ID.
+--         Defaults to the voice group (see sc:voiceGroup()); do NOT pass the
+--         raw ID 1, that is where the persistent fx synths live and the app
+--         clears its own group at startup. Ignored if before=/after= is given.
+--    - before / after (int|string, optional): Place the synth immediately
+--         before/after another node, named by its node ID or the `key` it was
+--         spawn_persistent'd with. Overrides `group`.
+--    - action (int, optional): Add Action (0=head, 1=tail, 2=before, 3=after,
+--         4=replace; defaults to 0). Raw escape hatch -- before=/after= is the
+--         friendlier way to get 2/3.
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
 --    - buffers (table, optional): Buffers to allocate and set.
 --         Key = Synth argument name for the buffer number.
@@ -60,6 +67,31 @@ local function voice_group()
     return 1
 end
 
+--- Resolves spawn/spawn_persistent/order's `group` param to a group ID.
+--- A raw number passes through unchanged; a name ("fx", "source", "decode",
+--- ...) is looked up against the boot script's ~groups via sc:groupID(),
+--- filled from the /sc/groups message on every SC boot; nil means the voice
+--- group. An unknown name warns once and falls back to the voice group --
+--- always a safe, sounding choice, unlike an unresolvable before=/after=
+--- target, which has no safe default (see resolve_key).
+local warned_groups = {}
+local function resolve_group(name)
+    if name == nil then return voice_group() end
+    if type(name) == "number" then return name end
+
+    local id = (sc and sc.groupID) and sc:groupID(name) or nil
+    if id and id >= 0 then return id end
+
+    if not warned_groups[name] then
+        warned_groups[name] = true
+        printc("red", "[sc.lua] unknown group '" .. tostring(name)
+            .. "' -- falling back to the voice group. Group names come from "
+            .. "~groups in the boot script (proj/sc-dev/start_sc_server.scd); "
+            .. "check for a typo, or that the server has finished booting.")
+    end
+    return voice_group()
+end
+
 -- Reports a persistent key that has no node behind it.
 --
 -- Once per key, not once per call: the caller is usually inside a per-contour
@@ -82,6 +114,19 @@ local function warn_unknown_key(fn, key, node_id)
         .. "'. Either its spawn_persistent never ran (a cue that takes over "
         .. "mid-gesture never saw the note-on), or the spawn was skipped "
         .. "because the buffer pool could not serve it.")
+end
+
+--- Resolves a node ID or persistent key to a node ID, or nil (already
+--- warned via warn_unknown_key) if a string key has no node behind it.
+--- Shared by kill, order, and spawn/spawn_persistent's before=/after=.
+local function resolve_key(fn_name, id)
+    if type(id) ~= "string" then return id end
+    local node_id = sc:persistentID(id, false)
+    if not node_id or node_id < 0 then
+        warn_unknown_key(fn_name, id, node_id)
+        return nil
+    end
+    return node_id
 end
 
 -- Helper to check if a table is an array of tables (multichannel)
@@ -874,6 +919,28 @@ function M.process_args(osc_bundle, args, target_map, node_id)
     return has_args
 end
 
+--- Resolves spawn/spawn_persistent's before=/after=/group= params into the
+--- (add_action, target_id) pair /s_new takes. before=/after= win over group=
+--- if both are given (warned, not an error -- easy to leave a stale group=
+--- in place while adding before=). An unresolvable before=/after= key has no
+--- safe fallback, so it fails the whole spawn rather than guessing a
+--- placement -- same shape as resolve_args' buffers_ok.
+--- @return integer|nil add_action, integer|nil target_id
+local function resolve_order(fn_name, params)
+    if params.before ~= nil or params.after ~= nil then
+        if params.group ~= nil then
+            printc("yellow", "[sc.lua] " .. fn_name .. ": before=/after= and "
+                .. "group= both given -- group= is ignored.")
+        end
+        if params.before ~= nil then
+            return 2, resolve_key(fn_name, params.before)
+        else
+            return 3, resolve_key(fn_name, params.after)
+        end
+    end
+    return params.action or 0, resolve_group(params.group)
+end
+
 function M.spawn(output, params)
     local synth_name = params.def
     if not synth_name then
@@ -900,7 +967,13 @@ function M.spawn(output, params)
         end
     end
 
-    -- 2. Get Node ID
+    -- 2. Resolve where it lands. Before allocating anything: an
+    -- unresolvable before=/after= target means there is nothing sane to
+    -- allocate a node ID or a Janitor slot for.
+    local add_action, target_id = resolve_order("spawn", params)
+    if not target_id then return nil end
+
+    -- 3. Get Node ID
     local node_id = params.node_id
     local we_allocated = false
     if not node_id then
@@ -946,10 +1019,10 @@ function M.spawn(output, params)
         end
     end
 
-    -- 3. Construct /s_new
+    -- 4. Construct /s_new
     -- /s_new, name, id, action, target, [args...]
-    local s_new_msg = { prefix("/s_new"), synth_name, node_id, params.action or 0, params.group_id or voice_group() }
-    
+    local s_new_msg = { prefix("/s_new"), synth_name, node_id, add_action, target_id }
+
     -- adding s_new synth args
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
@@ -967,10 +1040,17 @@ end
 -- @param params (table) Configuration:
 --    - key (string): Unique identifier for this synth (e.g., "blob_3")
 --    - def (string): SynthDef name (required)
---    - group_id (int, optional): Target Group ID (defaults to the voice group,
---         see sc:voiceGroup(); do NOT pass 1, that is where the persistent
---         fx synths live and the app clears its own group at startup)
---    - action (int, optional): Add Action (0=head, 1=tail, etc. defaults to 0)
+--    - group (string|int, optional): Target group -- a name from the boot
+--         script's ~groups ("fx", "source", "decode", ...) or a raw group ID.
+--         Defaults to the voice group (see sc:voiceGroup()); do NOT pass the
+--         raw ID 1, that is where the persistent fx synths live and the app
+--         clears its own group at startup. Ignored if before=/after= is given.
+--    - before / after (int|string, optional): Place the synth immediately
+--         before/after another node, named by its node ID or the `key` it was
+--         spawn_persistent'd with. Overrides `group`.
+--    - action (int, optional): Add Action (0=head, 1=tail, 2=before, 3=after,
+--         4=replace; defaults to 0). Raw escape hatch -- before=/after= is the
+--         friendlier way to get 2/3.
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
 -- @return node_id (int), is_new (bool)
 function M.spawn_persistent(output, params)
@@ -986,7 +1066,12 @@ function M.spawn_persistent(output, params)
         printc("red", "[sc.lua] Error: spawn_persistent requires 'def' (SynthDef name)")
         return nil, false
     end
-    
+
+    -- Resolve where it lands before reserving the key: an unresolvable
+    -- before=/after= target means there is nothing sane to reserve it for.
+    local add_action, target_id = resolve_order("spawn_persistent", params)
+    if not target_id then return nil, false end
+
     -- Get or create persistent ID (survives reload)
     local node_id, is_new = sc:persistentID(key, true)
     
@@ -1026,7 +1111,7 @@ function M.spawn_persistent(output, params)
     -- can be checked against the same SynthDef.
     node_defs[node_id] = synth_def
 
-    local s_new_msg = { prefix("/s_new"), synth_def, node_id, params.action or 0, params.group_id or voice_group() }
+    local s_new_msg = { prefix("/s_new"), synth_def, node_id, add_action, target_id }
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
         table.insert(s_new_msg, v)
@@ -1082,22 +1167,14 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
 function M.kill(output, id)
-    if not id then 
+    if not id then
         printc("red", "[sc.lua] Error: M.kill requires 'id'")
-        return 
+        return
     end
-    
-    local node_id = id
+
+    local node_id = resolve_key("kill", id)
+    if not node_id then return end
     if type(id) == "string" then
-        -- Resolve persistent key to node ID. persistentID(key, false) returns
-        -- {-1, false} for an unknown key -- it is the id, not the second
-        -- return, that says whether it was found. Testing is_new here meant
-        -- the guard never fired and /n_free -1 went to the server instead.
-        node_id = sc:persistentID(id, false)
-        if not node_id or node_id < 0 then
-            warn_unknown_key("kill", id, node_id)
-            return
-        end
         -- Clean up client-side persistence immediately
         sc:clearPersistentID(id)
     end
@@ -1122,6 +1199,38 @@ function M.release(output, id, fadeTime)
         table.insert(msg, fadeTime)
     end
     output:add(unpack(msg))
+end
+
+--- Repositions an already-running node (/n_order). Complements
+--- before=/after=/group= on spawn/spawn_persistent, which only place a node
+--- at creation -- this moves one that is already playing, with no rebuild
+--- and no gap in sound.
+-- @param output (userdata) MapOSC bundle
+-- @param id (int or string) Node ID or persistent key of the node to move.
+-- @param opts (table) exactly one of:
+--    - before (int|string): move to just before this node ID or persistent key
+--    - after  (int|string): move to just after this node ID or persistent key
+--    - group  (string|int): move into this group ("fx", "source", ...) -- the
+--         HEAD of it by default, or the TAIL if `tail = true` is also given
+function M.order(output, id, opts)
+    opts = opts or {}
+    local node_id = resolve_key("order", id)
+    if not node_id then return end
+
+    local add_action, target_id
+    if opts.before ~= nil then
+        add_action, target_id = 2, resolve_key("order", opts.before)
+    elseif opts.after ~= nil then
+        add_action, target_id = 3, resolve_key("order", opts.after)
+    elseif opts.group ~= nil then
+        add_action, target_id = opts.tail and 1 or 0, resolve_group(opts.group)
+    else
+        printc("red", "[sc.lua] order: needs one of before=, after=, or group=")
+        return
+    end
+    if not target_id then return end
+
+    output:add(prefix("/n_order"), add_action, target_id, node_id)
 end
 
 --[[
@@ -1195,6 +1304,19 @@ end
     --    A bare def shows its resting state -- what the defaults alone would
     --    do, which is how to read a SynthDef you have just written.
     sc_lib.describe("noiseSynth")
+
+    -- 8. Group and order. `group` takes a name from the boot script's
+    --    ~groups ("fx", "source", "decode", ...); before=/after= place a
+    --    voice relative to another node instead, by node ID or persistent
+    --    key, and override `group` if both are given.
+    sc_lib.spawn(output, { def = "reverbTap", group = "fx" })
+
+    local granu_id = sc_lib.spawn(output, { def = "granubuf" })
+    sc_lib.spawn(output, { def = "filter", args = { in_bus = someBus }, after = granu_id })
+
+    -- `order` repositions an already-running node -- no rebuild, no gap.
+    sc_lib.order(output, "granu_7", { before = "rev_send" })
+    sc_lib.order(output, granu_id, { group = "fx", tail = true })
 ]]
 
 return M
