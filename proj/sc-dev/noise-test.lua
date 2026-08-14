@@ -40,25 +40,25 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 local noise_event = {
                     def = "noiseSynth",
                     args = {
-                        dur = 0.5,
-                        ampEnv = sc_lib.env{ 
-                            x = {0.0, 1.0}, 
-                            y = {1.0, 0.0} 
-                        },
-                        henon_freq_mode = 1, henonFreqOffset = 0, henonFreqScale = 1,
-                        henonFreqEnv = sc_lib.env{ 
-                            x = {0.0, 0.3, 0.5}, 
-                            y = {125.0, 10.0, 127.0} 
-                        },
-                        lpFreqEnv = sc_lib.env{ 
-                            x = {0.0, 1.0}, 
-                            y = {127.0, 20.0} 
-                        },
-                        lpFreqScale = 1, lpFreqOffset = 0,
-                        
-                        downSampOffset = 10000, downSampScale = 0,
+                        dur = 1,
+                        ampEnv = sc_lib.env({
+                            x = {0.0, 1.0},
+                            y = {1.0, 0.0}
+                        }),
+                        henon_freq_mode = 1, henonFreq_offset = 0, henonFreq_scale = 1,
+                        henonFreqEnv = sc_lib.env({
+                            x = {0.0, 0.1, 0.5},
+                            y = {200.0, 30.0, 127.0}
+                        }),
+                        lpFreqEnv = sc_lib.env({
+                            x = {0.0, 1.0},
+                            y = {127.0, 50.0}
+                        }),
+                        lpFreq_scale = 1, lpFreq_offset = 0,
 
-                        outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.125 })
+                        downSamp_offset = 10000, downSamp_scale = 0,
+
+                        outAmpBuf = id_bus_defs.mix({ encoded = 1.0, reverb=0.2 })
                     }
                 }
                 sc_lib.spawn(outputBundle, noise_event) 

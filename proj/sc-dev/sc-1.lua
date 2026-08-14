@@ -59,9 +59,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         x = {0.0, 0.5, 1.0}, 
                         y = {0.7, 0.5, 0.0} 
                     },
-                    ampOffset = 0,
-                    ampScale = 1,
-                    
+                    amp_offset = 0,
+                    amp_scale = 1,
+
                     outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.4 })
                 }
             }) 
@@ -82,12 +82,12 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     def = "sineSlider",
                     args = {
                         loop = 1,
-                        freqScale = 0.0,
-                        ampScale = 0.0,
+                        freq_scale = 0.0,
+                        amp_scale = 0.0,
 
-                        freqOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        ampOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
-                                            
+                        freq_offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        amp_offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+
                         outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
                     }
                 })
@@ -105,8 +105,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 sc_lib.set_persistent(outputBundle, {
                     key = "sine_" .. id,
                     args = {
-                        freqOffset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        ampOffset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+                        freq_offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
+                        amp_offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                     }
                 })
                 --printc("green", "note sustain id " .. tostring(id))

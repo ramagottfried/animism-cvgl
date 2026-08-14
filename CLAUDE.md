@@ -10,6 +10,19 @@ analysis pipeline; the resulting geometry/analysis data drives an OpenGL scene a
 a LuaJIT scripting layer that runs "cues" (show scenes). Cues send OSC control messages out to
 SuperCollider for audio synthesis and can receive OSC/MIDI/keyboard input live.
 
+## This project is pre-release: do not add backward compatibility unasked
+
+There are no external users and no stable API to preserve yet. Dual-support code (old-and-new
+naming conventions living side by side, a shim, a fallback path for a format nothing still
+produces) is scope the task didn't ask for, and it costs a second revision when it turns out
+nothing needed it — measured on 2026-08-14, where a `lua-lib/lib/sc.lua` naming migration first
+grew a per-def dual-convention lookup so an old and a new suffix style could coexist, then had to
+be reverted once the last def was migrated and nothing needed the old style at all. Prefer changing
+everything over to the new shape in one pass, migrating every remaining call site rather than
+leaving some on the old convention "for now." If a genuine compatibility need shows up (an external
+consumer, a format still in the wild, a partial migration that has to ship before the rest is
+ready), say so in one or two sentences and wait rather than building it preemptively.
+
 ## Git
 
 The active branch is `master`, not `main` — despite `main` being the GitHub default branch and

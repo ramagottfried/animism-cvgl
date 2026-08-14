@@ -312,8 +312,9 @@ function Env:reverse()
 end
 
 --- Expands into the synth argument names SeqLib expects, terminated.
---- `base` is the args key: "ampEnv" -> ampTimeBuf / ampValBuf, and a key with
---- no "Env" suffix is used as the prefix directly ("amp" -> the same pair).
+--- `base` is the args key: "ampEnv" -> amp_timeBuf / amp_valBuf, and a key
+--- with no "Env" suffix is used as the prefix directly ("amp" -> the same
+--- pair). See docs/macroParams-design.md for the convention.
 ---
 --- Termination happens HERE, not at construction, so that manipulating x
 --- (e.g. `e.x = e.x * 0.5`) cannot silently rescale the terminator and
@@ -321,8 +322,8 @@ end
 --- @return table map of { [argName] = dataArray }
 function Env:expand(base)
     local prefix = tostring(base):gsub("Env$", "")
-    local time_key = self.time_key or (prefix .. "TimeBuf")
-    local val_key = self.val_key or (prefix .. "ValBuf")
+    local time_key = self.time_key or (prefix .. "_timeBuf")
+    local val_key = self.val_key or (prefix .. "_valBuf")
 
     local n = #self.x
     if n == 0 then return {} end
@@ -493,10 +494,10 @@ end
 local function phrase_params(spec)
     local fams = {}
     for name in pairs(spec) do
-        local base = name:match("^(.+)Scale$")
-        if base and spec[base .. "Offset"] and spec[base .. "ValBuf"] then
+        local base = name:match("^(.+)_scale$")
+        if base and spec[base .. "_offset"] and spec[base .. "_valBuf"] then
             fams[base] = {
-                offset = spec[base .. "Offset"].default,
+                offset = spec[base .. "_offset"].default,
                 scale = spec[name].default,
             }
         end
@@ -512,7 +513,7 @@ local function buffer_args(spec)
     local bufs = {}
     for name in pairs(spec) do
         if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("TimeBuf$") and not name:match("ValBuf$") then
+            and not name:match("_timeBuf$") and not name:match("_valBuf$") then
             bufs[#bufs + 1] = name
         end
     end
@@ -525,10 +526,10 @@ end
 --- also the four `plain_args` must leave out.
 local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
 
---- The suffixes `makeXYParam` adds to a phrase param's base name. A family is
---- recognised by Offset/Scale/ValBuf (see `phrase_params`), but all five are
---- reported by the family's own line, so all five are consumed by it.
-local FAMILY_SUFFIXES = { "Offset", "Scale", "TimeBuf", "ValBuf", "Interp" }
+--- The suffixes `macroParams` adds to a phrase param's base name. A family is
+--- recognised by _offset/_scale/_valBuf (see `phrase_params`), but all five
+--- are reported by the family's own line, so all five are consumed by it.
+local FAMILY_SUFFIXES = { "_offset", "_scale", "_timeBuf", "_valBuf", "_interp" }
 
 --- Everything a SynthDef declares that is none of the above: plain controls
 --- like `t_trig`, `bufPlayer`'s `rate`, or a mode switch you have just added --
@@ -596,16 +597,16 @@ local function check_silent_defaults(def, arg_map)
     end
 
     for base, fam in pairs(phrase_params(spec)) do
-        local scale = arg_map[base .. "Scale"] or fam.scale
-        local offset = arg_map[base .. "Offset"] or fam.offset
-        local env = arg_map[base .. "ValBuf"]
+        local scale = arg_map[base .. "_scale"] or fam.scale
+        local offset = arg_map[base .. "_offset"] or fam.offset
+        local env = arg_map[base .. "_valBuf"]
 
         if scale ~= 0 and not env and offset == 0 then
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
-                .. "Scale is " .. tostring(scale) .. " but no " .. base
+                .. "_scale is " .. tostring(scale) .. " but no " .. base
                 .. "Env was sent, so it reads the null buffer, and " .. base
-                .. "Offset is 0. Send " .. base .. "Env = sc_lib.env{...}, or "
-                .. base .. "Offset = <value>.")
+                .. "_offset is 0. Send " .. base .. "Env = sc_lib.env{...}, or "
+                .. base .. "_offset = <value>.")
         end
     end
 
@@ -684,9 +685,9 @@ function M.describe(def, args)
     printc("cyan", "[sc.lua] " .. def .. " -- what this spawn will do")
     for _, base in ipairs(bases) do
         local fam = fams[base]
-        local scale = sent[base .. "Scale"] or fam.scale
-        local offset = sent[base .. "Offset"] or fam.offset
-        local env = sent[base .. "ValBuf"]
+        local scale = sent[base .. "_scale"] or fam.scale
+        local offset = sent[base .. "_offset"] or fam.offset
+        local env = sent[base .. "_valBuf"]
         local color, how
 
         -- Scale is tested BEFORE the env, not after. `value = buffer * scale +

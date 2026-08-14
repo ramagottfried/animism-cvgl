@@ -106,23 +106,23 @@ print("\n=== expansion and termination ===")
 
 local short = sc_lib.env({ x = { 0.0, 0.5 }, y = { 12500, 100 } })
 local ex = short:expand("freqEnv")
-check("expands to <name>TimeBuf", ex.freqTimeBuf ~= nil, true)
-check("expands to <name>ValBuf", ex.freqValBuf ~= nil, true)
-check("x gains a terminator past max phase", arr(ex.freqTimeBuf), "0,0.5,1.001")
-check("y holds its last value at the terminator", arr(ex.freqValBuf), "12500,100,100")
-check("x and y stay the same length", #ex.freqTimeBuf == #ex.freqValBuf, true)
+check("expands to <name>_timeBuf", ex.freq_timeBuf ~= nil, true)
+check("expands to <name>_valBuf", ex.freq_valBuf ~= nil, true)
+check("x gains a terminator past max phase", arr(ex.freq_timeBuf), "0,0.5,1.001")
+check("y holds its last value at the terminator", arr(ex.freq_valBuf), "12500,100,100")
+check("x and y stay the same length", #ex.freq_timeBuf == #ex.freq_valBuf, true)
 
 local reaching = sc_lib.env({ x = { 0.0, 0.5, 1.0 }, y = { 0.7, 0.5, 0.0 } })
 local ex2 = reaching:expand("ampEnv")
-check("x already at 1.0 still gets the margin", arr(ex2.freqTimeBuf or ex2.ampTimeBuf),
+check("x already at 1.0 still gets the margin", arr(ex2.amp_timeBuf),
     "0,0.5,1,1.001")
 
 local over = sc_lib.env({ x = { 0.0, 1.001 }, y = { 1, 0 } })
 check("x already past the terminator is left alone",
-    arr(over:expand("ampEnv").ampTimeBuf), "0,1.001")
+    arr(over:expand("ampEnv").amp_timeBuf), "0,1.001")
 
 check("key without the Env suffix works too",
-    short:expand("freq").freqTimeBuf ~= nil, true)
+    short:expand("freq").freq_timeBuf ~= nil, true)
 
 local named = sc_lib.env({ x = { 0, 1 }, y = { 0, 1 } },
     { time_key = "envX", val_key = "envY" })
@@ -137,7 +137,7 @@ check("construction does not pre-terminate", arr(manip.x), "0,1")
 manip.x = manip.x * 0.5
 check("x can be scaled freely", arr(manip.x), "0,0.5")
 check("terminator applied after manipulation",
-    arr(manip:expand("aEnv").aTimeBuf), "0,0.5,1.001")
+    arr(manip:expand("aEnv").a_timeBuf), "0,0.5,1.001")
 
 -- ---------------------------------------------------------------------------
 print("\n=== resample (curves baked client-side) ===")
@@ -169,7 +169,7 @@ local args1 = sc_lib.resolve_args(out, 4001, {
 })
 check("scalar args pass through", args1.freq, 440)
 check("both halves of the pair are pointed at",
-    (args1.ampTimeBuf ~= nil and args1.ampValBuf ~= nil), true)
+    (args1.amp_timeBuf ~= nil and args1.amp_valBuf ~= nil), true)
 check("one env writes two buffers", out:setn_count(), 2)
 check("two slots claimed", sc.claims, 2)
 
@@ -214,8 +214,8 @@ check("spawn wrote the pair", out4:setn_count(), 2)
 
 local found_time, found_val = false, false
 for i, a in ipairs(s_new.args) do
-    if a == "freqTimeBuf" then found_time = true end
-    if a == "freqValBuf" then found_val = true end
+    if a == "freq_timeBuf" then found_time = true end
+    if a == "freq_valBuf" then found_val = true end
 end
 check("s_new points at both buffers", found_time and found_val, true)
 
@@ -255,7 +255,7 @@ check("repeat update rewrites buffers", outB:setn_count(), 2)
 check("repeat update sends no /n_set", outB:find("/n_set$") == nil, true)
 
 local outC = newOut()
-sc_lib.set_persistent(outC, { node_id = 5001, args = { ampOffset = 0.5 } })
+sc_lib.set_persistent(outC, { node_id = 5001, args = { amp_offset = 0.5 } })
 check("scalar-only update still emits /n_set", outC:find("/n_set$") ~= nil, true)
 
 -- ---------------------------------------------------------------------------
@@ -369,13 +369,13 @@ local function last_warning() return warnings[#warnings] end
 
 sc_lib.set_synth_controls({
     sineSlider = {
-        dur = {}, ampOffset = {}, freqTimeBuf = {}, freqValBuf = {}, outAmpBuf = {},
+        dur = {}, amp_offset = {}, freq_timeBuf = {}, freq_valBuf = {}, outAmpBuf = {},
     },
 })
 
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, ampOffset = 0.5 } })
+sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, amp_offset = 0.5 } })
 check("valid args produce no warning", #warnings, 0)
 
 -- The real bug this exists for: an arg the SynthDef does not have.
@@ -449,15 +449,15 @@ local function three_param_manifest()
         noisy = {
             dur = { default = 1 }, loop = { default = 0 },
             -- scale 1 + offset 0: wants a buffer. Unset == hard zero.
-            rateOffset = { default = 0 }, rateScale = { default = 1 },
-            rateTimeBuf = { default = 0 }, rateValBuf = { default = 0 },
+            rate_offset = { default = 0 }, rate_scale = { default = 1 },
+            rate_timeBuf = { default = 0 }, rate_valBuf = { default = 0 },
             -- scale 0: a deliberate constant. Unset is correct, stay quiet.
-            cutoffOffset = { default = 18000 }, cutoffScale = { default = 0 },
-            cutoffTimeBuf = { default = 0 }, cutoffValBuf = { default = 0 },
+            cutoff_offset = { default = 18000 }, cutoff_scale = { default = 0 },
+            cutoff_timeBuf = { default = 0 }, cutoff_valBuf = { default = 0 },
             -- scale 1 + non-zero offset: defensible, so no warning (describe
             -- still reports it as pinned).
-            gainOffset = { default = 0.5 }, gainScale = { default = 1 },
-            gainTimeBuf = { default = 0 }, gainValBuf = { default = 0 },
+            gain_offset = { default = 0.5 }, gain_scale = { default = 1 },
+            gain_timeBuf = { default = 0 }, gain_valBuf = { default = 0 },
             -- Not a phrase family: the output routing map. Unsent means bufnum
             -- 0, the null buffer, so every send amplitude reads 0.
             outAmpBuf = { default = 0 },
@@ -493,7 +493,7 @@ check("supplying the env silences it", #warnings, 0)
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000, outAmpBuf = AUX } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000, outAmpBuf = AUX } })
 check("supplying an explicit offset silences it", #warnings, 0)
 
 -- Once per (def, param): spawns happen in per-event loops.
@@ -511,7 +511,7 @@ check("the completeness warning repeats only once", #warnings, 1)
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
 check("a forgotten outAmpBuf warns at spawn", last_warning() ~= nil and
     last_warning():find("'outAmpBuf' was not sent") ~= nil, true)
 check("and says the voice is routed nowhere",
@@ -521,7 +521,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rateOffset = 4000, outAmpBuf = { 1, 0, 0, 0, 0 } } })
+    args = { rate_offset = 4000, outAmpBuf = { 1, 0, 0, 0, 0 } } })
 check("sending outAmpBuf silences that warning", #warnings, 0)
 
 -- envBuf's default is -1, a sentinel meaning "no envelope", not a null-buffer
@@ -530,7 +530,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rateOffset = 4000, outAmpBuf = { 1, 0, 0, 0, 0 } } })
+    args = { rate_offset = 4000, outAmpBuf = { 1, 0, 0, 0, 0 } } })
 check("a sentinel default does not warn",
     table.concat(warnings, "\n"):find("envBuf") == nil, true)
 
@@ -539,7 +539,7 @@ three_param_manifest()
 warnings = {}
 for _ = 1, 5 do
     sc = newPool()
-    sc_lib.spawn(newOut(), { def = "noisy", args = { rateOffset = 4000 } })
+    sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
 end
 check("the outAmpBuf warning repeats only once", #warnings, 1)
 
@@ -550,7 +550,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
-    rateScale = 0, rateOffset = 4000,
+    rate_scale = 0, rate_offset = 4000,
     rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
     outAmpBuf = AUX,
 }})
@@ -559,7 +559,7 @@ check("scale 0 with an env still sent does not warn", #warnings, 0)
 three_param_manifest()
 warnings = {}
 sc_lib.describe("noisy", {
-    rateScale = 0, rateOffset = 4000,
+    rate_scale = 0, rate_offset = 4000,
     rateEnv = sc_lib.env({ x = { 0, 1 }, y = { 100, 4000 } }),
 })
 check("describe says the env is ignored",
@@ -578,7 +578,7 @@ check("spawn_persistent is not warned about", #warnings, 0)
 -- describe() is the tool for that path, and for "why is this silent" generally.
 three_param_manifest()
 warnings = {}
-sc_lib.describe("noisy", { dur = 0.1, gainOffset = nil })
+sc_lib.describe("noisy", { dur = 0.1, gain_offset = nil })
 local dump = table.concat(warnings, "\n")
 check("describe reports the hard zero", dump:find("rate%s+HARD 0") ~= nil, true)
 check("describe reports a scale-0 constant", dump:find("cutoff%s+constant 18000") ~= nil, true)
@@ -599,9 +599,9 @@ check("describe reports an env with its range",
 sc_lib.set_synth_controls({
     noisy = {
         dur = { default = 1 }, loop = { default = 0 },
-        rateOffset = { default = 0 }, rateScale = { default = 0 },
-        rateTimeBuf = { default = 0 }, rateValBuf = { default = 0 },
-        rateInterp = { default = 1 },
+        rate_offset = { default = 0 }, rate_scale = { default = 0 },
+        rate_timeBuf = { default = 0 }, rate_valBuf = { default = 0 },
+        rate_interp = { default = 1 },
         outAmpBuf = { default = 0 },
         t_trig = { default = 1 },
         henon_freq_mode = { default = 0 },
@@ -616,7 +616,7 @@ check("and one left at its default", plain:find("t_trig%s+default 1") ~= nil, tr
 check("a plain control is never a problem", n_plain, 0)
 -- The family's own line already reports all five of its members, and the
 -- driver line reports dur/loop, so neither may reappear as a plain control.
-check("family members are not listed twice", plain:find("rateInterp") == nil, true)
+check("family members are not listed twice", plain:find("rate_interp") == nil, true)
 check("driver scalars are not listed twice", plain:find("loop%s+default") == nil, true)
 
 -- A def with no phrase params at all used to describe as a bare driver line.

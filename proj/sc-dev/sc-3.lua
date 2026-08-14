@@ -72,10 +72,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     args = {
                         loop = 1, -- required for persistent nodes to avoid auto-kill at end of envelope
 
-                        trigRateOffset = 1,
-                        ampOffset = lib.scale_clip(analysis:contour_area(idx), 0, 0.25, 0., 1.0),
-                        bufOffset = sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.5, 0., sampleCount) % sampleCount), -- Provide the buffer ID
-                        rateOffset = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0),
+                        trigRate_offset = 1,
+                        amp_offset = lib.scale_clip(analysis:contour_area(idx), 0, 0.25, 0., 1.0),
+                        buf_offset = sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.5, 0., sampleCount) % sampleCount), -- Provide the buffer ID
+                        rate_offset = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0),
                                             
                         outAmpBuf = id_bus_defs.mix({ encoded =1, reverb=0.0 })
                     }
@@ -96,9 +96,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 sc_lib.set_persistent(outputBundle, {
                     key = "granu_" .. id,
                     args = {
-                        trigRateOffset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001),
-                        ampOffset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0),
-                        rateOffset = lib.scale(analysis:contour_area(idx), 0, 0.25, 10, 1.0),
+                        trigRate_offset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001),
+                        amp_offset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0),
+                        rate_offset = lib.scale(analysis:contour_area(idx), 0, 0.25, 10, 1.0),
                         outAmpBuf = id_bus_defs.mix({ encoded =1, reverb=lib.scale_clip(analysis:elapsed_contour(idx), 0, 5, 0, 0.012) })
 
                     }

@@ -8,6 +8,43 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-14 — `~seqLib.macroParams`, and the five-suffix param names are now snake_case
+
+**New: `~seqLib.macroParams` in `lib/SeqLib.scd`.** One call replaces one
+`makePhasorDriverAndParams` call plus N hand-typed 5-tuples — `TimeBuf`/`ValBuf`/`Interp` were
+always `.kr(0)`/`.kr(0)`/`.kr(1)` in every existing def, never configured differently, so restating
+them per param per file was pure boilerplate. `synths/{lpMoog,noiseSynth,granubuf,sineSlider}.scd`
+are migrated to it — every def in `synths/` using the SeqLib phrase-param pattern now goes through
+it; `bufPlayer`, `reverb` and `autoTune` use no phrase params and are unaffected either way.
+`granubuf.scd` keeps everything past its param-unpacking block (`~renderSlot`, `amps:`, `placed`)
+unchanged. `makePhasorDriverAndParams` itself is untouched, for the edge case the factory doesn't
+cover. Design and rationale: `docs/macroParams-design.md`.
+
+**Breaking: the five per-param controls are now snake_case, with no old-convention fallback.**
+`freqOffset`/`freqScale`/`freqTimeBuf`/`freqValBuf`/`freqInterp` are now `freq_offset`/`freq_scale`/
+`freq_timeBuf`/`freq_valBuf`/`freq_interp` — the underscore makes the split between the param name
+and which of the five fixed slots this is unambiguous, without needing to know the param name's own
+spelling rules. Every phrase-param def in the manifest uses this convention now, so
+`lua-lib/lib/sc.lua`'s `FAMILY_SUFFIXES`/`phrase_params`/`Env:expand` hardcode it directly, same
+shape as before this change, just with the new suffix strings — no dual-convention detection, no
+`def`-aware lookup. (An intermediate version of this change carried both conventions
+simultaneously via a per-def manifest lookup; dropped once every phrase-param def was migrated, on
+the reasoning that a second convention with nothing left to serve is pure cost.)
+
+Lua call sites renamed in lockstep: `proj/sc-dev/sc-1.lua` (`sineSlider`), `sc-2.lua`, `sc-3.lua`
+(`granubuf`), `noise-test.lua` (`noiseSynth`). `lpMoog` has no live Lua call site yet (not in
+`proj/sc-dev/synth_controls.lua`, not loaded on the dev server). `servers/tests/lua/test_sc_env.lua`
+and `test_cue_args.lua` (the static cue-args checker, which necessarily duplicates `sc.lua`'s
+suffix logic since it runs without the engine globals `lib.sc` needs) both updated to match.
+
+New test: `test/SeqLib_macroParams_test.scd` — headless, boots no server (`SynthDef.add` populates
+`SynthDescLib` in-language), asserts the generated control names and that a param name colliding
+with a real Event method (`stop`) throws at build time.
+
+`proj/sc-dev/synth_controls.lua` is stale until the dev server reboots or `~reloadSynths.();
+~writeControls.();` runs — `test_cue_args.lua` fails against the old manifest in the meantime,
+same as the 2026-08-13 `auxAmpBuf` rename hit on its first run.
+
 ## 2026-08-14 — `dry`/`src` are now `aux`/`render`
 
 **Breaking: the `~synthOutputWrapper` offer keys `dry:` and `src:` are renamed `aux:` and

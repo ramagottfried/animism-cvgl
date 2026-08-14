@@ -172,9 +172,9 @@ end
 local function phrase_params(spec)
     local fams = {}
     for name, c in pairs(spec) do
-        local base = name:match("^(.+)Scale$")
-        if base and spec[base .. "Offset"] and spec[base .. "ValBuf"] then
-            fams[base] = { offset = spec[base .. "Offset"].default, scale = c.default }
+        local base = name:match("^(.+)_scale$")
+        if base and spec[base .. "_offset"] and spec[base .. "_valBuf"] then
+            fams[base] = { offset = spec[base .. "_offset"].default, scale = c.default }
         end
     end
     return fams
@@ -186,7 +186,7 @@ local function buffer_args(spec)
     local bufs = {}
     for name in pairs(spec) do
         if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("TimeBuf$") and not name:match("ValBuf$") then
+            and not name:match("_timeBuf$") and not name:match("_valBuf$") then
             bufs[#bufs + 1] = name
         end
     end
@@ -246,7 +246,7 @@ for _, proj in ipairs(projects) do
                                     local base = key:match("^(.*)Env$")
                                     local ok_key
                                     if base then
-                                        ok_key = spec[base .. "TimeBuf"] and spec[base .. "ValBuf"]
+                                        ok_key = spec[base .. "_timeBuf"] and spec[base .. "_valBuf"]
                                     else
                                         ok_key = spec[key] ~= nil
                                     end
@@ -266,11 +266,11 @@ for _, proj in ipairs(projects) do
                                     for base, fam in pairs(phrase_params(spec)) do
                                         if fam.scale ~= 0 and fam.offset == 0
                                             and not sent[base .. "Env"]
-                                            and not sent[base .. "Offset"]
-                                            and not sent[base .. "ValBuf"] then
+                                            and not sent[base .. "_offset"]
+                                            and not sent[base .. "_valBuf"] then
                                             warn(file .. ":" .. call.def .. ":" .. base
                                                 .. " -- no " .. base .. "Env or " .. base
-                                                .. "Offset sent; reads the null buffer, so it is 0")
+                                                .. "_offset sent; reads the null buffer, so it is 0")
                                         end
                                     end
                                     -- Same cause outside the phrase families:
