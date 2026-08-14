@@ -8,6 +8,75 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-14 — `PhraseLib`/`Param`/`sc_lib.phrase`: three renames, `Env` merged into `Param`
+
+Implements `docs/phrase-param-design.md`, which supersedes `docs/macroParams-design.md`.
+
+**Renamed, mechanically, both repos: `lib/SeqLib.scd` → `lib/PhraseLib.scd`, `~seqLib` →
+`~phraseLib`, `~seqLib.macroParams` → `~phraseLib.phrase`.** Same signature and behavior —
+`makePhasorDriverAndParams`/`makePhasorDriver`/`makeXYParam` are untouched. Every reference
+(boot scripts, `synths/*.scd`, `lib/ServerFramework.scd`'s requirements table, `lib/SynthWatcher.scd`,
+`lib/MouseTestLib.scd`, both `CLAUDE.md`s, `ARCHITECTURE.md`) moved in the same pass. The test
+`test/SeqLib_macroParams_test.scd` → `test/PhraseLib_phrase_test.scd`.
+
+**New: `Param` in `lua-lib/lib/sc.lua`, replacing `Env` entirely.** `Env` predated the
+offset/scale system and only described an x/y breakpoint pair; `Param` folds offset/scale/interp
+in too, so a phrase param's whole state — constant, plain offset/scale, or an envelope — is one
+object instead of an envelope plus separately hand-written `_offset`/`_scale` keys. `M.env`/
+`M.is_env` are removed; every call site is now `M.param`/`M.is_param`. Four constructor shapes:
+a bare number (a constant, `scale = 0`), a plain `{offset=, scale=, interp=}` table, an envelope
+(`{x=,y=}`, `{time=,val=}`, or a list of `{phase,value}` pairs — offset/scale default to 0/1
+unless given alongside x/y, for a modulation-depth-around-a-base shape), or an existing `Param`
+(passthrough). `Param:expand(base)` always returns `_offset`/`_scale` (and `_interp` if given),
+plus `_timeBuf`/`_valBuf` only when an envelope is present — **unconditionally**, unlike the old
+buffer-only `Env:expand`, so **re-sending a Param via `set_persistent` now always emits an
+`/n_set` for its offset/scale, even when only the envelope's shape changed** (only the buffer
+pointers are skipped on a repeat update, per the existing pooling rule). Deliberate, and not a
+perf concern: a handful of lagged floats on a control bundle that is going out that tick anyway,
+re-arriving unchanged is a no-op sonically, and it is what makes a Param the single source of
+truth for a param's whole state instead of an envelope plus a separately-tracked offset/scale that
+could silently disagree. `resample`/`reverse` moved onto `Param` and now `error()` — not a silent
+no-op — when called on a Param with no envelope.
+
+**New: `sc_lib.phrase(cfg)`**, mirroring `~phraseLib.phrase(cfg)`'s shape: `dur` (or `durName` for
+a def like `granubuf` whose macro clock isn't called `dur`) plus `loop`/`trig`/`start`/`end` and a
+`params = { name = sc_lib.param(...), ... }` table, all expanded into one flat control map. Makes
+the shared clock structural instead of one more sibling key in a flat `args` table.
+
+**New: array-part splicing in `M.resolve_args`.** A `sc_lib.phrase(...)` result combines with
+plain scalar/buffer args by sitting in the ARRAY part of `args`: `args = { sc_lib.phrase{...},
+outAmpBuf = ... }`. `resolve_args` flattens the array part (each sub-table's keys) together with
+`args`'s own string-keyed part in one pass before its existing per-arg loop, warning once per key
+(not per call — this runs at frame rate) rather than silently overwriting on a collision between
+sources. No standalone `merge()` — a caller combining two arg-maps built programmatically just
+hands `{ tableA, tableB }` to `args`.
+
+Rewrote the four cue files that used the old convention: `proj/sc-dev/sc-1.lua`, `sc-2.lua`,
+`sc-3.lua`, `noise-test.lua` now use `sc_lib.phrase`/`sc_lib.param`/array-part splicing instead of
+hand-written `_offset`/`_scale` pairs and `sc_lib.env(...)`.
+
+**Bug found and fixed while merging `Env` into `Param`: `M.describe`'s `sent` map was storing the
+source object, not the expanded value.** `for arg_name in pairs(v:expand(k)) do sent[arg_name] = v
+end` pointed every expanded key (`_offset`, `_scale`, `_timeBuf`, `_valBuf`) at the `Env`/`Param`
+object itself rather than at that key's own value. This only ever *worked* for `Env`, and only by
+accident: `describe` read `env.y` back out of the very object it had just stashed under
+`base.."_valBuf"`, so the two mistakes cancelled for that one field. `Env` had no offset/scale, so
+nothing ever exercised the same trick for those keys. The moment `Param` added them, `describe`
+started printing the Lua table address in place of the number (`rate  env 2 pts, y 100..4000 *
+table: 0x… + table: 0x…`) — caught by `test_sc_param.lua`, not by inspection. Fixed to store the
+per-key expanded value (`for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end`).
+
+**`servers/tests/lua/test_sc_env.lua` → `test_sc_param.lua`**, rewritten for `Param`'s four
+constructor shapes, `sc_lib.phrase`, and `resolve_args`'s array-part splicing + collision warning.
+`test_cue_args.lua` (the static cue-args checker) gained `phrase_call_keys`, which digs into an
+`sc_lib.phrase{...}` call sitting in the array part of `args` — otherwise invisible to it, since a
+function call there isn't a plain sub-table — and treats a bare key assigned `sc_lib.param(...)`
+directly (no `Env` suffix) the same as an `Env`-suffixed key, since `Param:expand` uses the key
+as-is when there's nothing to strip. Known limitation, same shape as the file's existing "literal
+tables only" caveat: it finds one `sc_lib.phrase{...}` per `args` block and reads its `params{}`
+table structurally — a param built from a variable, or a second `phrase()` call spliced in
+alongside it, is invisible to it the same way a non-literal `def`/`args` already is.
+
 ## 2026-08-14 — `lib.sc`: named groups and node ordering (`group`, `before`/`after`, `M.order`)
 
 **New: `sc_lib.spawn`/`spawn_persistent` take `group` (a name from the boot script's `~groups`, or

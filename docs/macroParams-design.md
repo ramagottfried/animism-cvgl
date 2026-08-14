@@ -1,6 +1,12 @@
 # `~seqLib.macroParams` — design spec
 
-## Status: landed 2026-08-14
+## Status: landed 2026-08-14, then superseded by `docs/phrase-param-design.md` (same day)
+
+`~seqLib.macroParams` was subsequently renamed `~phraseLib.phrase` (`lib/SeqLib.scd` →
+`lib/PhraseLib.scd`), and its Lua-side follow-up section below was implemented as `Param`/
+`sc_lib.phrase` rather than the placeholder wrapper it sketches. Kept as a historical record of
+the original design and migration; read `docs/phrase-param-design.md` for the current shape and
+naming.
 
 Implemented as specified, and taken one step further than the doc scopes: rather than leave
 `sineSlider` on the old convention indefinitely, it was migrated to `macroParams` too, so every

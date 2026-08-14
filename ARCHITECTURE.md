@@ -569,14 +569,14 @@ Two conventions worth knowing before writing cue code against these modules:
 -   **`Sequencer` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. `_dur` is what defines where a sequence *ends*, and so how it loops and concatenates. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
 -   **Send SuperCollider messages through `lib.sc`**, not by hand. `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled buffers for table-valued args. Hand-writing `/sc/NN/s_new` and `/b_setn` bypasses the buffer pool and its async-alloc protection. The SynthDef key is **`def`**, not `name`.
 -   **Voices land in the voice group, not group 1.** `spawn` defaults `group` to `sc:voiceGroup()`; group 1 is shared with the boot script's persistent fx synths and is not the app's to clear. `group` also takes a name from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...) — passing `1` puts the voice back in with the fx. `before`/`after` place a voice relative to another node (by node ID or `spawn_persistent` key) instead, overriding `group`; `sc_lib.order` repositions an already-running node the same way via `/n_order`, with no rebuild. Note the app frees its voice group on a clean quit but *not* on a cue change — a cue's voices keep sounding until it kills them, which lets transitions overlap.
--   **Breakpoint envelopes go through `sc_lib.env`**, never as hand-written `fooTimeBuf`/`fooValBuf` pairs: `args = { freqEnv = sc_lib.env{ x = {...}, y = {...} } }`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `env` handles both. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md`. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
+-   **A phrase param's offset/scale/envelope go through `sc_lib.param`**, never as hand-written `fooTimeBuf`/`fooValBuf` pairs: `args = { freqEnv = sc_lib.param{ x = {...}, y = {...} } }`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `Param` handles both. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md` and `docs/phrase-param-design.md`. `sc_lib.phrase(cfg)` builds the shared driver (`dur`/`loop`/`trig`/`start`/`end`) plus a `params = { name = sc_lib.param(...), ... }` table in one call, mirroring `~phraseLib.phrase(cfg)` on the SC side; its result is combined with plain scalar/buffer args via array-part splicing (`args = { sc_lib.phrase{...}, outAmpBuf = ... }`), which `M.resolve_args` flattens before its normal per-arg pass. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
 
 Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequencer.lua` (run standalone with `luajit servers/tests/lua/test_sequencer.lua`).
 
 ### SuperCollider: where the code lives, and what runs where
 
 The reusable SuperCollider code is **outside this repo**, at `~/Documents/SuperCollider/`:
-`lib/SeqLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
+`lib/PhraseLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
 envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.scd`,
 `lib/SampleManager/`, `lib/SynthWatcher.scd` (the SynthDef edit loop, below), and `synths/`
 (`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
@@ -595,7 +595,7 @@ decoder-design toolkit — that last one deliberately *not* in `~projDir`, which
 hot-reloader watches. `proj/sc-dev/backup/` is an
 old monolithic snapshot kept as reference, not live code.
 
-**Sequencing is split between client and server on purpose.** `SeqLib` runs phrases on the server at
+**Sequencing is split between client and server on purpose.** `PhraseLib` runs phrases on the server at
 sample rate: `makePhasorDriver` produces a normalized 0–1 phase from `Phasor.ar`/`Sweep.ar`, and each
 parameter is a breakpoint envelope read via `IndexInBetween.ar(xBuf, phase)` -> `IndexL.ar(yBuf, i)`
 (`granubuf` runs ten of these off one phase, so grain triggers can be modulated by a curve at rates
@@ -685,11 +685,11 @@ stays visible rather than silent. Design, measurements and the two silent hazard
 implementation: `docs/synthdef-watcher-plan.md`.
 
 **An argument you never sent is an active value, not a default left alone.** The mirror image of
-the above, and the more expensive one, because the cue looks complete. A SeqLib phrase param
-resolves as `IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset`, so with `<name>ValBuf` at
+the above, and the more expensive one, because the cue looks complete. A PhraseLib phrase param
+resolves as `IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset`, so with `<name>_valBuf` at
 its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer that
 `ServerFramework allocNullBuffer` pins there — the buffer term is 0, and the param sits at
-`<name>Offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which
+`<name>_offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which
 into a rate input is silence or a frozen sample rather than a quiet sound: `noiseSynth` without
 `downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
 voice is a DC click. `outAmpBuf` is the same trap outside the phrase families and total —
@@ -794,7 +794,7 @@ here produced a confident and entirely wrong "the UGen is broken" conclusion.
 **Bind the module as `sc_lib`, not `sc`.** The global `sc` is the C++/FFI manager that the module
 itself calls into, so shadowing it breaks the module from inside.
 
-**`SeqLib` ships an unused demand-rate engine** (`makeDriver`/`makeParam`, `TDuty`/`Dbufrd`). No
+**`PhraseLib` ships an unused demand-rate engine** (`makeDriver`/`makeParam`, `TDuty`/`Dbufrd`). No
 synth references it; the decision was to generate variation in Lua instead. Retiring it is item 4 of
 the plan.
 

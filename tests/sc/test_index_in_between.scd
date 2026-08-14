@@ -2,7 +2,7 @@
 ============================================================================
 How far does IndexInBetween.ar scan?  (characterization test)
 
-SeqLib's makeXYParam reads breakpoints as
+PhraseLib's makeXYParam reads breakpoints as
     index = IndexInBetween.ar(xBuf, driver.phase);
     sig   = IndexL.ar(yBuf, index);
 
@@ -125,7 +125,7 @@ s.waitForBoot({
 
         // ------------------------------------------------------------------
         // 5. The fix: one extra breakpoint past max phase (phase is clipped
-        //    to 0..1 in SeqLib.scd:75) makes the scan terminate inside the
+        //    to 0..1 in PhraseLib.scd:75) makes the scan terminate inside the
         //    written data, giving hold-last-value semantics.
         // ------------------------------------------------------------------
         val = ~render.(dur, {
@@ -142,7 +142,7 @@ s.waitForBoot({
         //    sc-1.lua:58 sends ampTimeBuf = {0.0, 0.5, 1.0}, and whether that
         //    envelope is correct is the difference between the current show
         //    sounding right and sounding wrong.
-        //    Phase is clipped to 0..1 (SeqLib.scd:75), so phase CAN reach
+        //    Phase is clipped to 0..1 (PhraseLib.scd:75), so phase CAN reach
         //    exactly 1.0 -- the interesting case is the very last sample.
         // ------------------------------------------------------------------
         xTerm10 = Buffer.alloc(s, 128, 1);

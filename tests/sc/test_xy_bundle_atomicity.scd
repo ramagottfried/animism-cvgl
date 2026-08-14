@@ -3,7 +3,7 @@
 Are two /b_setn messages in one bundle seen together by a reading UGen?
 
 This is the last prerequisite for rewriting envelope buffers IN PLACE
-(docs/sc-sequencing-plan.md item 2, fix 1). SeqLib's makeXYParam reads a
+(docs/sc-sequencing-plan.md item 2, fix 1). PhraseLib's makeXYParam reads a
 breakpoint pair:
 
     index = IndexInBetween.ar(xBuf, phase);

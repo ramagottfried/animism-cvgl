@@ -154,7 +154,7 @@ m.options.numOutputBusChannels = ~nOuts;
         ~serverFramework.freeTrackedBuffers;
         m.sync;
 
-        ~serverFramework.loadIfExists(~libPath +/+ "SeqLib.scd");
+        ~serverFramework.loadIfExists(~libPath +/+ "PhraseLib.scd");
         ~serverFramework.loadIfExists(~libPath +/+ "PanLib.scd");
         m.sync;
 

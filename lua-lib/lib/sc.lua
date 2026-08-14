@@ -226,19 +226,20 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
 end
 
 -- ===========================================================================
--- Breakpoint envelopes
+-- Param: offset + scale x an optional breakpoint envelope
 --
--- SeqLib reads a parameter as a pair of buffers -- x (phase) and y (value) --
--- via IndexInBetween.ar(xBuf, phase) -> IndexL.ar(yBuf, index). Two things
--- about that pairing are easy to get wrong by hand, so `env` makes them
--- structural rather than remembered:
+-- PhraseLib reads a phrase param as offset/scale plus, when scale wants one, a
+-- pair of buffers -- x (phase) and y (value) -- via
+-- IndexInBetween.ar(xBuf, phase) -> IndexL.ar(yBuf, index). Two things about
+-- that pairing are easy to get wrong by hand, so `Param` makes them structural
+-- rather than remembered:
 --
 --   1. IndexInBetween sizes its scan from the buffer's ALLOCATED length, not
 --      from how many values were last written to it. A pool slot is 128 frames
 --      and /b_setn only writes #data of them, so an x table that stops before
 --      the maximum phase leaves the scan reading whatever the slot held
 --      before -- on a fresh slot the parameter collapses to 0, on a recycled
---      one it follows the previous occupant's envelope. `env` appends a
+--      one it follows the previous occupant's envelope. `Param` appends a
 --      terminator past max phase so the scan always stops inside real data.
 --      Measured in tests/sc/test_index_in_between.scd.
 --
@@ -248,140 +249,224 @@ end
 --      (0 mismatches bundled, 120 unbundled). Expanding a pair together keeps
 --      both writes in one tick's bundle.
 --
--- x and y stay plain arrays carrying lib.vector's metatable, so all the
--- elementwise manipulation you'd want is already available:
+-- An envelope's x/y stay plain arrays carrying lib.vector's metatable, so all
+-- the elementwise manipulation you'd want is already available:
 --
---     local e = sc_lib.env(percEnvs.amp[0])
---     e.y = e.y * 0.8
---     e.y = vec.clip(e.y, 0, 1)
+--     local p = sc_lib.param(percEnvs.amp[0])
+--     p.env.y = p.env.y * 0.8
+--     p.env.y = vec.clip(p.env.y, 0, 1)
 --
 -- Anything richer than elementwise belongs in lib.Sequencer, not here.
+-- See docs/phrase-param-design.md for the full constructor-shape spec.
 -- ===========================================================================
 
--- Phase is clipped to 0..1 in SeqLib (makePhasorDriver), so any x value past
--- 1.0 terminates the scan. 1.0 alone is sufficient (verified); the margin
--- costs nothing and avoids relying on a float comparison at the boundary.
+-- Phase is clipped to 0..1 in PhraseLib (makePhasorDriver), so any x value
+-- past 1.0 terminates the scan. 1.0 alone is sufficient (verified); the
+-- margin costs nothing and avoids relying on a float comparison at the
+-- boundary.
 local PHASE_TERMINATOR = 1.001
 
-local Env = {}
-Env.__index = Env
+local Param = {}
+Param.__index = Param
 
---- True if `v` is an envelope built by M.env.
-function M.is_env(v)
-    return type(v) == "table" and getmetatable(v) == Env
+--- True if `v` is a Param built by M.param.
+function M.is_param(v)
+    return type(v) == "table" and getmetatable(v) == Param
 end
 
---- Builds a breakpoint envelope from either shape:
----   M.env{ x = {0, 0.5, 1}, y = {0, 1, 0} }   -- parallel arrays (perc_envs)
----   M.env{ {0, 0}, {0.5, 1}, {1, 0} }         -- list of {phase, value} pairs
---- @param data table
+--- Builds a Param from any of:
+---   M.param(1000)                              -- constant: {offset=1000, scale=0}
+---   M.param{ offset = 0, scale = 1 }            -- plain offset/scale/interp
+---   M.param{ x = {0, 0.5, 1}, y = {0, 1, 0} }    -- envelope, parallel arrays
+---   M.param{ time = {...}, val = {...} }         -- envelope, aliases for x/y
+---   M.param{ {0, 0}, {0.5, 1}, {1, 0} }          -- envelope, {phase,value} pairs
+---   M.param(existingParam)                       -- passthrough
+--- An envelope shape defaults offset to 0 and scale to 1 (modulation around a
+--- base), overridable by giving offset/scale alongside x/y in the same table.
+--- @param spec number|table
 --- @param opts table|nil { time_key = "envX", val_key = "envY" } for synths
----        that do not follow the <name>TimeBuf / <name>ValBuf convention.
-function M.env(data, opts)
-    if M.is_env(data) then return data end
+---        that do not follow the <name>_timeBuf / <name>_valBuf convention.
+function M.param(spec, opts)
+    if M.is_param(spec) then return spec end
 
-    local x, y = {}, {}
+    if type(spec) == "number" then
+        return setmetatable({ offset = spec, scale = 0 }, Param)
+    end
 
-    if type(data) ~= "table" then
-        printc("red", "[sc.lua] env: expected a table, got " .. type(data))
-    elseif type(data.x) == "table" and type(data.y) == "table" then
-        for i, v in ipairs(data.x) do x[i] = v end
-        for i, v in ipairs(data.y) do y[i] = v end
-    elseif type(data[1]) == "table" then
-        for i, pair in ipairs(data) do
-            x[i], y[i] = pair[1], pair[2]
+    if type(spec) ~= "table" then
+        printc("red", "[sc.lua] param: expected a number or table, got " .. type(spec))
+        return setmetatable({ offset = 0, scale = 0 }, Param)
+    end
+
+    local xs, ys = spec.x or spec.time, spec.y or spec.val
+    local is_pair_list = (xs == nil) and type(spec[1]) == "table"
+
+    if xs or is_pair_list then
+        local x, y = {}, {}
+        if is_pair_list then
+            for i, pair in ipairs(spec) do x[i], y[i] = pair[1], pair[2] end
+        else
+            for i, v in ipairs(xs) do x[i] = v end
+            for i, v in ipairs(ys or {}) do y[i] = v end
         end
-    else
-        printc("red", "[sc.lua] env: expected {x=,y=} or a list of {phase,value} pairs")
+
+        if #x ~= #y then
+            printc("red", "[sc.lua] param: x and y lengths differ (" .. #x .. " vs " .. #y
+                .. "); the shorter one will read stale data")
+        end
+
+        return setmetatable({
+            offset = spec.offset or 0,
+            scale = spec.scale or 1,
+            interp = spec.interp,
+            env = {
+                x = lib_vector.setMetatable(x),
+                y = lib_vector.setMetatable(y),
+            },
+            time_key = opts and opts.time_key or nil,
+            val_key = opts and opts.val_key or nil,
+        }, Param)
     end
 
-    if #x ~= #y then
-        printc("red", "[sc.lua] env: x and y lengths differ (" .. #x .. " vs " .. #y
-            .. "); the shorter one will read stale data")
-    end
-
-    local e = setmetatable({
-        x = lib_vector.setMetatable(x),
-        y = lib_vector.setMetatable(y),
-        time_key = opts and opts.time_key or nil,
-        val_key = opts and opts.val_key or nil,
-    }, Env)
-
-    return e
+    return setmetatable({
+        offset = spec.offset or 0,
+        scale = spec.scale or 0,
+        interp = spec.interp,
+    }, Param)
 end
 
---- Resamples to `n` evenly spaced points, optionally through an easing
---- function applied to each segment's phase. This is how curves are supported:
---- SeqLib only interpolates linearly, so a curve is baked into extra points
---- here rather than needing anything server-side.
---- @return table a new Env
-function Env:resample(n, ease)
-    n = math.max(2, math.floor(n or 32))
-    if #self.x < 2 then return self end
+--- Resamples the envelope to `n` evenly spaced points, optionally through an
+--- easing function applied to each segment's phase. This is how curves are
+--- supported: PhraseLib only interpolates linearly, so a curve is baked into
+--- extra points here rather than needing anything server-side.
+--- Errors -- deliberately not a silent no-op -- if this Param has no envelope.
+--- @return table a new Param
+function Param:resample(n, ease)
+    if not self.env then
+        error("[sc.lua] Param:resample called on a Param with no envelope "
+            .. "(offset/scale only) -- nothing to resample")
+    end
 
-    local x0, x1 = self.x[1], self.x[#self.x]
+    n = math.max(2, math.floor(n or 32))
+    local e = self.env
+    if #e.x < 2 then return self end
+
+    local x0, x1 = e.x[1], e.x[#e.x]
     local nx, ny = {}, {}
 
     for i = 1, n do
         local t = x0 + ((i - 1) / (n - 1)) * (x1 - x0)
 
         -- locate the segment containing t
-        local seg = #self.x - 1
-        for j = 1, #self.x - 1 do
-            if t <= self.x[j + 1] then seg = j break end
+        local seg = #e.x - 1
+        for j = 1, #e.x - 1 do
+            if t <= e.x[j + 1] then seg = j break end
         end
 
-        local span = self.x[seg + 1] - self.x[seg]
-        local ph = (span > 0) and ((t - self.x[seg]) / span) or 0
+        local span = e.x[seg + 1] - e.x[seg]
+        local ph = (span > 0) and ((t - e.x[seg]) / span) or 0
         if ease then ph = ease(ph) end
 
         nx[i] = t
-        ny[i] = self.y[seg] + (self.y[seg + 1] - self.y[seg]) * ph
+        ny[i] = e.y[seg] + (e.y[seg + 1] - e.y[seg]) * ph
     end
 
-    return M.env({ x = nx, y = ny }, { time_key = self.time_key, val_key = self.val_key })
+    return M.param({ x = nx, y = ny, offset = self.offset, scale = self.scale, interp = self.interp },
+        { time_key = self.time_key, val_key = self.val_key })
 end
 
---- Mirrors the envelope in phase. Returns a new Env.
-function Env:reverse()
-    local n = #self.x
+--- Mirrors the envelope in phase. Returns a new Param. Errors -- deliberately
+--- not a silent no-op -- if this Param has no envelope.
+function Param:reverse()
+    if not self.env then
+        error("[sc.lua] Param:reverse called on a Param with no envelope "
+            .. "(offset/scale only) -- nothing to reverse")
+    end
+
+    local e = self.env
+    local n = #e.x
     if n == 0 then return self end
 
-    local x1 = self.x[n]
+    local x1 = e.x[n]
     local nx, ny = {}, {}
     for i = 1, n do
-        nx[i] = x1 - self.x[n - i + 1]
-        ny[i] = self.y[n - i + 1]
+        nx[i] = x1 - e.x[n - i + 1]
+        ny[i] = e.y[n - i + 1]
     end
-    return M.env({ x = nx, y = ny }, { time_key = self.time_key, val_key = self.val_key })
+    return M.param({ x = nx, y = ny, offset = self.offset, scale = self.scale, interp = self.interp },
+        { time_key = self.time_key, val_key = self.val_key })
 end
 
---- Expands into the synth argument names SeqLib expects, terminated.
---- `base` is the args key: "ampEnv" -> amp_timeBuf / amp_valBuf, and a key
---- with no "Env" suffix is used as the prefix directly ("amp" -> the same
---- pair). See docs/macroParams-design.md for the convention.
+--- Expands into the five real synth argument names PhraseLib expects.
+--- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_timeBuf/
+--- amp_valBuf, and a key with no "Env" suffix is used as the prefix directly
+--- ("amp" -> the same names). See docs/phrase-param-design.md.
 ---
---- Termination happens HERE, not at construction, so that manipulating x
---- (e.g. `e.x = e.x * 0.5`) cannot silently rescale the terminator and
---- reintroduce the out-of-range scan.
---- @return table map of { [argName] = dataArray }
-function Env:expand(base)
+--- Envelope termination happens HERE, not at construction, so that
+--- manipulating x (e.g. `p.env.x = p.env.x * 0.5`) cannot silently rescale
+--- the terminator and reintroduce the out-of-range scan.
+--- @return table map of { [argName] = value }
+function Param:expand(base)
     local prefix = tostring(base):gsub("Env$", "")
-    local time_key = self.time_key or (prefix .. "_timeBuf")
-    local val_key = self.val_key or (prefix .. "_valBuf")
 
-    local n = #self.x
-    if n == 0 then return {} end
+    local out = {
+        [prefix .. "_offset"] = self.offset,
+        [prefix .. "_scale"] = self.scale,
+    }
+    if self.interp ~= nil then out[prefix .. "_interp"] = self.interp end
 
-    local x, y = {}, {}
-    for i = 1, n do x[i], y[i] = self.x[i], self.y[i] end
+    if self.env then
+        local time_key = self.time_key or (prefix .. "_timeBuf")
+        local val_key = self.val_key or (prefix .. "_valBuf")
 
-    if x[n] < PHASE_TERMINATOR then
-        x[n + 1] = PHASE_TERMINATOR
-        y[n + 1] = y[n] -- hold the last value to the end of the phrase
+        local n = #self.env.x
+        if n > 0 then
+            local x, y = {}, {}
+            for i = 1, n do x[i], y[i] = self.env.x[i], self.env.y[i] end
+
+            if x[n] < PHASE_TERMINATOR then
+                x[n + 1] = PHASE_TERMINATOR
+                y[n + 1] = y[n] -- hold the last value to the end of the phrase
+            end
+
+            out[time_key] = x
+            out[val_key] = y
+        end
     end
 
-    return { [time_key] = x, [val_key] = y }
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- sc_lib.phrase(cfg): the shared-clock driver, made structural
+--
+-- Mirrors ~phraseLib.phrase(cfg)'s shape on the SC side: `dur` is the phrase
+-- clock every param in `params` is read against, kept structurally separate
+-- from a plain scalar control (`henonFreq_mode`) or a non-phrase buffer arg
+-- (`outAmpBuf`) rather than being one more sibling key in a flat args table.
+-- Combine the two via array-part splicing in resolve_args -- see
+-- docs/phrase-param-design.md.
+-- ---------------------------------------------------------------------------
+
+--- @param cfg table { dur=, durName=(e.g. granubuf's "macroDur"), loop=,
+---        trig=, start=, ["end"]=, params={ name = M.param(...), ... } }
+--- @return table flat map of driver + expanded param controls
+function M.phrase(cfg)
+    if cfg.dur == nil then
+        printc("red", "[sc.lua] phrase: needs `dur`")
+    end
+
+    local out = { [cfg.durName or "dur"] = cfg.dur }
+    if cfg.loop ~= nil then out.loop = cfg.loop end
+    if cfg.trig ~= nil then out.t_trig = cfg.trig end
+    if cfg.start ~= nil then out.phraseStart = cfg.start end
+    if cfg["end"] ~= nil then out.phraseEnd = cfg["end"] end
+
+    for name, p in pairs(cfg.params or {}) do
+        for k, v in pairs(M.param(p):expand(name)) do out[k] = v end
+    end
+
+    return out
 end
 
 -- ===========================================================================
@@ -424,6 +509,7 @@ local synth_controls = nil          -- nil = not looked up, false = unavailable
 local warned_args = {}
 local warned_defs = {}
 local warned_unset = {}   -- see "Phrase-parameter completeness" below
+local warned_collisions = {}   -- see "Array-part splicing" below
 
 -- node ID -> SynthDef name, remembered at spawn so set_persistent (which is
 -- given a key or a node_id, never a def) can be checked too.
@@ -465,6 +551,7 @@ function M.set_synth_controls(tbl)
     warned_args = {}
     warned_defs = {}
     warned_unset = {}
+    warned_collisions = {}
     node_defs = {}
 end
 
@@ -507,15 +594,15 @@ end
 --
 -- `check_args` catches an argument name the SynthDef does not have. The other
 -- half of the same problem is an argument the SynthDef DOES have and the cue
--- never sends -- which for a SeqLib phrase param is not "leave it alone", it is
--- an active value, arrived at through three defaults at once:
+-- never sends -- which for a PhraseLib phrase param is not "leave it alone",
+-- it is an active value, arrived at through three defaults at once:
 --
 --   makeXYParam(driver, offset, scale, xBuf, yBuf, interp)
 --       value = IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset
 --
--- With `<name>ValBuf` left at its default of 0, the read hits buffer 0 -- the
+-- With `<name>_valBuf` left at its default of 0, the read hits buffer 0 -- the
 -- 128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
--- buffer term is 0 and the parameter is pinned at `<name>Offset`'s default,
+-- buffer term is 0 and the parameter is pinned at `<name>_offset`'s default,
 -- however elaborate the SynthDef looks. When that default is also 0 the
 -- parameter is a hard zero, and a hard zero into a rate or frequency input is
 -- silence or a frozen sample, not a quiet version of the intended sound.
@@ -526,15 +613,15 @@ end
 --                        constant unless a cue overrides it". The buffer is
 --                        never read. Nothing to report.
 --   scale default ~= 0   the author is saying "read the buffer". A cue that
---                        sends neither `<name>Env` nor `<name>Offset` gets the
+--                        sends neither `<name>Env` nor `<name>_offset` gets the
 --                        null buffer, silently.
 --
 -- Reported at spawn only, never from `set_persistent`: `resolve_args` omits a
 -- buffer arg whose pool slot is already claimed, so a live update legitimately
--- carries no ValBuf. It is a spawn-time property anyway.
+-- carries no valBuf. It is a spawn-time property anyway.
 -- ---------------------------------------------------------------------------
 
---- Groups a manifest spec into SeqLib phrase-param families.
+--- Groups a manifest spec into PhraseLib phrase-param families.
 --- @return table { [base] = { offset = n, scale = n } }
 local function phrase_params(spec)
     local fams = {}
@@ -571,7 +658,7 @@ end
 --- also the four `plain_args` must leave out.
 local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
 
---- The suffixes `macroParams` adds to a phrase param's base name. A family is
+--- The suffixes `phrase`/`Param` add to a phrase param's base name. A family is
 --- recognised by _offset/_scale/_valBuf (see `phrase_params`), but all five
 --- are reported by the family's own line, so all five are consumed by it.
 local FAMILY_SUFFIXES = { "_offset", "_scale", "_timeBuf", "_valBuf", "_interp" }
@@ -650,7 +737,7 @@ local function check_silent_defaults(def, arg_map)
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
                 .. "_scale is " .. tostring(scale) .. " but no " .. base
                 .. "Env was sent, so it reads the null buffer, and " .. base
-                .. "_offset is 0. Send " .. base .. "Env = sc_lib.env{...}, or "
+                .. "_offset is 0. Send " .. base .. "Env = sc_lib.param{...}, or "
                 .. base .. "_offset = <value>.")
         end
     end
@@ -665,6 +752,51 @@ local function check_silent_defaults(def, arg_map)
                     and " = id_bus_defs.mix{ main = 1.0 }." or " = <bufnum>."))
         end
     end
+end
+
+-- ---------------------------------------------------------------------------
+-- Array-part splicing
+--
+-- `sc_lib.phrase(cfg)` returns a flat arg-map (driver controls + expanded
+-- phrase params), and a spawn call combines it with plain scalar/buffer args
+-- by placing it in the ARRAY part of `args` alongside them:
+--
+--     args = { sc_lib.phrase{...}, henonFreq_mode = 1, outAmpBuf = ... }
+--
+-- `flatten_args` does the one pass this needs: splice every array-part
+-- sub-table's keys in, then the string-keyed part of `args` itself, warning
+-- (once per key, not per call -- this runs at frame rate) rather than
+-- silently overwriting on a collision between sources. See
+-- docs/phrase-param-design.md for why this replaced a standalone `merge()`.
+-- `warned_collisions` is declared up near the other warned_* state (so
+-- M.set_synth_controls's reset covers it too), not here.
+-- ---------------------------------------------------------------------------
+
+local function flatten_args(args)
+    if not args then return {} end
+
+    local flat = {}
+    local function splice(source)
+        for k, v in pairs(source) do
+            if type(k) ~= "number" then
+                if flat[k] == nil then
+                    flat[k] = v
+                elseif not warned_collisions[k] then
+                    warned_collisions[k] = true
+                    printc("yellow", "[sc.lua] resolve_args: '" .. tostring(k)
+                        .. "' is set by more than one source in the same args table -- "
+                        .. "keeping the first, ignoring the rest.")
+                end
+            end
+        end
+    end
+
+    for _, sub in ipairs(args) do
+        if type(sub) == "table" then splice(sub) end
+    end
+    splice(args)
+
+    return flat
 end
 
 --- Checks a spawn against the SynthDef's defaults and prints what each param
@@ -712,9 +844,9 @@ function M.describe(def, args)
     -- the output bundle: describe must be safe to call anywhere, including
     -- from init before a bundle exists.
     local sent = {}
-    for k, v in pairs(args or {}) do
-        if M.is_env(v) then
-            for arg_name in pairs(v:expand(k)) do sent[arg_name] = v end
+    for k, v in pairs(flatten_args(args)) do
+        if M.is_param(v) then
+            for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
         else
             sent[k] = v
         end
@@ -751,8 +883,8 @@ function M.describe(def, args)
                 how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
             end
         elseif env then
-            -- An Env, or a raw array written straight into the ValBuf slot.
-            local ys = M.is_env(env) and env.y or (type(env) == "table" and env)
+            -- A Param's envelope, or a raw array written straight into the valBuf slot.
+            local ys = (M.is_param(env) and env.env and env.env.y) or (type(env) == "table" and env)
             local lo, hi = nil, nil
             if ys and ys[1] then
                 lo, hi = ys[1], ys[1]
@@ -870,8 +1002,17 @@ end
 ---
 --- Buffer args are only included in the returned map when the slot was newly
 --- claimed: after that the synth is already pointing at the right bufnum and
---- rewriting the contents is enough. That is what makes a per-frame update
---- cost one /b_setn instead of a slot plus an /n_set.
+--- rewriting the contents is enough. That is what makes a per-frame update of
+--- a plain buffer arg (`outAmpBuf`, say) cost one /b_setn instead of a slot
+--- plus an /n_set. A Param's offset/scale/interp are NOT buffer args -- they
+--- are the param's own value, not a pointer -- so re-sending a Param always
+--- resends them via /n_set alongside any rewritten envelope buffers. This is
+--- deliberate, not something to "fix" by skipping unchanged values: it is a
+--- handful of floats on a control already going out that tick, both sides are
+--- lagged (`offsetLag`/`scaleLag`) so an unchanged value re-arriving is a
+--- no-op sonically, and it is what makes a Param the single source of truth
+--- for a param's whole state -- no more split-brain between an envelope and a
+--- separately-tracked offset/scale that could silently disagree.
 ---
 --- The third return value is false when a buffer-valued arg could not be
 --- resolved -- the pool is unmapped (server not up yet) or exhausted. Callers
@@ -882,6 +1023,8 @@ end
 function M.resolve_args(output, node_id, args, target_map)
     target_map = target_map or {}
     if not args then return target_map, false, true end
+
+    local flat = flatten_args(args)
 
     local has_args = false
     local buffers_ok = true
@@ -896,11 +1039,18 @@ function M.resolve_args(output, node_id, args, target_map)
         end
     end
 
-    for k, v in pairs(args) do
-        if M.is_env(v) then
-            -- One env yields both halves of the pair, into the same bundle.
+    for k, v in pairs(flat) do
+        if M.is_param(v) then
+            -- offset/scale/interp are scalars; timeBuf/valBuf (only present
+            -- when this Param has an envelope) are the pooled pair, into the
+            -- same bundle.
             for arg_name, data in pairs(v:expand(k)) do
-                pool(arg_name, data)
+                if type(data) == "table" then
+                    pool(arg_name, data)
+                else
+                    target_map[arg_name] = data
+                    has_args = true
+                end
             end
         elseif type(v) == "table" then
             pool(k, v)
@@ -959,9 +1109,13 @@ function M.spawn(output, params)
     -- 1. Duration Logic (Janitor needs ms)
     local janitor_duration = params.duration
     if not janitor_duration then
-        if params.args and params.args.dur then
+        -- `dur` may sit in the array part of args (a spliced-in sc_lib.phrase()
+        -- result) rather than as a top-level key, so this goes through the
+        -- same flattening resolve_args does below.
+        local flat_args = flatten_args(params.args)
+        if flat_args.dur then
             -- Fallback: Use synth 'dur' arg (seconds) -> ms
-            janitor_duration = params.args.dur * 1000
+            janitor_duration = flat_args.dur * 1000
         else
             janitor_duration = 1000 -- Default
         end
@@ -1245,35 +1399,46 @@ end
     -- The SynthDef key is `def`. Passing `name` warns and is treated as `def`;
     -- passing neither falls back to SuperCollider's "default" synth.
 
-    -- 1. Breakpoint envelopes -- the normal case.
-    --    `<name>Env` expands to <name>TimeBuf + <name>ValBuf, terminated past
-    --    max phase, both written into the same bundle. Do not hand-write the
-    --    pair: see the notes above `M.env` for what goes wrong if the x table
-    --    stops short or the two halves arrive separately.
+    -- 1. Phrase params, the normal case. sc_lib.phrase(cfg) builds the
+    --    shared clock (`dur`) plus every param in `params`, each a
+    --    sc_lib.param(...) expanding to its five real controls
+    --    (<name>_offset/_scale/_timeBuf/_valBuf/_interp), terminated past max
+    --    phase and written into the same bundle. Do not hand-write the
+    --    timeBuf/valBuf pair: see the notes above `Param` for what goes wrong
+    --    if the x table stops short or the two halves arrive separately.
+    --    The phrase() result goes in the ARRAY part of args, spliced together
+    --    with plain scalar/buffer args -- see "Array-part splicing" above.
     sc_lib.spawn(output, {
         def = "sineSlider",
         args = {
-            dur     = 0.3,
-            freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} },
-            ampEnv  = sc_lib.env{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
+            sc_lib.phrase{
+                dur = 0.3,
+                params = {
+                    freq = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 100} },
+                    amp  = sc_lib.param{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
+                },
+            },
             outAmpBuf = id_bus_defs.mix{ main = 1.0, reverb = 0.5 },
         }
     })
 
-    -- 2. Envelopes are plain x/y arrays carrying lib.vector's metatable, so
-    --    elementwise manipulation needs no extra API.
-    local e = sc_lib.env(percEnvs.amp[0])   -- {x=..., y=...} loads directly
-    e.y = e.y * 0.8
+    -- 2. A Param's envelope is plain x/y arrays carrying lib.vector's
+    --    metatable, so elementwise manipulation needs no extra API.
+    local p = sc_lib.param(percEnvs.amp[0])   -- {x=..., y=...} loads directly
+    p.env.y = p.env.y * 0.8
 
-    -- 3. Curves are baked client-side; SeqLib only interpolates linearly.
-    local curved = sc_lib.env{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
+    -- 3. Curves are baked client-side; PhraseLib only interpolates linearly.
+    local curved = sc_lib.param{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
 
     -- 4. Updating a live voice. Buffer args reuse the slot the node already
-    --    owns, so this is one /b_setn per envelope -- no new pool slot, and no
-    --    /n_set at all when only buffer contents changed.
+    --    owns, so this is one /b_setn per envelope, no new pool slot -- but a
+    --    Param's offset/scale/interp are its own value, not a buffer pointer,
+    --    so they are resent via /n_set every time regardless. A single param
+    --    can still be sent directly under its `<name>Env` key, outside
+    --    phrase(), when there is no driver to rebuild.
     sc_lib.set_persistent(output, {
         key  = "granu_7",
-        args = { ampEnv = sc_lib.env{ x = {0, 1}, y = {1, 0} } }
+        args = { ampEnv = sc_lib.param{ x = {0, 1}, y = {1, 0} } }
     })
 
     -- 5. A plain table arg is still pooled, under its own name -- use this for
@@ -1297,7 +1462,7 @@ end
     --    where each param's value actually comes from and counts the ones that
     --    will be silent -- an unset phrase param reading the null buffer, or a
     --    forgotten outAmpBuf, which routes the voice nowhere at all.
-    local params = { def = "noiseSynth", args = { dur = 5, ampEnv = e } }
+    local params = { def = "noiseSynth", args = { dur = 5, ampEnv = p } }
     sc_lib.describe(params)
     sc_lib.spawn(output, params)
 

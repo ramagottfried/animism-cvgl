@@ -103,7 +103,7 @@ Two other suites are standalone and are **not** run by `cvgl_tests`:
 
 ```bash
 luajit servers/tests/lua/test_sequencer.lua   # lib.Sequencer
-luajit servers/tests/lua/test_sc_env.lua      # lib.sc envelopes + buffer pooling (stubs `sc`)
+luajit servers/tests/lua/test_sc_param.lua    # lib.sc Param/phrase + buffer pooling (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
 ```
@@ -202,7 +202,7 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   the failure surfaces later and elsewhere as `Primitive '_BasicAt' failed`. Same trap as
   `Event:stop` shadowing `~synthWatcher.stop`. **Read data out of an Event with `[\key]`**;
   reserve `.name` for Event-of-functions dispatch, where the call is the point.
-  The flip side: dispatch libraries (`~panLib`, `~seqLib`, `~serverFramework`) can only *have*
+  The flip side: dispatch libraries (`~panLib`, `~phraseLib`, `~serverFramework`) can only *have*
   methods whose names are not already methods — `~panLib.value` or `~panLib.sum` would never
   reach the stored function. Check a candidate name before using it:
   `().respondsTo(\yourName)` — true means it is shadowed and unusable via dot access.
@@ -488,7 +488,7 @@ a playhead over it, so one sequence can feed several readers independently.
 The `.scd` library lives *outside this repo* at `~/Documents/SuperCollider/`; `proj/sc-dev/` holds
 only project-specific parts (`start_sc_server.scd` and friends). It is run by hand in sclang, never
 built by CMake, and the server is started manually — so either boot order has to work. Sequencing is
-split on purpose: `SeqLib` owns micro-timing on the server, Lua owns macro-shape and event dispatch.
+split on purpose: `PhraseLib` owns micro-timing on the server, Lua owns macro-shape and event dispatch.
 Rationale in `ARCHITECTURE.md` §9, analysis in `docs/sc-sequencing-plan.md`, server-side behavior
 measured in `tests/sc/`.
 
@@ -498,13 +498,19 @@ Rules when writing cue code:
   Janitor registration, ordered address prefixes and pooled buffers. Hand-written `/sc/NN/s_new` and
   `/b_setn` bypass the pool and its async-alloc protection. The SynthDef key is **`def`**, not
   `name`. Bind the module as `sc_lib` — the global `sc` is the FFI manager it calls into.
-- **Breakpoint envelopes go through `sc_lib.env`**, never hand-written `fooTimeBuf`/`fooValBuf`
-  pairs — an unterminated x table silently plays the previous buffer occupant's envelope:
+- **A phrase param's offset/scale/envelope go through `sc_lib.param`**, never hand-written
+  `foo_timeBuf`/`foo_valBuf` pairs — an unterminated x table silently plays the previous buffer
+  occupant's envelope:
   ```lua
-  args = { freqEnv = sc_lib.env{ x = {0.0, 0.5}, y = {12500, 100} } }  -- -> freqTimeBuf/ValBuf
+  args = { freqEnv = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 100} } }  -- -> freq_timeBuf/_valBuf
   ```
-  `x`/`y` are `lib.vector`-metatabled arrays (`e.y = e.y * 0.8` works); beyond that only `:expand`,
-  `:resample(n, ease)` and `:reverse()` — anything richer belongs in `lib.Sequencer`.
+  `x`/`y` (under `.env`) are `lib.vector`-metatabled arrays (`p.env.y = p.env.y * 0.8` works);
+  beyond that only `:expand`, `:resample(n, ease)` and `:reverse()` — anything richer belongs in
+  `lib.Sequencer`. **`sc_lib.phrase(cfg)`** builds the shared driver (`dur`/`loop`/`trig`/`start`/
+  `end`) plus a `params = { name = sc_lib.param(...), ... }` table in one call; its result goes in
+  the ARRAY part of `args`, spliced together with plain scalar/buffer keys:
+  `args = { sc_lib.phrase{ dur = 0.3, params = {...} }, outAmpBuf = ... }`. See
+  `docs/phrase-param-design.md`.
 - **Never pass `group = 1`.** `spawn`/`spawn_persistent` default to `sc:voiceGroup()`; group 1
   holds the boot script's persistent fx and is not the app's to clear. `group` also takes a name
   from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...), resolved through

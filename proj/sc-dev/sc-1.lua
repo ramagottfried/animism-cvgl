@@ -27,9 +27,9 @@ local prevPh = 0
 --- update() is called every frame.
 -- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
-        
+
     if source == "timer" then
-        
+
         local pc = prevPh
         local trigger = 0
         local nextPh = cueTime % 1.0
@@ -44,32 +44,26 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
                     outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.5 })
                 }
-            }) 
+            })
 
             sc_lib.spawn(outputBundle, {
                 def = "sineSlider",
                 args = {
-                    dur = 0.3,
-
-                    freqEnv = sc_lib.env{ 
-                        x = {0.0, 0.5}, 
-                        y = {12500, 500} 
+                    sc_lib.phrase{
+                        dur = 0.3,
+                        params = {
+                            freq = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 500} },
+                            amp  = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} },
+                        }
                     },
-                    ampEnv = sc_lib.env{ 
-                        x = {0.0, 0.5, 1.0}, 
-                        y = {0.7, 0.5, 0.0} 
-                    },
-                    amp_offset = 0,
-                    amp_scale = 1,
-
                     outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.4 })
                 }
-            }) 
+            })
             --outputBundle:print()
         end
     end
-             
-    
+
+
     local debug = false
     if nil and source == "frame" then
 
@@ -82,11 +76,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     def = "sineSlider",
                     args = {
                         loop = 1,
-                        freq_scale = 0.0,
-                        amp_scale = 0.0,
-
-                        freq_offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        amp_offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+                        freq = sc_lib.param{ offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000) },
+                        amp  = sc_lib.param{ offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3) },
 
                         outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
                     }
@@ -95,7 +86,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 --outputBundle:print()
                 --debug = true
             end
-                        
+
         end
 
         local sustain = analysis:sustain_idx()
@@ -105,8 +96,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 sc_lib.set_persistent(outputBundle, {
                     key = "sine_" .. id,
                     args = {
-                        freq_offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
-                        amp_offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
+                        freq = sc_lib.param{ offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000) },
+                        amp  = sc_lib.param{ offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3) },
                     }
                 })
                 --printc("green", "note sustain id " .. tostring(id))
@@ -125,20 +116,23 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     sc_lib.kill(outputBundle, "sine_" .. id)
                 end
             end
-            
+
         end
 
 
         --[[
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
-             
+
              sc_lib.spawn(outputBundle, {
                 def = "sineSlider",
                 args = {
-                    dur = 0.1,
-
-                    freqEnv = sc_lib.env{ x = {0.0, 0.05}, y = {12500, 100} },
-                    ampEnv = sc_lib.env{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
+                    sc_lib.phrase{
+                        dur = 0.1,
+                        params = {
+                            freq = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} },
+                            amp  = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
+                        }
+                    },
                     outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
                 }
             })
@@ -146,12 +140,13 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             sc_lib.spawn(outputBundle, {
                 def = "sineSlider",
                 args = {
-                    dur = 0.5,
-
-                    freqEnv = sc_lib.env{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} },
-                    ampEnv = sc_lib.env{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0} },
-                    aScale = 0.2,
-                    
+                    sc_lib.phrase{
+                        dur = 0.5,
+                        params = {
+                            freq = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} },
+                            amp  = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 },
+                        }
+                    },
                     outAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1.0 })
                 }
             })
@@ -167,9 +162,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         outputBundle:print()
     end
     count = count + 1
-    
-    
-    
+
+
+
 end
 
 return cue

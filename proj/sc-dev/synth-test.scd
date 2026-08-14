@@ -279,7 +279,7 @@ x.set( \aMin, 1.3, \aMax, 1.5);
 x.set( \res, 1.0);
 
 // ---------------------------------------------------------------------------
-// noiseSynth -- mouse test against the SeqLib phrase-system version
+// noiseSynth -- mouse test against the PhraseLib phrase-system version
 // (synths/noiseSynth.scd), via MouseTestLib rather than embedding
 // MouseX/MouseY in the def. See MouseTestLib.scd for why.
 // ---------------------------------------------------------------------------
