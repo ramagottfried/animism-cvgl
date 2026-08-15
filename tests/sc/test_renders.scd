@@ -47,6 +47,7 @@ s.waitForBoot({
             ( name: \reverb,   bus: 100, chans: 2, auxBus: true ),
             ( name: \delay,              chans: 2, auxBus: true ),
             ( name: \ambi,               chans: 16 ),
+            ( name: \bRev,               chans: 4 ),
             ( name: \frontOut,           chans: 2 )
         ]);
         // VBAP bakes a speaker buffer into the def at build time, so the arrays
@@ -176,7 +177,7 @@ s.waitForBoot({
         // real call needs ~renders/~sends as environment variables.
         {
             var selfPlaced;
-            ~serverFramework.placedBy[\voice] = \main;
+            ~serverFramework.placedBy[\voice] = [\main];
             selfPlaced = buildDef.(\voice,
                 { ( render: ( sig: DC.ar(0.1) ! 16 ) ) });
             ~serverFramework.placedBy = ();
@@ -184,6 +185,36 @@ s.waitForBoot({
                 selfPlaced == ["main->ambi"],
                 "granubuf applies gains per grain, inside the granulator, so"
                 ++ " the encode must not run again. got " ++ selfPlaced.asString);
+        }.value;
+
+        // A def whose renderings need DIFFERENT signals keys `render:` by
+        // rendering name. granubuf is why: \encoded is its per-grain order-3
+        // encode and \bRevSend is harmonics 0..3 of that same array, which IS
+        // the order-1 signal -- no second granulator, no second gain array.
+        {
+            var twoWay, byName = ( voice: [
+                ( name: \main,     method: \hoa,    order: 3, to: \ambi ),
+                ( name: \bRevSend, method: \direct, order: 1, to: \bRev ) ] );
+            var sixteen = DC.ar(0.1) ! 16;
+            ~serverFramework.placedBy[\voice] = [\main];
+            twoWay = buildDef.(\voice, { ( render: (
+                main:     ( sig: sixteen ),
+                bRevSend: ( sig: sixteen[0..3] ) ) ) }, nil, byName);
+            ~serverFramework.placedBy = ();
+            ~ok.("renderings keyed by NAME each get their own signal",
+                twoWay == ["main->ambi", "bRevSend->bRev"],
+                "one self-placed, one \\direct prefix of the same array. got "
+                ++ twoWay.asString);
+        }.value;
+
+        // The by-name form is told from a one-source offer by having no `sig`
+        // of its own, so a name the config does not ask for has to say so
+        // rather than silently placing nothing.
+        {
+            var wrongName = buildErr.(\voice,
+                { ( render: ( notARendering: ( sig: DC.ar(0.1), pos: 0 ) ) ) });
+            ~ok.("...and a name ~renders never asked for is caught",
+                wrongName.contains("none of them is"), wrongName);
         }.value;
 
         ~ok.("...and without the record, the same offer IS placed",
@@ -250,6 +281,71 @@ s.waitForBoot({
                 wrongWidth.contains("READ a prefix"),
                 "ACN is order-nested, so a lower-order consumer reads channels"
                 ++ " 0..3 of this same bus. got " ++ wrongWidth);
+
+            // ...unless the rendering DECLARES an order. That is the one short
+            // write allowed, and it is the mirror of ~synthInputWrapper's
+            // prefix read: ACN is order-nested, so writing harmonics 0..3 of an
+            // order-3 bus and leaving 4..15 alone IS the correct order-1
+            // contribution on a bus that sums. This is how the B-format reverb
+            // returns an order-1 tail onto \ambi.
+            {
+                var lowOrder = ( voice: [( name: \main, method: \direct,
+                    order: 1, to: \ambi )] );
+                ~ok.("a \\direct render declaring a LOWER order writes the prefix",
+                    buildDef.(\voice, { ( render: ( sig: DC.ar(0.1) ! 4 ) ) },
+                        nil, lowOrder) == ["main->ambi"],
+                    "4 harmonics onto a 16-wide ambisonic bus, no padding");
+
+                // The order has to match what was actually offered, or the
+                // declaration is just a way to smuggle a bad width past the
+                // check above.
+                {
+                    var mismatched = buildErr.(\voice,
+                        { ( render: ( sig: DC.ar(0.1) ! 5 ) ) }, nil, lowOrder);
+                    ~ok.("...but only if the channel count IS that order",
+                        mismatched.contains("4 harmonics")
+                            and: { mismatched.contains("5 channels") },
+                        mismatched);
+                }.value;
+
+                // Reading down works because the harmonics are already there;
+                // writing UP is refused by the ordinary width rule, and needs no
+                // check of its own -- a higher order is more channels than the
+                // bus is wide, so it is never a short write in the first place.
+                {
+                    var tooHigh = buildErr.(\voice,
+                        { ( render: ( sig: DC.ar(0.1) ! 16 ) ) }, nil,
+                        ( voice: [( name: \main, method: \direct, order: 3,
+                            to: \bRev )] ));
+                    ~ok.("...and an order ABOVE the destination's is still refused",
+                        tooHigh.contains("16 channels")
+                            and: { tooHigh.contains("\\bRev") }, tooHigh);
+                }.value;
+
+                // orderFromChans is the guard that the destination is
+                // ambisonic at all: 8 speakers are not order 2 (which is 9),
+                // and a short write there really would leave speakers silent.
+                {
+                    var notAmbiDest = buildErr.(\voice,
+                        { ( render: ( sig: DC.ar(0.1) ! 4 ) ) }, nil,
+                        ( voice: [( name: \main, method: \direct, order: 1,
+                            to: \mainOut )] ));
+                    ~ok.("...and a NON-ambisonic destination is not a prefix at all",
+                        notAmbiDest.isEmpty.not,
+                        "8 channels is not (order+1)^2, so orderFromChans"
+                        ++ " refuses. got " ++ notAmbiDest);
+                }.value;
+
+                // Not a \direct special case: `order:` states the order of the
+                // signal, so an order-1 ENCODE onto the order-3 bus is the same
+                // short write and is equally legitimate.
+                ~ok.("...and a \\hoa encode below the bus's order writes a prefix too",
+                    buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) },
+                        nil, ( voice: [( name: \main, method: \hoa, order: 1,
+                            to: \ambi )] )) == ["main->ambi"],
+                    "encoding is linear and buses sum, so nothing needs a"
+                    ++ " second write per voice");
+            }.value;
 
             badKey = buildErr.(\voice, { ( main: DC.ar(0.1) ) });
             ~ok.("an offer key that is not aux/render/link is rejected",
@@ -322,7 +418,7 @@ s.waitForBoot({
             // The exception, and it is honest about being one: a def that placed
             // its own signal has no pre-pan point left, so the level multiplies
             // the array it produced.
-            ~serverFramework.placedBy[\voice] = \main;
+            ~serverFramework.placedBy[\voice] = [\main];
             placed = gainConsumers.(\voice,
                 { ( render: ( sig: DC.ar(0.1) ! 16 ) ) });
             ~serverFramework.placedBy = ();
@@ -344,6 +440,6 @@ s.waitForBoot({
                 ++ " piece; each instance still has its own buffer");
         }.value;
 
-        ~report.("renders", 28);
+        ~report.("renders", 35);
     };
 });

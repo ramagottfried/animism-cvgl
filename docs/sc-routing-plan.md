@@ -109,6 +109,12 @@ is the unplaced tap, since that is W for an encode and the channel sum for speak
 def no longer knows which it did. A def that places its own signal may have exactly **one** render
 entry, since it produces a single array at a single width; that is asserted, not discovered.
 
+> **Superseded 2026-08-15** (`docs/bformat-reverb-plan.md`). The one-entry limit was a *lookup*
+> limitation rather than a physical one: `~renderSlot` took no rendering name, so with several
+> entries it could not say which it was answering for. It now takes one, `placedBy` holds a list,
+> and a def whose renderings need different signals keys `render:` by rendering name. The reasoning
+> above still holds for why `auxTap` exists — only the "exactly one" clause is gone.
+
 Measured on the way, and not previously written down: **`Array:includes` is identity-based**, so two
 equal-but-distinct Strings compare false. Symbol comparisons are safe because Symbols are interned,
 which is why it only bit in a test comparing returned names. Use `indexOfEqual`.

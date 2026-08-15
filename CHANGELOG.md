@@ -8,6 +8,83 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-15 — B-format reverb: a lower-order write onto an ambisonic bus, `~nodes` `args:`, PartConv buffers
+
+Implements `docs/bformat-reverb-plan.md`. **Built, not yet heard** — the SC suite is green
+(287 assertions) but nothing has been played through the reverb, and every `\bRevSend` gain slot
+starts at 0, so it is silent until a cue raises one.
+
+**A `~renders` entry may now declare `order:` on any method, and a lower order than its destination
+writes a PREFIX of the bus.** This is the mirror of the prefix *read* `~synthInputWrapper` already
+had. ACN is order-nested, so writing harmonics 0..3 of the order-3 `\ambi` bus and leaving 4..15
+alone *is* the correct order-1 contribution on a bus that sums — nothing is dropped, and it costs 12
+fewer channel writes than padding with silence. `adaptWidth`'s previous rule (one channel fills a
+wider bus, anything else must match exactly) is otherwise unchanged, and its refusal of a *narrowing*
+short write stands; this is not that. The destination's width goes through
+`~panLib.hoa.orderFromChans`, which throws for anything that is not `(order+1)²` — an 8-speaker
+array is not order 2, and a short write there really would leave speakers silent.
+
+```supercollider
+// the B-format reverb returns an order-1 tail onto the order-3 bus
+bformatReverb: [ ( name: \bRevOut, method: \direct, order: 1, to: \ambi ) ]
+```
+
+**`~nodes` entries take `args:`** — a *function* returning a flat `[ \key, value, ... ]` list of
+extra **creation** arguments, evaluated by `startNodes`. A function for the same reason a `~sends`
+`chans:` is one: the buffers it names do not exist when the config block at the top of the boot
+script is read. This exists because start-then-set is not always available — see below. Ordinary
+controls do not belong here; `/n_set` reaches those, and a level belongs in `in:`/`out:`.
+
+**`SampleManager` prepares and owns PartConv's frequency-domain buffers.**
+`preparePartConv(fftsize, reserveFrames)` builds a parallel spectral buffer per file (`specAt`,
+`specArray`), `freeAll` frees them, and `swapPartConv(path)` re-prepares them in place from another
+directory — for auditioning rooms while building, not for changing room mid-piece (use a second
+convolver and crossfade its gain slot; that can actually be faded). It also **warns, and still
+loads**, when a file's sample rate is not the server's, because `Buffer.read` does not resample.
+
+Three facts from the plugin source that shape all of the above, detail in the plan doc:
+
+- **PartConv reads its IR bufnum once, in its constructor**, caching `buf->data`. An `/n_set`
+  afterwards does nothing, so IRs must be creation arguments — hence `~nodes` `args:`. A
+  buffer-of-bufnums with `Index.kr` cannot work either: no control-rate UGen has a value yet at
+  constructor time.
+- **The buffer cannot be resized under a running node.** `/b_alloc` is a fresh allocation plus a
+  `zfree` of the old block, and PartConv is holding a pointer into it. Reserve the length up front
+  with `reserveFrames` instead.
+- **`PreparePartConv` has no bounds check and does not zero.** A longer IR overruns the destination;
+  a shorter one leaves the previous room's tail live. `swapPartConv` refuses the first, zeroes for
+  the second.
+
+**The server now asks for 48 kHz** (`m.options.sampleRate = 48000`), and the four B-format IRs were
+resampled offline to match — they were the only 44.1k files, the 808 library already being 48k. For
+a played sample a rate mismatch is just pitch and `BufRateScale` corrects it; for an *impulse
+response* nothing corrects it, and a 44.1k IR at 48k is a room ~8% smaller with every feature shifted
+~8% up, with no error anywhere.
+
+**A def may now place SEVERAL of its own renderings, and `render:` may be keyed by rendering
+name.** `~renderSlot` takes the rendering name (`~renderSlot.(\encoded)`) so a def with more than
+one entry can say which it is answering for; `placedBy` holds a list; and when the `render:` offer
+is an Event with no `sig` of its own, its keys are `~renders` entry names and each gets its own
+signal. The old "a def that places its own signal may have exactly one `~renders` entry" limit was
+a lookup limitation, not a physical one, and is gone.
+
+```supercollider
+// granubuf: \encoded is the per-grain order-3 encode, \bRevSend is harmonics
+// 0..3 of that SAME array -- which is that source at order 1, for free
+render: ( encoded: ( sig: sig ), bRevSend: ( sig: sig[0..3] ) )
+```
+
+Boot-script config gained `\bRev` (a 4-channel, *non*-`auxBus` destination — the aux tap is the
+unplaced source, so an aux-fed B-format reverb would reverberate everything as if it were straight
+ahead), a `\bRevSend` rendering on all four voices, and `~irACN`/`~irFFTSize`. New cue
+`proj/sc-dev/breverb-test.lua` fires identical bursts wet-only and dry-only at four azimuths, which
+is how to hear whether the reverb preserves direction rather than just reverberating.
+
+Also fixed: `~writeVenue` emitted `"chans"` **twice** in every `sends` entry of `venue.json`
+(duplicate JSON key; parsers took the last, so nothing was broken).
+
+---
+
 ## 2026-08-15 — `method:` is required on every `~renders` entry; new `\direct`; `\placed` gone
 
 Implements `docs/direct-render-method-design.md`.

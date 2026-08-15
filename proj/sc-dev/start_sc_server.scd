@@ -39,8 +39,14 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
 
 ~samplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
-~irPath = "/Users/rgottfri/Documents/Supercollider/lib/samps/IRs/greatHall-WXYZ_441"; 
-// does the sample manager resample to the server's sample rate? do we need that?
+~irPath = "/Users/rgottfri/Documents/Supercollider/lib/samps/IRs/greatHall-WXYZ_48k";
+// no, it does not resample -- it warns. Resample offline; for an IR nothing
+// corrects the rate the way BufRateScale corrects a played sample.
+
+~irFFTSize = 2048;   // read by preparePartConv AND by the def; must match
+
+// IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
+~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
 
 ~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname } ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
@@ -80,19 +86,22 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
     ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
     ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
-    ( name: \reverb,           chans: 2, auxBus: true ),   // -> 90..91
-    ( name: \delay,            chans: 2, auxBus: true ),   // -> 92..93
-    ( name: \example_fx1,      chans: 2, auxBus: true ),   // -> 94..95
-    ( name: \example_fx2,      chans: 2, auxBus: true ),   // -> 96..97
-    ( name: \lpMoog,           chans: 1, auxBus: true ),   // -> 98..99
-    ( name: \liveIn,           chans: 2 )                       // -> 100..101
+    // NOT auxBus: the B-format reverb is fed by ~renders entries, so what
+    // reaches it is ENCODED and keeps its direction
+    ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
+    ( name: \reverb,           chans: 2, auxBus: true ),   // -> 94..95
+    ( name: \delay,            chans: 2, auxBus: true ),   // -> 96..97
+    ( name: \example_fx1,      chans: 2, auxBus: true ),   // -> 98..99
+    ( name: \example_fx2,      chans: 2, auxBus: true ),   // -> 100..101
+    ( name: \lpMoog,           chans: 2, auxBus: true ),   // -> 102..103
+    ( name: \liveIn,           chans: 2 )                       // -> 104..105
 ];
 
 // EXECUTION ORDER 
 ~groups      = [ \hwIn, \source -> 1500, \fx, \decode, \master, \hwOut ]; //1500 is default group ID
 
 
-~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth, \distortStage, \lpMoog];
+~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth, \distortStage, \lpMoog, \bformatReverb];
 
 // persistent synths
 // add other args to the node instantiation here?
@@ -117,24 +126,44 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \fx,
         in: ( lpMoog: 1.0 ),
         out: ( moogOut: 1.0 )
+    ),
+    bformatReverb: (
+        group: \fx,
+        in: ( bRev: 1.0 ),
+        out: ( bRevOut: 1.0 ),
+        // creation args: PartConv caches its IR bufnum, so /n_set is too late
+        args: { ~irACN.collect { |name, i|
+            [ ("ir" ++ i).asSymbol, ~irManager.specAt(name).bufnum ] }.flatten }
     )
 );
 
 ~renders = (
+    // \bRevSend is the per-voice wetness into the B-format reverb -- a gain
+    // slot like any other, so mix{ encoded = 1, bRevSend = 0.4 }.
     noiseSynth: [
         ( name: \mainFlat,  method: \linear, speakers: \main, to: \mainOut ),
         ( name: \mainRound, method: \vbap,   speakers: \main, to: \mainOut ),
-        ( name: \encoded,   method: \hoa,    order: 3,        to: \ambi    )
+        ( name: \encoded,   method: \hoa,    order: 3,        to: \ambi    ),
+        ( name: \bRevSend,  method: \hoa,    order: 1,        to: \bRev    )
     ],
-    sineSlider: [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
-    bufPlayer:  [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
-    granubuf:   [ ( name: \encoded, method: \hoa, order: 3, to: \ambi ) ],
+    sineSlider: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
+                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ],
+    bufPlayer:  [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
+                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ],
+    // granubuf places \encoded itself, per grain; \bRevSend is harmonics 0..3
+    // of that same array, so it is already B-format and already placed
+    granubuf:   [ ( name: \encoded,  method: \hoa,    order: 3, to: \ambi ),
+                  ( name: \bRevSend, method: \direct, order: 1, to: \bRev ) ],
 
     // a chain stage is heard only if a cue gives \chainOut a level
     distortStage: [ ( name: \chainOut, method: \hoa, order: 3, to: \ambi ) ],
 
     reverb:     [ ( name: \verbOut, method: \ring, speakers: \main, to: \mainOut ) ],
-    lpMoog:     [ ( name: \moogOut, method: \hoa,  order: 3,        to: \ambi    ) ]
+    lpMoog:     [ ( name: \moogOut, method: \hoa,  order: 3,        to: \ambi    ) ],
+
+    // already B-format, so nothing to place -- \direct, and order: 1 writes
+    // harmonics 0..3 of the order-3 bus
+    bformatReverb: [ ( name: \bRevOut, method: \direct, order: 1, to: \ambi ) ]
 );
 
 ~decoders = (
@@ -170,6 +199,7 @@ m.options.numBuffers = 2048;
 m.options.numAudioBusChannels = 1024; // Ensure enough buses
 
 m.options.numOutputBusChannels = ~nOuts;
+m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
 
 ~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
 
@@ -214,11 +244,12 @@ m.options.numOutputBusChannels = ~nOuts;
         m.sync;
         ~sampManager.print();
 
-        ~irManager = SampleManager(~irPath, m, 1);
-        // only used locally so not sent to lua
+        // only used locally so not sent to lua. preparePartConv builds the
+        // frequency-domain buffers PartConv actually reads; ~nodes[\bformatReverb]
+        // hands them over as creation args, in ~irACN order.
+        ~irManager = SampleManager(~irPath, m, 1).preparePartConv(~irFFTSize);
         m.sync;
         ~irManager.print();
-        // will need to convert buffers to PartConv FFT form, and then set the \irW, \irX, \irY, \irZ buffers in the bformatReverb synth.
 
 
         ~panLib.buildSpeakerBuffers(m, ~speakers);

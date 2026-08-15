@@ -585,8 +585,12 @@ Examples for both live in `lua-lib/lib/examples/`; regression tests are in `serv
 The reusable SuperCollider code is **outside this repo**, at `~/Documents/SuperCollider/`:
 `lib/PhraseLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
 envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.scd`,
-`lib/SampleManager/`, `lib/SynthWatcher.scd` (the SynthDef edit loop, below), and `synths/`
-(`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`).
+`lib/SampleManager/` (buffer loading, and PartConv's frequency-domain IR buffers —
+`preparePartConv`/`swapPartConv`; it warns, and still loads, when a file's rate is not the
+server's, since `Buffer.read` does not resample and an impulse response is filter coefficients that
+nothing corrects), `lib/SynthWatcher.scd` (the SynthDef edit loop, below), and `synths/`
+(`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`, `lpMoog`, `distortStage`,
+`bformatReverb`).
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
 (ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
@@ -743,11 +747,17 @@ every `auxBus: true` destination — the effect sends, declared once on the bus 
 synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
 bus it reads. `render` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
 placed and the results summed. Every entry states a **`method:`** — required, with `\direct` for a
-signal already shaped for its destination; a missing one used to mean that silently. A def that
+signal already shaped for its destination; a missing one used to mean that silently. An entry may
+also state `order:`, which is what that rendering *produces*: below the destination's own order it
+writes a **prefix** of the bus — harmonics 0..(order+1)²−1 and no further, the higher ones being
+genuinely zero for that source — which is the mirror of the prefix *read* below, and how the
+B-format reverb returns an order-1 tail onto the order-3 bus. A def that
 mixes internally (`granubuf`) offers a `render` with no `pos:` and is recognised by having asked
-`~renderSlot.()` for the geometry, which records it in `~serverFramework.placedBy` — so its entry
-still names the real method, and `routeRenders` writes the result through rather than placing it
-twice. Positions are **degrees** throughout, because the config picks
+`~renderSlot.(\name)` for the geometry, which records it in `~serverFramework.placedBy` — so its
+entry still names the real method, and `routeRenders` writes the result through rather than placing
+it twice. A def may ask more than once, for more than one rendering, and then keys `render:` **by
+rendering name** (`( encoded: ( sig: x ), bRevSend: ( sig: y ) )`, told apart by having no `sig` of
+its own) so each gets its own signal. Positions are **degrees** throughout, because the config picks
 the method and a channel-index position would change meaning when a piece re-routes an instrument.
 Gains fold in ahead of the panner: one multiply per sub-source rather than per output channel.
 

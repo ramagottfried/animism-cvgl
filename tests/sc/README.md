@@ -222,14 +222,19 @@ child **and for the group node itself**, both when freed explicitly and when a s
 `doneAction: 14` frees it — the client side owns a chain's buses against the group, so a quiet
 cascade would leak a slot per chain with nothing to say why.
 
-`test_renders.scd` — spatialisation as config. A def offers `aux` / `render` / `placed` and names
+`test_renders.scd` — spatialisation as config. A def offers `aux` / `render` / `link` and names
 no array, format, method or bus; `~renders[<defName>]` places it. Asserts the aux tap reaching
 every `auxBus` destination and only those, the same offer encoding *or* VBAP-ing depending
 only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
 while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
-method, encoding onto speaker feeds, panning onto a bus with no geometry, a source with no
-position, a width mismatch). Section 4 is structural: the gain folds in **ahead** of the panner,
-counted as consumers of the `outAmpBuf` lookup — one per sub-source, not one per output channel.
+method, a missing `method:`, encoding onto speaker feeds, panning onto a bus with no geometry, a
+source with no position, a width mismatch). Also the two shapes a *lower-order* write takes: a
+rendering declaring `order:` below its destination's writes a **prefix** of an ambisonic bus (and
+is refused against a non-ambisonic one, or a channel count that is not that order), and a def whose
+renderings need different signals keys `render:` **by rendering name** — granubuf's `\bRevSend`
+being harmonics 0..3 of its own order-3 encode. Section 4 is structural: the gain folds in
+**ahead** of the panner, counted as consumers of the `outAmpBuf` lookup — one per sub-source, not
+one per output channel.
 
 `test_hoa.scd` — ambisonics end to end: an ambisonic `~sends` destination → `buildDecoders`
 → `encode` → `decode`,

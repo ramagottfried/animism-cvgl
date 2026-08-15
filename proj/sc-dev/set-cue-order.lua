@@ -8,4 +8,5 @@ return {
     "input-test",
     "noise-test",
     "chain-test",
+    "breverb-test",
 }

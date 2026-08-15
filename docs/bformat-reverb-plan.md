@@ -1,5 +1,13 @@
 # B-format reverb — plan brief
 
+> **Status: built, not yet heard.** Everything below is implemented and the SC
+> suite is green (287 assertions), but nothing has been played through it — the
+> reverb has never made a sound. What is verified is structural: defs compile,
+> widths resolve, the routing places what it says it places. Levels, tail
+> length, and whether the direction actually survives the convolution are all
+> still open, and section [Measured](#measured) says which claims rest on
+> measurement and which do not.
+
 A convolution reverb that works **in B-format**: voices send their *encoded*
 signal to it, it convolves each harmonic with the matching IR channel, and its
 return goes back onto the ambisonic bus. The point is that the reverb preserves
@@ -58,7 +66,10 @@ writes `\ambi`, `\decode` reads `\ambi` — so the return is decoded along with
 everything else, by whichever decoder the venue uses. Buses sum, so the direct
 voices and the reverb return share `\ambi` with nothing to reconcile.
 
-## Four fixes to the sketch
+## Five fixes to the sketch
+
+The plan found four; building it found a fifth, listed last.
+
 
 1. **Drop `chans: 4` from the input.** The sketch hardcodes it and its own
    comment asks why — the answer is: don't. Width bakes from the destination.
@@ -75,27 +86,103 @@ voices and the reverb return share `\ambi` with nothing to reconcile.
 4. **`aux: sig` is 4 channels and will throw** against the 2-channel aux
    destinations. Separately, decide it on purpose rather than by default:
    `reverb` offers no aux tap deliberately, and a reverb return feeding the
-   other effect sends is a choice, not a given. Probably drop it.
+   other effect sends is a choice, not a given. Probably drop it. *(Dropped.)*
+5. **`PartConv.ar(in, fftsize, irbufnum)` — the sketch omits `fftsize`.**
+   `PartConv.ar(sig[0] * p.pregain, \irW.kr(-1))` puts the bufnum control in the
+   fftsize slot and leaves the buffer nil. Found while building, not by the plan.
+
+## Measured
+
+Everything in this section was measured rather than reasoned, and the numbers
+are here so the next session does not re-derive them.
+
+**The IR set is literally W/X/Y/Z, so the ACN reorder is `[W, Y, Z, X]`.** The
+direct sound's intensity vector puts the source at **azimuth ≈ 0°** — energy
+almost entirely in the file named `X`, next to none in `Y` — and it stays there
+at every window length from 2 ms to 20 ms. That is what identifies the labels as
+honest. *Elevation is not usable*: it reads anywhere from −10° to +6° depending
+on the window, in the 44.1k and 48k files alike, so treat it as "near zero, poorly
+determined" and do not quote a number.
+
+**Normalisation is N3D-compatible; no renormalisation needed.** Directional/omni
+energy ratio is ≈2.0 at the direct sound and 1.64 in the late field, against
+√3 = 1.73 for N3D and √2 = 1.41 for FuMa. That rules out FuMa's −3 dB W. The
+residual against ideal N3D is under 2 dB and is a reverb-balance taste knob, not
+a convention error.
+
+**`PartConv` reads its IR bufnum once, in its constructor.** `PartConv_Ctor`
+caches `buf->data` as `m_irspectra` (plus `m_fullsize`, `m_partitions`, and an
+`RTAlloc`'d accumulator sized from them); `PartConv_next` reads `m_irspectra` and
+never re-reads `ZIN0(2)`. So:
+
+- an `/n_set` on `\ir0` after the synth starts changes the control and nothing else
+- the IRs must be **creation arguments**, which is why `~nodes` gained `args:`
+- the buffer **cannot be resized** under a running node: `/b_alloc` is a fresh
+  allocation plus `zfree` of the old block (`BufAllocCmd::Stage2`/`Stage4`), so a
+  resize hands PartConv freed memory. Most UGens survive this by re-reading
+  `buf->data` every block through `GET_BUF`; this one does not.
+- the buffer's *contents* can be overwritten live, which is what `swapPartConv` does
+
+**`PreparePartConv` has no bounds check and does not zero.** It writes
+`numPartitions * fftsize` floats derived from the *source* buffer, so a longer IR
+runs off the end of the destination, and a shorter one leaves the previous room's
+tail partitions live. `swapPartConv` refuses the first and zeroes for the second.
+Fresh buffers are safe to under-fill because `bufAlloc` uses `zalloc`.
+
+**48k.** The 808 sample library is already 48k and `bufPlayer` applies
+`BufRateScale`; the four IRs were the only 44.1k files. `Buffer.read` does not
+resample, and for an IR nothing corrects it — a 44.1k IR at 48k is a room ~8%
+smaller with every feature shifted ~8% up, with no error anywhere. Resampled
+offline to `greatHall-WXYZ_48k` (`afconvert -f WAVE -d LEF32@48000
+--src-complexity bats -r 127`); duration and directional/omni ratio survive
+exactly (2.0000 s, 1.99 → 2.02). `SampleManager` now warns per file on any
+mismatch and still loads.
+
+## Not yet done
+
+- **Nothing has been listened to.** No level has been set by ear; `\bRevSend`
+  gain slots all start at 0, so the reverb is silent until a cue raises one.
+  `proj/sc-dev/breverb-test.lua` is the cue to do it with: keys `1 2 3 4` fire
+  the same burst at 0/90/180/270° **wet only**, `q w e r` fire it dry as a
+  reference, and `s` sweeps one voice right round. If all four wet bursts sound
+  the same the convolution works but the *direction* does not — which is what a
+  wrong ACN order looks like, since it rotates and mirrors rather than failing.
+- **All four voices feed it, `granubuf` included.** The "exactly one `~renders`
+  entry" limit turned out to be a *lookup* limitation, not a physical one:
+  `~renderSlot` took no rendering name, so with several entries it could not say
+  which one it was answering for. It now takes one, `placedBy` holds a list, and
+  a def whose renderings need different signals keys `render:` by rendering
+  name. granubuf's `\bRevSend` costs nothing extra — harmonics 0..3 of its
+  order-3 per-grain encode *are* that source at order 1, so it is
+  `method: \direct, order: 1` on a slice of the array it already produced.
+- **Separate convolvers for separate rooms** — the intended shape per the
+  session — is untried. It should fall out of a second `~nodes` entry with
+  `def: \bformatReverb` and its own `args:`; two nodes of one def get their own
+  `outAmpBuf`, so they can crossfade on the same slot names. Pointing them at
+  different send buses needs `\in` in `args:` too, since `~synthInputWrapper`
+  makes the bus a control but bakes the width.
 
 ## IR preparation, the open part
 
-`PartConv` needs frequency-domain IRs prepared in advance, not the raw files —
-the sketch has the preparation code commented out. Open questions, none of them
-answered yet:
+`PartConv` needs frequency-domain IRs prepared in advance, not the raw files.
+All three questions are now settled:
 
-- **Where the prepared buffers live.** `~irManager` currently loads the raw
-  WXYZ files with `SampleManager`; the prepared spectral buffers are a second
-  set, and something has to own them across a reboot the way `~envBufs` and
-  `~levelBufs` do.
-- **Which IR channel maps to which harmonic.** The file set is named
-  `greatHall-WXYZ`, i.e. FuMa-ish WXYZ ordering, while everything here is
-  **ACN/N3D** — W,Y,Z,X, not W,X,Y,Z. Getting this wrong rotates and mirrors
-  the reverb rather than failing, so it needs measuring, not reasoning.
-  `python/` already compares conventions against ATK elementwise; the same
-  approach applies.
-- **Whether `\irW`/`\irX`/`\irY`/`\irZ` stay four separate controls.** They
-  default to -1 and are set per node. A single buffer-of-bufnums, as the routing
-  levels do, would scale to order 3 without four more control names.
+- **Where the prepared buffers live: `SampleManager`.** It already owns the
+  buffers, so `preparePartConv(fftsize, reserveFrames)` builds a parallel set of
+  spectral buffers (`specAt`, `specArray`) and `freeAll` frees them with the
+  rest. `reserveFrames` sizes them for an IR longer than the file, which is the
+  only way `swapPartConv` can work at all — see [Measured](#measured). The boot
+  script leaves it unset: the swap is for auditioning rooms while building, and
+  reserving CPU permanently for a prototyping convenience is the wrong trade.
+- **The mapping is `[W, Y, Z, X]`, and it lives in the boot script.** `~irACN`
+  names the four files in ACN order beside `~irPath`; `~nodes[\bformatReverb]`'s
+  `args:` turns that into `\ir0..\ir3`. It is IR-set-specific — the file names
+  carry the room and the sample rate — so it belongs with the venue, not in the
+  def and not in `SampleManager`.
+- **Four separate controls, and there is no choice.** A buffer-of-bufnums read
+  with `Index.kr` cannot work: PartConv reads its bufnum in its *constructor*,
+  before any control-rate UGen has computed a first sample. The def generates
+  `\ir0..\irN` from the bus width, so a wider `\bRev` needs no def edit.
 
 ## Decided against
 
@@ -104,3 +191,8 @@ answered yet:
 | `\bRev` as an `auxBus: true` destination | the aux tap is the UNPLACED source, so the reverb would lose the direction that is the whole point |
 | feeding it at order 3 | 16 convolutions for a tail the room smears anyway; ACN nesting means order 1 costs nothing extra to send |
 | a `method: \hoa` entry on the return | the return is already B-format — encoding it again is what `\direct` exists to avoid |
+| the def zero-padding its 4 channels to 16 | it would make `\bformatReverb` name the order of the bus it writes to, which is the one thing a def names nowhere. The short write is also cheaper — 12 fewer channel writes than padding with silence |
+| a `~phraseLib.phrase` in the def, as the sketch had | a phrase driver carries an `EnvGen` with `doneAction: 2`, so a *persistent* fx node would free itself when the phrase ran out; and an unset param valBuf reads the zeroed null buffer, so the reverb would be silent until sequenced. Plain args, as `\reverb` has; `/n_set` reaches them just as well |
+| an "order above the destination" check in `adaptWidth` | unreachable. A higher order is more channels than the bus is wide, so it is never a short write and the ordinary width error catches it first. Written, tested, found dead, removed |
+| resizing the spectral buffer to fit a longer IR | `/b_alloc` frees the old block, and PartConv is holding a pointer into it. Reserve the length up front instead |
+| swapping IRs to change room mid-piece | that is what a second convolver and a gain-slot crossfade are for — it can actually be faded, where an in-place swap is a hard cut. `swapPartConv` is for auditioning while building |

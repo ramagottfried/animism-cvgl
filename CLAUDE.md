@@ -568,9 +568,14 @@ Rules when writing cue code:
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
   addition because every method is linear. A def that did the placing ITSELF offers a `render` with
   no `pos:` — `granubuf` alone, which applies gains per grain inside the granulator and asks
-  `~renderSlot.()` for its width, its gains, and `auxTap` (W for an encode, the channel sum for
-  speaker gains); that call is what marks it, so nothing is placed twice, and it may have exactly
-  **one** render entry. **`link`** is `( sig:, chans:, to: )` — a chain link: one direct write to a private
+  `~renderSlot.(\name)` for its width, its gains, and `auxTap` (W for an encode, the channel sum for
+  speaker gains); that call is what marks it, so nothing is placed twice. A def may ask **more than
+  once**, for more than one rendering, and then keys `render:` **by rendering name** —
+  `( encoded: ( sig: x ), bRevSend: ( sig: y ) )`, told from a one-source offer by having no `sig`
+  of its own. That is how granubuf reaches the B-format reverb: harmonics 0..3 of its order-3
+  per-grain encode *are* that source at order 1, so `\bRevSend` is a `\direct` slice of an array it
+  already produced, costing no second granulator.
+  **`link`** is `( sig:, chans:, to: )` — a chain link: one direct write to a private
   bus with **no gain slot and no `~renders` entry**, because it is plumbing between two halves of
   one instrument rather than a rendering a cue should be able to level. `chans:` is required (no
   `~sends` entry behind a chain bus states a width) and `to:` defaults to a generated `\linkOut`.
@@ -663,6 +668,15 @@ Rules when writing cue code:
   no second bus, no gain slot. What that costs is per-voice wetness, making such an effect an
   insert rather than a send; one that genuinely needs per-voice wetness gets its own destination
   and its own `~renders` entry encoding at that order.
+  **A render that DECLARES `order:` may WRITE a prefix**, the mirror of that read and the one short
+  write `adaptWidth` allows: harmonics 0..(order+1)²−1 of a wider *ambisonic* destination, the rest
+  left alone because zero is this source's correct higher-order part. Nothing is dropped, so it is
+  not the narrowing the rule above refuses — and it beats padding with silence by 12 channel writes
+  on an order-1-into-order-3. Works for any method, not just `\direct`; the B-format reverb's return
+  is the case it exists for. The destination's width goes through `~panLib.hoa.orderFromChans`, so a
+  non-ambisonic width throws — 8 speakers are not order 2. Writing *up* needs no check of its own:
+  more harmonics than the bus is wide is never a short write, and the ordinary width error catches
+  it. `tests/sc/test_renders.scd`.
 - **Ambisonics: encode per source, decode per venue.** Encoding is per-instrument like any other
   method — `method: \hoa` on a `~renders` entry, degrees, same sense as `vbap`; decoding is
   *not* — it is one persistent node per `~decoders`
@@ -747,6 +761,19 @@ Rules when writing cue code:
   by a `reader: \someDef` naming a SynthDef in `~synthList` that does `In.ar` on the bus. It
   warns rather than throws, because declaring the send before writing the fx is normal while
   building. `\delay`, `\aux1` and `\aux2` currently have no reader.
+- **A persistent node that needs CREATION arguments declares `args:`** — a *function* returning a
+  flat `[ \key, value, ... ]` list, evaluated by `startNodes`, because the buffers it names do not
+  exist when the config block is read. It is for what `/n_set` genuinely cannot reach, not for
+  ordinary controls and never for a level (those are `in:`/`out:`). The case it exists for: **PartConv
+  reads its IR bufnum once, in its constructor**, and then holds the buffer's *data pointer* — so an
+  `/n_set` afterwards does nothing, an `Index.kr` into a buffer-of-bufnums cannot work (no
+  control-rate UGen has a value yet at constructor time), and the buffer **cannot be resized** under
+  a running node (`/b_alloc` frees the old block). Its *contents* can be overwritten live, which is
+  what `SampleManager.swapPartConv` does — for auditioning rooms while building, not for changing
+  room mid-piece; that is a second convolver and a gain-slot crossfade, which can actually be faded.
+  `SampleManager.preparePartConv` owns the spectral buffers, and warns (still loading) when a file's
+  rate is not the server's, since `Buffer.read` does not resample and an IR is filter coefficients
+  that nothing corrects. `docs/bformat-reverb-plan.md`.
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.
