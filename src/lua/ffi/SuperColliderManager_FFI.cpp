@@ -167,6 +167,50 @@ static int l_sc_poolSlotsInUse(lua_State *L)
 }
 
 /**
+ * @brief Chain bus for a (node, link name) pair, claimed on first use.
+ * usage: bus, is_new = sc:poolChainBusFor(group_id, "link1")
+ *
+ * The owning node is normally the chain's GROUP: the bus belongs to the chain,
+ * and freeing the group hands it back through /n_end like any other node's
+ * resources. Returns bus = -1 if the pool is exhausted or the boot script has
+ * not sent /sc/chainBusPool yet.
+ */
+static int l_sc_poolChainBusFor(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  int nodeID = luaL_checkinteger(L, 2);
+  const char *argName = luaL_checkstring(L, 3);
+
+  auto result = mgr->poolChainBusFor(nodeID, argName);
+  lua_pushinteger(L, result.first);
+  lua_pushboolean(L, result.second);
+  return 2;
+}
+
+/**
+ * @brief Channels per chain-bus slot. usage: w = sc:chainBusWidth()
+ * 0 means the boot script has not been heard from. lib/sc.lua reports the
+ * width when a chain cannot be built, since a stage's \link `chans:` has to
+ * match it.
+ */
+static int l_sc_chainBusWidth(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  lua_pushinteger(L, mgr->chainBusWidth());
+  return 1;
+}
+
+/**
+ * @brief Number of chain buses currently claimed. usage: n = sc:chainBusesInUse()
+ */
+static int l_sc_chainBusesInUse(lua_State *L)
+{
+  SuperColliderManager *mgr = check_sc_manager(L);
+  lua_pushinteger(L, mgr->chainBusesInUse());
+  return 1;
+}
+
+/**
  * @brief Node ID of the group dynamic voices belong in. usage: g = sc:voiceGroup()
  * lib/sc.lua uses this as the default `group_id` so the Lua side and the group
  * the app clears at startup cannot drift apart.
@@ -274,6 +318,9 @@ static const struct luaL_Reg sc_methods[] = {
     {"poolBufferFor", l_sc_poolBufferFor},
     {"configurePool", l_sc_configurePool},
     {"poolSlotsInUse", l_sc_poolSlotsInUse},
+    {"poolChainBusFor", l_sc_poolChainBusFor},
+    {"chainBusWidth", l_sc_chainBusWidth},
+    {"chainBusesInUse", l_sc_chainBusesInUse},
     {"voiceGroup", l_sc_voiceGroup},
     {"groupID", l_sc_groupID},
     {"releaseNode", l_sc_releaseNode},

@@ -7,4 +7,5 @@ return {
     "sc-3",
     "input-test",
     "noise-test",
+    "chain-test",
 }

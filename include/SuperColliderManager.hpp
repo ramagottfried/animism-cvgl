@@ -115,8 +115,44 @@ private:
   bool m_warnedPoolPartial = false;
   size_t m_droppedBufferArgs = 0;
 
+  // ---------------------------------------------------------------------
+  // Chain-bus pool.
+  //
+  // Private buses for runtime synth chains: a cue assembles source ->
+  // distortion -> filter at spawn time and each stage writes the next one's
+  // input through one of these. Same ownership shape as the envelope-buffer
+  // pool above -- a slot is held by one (node, arg) pair and released when
+  // that node ends -- but with no server round-trip at all, because a bus is
+  // an integer: `bus = base + slot * width`, from the three numbers the boot
+  // script sends once as "/sc/chainBusPool".
+  //
+  // The owning node is normally the chain's GROUP, not a stage: the bus
+  // belongs to the chain, and the chain is the group. scsynth sends /n_end
+  // for a freed group as it does for a synth, so freeing the group hands the
+  // buses back through exactly the same path a voice's buffers take.
+  // ---------------------------------------------------------------------
+  int m_chainBusBase = -1;
+  int m_chainBusWidth = 0;
+  int m_chainBusCount = 0;
+
+  // slot index -> owning node ID, or -1 when free.
+  std::vector<int> m_chainBusSlotOwner;
+
+  // (node ID, link name) -> slot index.
+  std::map<std::pair<int, std::string>, int> m_chainBusSlotByNodeArg;
+
+  // node ID -> the link names it holds slots for, so onNodeEnd can release them.
+  std::unordered_map<int, std::vector<std::string>> m_chainBusArgsByNode;
+
+  // Said once, not once per claim: the pool is unusable until the boot script
+  // has been heard from, which is the normal state before the server boots.
+  bool m_warnedChainPoolUnconfigured = false;
+
   // Releases every pool slot held by `id`. Caller must hold managerMutex.
   void releasePoolSlotsLocked(int id);
+
+  // Releases every chain bus held by `id`. Caller must hold managerMutex.
+  void releaseChainBusesLocked(int id);
 
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
@@ -315,6 +351,31 @@ public:
 
   /** Number of pool slots currently claimed. For diagnostics/tests. */
   int poolSlotsInUse() const;
+
+  /**
+   * Configure the chain-bus pool from the boot script's "/sc/chainBusPool"
+   * message. Unlike the envelope pool there is nothing to wait for: a bus is
+   * an integer, so these three numbers are the whole allocator.
+   * Drops existing claims, same as configurePool.
+   */
+  void configureChainBusPool(int base, int width, int count);
+
+  /**
+   * Get the chain bus this (node, link name) pair uses, claiming a slot on
+   * first request. Same contract as poolBufferFor: the same pair always gets
+   * the same bus for the lifetime of the node, and {bus, isNew} says whether
+   * this call is the one that claimed it.
+   *
+   * Returns {-1, false} if the pool is exhausted (concurrent chains x links
+   * per chain) or if the boot script has not been heard from yet.
+   */
+  std::pair<int, bool> poolChainBusFor(int nodeID, const std::string &argName);
+
+  /** Channels per chain-bus slot, or 0 if the pool is unconfigured. */
+  int chainBusWidth() const;
+
+  /** Number of chain-bus slots currently claimed. For diagnostics/tests. */
+  int chainBusesInUse() const;
 
   /**
    * Get (or create) a persistent ID associated with a unique name string.

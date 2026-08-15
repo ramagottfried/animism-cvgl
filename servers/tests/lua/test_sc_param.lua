@@ -41,7 +41,8 @@ function printc(_, msg) print("      [warn] " .. msg) end
 local FakePool = {}
 FakePool.__index = FakePool
 local function newPool()
-    return setmetatable({ slots = {}, next_id = 100, claims = 0 }, FakePool)
+    return setmetatable({ slots = {}, next_id = 100, claims = 0,
+        released = {}, chain_slots = {}, chain_next = 0 }, FakePool)
 end
 function FakePool:poolBufferFor(node_id, arg_name)
     local key = tostring(node_id) .. "/" .. arg_name
@@ -53,6 +54,23 @@ function FakePool:poolBufferFor(node_id, arg_name)
 end
 function FakePool:configurePool() end
 function FakePool:nextID() return 4001 end
+function FakePool:releaseNode(id) table.insert(self.released, id) end
+
+-- Fake chain-bus pool: `bus = base + slot * width`, exactly as the C++ side,
+-- with `limit` so exhaustion can be exercised.
+FakePool.chain_base = 200
+FakePool.chain_width = 2
+FakePool.chain_limit = 3
+function FakePool:poolChainBusFor(node_id, arg_name)
+    local key = tostring(node_id) .. "/" .. arg_name
+    if self.chain_slots[key] then return self.chain_slots[key], false end
+    if self.chain_next >= self.chain_limit then return -1, false end
+    local bus = self.chain_base + self.chain_next * self.chain_width
+    self.chain_next = self.chain_next + 1
+    self.chain_slots[key] = bus
+    return bus, true
+end
+function FakePool:chainBusWidth() return self.chain_width end
 function FakePool:persistentID() return 5001, false end
 function FakePool:voiceGroup() return 1500 end
 function FakePool:groupID(name)
@@ -921,6 +939,213 @@ local n = sc_lib.spawn(newOut(), { def = "anything", args = { whatever = 1 } })
 check("without a manifest, spawn still works", n ~= nil, true)
 
 printc = real_printc
+
+-- ---------------------------------------------------------------------------
+print("=== chains: one group, private buses, nothing half-built ===")
+-- ---------------------------------------------------------------------------
+-- Distinct IDs per call, so the group and its stages can be told apart.
+local function chainPool()
+    local p = newPool()
+    local seq = 7000
+    p.nextID = function() seq = seq + 1; return seq end
+    return p
+end
+
+local function msgs_of(out, pattern)
+    local found = {}
+    for _, m in ipairs(out.msgs) do
+        if m.addr:match(pattern) then table.insert(found, m) end
+    end
+    return found
+end
+
+sc = chainPool()
+local outC = newOut()
+local gid, sids = sc_lib.chain(outC, {
+    group = "fx",
+    stages = {
+        { def = "noiseSynth" },
+        { def = "distortStage" },
+        { def = "distortStage" },
+    },
+})
+
+check("chain returns a group id", gid ~= nil, true)
+check("...and one node id per stage", sids and #sids, 3)
+
+local gnew = msgs_of(outC, "/g_new$")
+check("one /g_new, for the chain's own group", #gnew, 1)
+check("...placed where the caller asked", gnew[1].args[3], 1601)   -- \fx
+check("...under the group id chain returned", gnew[1].args[1], gid)
+
+local snew = msgs_of(outC, "/s_new$")
+check("one /s_new per stage", #snew, 3)
+-- addAction 1 (tail) into the chain's group, in list order: stage N runs after
+-- stage N-1 and so reads what it just wrote, in the same block.
+check("every stage lands in the chain's group", snew[1].args[4], gid)
+check("...at the TAIL, so signal order is list order", snew[1].args[3], 1)
+
+-- The wiring itself: writer's linkOut and reader's `in` are the same bus, and
+-- consecutive links get different buses.
+local function arg_of(msg, name)
+    for i = 5, #msg.args - 1 do
+        if msg.args[i] == name then return msg.args[i + 1] end
+    end
+end
+check("stage 1 writes a link bus", arg_of(snew[1], "linkOut"), 200)
+check("...which stage 2 reads", arg_of(snew[2], "in"), 200)
+check("stage 2 writes the NEXT bus, not the one it reads",
+    arg_of(snew[2], "linkOut"), 202)
+check("...which stage 3 reads", arg_of(snew[3], "in"), 202)
+check("the source reads nothing", arg_of(snew[1], "in"), nil)
+check("the last stage writes no link", arg_of(snew[3], "linkOut"), nil)
+
+-- --- Done actions, by name --------------------------------------------------
+-- A bare 14 in a cue is a number nobody can check. The guard matters more than
+-- the names: `doneAction = nil` from a typo would drop the argument, the synth
+-- would keep its own default of 2, and the chain would simply never end.
+check("done.freeGroup is 14", sc_lib.done.freeGroup, 14)
+check("done.freeSelf is the SynthDef default", sc_lib.done.freeSelf, 2)
+check("done.freeAllInGroup is the one that leaves the group standing",
+    sc_lib.done.freeAllInGroup, 13)
+check("an unknown done name throws rather than returning nil",
+    pcall(function() return sc_lib.done.freeGrp end), false)
+
+-- --- fan-out: one source, one bus, N readers -------------------------------
+-- In.ar does not consume a bus, so a source feeding three effects costs ONE
+-- slot. Getting this wrong -- a bus per reader -- would quarter the pool for
+-- no reason and would still sound identical, so only a count catches it.
+sc = chainPool()
+local outF = newOut()
+local fanG, fanIds = sc_lib.chain(outF, {
+    stages = {
+        { name = "src", def = "noiseSynth" },
+        { def = "distortStage", from = "src" },
+        { def = "distortStage", from = "src" },
+        { def = "distortStage", from = "src" },
+    },
+})
+local fanSnew = msgs_of(outF, "/s_new$")
+check("a fan-out spawns every stage", #fanSnew, 4)
+check("...and claims ONE bus for the shared source", sc.chain_next, 1)
+check("the source writes it", arg_of(fanSnew[1], "linkOut"), 200)
+check("...and all three readers read it", arg_of(fanSnew[2], "in") == 200
+    and arg_of(fanSnew[3], "in") == 200 and arg_of(fanSnew[4], "in") == 200, true)
+check("a reader nobody reads gets no linkOut", arg_of(fanSnew[2], "linkOut"), nil)
+check("named stages are addressable in the returned ids",
+    fanIds.src, fanIds[1])
+
+-- A named stage is not required to be read, and an unnamed one still chains to
+-- its predecessor -- so the two styles mix in one list.
+sc = chainPool()
+local outM = newOut()
+sc_lib.chain(outM, {
+    stages = {
+        { name = "src", def = "noiseSynth" },
+        { def = "distortStage" },                   -- implicit: reads src
+        { def = "distortStage", from = "src" },     -- explicit: also reads src
+    },
+})
+local mixSnew = msgs_of(outM, "/s_new$")
+check("an absent from= still means `the previous stage`",
+    arg_of(mixSnew[2], "in"), 200)
+check("...and mixes with an explicit one on the same bus",
+    arg_of(mixSnew[3], "in"), 200)
+check("which is still one bus", sc.chain_next, 1)
+
+-- `from = false` is a second source in the same group: it reads nothing, so a
+-- group can hold two independent voices sharing one lifetime.
+sc = chainPool()
+local outR = newOut()
+sc_lib.chain(outR, {
+    stages = {
+        { def = "noiseSynth" },
+        { def = "noiseSynth", from = false },
+    },
+})
+local rootSnew = msgs_of(outR, "/s_new$")
+check("from=false reads nothing", arg_of(rootSnew[2], "in"), nil)
+check("...and nothing writes, so no bus is claimed", sc.chain_next, 0)
+
+-- Every malformed stage list is refused BEFORE anything is claimed, so a typo
+-- costs nothing to recover from.
+local function refused(name, stages)
+    sc = chainPool()
+    local out = newOut()
+    local g = sc_lib.chain(out, { stages = stages })
+    check(name, g == nil and #out.msgs == 0 and #sc.released == 0, true)
+end
+refused("a forward reference is refused", {
+    { def = "a", from = 2 },
+    { name = "b", def = "b" },
+})
+refused("a stage reading itself is refused", {
+    { name = "a", def = "a", from = "a" },
+})
+refused("an unknown stage name is refused", {
+    { def = "a" },
+    { def = "b", from = "nope" },
+})
+refused("two stages with one name are refused", {
+    { name = "x", def = "a" },
+    { name = "x", def = "b" },
+})
+
+-- The caller's stage tables are theirs. A cue that reuses one per frame would
+-- otherwise carry a stale `in` from the previous chain into the next.
+local reused = { def = "distortStage", args = { dur = 0.5 } }
+sc = chainPool()
+sc_lib.chain(newOut(), { stages = { { def = "noiseSynth" }, reused } })
+check("chain does not write into the caller's args", reused.args["in"], nil)
+
+-- An exhausted pool must cost nothing at all: no group, no stages, and the
+-- links already claimed handed back.
+sc = chainPool()
+sc.chain_limit = 1
+local outX = newOut()
+local badGid = sc_lib.chain(outX, {
+    stages = { { def = "a" }, { def = "b" }, { def = "c" } },
+})
+check("an exhausted bus pool builds no chain", badGid, nil)
+check("...and emits nothing at all", #outX.msgs, 0)
+check("...and hands the group id back, with its claimed buses",
+    #sc.released, 1)
+
+-- A stage that cannot spawn takes the whole chain with it: a half-built chain
+-- plays unrouted and nothing would ever free its group.
+sc = chainPool()
+local realPool = sc.poolBufferFor
+sc.poolBufferFor = function() return -1, false end
+local outY = newOut()
+local halfGid = sc_lib.chain(outY, {
+    stages = {
+        { def = "noiseSynth" },
+        { def = "distortStage",
+          args = { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 1, 0 } }) } },
+    },
+})
+sc.poolBufferFor = realPool
+check("a stage that cannot spawn fails the chain", halfGid, nil)
+check("...and the group it already made is freed",
+    #msgs_of(outY, "/n_free$"), 1)
+
+-- A one-stage chain is a group with one synth in it and no links at all.
+sc = chainPool()
+local out1 = newOut()
+local soloGid = sc_lib.chain(out1, { stages = { { def = "noiseSynth" } } })
+check("a single-stage chain needs no link bus", soloGid ~= nil, true)
+check("...and claims none", sc.chain_next, 0)
+
+check("chain refuses an empty stage list",
+    sc_lib.chain(newOut(), { stages = {} }), nil)
+
+-- spawnGroup on its own, since a cue may want a group without a chain.
+sc = chainPool()
+local outG = newOut()
+local plainG = sc_lib.spawnGroup(outG, { group = "decode" })
+check("spawnGroup emits /g_new", outG:find("/g_new$") ~= nil, true)
+check("...into the named group", outG:find("/g_new$").args[3], 1602)
+check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 
 -- ---------------------------------------------------------------------------
 print("")

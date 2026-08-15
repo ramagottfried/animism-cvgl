@@ -714,6 +714,30 @@ end
 ---                       which is what you want when you call it deliberately.
 ---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
+--- The two routing buffers fail in a specific, nameable way, from opposite ends
+--- of the signal path -- and both are invisible: the synth starts, the node tree
+--- looks right, and it makes no sound.
+---
+--- The index spaces are NOT the same and that is the trap worth naming here.
+--- `outAmpBuf` is indexed by GAIN SLOT (an auxBus destination or a ~renders
+--- name), which is what `id_bus_defs.mix{}` pads against. `inAmpBuf` is indexed
+--- by ~sends POSITION, so `mix{}` is the wrong builder for it -- one entry out
+--- of step and a level lands on the wrong bus, silently. A persistent node
+--- should declare its levels in ~nodes (`in: ( reverb: 1.0 )`) rather than have
+--- a cue send them at all.
+local SILENT_BUF = {
+    outAmpBuf = {
+        " -- every send amplitude is 0 and this voice is routed nowhere.",
+        " = id_bus_defs.mix{ main = 1.0 }.",
+    },
+    inAmpBuf = {
+        " -- every input gain is 0, so this reads its bus and hears SILENCE.",
+        " indexed by ~sends ORDER (id_bus_defs.sends), NOT by gain slot -- mix{}"
+            .. " is outAmpBuf's index space, not this one. For a persistent node,"
+            .. " declare in: ( <sendName>: 1.0 ) in ~nodes instead.",
+    },
+}
+
 local function check_silent_defaults(def, arg_map)
     local all = load_synth_controls()
     local spec = all and all[def]
@@ -744,12 +768,10 @@ local function check_silent_defaults(def, arg_map)
 
     for _, name in ipairs(buffer_args(spec)) do
         if arg_map[name] == nil and spec[name].default == 0 then
+            local how = SILENT_BUF[name]
             once(name, "'" .. name .. "' was not sent, so it reads buffer 0, the "
-                .. "null buffer" .. (name == "outAmpBuf"
-                    and " -- every send amplitude is 0 and this voice is routed nowhere."
-                    or " (all zeros).")
-                .. " Send " .. name .. (name == "outAmpBuf"
-                    and " = id_bus_defs.mix{ main = 1.0 }." or " = <bufnum>."))
+                .. "null buffer" .. (how and how[1] or " (all zeros).")
+                .. " Send " .. name .. (how and how[2] or " = <bufnum>."))
         end
     end
 end
@@ -1387,6 +1409,306 @@ function M.order(output, id, opts)
     output:add(prefix("/n_order"), add_action, target_id, node_id)
 end
 
+--- SuperCollider's `Done` actions by name, mirroring the class of the same name
+--- (Done.schelp) so a cue and a SynthDef read alike.
+---
+--- These are not numbers to guess at, and the one a chain needs sits between two
+--- that look right and are not:
+---
+---   freeGroup       14  frees the enclosing group and everything in it. This is
+---                       what ends a chain, and the only one that does so
+---                       wherever in the group the ending stage happens to sit.
+---   freeAllInGroup  13  frees the SIBLINGS and leaves the group standing, so
+---                       every chain would leak a group and a bus slot.
+---   freeSelfToHead   7  reaches only the nodes BEFORE it, so a terminal stage
+---                       using it would spare everything downstream.
+---
+--- Measured in tests/sc/test_chain.scd section 4.
+---
+--- An unknown name THROWS rather than returning nil, because nil is the one
+--- wrong answer that stays quiet: `doneAction = nil` drops the argument, the
+--- synth keeps its own default of 2, and the chain simply never ends.
+M.done = setmetatable({
+    none                     = 0,
+    pauseSelf                = 1,
+    freeSelf                 = 2,
+    freeSelfAndPrev          = 3,
+    freeSelfAndNext          = 4,
+    freeSelfAndFreeAllInPrev = 5,
+    freeSelfAndFreeAllInNext = 6,
+    freeSelfToHead           = 7,
+    freeSelfToTail           = 8,
+    freeSelfPausePrev        = 9,
+    freeSelfPauseNext        = 10,
+    freeSelfAndDeepFreePrev  = 11,
+    freeSelfAndDeepFreeNext  = 12,
+    freeAllInGroup           = 13,
+    freeGroup                = 14,
+    freeSelfResumeNext       = 15,
+}, {
+    __index = function(_, key)
+        error("[sc.lua] sc_lib.done has no '" .. tostring(key)
+            .. "'. The names mirror SuperCollider's Done class: freeSelf (2, "
+            .. "the default), freeGroup (14, ends a chain), none, pauseSelf, "
+            .. "freeAllInGroup, freeSelfToHead, ... -- see Done.schelp.", 2)
+    end,
+})
+
+--- Creates an empty group (/g_new).
+---
+--- Deliberately NOT Janitor-registered. The Janitor reclaims a node ID after an
+--- expected duration, and a group has none of its own -- its lifetime is decided
+--- by its children (a stage's doneAction 14) or by an explicit free. Registering
+--- it with any duration would hand its ID and its chain buses back while the
+--- chain was still playing, which is worse than the leak it would prevent. So a
+--- group that nothing frees leaks until the app quits, exactly as a
+--- spawn_persistent voice does: `sc_lib.kill(output, group_id)` is the answer,
+--- and freeing a group frees every node inside it.
+-- @param output (userdata) MapOSC bundle
+-- @param params (table) group/before/after/action, same as spawn, plus:
+--    - node_id (int, optional): use this ID instead of allocating one
+-- @return group_id (int) or nil if before=/after= could not be resolved
+function M.spawnGroup(output, params)
+    params = params or {}
+    local add_action, target_id = resolve_order("spawnGroup", params)
+    if not target_id then return nil end
+
+    local group_id = params.node_id or sc:nextID("group")
+    output:add(prefix("/g_new"), group_id, add_action, target_id)
+    return group_id
+end
+
+--- Says why a chain could not get a bus, distinguishing the two cases -- they
+--- look identical from the cue (chain returns nil) and have nothing in common
+--- as fixes. Width 0 means the app has never been told the pool's geometry.
+---
+--- Module-level, so it fires once per `require`, and cues clear
+--- package.loaded["lib.sc"] on load: one line per cue reload, not one per key
+--- press, and it comes back when you re-save the cue to try again.
+local warned_chain_pool = false
+local function warn_no_chain_pool()
+    if warned_chain_pool then return end
+    warned_chain_pool = true
+
+    local width = (sc and sc.chainBusWidth) and sc:chainBusWidth() or 0
+    if width and width > 0 then
+        printc("red", "[sc.lua] chain: the chain bus pool is exhausted -- every "
+            .. "slot is held by a chain that is still playing. Raise `count` in "
+            .. "the boot script's packChainBusPool, or free some chains: "
+            .. "nothing frees one for you unless a stage carries "
+            .. "sc_lib.done.freeGroup.")
+    else
+        printc("red", "[sc.lua] chain: the app has not been told the chain bus "
+            .. "pool geometry, so no chain can be built. The boot script sends "
+            .. "it as /sc/chainBusPool with /sc/reset, and again in answer to "
+            .. "/getBuffers -- so reboot the SC server, or restart the app, "
+            .. "whichever started first. If it persists, check that the boot "
+            .. "script sets ~chainBusPool from ~serverFramework.packChainBusPool.")
+    end
+end
+
+--- Works out which stage each stage READS, and therefore which stages need an
+--- output bus at all. Shared by nothing else, but kept apart from `chain` so
+--- every way a stage list can be malformed is refused in one place, before a
+--- node ID or a bus has been claimed.
+---
+--- `from` names an EARLIER stage, by its `name` or by its index; absent means
+--- the previous stage (so a plain list is a plain chain); `false` means no
+--- input, for a second source inside one group. Restricting it to earlier
+--- stages is what makes list order a topological order -- a cycle cannot be
+--- written down, and spawning to the tail in list order always puts a reader
+--- after what it reads.
+--- @return table|nil reads, table|nil writes -- reads[i] = index i reads,
+---         writes[j] = true if anything reads j. nil after warning.
+local function resolve_stage_links(stages)
+    local by_name = {}
+    for i, stage in ipairs(stages) do
+        if stage.name ~= nil then
+            if by_name[stage.name] then
+                printc("red", "[sc.lua] chain: two stages are called '"
+                    .. tostring(stage.name) .. "'. A name is how a later stage "
+                    .. "says which one it reads, so it has to pick one of them.")
+                return nil
+            end
+            by_name[stage.name] = i
+        end
+    end
+
+    local reads, writes = {}, {}
+    for i, stage in ipairs(stages) do
+        local from = stage.from
+        local src
+        if from == false then
+            src = nil                      -- a second source: reads nothing
+        elseif from == nil then
+            src = (i > 1) and (i - 1) or nil
+        elseif type(from) == "number" then
+            src = from
+        else
+            src = by_name[from]
+            if not src then
+                printc("red", "[sc.lua] chain: stage " .. i .. " reads '"
+                    .. tostring(from) .. "', which is not the name of any stage. "
+                    .. "Give the stage it reads a `name = \"...\"`.")
+                return nil
+            end
+        end
+
+        if src ~= nil then
+            if src < 1 or src >= i then
+                printc("red", "[sc.lua] chain: stage " .. i .. " reads stage "
+                    .. tostring(src) .. ". A stage may only read one BEFORE it "
+                    .. "-- that is what makes list order execution order, and "
+                    .. "what makes a feedback loop impossible to write down.")
+                return nil
+            end
+            reads[i] = src
+            writes[src] = true
+        end
+    end
+    return reads, writes
+end
+
+--- Assembles several synths into one logical unit: source -> distortion ->
+--- filter, each stage writing the next one's input through a private bus, all
+--- of them inside one freshly-created group.
+---
+--- The group is what makes this one unit rather than N tracked voices. Freeing
+--- it frees every stage; a stage whose phrase was built with `doneAction: 14`
+--- (Done.freeGroup) frees it when that phrase ends, which is how a chain's
+--- lifetime is decided by the audio graph rather than by Lua polling; and the
+--- link buses are pooled against the GROUP, so they come back through the same
+--- /n_end path a voice's buffers do, with nothing group-aware anywhere.
+---
+--- Stages are spawned to the TAIL of the group in list order, so a stage runs
+--- after everything it reads and sees it in the same block. The buses come from
+--- the pool the boot script declared (~chainBusPool, sent as /sc/chainBusPool);
+--- every stage's `\link chans:` must match its width.
+---
+--- NOT ONLY A LINE. `from` lets a stage name which earlier stage it reads, so
+--- one source can feed several effects in parallel -- and that costs ONE bus,
+--- not one per reader, because `In.ar` does not consume a bus:
+---
+---     stages = {
+---         { name = "src", def = "noiseSynth" },
+---         { def = "distortStage", from = "src" },   -- both read \
+---         { def = "distortStage", from = "src" },   -- ...the same bus
+---     }
+---
+--- The two readers share the `chainOut` gain SLOT but have their own outAmpBuf
+--- buffers, so a `mix{}` per stage still sets their levels apart.
+---
+--- The wiring convention is two control names, and it is why nothing here needs
+--- to know anything about a particular def: the writer's `linkOut` (built by
+--- ~synthOutputWrapper's \link offer) and the reader's `in` (built by
+--- ~synthInputWrapper for a numeric `from:`). A stage that names its own
+--- controls opts out of `chain` and wires them by hand.
+---
+--- A source's own renderings still play. `chain` never touches a level -- those
+--- are the cue's, per the rule that an instrument's choices stay at the call
+--- site -- so chaining `noiseSynth` into a distortion and giving BOTH `encoded`
+--- and `chainOut` a level is parallel dry/wet, not a series insert. Zero the
+--- source's own slot for a true insert.
+-- @param output (userdata) MapOSC bundle
+-- @param cfg (table)
+--    - stages (array, required): per stage,
+--         { def=, args=, duration=, name=, from= }.
+--         `name` (string, optional) is how a later stage refers to this one.
+--         `from` (string|int|false, optional) names the EARLIER stage this one
+--         reads; absent = the previous stage, `false` = nothing (a second
+--         source inside the same group).
+--    - group / before / after / action: where the chain's GROUP lands, exactly
+--         as on spawn. Defaults to the voice group.
+-- @return group_id (int), stage_ids (table) -- indexed by position AND by any
+---        `name` a stage was given. nil if the chain could not be built (a
+---        malformed stage list, an exhausted bus pool, an unresolvable
+---        placement, a stage whose buffers could not be served); nothing is
+---        left half-spawned in any of those cases.
+function M.chain(output, cfg)
+    cfg = cfg or {}
+    local stages = cfg.stages
+    if type(stages) ~= "table" or #stages < 1 then
+        printc("red", "[sc.lua] chain: needs stages = { {def=...}, {def=...} }")
+        return nil
+    end
+
+    -- Refused before anything is claimed, so a typo costs nothing to recover.
+    local reads, writes = resolve_stage_links(stages)
+    if not reads then return nil end
+
+    -- The group ID next, because the link buses are claimed AGAINST it, and
+    -- still before /g_new is written, because a pool that cannot serve this
+    -- chain should cost nothing at all -- not a group the bundle then frees.
+    local group_id = sc:nextID("chain")
+
+    -- ONE BUS PER WRITER, not one per adjacent pair. A stage read by three
+    -- others feeds all three off the one bus; a stage nothing reads (the end of
+    -- a line, or a parallel leaf) needs none and gets no linkOut at all.
+    local bus_of = {}
+    for i = 1, #stages do
+        if writes[i] then
+            local bus = sc:poolChainBusFor(group_id, "link" .. i)
+            if not bus or bus < 0 then
+                -- Hands back whatever earlier links already claimed, plus the
+                -- ID. The manager warns too, but only ONCE per process, so by
+                -- the second attempt its message has scrolled away and `chain`
+                -- returning nil is the only symptom left -- which reads as the
+                -- cue being wrong rather than the server never having said how
+                -- wide its bus pool is. Said here once per module load, i.e.
+                -- once per cue reload, which is the rate you actually want.
+                warn_no_chain_pool()
+                sc:releaseNode(group_id)
+                return nil
+            end
+            bus_of[i] = bus
+        end
+    end
+
+    if not M.spawnGroup(output, {
+        node_id = group_id,
+        group   = cfg.group,
+        before  = cfg.before,
+        after   = cfg.after,
+        action  = cfg.action,
+    }) then
+        sc:releaseNode(group_id)
+        return nil
+    end
+
+    local ids = {}
+    for i, stage in ipairs(stages) do
+        -- A shallow copy: `chain` adds two controls and the caller's table is
+        -- theirs, not ours -- a cue that reuses one stage table per frame would
+        -- otherwise accumulate a stale `in` from the previous chain.
+        -- pairs covers the array part too, which is where a spliced
+        -- sc_lib.phrase() result lives.
+        local args = {}
+        for k, v in pairs(stage.args or {}) do args[k] = v end
+        if bus_of[i] then args.linkOut = bus_of[i] end
+        if reads[i] then args["in"] = bus_of[reads[i]] end
+
+        ids[i] = M.spawn(output, {
+            def      = stage.def,
+            args     = args,
+            duration = stage.duration,
+            group    = group_id,
+            action   = 1,   -- tail, so a reader always lands after what it reads
+        })
+        if not ids[i] then
+            -- A half-built chain is worse than none: the stages that did spawn
+            -- would play unrouted, and nothing would ever free the group.
+            printc("red", "[sc.lua] chain: stage " .. i .. " ("
+                .. tostring(stage.def) .. ") could not spawn -- freeing the chain.")
+            output:add(prefix("/n_free"), group_id)
+            sc:releaseNode(group_id)
+            return nil
+        end
+        if stage.name then ids[stage.name] = ids[i] end
+    end
+
+    return group_id, ids
+end
+
 --[[
     USAGE EXAMPLES
     --------------
@@ -1482,6 +1804,52 @@ end
     -- `order` repositions an already-running node -- no rebuild, no gap.
     sc_lib.order(output, "granu_7", { before = "rev_send" })
     sc_lib.order(output, granu_id, { group = "fx", tail = true })
+
+    -- 9. Chains. `chain` assembles several defs into one logical voice: a
+    --    fresh group holds every stage, private buses carry the signal from
+    --    each to the next, and the stages run in list order.
+    --
+    --    Two SynthDef-side controls make this work, and both are generated
+    --    rather than hand-written: a def offering `link: ( sig:, chans: )` to
+    --    ~synthOutputWrapper gets a `linkOut` bus control, and one whose
+    --    ~synthInputWrapper `from:` is a NUMBER rather than a ~sends name gets
+    --    the usual `in`. Both default to -1, "not connected", which reads and
+    --    writes as silence -- so a stage spawned on its own to audition it
+    --    does not arrive at hardware channel 0.
+    local chain_id = sc_lib.chain(output, {
+        group  = "source",
+        stages = {
+            { def = "noiseSynth",   args = { sc_lib.phrase{ dur = 2.0, ... } } },
+            { def = "distortStage", args = { sc_lib.phrase{ dur = 0.4, ... } } },
+        },
+    })
+
+    --    `from` names the earlier stage a stage reads, so one source can feed
+    --    several effects in parallel -- off ONE bus, since In.ar does not
+    --    consume one. Absent means the previous stage; `false` means none.
+    sc_lib.chain(output, {
+        stages = {
+            { name = "src", def = "noiseSynth" },
+            { def = "distortStage", from = "src", args = { ... } },
+            { def = "distortStage", from = "src", args = { ... } },
+        },
+    })
+
+    --    NOTHING FREES A CHAIN AUTOMATICALLY, exactly as with a persistent
+    --    voice. Either kill the group -- which frees every stage in it -- or
+    --    let one stage end it from the server: `sc_lib.done.freeGroup` on a
+    --    stage whose def takes `doneAction` as a control takes the whole chain
+    --    with it when that phrase finishes, which is how a chain's length can
+    --    be a musical property rather than a timer on this side. `sc_lib.done`
+    --    mirrors SuperCollider's Done class and throws on an unknown name,
+    --    because `doneAction = nil` would quietly leave the chain running.
+    sc_lib.kill(output, chain_id)
+
+    --    A chain that could not be built returns nil and emits nothing --
+    --    there is no half-built state to clean up. The reasons are an
+    --    exhausted bus pool (raise the count in the boot script's
+    --    packChainBusPool), an unresolvable before=/after=, or a stage whose
+    --    buffers the pool could not serve.
 ]]
 
 return M

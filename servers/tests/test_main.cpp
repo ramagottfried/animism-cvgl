@@ -510,7 +510,8 @@ bool test_supercollider_pool()
   std::cout << "\n--- Running Test: Buffer Pool Ownership ---" << std::endl;
   bool success = true;
 
-  auto fail = [&success](const std::string &msg) {
+  auto fail = [&success](const std::string &msg)
+  {
     std::cerr << "FAILED: " << msg << std::endl;
     success = false;
   };
@@ -636,6 +637,168 @@ bool test_supercollider_pool()
   return success;
 }
 
+// ---------------------------------------------------------------------------
+// Chain-bus pool ownership.
+//
+// Private buses for runtime synth chains. Same ownership shape as the envelope
+// pool above -- a slot held by one (node, name) pair, released on /n_end -- but
+// with no server round-trip, because a bus is an integer: the whole allocator
+// is `base + slot * width` from the three numbers /sc/chainBusPool carries.
+//
+// The owning node is normally the chain's GROUP, and scsynth sends /n_end for a
+// freed group as it does for a synth (measured, tests/sc/test_chain.scd), which
+// is why nothing here has to be group-aware.
+// ---------------------------------------------------------------------------
+bool test_supercollider_chain_buses()
+{
+  std::cout << "\n--- Running Test: Chain Bus Pool ---" << std::endl;
+  bool success = true;
+
+  auto fail = [&success](const std::string &msg)
+  {
+    std::cerr << "FAILED: " << msg << std::endl;
+    success = false;
+  };
+
+  SuperColliderManager mgr;
+
+  // --- unconfigured degrades cleanly --------------------------------------
+  if (mgr.poolChainBusFor(7001, "link1").first != -1)
+    fail("an unconfigured pool must report -1, not hand out bus 0");
+  if (mgr.chainBusWidth() != 0)
+    fail("an unconfigured pool has no width");
+
+  // --- the boot message configures it -------------------------------------
+  MapOSC boot;
+  boot.addMessage("/sc/chainBusPool", 200, 2, 3);
+  mgr.processInputBundle(boot);
+
+  if (mgr.chainBusWidth() != 2)
+    fail("width should come from /sc/chainBusPool");
+
+  // --- claiming ------------------------------------------------------------
+  auto a1 = mgr.poolChainBusFor(7001, "link1");
+  if (a1.first != 200 || !a1.second)
+    fail("first claim should be base and report isNew; got " + std::to_string(a1.first));
+
+  auto a2 = mgr.poolChainBusFor(7001, "link1");
+  if (a2.first != a1.first)
+    fail("same (node,name) must return the same bus");
+  if (a2.second)
+    fail("a repeat request must report isNew = false");
+
+  auto b1 = mgr.poolChainBusFor(7001, "link2");
+  if (b1.first != 202)
+    fail("the second link of one chain must be a whole width along; got " +
+         std::to_string(b1.first));
+
+  auto c1 = mgr.poolChainBusFor(7002, "link1");
+  if (c1.first != 204)
+    fail("a concurrent chain must not collide; got " + std::to_string(c1.first));
+
+  if (mgr.chainBusesInUse() != 3)
+    fail("expected 3 buses in use, got " + std::to_string(mgr.chainBusesInUse()));
+
+  // --- exhaustion reports rather than recycling ---------------------------
+  if (mgr.poolChainBusFor(7003, "link1").first != -1)
+    fail("an exhausted pool must return -1, not recycle a bus a chain is using");
+  if (mgr.poolChainBusFor(7001, "link1").first != a1.first)
+    fail("a live chain's bus changed after pool exhaustion");
+
+  // --- release on node end ------------------------------------------------
+  // 7001 is a chain group holding two links; ending it frees both. This is the
+  // whole reason the buses are owned by the group rather than by a stage.
+  mgr.onNodeEnd(7001);
+  if (mgr.chainBusesInUse() != 1)
+    fail("onNodeEnd should release both of the chain's buses; got " +
+         std::to_string(mgr.chainBusesInUse()));
+
+  auto reused = mgr.poolChainBusFor(7003, "link1");
+  if (reused.first != 200 && reused.first != 202)
+    fail("a released bus must become available again; got " + std::to_string(reused.first));
+  if (!reused.second)
+    fail("a fresh claim on a released slot must report isNew");
+
+  int before = mgr.chainBusesInUse();
+  mgr.onNodeEnd(7099);
+  if (mgr.chainBusesInUse() != before)
+    fail("ending an unknown node must not change chain-bus occupancy");
+
+  // --- server reset --------------------------------------------------------
+  // The claims are stale; the GEOMETRY is not -- base/width/count are the boot
+  // script's numbers and still true, unlike the envelope pool's bufnum map.
+  mgr.clearAllNodes();
+  if (mgr.chainBusesInUse() != 0)
+    fail("clearAllNodes must release every chain bus");
+  if (mgr.chainBusWidth() != 2)
+    fail("clearAllNodes must NOT forget the pool geometry");
+  if (mgr.poolChainBusFor(7010, "link1").first != 200)
+    fail("the pool must be usable straight after a clear, from the base again");
+
+  // --- a nonsense pool is refused, not half-applied ------------------------
+  MapOSC bad;
+  bad.addMessage("/sc/chainBusPool", 200, 0, 8);
+  mgr.processInputBundle(bad);
+  if (mgr.chainBusWidth() != 2)
+    fail("a zero-width pool message must be ignored, leaving the good one");
+
+  if (success)
+    std::cout << "OK: Chain bus pool works (configure, claim, release, exhaustion)." << std::endl;
+  return success;
+}
+
+// ---------------------------------------------------------------------------
+// Boot-config messages are CONSUMED, and do not reach the cue.
+//
+// Two halves that are easy to get half-right. The manager has to read these
+// (a cue targeting group "fx" needs the name -> ID map; sc_lib.chain needs the
+// pool geometry), and then they must NOT survive into the bundle handed to the
+// cue's update(), or every server boot fires a spurious "osc" tick carrying a
+// config message no cue asked for.
+//
+// The order matters too and is asserted by construction: MainProcess calls
+// processInputBundle first and strips afterwards, so putting an address in the
+// strip list without handling it first would silently discard it.
+// ---------------------------------------------------------------------------
+bool test_supercollider_boot_messages()
+{
+  std::cout << "\n--- Running Test: Boot Config Messages ---" << std::endl;
+  bool success = true;
+
+  auto fail = [&success](const std::string &msg) {
+    std::cerr << "FAILED: " << msg << std::endl;
+    success = false;
+  };
+
+  SuperColliderManager mgr;
+
+  MapOSC bundle;
+  bundle.addMessage("/sc/groups", "fx", 1601, "decode", 1602);
+  bundle.addMessage("/sc/chainBusPool", 200, 2, 8);
+  bundle.addMessage("/myCue/hit", 1); // show data, must survive
+
+  mgr.processInputBundle(bundle);
+
+  if (mgr.groupID("fx") != 1601 || mgr.groupID("decode") != 1602)
+    fail("/sc/groups should fill the name -> ID map");
+  if (mgr.chainBusWidth() != 2)
+    fail("/sc/chainBusPool should configure the pool");
+
+  bool anythingLeft = mgr.stripSCInternalMessages(bundle);
+
+  if (bundle.addressExists("/sc/groups"))
+    fail("/sc/groups must not reach the cue tick");
+  if (bundle.addressExists("/sc/chainBusPool"))
+    fail("/sc/chainBusPool must not reach the cue tick");
+  if (!bundle.addressExists("/myCue/hit"))
+    fail("stripping must leave show data alone");
+  if (!anythingLeft)
+    fail("a bundle still holding show data must report as non-empty");
+
+  if (success)
+    std::cout << "OK: Boot config messages are consumed and stripped." << std::endl;
+  return success;
+}
 
 // ---------------------------------------------------------------------------
 // Pool behaviour across server startup.
@@ -651,12 +814,14 @@ bool test_supercollider_pool_startup()
   std::cout << "\n--- Running Test: Buffer Pool Across Server Startup ---" << std::endl;
   bool success = true;
 
-  auto fail = [&success](const std::string &msg) {
+  auto fail = [&success](const std::string &msg)
+  {
     std::cerr << "FAILED: " << msg << std::endl;
     success = false;
   };
 
-  auto mapSlots = [](SuperColliderManager &m, int from, int to) {
+  auto mapSlots = [](SuperColliderManager &m, int from, int to)
+  {
     for (int slot = from; slot < to; ++slot)
     {
       MapOSC bundle;
@@ -800,6 +965,8 @@ int main()
   all_tests_passed &= test_supercollider_manager();      // Verify SuperColliderManager
   all_tests_passed &= test_supercollider_ffi();          // Verify SC FFI
   all_tests_passed &= test_supercollider_pool();         // Verify buffer pool ownership
+  all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
+  all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
 

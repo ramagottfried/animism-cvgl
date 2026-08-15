@@ -9,13 +9,15 @@ one that simply has not run yet, is invisible to it — which is exactly when yo
 want to know, because you re-enable the block, listen for a change, and hear
 nothing. This reads the source instead.
 
-Compares every literal `spawn` / `spawn_persistent` call against
-proj/<name>/synth_controls.lua, which the SC boot script generates from the
-SynthDefs actually loaded.
+Compares every literal `spawn` / `spawn_persistent` call, and every literal
+stage of a `chain` call, against proj/<name>/synth_controls.lua, which the SC
+boot script generates from the SynthDefs actually loaded.
 
 LIMITS, worth knowing before trusting a clean run:
   - literal tables only. `args` built up dynamically, or a `def` held in a
-    variable, is skipped silently.
+    variable, is skipped silently. This bites hardest on `chain`, where a
+    stage list is exactly the place you factor a repeated stage into a helper
+    — `branch(-60, 100)` has no table to read, so it is not checked.
   - comments are stripped first, so commented-out cue code is not checked.
   - a project with no synth_controls.lua is skipped (boot the server to make it).
   - `phrase_call_keys` finds ONE `sc_lib.phrase{...}` call per `args` block and
@@ -170,6 +172,60 @@ local function spawn_calls(src)
     return calls
 end
 
+--- Every stage table inside a `sc_lib.chain{ stages = { ... } }` call.
+---
+--- Scanned because a chain stage IS a spawn -- `chain` hands each one to
+--- `M.spawn` and its `args` reach /s_new unchanged -- so an argument name the
+--- SynthDef does not have is discarded just as silently there as anywhere else.
+--- Without this, adding `chain` to a cue would take that whole path out of the
+--- check with nothing to say so.
+---
+--- Reported as `fn = "spawn"`, not `"chain"`, because the unset-param advisory
+--- below applies for the same reason it applies to a spawn: a chain stage is a
+--- transient voice, spawned complete, with no later `set_persistent` to drive
+--- it. Only `spawn_persistent` is exempt.
+---
+--- Same literal-only limitation as spawn_calls, and it bites harder here: a
+--- stage list is exactly the place you factor a repeated stage into a helper
+--- (`branch(-60, 100)`), and a stage that arrives from a function call has no
+--- table to read. Those are skipped silently.
+local function chain_calls(src)
+    local calls, pos = {}, 1
+    while true do
+        local s, e = src:find("chain%s*%(", pos)
+        if not s then break end
+        pos = e + 1
+
+        local call = balanced_paren(src, e)
+        if call then
+            local ss = call:find("stages%s*=%s*{")
+            local stages = ss and balanced(call, call:find("{", ss))
+            if stages then
+                -- Walk the top-level braces of the stages list, jumping past
+                -- each whole balanced block -- so an `args = {...}` nested
+                -- inside a stage is never mistaken for a stage of its own.
+                local at = 2
+                while true do
+                    local bs = stages:find("{", at)
+                    if not bs then break end
+                    local block = balanced(stages, bs)
+                    if not block then break end
+                    at = bs + #block
+
+                    local def = block:match('def%s*=%s*"([%w_]+)"')
+                    local as = block:find("args%s*=%s*{")
+                    local args = as and balanced(block, block:find("{", as))
+                    if def and args then
+                        calls[#calls + 1] = { fn = "spawn", def = def, args = args }
+                    end
+                end
+            end
+            pos = s + #call
+        end
+    end
+    return calls
+end
+
 --- SeqLib phrase-param families in a manifest spec, with their defaults.
 --- Mirrors `phrase_params` in lib/sc.lua; duplicated rather than required
 --- because this file deliberately runs without the engine globals lib.sc needs.
@@ -296,7 +352,12 @@ for _, proj in ipairs(projects) do
                     local src = read(dir .. "/" .. file)
                     if src then
                         checked_files = checked_files + 1
-                        for _, call in ipairs(spawn_calls(strip_comments(src))) do
+                        local clean = strip_comments(src)
+                        local all_calls = spawn_calls(clean)
+                        for _, c in ipairs(chain_calls(clean)) do
+                            all_calls[#all_calls + 1] = c
+                        end
+                        for _, call in ipairs(all_calls) do
                             local spec = controls[call.def]
                             if not spec then
                                 fail(file .. ": no SynthDef '" .. call.def .. "' in the manifest")

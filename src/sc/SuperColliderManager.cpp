@@ -286,6 +286,12 @@ void SuperColliderManager::onNodeEnd(int id)
   // arg, and the range guard below would otherwise leak their slots forever.
   releasePoolSlotsLocked(id);
 
+  // Same reasoning, and the same unconditional placement: a chain's buses are
+  // owned by the chain's GROUP, and a group freed by a stage's doneAction 14
+  // gets its own /n_end like any other node. Nothing here is group-aware --
+  // it does not need to be, because the group is just another node ID.
+  releaseChainBusesLocked(id);
+
   if (id < m_minId || id > m_maxId)
     return;
 
@@ -330,8 +336,20 @@ bool SuperColliderManager::stripSCInternalMessages(MapOSC &bundle) const
   // Deliberately NOT stripped: /tr (SendReply triggers) is show data a cue may
   // legitimately want, as is anything the user routes back from sclang.
   static const char *kInternal[] = {
-      "/n_go",         "/n_end", "/n_off", "/n_on",      "/n_move",    "/n_info",
-      "/status.reply", "/done",  "/fail",  "/envBufMap", "/sampleMap", "/sc/reset",
+      "/n_go",
+      "/n_end",
+      "/n_off",
+      "/n_on",
+      "/n_move",
+      "/n_info",
+      "/status.reply",
+      "/done",
+      "/fail",
+      "/envBufMap",
+      "/sampleMap",
+      "/sc/reset",
+      "/sc/groups",
+      "/sc/chainBusPool",
   };
 
   for (const char *addr : kInternal)
@@ -419,6 +437,112 @@ int SuperColliderManager::poolSlotsInUse() const
 {
   std::lock_guard<std::mutex> lock(managerMutex);
   return static_cast<int>(m_poolSlotByNodeArg.size());
+}
+
+void SuperColliderManager::configureChainBusPool(int base, int width, int count)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  if (base < 0 || width <= 0 || count <= 0)
+  {
+    std::cerr << "\033[1;31m[SuperColliderManager] /sc/chainBusPool: base " << base << ", width "
+              << width << ", count " << count << " is not a pool -- ignoring.\033[0m" << std::endl;
+    return;
+  }
+
+  m_chainBusBase = base;
+  m_chainBusWidth = width;
+  m_chainBusCount = count;
+  m_chainBusSlotOwner.assign(count, -1);
+  m_chainBusSlotByNodeArg.clear();
+  m_chainBusArgsByNode.clear();
+  m_warnedChainPoolUnconfigured = false;
+
+  std::cout << "[SuperColliderManager] /sc/chainBusPool: " << count << " slot(s) x " << width
+            << " ch from bus " << base << " (through " << (base + count * width - 1) << ")"
+            << std::endl;
+}
+
+int SuperColliderManager::chainBusWidth() const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  return m_chainBusWidth;
+}
+
+int SuperColliderManager::chainBusesInUse() const
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  return static_cast<int>(m_chainBusSlotByNodeArg.size());
+}
+
+std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std::string &argName)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+
+  // Already claimed by this (node, link): hand back the same bus, so a chain
+  // that is re-pointed mid-flight keeps the plumbing it already has.
+  auto existing = m_chainBusSlotByNodeArg.find({nodeID, argName});
+  if (existing != m_chainBusSlotByNodeArg.end())
+    return {m_chainBusBase + existing->second * m_chainBusWidth, false};
+
+  // The normal state between app launch and server boot, and it self-corrects
+  // the same way the envelope pool does: the boot script sends the three
+  // numbers with /sc/reset, and re-sends them in its /getBuffers responder, so
+  // an app that started SECOND gets them on the next request rather than never.
+  if (m_chainBusBase < 0 || m_chainBusSlotOwner.empty())
+  {
+    if (!m_warnedChainPoolUnconfigured)
+    {
+      m_warnedChainPoolUnconfigured = true;
+      std::cerr << "\033[1;33m[SuperColliderManager] Chain bus pool not configured -- chains are "
+                   "being skipped. It arrives with /sc/reset at server boot, and again in answer "
+                   "to /getBuffers. If this never clears, check that the boot script sets "
+                   "~chainBusPool from packChainBusPool, and that osc.send_port matches sclang's "
+                   "NetAddr.langPort.\033[0m"
+                << std::endl;
+    }
+    return {-1, false};
+  }
+
+  // Linear scan rather than the envelope pool's ring: the pool is small (tens
+  // of slots, not hundreds) and every slot is usable the moment it is free,
+  // there being no per-slot mapping that could be missing.
+  for (int slot = 0; slot < static_cast<int>(m_chainBusSlotOwner.size()); ++slot)
+  {
+    if (m_chainBusSlotOwner[slot] != -1)
+      continue;
+
+    m_chainBusSlotOwner[slot] = nodeID;
+    m_chainBusSlotByNodeArg[{nodeID, argName}] = slot;
+    m_chainBusArgsByNode[nodeID].push_back(argName);
+    return {m_chainBusBase + slot * m_chainBusWidth, true};
+  }
+
+  std::cerr << "\033[1;31m[SuperColliderManager] Chain bus pool exhausted for '" << argName
+            << "' (node " << nodeID << "): " << m_chainBusCount << " slots, all held by live "
+            << "chains. Raise the count in packChainBusPool, or shorten/limit the chains.\033[0m"
+            << std::endl;
+  return {-1, false};
+}
+
+void SuperColliderManager::releaseChainBusesLocked(int id)
+{
+  auto it = m_chainBusArgsByNode.find(id);
+  if (it == m_chainBusArgsByNode.end())
+    return;
+
+  for (const auto &argName : it->second)
+  {
+    auto slotIt = m_chainBusSlotByNodeArg.find({id, argName});
+    if (slotIt == m_chainBusSlotByNodeArg.end())
+      continue;
+
+    int slot = slotIt->second;
+    if (slot >= 0 && slot < static_cast<int>(m_chainBusSlotOwner.size()))
+      m_chainBusSlotOwner[slot] = -1;
+
+    m_chainBusSlotByNodeArg.erase(slotIt);
+  }
+  m_chainBusArgsByNode.erase(it);
 }
 
 void SuperColliderManager::releasePoolSlotsLocked(int id)
@@ -618,6 +742,27 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       setGroupIDs(groups);
       std::cout << "[SuperColliderManager] /sc/groups: " << groups.size()
                 << " named group(s) from the boot script" << std::endl;
+    }
+  }
+
+  // The three numbers the chain-bus allocator is: base, width, count. Derived
+  // by the boot script (above everything ~sends claimed) rather than mirrored
+  // in config.json, for the same reason /sc/reset carries the group list --
+  // a number restated on this side is a number that must match and eventually
+  // will not.
+  if (bundle.addressExists("/sc/chainBusPool"))
+  {
+    const auto &args = bundle.getMap().at("/sc/chainBusPool");
+    if (args.size() >= 3 && args[0].typetag() == 'i' && args[1].typetag() == 'i' &&
+        args[2].typetag() == 'i')
+    {
+      configureChainBusPool(args[0].getInt(), args[1].getInt(), args[2].getInt());
+    }
+    else
+    {
+      std::cerr << "[SuperColliderManager] /sc/chainBusPool: expected 3 integers (base, width, "
+                   "count), got "
+                << args.size() << " argument(s) -- ignoring." << std::endl;
     }
   }
 
@@ -903,6 +1048,13 @@ void SuperColliderManager::clearAllNodes()
   m_droppedBufferArgs = 0;
   std::fill(m_poolSlotOwner.begin(), m_poolSlotOwner.end(), -1);
   m_currentPoolSlot = 0;
+
+  // Same for the chain buses. The pool's GEOMETRY survives, unlike the
+  // envelope pool's bufnum map: base/width/count are the boot script's numbers
+  // and are still true after a voice-group clear -- only the claims are stale.
+  m_chainBusSlotByNodeArg.clear();
+  m_chainBusArgsByNode.clear();
+  std::fill(m_chainBusSlotOwner.begin(), m_chainBusSlotOwner.end(), -1);
 
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
