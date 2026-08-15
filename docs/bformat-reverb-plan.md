@@ -1,12 +1,14 @@
 # B-format reverb — plan brief
 
-> **Status: built, not yet heard.** Everything below is implemented and the SC
-> suite is green (287 assertions), but nothing has been played through it — the
-> reverb has never made a sound. What is verified is structural: defs compile,
-> widths resolve, the routing places what it says it places. Levels, tail
-> length, and whether the direction actually survives the convolution are all
-> still open, and section [Measured](#measured) says which claims rest on
-> measurement and which do not.
+> **Status: built, and it makes sound.** Implemented, SC suite green (289
+> assertions), and a first pass through `proj/sc-dev/breverb-test.lua` on
+> 2026-08-15 confirmed the reverb is audible and behaving. What that first
+> listen did *not* settle: whether the tail genuinely tracks the source's
+> direction across all four azimuths and the sweep, what the levels should be,
+> and whether the tail length suits anything. Section [Measured](#measured) says
+> which claims rest on measurement and which do not — the ACN order in
+> particular is measured from the IR files, not confirmed by ear, and a wrong
+> one rotates and mirrors rather than failing.
 
 A convolution reverb that works **in B-format**: voices send their *encoded*
 signal to it, it convolves each harmonic with the matching IR channel, and its
@@ -140,13 +142,18 @@ mismatch and still loads.
 
 ## Not yet done
 
-- **Nothing has been listened to.** No level has been set by ear; `\bRevSend`
-  gain slots all start at 0, so the reverb is silent until a cue raises one.
-  `proj/sc-dev/breverb-test.lua` is the cue to do it with: keys `1 2 3 4` fire
-  the same burst at 0/90/180/270° **wet only**, `q w e r` fire it dry as a
-  reference, and `s` sweeps one voice right round. If all four wet bursts sound
-  the same the convolution works but the *direction* does not — which is what a
-  wrong ACN order looks like, since it rotates and mirrors rather than failing.
+- **Directionality is not yet confirmed by ear.** `\bRevSend` gain slots all
+  start at 0, so the reverb is silent until a cue raises one, and no level has
+  been chosen. `proj/sc-dev/breverb-test.lua` is the cue for this: `a s d f`
+  fire the same burst at 0/90/180/270° **wet only**, `q w e r` fire it dry as a
+  positional reference, `v` is dry+wet, `z` sweeps one voice right round, `g`
+  is granubuf, `0` toggles the reverb's amp. (Letters, not digits — `1`-`9` are
+  claimed by `keyboard_map.lua` for cue selection and never reach a cue.) If all
+  four wet bursts sound the same the convolution works but the *direction* does
+  not, which is exactly what a wrong ACN order looks like.
+- **granubuf's `\bRevSend` needs one more SC boot** than the commit it landed
+  in: the checked-in `sc_send_map.lua` was generated before that rendering
+  existed, and `mix{}` warns rather than throws on a slot a def does not feed.
 - **All four voices feed it, `granubuf` included.** The "exactly one `~renders`
   entry" limit turned out to be a *lookup* limitation, not a physical one:
   `~renderSlot` took no rendering name, so with several entries it could not say

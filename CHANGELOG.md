@@ -10,9 +10,10 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ## 2026-08-15 — B-format reverb: a lower-order write onto an ambisonic bus, `~nodes` `args:`, PartConv buffers
 
-Implements `docs/bformat-reverb-plan.md`. **Built, not yet heard** — the SC suite is green
-(287 assertions) but nothing has been played through the reverb, and every `\bRevSend` gain slot
-starts at 0, so it is silent until a cue raises one.
+Implements `docs/bformat-reverb-plan.md`. SC suite green (289 assertions), and a first pass through
+`proj/sc-dev/breverb-test.lua` confirmed it makes sound. Not yet confirmed by ear: that the tail
+tracks the source's **direction**, which is the whole point of the design. Every `\bRevSend` gain
+slot starts at 0, so it is silent until a cue raises one.
 
 **A `~renders` entry may now declare `order:` on any method, and a lower order than its destination
 writes a PREFIX of the bus.** This is the mirror of the prefix *read* `~synthInputWrapper` already
