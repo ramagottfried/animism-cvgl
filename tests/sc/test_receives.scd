@@ -200,6 +200,37 @@ s.waitForBoot({
                 "a voice can send there and the signal is dropped");
         }.value;
 
-        ~report.("receives", 16);
+        // ------------------------------------------------------------------
+        // 6. ...and it records WHICH DEF, not only which destination
+        // ------------------------------------------------------------------
+        // `pulled` answers "has anything read this bus", which is what
+        // validateReaders needs. It cannot answer "does THIS def read a bus",
+        // which is what startNodes needs to say a persistent node declaring no
+        // `in:` levels will hear silence -- the mirror of packNodes' `out`
+        // check, and impossible there because packNodes runs before any def has
+        // compiled.
+        {
+            var byDef = nil;
+            ~serverFramework[\pulledBy] = ();
+            SynthDef(\__pulledA, {
+                Out.ar(0, ~serverFramework.routeInput(sends, ( from: [\reverb] )));
+            });
+            SynthDef(\__pulledB, {
+                Out.ar(0, ~serverFramework.routeInput(sends, ( from: [-1], chans: 2 )));
+            });
+            byDef = ~serverFramework[\pulledBy];
+
+            ~ok.("routeInput records the def that read a destination",
+                (byDef[\__pulledA] ? []).indexOfEqual(\reverb).notNil,
+                "got " ++ byDef.asString);
+            ~ok.("...and a def that read only a PRIVATE bus records nothing",
+                (byDef[\__pulledB] ? []).isEmpty,
+                "a chain bus is not a ~sends destination, so a node reading one"
+                ++ " has no `in:` level to declare. got " ++ byDef.asString);
+            ~ok.("...and a def that read nothing has no entry at all",
+                byDef[\__neverBuilt].isNil, byDef.asString);
+        }.value;
+
+        ~report.("receives", 19);
     };
 });

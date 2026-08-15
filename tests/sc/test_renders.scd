@@ -169,10 +169,27 @@ s.waitForBoot({
                 ( sig: DC.ar(0.1), pos:  22.5 ) ] ) }) == ["main->ambi"],
             "sineSlider's two detuned oscillators, each at its own azimuth");
 
-        ~ok.("a def can place its own signal and offer it as \\placed",
-            buildDef.(\voice, { ( placed: ( main: DC.ar(0.1) ! 16 ) ) })
+        // A def that placed its own signal offers an ordinary `render` with no
+        // `pos`. What marks it is having asked ~renderSlot for the geometry --
+        // recorded in `placedBy` -- so nothing is written twice and there is no
+        // second offer key. Simulated here by setting the record directly; the
+        // real call needs ~renders/~sends as environment variables.
+        {
+            var selfPlaced;
+            ~serverFramework.placedBy[\voice] = \main;
+            selfPlaced = buildDef.(\voice,
+                { ( render: ( sig: DC.ar(0.1) ! 16 ) ) });
+            ~serverFramework.placedBy = ();
+            ~ok.("a def that placed its own signal has it written through",
+                selfPlaced == ["main->ambi"],
+                "granubuf applies gains per grain, inside the granulator, so"
+                ++ " the encode must not run again. got " ++ selfPlaced.asString);
+        }.value;
+
+        ~ok.("...and without the record, the same offer IS placed",
+            buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) })
                 == ["main->ambi"],
-            "granubuf applies gains per grain, inside the granulator");
+            "which is what makes the record the thing that decides");
 
         // ------------------------------------------------------------------
         // 3. Everything that can be wrong, caught while the def compiles
@@ -222,7 +239,7 @@ s.waitForBoot({
 
             // Widths still have to agree; adaptWidth is the one place that rule
             // lives, and it names the RENDERING rather than an offer key.
-            wide = ( voice: [( name: \main, to: \ambi )] );  // no method: write through
+            wide = ( voice: [( name: \main, method: \direct, to: \ambi )] );
             wrongWidth = buildErr.(\voice, { ( render: ( sig: DC.ar(0.1) ! 4 ) ) },
                 nil, wide);
             ~ok.("a write-through of the wrong width names both sides",
@@ -235,9 +252,47 @@ s.waitForBoot({
                 ++ " 0..3 of this same bus. got " ++ wrongWidth);
 
             badKey = buildErr.(\voice, { ( main: DC.ar(0.1) ) });
-            ~ok.("an offer key that is not aux/render/placed is rejected",
+            ~ok.("an offer key that is not aux/render/link is rejected",
                 badKey.contains("not one of"),
                 "a def no longer names its destination. got " ++ badKey);
+
+            // A MISSING method is now an error, where it used to mean \direct
+            // silently -- the one field in the map whose absence carried
+            // behaviour instead of throwing.
+            {
+                var noMethod = buildErr.(\voice,
+                    { ( render: ( sig: DC.ar(0.1) ) ) },
+                    nil, ( voice: [( name: \main, to: \ambi )] ));
+                ~ok.("a rendering that does not say HOW it gets there",
+                    noMethod.contains("no `method`"),
+                    "say \\direct rather than leaving it out. got " ++ noMethod);
+                ~ok.("...and the message offers \\direct by name",
+                    noMethod.contains("direct"), noMethod);
+            }.value;
+
+            // \direct places nothing, so the two things a panning method
+            // demands are exactly the two it must NOT demand.
+            {
+                // buildDef, not build: `build` auto-names the def __sdN, and
+                // routeRenders looks its renderings up BY DEF NAME, so an rmap
+                // keyed \voice would find nothing.
+                var direct = buildDef.(\voice, { ( render: ( sig: DC.ar(0.1) ! 16 ) ) },
+                    nil, ( voice: [( name: \main, method: \direct, to: \ambi )] ));
+                ~ok.("\\direct needs no `pos` on the offered source",
+                    direct == ["main->ambi"],
+                    "there is nothing to place, so a position would be a value"
+                    ++ " nothing reads. got " ++ direct.asString);
+            }.value;
+
+            {
+                var directNoGeom = buildErr.(\voice,
+                    { ( render: ( sig: DC.ar(0.1) ! 16 ) ) },
+                    nil, ( voice: [( name: \main, method: \direct, to: \ambi )] ));
+                ~ok.("...and no `speakers:` or `order:` either",
+                    directNoGeom == "nil",
+                    "a method with no `needs` resolves no geometry. got "
+                    ++ directNoGeom);
+            }.value;
         }.value;
 
         // ------------------------------------------------------------------
@@ -267,8 +322,10 @@ s.waitForBoot({
             // The exception, and it is honest about being one: a def that placed
             // its own signal has no pre-pan point left, so the level multiplies
             // the array it produced.
+            ~serverFramework.placedBy[\voice] = \main;
             placed = gainConsumers.(\voice,
-                { ( placed: ( main: DC.ar(0.1) ! 16 ) ) });
+                { ( render: ( sig: DC.ar(0.1) ! 16 ) ) });
+            ~serverFramework.placedBy = ();
             ~ok.("a def that placed its own signal pays the per-channel multiply",
                 placed == 16,
                 "there is no panner left to fold into. got " ++ placed);
@@ -287,6 +344,6 @@ s.waitForBoot({
                 ++ " piece; each instance still has its own buffer");
         }.value;
 
-        ~report.("renders", 23);
+        ~report.("renders", 28);
     };
 });

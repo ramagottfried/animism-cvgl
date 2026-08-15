@@ -198,20 +198,40 @@ s.waitForBoot({
             };
             var nowhere, dup, noName, orphans;
 
-            nowhere = bad.(( voice: [( name: \a, to: \nowhere )] ), [\voice]);
+            // \direct throughout: every entry must say HOW it gets there, so
+            // these cases have to be valid in that respect to reach the fault
+            // each one is actually about.
+            nowhere = bad.(( voice: [( name: \a, method: \direct, to: \nowhere )] ),
+                [\voice]);
             ~ok.("a rendering writing to a destination that does not exist",
                 nowhere.contains("not a ~sends destination"), nowhere);
 
-            dup = bad.(( voice: [( name: \a, to: \ambi ), ( name: \a, to: \mainOut )] ),
+            dup = bad.(( voice: [( name: \a, method: \direct, to: \ambi ),
+                                 ( name: \a, method: \direct, to: \mainOut )] ),
                 [\voice]);
             ~ok.("two renderings of one def sharing a name",
                 dup.contains("two renderings"),
                 "the name is a gain slot, so the second would take the first"
                 ++ " one's level. got " ++ dup);
 
-            noName = bad.(( voice: [( to: \ambi )] ), [\voice]);
+            noName = bad.(( voice: [( method: \direct, to: \ambi )] ), [\voice]);
             ~ok.("a rendering that does not name itself",
                 noName.contains("no `name`"), noName);
+
+            {
+                var noMethod = bad.(( voice: [( name: \a, to: \ambi )] ), [\voice]);
+                ~ok.("...or say how it gets there",
+                    noMethod.contains("no `method`"),
+                    "caught at BOOT, from the config, rather than when the def"
+                    ++ " happens to compile. got " ++ noMethod);
+            }.value;
+
+            {
+                var badMethod = bad.(( voice: [( name: \a, method: \pan2,
+                    to: \ambi )] ), [\voice]);
+                ~ok.("...with a method that exists",
+                    badMethod.contains("which is not one of"), badMethod);
+            }.value;
 
             // WARNS rather than throwing: declaring the rendering before adding
             // the def to ~synthList is a normal state while building.
@@ -261,6 +281,6 @@ s.waitForBoot({
             File.delete(path);
         }.value;
 
-        ~report.("bus map", 25);
+        ~report.("bus map", 27);
     };
 });
