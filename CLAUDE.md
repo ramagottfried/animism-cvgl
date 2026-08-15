@@ -23,6 +23,26 @@ leaving some on the old convention "for now." If a genuine compatibility need sh
 consumer, a format still in the wild, a partial migration that has to ship before the rest is
 ready), say so in one or two sentences and wait rather than building it preemptively.
 
+### When existing code is in the way, ASK whether to break it
+
+The corollary, and the more expensive half. On finding that some existing mechanism blocks a
+clean change, **stop and ask whether that mechanism can be changed or deleted** — do not
+reason your way to a workaround that preserves it. Almost everything here is proof-of-concept:
+it exists because it was written, not because it was agreed, and much of it has never been
+approved at all. "This is load-bearing" is a claim about the code as it happens to be, never a
+reason on its own.
+
+Measured on 2026-08-15: implementing `docs/direct-render-method-design.md`, the `\placed`
+offer key turned out to block dropping `\placed` — `~renderSlot` reads the method off the
+`~renders` entry, so granubuf could not route through `\direct`. That produced a long
+write-up arguing the doc was wrong and `\placed` had to stay, plus code, tests and docs
+built around keeping it. The answer was "I never approved `\placed` in the first place" —
+change it. One question would have replaced all of it.
+
+The shape to follow: name the blocker in a sentence, say what breaking it would cost (which
+files move, what has to be re-tested), and wait. Prefer changing everything to the new shape
+over threading a path around the old one.
+
 ## Git
 
 The active branch is `master`, not `main` — despite `main` being the GitHub default branch and
@@ -238,6 +258,12 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   with no error anywhere. `Buffer.sendCollection(server, values)` does both in one message. This
   bit the buffer whose entire job was to hold non-zero defaults, and only a test that read the
   contents back caught it.
+- **`SynthDef` DROPS every UGen nothing consumes.** A def body that only *returns* a signal builds
+  with those UGens gone, which matters whenever a test asserts on a def's STRUCTURE rather than its
+  sound: counting `Index` UGens to check whether a gain was applied reads 0 for the applied and the
+  unapplied case alike, and passes for the wrong reason. Wrap the body in an `Out.ar` before
+  inspecting `def.children` — `tests/sc/test_chain.scd`'s `countIndex` says so at the call site.
+  Measured.
 - **A trailing decimal point is not a valid sclang float.** `0.` is legal in Python and C and
   makes sclang reject the *entire file* with `syntax error, unexpected ','` pointing at a line
   that looks fine. It matters because generators produce it: numpy's
@@ -528,25 +554,64 @@ Rules when writing cue code:
   // in the boot script
   ~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
   ```
+  Every `~renders` entry states a **`method:`** — required, and `\direct` is the name for "already
+  shaped for its destination, write it through". A missing one used to mean that silently and now
+  throws, at boot (`validateRenders`) and at build time. `\direct` declares no `needs`, so it
+  resolves no geometry and demands no `pos`. A def that places its own signal is **not** `\direct`:
+  its entry still names the real method, because `~renderSlot` reads it for the per-grain gains and
+  the aux-tap choice, and that CALL is what marks the def (recorded in `~serverFramework.placedBy`,
+  so `routeRenders` writes the signal through instead of placing it twice).
   Three offer keys and no others. **`aux`** is the unplaced source and reaches every
   `auxBus: true` destination — one channel or an array, and a def **opts out of the effect
   sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`render`** is
   `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
-  addition because every method is linear. **`placed`** is `( <renderName>: signal )` for a def
-  that did the placing itself — `granubuf` alone, which applies gains per grain inside the
-  granulator and asks `~renderSlot.()` for its width, its gains, and `auxTap` (W for an encode,
-  the channel sum for speaker gains). A def that places its own signal may have exactly **one**
-  render entry. Gains fold in **ahead of the panner**: one multiply per sub-source, not per output
-  channel. `tests/sc/test_renders.scd`.
+  addition because every method is linear. A def that did the placing ITSELF offers a `render` with
+  no `pos:` — `granubuf` alone, which applies gains per grain inside the granulator and asks
+  `~renderSlot.()` for its width, its gains, and `auxTap` (W for an encode, the channel sum for
+  speaker gains); that call is what marks it, so nothing is placed twice, and it may have exactly
+  **one** render entry. **`link`** is `( sig:, chans:, to: )` — a chain link: one direct write to a private
+  bus with **no gain slot and no `~renders` entry**, because it is plumbing between two halves of
+  one instrument rather than a rendering a cue should be able to level. `chans:` is required (no
+  `~sends` entry behind a chain bus states a width) and `to:` defaults to a generated `\linkOut`.
+  Gains fold in **ahead of the panner**: one multiply per sub-source, not per output
+  channel. `tests/sc/test_renders.scd`, `tests/sc/test_chain.scd`.
+- **A chain is one group, and nothing frees it for you.** `sc_lib.chain(output, { stages = {...} })`
+  spawns each stage to the tail of one fresh group (list order = execution order) and wires them
+  with pooled private buses: the writer's generated `linkOut`, the reader's generated `in`. A stage's
+  `from` names the EARLIER stage it reads (by `name` or index), so one source can feed several
+  effects in parallel for **one** bus — `In.ar` does not consume a bus, and buses are allocated per
+  writer-that-is-read, not per pair. Absent means the previous stage; `false` means no input.
+  Earlier-only is what makes list order a topological order, so a feedback loop cannot be written
+  down. `chain` never touches a level, so a source whose own rendering still has one gives parallel
+  dry/wet rather than a series insert — zero it for an insert. `proj/sc-dev/chain-test.lua` has both
+  shapes. Both link controls default to bus **-1**, "not connected", which reads and writes as
+  silence — bus 0 is hardware output 0, so an unwired stage would otherwise arrive at a speaker
+  unplaced, or read the mains back into itself. The pool is
+  `~serverFramework.packChainBusPool(sends, width, count, server)` in the boot script, derived above
+  everything `~sends` claimed and sent to the app as `/sc/chainBusPool`; the buses are owned against
+  the GROUP, so freeing it hands them back through the ordinary `/n_end` path. End a chain with
+  `sc_lib.kill(output, group_id)` or set one stage's `doneAction` to `sc_lib.done.freeGroup` (14 —
+  **not** 7, which reaches only the nodes before it, and not 13, which frees the siblings and leaves
+  the group behind). **Never write the number**: `sc_lib.done` mirrors SuperCollider's `Done` class
+  by name and throws on an unknown one, because a nil would drop the argument and quietly leave the
+  chain running. Make `doneAction` a CONTROL in the def, never the constant — baked in, every
+  instance ends its chain, so a three-stage chain lives only as long as its shortest phrase. A chain
+  that cannot be built emits nothing at all. `docs/synth-chaining-plan.md`.
 - **A def names the bus it READS the same way.** `~synthInputWrapper.value(( from: [\reverb] ))`
-  takes `~sends` names only. The bus becomes an `in` control defaulting to that destination — so a
+  takes `~sends` names, or a NUMBER for a private chain bus (which then needs `chans:` and takes no
+  `inAmpBuf` gain). The bus becomes an `in` control defaulting to that destination — so a
   spawned filter is pointed at spawn time and can be moved live — while the **width bakes in**,
   because `In.ar`'s numChannels must be a build-time literal though its bus may be a UGen
   (measured). `chans:` or `order:` read a **prefix**: `order: 1` off the order-3 bus is channels
   0..3, which is how a lower-order effect works with no second encoder. **Input gains default to
-  1**, via an all-ones buffer rather than bufnum 0 — zero is right for a *sender* and wrong for a
-  *reader*, and the reverb is a persistent node no cue ever sets gains for. There is no `reader:`
+  0**, not 1: `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does, so a
+  reader nothing has given a level is SILENT. A persistent node declares one in `~nodes`
+  (`in: ( reverb: 1.0 )`); a cue-spawned reader must send `inAmpBuf` itself. An all-ones default
+  existed for one stage and was removed on purpose — a level belongs where the node is declared,
+  not in a default that quietly makes an unset buffer audible. If you find a doc claiming
+  otherwise it predates that: the authority is `tests/sc/test_receives.scd` and the "what is
+  actually true" table at the top of `docs/sc-routing-plan.md`. There is no `reader:`
   on a `~sends` entry: `routeInput` records what it read as each def compiles, so
   `validateReaders` runs after `~reloadSynths` and observes rather than trusts.
   `tests/sc/test_receives.scd`.

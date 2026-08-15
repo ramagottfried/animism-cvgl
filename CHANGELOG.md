@@ -8,6 +8,166 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-15 — `method:` is required on every `~renders` entry; new `\direct`; `\placed` gone
+
+Implements `docs/direct-render-method-design.md`.
+
+**`method:` was the one field in the routing config whose ABSENCE carried behavior.** A `~renders`
+entry with no `method:` silently took a sum-and-gain write-through path, while every other required
+field (`name`, `to`, `chans`, `speakers`, `order`) throws with a specific message. It now throws
+too, and **`\direct`** is the explicit name for what the absence used to mean: a signal already
+shaped for its destination, written through at its gain. Checked in two places on purpose —
+`validateRenders` at **boot**, from the config, before any def compiles; `routeRenders` at build
+time, for a map that never went through validation.
+
+`\direct` is a real `renderMethods` entry with a passthrough `sig` and **no `needs`**, rather than a
+marker the dispatcher special-cases: `needs` absent means "places nothing", so the geometry
+resolution and the `pos`-required check are guarded on it and `\direct` goes down the same dispatch
+line as `hoa` and `vbap`. That removes a branch from `routeRenders` rather than adding one.
+
+**`\placed` is gone — offer keys are now `\aux`, `\render`, `\link`.** A def that places its own
+signal (granubuf, which applies gains per grain *inside* the granulator where a panner on the output
+cannot reach) offers an ordinary `render` with no `pos:`. What marks it is that it asked
+`~renderSlot` for the geometry — that call now records the def in `~serverFramework.placedBy`, and
+`routeRenders` writes its signal through at the render's gain instead of placing it a second time.
+Observed rather than declared, like `pulled`/`fedSlots`/`pulledBy`, and cleared by a full
+`~reloadSynths`.
+
+Note this is **not** `\direct`: such an entry still names the real method (`method: \hoa, order: 3`),
+because that is exactly what `~renderSlot` hands back — `method[\gains]` for the per-grain gains and
+`method[\needs]` to choose harmonic 0 (W) over the channel sum for the reconstructed aux tap
+(`probe_hoa_w.scd`). `\direct` means there is no method to apply; `~renderSlot` means there is one
+and the def already applied it. The def gets simpler either way: it no longer builds an Event keyed
+by a rendering name the config had just handed it.
+
+**Migration:** none for project config — every `~renders` entry in `proj/sc-dev/start_sc_server.scd`
+already named a method. `synths/granubuf.scd` swaps `placed:` for `render: ( sig: )`. Test fixtures
+that relied on the implicit path now say `method: \direct` (`test_renders.scd` +5 assertions,
+`test_sends.scd` +2, `test_chain.scd`'s fixture).
+
+## 2026-08-15 — a persistent node that reads a bus and declares no `in:` is now reported
+
+**`routeInput` records which DEF read a destination**, in `~serverFramework.pulledBy`, alongside the
+existing flat `pulled` set — the same shape `routeRenders` already uses for `fedSlots`, cleared by a
+full `~reloadSynths`. `pulled` answers "has anything read this bus" (what `validateReaders` needs);
+it cannot answer "does *this* def read a bus", which is what the new check needs.
+
+**`startNodes` warns** when a `~nodes` entry whose def does `In.ar` declares no `in:` levels: with
+`inAmpBuf` defaulting to bufnum 0, that node hears silence, and nothing said so — the node starts,
+the tree looks right, and the bus it reads is full of signal it multiplies by zero. This is the
+mirror of the `out:` check `packNodes` already does, and it has to live in `startNodes` because
+whether a def reads a bus is decided in the def body: `packNodes` runs before any def has compiled.
+Warns rather than throws, like `validateReaders` — declaring a node before wiring its levels is
+normal while building.
+
+**`sc_lib`'s unset-buffer warning now names `inAmpBuf`'s consequence** ("every input gain is 0, so
+this reads its bus and hears SILENCE") instead of the generic "(all zeros)". It deliberately does
+**not** point at `id_bus_defs.mix{}`: that pads against the GAIN SLOT order for `outAmpBuf`, while
+`inAmpBuf` is indexed by `~sends` POSITION. Using the wrong builder lands a level on the wrong bus
+silently, which is the whole class of bug the generated map exists to stop.
+
+**Docs corrected, no behavior change.** `ARCHITECTURE.md`, `CLAUDE.md` and `ServerFramework.scd`'s
+`packNodes` docstring all claimed input gains default to **1** via an all-ones buffer. They default
+to **0**. `allocOnesBuffer` was removed deliberately on 2026-08-13 (`00675e1`) once `~nodes` gave a
+node somewhere to declare `in:` levels — "a level belongs where the node is declared, not in a
+default that quietly makes an unset buffer audible". `docs/sc-routing-plan.md` already recorded this
+in its "what is actually true" table; the three stale spots were written from the superseded Stage 2
+note. `tests/sc/test_receives.scd` is the authority and has asserted the real behavior throughout.
+
+## 2026-08-15 — runtime synth chains: `sc_lib.chain`, the `\link` offer, a chain-bus pool
+
+Implements `docs/synth-chaining-plan.md`. A cue can now assemble several SynthDefs into one
+logical voice at spawn time — source → distortion → filter — with private buses between the
+stages, one group owning the whole thing, and a lifetime the audio graph decides.
+
+**New: `sc_lib.chain(output, cfg)`.** `cfg.stages` is a list of `{ def=, args=, duration=, name=,
+from= }` in SIGNAL order; `group`/`before`/`after`/`action` place the chain's group exactly as on
+`spawn`. Returns `group_id, stage_ids` (indexed by position **and** by any `name` a stage was
+given), or `nil`. Every stage is spawned to the TAIL of one fresh group, so list order is execution
+order and a stage reads what it needs in the same block. Failure is all-or-nothing: a malformed
+stage list, an exhausted bus pool, an unresolvable `before=`/`after=`, or a stage whose buffers the
+pool cannot serve leaves **nothing** in the bundle and hands back the group ID and every bus
+already claimed. `sc_lib.spawnGroup(output, params)` is the bare `/g_new` underneath, also new,
+for a cue that wants a group without a chain.
+
+**A chain is not only a line.** `from` names the EARLIER stage a stage reads — by `name` or index —
+so one source can feed several effects in parallel. That costs **one** bus, not one per reader,
+because `In.ar` does not consume a bus; buses are allocated per *writer that someone reads*, so a
+leaf gets no `linkOut` at all. Absent `from` means the previous stage (a plain list is still a
+plain chain); `from = false` means no input, for a second source sharing one group's lifetime.
+Restricting `from` to earlier stages makes list order a topological order — a feedback loop cannot
+be written down, and spawning to the tail always lands a reader after what it reads. Parallel
+readers share a gain *slot number* but have their own `outAmpBuf` buffers, so `mix{}` per stage
+still sets their levels apart.
+
+**`chain` never touches a level.** Those are the cue's, per the rule that an instrument's choices
+stay at the call site — so chaining a source into an effect and giving both the source's own
+rendering and the effect's a level is parallel dry/wet, not a series insert. Zero the source's own
+slot (`outAmpBuf = id_bus_defs.mix{}`) for a true insert. `proj/sc-dev/chain-test.lua` is a worked
+example of both shapes, on keys `c` (series), `v` (fan-out) and `b` (kill).
+
+**Nothing frees a chain automatically**, the same rule as a persistent voice. Either
+`sc_lib.kill(output, group_id)` — freeing a group frees every node in it — or let one stage end it
+from the server: `~phraseLib.phrase` now takes `doneAction:`, and a stage set to
+`sc_lib.done.freeGroup` takes the whole chain with it when its phrase finishes. The default is
+unchanged at 2, so no existing def is affected. **New: `sc_lib.done`**, mirroring SuperCollider's
+`Done` class by name so a cue and a SynthDef read alike, and throwing on an unknown name — nil is
+the one wrong answer that stays quiet, since `doneAction = nil` drops the argument and leaves the
+chain running. Not 7 and not 13, despite the plan doc originally saying 7:
+7 is `freeSelfToHead` (only the nodes *before* it) and 13 is `freeAllInGroup` (frees the siblings,
+leaves the group behind, so every chain would leak a group and a bus slot). Measured in
+`tests/sc/test_chain.scd`, which also confirms scsynth sends `/n_end` for every child of a freed
+group **and for the group node itself** — the whole client-side design rests on that.
+
+**New SynthDef contract, both directions.** `~synthOutputWrapper` takes a fourth offer key,
+`link: ( sig:, chans:, to: )` — one direct write to a private bus, with **no gain slot and no
+`~renders` entry**, because a link is plumbing rather than a rendering and a level between two
+halves of one instrument is not something a cue should be able to set. `chans:` is required (there
+is no `~sends` entry behind a chain bus to read a width from) and `adaptWidth` applies as usual, so
+a mono stage fills the pool width and a mismatched one throws while the def compiles. On the read
+side, `~synthInputWrapper`'s `from:` now accepts a **number** as well as a `~sends` name: a private
+bus, needing `chans:` and taking no `inAmpBuf` gain.
+
+**Both ends default to bus -1, "not connected", and read/write as silence.** Bus 0 is hardware
+output 0, so the alternative was a stage auditioned on its own arriving at a speaker unplaced and
+ungained, or reading the main outs back into itself. `~serverFramework.linkWrite`/`linkRead` clamp
+the index and mute the signal, which costs one comparison and one multiply and cannot be done as a
+build-time branch because the bus is a control. Setting either control back to -1 disconnects a
+running stage.
+
+**New: the chain-bus pool.** `~serverFramework.packChainBusPool(sends, width, count, server)` in
+the boot script, after `packSends`, derives `base` above everything `~sends` claimed and throws if
+the pool would run past `numAudioBusChannels`. The three numbers ride to the app as
+`/sc/chainBusPool` alongside `/sc/reset` **and are re-sent in the `/getBuffers` responder**, the
+same handshake the envelope-buffer map uses — the server is started by hand, so an app that
+launched *after* it would otherwise never hear them and every `sc_lib.chain` would silently refuse.
+`~chainBusPool` is therefore a declared `\optional` row in `~serverFramework.requirements`.
+**`/sc/groups` now rides the same handshake**, having had the identical bug since it was added: an
+app that started second got `sc:groupID(name) == -1` for everything, so every `group:` a cue named
+resolved silently to the voice group instead. Both are now also stripped from the bundle handed to
+a cue's `update()` — `/sc/groups` was reaching it, firing a spurious `"osc"` tick on every server
+boot. `SuperColliderManager` does the rest client-side —
+`bus = base + slot * width`, no server allocation, ownership tracked exactly as the envelope-buffer
+pool tracks `(node, arg) → slot`. New FFI: `sc:poolChainBusFor(nodeID, name)`, `sc:chainBusWidth()`,
+`sc:chainBusesInUse()`. A chain's buses are owned by its **group**, so `onNodeEnd` releases them
+with no group-aware bookkeeping anywhere; `clearAllNodes` drops the claims but keeps the geometry,
+which is still the boot script's truth after a voice-group clear.
+
+**New def `synths/distortStage.scd`**, and `noiseSynth` gained a `link` offer so a chain has
+something to start with. `distortStage` also offers an ordinary `render`, whose gain starts at 0
+(the null buffer), so a MIDDLE stage costs nothing by offering one and which stage of a chain you
+hear stays a cue's `mix{}` choice. Its `doneAction` is a **control**, not the constant 14: baking
+the constant in would make every instance end its chain, so a three-stage chain would live only as
+long as its shortest phrase and a fan-out would be killed by whichever leaf finished first. It
+defaults to 2 (frees itself) and the cue sets 14 on the one stage whose ending should take the
+chain with it. Measured that `EnvGen` reads a control-valued `doneAction` exactly as it reads a
+literal (`tests/sc/test_chain.scd` §5).
+
+**`test_cue_args.lua` now scans `chain` stages**, since a chain stage is a spawn like any other and
+its `args` reach `/s_new` unchanged. Same literal-only limitation as `spawn`, and it bites harder
+here — a stage list is exactly where you factor a repeated stage into a helper, and a stage arriving
+from a function call has no table to read.
+
 ## 2026-08-14 — `PhraseLib`/`Param`/`sc_lib.phrase`: three renames, `Env` merged into `Param`
 
 Implements `docs/phrase-param-design.md`, which supersedes `docs/macroParams-design.md`.
@@ -1955,6 +2115,40 @@ Roughly in priority order within each group. Items resolved by the
 12. **Give the other lib modules the same treatment.** `ScalePlayer`,
    `RandomWalk`, `WFS`, and `KeyboardTracker` have no examples and haven't been
    reviewed for composability.
+
+### Open after the 2026-08-15 routing/chaining work
+
+13. **`~sends[\lpMoog]` is `chans: 1`, which BREAKS THE BOOT.** `sineSlider`
+   offers a 2-channel aux tap (two detuned oscillators, kept decorrelated for
+   `FreeVerb2`), and an aux tap is one signal written to *every* `auxBus`
+   destination — so the narrowest aux bus constrains every def. Measured:
+   `\aux is 2 channels, but bus \lpMoog is 1 wide`. Either put it back to 2
+   (`lpMoog` folds to mono internally regardless), or make `sineSlider`'s tap
+   mono and accept a correlated reverb feed. Flagged in the boot script too.
+14. **Nothing has been heard yet.** Everything from this work is verified by
+   test and by build-time probe; no chain, no `distortStage`, no `lpMoog` and no
+   `\direct` rendering has been listened to. `proj/sc-dev/chain-test.lua` is the
+   way in (`c` series, `v` fan-out, `b` kill).
+15. **Should `adaptWidth` fold N→1?** Today it widens a mono source to any bus
+   and throws on every other mismatch, which is what couples all `auxBus` widths
+   together (item 13). Folding down is well defined and would let each aux
+   destination pick its own width — but it weakens the guard that catches "this
+   was rendered for the wrong array", and `adaptWidth` is shared with the placed
+   -render path where an exact match is the point. Would need to be opt-in per
+   call site. Raised, not taken.
+16. **The example boot script documents chains but demonstrates none.**
+   `~chainBusPool` is explained in `start_sc_server_example.scd`, but its
+   `~synthList` has no chain-capable def, so nothing there shows `\link` or a
+   `from:` bus in use. Adding `distortStage` plus a `~renders` entry would close
+   it.
+17. **B-format reverb** — `synths/bformatReverb.scd` is a sketch that will not
+   build as written. See `docs/bformat-reverb-plan.md` for the four fixes and
+   the open IR-preparation questions (channel-order convention above all: the
+   files are WXYZ, everything here is ACN, and getting it wrong rotates the
+   reverb rather than failing).
+18. **`synths/reverb.scd` carries an unfinished edit** predating this work,
+   including a `//<< dangerous` note that `posR` at 90 was inaudible on stereo.
+   Untouched throughout; needs a decision rather than being swept into a commit.
 
 ### Resolved
 

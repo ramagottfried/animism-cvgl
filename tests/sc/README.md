@@ -212,6 +212,16 @@ That asymmetry is what the pull side is built on: the width bakes in, the bus st
 Only the second half is easy to get wrong: repointing without muting sums two decodes into the
 same outs, which sounds like a broken decode rather than like two decoders.
 
+`test_chain.scd` — runtime synth chains. `\link` is the fourth offer key and it is *plumbing*:
+one direct write to a private bus, no gain slot, no `~renders` entry, and a width the def has to
+declare because there is no `~sends` entry behind a chain bus. `from:` accepting a NUMBER is the
+mirror image on the read side. Both ends default to bus **−1**, which is not a bus: they clamp and
+mute, because bus 0 is hardware output 0 and an unwired stage must be silent rather than arriving
+at a speaker. Section 4 is the one that needed a server: freeing a group reports `/n_end` for every
+child **and for the group node itself**, both when freed explicitly and when a stage's
+`doneAction: 14` frees it — the client side owns a chain's buses against the group, so a quiet
+cascade would leak a slot per chain with nothing to say why.
+
 `test_renders.scd` — spatialisation as config. A def offers `aux` / `render` / `placed` and names
 no array, format, method or bus; `~renders[<defName>]` places it. Asserts the aux tap reaching
 every `auxBus` destination and only those, the same offer encoding *or* VBAP-ing depending

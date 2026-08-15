@@ -85,10 +85,17 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To abstract the SuperCollider server state and provide safe resource management.
 * **Key Features:**
     * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
-    * **Buffer Pool:** Two allocators, not interchangeable. `poolBufferFor(node, argName)` hands out a **pre-allocated** slot owned by that `(node, synth arg name)` pair for the node's lifetime — so a per-frame update rewrites the same buffer in place instead of consuming the pool, and the slot is released on `/n_end`. Exhaustion is therefore bounded by concurrency (voices x buffer args) rather than update rate, and it reports (`Buffer Pool 100% Full!`) instead of recycling a buffer a running synth is still reading. `allocBuffer(node)` allocates a fresh bufnum and needs the caller to send the asynchronous `/b_alloc` — only for buffers larger than a pool slot (128 frames). The pool is addressed by logical slot index and unusable until scsynth reports the slot -> bufnum mapping via `/envBufMap`; server startup is manual, so both boot orders recover on their own.
+    * **Buffer Pool:** Two allocators, not interchangeable. `poolBufferFor(node, argName)` hands out a **pre-allocated** slot owned by that `(node, synth arg name)` pair for the node's lifetime — so a per-frame update rewrites the same buffer in place instead of consuming the pool, and the slot is released on `/n_end`. Exhaustion is therefore bounded by concurrency (voices x buffer args) rather than update rate, and it reports (`Buffer Pool 100% Full!`) instead of recycling a buffer a running synth is still reading. `allocBuffer(node)` allocates a fresh bufnum and needs the caller to send the asynchronous `/b_alloc` — only for buffers larger than a pool slot (128 frames). The pool is addressed by logical slot index and unusable until scsynth reports the slot -> bufnum mapping via `/envBufMap`; server startup is manual, so both boot orders recover on their own. A **third** allocator,
+`poolChainBusFor(node, linkName)`, hands out private buses for runtime synth chains — same
+ownership shape (one `(node, name)` pair, released on `/n_end`) but no server round-trip at all,
+since a bus is an integer: `base + slot * width`, from the three numbers `/sc/chainBusPool`
+carries. Owned against the chain's *group*, so `onNodeEnd` needs no group-aware bookkeeping;
+`clearAllNodes` drops the claims and keeps the geometry, which is still the boot script's truth
+after a voice-group clear.
     * **The Janitor:** A fallback for lost `/n_end` packets, run once per frame. Node/buffer reclamation is normally driven by `/n_end` from scsynth (`processInputBundle` -> `onNodeEnd`); if that packet never arrives, the Janitor runs the same cleanup once a node passes its "expected duration" plus a 500ms safety margin. It does **not** send `/n_free` — it reclaims client-side IDs and buffer reservations only, and cannot kill a synth that is genuinely stuck on the server. Neither path covers a node that was never created (a spawn abandoned because its buffers could not be resolved, which is not Janitor-tracked when persistent) — `releaseNode(id)` runs the same cleanup explicitly, exposed to Lua so `lib/sc.lua` can hand back what a failed spawn already claimed.
-    * **The Voice Group:** All dynamic voices are spawned into a group the app owns exclusively (`config.json` `osc.voice_group`, default 1500), sitting at the head of group 1. `reset()` clears *that* group at startup, never group 1 — group 1 is shared with the SC boot script's persistent synths (reverb, delay), and clearing it deleted the fx chain on every app launch. The boot script creates the group; if it is missing at startup, scsynth's `/fail` reply to `reset()`'s `/g_freeAll` drives `ensureVoiceGroup()`. That is the only case repaired — a `/fail` on `/s_new` (the group vanished *mid*-session, e.g. a hand-run `m.freeAll`) is reported in red by `reportSCFailure` and left broken, since re-creating it would hide whatever removed it. `lib/sc.lua` reads the number back via `sc:voiceGroup()` so the two ends cannot drift apart. `freeVoiceGroup()` empties it on a clean quit, so persistent voices with no `doneAction` do not outlive the app. Measured in `tests/sc/test_group_topology.scd`. Every other named group the boot script declared in `~groups` (`fx`, `decode`, `master`, ...) arrives separately over `/sc/groups`, sent alongside `/sc/reset`; those are never in `m_clearGroupIDs` — reset() must never empty a group holding persistent nodes — but `sc:groupID(name)` resolves any of them for `lib/sc.lua`'s `group`/`order` params.
-    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc:nextID()`, `sc:poolBufferFor()`, `sc:configurePool()`, `sc:poolSlotsInUse()`, `sc:voiceGroup()`, `sc:groupID(name)`, `sc:releaseNode()`) without managing the state themselves. Declared for the LSP in `lua-lib/cvgl_annotations.lua`.
+    * **The Voice Group:** All dynamic voices are spawned into a group the app owns exclusively (`config.json` `osc.voice_group`, default 1500), sitting at the head of group 1. `reset()` clears *that* group at startup, never group 1 — group 1 is shared with the SC boot script's persistent synths (reverb, delay), and clearing it deleted the fx chain on every app launch. The boot script creates the group; if it is missing at startup, scsynth's `/fail` reply to `reset()`'s `/g_freeAll` drives `ensureVoiceGroup()`. That is the only case repaired — a `/fail` on `/s_new` (the group vanished *mid*-session, e.g. a hand-run `m.freeAll`) is reported in red by `reportSCFailure` and left broken, since re-creating it would hide whatever removed it. `lib/sc.lua` reads the number back via `sc:voiceGroup()` so the two ends cannot drift apart. `freeVoiceGroup()` empties it on a clean quit, so persistent voices with no `doneAction` do not outlive the app. Measured in `tests/sc/test_group_topology.scd`. Every other named group the boot script declared in `~groups` (`fx`, `decode`, `master`, ...) arrives separately over `/sc/groups`, sent alongside `/sc/reset` **and re-sent in answer to `/getBuffers`** — the server is started by hand, so an app that launched after it would otherwise get `-1` for every name and silently fall back to the voice group. Those are never in `m_clearGroupIDs` — reset() must never empty a group holding persistent nodes — but `sc:groupID(name)` resolves any of them for `lib/sc.lua`'s `group`/`order` params. Both `/sc/groups` and `/sc/chainBusPool` are consumed by `processInputBundle` and then stripped, so neither reaches a cue's `update()` (`test_supercollider_boot_messages`).
+    * **FFI Exposure:** Provides C-style bindings so Lua scripts can directly request IDs/Buffers (`sc:nextID()`, `sc:poolBufferFor()`, `sc:configurePool()`, `sc:poolSlotsInUse()`, `sc:voiceGroup()`, `sc:groupID(name)`, `sc:releaseNode()`, `sc:poolChainBusFor()`,
+`sc:chainBusWidth()`, `sc:chainBusesInUse()`) without managing the state themselves. Declared for the LSP in `lua-lib/cvgl_annotations.lua`.
 
 ---
 
@@ -735,8 +742,12 @@ across a house rig in one piece and encoded to B-format in another with no edit.
 every `auxBus: true` destination — the effect sends, declared once on the bus rather than per
 synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
 bus it reads. `render` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
-placed and the results summed; `placed:` is the exception for a def that mixes internally
-(`granubuf`, via `~renderSlot.()`). Positions are **degrees** throughout, because the config picks
+placed and the results summed. Every entry states a **`method:`** — required, with `\direct` for a
+signal already shaped for its destination; a missing one used to mean that silently. A def that
+mixes internally (`granubuf`) offers a `render` with no `pos:` and is recognised by having asked
+`~renderSlot.()` for the geometry, which records it in `~serverFramework.placedBy` — so its entry
+still names the real method, and `routeRenders` writes the result through rather than placing it
+twice. Positions are **degrees** throughout, because the config picks
 the method and a channel-index position would change meaning when a piece re-routes an instrument.
 Gains fold in ahead of the panner: one multiply per sub-source rather than per output channel.
 
@@ -745,9 +756,39 @@ Gains fold in ahead of the panner: one multiply per sub-source rather than per o
 that destination while the width bakes in, since `In.ar`'s numChannels must be a build-time literal
 though its bus may be a UGen. `chans:`/`order:` read a prefix of a wider bus, which is how a
 lower-order effect works off the ambisonic encode with no second encoder. Input gains default to
-**1** (an all-ones buffer, not the zeroed bufnum 0): gating a send is the sender's job, and a
-reader should hear what it is pointed at. Nothing annotates who reads a bus — `routeInput` records
+**0** — `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does — so a
+reader that nothing has given a level is *silent*. A persistent node declares one in `~nodes`
+(`in: ( reverb: 1.0 )`); a cue-spawned reader has to send `inAmpBuf` itself, and `lib/sc.lua`'s
+`check_silent_defaults` warns when it has not. (An all-ones default existed for one stage and was
+removed deliberately: a level belongs where the node is declared, not in a default that quietly
+makes an unset buffer audible. `~onesBuffer` is gone — see the "what is actually true" table at the
+top of `docs/sc-routing-plan.md`, and `tests/sc/test_receives.scd`.) A private chain bus is the one
+exception: it takes no gain at all. Nothing annotates who reads a bus — `routeInput` records
 it as each def compiles, so `validateReaders` runs after `~reloadSynths`.
+
+**A chain is one group, not N tracked voices.** `sc_lib.chain(output, { stages = {...} })` spawns
+each stage to the tail of one fresh group — list order is execution order — and wires them with
+private buses: a def offering `link: ( sig:, chans: )` gets a `linkOut` bus control, and a def
+whose `from:` is a **number** rather than a `~sends` name gets the usual `in`. It is a DAG rather
+than a line: a stage's `from` names the earlier stage it reads, so one source can feed several
+effects in parallel for one bus (`In.ar` does not consume one, so buses are allocated per
+writer-that-is-read, not per pair), and earlier-only makes list order a topological order so a
+feedback loop cannot be expressed. A stage's `doneAction` belongs on a *control* rather than baked
+into the def — hardcoded, every instance would end its chain, and a chain would live only as long
+as its shortest phrase. A link takes no gain
+slot and no `~renders` entry, because it is plumbing between two halves of one instrument rather
+than a rendering a cue should be able to level. Both controls default to bus **−1**, which is not
+a bus: `linkWrite`/`linkRead` clamp and mute, so an unwired stage is silent instead of reaching
+hardware channel 0. The buses come from a pool the boot script derives above everything `~sends`
+claimed (`packChainBusPool`, sent as `/sc/chainBusPool`) and the app allocates arithmetically —
+`bus = base + slot * width`, no server round-trip — owning each against the chain's **group**, so
+freeing the group hands them back through the ordinary `/n_end` path with nothing group-aware in
+`SuperColliderManager`. Nothing frees a chain automatically: either `sc_lib.kill` the group, or
+set one stage's `doneAction` to `sc_lib.done.freeGroup` (14) so its ending takes the chain with it —
+`sc_lib.done` mirrors SuperCollider's `Done` class by name and throws on an unknown one, since a nil
+would silently drop the argument and leave the chain running.
+Measured in `tests/sc/test_chain.scd`, including that scsynth reports `/n_end` for the group node
+itself and not only for its children.
 
 **A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
 a number or a **function** resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`).
