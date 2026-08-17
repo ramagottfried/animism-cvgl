@@ -189,11 +189,17 @@ range — every bus is private now that `~hardware` owns the converter channels 
 zero width), `validateRenders`, and the generated Lua mirror including `def_slots`, which is
 **observed** rather than derived.
 
-`test_receives.scd` — the pull side. A def names the bus it reads
-(`~synthInputWrapper.value(( from: [\reverb] ))`); the bus becomes an `in` control defaulting to
-that destination while the width bakes in, and `chans:`/`order:` read a **prefix** — `order: 1` off
-the order-3 bus is 4 channels, which is why nothing truncates on write. `inAmpBuf` mirrors
-`outAmpBuf`, default included: bufnum 0, so a node that reads a bus declares its level in `~nodes`.
+`test_receives.scd` — the pull side. A def says how many sources it reads and how wide
+(`~synthInputWrapper.value(( reads: 1, chans: 2 ))`) and names **no** destination: both the bus
+(`in`) and the `inAmpBuf` index (`gainSlot`) are controls, filled by the `~nodes` entry's `reads:`
+that starts the node or by `sc_lib.dynamic_input` for a spawned one. So one compiled def runs as
+two independent effects on two buses — asserted end to end by starting two nodes off one def and
+reading the controls back. Every bus defaults to −1, "not connected", which reads as silence;
+`inAmpBuf` mirrors `outAmpBuf`, default included (bufnum 0), and a name in `reads:` with no `in:`
+level throws. `validateReaders` reads `~nodes` as its third route, alongside `~hardware`/`~decoders`.
+Also the checks that can only stand in `startNodes`, where a def's recorded read widths and a
+destination's config width are both in the room at last: a destination narrower than the def reads,
+a `reads:` list of the wrong length, a `reads:` on a def that reads no `~sends` destination at all.
 
 `test_hoa_matrix.scd` — a decoder matrix designed in `python/` on spaudiopy, loaded by
 `~panLib.hoa.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D

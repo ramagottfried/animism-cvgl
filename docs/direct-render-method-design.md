@@ -115,7 +115,7 @@ So the offer key goes and the marker moves: **`~renderSlot` records the def in
 `~serverFramework.placedBy`**, and `routeRenders` writes that def's `render`
 through at the render's gain instead of placing it again. Asking for the
 geometry *is* the declaration — observed rather than restated, like
-`pulled`/`fedSlots`/`pulledBy`, and cleared by a full `~reloadSynths`. granubuf
+`fedSlots`/`readWidths`, and cleared by a full `~reloadSynths`. granubuf
 offers an ordinary `render: ( sig: )` with no `pos`, and stops having to build
 an Event keyed by a name the config had just handed it. Verified that without
 the record the same offer still raises the missing-`pos` error, so that guard is

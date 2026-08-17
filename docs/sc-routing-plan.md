@@ -63,6 +63,8 @@ system. Specifically:
 | `~renders` without `speakers:` / `order:` | the render carries both; the bus has no geometry |
 | `~ambiFormat`, `~sendForSpeakers`, `~id_bus_defs`, `routeOutput`, `~bAuxBusMap` | all gone |
 | azimuth "positive counter-clockwise" | positive CLOCKWISE; 90 is RIGHT |
+| a def naming the bus it reads — `from: [\reverb]`, `chans:`/`order:` as a prefix of it | gone. A def says `reads: N, chans:` and names nothing; the destination is the `~nodes` entry's `reads:` (or `sc_lib.dynamic_input`), and `order:` on a read went with the name it needed. See `docs/generic-input-defs-plan-v2.md` |
+| `self.pulled` / `pulledBy`, `validateReaders` observing compiled defs | gone. `validateReaders` reads `~nodes` `reads:` instead — config, like its other two routes |
  The boot scripts, the library and
 the tests now follow the config above: `~sends` is widths only (`chans:`, a number or a function),
 a render carries its own `speakers:`/`order:`, `~speakers` uses `chans:`, `~decoders` uses

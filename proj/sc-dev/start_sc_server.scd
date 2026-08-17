@@ -106,6 +106,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // persistent synths
 // add other args to the node instantiation here?
 //
+//   reads which ~sends destinations this node's inputs read, in order: first
+//         fills the def's `in`, second `in2`. The def says only how many.
 //   in    levels for what this node READS, by ~sends destination name.
 //   out   levels for what it WRITES, by GAIN SLOT name -- which is a ~renders
 //         entry's `name`, NOT a bus. \verbOut and \moogOut are the names the
@@ -115,20 +117,23 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //         destination get two slots and so crossfade rather than sum.
 //
 // Both default to the zeroed null buffer, so a node declaring neither is silent
-// in both directions. startNodes warns if a def that does In.ar has no `in:`.
+// in both directions. A name in `reads:` with no `in:` level throws.
 ~nodes = (
     reverb: (
         group: \fx,
+        reads: [ \reverb ],
         in: ( reverb: 1.0 ),
         out: ( verbOut: 1.0 )
     ),
     lpMoog: (
         group: \fx,
+        reads: [ \lpMoog ],
         in: ( lpMoog: 1.0 ),
         out: ( moogOut: 1.0 )
     ),
     bformatReverb: (
         group: \fx,
+        reads: [ \bRev ],
         in: ( bRev: 1.0 ),
         out: ( bRevOut: 1.0 ),
         // creation args: PartConv caches its IR bufnum, so /n_set is too late
@@ -264,7 +269,8 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~reloadSynths.();
         m.sync;
 
-        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList, ~hardware);
+        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList,
+            ~hardware, ~nodes);
 
         ~writeControls.();
         ~writeSendMap.();

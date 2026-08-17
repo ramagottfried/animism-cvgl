@@ -761,25 +761,43 @@ its own) so each gets its own signal. Positions are **degrees** throughout, beca
 the method and a channel-index position would change meaning when a piece re-routes an instrument.
 Gains fold in ahead of the panner: one multiply per sub-source rather than per output channel.
 
-**The pull side mirrors it.** A def names the bus it reads —
-`~synthInputWrapper.value(( from: [\reverb] ))` — and the bus becomes an `in` control defaulting to
-that destination while the width bakes in, since `In.ar`'s numChannels must be a build-time literal
-though its bus may be a UGen. `chans:`/`order:` read a prefix of a wider bus, which is how a
-lower-order effect works off the ambisonic encode with no second encoder. Input gains default to
-**0** — `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does — so a
-reader that nothing has given a level is *silent*. A persistent node declares one in `~nodes`
-(`in: ( reverb: 1.0 )`); a cue-spawned reader has to send `inAmpBuf` itself, and `lib/sc.lua`'s
-`check_silent_defaults` warns when it has not. (An all-ones default existed for one stage and was
-removed deliberately: a level belongs where the node is declared, not in a default that quietly
-makes an unset buffer audible. `~onesBuffer` is gone — see the "what is actually true" table at the
-top of `docs/sc-routing-plan.md`, and `tests/sc/test_receives.scd`.) A private chain bus is the one
-exception: it takes no gain at all. Nothing annotates who reads a bus — `routeInput` records
-it as each def compiles, so `validateReaders` runs after `~reloadSynths`.
+**The pull side mirrors it, and names even less.** A def says how many sources it reads and how
+wide — `~synthInputWrapper.value(( reads: 1, chans: 2 ))` — and never *which*: the bus becomes an
+`in` control and the `inAmpBuf` index a `gainSlot` control, both filled by whoever starts the node.
+The width bakes in, since `In.ar`'s numChannels must be a build-time literal though its bus may be a
+UGen. That is what lets one compiled def be several independent effects: a second `~nodes` entry
+with a different `reads:`, not a second `.scd` file. Baking the *slot* was what made the older
+named form a dead end — repointing `in` at another bus still multiplied by the original
+destination's gain, silently. A def reading N sources gets `in`/`gainSlot`, `in2`/`gainSlot2`, …,
+every bus defaulting to **−1**, "not connected", read through `linkRead` so an unpointed reader is
+silent rather than hearing hardware output 0. **Nothing is summed**, and no flag asks for it: one
+source returns the bare signal, N return an array of N held apart. Sources meant to blend already
+summed on the shared destination they were written to, before any reader saw them — so every
+remaining reason to read two at once is asymmetric (ducking, an envelope follower, a modulator) and
+needs them separate. Input gains default to **0** — `inAmpBuf` reads bufnum
+0, the zeroed null buffer, exactly as `outAmpBuf` does — so a reader that nothing has given a level
+is *silent*. A persistent node declares both halves in `~nodes` (`reads: [ \reverb ]`,
+`in: ( reverb: 1.0 )`), and a name in one without the other throws; a cue-spawned reader gets all
+three controls from `sc_lib.dynamic_input(name, level)`, and `lib/sc.lua`'s `check_silent_defaults`
+warns when `inAmpBuf` never arrived. (An all-ones default existed for one stage and was removed
+deliberately: a level belongs where the node is declared, not in a default that quietly makes an
+unset buffer audible. `~onesBuffer` is gone — see the "what is actually true" table at the top of
+`docs/sc-routing-plan.md`, and `tests/sc/test_receives.scd`.) A private chain bus is the one
+exception: named by NUMBER in `from:`, it takes no gain at all. The def and the destination are
+checked against each other in `startNodes`, which is the first moment both exist: `routeInput`
+records each def's read widths as it compiles (`readWidths`, the same observed-at-compile pattern as
+`placedBy`/`fedSlots`), and a `reads:` pointing at a destination *narrower* than the def reads
+throws, as does a list whose length is not the number of sources the def takes. A short read stays
+legal — a prefix of a wider bus is how a lower-order effect works. Nothing annotates who reads a bus —
+`validateReaders` reads the `~nodes` entries' `reads:` at boot, alongside `~hardware`/`~decoders`;
+what it cannot see is a destination read only by a *spawned* voice, which `sc_lib.report_unused_sends()`
+covers from the side that knows.
 
 **A chain is one group, not N tracked voices.** `sc_lib.chain(output, { stages = {...} })` spawns
 each stage to the tail of one fresh group — list order is execution order — and wires them with
 private buses: a def offering `link: ( sig:, chans: )` gets a `linkOut` bus control, and a def
-whose `from:` is a **number** rather than a `~sends` name gets the usual `in`. It is a DAG rather
+offering `from: [-1]` — a bus by **number**, rather than the `reads:` a levelled send takes — gets
+the usual `in`. It is a DAG rather
 than a line: a stage's `from` names the earlier stage it reads, so one source can feed several
 effects in parallel for one bus (`In.ar` does not consume one, so buses are allocated per
 writer-that-is-read, not per pair), and earlier-only makes list order a topological order so a
@@ -803,7 +821,7 @@ itself and not only for its children.
 **A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
 a number or a **function** resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`).
 That is all a bus says: what it CARRIES is decided by whoever writes it (a `~renders` entry, a
-`~hardware` wrapper) and whoever reads it (a `~decoders` entry, a def's `~synthInputWrapper`), so
+`~hardware` wrapper) and whoever reads it (a `~decoders` entry, a `~nodes` entry's `reads:`), so
 nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`

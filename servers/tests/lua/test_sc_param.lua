@@ -1148,6 +1148,47 @@ check("...into the named group", outG:find("/g_new$").args[3], 1602)
 check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 
 -- ---------------------------------------------------------------------------
+-- dynamic_input: pointing a generic-read def at a ~sends destination
+--
+-- A def says `reads: 1, chans: 2` and names no destination, so all three of
+-- `in` / `gainSlot` / `inAmpBuf` have to arrive from here. The slot index is
+-- ~sends ORDER, 0-based on the server (Index.kr) against a 1-based Lua array --
+-- the one place this can be off by one, so it is asserted directly.
+-- ---------------------------------------------------------------------------
+print("")
+sc_lib.set_send_map({
+    sends = {
+        { name = "mainOut", bus = 64,  chans = 8, auxBus = false },
+        { name = "reverb",  bus = 100, chans = 2, auxBus = true  },
+        { name = "delay",   bus = 102, chans = 2, auxBus = true  },
+    },
+})
+
+local one = sc_lib.dynamic_input("reverb", 0.5)
+check("dynamic_input: in is the destination's bus", one["in"], 100)
+check("dynamic_input: gainSlot is ~sends position, 0-based", one.gainSlot, 1)
+check("dynamic_input: inAmpBuf is one entry per destination", #one.inAmpBuf, 3)
+check("dynamic_input: the level lands on that destination", arr(one.inAmpBuf),
+    "0,0.5,0")
+
+local two = sc_lib.dynamic_input({ { "delay", 1.0 }, { "reverb", 0.25 } })
+check("two sources: first fills in/gainSlot", two["in"] .. "/" .. two.gainSlot,
+    "102/2")
+check("...second fills in2/gainSlot2", two.in2 .. "/" .. two.gainSlot2, "100/1")
+check("...and both levels are in the one vector", arr(two.inAmpBuf),
+    "0,0.25,1")
+
+check("an unknown destination resolves to nothing",
+    next(sc_lib.dynamic_input("nowhere", 1.0)), nil)
+check("...and so does a destination with no level",
+    next(sc_lib.dynamic_input("reverb")), nil)
+
+-- The observed-reads record: marked by dynamic_input itself, so a call site
+-- cannot forget to. The failed calls above must not have marked anything.
+check("a resolved read is marked", _G.__sc_dynamic_reads["reverb"], 2)
+check("...and a refused one is not", _G.__sc_dynamic_reads["nowhere"], nil)
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

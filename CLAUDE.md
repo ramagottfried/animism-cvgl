@@ -603,23 +603,41 @@ Rules when writing cue code:
   chain running. Make `doneAction` a CONTROL in the def, never the constant — baked in, every
   instance ends its chain, so a three-stage chain lives only as long as its shortest phrase. A chain
   that cannot be built emits nothing at all. `docs/synth-chaining-plan.md`.
-- **A def names the bus it READS the same way.** `~synthInputWrapper.value(( from: [\reverb] ))`
-  takes `~sends` names, or a NUMBER for a private chain bus (which then needs `chans:` and takes no
-  `inAmpBuf` gain). The bus becomes an `in` control defaulting to that destination — so a
-  spawned filter is pointed at spawn time and can be moved live — while the **width bakes in**,
-  because `In.ar`'s numChannels must be a build-time literal though its bus may be a UGen
-  (measured). `chans:` or `order:` read a **prefix**: `order: 1` off the order-3 bus is channels
-  0..3, which is how a lower-order effect works with no second encoder. **Input gains default to
-  0**, not 1: `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does, so a
-  reader nothing has given a level is SILENT. A persistent node declares one in `~nodes`
-  (`in: ( reverb: 1.0 )`); a cue-spawned reader must send `inAmpBuf` itself. An all-ones default
-  existed for one stage and was removed on purpose — a level belongs where the node is declared,
-  not in a default that quietly makes an unset buffer audible. If you find a doc claiming
+- **A def says HOW MANY buses it reads, never WHICH.** `~synthInputWrapper.value(( reads: 1,
+  chans: 2 ))` — `chans:` required, because nothing here names a destination to derive a width from.
+  The bus becomes an `in` control and the `inAmpBuf` index a `gainSlot` control, both filled by
+  whoever STARTS the node: a `~nodes` entry's `reads: [ \reverb ]`, or `sc_lib.dynamic_input` for a
+  spawned voice. That is what lets one compiled def be two independent effects on two buses; baking
+  the slot was the dead end, because repointing `in` still multiplied by the original destination's
+  gain — silently wrong rather than an error. N sources give `in`/`gainSlot`, `in2`/`gainSlot2`, …,
+  every bus defaulting to **-1**, "not connected", read through `linkRead` so an unpointed reader is
+  silent rather than hearing hardware out 0. **NOTHING IS SUMMED** and no flag asks for it: one
+  source returns the bare signal (so a single-source def is written as it always was), N return an
+  array of N held apart. Sources meant to blend already summed on the shared destination they were
+  written to, before any reader saw them — so every remaining reason to read two at once is
+  asymmetric (ducking, an envelope follower, a modulator) and needs them separate; `.sum` in the def
+  if it genuinely wants one signal. The **width bakes in**, because `In.ar`'s numChannels
+  must be a build-time literal though its bus may be a UGen (measured). `order:` on a read is gone
+  with the name it needed; write `chans: ~hoaChans.(1)`. `from:` is now the private chain bus alone,
+  BY NUMBER (no gain slot); `from:` and `reads:` together throw. **Input gains default to 0**, not
+  1: `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does, so a reader
+  nothing has given a level is SILENT. A persistent node declares both halves in `~nodes` and a name
+  in one without the other throws; a spawned one gets all three controls from
+  `sc_lib.dynamic_input(name, level)`, where the level is required for the same reason. An all-ones
+  default existed for one stage and was removed on purpose — a level belongs where the node is
+  declared, not in a default that quietly makes an unset buffer audible. If you find a doc claiming
   otherwise it predates that: the authority is `tests/sc/test_receives.scd` and the "what is
-  actually true" table at the top of `docs/sc-routing-plan.md`. There is no `reader:`
-  on a `~sends` entry: `routeInput` records what it read as each def compiles, so
-  `validateReaders` runs after `~reloadSynths` and observes rather than trusts.
-  `tests/sc/test_receives.scd`.
+  actually true" table at the top of `docs/sc-routing-plan.md`. There is no `reader:` on a `~sends`
+  entry and no `pulled` record either: `validateReaders` reads the `~nodes` `reads:` lists, config
+  like its `~hardware`/`~decoders` routes. What it cannot see is a destination read only by a
+  SPAWNED voice — `sc_lib.report_unused_sends()` covers that, per session, from the side that knows.
+  **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's read widths
+  as it compiles (`readWidths`, like `placedBy`/`fedSlots`), and starting a node throws if a
+  `reads:` destination is NARROWER than the def reads there, if the list length is not the number of
+  sources the def reads, or if the def reads no `~sends` destination at all. A SHORT read stays
+  legal — a prefix of a wider bus is how a lower-order effect works. A spawned reader's width is
+  still unchecked: `dynamic_input` is not told the def.
+  `tests/sc/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
 - **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
   RIGHT) — the same convention `~speakers` is written in, and method-independent because the config
   picks the method. `\linear` and `\ring` convert internally.
@@ -641,7 +659,7 @@ Rules when writing cue code:
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
   whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
-  entry, a def's `~synthInputWrapper`) — so nothing in `~sends` can disagree with anything
+  entry, a `~nodes` entry's `reads:`) — so nothing in `~sends` can disagree with anything
   elsewhere, because nothing in `~sends` restates it. `auxBus: true` marks the buses every
   voice's aux tap feeds. **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
@@ -758,9 +776,12 @@ Rules when writing cue code:
 - **A destination nothing reads is warned about at boot.** `validateSends` checks a `~sends`
   entry is writable; `validateReaders` checks the signal is picked back up — by the hardware (it
   carries feeds for a `~speakers` array), by a decoder (a `~decoders` entry names it as its `ambi:` source), or
-  by a `reader: \someDef` naming a SynthDef in `~synthList` that does `In.ar` on the bus. It
+  by a persistent fx (a `~nodes` entry names it in `reads:`). All three are CONFIG, read at boot —
+  it no longer observes compiled defs, because a def names no destination. It
   warns rather than throws, because declaring the send before writing the fx is normal while
-  building. `\delay`, `\aux1` and `\aux2` currently have no reader.
+  building; a destination read only by a SPAWNED voice is expected to show up here, and
+  `sc_lib.report_unused_sends()` is what covers those. `\delay`, `\example_fx1` and `\example_fx2`
+  currently have no reader.
 - **A persistent node that needs CREATION arguments declares `args:`** — a *function* returning a
   flat `[ \key, value, ... ]` list, evaluated by `startNodes`, because the buffers it names do not
   exist when the config block is read. It is for what `/n_set` genuinely cannot reach, not for

@@ -8,6 +8,106 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-17 — Generic input reads: a def says HOW MANY buses it reads, never WHICH
+
+Implements `docs/generic-input-defs-plan-v2.md`. SC suite green (294 assertions), including a new
+end-to-end assertion that two `~nodes` entries of ONE SynthDef run on two different buses at two
+different levels — the thing that was structurally impossible before.
+
+**BREAKING: `~synthInputWrapper` no longer takes a `~sends` name.** A def declares how many sources
+it reads and how wide they are; the destination is named by whoever *starts* the node.
+
+```supercollider
+// before -- \reverb baked into the def at SynthDef.add time
+var sig = ~synthInputWrapper.value(( from: [\reverb] ));
+
+// after -- the def names nothing
+var sig = ~synthInputWrapper.value(( reads: 1, chans: 2 ));
+```
+
+The gain slot was the half that made the old shape a dead end. `inAmpBuf` is indexed by `~sends`
+POSITION, and that index was baked at compile time — so repointing a def's `in` control at another
+bus still multiplied by the original destination's slot, which is silently wrong rather than an
+error. It is now a `gainSlot` control alongside the bus, and a def reading N sources gets
+`in`/`gainSlot`, `in2`/`gainSlot2`, … Both default to −1 and 0, and **−1 is "not connected"**, read
+through `linkRead`, so an unpointed reader is silent rather than hearing hardware output 0.
+
+**Nothing is summed, and there is no flag to ask for it.** One source returns the bare signal — so
+every single-source def is written exactly as before — and N return an array of N, `taps[0]`,
+`taps[1]`, … Summing would have no caller: sources meant to blend into one signal already summed
+*before any reader saw them*, on the shared `~sends` destination they were written to, which is what
+a bus does. Every remaining reason to read two at once is asymmetric — ducking, an envelope
+follower, a modulator — and needs them apart. The `duckedVerb` example in the plan doc is the worked
+case: one tap is the audio path, the other is never heard at all, only measured with `Amplitude.kr`.
+
+`chans:` is now REQUIRED (there is no destination to derive a width from), and **`order:` on a read
+is gone** with the name it needed — it meant "read this many harmonics off *that* bus", checked
+against that bus's real width, and there is no bus to ask. Write `chans: ~hoaChans.(1)`.
+`from:` survives for the private chain-bus case only, by NUMBER, unchanged; `from:` and `reads:`
+together throw.
+
+**`~nodes` entries take `reads:`** — an ordered list of `~sends` destination names, the first
+filling the def's `in`, the second `in2`, and so on. A list rather than an Event because that order
+is the whole point and Event key order is not stable in sclang. Two entries of one def is now the
+way to run an effect twice:
+
+```supercollider
+~nodes = (
+    reverbA: ( group: \fx, reads: [ \reverb ], in: ( reverb: 1.0 ), out: ( verbOut: 1.0 ) ),
+    reverbB: ( group: \fx, reads: [ \delay ],  in: ( delay: 1.0 ),  out: ( delayOut: 1.0 ) )
+);
+```
+
+A name in `reads:` that is not a `~sends` destination throws, and so does one with no matching `in:`
+level — the two lists sit side by side and are meant to agree entry for entry, so a name in one and
+not the other is a typo, not a piece half-built.
+
+**`validateReaders` reads `~nodes` instead of observing compiled defs.** `self.pulled`/`pulledBy`
+are gone: a def names no destination, so there was nothing left to observe, and the name simply
+moved to the entry that starts the node — which is config, readable at boot exactly like the
+`~hardware`/`~decoders` routes beside it. The boot-time check is as strong as it was for a
+persistent node. Its call site takes `~nodes` as a sixth argument. `startNodes`' "reads a bus and
+declares no `in:` levels" warning is gone too, superseded by the `reads:`-without-`in:` throw.
+
+**`sc_lib.dynamic_input(name, level)`** points a SPAWNED reader, filling all three of `in`,
+`gainSlot` and `inAmpBuf` — splice it into `args` the way `sc_lib.phrase()` goes in:
+
+```lua
+sc_lib.spawn(output, { def = "reverb",
+                       args = { sc_lib.dynamic_input("reverb", 1.0) } })
+sc_lib.dynamic_input{ {"liveIn", 1.0}, {"reverb", 0.4} }   -- a def declaring reads: 2
+```
+
+The level is REQUIRED, not defaulted to 1.0: an unset input gain reads the zeroed null buffer and
+is silence, deliberately, and a spawned reader is declared at its spawn. An unknown destination or a
+missing level prints red and resolves to nothing, so the voice is silent rather than wrongly routed.
+
+**`sc_lib.report_unused_sends()`** lists which destinations a spawned voice has actually read this
+session. It covers only that: config-declared readers are `validateReaders`' business at boot, and
+this cannot see config any more than that can see a spawn. Session-observed, so a cue branch that
+has not fired yet reads as unused — "worth a look", not "broken". The record lives on a global, not
+in the module, because a cue save clears `package.loaded["lib.sc"]`.
+
+**The def and the destination are still checked against each other — later, and by `startNodes`.**
+`~synthInputWrapper` used to throw at build time when a def read more channels than its bus was
+wide; a def that names no destination cannot. So `routeInput` records what each def read as it
+compiles — `~serverFramework.readWidths[def]`, one width per source, the same observed-at-compile
+pattern `placedBy` and `fedSlots` use — and `startNodes` reads it back, which is the first moment
+both halves exist. Three throws come out of it:
+
+- a `reads:` destination NARROWER than the def reads there (`In.ar` would run off the end of that
+  bus into whichever one `packSends` put next, at full gain and silently),
+- a `reads:` list whose length is not the number of sources the def reads (an unnamed source stays
+  at bus −1 and is silent; a name past the last one reaches no control at all),
+- a `reads:` on a def that reads no `~sends` destination — one that reads nothing, or reads a
+  private chain bus, which takes no name and no level.
+
+A SHORT read is still fine and always was: a prefix of a wider bus is how a lower-order effect
+works. `~reloadSynths` clears the record for the defs it is about to rebuild — all of them on a full
+reload, only the named ones on a partial — so an edited width cannot leave a stale entry behind.
+Still unchecked: a SPAWNED reader's width, since `sc_lib.dynamic_input` is not told the def. That
+would need the widths exported alongside the controls in `synth_controls.lua`.
+
 ## 2026-08-15 — B-format reverb: a lower-order write onto an ambisonic bus, `~nodes` `args:`, PartConv buffers
 
 Implements `docs/bformat-reverb-plan.md`. SC suite green (289 assertions), and a first pass through

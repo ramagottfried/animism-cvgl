@@ -166,19 +166,19 @@ s.waitForBoot({
         // A NUMBER in `from:` is a bus, not a name. Nothing owns it permanently,
         // so the def states the width and no ~sends lookup happens at all.
         ~ok.("a numeric from: builds the `in` control at that default",
-            ctlDefault.({ ~serverFramework.routeInput(sends,
+            ctlDefault.({ ~serverFramework.routeInput(
                 ( from: [-1], chans: 2 )) }, \in) == -1,
             "-1 is `not connected`; sc_lib.chain sets the real bus at spawn");
 
         ~ok.("a private bus takes NO inAmpBuf gain",
-            countIndex.({ ~serverFramework.routeInput(sends,
+            countIndex.({ ~serverFramework.routeInput(
                 ( from: [-1], chans: 2 )) }) == 0,
             "the mirror image of the link having no gain slot");
 
         // One per channel: In.ar(bus, 2) is an array, so the multiply expands.
-        ~ok.("...while a ~sends name still does",
-            countIndex.({ ~serverFramework.routeInput(sends,
-                ( from: [\reverb] )) }) > 0,
+        ~ok.("...while a generic `reads:` read still does",
+            countIndex.({ ~serverFramework.routeInput(
+                ( reads: 1, chans: 2 )) }) > 0,
             "which is what makes the private-bus count above a property rather"
             ++ " than an artefact of counting");
 
@@ -186,29 +186,26 @@ s.waitForBoot({
             var msg = nil;
             try {
                 SynthDef(\__cn1, {
-                    ~serverFramework.routeInput(sends, ( from: [-1] ))
+                    ~serverFramework.routeInput(( from: [-1] ))
                 });
             } { |e| msg = e.errorString };
             ~ok.("a numeric from: with no chans throws",
                 msg.asString.contains("chans"),
-                "a ~sends name carries its own width; a private bus does not. "
-                ++ msg.asString);
+                "nothing in the def names a destination, so the width is the"
+                ++ " def's to state. " ++ msg.asString);
         }.value;
 
         {
-            var before = ~serverFramework[\pulled];
-            var after;
-            ~serverFramework[\pulled] = IdentitySet.new;
-            SynthDef(\__cn2, {
-                ~serverFramework.routeInput(sends, ( from: [-1], chans: 2 ))
-            });
-            after = ~serverFramework[\pulled].isEmpty;
-            ~serverFramework[\pulled] = before;
-            ~ok.("reading a private bus marks no ~sends destination as read",
-                after,
-                "validateReaders is about ~sends destinations; a chain bus is"
-                ++ " not one, and recording it would make an unread send look"
-                ++ " read");
+            var msg = nil;
+            try {
+                SynthDef(\__cn2, {
+                    ~serverFramework.routeInput(( from: [-1], reads: 1, chans: 2 ))
+                });
+            } { |e| msg = e.errorString };
+            ~ok.("a private bus and a `reads:` together throw",
+                msg.asString.contains("one or the other"),
+                "a chain link is plumbing with no gain slot; a `reads:` source"
+                ++ " is a levelled send. A def does one. " ++ msg.asString);
         }.value;
 
         // ------------------------------------------------------------------
