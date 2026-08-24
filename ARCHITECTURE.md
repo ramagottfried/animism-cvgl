@@ -891,19 +891,23 @@ problem: no error, no output beyond the welcome banner, exit status 0. Measured:
 Note the rule is about **file-level** code: a `var` at the top of a function body (`{ |sig| var amp =
 ...; }`) is correct and ordinary. Only declarations outside any braces are affected.
 
-Consequence for this project: `proj/sc-dev/start_sc_server.scd` keeps its leading `~bootServer.();`
-**commented out** for exactly this reason — uncommented, it precedes the `( var udpPort = 9999; ... )`
-block and the file is discarded silently. It costs nothing to leave commented: on a fresh interpreter
-`~bootServer` is still nil there, and the block ends by calling it anyway. The tests in `tests/sc/`
-avoid file-level `var` entirely and use environment variables, since they must load `lib/harness.scd`
-first.
+Consequence for this project: `proj/sc-dev/start_sc_server.scd`'s own `~bootServer.();` call sits at
+the very END of the file's one `( var udpPort = 9999; ... )` block, after every `var`, so it runs
+safely — the trap is about ORDER, not about the call being commented out. The template this was
+split from, `~/Documents/SuperCollider/start_sc_server_example.scd`, still keeps a second,
+documentation-only `~bootServer.();` line commented out ABOVE its block, as a reminder of what typing
+it at the prompt does; uncommenting THAT one would trip the trap, since it precedes every `var`. The
+tests in `tests/sc/` avoid file-level `var` entirely and use environment variables, since they must
+load `lib/harness.scd` first.
 
 Running sclang from a terminal — REPL behavior, clean shutdown without orphaning `scsynth`, script
 structure — is written up in the SuperCollider repo at
 `~/Documents/SuperCollider/running-headless.md`, along with `sclang-run.sh`, a standalone launcher
-that adds a REPL and a Ctrl-C that shuts down cleanly. Note that plain `sclang boot.scd` gives **no
-REPL at all** — with a file argument sclang never reads stdin — and that `~bootServer.()` at the
-prompt re-boots the server without restarting sclang.
+that adds a REPL (line editing, up-arrow history) and a Ctrl-C that shuts down cleanly. Note that
+plain `sclang boot.scd` gives **no REPL at all** — with a file argument sclang never reads stdin.
+`~bootServer.()` at the prompt re-boots the server without restarting sclang or re-reading the file;
+`~reload.()` re-`.load`s the boot script from disk first (so a `~sends`/`~speakers`/`~decoders`/etc.
+edit takes effect too), then calls `~bootServer.()` itself.
 
 None of that is wired into this repo, and deliberately so: `launch_animism.sh` starts the app only.
 Server lifecycle stays a separate, manual thing, for the restart-asymmetry reasons in §10c.

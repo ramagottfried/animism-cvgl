@@ -14,13 +14,11 @@ Runs either in the IDE (evaluate the block below) or headless, via the
 SuperCollider repo's sclang-run.sh, which adds a REPL and a Ctrl-C that
 shuts down cleanly.
 
-KEEP the ~bootServer.() below commented out. Uncommented it precedes a block
-with `var` declarations, and sclang requires every `var` to come before every
-other statement in a file -- it then discards the whole file SILENTLY: no
-error, no output, exit 0. It is a no-op on a fresh interpreter anyway (at that
-point ~bootServer is still nil), and the block ends by calling it. Type
-`~bootServer.()` at the prompt to re-boot by hand.
-See ARCHITECTURE.md section 9 dev notes.
+The ~bootServer.() at the end of this file is ACTIVE and runs on first load.
+`~bootServer.()` re-boots without reloading the file; `~reload.()` reloads this
+file from disk first (picks up a ~sends/~speakers/~decoders/etc. edit), then
+calls ~bootServer.() itself. Both are safe to call repeatedly.
+See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 ============================================================================
 */
 
@@ -49,6 +47,17 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
 
 ~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname } ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
+
+// Reloads this whole file from disk -- not just ~bootServer.() -- so an edit
+// to ~sends/~speakers/~decoders/~hardware/etc. (anything outside ~bootServer's
+// own body) is picked up without restarting sclang. Safe to call repeatedly:
+// re-running the file re-defines everything and ends by calling ~bootServer.()
+// itself, and every one-time registration it makes along the way already frees
+// its own prior instance first (registerBootOSC, setupCmdPeriod). Captured now,
+// not looked up when called, because nested loads later in this same file
+// (ServerFramework.scd, synth bodies) change what nowExecutingPath reports.
+~bootScriptPath = thisProcess.nowExecutingPath ?? { ~projDir +/+ "start_sc_server.scd" };
+~reload = { ~bootScriptPath.load };
 
 // Where designed decoder matrices live, and where ~writeVenue exports the room.
 ~venueDir = ~libPath +/+ "../venue";

@@ -8,6 +8,55 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-24 — sclang REPL: line editing/history, and `~reload.()`
+
+Both in the external `~/Documents/SuperCollider` repo (`sclang-run.sh`, the two `start_sc_server*.scd`
+boot scripts) -- noted here because they change how you run and iterate on the SC side of this
+project day to day.
+
+**`sclang-run.sh` now gives the REPL real line editing and history**: arrow keys, backspace, and
+up-arrow to recall a previously typed line, persisted across restarts in `.sclang_history` next to
+the script. Not a drop-in `read -e`: bash's readline+timeout combination silently drops whatever
+you had typed on every idle-second poll, so the "is sclang still alive" check was moved to a
+background watcher that signals the wrapper via `SIGUSR1` instead of a `read -t` loop. Measured
+against this box's bash (3.2.57): a caught signal does not interrupt a blocked `read` -- what makes
+this work is that the signal's trap handler ends with `exit`, which tears down the whole process
+regardless of what builtin was blocked. Detail and the measurement in `running-headless.md`.
+
+**`~reload.()` reloads the whole boot script from disk**, not just `~bootServer.()`: an edit to
+`~sends`/`~speakers`/`~decoders`/`~hardware`/etc -- anything outside `~bootServer`'s own body --
+now needs no sclang restart to pick up. Safe to call repeatedly, same as `~bootServer.()`: every
+one-time registration the file makes along the way already frees its own prior instance first
+(`registerBootOSC`, `setupCmdPeriod`, the body watcher). While tracing this, found and removed a
+stale warning in `start_sc_server.scd`'s header telling you to keep its `~bootServer.()` call
+commented out to avoid the var-must-precede-every-statement trap -- checked with `.compile`
+against the file as it now stands, and that no longer applies there (it does still apply to the
+*example* template's pre-block placeholder line, which is a different, still-hazardous spot, and
+was left as-is).
+
+## 2026-08-24 — `id_bus_defs.print_routing()`: an overview of the send/render graph
+
+`mix{}`'s names are deliberately one flat namespace mixing two different things: a *gain slot*
+(a `mix{}` name -- either an auxBus destination or a `~renders` rendering) and a *destination*
+(a `~sends` bus a slot lands in). That is staying as-is; it is what a def-writer wants. But
+telling them apart by eye gets hard once there are enough of them -- `\bRevSend` (a slot) versus
+`\bRev` (the bus it targets) is exactly that shape. `id_bus_defs.print_routing()` prints the
+graph: every `~sends` destination, which slot(s) feed it and by what method, which defs can
+address each slot, and which persistent node reads or writes it.
+
+```lua
+local id_bus_defs = require("sc_id_bus_defs")
+id_bus_defs.print_routing()
+-- [bus 90] bRev  (4 ch)
+--     fed by slot 'bRevSend' (method hoa)  used by: bufPlayer, granubuf, noiseSynth, sineSlider
+--     read by node: bformatReverb
+```
+
+Needs `ServerFramework.writeSendMap` (external repo) to have regenerated `sc_send_map.lua` since
+last boot -- it now also writes a `renders` table (slot name -> `{ to, method }`) and adds
+`reads`/`to` to `nodes`/`decoders` entries, which is what `print_routing()` reads. Nothing about
+`mix{}`'s own signature or the slot namespace changed.
+
 ## 2026-08-23 — `~synths`: every synth is a registered, width-parameterized body
 
 Implements `docs/synth-templates-plan.md`. Touches every file in
