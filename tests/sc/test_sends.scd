@@ -234,9 +234,9 @@ s.waitForBoot({
             }.value;
 
             // WARNS rather than throwing: declaring the rendering before adding
-            // the def to ~synthList is a normal state while building.
+            // the def to ~synths is a normal state while building.
             orphans = ~serverFramework.validateRenders(renders, sends, []);
-            ~ok.("a def in ~renders that ~synthList never loads is reported",
+            ~ok.("a def in ~renders that ~synths never builds is reported",
                 orphans == [\voice], orphans.asString);
         }.value;
 

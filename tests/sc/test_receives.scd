@@ -2,12 +2,16 @@
 ============================================================================
 The pull side: a def says HOW MANY sources it reads, never WHICH.
 
-    var sig = ~synthInputWrapper.value(( reads: 1, chans: 2 ));
+    var sig = ~synthInputWrapper.value(( streams: 1, chans: 2 ));
 
 The destination is named by whoever STARTS the node -- a ~nodes entry's
 `reads: [ \reverb ]`, or sc_lib.dynamic_input for a spawned voice. That is what
 lets one compiled def be two independent effects on two buses; a def that named
 its own destination could only ever be the one thing it was written as.
+
+`streams:` on the offer, `reads:` on the ~nodes entry -- one is a COUNT and the
+other a LIST OF NAMES, and they were both called `reads` until the ~synths work
+renamed the offer key. Both spellings appear below; which is which is the point.
 
 Five properties, each of which costs a rehearsal to find by ear:
 
@@ -100,9 +104,9 @@ s.waitForBoot({
         // the bare signal, not a one-element array holding it. Section 2 leans
         // on the same helper meaning tap count once there is more than one.
         ~ok.("a read is as wide as the `chans` it declares",
-            width.({ ( reads: 1, chans: 2 ) }) == 2,
+            width.({ ( streams: 1, chans: 2 ) }) == 2,
             "the harness itself is wrong if this fails. got "
-            ++ width.({ ( reads: 1, chans: 2 ) }));
+            ++ width.({ ( streams: 1, chans: 2 ) }));
 
         ~ok.("...and `reads` defaults to 1, so a lone `chans` is one source",
             width.({ ( chans: 4 ) }) == 4,
@@ -112,17 +116,17 @@ s.waitForBoot({
         // 1. The def names no destination, so the controls carry it
         // ------------------------------------------------------------------
         ~ok.("the bus is an `in` control at -1, `not connected`",
-            ctlDefault.({ ( reads: 1, chans: 2 ) }, \in) == -1,
+            ctlDefault.({ ( streams: 1, chans: 2 ) }, \in) == -1,
             "bus 0 is hardware output 0, so an unpointed reader would hear the"
-            ++ " mains. got " ++ ctlDefault.({ ( reads: 1, chans: 2 ) }, \in));
+            ++ " mains. got " ++ ctlDefault.({ ( streams: 1, chans: 2 ) }, \in));
 
         ~ok.("...and the inAmpBuf index is a `gainSlot` control",
-            ctlDefault.({ ( reads: 1, chans: 2 ) }, \gainSlot) == 0,
+            ctlDefault.({ ( streams: 1, chans: 2 ) }, \gainSlot) == 0,
             "baked, this is what made a def permanently one destination's."
-            ++ " got " ++ ctlDefault.({ ( reads: 1, chans: 2 ) }, \gainSlot));
+            ++ " got " ++ ctlDefault.({ ( streams: 1, chans: 2 ) }, \gainSlot));
 
         {
-            var deflt = ctlDefault.({ ( reads: 1, chans: 2 ) }, \inAmpBuf);
+            var deflt = ctlDefault.({ ( streams: 1, chans: 2 ) }, \inAmpBuf);
             ~ok.("inAmpBuf defaults to bufnum 0, as outAmpBuf does",
                 deflt == 0,
                 "a reader declares its levels where it is started, rather than"
@@ -130,7 +134,7 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 2. reads: N -- several sources, HELD APART, each with its own pair
+        // 2. streams: N -- several sources, HELD APART, each with its own pair
         // ------------------------------------------------------------------
         // Nothing is summed and nothing asks for it. Two sources meant to blend
         // into one signal already summed at the point they were written to a
@@ -140,14 +144,14 @@ s.waitForBoot({
         // returns the BARE signal (2 channels, not one tap holding two), so a
         // single-source def is written exactly as it always was.
         ~ok.("two sources come back as two taps, not one sum",
-            width.({ ( reads: 2, chans: 3 ) }) == 2,
-            "taps[0] and taps[1]. got " ++ width.({ ( reads: 2, chans: 3 ) }));
+            width.({ ( streams: 2, chans: 3 ) }) == 2,
+            "taps[0] and taps[1]. got " ++ width.({ ( streams: 2, chans: 3 ) }));
 
         {
             var got = nil;
             n = n + 1;
             SynthDef(("__tap" ++ n).asSymbol, {
-                got = ~serverFramework.routeInput(( reads: 2, chans: 3 ))[1]
+                got = ~serverFramework.routeInput(( streams: 2, chans: 3 ))[1]
                     .asArray.size;
                 Out.ar(0, DC.ar(0));
             });
@@ -157,16 +161,16 @@ s.waitForBoot({
         }.value;
 
         ~ok.("the second source gets `in2`",
-            ctlDefault.({ ( reads: 2, chans: 2 ) }, \in2) == -1,
-            "got " ++ ctlDefault.({ ( reads: 2, chans: 2 ) }, \in2));
+            ctlDefault.({ ( streams: 2, chans: 2 ) }, \in2) == -1,
+            "got " ++ ctlDefault.({ ( streams: 2, chans: 2 ) }, \in2));
 
         ~ok.("...and `gainSlot2` with it",
-            ctlDefault.({ ( reads: 2, chans: 2 ) }, \gainSlot2) == 0,
+            ctlDefault.({ ( streams: 2, chans: 2 ) }, \gainSlot2) == 0,
             "one pair per source, or two sources would share a level. got "
-            ++ ctlDefault.({ ( reads: 2, chans: 2 ) }, \gainSlot2));
+            ++ ctlDefault.({ ( streams: 2, chans: 2 ) }, \gainSlot2));
 
         ~ok.("a one-source read has no `in2` at all",
-            ctlDefault.({ ( reads: 1, chans: 2 ) }, \in2).isNil,
+            ctlDefault.({ ( streams: 1, chans: 2 ) }, \in2).isNil,
             "controls exist per source, not per possible source");
 
         // ------------------------------------------------------------------
@@ -178,24 +182,24 @@ s.waitForBoot({
         {
             var noChans, named, both, none;
 
-            noChans = readErr.({ ( reads: 1 ) });
+            noChans = readErr.({ ( streams: 1 ) });
             ~ok.("a read that declares no width",
                 noChans.contains("no `chans`"), noChans);
 
-            named = readErr.({ ( from: [\reverb] ) });
-            ~ok.("a ~sends NAME in `from:` -- the shape this replaced",
-                named.contains("reads: 1"),
+            named = readErr.({ ( linkIn: [\reverb] ) });
+            ~ok.("a ~sends NAME in `linkIn:` -- the shape this replaced",
+                named.contains("streams: 1"),
                 "the message has to say where the name went, or a def written"
                 ++ " the old way reads as broken rather than as moved. " ++ named);
 
-            both = readErr.({ ( reads: 1, from: [-1], chans: 2 ) });
-            ~ok.("a private bus and a `reads:` together",
+            both = readErr.({ ( streams: 1, linkIn: 1, chans: 2 ) });
+            ~ok.("a private bus and a `streams:` together",
                 both.contains("one or the other"),
-                "a chain link has no gain slot; a `reads:` source has one. "
+                "a chain link has no gain slot; a `streams:` source has one. "
                 ++ both);
 
-            none = readErr.({ ( reads: 0, chans: 2 ) });
-            ~ok.("reads: 0", none.contains("reads nothing"), none);
+            none = readErr.({ ( streams: 0, chans: 2 ) });
+            ~ok.("streams: 0", none.contains("reads 0 source"), none);
         }.value;
 
         // ------------------------------------------------------------------
@@ -243,7 +247,7 @@ s.waitForBoot({
             // sclang folds `sig * 0` to a constant and the whole read -- In.ar,
             // `in`, `gainSlot` -- would be optimised out of the def entirely.
             SynthDef(\__generic, {
-                Out.ar(1000, ~serverFramework.routeInput(( reads: 1, chans: 2 )));
+                Out.ar(1000, ~serverFramework.routeInput(( streams: 1, chans: 2 )));
             }).add;
             s.sync;
 
@@ -297,16 +301,16 @@ s.waitForBoot({
                 ++ ~serverFramework.readWidths[\__generic].asString);
 
             SynthDef(\__wide, {
-                Out.ar(1000, ~serverFramework.routeInput(( reads: 1, chans: 8 )));
+                Out.ar(1000, ~serverFramework.routeInput(( streams: 1, chans: 8 )));
             }).add;
             SynthDef(\__two, {
                 // Two taps, so one of them is summed HERE to be written -- which
                 // is the def's own choice, not something the wrapper did for it.
-                Out.ar(1000, ~serverFramework.routeInput(( reads: 2, chans: 2 ))
+                Out.ar(1000, ~serverFramework.routeInput(( streams: 2, chans: 2 ))
                     .sum);
             }).add;
             SynthDef(\__private, {
-                Out.ar(1000, ~serverFramework.routeInput(( from: [-1], chans: 2 )));
+                Out.ar(1000, ~serverFramework.routeInput(( linkIn: 1, chans: 2 )));
             }).add;
             s.sync;
 

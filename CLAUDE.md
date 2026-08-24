@@ -220,7 +220,9 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
 - **`.key` on an Event only reaches the key if no real method has that name** — a method
   always wins. `~speakers.pair` returns `[~speakers, nil]` because `Object:pair` exists, and
   the failure surfaces later and elsewhere as `Primitive '_BasicAt' failed`. Same trap as
-  `Event:stop` shadowing `~synthWatcher.stop`. **Read data out of an Event with `[\key]`**;
+  `Event:stop` shadowing `~bodyWatcher.stop`, and `Event:keys` shadowing a `keys:` entry the
+  watcher briefly had (it returned the watcher Event's own eleven key names and the thing simply
+  never fired). **Read data out of an Event with `[\key]`**;
   reserve `.name` for Event-of-functions dispatch, where the call is the point.
   The flip side: dispatch libraries (`~panLib`, `~phraseLib`, `~serverFramework`) can only *have*
   methods whose names are not already methods — `~panLib.value` or `~panLib.sum` would never
@@ -603,7 +605,30 @@ Rules when writing cue code:
   chain running. Make `doneAction` a CONTROL in the def, never the constant — baked in, every
   instance ends its chain, so a three-stage chain lives only as long as its shortest phrase. A chain
   that cannot be built emits nothing at all. `docs/synth-chaining-plan.md`.
-- **A def says HOW MANY buses it reads, never WHICH.** `~synthInputWrapper.value(( reads: 1,
+- **Every synth is a registered, width-taking BODY; `~synths` compiles it.** No file in `synths/`
+  calls `SynthDef(...).add` — each does `~synthBodies[\name] = { |inChans| ... }`, and the boot
+  script's `~synths` array says which bodies become which defs, at which widths, placed how:
+  ```supercollider
+  ~synths = [ ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) },
+                renders: [ ( name: \mainCompOut, method: \direct, to: \mainOut ) ] ),
+              ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) },
+                renders: [ ( name: \monCompOut,  method: \direct, to: \monOut ) ] ) ];
+  ~renders = ~serverFramework.extractRenders(~synths);
+  ```
+  `name:` is the compiled def (what a cue spawns); `def:` names the body when it differs, which is
+  how ONE file is two effects at two widths; `inChans:` is a number **or a function** (same rule as
+  a `~sends` `chans:`, because `~chansOf`/`~hoaChans` do not exist when the block is read), absent
+  for a source, whose body ignores the argument. Why config and not a literal in the def: `In.ar`'s
+  channel count must be a build-time constant, so a width can never be a control. **One shape, no
+  exceptions** — including sources that read nothing — because a two-shape split makes "this now
+  needs a second width" a structural rewrite. `renders:` sits on the entry and `~renders` is
+  DERIVED from it, so a rendering for a def that does not exist cannot be written down. **`~nodes`
+  is unchanged**; it still names the bus. `~rebuildSynths.()` (or `.([\body])`) reloads the files
+  and re-sends the defs; `~bodyWatcher` does both on save, keyed by BODY so one save rebuilds every
+  def built from that file. **`~serverFramework.tryBody(\key, 2 [, \name])`** compiles a body with
+  no `~synths` entry into a playable def — the only way to hear something you are still sketching.
+  `synths/_exampleBody.scd`, `docs/synth-templates-plan.md`, `test/BodyWatcher_test.scd`.
+- **A def says HOW MANY buses it reads, never WHICH.** `~synthInputWrapper.value(( streams: 1,
   chans: 2 ))` — `chans:` required, because nothing here names a destination to derive a width from.
   The bus becomes an `in` control and the `inAmpBuf` index a `gainSlot` control, both filled by
   whoever STARTS the node: a `~nodes` entry's `reads: [ \reverb ]`, or `sc_lib.dynamic_input` for a
@@ -618,8 +643,11 @@ Rules when writing cue code:
   asymmetric (ducking, an envelope follower, a modulator) and needs them separate; `.sum` in the def
   if it genuinely wants one signal. The **width bakes in**, because `In.ar`'s numChannels
   must be a build-time literal though its bus may be a UGen (measured). `order:` on a read is gone
-  with the name it needed; write `chans: ~hoaChans.(1)`. `from:` is now the private chain bus alone,
-  BY NUMBER (no gain slot); `from:` and `reads:` together throw. **Input gains default to 0**, not
+  with the name it needed; write `chans: ~hoaChans.(1)`. `linkIn: N` is the private chain-bus side —
+  a plain COUNT, no gain slot, every bus defaulting to -1 because `sc_lib.chain` sets the real one
+  at spawn; `linkIn:` and `streams:` together throw. (These two were `reads:` and `from: [-1]`
+  before 2026-08-23 — renamed because `reads:` collided with the `~nodes` key of the same name,
+  which is a LIST OF DESTINATION NAMES and is untouched.) **Input gains default to 0**, not
   1: `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does, so a reader
   nothing has given a level is SILENT. A persistent node declares both halves in `~nodes` and a name
   in one without the other throws; a spawned one gets all three controls from
@@ -803,10 +831,10 @@ Rules when writing cue code:
 - **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated
   on every SC boot from the loaded SynthDefs; `spawn`/`spawn_persistent` warn once per `(def, arg)`
   for anything the synth does not have — scsynth ignores such arguments silently. Regenerate after
-  editing a SynthDef with `~reloadSynths.(); ~writeControls.();` — or just save the file, since
+  editing a body with `~rebuildSynths.(); ~writeControls.();` — or just save the file, since
   `~bootServer` starts a watcher that does both (`~autoWatchSynths = false` opts out;
-  `~synthWatcher.unwatch` stops a running one — *not* `.stop`, which `Event:stop` silently shadows;
-  a def that fails to compile is reported as `NOT reloaded`). The
+  `~bodyWatcher.unwatch` stops a running one — *not* `.stop`, which `Event:stop` silently shadows;
+  a body that fails to compile is reported as `NOT rebuilt`). The
   boot script prints these and the other `~` helpers on every boot; `~help.()` reprints. Never edit
   the manifest by hand.
   The manifest is read when `lib.sc` loads, i.e. **once per cue load** (cues clear

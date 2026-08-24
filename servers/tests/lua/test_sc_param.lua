@@ -1150,7 +1150,7 @@ check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 -- ---------------------------------------------------------------------------
 -- dynamic_input: pointing a generic-read def at a ~sends destination
 --
--- A def says `reads: 1, chans: 2` and names no destination, so all three of
+-- A def says `streams: 1, chans: 2` and names no destination, so all three of
 -- `in` / `gainSlot` / `inAmpBuf` have to arrive from here. The slot index is
 -- ~sends ORDER, 0-based on the server (Index.kr) against a 1-based Lua array --
 -- the one place this can be off by one, so it is asserted directly.

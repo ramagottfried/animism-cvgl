@@ -567,7 +567,7 @@ local function check_args(def, arg_map)
         if not warned_defs[def] then
             warned_defs[def] = true
             printc("red", "[sc.lua] no SynthDef '" .. tostring(def)
-                .. "' in synth_controls.lua -- misspelled, or not in ~synthList on the SC side.")
+                .. "' in synth_controls.lua -- misspelled, or not in ~synths on the SC side.")
         end
         return
     end
@@ -1716,7 +1716,7 @@ end
 -- Input reads -- pointing a generic def at a ~sends destination
 --
 -- A SynthDef says how many sources it reads and how wide they are, never
--- which: `~synthInputWrapper.value(( reads: 1, chans: 2 ))` leaves an `in`
+-- which: `~synthInputWrapper.value(( streams: 1, chans: 2 ))` leaves an `in`
 -- control (the bus) and a `gainSlot` control (an index into inAmpBuf) open, so
 -- ONE compiled def can be several independent effects. A persistent node is
 -- pointed by its ~nodes entry's `reads:`; a SPAWNED one is pointed from here.
@@ -1981,7 +1981,7 @@ end
     --    Two SynthDef-side controls make this work, and both are generated
     --    rather than hand-written: a def offering `link: ( sig:, chans: )` to
     --    ~synthOutputWrapper gets a `linkOut` bus control, and one offering
-    --    ~synthInputWrapper `from: [-1]` -- a private chain bus, by number,
+    --    ~synthInputWrapper `linkIn: 1` -- a private chain bus, unconnected
     --    rather than `reads:` -- gets the usual `in`. Both default to -1, "not
     --    connected", which reads and writes as silence, so a stage spawned on
     --    its own to audition it does not arrive at hardware channel 0.
@@ -2021,7 +2021,7 @@ end
     --    buffers the pool could not serve.
 
     -- 10. Pointing a spawned effect at a ~sends destination. A def says how
-    --     many sources it reads and how wide (`reads: 1, chans: 2`) and never
+    --     many sources it reads and how wide (`streams: 1, chans: 2`) and never
     --     which -- so the same compiled def is as many independent effects as
     --     you spawn, each on its own bus at its own level. `dynamic_input`
     --     fills the three controls that takes: `in`, `gainSlot` and inAmpBuf.

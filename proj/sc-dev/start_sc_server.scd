@@ -82,6 +82,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // compile with "\aux is 2 channels, but bus \lpMoog is 1 wide". Measured.
 // Either put it back to 2 (lpMoog folds to mono internally anyway), or make
 // sineSlider's tap mono and give up the decorrelated reverb feed.
+//
+// \mainPre / \monPre are PRE-MASTER: everything that used to write straight to
+// \mainOut or \monOut writes to these instead, an outputStage node reads each
+// one and renders \direct into the real destination, and only then does
+// ~hardware carry it out. That is what makes an output stage an INSERT rather
+// than a send -- reading and writing the same bus would be a loop -- and it is
+// why the two exist at all.
 ~sends = [
     ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
     ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
@@ -89,19 +96,86 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // NOT auxBus: the B-format reverb is fed by ~renders entries, so what
     // reaches it is ENCODED and keeps its direction
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
-    ( name: \reverb,           chans: 2, auxBus: true ),   // -> 94..95
-    ( name: \delay,            chans: 2, auxBus: true ),   // -> 96..97
-    ( name: \example_fx1,      chans: 2, auxBus: true ),   // -> 98..99
-    ( name: \example_fx2,      chans: 2, auxBus: true ),   // -> 100..101
-    ( name: \lpMoog,           chans: 2, auxBus: true ),   // -> 102..103
-    ( name: \liveIn,           chans: 2 )                       // -> 104..105
+    ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
+    ( name: \monPre,           chans: { ~chansOf.(\monitor) } ),
+    ( name: \reverb,           chans: 2, auxBus: true ),
+    ( name: \delaySend1,       chans: 2, auxBus: true ),
+    ( name: \delaySend2,       chans: 2, auxBus: true ),
+    ( name: \example_fx1,      chans: 2, auxBus: true ),
+    ( name: \example_fx2,      chans: 2, auxBus: true ),
+    ( name: \lpMoog,           chans: 2, auxBus: true ),
+    ( name: \liveIn,           chans: 2 )
 ];
 
 // EXECUTION ORDER 
 ~groups      = [ \hwIn, \source -> 1500, \fx, \decode, \master, \hwOut ]; //1500 is default group ID
 
 
-~synthList = [\reverb, \sineSlider, \bufPlayer, \granubuf, \noiseSynth, \distortStage, \lpMoog, \bformatReverb];
+// EVERY SYNTHDEF THIS PIECE RUNS -- one entry per INSTANCE, not per file.
+//
+//   name     what the compiled SynthDef is called: what a cue spawns, what a
+//            ~nodes entry starts.
+//   def      which body in synths/ to compile, when it differs from `name`.
+//            \mainComp and \monComp are one file at two widths.
+//   inChans  how wide this instance reads. A number, or a function when the
+//            width comes from a helper that does not exist yet up here.
+//            Absent for a source, whose body ignores it.
+//   renders  how this def's signal is placed and where it lands -- exactly what
+//            ~renders held, moved next to the entry that builds the def, so a
+//            rendering for a def that does not exist cannot be written down.
+~synths = [
+    ( name: \noiseSynth,
+      renders: [ ( name: \mainFlat,  method: \linear, speakers: \main, to: \mainPre ),
+                 ( name: \mainRound, method: \vbap,   speakers: \main, to: \mainPre ),
+                 ( name: \encoded,   method: \hoa,    order: 3,        to: \ambi    ),
+                 // \bRevSend is the per-voice wetness into the B-format reverb --
+                 // a gain slot like any other, so mix{ encoded = 1, bRevSend = 0.4 }.
+                 ( name: \bRevSend,  method: \hoa,    order: 1,        to: \bRev    ) ] ),
+
+    ( name: \sineSlider,
+      renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
+                 ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),
+
+    ( name: \bufPlayer,
+      renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
+                 ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),
+
+    // granubuf places \encoded itself, per grain; \bRevSend is harmonics 0..3
+    // of that same array, so it is already B-format and already placed
+    ( name: \granubuf,
+      renders: [ ( name: \encoded,  method: \hoa,    order: 3, to: \ambi ),
+                 ( name: \bRevSend, method: \direct, order: 1, to: \bRev ) ] ),
+
+    // a chain stage is heard only if a cue gives \chainOut a level. inChans is
+    // the chain bus pool's width, not a ~sends destination's.
+    ( name: \distortStage, inChans: 2,
+      renders: [ ( name: \chainOut, method: \hoa, order: 3, to: \ambi ) ] ),
+
+    ( name: \reverb, inChans: 2,
+      renders: [ ( name: \verbOut, method: \ring, speakers: \main, to: \mainPre ) ] ),
+
+    ( name: \lpMoog, inChans: 2,
+      renders: [ ( name: \moogOut, method: \hoa, order: 3, to: \ambi ) ] ),
+
+    // already B-format, so nothing to place -- \direct, and order: 1 writes
+    // harmonics 0..3 of the order-3 bus
+    ( name: \bformatReverb, inChans: { ~hoaChans.(1) },
+      renders: [ ( name: \bRevOut, method: \direct, order: 1, to: \ambi ) ] ),
+
+    // ONE def, TWO ~nodes entries on two aux sends -- see \delay1 / \delay2
+    // below. Reads 2 because every auxBus destination is 2 wide; the body folds
+    // to mono itself, since a rendering places one signal at one position.
+    ( name: \delay, inChans: 2,
+      renders: [ ( name: \delayOut, method: \vbap, speakers: \main, to: \mainPre ) ] ),
+
+    // ONE BODY, TWO WIDTHS. Same file, same DSP, compiled 8 wide across the
+    // house rig and 2 wide across the monitor pair -- which is the whole reason
+    // inChans is config and not a literal in the def.
+    ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) },
+      renders: [ ( name: \mainCompOut, method: \direct, to: \mainOut ) ] ),
+    ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) },
+      renders: [ ( name: \monCompOut,  method: \direct, to: \monOut ) ] )
+];
 
 // persistent synths
 // add other args to the node instantiation here?
@@ -109,10 +183,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   reads which ~sends destinations this node's inputs read, in order: first
 //         fills the def's `in`, second `in2`. The def says only how many.
 //   in    levels for what this node READS, by ~sends destination name.
-//   out   levels for what it WRITES, by GAIN SLOT name -- which is a ~renders
-//         entry's `name`, NOT a bus. \verbOut and \moogOut are the names the
-//         ~renders block below gives these two nodes' renderings; each writes
-//         to a real destination (\mainOut, \ambi) named by that entry's `to:`.
+//   def   which ~synths entry this node runs, when the node's own name differs.
+//         \delay1 / \delay2 are two instances of \delay on two sends.
+//   out   levels for what it WRITES, by GAIN SLOT name -- which is a
+//         rendering's `name` in ~synths, NOT a bus. \verbOut and \moogOut are
+//         the names that entry's `renders:` gives these two nodes' renderings;
+//         each writes to a real destination named by that rendering's `to:`.
 //         Named apart from the bus on purpose: two renderings onto one
 //         destination get two slots and so crossfade rather than sum.
 //
@@ -139,43 +215,55 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         // creation args: PartConv caches its IR bufnum, so /n_set is too late
         args: { ~irACN.collect { |name, i|
             [ ("ir" ++ i).asSymbol, ~irManager.specAt(name).bufnum ] }.flatten }
+    ),
+
+    // TWO DELAYS FROM ONE DEF. `def:` is what makes these two instances of
+    // \delay rather than two files, and each reads its own send at its own
+    // level. doneAction 0 is the override that keeps a phrase-driven def alive
+    // past its phrase -- see synths/delay.scd; a cue spawning \delay gets the
+    // default 2 and the voice frees itself.
+    delay1: (
+        group: \fx,
+        def: \delay,
+        reads: [ \delaySend1 ],
+        in: ( delaySend1: 1.0 ),
+        out: ( delayOut: 1.0 ),
+        args: { [ \doneAction, 0 ] }
+    ),
+    delay2: (
+        group: \fx,
+        def: \delay,
+        reads: [ \delaySend2 ],
+        in: ( delaySend2: 1.0 ),
+        out: ( delayOut: 1.0 ),
+        args: { [ \doneAction, 0 ] }
+    ),
+
+    // THE OUTPUT STAGES, in \master: after \fx and \decode have written the
+    // pre-master buses, before \hwOut carries the result to the converter.
+    // Each reads its own pre-master bus and renders \direct into the
+    // destination ~hardware actually reads.
+    mainComp: (
+        group: \master,
+        reads: [ \mainPre ],
+        in: ( mainPre: 1.0 ),
+        out: ( mainCompOut: 1.0 )
+    ),
+    monComp: (
+        group: \master,
+        reads: [ \monPre ],
+        in: ( monPre: 1.0 ),
+        out: ( monCompOut: 1.0 )
     )
 );
 
-~renders = (
-    // \bRevSend is the per-voice wetness into the B-format reverb -- a gain
-    // slot like any other, so mix{ encoded = 1, bRevSend = 0.4 }.
-    noiseSynth: [
-        ( name: \mainFlat,  method: \linear, speakers: \main, to: \mainOut ),
-        ( name: \mainRound, method: \vbap,   speakers: \main, to: \mainOut ),
-        ( name: \encoded,   method: \hoa,    order: 3,        to: \ambi    ),
-        ( name: \bRevSend,  method: \hoa,    order: 1,        to: \bRev    )
-    ],
-    sineSlider: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
-                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ],
-    bufPlayer:  [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
-                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ],
-    // granubuf places \encoded itself, per grain; \bRevSend is harmonics 0..3
-    // of that same array, so it is already B-format and already placed
-    granubuf:   [ ( name: \encoded,  method: \hoa,    order: 3, to: \ambi ),
-                  ( name: \bRevSend, method: \direct, order: 1, to: \bRev ) ],
-
-    // a chain stage is heard only if a cue gives \chainOut a level
-    distortStage: [ ( name: \chainOut, method: \hoa, order: 3, to: \ambi ) ],
-
-    reverb:     [ ( name: \verbOut, method: \ring, speakers: \main, to: \mainOut ) ],
-    lpMoog:     [ ( name: \moogOut, method: \hoa,  order: 3,        to: \ambi    ) ],
-
-    // already B-format, so nothing to place -- \direct, and order: 1 writes
-    // harmonics 0..3 of the order-3 bus
-    bformatReverb: [ ( name: \bRevOut, method: \direct, order: 1, to: \ambi ) ]
-);
-
+// A decode lands on the PRE-MASTER bus like everything else, so the output
+// stage compresses the decoded scene rather than sitting in front of it.
 ~decoders = (
-    mainDec: ( from: \ambi, speakers: \main,    to: \mainOut,
+    mainDec: ( from: \ambi, speakers: \main,    to: \mainPre,
                method: \modeMatch,  group: \decode ),
 
-    monDec:  ( from: \ambi, speakers: \monitor, to: \monOut,
+    monDec:  ( from: \ambi, speakers: \monitor, to: \monPre,
                method: \projection, group: \decode )
 );
 
@@ -185,6 +273,11 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // ==========================================================================
 
 (~libPath +/+ "ServerFramework.scd").load;
+
+// ~renders, derived from ~synths rather than written a second time. Pure and
+// needs no server -- but it does need ~serverFramework, which is why it sits
+// here and not up in the settings block beside ~synths.
+~renders = ~serverFramework.extractRenders(~synths);
 
 s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
 
@@ -235,9 +328,13 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~chainBusPool = ~serverFramework.packChainBusPool(~sends, 2, 64, m);
 
         // debug checks
-        ~serverFramework.validateRenders(~renders, ~sends, ~synthList);
-        ~serverFramework.checkOutputChannels(m);
+        ~serverFramework.validateRenders(
+            ~renders, 
+            ~sends, 
+            ~synths.collect { |e| e[\name] }
+        );
 
+        ~serverFramework.checkOutputChannels(m);
 
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
         
@@ -266,11 +363,16 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         
         m.sync;
 
-        ~reloadSynths.();
+        // Load the body files ~synths names, then compile one SynthDef per
+        // entry. Two steps because they are two different questions -- which
+        // FILES back this piece, and which DEFS it runs -- and \mainComp /
+        // \monComp are the case where the answers differ.
+        ~serverFramework.loadBodies(~synthPath, ~synths);
+        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies);
         m.sync;
 
-        ~serverFramework.validateReaders(~sends, ~decoders, ~synthList,
-            ~hardware, ~nodes);
+        ~serverFramework.validateReaders(~sends, ~decoders,
+            ~synths.collect { |e| e[\name] }, ~hardware, ~nodes);
 
         ~writeControls.();
         ~writeSendMap.();

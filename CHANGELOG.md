@@ -8,6 +8,99 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-23 — `~synths`: every synth is a registered, width-parameterized body
+
+Implements `docs/synth-templates-plan.md`. Touches every file in
+`~/Documents/SuperCollider/synths/`, plus both boot scripts.
+
+**BREAKING: no file in `synths/` calls `SynthDef(...).add` any more.** Each registers a
+width-taking BODY instead, and the framework compiles it:
+
+```supercollider
+// before -- synths/reverb.scd
+SynthDef(\reverb, {
+    var sig = ~synthInputWrapper.value(( reads: 1, chans: 2 ));   // 2 is a literal, here
+    ...
+}).add;
+
+// after
+~synthBodies[\reverb] = { |inChans|
+    var sig = ~synthInputWrapper.value(( streams: 1, chans: inChans ));
+    ...
+};
+```
+
+**Why: `In.ar`'s channel count must be a build-time literal**, so a width can never be a control —
+which meant a filter that had to run at two widths meant two copies of the file. Moving the number
+into config makes a second width a config line:
+
+```supercollider
+~synths = [
+    ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) },
+      renders: [ ( name: \mainCompOut, method: \direct, to: \mainOut ) ] ),
+    ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) },
+      renders: [ ( name: \monCompOut,  method: \direct, to: \monOut ) ] )
+];
+~renders = ~serverFramework.extractRenders(~synths);
+```
+
+**Every synth is a body, with no exceptions** — sources that read nothing (`sineSlider`,
+`bufPlayer`, `granubuf`, `granScrub`, `noiseSynth`) take `inChans` and ignore it. One shape always,
+because a two-shape split makes "this effect now needs a second width" a structural rewrite; one
+shape means it never is.
+
+**`~synthList` and `~renders` are replaced by one `~synths` array.** `~renders` is now *derived*
+from it (`extractRenders`), so a rendering naming a def that does not exist is structurally
+impossible rather than something `validateRenders` catches afterwards. `~nodes` is **unchanged** —
+`reads:`/`in:`/`out:` still point a persistent instance at a real bus exactly as before, and
+`packNodes`/`startNodes`/`gainSlots` needed no edit at all.
+
+**BREAKING: both `~synthInputWrapper` offer keys renamed.**
+
+| before | after | why |
+|---|---|---|
+| `reads: 1` | `streams: 1` | `reads:` is *also* a `~nodes` key, where it is a LIST OF DESTINATION NAMES rather than a count — two halves of one wiring, spelled the same. **The `~nodes` `reads:` key is untouched.** |
+| `from: [-1]` | `linkIn: 1` | every real usage was a one-element placeholder array whose only content was its length; `sc_lib.chain` sets the real bus at spawn time, so the numbers in it were never read |
+
+**`~reloadSynths` → `~rebuildSynths`**, and it reloads the body FILES before rebuilding, so it picks
+up an edit on disk rather than rebuilding from what is already in memory. `~rebuildSynths.([\name])`
+takes BODY names now, and rebuilds every `~synths` entry compiled from them.
+
+**`~synthWatcher` → `~bodyWatcher`** (`lib/SynthWatcher.scd` → `lib/BodyWatcher.scd`). It watches
+BODIES, not defs: one file can back several entries, so one save rebuilds all of them — a def-keyed
+watcher would have rebuilt one instance and left the other on its old graph, silently. Everything
+else about it is unchanged (content hashes not mtimes, per-file try, no `m.sync`).
+`test/SynthWatcher_test.scd` → `test/BodyWatcher_test.scd`, 18/18 — including the "bufPlayer in lib"
+check that failed on a clean tree before, which turned out to be the test setting
+`~synthOutputWrapper` before `ServerFramework.scd` overwrote it.
+
+**New: `~serverFramework.tryBody(\key, chans [, name])`.** A bare body registration is not playable
+— selecting and running it only defines a function — so this compiles any registered body into a
+named, immediately testable `SynthDef` in one call. It restores "select, run, `Synth(...)`, listen"
+for the one phase where it would otherwise be lost: sketching something new, before it has a
+`~synths` entry. Pass a third name to build a second width alongside the first and A/B them.
+`synths/_exampleBody.scd` walks the whole loop, block by block.
+
+**New: `\outputStage` and `\delay` bodies.** `outputStage` is a linked compressor (detector on
+`sig.sum`, one gain broadcast over N channels — so the array ducks together and its internal
+balance is untouched, which is the only correct answer on an ambisonic bus) plus a peaking EQ band.
+Standalone `compressor.scd` stays what it is, a chain stage. `delay` is one def run as two
+persistent instances on two sends, and exposes `doneAction` as a CONTROL — default 2 so a spawned
+voice frees itself with its phrase, overridden to 0 by a `~nodes` entry so a persistent instance
+survives it. Same def, both lifetimes, no duplication.
+
+**New `~sends` destinations `\mainPre` / `\monPre`** in both boot scripts: everything that wrote to
+`\mainOut`/`\monOut` (renderings and decoders alike) now writes to these, and the output stages read
+them and write on. A node cannot read and write one bus — that is a loop — so an insert anywhere
+needs a bus in front of it. `\delaySend1`/`\delaySend2` replace the unread `\delay` destination.
+
+Also fixed, because the files could not compile otherwise: `bufPlayer.scd`'s `-\transpose.kr(0)`
+(a negative Symbol, which makes sclang reject the whole file), `downsampFilter.scd`'s undefined
+`src` / doubled `var sig` / duplicated filter block, and `autoTune.scd`, which had never compiled
+and is now a pass-through stub in the correct contract with its TO DO intact.
+
+---
+
 ## 2026-08-17 — Generic input reads: a def says HOW MANY buses it reads, never WHICH
 
 Implements `docs/generic-input-defs-plan-v2.md`. SC suite green (294 assertions), including a new

@@ -190,7 +190,7 @@ zero width), `validateRenders`, and the generated Lua mirror including `def_slot
 **observed** rather than derived.
 
 `test_receives.scd` — the pull side. A def says how many sources it reads and how wide
-(`~synthInputWrapper.value(( reads: 1, chans: 2 ))`) and names **no** destination: both the bus
+(`~synthInputWrapper.value(( streams: 1, chans: 2 ))`) and names **no** destination: both the bus
 (`in`) and the `inAmpBuf` index (`gainSlot`) are controls, filled by the `~nodes` entry's `reads:`
 that starts the node or by `sc_lib.dynamic_input` for a spawned one. So one compiled def runs as
 two independent effects on two buses — asserted end to end by starting two nodes off one def and

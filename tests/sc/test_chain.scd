@@ -163,22 +163,23 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. Reading a private bus
         // ------------------------------------------------------------------
-        // A NUMBER in `from:` is a bus, not a name. Nothing owns it permanently,
-        // so the def states the width and no ~sends lookup happens at all.
-        ~ok.("a numeric from: builds the `in` control at that default",
+        // `linkIn:` is a COUNT of private buses, not a name and not a number.
+        // Nothing owns one permanently, so the def states the width and no
+        // ~sends lookup happens at all.
+        ~ok.("linkIn: builds the `in` control at -1",
             ctlDefault.({ ~serverFramework.routeInput(
-                ( from: [-1], chans: 2 )) }, \in) == -1,
+                ( linkIn: 1, chans: 2 )) }, \in) == -1,
             "-1 is `not connected`; sc_lib.chain sets the real bus at spawn");
 
         ~ok.("a private bus takes NO inAmpBuf gain",
             countIndex.({ ~serverFramework.routeInput(
-                ( from: [-1], chans: 2 )) }) == 0,
+                ( linkIn: 1, chans: 2 )) }) == 0,
             "the mirror image of the link having no gain slot");
 
         // One per channel: In.ar(bus, 2) is an array, so the multiply expands.
-        ~ok.("...while a generic `reads:` read still does",
+        ~ok.("...while a generic `streams:` read still does",
             countIndex.({ ~serverFramework.routeInput(
-                ( reads: 1, chans: 2 )) }) > 0,
+                ( streams: 1, chans: 2 )) }) > 0,
             "which is what makes the private-bus count above a property rather"
             ++ " than an artefact of counting");
 
@@ -186,10 +187,10 @@ s.waitForBoot({
             var msg = nil;
             try {
                 SynthDef(\__cn1, {
-                    ~serverFramework.routeInput(( from: [-1] ))
+                    ~serverFramework.routeInput(( linkIn: 1 ))
                 });
             } { |e| msg = e.errorString };
-            ~ok.("a numeric from: with no chans throws",
+            ~ok.("linkIn: with no chans throws",
                 msg.asString.contains("chans"),
                 "nothing in the def names a destination, so the width is the"
                 ++ " def's to state. " ++ msg.asString);
@@ -199,12 +200,12 @@ s.waitForBoot({
             var msg = nil;
             try {
                 SynthDef(\__cn2, {
-                    ~serverFramework.routeInput(( from: [-1], reads: 1, chans: 2 ))
+                    ~serverFramework.routeInput(( linkIn: 1, streams: 1, chans: 2 ))
                 });
             } { |e| msg = e.errorString };
-            ~ok.("a private bus and a `reads:` together throw",
+            ~ok.("`linkIn:` and `streams:` together throw",
                 msg.asString.contains("one or the other"),
-                "a chain link is plumbing with no gain slot; a `reads:` source"
+                "a chain link is plumbing with no gain slot; a `streams:` source"
                 ++ " is a levelled send. A def does one. " ++ msg.asString);
         }.value;
 

@@ -7,6 +7,18 @@ Written 2026-08-08. **Status: built 2026-08-09**, as `~/Documents/SuperCollider/
 (`~watchSynths.()` from the boot script; `~synthWatcher.unwatch` to stop), with
 `test/SynthWatcher_test.scd` alongside it — 15 checks, headless, no server, exits 0/1.
 
+> **SUPERSEDED 2026-08-23 by `docs/synth-templates-plan.md`.** The file is now
+> `lib/BodyWatcher.scd` / `~bodyWatcher`, tested by `test/BodyWatcher_test.scd` (18 checks, 18
+> passing — including the "bufPlayer in lib" case that failed on a clean tree here, which turned
+> out to be the test setting `~synthOutputWrapper` *before* `ServerFramework.scd` overwrote it).
+> **What changed is the UNIT: it watches BODIES, not defs.** One `synths/*.scd` file can back
+> several `~synths` entries at several widths, so one save rebuilds every def compiled from that
+> file; a def-keyed watcher would have rebuilt one instance and left the other on its old graph,
+> silently. `~synthList` below is `~synths`, and `~reloadSynths` is `~rebuildSynths`. Everything
+> else in this document — the content-hash-not-mtime argument, the no-`m.sync` argument, the
+> per-file try, the "watch the list, not the directory" decision — carried over unchanged and is
+> still the reasoning behind the current file. Kept as written; do not edit it to match.
+
 The design below is kept as written, with a **[BUILT]** note wherever the implementation diverged.
 Three of the "check first" items came back the opposite way from the guess, and two hazards the plan
 did not anticipate at all were what actually broke the first working version; both are recorded in

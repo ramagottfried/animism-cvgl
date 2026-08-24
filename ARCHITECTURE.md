@@ -588,14 +588,19 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/PanLib.s
 `lib/SampleManager/` (buffer loading, and PartConv's frequency-domain IR buffers —
 `preparePartConv`/`swapPartConv`; it warns, and still loads, when a file's rate is not the
 server's, since `Buffer.read` does not resample and an impulse response is filter coefficients that
-nothing corrects), `lib/SynthWatcher.scd` (the SynthDef edit loop, below), and `synths/`
-(`granubuf`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`, `lpMoog`, `distortStage`,
-`bformatReverb`).
+nothing corrects), `lib/BodyWatcher.scd` (the synth edit loop, below), and `synths/`
+(`granubuf`, `granScrub`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`, `lpMoog`,
+`distortStage`, `bformatReverb`, `compressor`, `downsampFilter`, `outputStage`, `delay`,
+`autoTune`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
+files calls `SynthDef(...).add`: each registers a width-taking BODY
+(`~synthBodies[\name] = { |inChans| ... }`) and the boot script's `~synths` array compiles one
+SynthDef per entry, which is what lets one file be two effects at two widths.
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, sample path, `~projDir`, `~synthList`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
+(ports, sample path, `~projDir`, `~synths`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
 `~decoders`, `~sends`, `~nodes`,
-`~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~reloadSynths`,
+`~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`; `~renders` is derived
+there from `~synths` with `~serverFramework.extractRenders`, so it is never written twice). The REPL-facing helpers — `~rebuildSynths`,
 `~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
 `~synthOutputWrapper`, `~help` — are *not* project code: `ServerFramework.scd` defines
 them when it loads and they read those settings at call time (which is why they are Functions
@@ -681,17 +686,19 @@ a full cue reload: `cueTime` resets and `cue.init` re-runs, so anything `init` s
 again and nothing is freed. Negligible while the `sc-dev` cue `init`s only print; it is what decides
 when an idempotent `writeSynthControls` becomes worth building.
 
-**The whole edit loop runs itself.** `~watchSynths.()` loads `lib/SynthWatcher.scd` and polls the
-files in `~synthList` every 0.1s from sclang, running `~reloadSynths.([changed])` then
+**The whole edit loop runs itself.** `~watchSynths.()` loads `lib/BodyWatcher.scd` and polls the
+BODY files `~synths` names every 0.1s from sclang, running `~rebuildSynths.([changed])` then
 `~writeControls.()` when one changes — which reloads the cue by the paragraph above, so saving a
-`.scd` is the entire gesture. `~bootServer` starts it last, after `~reloadSynths` and after the
+`.scd` is the entire gesture. Keyed by body rather than by def, because one file can back several
+`~synths` entries at several widths: one save has to rebuild all of them, or one instance keeps
+its old graph silently. `~bootServer` starts it last, after the defs are compiled and after the
 persistent synths, so a boot that failed earlier never leaves one polling and the priming scan sees
 the files the server was actually built from; `~autoWatchSynths = false` opts out for a show, where
-an accidental save resetting `cueTime` matters more than the convenience. `~synthWatcher.unwatch`
+an accidental save resetting `cueTime` matters more than the convenience. `~bodyWatcher.unwatch`
 stops it (not `.stop` — `Event:stop` is a real method and shadows the key). It compares a hash of the file contents rather than `File.mtime`, whose
 whole-second resolution would permanently miss a second save inside the same second; a consequence
 is that a save changing no bytes triggers nothing at all. A def that fails to compile leaves the old
-one loaded and the manifest describing it, and the watcher posts `NOT reloaded: [name]` so that
+one loaded and the manifest describing it, and the watcher posts `NOT rebuilt: [name]` so that
 stays visible rather than silent. Design, measurements and the two silent hazards that shaped the
 implementation: `docs/synthdef-watcher-plan.md`.
 
@@ -721,7 +728,7 @@ in as a config. There is no dispatcher, no project-wide wrapper, and no single o
 voice can be VBAP'd over a 4-channel house ring while another plays a stereo pair and a third
 feeds differently-ordered subs. What the boot script's PANNING block owns is the *venue*: the
 named `~speakers` configs (`channels`, plus Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers
-by `~panLib.buildSpeakerBuffers` before `~reloadSynths`.
+by `~panLib.buildSpeakerBuffers` before the defs compile.
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
 decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue
@@ -839,11 +846,11 @@ do their own mixing — `granubuf` applies `amps:` per grain *inside* the granul
 on the output cannot reach. `linear` and `ring` share channel-index position units, so swapping
 one for the other in a def does not reinterpret that def's pan values; `vbap` takes degrees.
 Everything resolves at SynthDef **build** time, so channel counts and speaker bufnums are fixed when
-a def compiles — changing either needs `~reloadSynths.()`, not an `/n_set`.
+a def compiles — changing either needs `~rebuildSynths.()`, not an `/n_set`.
 
 `vbap` is the sc3-plugins Pulkki UGen and the only method here that handles **unevenly** spaced
 speakers; it needs a `~speakers` config with positions, from which `~bootServer` builds that
-config's `buffer` before `~reloadSynths`. It must come from `~panLib.makeVbapBuffer` and
+config's `buffer` before the defs compile. It must come from `~panLib.makeVbapBuffer` and
 **not** from `VBAPSpeakerArray`'s own `loadToBuffer`, which crashes scsynth: for 2D, `vbap.sc`
 writes 10 floats per speaker set while `VBAP.cpp` reads and strides 6, so the plugin counts more
 sets than exist and parses speaker *indices* out of neighbouring sets' unread data — an index
