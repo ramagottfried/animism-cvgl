@@ -86,6 +86,177 @@ back to the furthest offset tried (not the original, already-known-colliding pos
 cluster is dense enough to exhaust the search. Verified the same way: 0 label-rect overlaps
 across a synthetic stress topology with heavier fan-out than the real project graph.
 
+**That verification was checking the wrong thing.** On the real project graph -- not the
+synthetic stress topology, which happened not to have this shape -- `placeLabel` still produced
+labels up to 88px from the line they belonged to: 0 overlapping rects is not the same claim as
+"every label sits near its own line," and the real graph's every-voice-sends-aux-to-every-fx
+fan-out gave it ~30 near-identical `<dest>:aux` labels converging on the same handful of points,
+enough to exhaust the +-168px search repeatedly. The actual fix is upstream of placement: most of
+those labels carried no information the picture didn't already have. A label is exactly
+`"<slot>:<method>"`, and once `<slot>` equals the destination box's own name (every plain aux
+tap -- `bufPlayer -> reverb` labeled `"reverb:aux"`, arrowhead already sitting on a box that says
+`reverb`) or the whole label is just the bare method name (every decoder edge saying `"decode"`,
+already shown by the line's color per the legend), the text adds nothing. `writeGraphSVG` now
+skips drawing that label (the line and its color stay); only a slot with its own distinguishing
+name (`bRevSend` feeding `bRev`, `encoded` feeding `ambi`) still gets text. On the real project
+graph this drops labels from 59 to 18, and -- as a direct consequence, not a separate change --
+brings every remaining label's collision offset to at most 14px, most exactly 0: decluttering
+turned out to be the actual fix for "not colocated with its line" that nudging alone couldn't
+reach.
+
+**Still not quite right, on direct review: readable text isn't the same as legible composition.**
+A red `encoded:hoa` label was sitting visually on top of a grey plain-reads line a few rows over --
+not the label's own line, which was fine, but the two happened to run collinear for the width of
+the label's own text, reading as if the grey line carried it. Four more changes, same file:
+
+- **A bus box's name IS the width every cable into or out of it carries.** Rather than restoring a
+  dropped-per-edge `reverb:aux` label, the channel count moved onto the BOX -- `reverb (2ch)` --
+  once, not once per source, since every cable into one destination carries the same width by
+  definition. An informative edge label (kept from the pass above) gained the same info, reformatted
+  `"<slot> (<method>, <N>ch)"` instead of `"<slot>:<method>"` so the method and width read as
+  qualifiers on the slot, not three tokens glued together -- `encoded (hoa, 16ch)`, `bRevSend (hoa,
+  4ch)`. Channel width for a slot is `(order+1)^2` when the render declares an `order` (any method,
+  not only `\hoa` -- see the short-write case in CLAUDE.md), else the destination's own `chans`;
+  `slotDestinations` now returns this alongside `to`/`method` so nothing re-derives it per renderer.
+- **A destination's own name is colored purple when it is a plain `auxBus` destination** -- the
+  same purple as the `aux` legend swatch -- so "this bus is nothing but a dry-tap width" is stated
+  once, on the box, rather than repeated on every incoming line the way the suppressed labels used
+  to. Explained in a small caption under the method legend (not the title line, which has to fit a
+  two-column graph as well as an eight-column one).
+- **Column headers** ("sources" / "buses" / "processing") above a layer, but only when every box in
+  it shares one kind -- the layering is a derived topological sort, and a mixed column (a decoder
+  node next to a hardware-out bus) has no one honest caption, so those stay blank rather than guess.
+- **A def that reads a private, off-graph bus draws a dashed "in" stub now**, rather than looking
+  identical to a true no-input source. `distortStage` (a chain stage, fed by `sc_lib.chain`'s
+  generated `linkIn` at spawn time, never a `~sends` destination) was indistinguishable from
+  `bufPlayer` otherwise -- both plain `\def` boxes with nothing arriving. Detected from `~synths`
+  itself (a `\def` box's entry declares `inChans` but has no `~nodes` entry), which `flowGraph` now
+  takes as an optional trailing argument for exactly this.
+- **The actual collinear-label fix: `placeLabel` now avoids every OTHER edge's line, not only other
+  labels' rects** -- computed once as `edgeGeom` before the drawing pass so a label can be checked
+  against edges the drawing loop hasn't reached yet. First cut used one bounding box per candidate
+  (does the obstacle line's y-range, sampled at the label's own left/right x, overlap the candidate
+  rect) and over-blocked badly: a normal corner-to-corner edge is steep enough that its bounding box
+  across a 120px-wide label spans most of a row's height, so it read as "obstructing" every position
+  in a whole dense fan-out region -- measured pushing a label 88px from its own line trying to escape
+  a crossing it was never actually near. Fixed by point-sampling the obstacle across the label's
+  width and requiring MOST samples (5 of 7) to land inside the candidate rect, not one: a crossing
+  only satisfies that near its single intersection point, while a genuinely parallel/overlapping run
+  satisfies it almost everywhere -- which is the actual distinction between "a normal X in the
+  diagram" and "this text could be misread as labeling that other line." Same-colored lines are
+  still exempt, as before. A bus box's own rect is now an obstacle too, for the same reason: making
+  bus boxes wider (the channel-count suffix above) let one reach far enough into the column gap to
+  sit under, and paint over, a same-row label that used to clear it.
+
+**That was still wrong, caught on a direct look at the rendered picture, not by re-running the
+placement check.** Every self-check up to this point asked "does this label overlap a box or a
+different-colored line" and answered yes -- correctly -- but never asked "how far is it from the
+line it's actually labeling," so a label that escaped every obstacle by drifting straight off its
+own line into empty space still counted as a clean placement. Measuring point-to-segment distance
+(not distance to a precomputed, possibly-wrong midpoint, which is what the FIRST such measurement
+in this file's own history used and which is why it under-reported) found several `encoded (hoa,
+16ch)` labels 38-70px from their line -- boxed out of their natural midpoint by the channel-count
+suffix from two entries up, with nowhere to go but further away, because `placeLabel` could only
+nudge a candidate up or down at a FIXED x. A long edge's exact geometric midpoint routinely falls
+inside whatever column it happens to cross over, not in a gap, so vertical nudging alone was
+walking the label through more of that column looking for clearance that was never there at that x.
+Fixed by giving `placeLabel` the freedom to slide along the edge itself first (fractional offsets
+either side of the midpoint) before falling back to a vertical nudge at whatever point it lands on
+-- points near the middle, with small nudges, tried before points further out with larger ones.
+Re-verified with the corrected distance-to-segment measurement: worst case 22.7px (was up to 70),
+15 of 18 within 4px of their line (the built-in text-baseline offset). The lesson worth keeping:
+"no known obstacle overlaps this" and "this is near the line it labels" are different claims, and
+only checking the first one twice in a row is how the same class of bug shipped as fixed twice.
+
+**Fourth pass, from direct visual review plus two concrete user suggestions ("angle the labels with
+their lines" and "spread the left column out more").** Three real, separate problems, not one:
+
+- **Two renders sharing a source AND a destination drew as the exact same line.** `noiseSynth`'s
+  `\linear` and `\vbap` renders both land on `mainPre`, so both edges had identical (x1,y1,x2,y2) --
+  whichever was drawn second (vbap) painted directly over the first, so the `\linear` line was
+  never visible at all. Reported as "mainFlat's label is blue but there's no blue line" -- the line
+  was there, exactly under the vbap one. Fixed structurally: every box's attachment points are now
+  fanned across its height (ordered by the OTHER end's row, so the fan doesn't cross itself right at
+  the box) instead of every edge meeting at the box's exact vertical center. Two renders between the
+  same pair of boxes can no longer be pixel-identical. Verified by coordinate dedup: 60 lines, 60
+  unique coordinate sets (was 59 of 60 before this).
+- **A same-colored crossing is still a crossing a label could be misread as belonging to.** The
+  exemption for same-colored obstacle lines (added two passes up, reasoning "overlapping a line
+  that reads as the same kind of edge is not confusing") was wrong once a method has four or five
+  edges in play, not two -- reported as "the labels cross several red lines." Removed; every other
+  edge is an obstacle now regardless of color, relying on `lineHitsRect`'s existing majority-of-
+  samples threshold to keep this from over-blocking on ordinary crossings the same way the
+  different-color version already didn't.
+- **Text sitting square on the page while its line ran diagonally was its own source of "which
+  line" ambiguity**, on top of, not instead of, physical distance. Edge labels are now wrapped in
+  `<g transform="rotate(...)">` at the edge's own angle (flipped 180° when that would print upside
+  down), so a label visually rides its line rather than merely sitting near it.
+
+Also widened `rowH` (64 -> 92, the user's second suggestion) and `colW` (280 -> 340) for more room
+between rows and between columns, and reworked `placeLabel`'s failure path: it used to keep
+whichever (position-along-line, vertical-nudge) combination the search happened to visit LAST when
+nothing was fully clear -- an arbitrary corner of the grid, not the least-bad option, which is how a
+label ended up sitting squarely on top of a box instead of merely near one (measured 21-23px off on
+two `encoded` labels boxed out of their natural midpoint with nowhere clear to land in the searched
+range). Now scores every candidate (lines hit + boxes hit + labels hit, small tie-break toward the
+natural midpoint) and keeps the best one seen even on total failure. Re-verified after all of the
+above: worst case 4.0px (exactly the built-in text-baseline offset) across all 18 labels, down from
+22.7px -- the whole remaining gap closed, not just reduced again.
+
+**Fifth pass -- one real bug in the verification, one real bug in the scoring.** Reported as
+"mainRound is on one of the delayOut lines," and the every-label-within-4px claim above did not
+catch it: that check matched a label to the NEAREST same-colored line, and `mainRound` (`\vbap`)
+sits near two `delayOut` renders (also `\vbap`, same destination `mainPre`) that happen to run
+close and near-parallel to it for most of their length -- so the check kept reporting a small
+"distance to a matching-color line" even though it was the WRONG line, 19.5px from `mainRound`'s
+own. Re-measured correctly (the line immediately preceding a label in the SVG source is that
+label's own edge -- true by construction, not by proximity) and found it for real. Two independent
+causes:
+
+- **The scoring had no special penalty for a same-colored obstacle**, so it weighed "near another
+  vbap line" the same as "near a grey plain-reads line" -- backwards, since a same-method neighbor
+  reading as this label's own line is the actually-confusing case (which is the entire reason the
+  same-color exemption got removed one pass up; removing the exemption without weighting what it
+  used to exempt just made every hit count equally instead of counting for nothing). Same-colored
+  hits now score 6x a different-colored one.
+- **The tie-break term had the geometry backwards.** `dt` (sliding a candidate ALONG its own edge)
+  costs nothing toward "distance from this label's own line," by construction; `vo` (nudging OFF
+  it) is exactly that distance. The scoring weighted `dt` twenty times heavier than `vo`
+  (`dt.abs * 2` vs `vo.abs * 0.02`), which discouraged the cheap move (slide along the line to find
+  clear space) in favor of the expensive one (drift off it) -- the opposite of the stated goal.
+  Flipped to `dt.abs * 0.1` / `vo.abs * 0.15`. `mainRound` moved from a 20px vertical drift at its
+  untouched natural midpoint to sliding to a clear stretch of its own (very long) line, 3.9px off.
+
+Both are geometric-shape fixes, not numbers fitted to this one graph, which matters more than the
+result on this file: a same-color-weighted score and a slide-is-free/drift-is-not cost model should
+hold for any routing graph this generates, not only the one it happened to be tuned against here.
+
+**Sixth pass -- the labelHits weight from the fifth pass fixed one symptom (`mainFlat`/`mainRound`
+stacked exactly on top of each other) by trading it for the SAME bug the fifth pass had just fixed**
+("mainRound floating up again, now on top of one of the delayOut lines"): pushed off `mainFlat`'s
+spot, it landed on a third same-colored line instead of its own. The actual defect was upstream of
+placement entirely. `mainFlat` and `mainRound` are two renders from the same source (`noiseSynth`)
+to the same destination (`mainPre`) -- exactly the shape the box-fanning fix (two passes up) exists
+for -- but fanning sorts by the OTHER end's row, and both share the SAME other end, so they sort as
+a tie and land in ADJACENT fan slots: 1 step apart at both ends, meaning the two lines ran only
+3-4px apart for their ENTIRE length, not just near the box. No amount of retrying the label search
+fixes two lines with nowhere between them to put two 12px-tall labels; every "fix" was just handing
+the same too-small gap to a different pair of edges. Fixed at the actual source: a tied run in
+`fanPoints` -- edges whose sort key is identical, the signature of a same-pair duplicate -- is now
+spread across the box's FULL rank range instead of left adjacent, so a genuinely ambiguous pair
+gets real separation (7-8px here, versus 3-4px before) instead of a search endlessly relocating the
+label to wherever the ambiguity happened to be smallest that attempt. `mainRound` now sits 11.7px
+from its own line (nudged off by one nearby-label step, since 7-8px of line separation still isn't
+quite enough room for two full-height labels centered on each) -- worse than the 3.9px this file
+briefly showed, but for a real reason: two structurally near-identical renders drawing close
+together is the correct picture, and a label a few px off a tightly-packed line reads far better
+than one parked on an unrelated line 19px away ever did.
+
+Also added, on request: a second caption line under the legend making explicit that a `def` box
+means "not a persistent `~nodes` entry," not "takes no input" -- `distortStage` draws as a `def`
+with a dashed input stub despite being a genuine processor, and `lpMoog` is a persistent node here
+only because `~nodes` says so; either could have been written the other way.
+
 ## 2026-08-23 — `~synths`: every synth is a registered, width-parameterized body
 
 Implements `docs/synth-templates-plan.md`. Touches every file in
