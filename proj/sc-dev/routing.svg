@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2290" height="538" viewBox="0 0 2290 538" font-family="Menlo, Consolas, monospace" font-size="11">
+<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+<text x="50" y="24" font-size="13" fill="#111">SC routing graph -- <tspan fill="#2563eb">def</tspan> / <tspan fill="#b45309">[bus]</tspan> / <tspan fill="#15803d">(node)</tspan></text>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker></defs>
+<rect x="50" y="33" width="10" height="10" fill="#7c3aed"/>
+<text x="64" y="42" fill="#333">aux</text>
+<rect x="98" y="33" width="10" height="10" fill="#db2777"/>
+<text x="112" y="42" fill="#333">decode</text>
+<rect x="164" y="33" width="10" height="10" fill="#0d9488"/>
+<text x="178" y="42" fill="#333">direct</text>
+<rect x="230" y="33" width="10" height="10" fill="#dc2626"/>
+<text x="244" y="42" fill="#333">hoa</text>
+<rect x="278" y="33" width="10" height="10" fill="#4338ca"/>
+<text x="292" y="42" fill="#333">linear</text>
+<rect x="344" y="33" width="10" height="10" fill="#0891b2"/>
+<text x="358" y="42" fill="#333">ring</text>
+<rect x="398" y="33" width="10" height="10" fill="#a21caf"/>
+<text x="412" y="42" fill="#333">vbap</text>
+<line x1="140" y1="107.0" x2="330" y2="491.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="202.0" y="285.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="295.0" text-anchor="middle" fill="#7c3aed">reverb:aux</text>
+<line x1="140" y1="107.0" x2="330" y2="171.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="190.0" y="125.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="135.0" text-anchor="middle" fill="#7c3aed">delaySend1:aux</text>
+<line x1="140" y1="107.0" x2="330" y2="235.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="190.0" y="157.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="167.0" text-anchor="middle" fill="#7c3aed">delaySend2:aux</text>
+<line x1="140" y1="107.0" x2="330" y2="299.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="187.0" y="189.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="199.0" text-anchor="middle" fill="#7c3aed">example_fx1:aux</text>
+<line x1="140" y1="107.0" x2="330" y2="363.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="187.0" y="221.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="231.0" text-anchor="middle" fill="#7c3aed">example_fx2:aux</text>
+<line x1="140" y1="107.0" x2="330" y2="427.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="202.0" y="253.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="263.0" text-anchor="middle" fill="#7c3aed">lpMoog:aux</text>
+<line x1="140" y1="107.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="479.0" y="93.0" width="72" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="515.0" y="103.0" text-anchor="middle" fill="#dc2626">encoded:hoa</text>
+<line x1="140" y1="107.0" x2="330" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="196.0" y="93.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="103.0" text-anchor="middle" fill="#dc2626">bRevSend:hoa</text>
+<line x1="158" y1="171.0" x2="330" y2="491.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="211.0" y="317.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="327.0" text-anchor="middle" fill="#7c3aed">reverb:aux</text>
+<line x1="158" y1="171.0" x2="330" y2="171.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="199.0" y="171.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="181.0" text-anchor="middle" fill="#7c3aed">delaySend1:aux</text>
+<line x1="158" y1="171.0" x2="330" y2="235.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="199.0" y="203.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="213.0" text-anchor="middle" fill="#7c3aed">delaySend2:aux</text>
+<line x1="158" y1="171.0" x2="330" y2="299.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="196.0" y="235.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="245.0" text-anchor="middle" fill="#7c3aed">example_fx1:aux</text>
+<line x1="158" y1="171.0" x2="330" y2="363.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="196.0" y="267.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="277.0" text-anchor="middle" fill="#7c3aed">example_fx2:aux</text>
+<line x1="158" y1="171.0" x2="330" y2="427.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="211.0" y="299.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="244.0" y="309.0" text-anchor="middle" fill="#7c3aed">lpMoog:aux</text>
+<line x1="158" y1="171.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="485.0" y="125.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="524.0" y="135.0" text-anchor="middle" fill="#dc2626">chainOut:hoa</text>
+<line x1="140" y1="235.0" x2="330" y2="491.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="202.0" y="349.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="359.0" text-anchor="middle" fill="#7c3aed">reverb:aux</text>
+<line x1="140" y1="235.0" x2="330" y2="171.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="190.0" y="105.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="115.0" text-anchor="middle" fill="#7c3aed">delaySend1:aux</text>
+<line x1="140" y1="235.0" x2="330" y2="235.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="190.0" y="137.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="147.0" text-anchor="middle" fill="#7c3aed">delaySend2:aux</text>
+<line x1="140" y1="235.0" x2="330" y2="299.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="187.0" y="337.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="347.0" text-anchor="middle" fill="#7c3aed">example_fx1:aux</text>
+<line x1="140" y1="235.0" x2="330" y2="363.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="187.0" y="369.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="379.0" text-anchor="middle" fill="#7c3aed">example_fx2:aux</text>
+<line x1="140" y1="235.0" x2="330" y2="427.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="202.0" y="387.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="397.0" text-anchor="middle" fill="#7c3aed">lpMoog:aux</text>
+<line x1="140" y1="235.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="479.0" y="157.0" width="72" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="515.0" y="167.0" text-anchor="middle" fill="#dc2626">encoded:hoa</text>
+<line x1="140" y1="235.0" x2="330" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="196.0" y="73.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="235.0" y="83.0" text-anchor="middle" fill="#dc2626">bRevSend:hoa</text>
+<line x1="144" y1="363.0" x2="330" y2="491.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="204.0" y="413.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="423.0" text-anchor="middle" fill="#7c3aed">reverb:aux</text>
+<line x1="144" y1="363.0" x2="330" y2="171.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="192.0" y="85.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="95.0" text-anchor="middle" fill="#7c3aed">delaySend1:aux</text>
+<line x1="144" y1="363.0" x2="330" y2="235.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="192.0" y="425.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="435.0" text-anchor="middle" fill="#7c3aed">delaySend2:aux</text>
+<line x1="144" y1="363.0" x2="330" y2="299.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="189.0" y="401.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="411.0" text-anchor="middle" fill="#7c3aed">example_fx1:aux</text>
+<line x1="144" y1="363.0" x2="330" y2="363.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="189.0" y="447.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="457.0" text-anchor="middle" fill="#7c3aed">example_fx2:aux</text>
+<line x1="144" y1="363.0" x2="330" y2="427.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="204.0" y="465.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="475.0" text-anchor="middle" fill="#7c3aed">lpMoog:aux</text>
+<line x1="144" y1="363.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="481.0" y="221.0" width="72" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="517.0" y="231.0" text-anchor="middle" fill="#dc2626">encoded:hoa</text>
+<line x1="144" y1="363.0" x2="330" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="198.0" y="53.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="63.0" text-anchor="middle" fill="#dc2626">bRevSend:hoa</text>
+<line x1="144" y1="363.0" x2="1450" y2="107.0" stroke="#4338ca" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="749.0" y="221.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="797.0" y="231.0" text-anchor="middle" fill="#4338ca">mainFlat:linear</text>
+<line x1="144" y1="363.0" x2="1450" y2="107.0" stroke="#a21caf" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="752.0" y="235.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="797.0" y="245.0" text-anchor="middle" fill="#a21caf">mainRound:vbap</text>
+<line x1="144" y1="427.0" x2="330" y2="491.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="204.0" y="487.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="497.0" text-anchor="middle" fill="#7c3aed">reverb:aux</text>
+<line x1="144" y1="427.0" x2="330" y2="171.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="192.0" y="117.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="127.0" text-anchor="middle" fill="#7c3aed">delaySend1:aux</text>
+<line x1="144" y1="427.0" x2="330" y2="235.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="192.0" y="149.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="159.0" text-anchor="middle" fill="#7c3aed">delaySend2:aux</text>
+<line x1="144" y1="427.0" x2="330" y2="299.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="189.0" y="503.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="513.0" text-anchor="middle" fill="#7c3aed">example_fx1:aux</text>
+<line x1="144" y1="427.0" x2="330" y2="363.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="189.0" y="521.0" width="96" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="531.0" text-anchor="middle" fill="#7c3aed">example_fx2:aux</text>
+<line x1="144" y1="427.0" x2="330" y2="427.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="204.0" y="539.0" width="66" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="549.0" text-anchor="middle" fill="#7c3aed">lpMoog:aux</text>
+<line x1="144" y1="427.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="481.0" y="253.0" width="72" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="517.0" y="263.0" text-anchor="middle" fill="#dc2626">encoded:hoa</text>
+<line x1="144" y1="427.0" x2="330" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="198.0" y="85.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="237.0" y="95.0" text-anchor="middle" fill="#dc2626">bRevSend:hoa</text>
+<line x1="420" y1="491.0" x2="610" y2="363.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="700" y1="363.0" x2="1450" y2="107.0" stroke="#0891b2" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1036.0" y="221.0" width="78" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1075.0" y="231.0" text-anchor="middle" fill="#0891b2">verbOut:ring</text>
+<line x1="420" y1="427.0" x2="610" y2="299.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="700" y1="299.0" x2="890" y2="107.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="759.0" y="189.0" width="72" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="795.0" y="199.0" text-anchor="middle" fill="#dc2626">moogOut:hoa</text>
+<line x1="424" y1="171.0" x2="610" y2="171.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="700" y1="171.0" x2="1450" y2="107.0" stroke="#a21caf" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1033.0" y="125.0" width="84" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1075.0" y="135.0" text-anchor="middle" fill="#a21caf">delayOut:vbap</text>
+<line x1="420" y1="107.0" x2="610" y2="107.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="725" y1="107.0" x2="890" y2="107.0" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="762.5" y="93.0" width="90" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="807.5" y="103.0" text-anchor="middle" fill="#0d9488">bRevOut:direct</text>
+<line x1="1540" y1="107.0" x2="1730" y2="107.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="1820" y1="107.0" x2="2010" y2="107.0" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1858.0" y="93.0" width="114" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1915.0" y="103.0" text-anchor="middle" fill="#0d9488">mainCompOut:direct</text>
+<line x1="1540" y1="171.0" x2="1730" y2="171.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="1820" y1="171.0" x2="2010" y2="171.0" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1861.0" y="157.0" width="108" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1915.0" y="167.0" text-anchor="middle" fill="#0d9488">monCompOut:direct</text>
+<line x1="424" y1="235.0" x2="610" y2="235.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="700" y1="235.0" x2="1450" y2="107.0" stroke="#a21caf" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1033.0" y="157.0" width="84" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1075.0" y="167.0" text-anchor="middle" fill="#a21caf">delayOut:vbap</text>
+<line x1="980" y1="107.0" x2="1170" y2="171.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="1260" y1="171.0" x2="1450" y2="171.0" stroke="#db2777" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1334.0" y="157.0" width="42" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1355.0" y="167.0" text-anchor="middle" fill="#db2777">decode</text>
+<line x1="980" y1="107.0" x2="1170" y2="107.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="1260" y1="107.0" x2="1450" y2="107.0" stroke="#db2777" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="1334.0" y="93.0" width="42" height="12" fill="#ffffff" opacity="0.85"/>
+<text x="1355.0" y="103.0" text-anchor="middle" fill="#db2777">decode</text>
+<rect x="2010" y="154" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="2055.0" y="175.0" text-anchor="middle" fill="#111">monOut</text>
+<rect x="50" y="90" width="90" height="34" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+<text x="95.0" y="111.0" text-anchor="middle" fill="#111">bufPlayer</text>
+<rect x="50" y="346" width="94" height="34" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+<text x="97.0" y="367.0" text-anchor="middle" fill="#111">noiseSynth</text>
+<rect x="2010" y="90" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="2055.0" y="111.0" text-anchor="middle" fill="#111">mainOut</text>
+<rect x="1730" y="90" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="1775.0" y="111.0" text-anchor="middle" fill="#111">mainComp</text>
+<rect x="610" y="218" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="655.0" y="239.0" text-anchor="middle" fill="#111">delay2</text>
+<rect x="890" y="90" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="935.0" y="111.0" text-anchor="middle" fill="#111">ambi</text>
+<rect x="50" y="218" width="90" height="34" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+<text x="95.0" y="239.0" text-anchor="middle" fill="#111">granubuf</text>
+<rect x="330" y="154" width="94" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="377.0" y="175.0" text-anchor="middle" fill="#111">delaySend1</text>
+<rect x="1170" y="154" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="1215.0" y="175.0" text-anchor="middle" fill="#111">monDec</text>
+<rect x="1450" y="154" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="1495.0" y="175.0" text-anchor="middle" fill="#111">monPre</text>
+<rect x="1170" y="90" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="1215.0" y="111.0" text-anchor="middle" fill="#111">mainDec</text>
+<rect x="50" y="410" width="94" height="34" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+<text x="97.0" y="431.0" text-anchor="middle" fill="#111">sineSlider</text>
+<rect x="330" y="282" width="101" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="380.5" y="303.0" text-anchor="middle" fill="#111">example_fx1</text>
+<rect x="610" y="346" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="655.0" y="367.0" text-anchor="middle" fill="#111">reverb</text>
+<rect x="330" y="218" width="94" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="377.0" y="239.0" text-anchor="middle" fill="#111">delaySend2</text>
+<rect x="610" y="154" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="655.0" y="175.0" text-anchor="middle" fill="#111">delay1</text>
+<rect x="50" y="154" width="108" height="34" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+<text x="104.0" y="175.0" text-anchor="middle" fill="#111">distortStage</text>
+<rect x="330" y="410" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="375.0" y="431.0" text-anchor="middle" fill="#111">lpMoog</text>
+<rect x="1450" y="90" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="1495.0" y="111.0" text-anchor="middle" fill="#111">mainPre</text>
+<rect x="610" y="282" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="655.0" y="303.0" text-anchor="middle" fill="#111">lpMoog</text>
+<rect x="330" y="474" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="375.0" y="495.0" text-anchor="middle" fill="#111">reverb</text>
+<rect x="610" y="90" width="115" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="667.5" y="111.0" text-anchor="middle" fill="#111">bformatReverb</text>
+<rect x="1730" y="154" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="1775.0" y="175.0" text-anchor="middle" fill="#111">monComp</text>
+<rect x="330" y="346" width="101" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="380.5" y="367.0" text-anchor="middle" fill="#111">example_fx2</text>
+<rect x="330" y="90" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="375.0" y="111.0" text-anchor="middle" fill="#111">bRev</text>
+<rect x="50" y="282" width="90" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="95.0" y="303.0" text-anchor="middle" fill="#111">liveIn</text>
+</svg>

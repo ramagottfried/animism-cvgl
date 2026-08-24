@@ -386,6 +386,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~writeControls.();
         ~writeSendMap.();
         ~writeVenue.();
+        ~writeRoutingGraph.();
 
         // persistent instances, decoders, converter patch
         ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders, ~groupIDs);

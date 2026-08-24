@@ -34,28 +34,57 @@ against the file as it now stands, and that no longer applies there (it does sti
 *example* template's pre-block placeholder line, which is a different, still-hazardous spot, and
 was left as-is).
 
-## 2026-08-24 — `id_bus_defs.print_routing()`: an overview of the send/render graph
+## 2026-08-24 — routing overview, as text, as a graph, and as SVG -- server-side
 
 `mix{}`'s names are deliberately one flat namespace mixing two different things: a *gain slot*
 (a `mix{}` name -- either an auxBus destination or a `~renders` rendering) and a *destination*
 (a `~sends` bus a slot lands in). That is staying as-is; it is what a def-writer wants. But
 telling them apart by eye gets hard once there are enough of them -- `\bRevSend` (a slot) versus
-`\bRev` (the bus it targets) is exactly that shape. `id_bus_defs.print_routing()` prints the
-graph: every `~sends` destination, which slot(s) feed it and by what method, which defs can
-address each slot, and which persistent node reads or writes it.
+`\bRev` (the bus it targets) is exactly that shape. Three new globals in the external
+`~/Documents/SuperCollider` repo (`~printRouting.()`, `~printGraph.()`, `~writeRoutingGraph.()`)
+answer it: which slot feeds which `~sends` destination and by what method, which node reads or
+writes it, and -- for the graph forms -- the whole multi-hop chain from a voice synth to the
+master output as a path, rather than something reconstructed by flipping between per-bus
+sections. `~writeRoutingGraph.()` writes an actual box-and-arrow SVG (self-contained, no JS,
+opens in any browser/image viewer); `~printGraph.()` is the same graph as text, a layer legend
+plus an edge list, since ASCII cannot lay out arbitrary fan-in/fan-out without lines crossing
+text. All three run automatically on every `~bootServer.()`/`~reload.()`, alongside
+`~writeSendMap`/`~writeVenue`; `routing.svg` lands in `~projDir`, next to `sc_send_map.lua`.
 
-```lua
-local id_bus_defs = require("sc_id_bus_defs")
-id_bus_defs.print_routing()
--- [bus 90] bRev  (4 ch)
---     fed by slot 'bRevSend' (method hoa)  used by: bufPlayer, granubuf, noiseSynth, sineSlider
---     read by node: bformatReverb
-```
+**This went through a Lua-side version first (`id_bus_defs.print_routing/print_graph/
+save_graph_svg`) and was moved server-side the same day.** Two reasons, both real: the SVG write
+defaulted to a relative path with no reliable way to know the running app's cwd, so the file
+genuinely could not be found; and every one of these was reconstructing, in Lua, from
+`sc_send_map.lua` as last exported, a graph that already exists in memory the moment
+`~sends`/`~renders`/`~nodes`/`~decoders`/`fedSlots` are built -- accurate only as of the last
+reload, in a second language, for no reason. `sc_id_bus_defs.lua` is back to just `mix()`/
+`slot_names()`, its original job. `ServerFramework.writeSendMap` still gained one field this
+session (`nodes` entries now carry `def`, defaulting to the node's own name, the same rule
+`startNodes` already uses) -- not for this feature, which never needed to leave sclang, but on
+the general principle that a node instance sharing a def with another (`delay1`/`delay2` ->
+`\delay`) should still resolve its own output slots correctly wherever the map is read.
 
-Needs `ServerFramework.writeSendMap` (external repo) to have regenerated `sc_send_map.lua` since
-last boot -- it now also writes a `renders` table (slot name -> `{ to, method }`) and adds
-`reads`/`to` to `nodes`/`decoders` entries, which is what `print_routing()` reads. Nothing about
-`mix{}`'s own signature or the slot namespace changed.
+**`~writeRoutingGraph.()`'s SVG also colors each edge by its render METHOD** (`\hoa`, `\aux`,
+`\direct`, `\vbap`, ...) rather than one uniform gray line -- distinct from the three box colors
+(def/bus/node) and from each other, with a swatch legend under the title. A plain reads-edge (a
+node reading a bus, not a rendering) stays neutral gray on purpose.
+
+**Decided against: routing edges as elbows through the inter-column gap.** Tried first, to stop a
+straight diagonal from visually crossing through an unrelated box sitting at an intermediate row
+in the same column pair -- verified geometrically (parsed the SVG, checked every segment against
+every box rect) that it genuinely eliminated that collision, including a second real case a
+stress test surfaced: a box with predecessors at more than one layer's depth (`ambi`, fed both
+directly by voice synths and by `bformatReverb`'s wet return) produces an edge that skips several
+columns, which needed its own routing so its vertical stubs didn't clip a wider neighbor in
+either endpoint's own column. **Reverted anyway** -- straight lines read better once there is
+real fan-out; a routed cable trades "a line crosses a box" for "a line crosses a line," which
+loses. The complaint about crossing boxes turned out to be a red herring for what was actually
+wrong: labels sitting on top of each other, unrelated to which routing style drew the line
+underneath them. Fixed at the label level instead -- `placeLabel` nudges a colliding label along
+its own line (14px steps, out to +-168px) until it clears every label already placed, falling
+back to the furthest offset tried (not the original, already-known-colliding position) if a
+cluster is dense enough to exhaust the search. Verified the same way: 0 label-rect overlaps
+across a synthetic stress topology with heavier fan-out than the real project graph.
 
 ## 2026-08-23 — `~synths`: every synth is a registered, width-parameterized body
 

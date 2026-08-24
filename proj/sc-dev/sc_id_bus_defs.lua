@@ -18,6 +18,14 @@
 -- it keeps the fallback below for the case that matters: a checkout where the
 -- server has never been booted, where requiring a missing file would otherwise
 -- take every cue down with it.
+--
+-- Printing the routing (which slot feeds which bus, as text or as a graph, or
+-- as an SVG) is NOT here -- it moved server-side, `~printRouting.()` /
+-- `~printGraph.()` / `~writeRoutingGraph.()` in the SC repo. That data already
+-- lives in memory the moment ~sends/~renders/~nodes/~decoders are built;
+-- reconstructing it here from this file, a second time in a second language,
+-- only reads what was true as of the last boot/reload. See CHANGELOG.md
+-- 2026-08-24.
 
 package.loaded["sc_send_map"] = nil -- pick up a regenerated map on cue reload
 local ok, generated = pcall(require, "sc_send_map")
@@ -28,28 +36,21 @@ local M = {}
 local RESERVED = { mix = true, slot_map = true, total_slots = true,
                    sends = true, def_slots = true, renders = true }
 
-M._node_names = {} -- names print_routing() walks; not part of the public API
-
 if ok and type(generated) == "table" and generated.slot_map then
     M.slot_map = generated.slot_map
     M.total_slots = generated.total_slots
     M.sends = generated.sends -- name, bus, chans, speakers, hoaOrder, auxBus
     M.def_slots = generated.def_slots -- which slots each SynthDef can address
-    -- slot name -> { to = <~sends destination>, method = <\aux or a render
-    -- method> }. What print_routing() uses to tell a SLOT (a mix{} name) from
-    -- the DESTINATION it lands in, e.g. \bRevSend (slot) vs \bRev (bus).
-    M.renders = generated.renders or {}
+    M.renders = generated.renders or {} -- slot name -> { to, method }
 
     -- Node IDs, incl. any generated ambisonic decoders: id_bus_defs.reverb.id,
-    -- id_bus_defs.mainDec.id, ... Each may also carry `reads` (destinations
-    -- it reads) and, for decoders, `to` (destination it writes).
+    -- id_bus_defs.mainDec.id, ...
     for name, node in pairs(generated.nodes or {}) do
         if RESERVED[name] then
             print("[sc_id_bus_defs] ignoring node named '" .. name
                 .. "' -- it would shadow this module's own API")
         else
             M[name] = node
-            table.insert(M._node_names, name)
         end
     end
 else
@@ -63,10 +64,8 @@ else
     M.total_slots = 6
     M.def_slots = {}
     M.renders = {}
-    M.sends = {}
     M.reverb = { id = 2000 }
     M.delay = { id = 2001 }
-    M._node_names = { "reverb", "delay" }
 end
 
 -- Mix Helper
@@ -102,81 +101,6 @@ function M.slot_names()
     local out = {}
     for i = 1, M.total_slots do out[#out + 1] = names[i] or "?" end
     return out
-end
-
--- Print Routing
--- Usage: id_bus_defs.print_routing()
---
--- The overview `mix{}`'s flat namespace doesn't give you: every ~sends
--- destination (an actual bus), which gain SLOT(s) -- mix{} names -- feed it
--- and how, and which persistent node reads or writes it. Answers "is this
--- name a level I set, or a bus it lands in" without having to hold the whole
--- routing table in your head -- e.g. \bRevSend (a slot, method \hoa) feeds
--- \bRev (the bus, read by node bformatReverb).
---
--- Everything here is read out of sc_send_map.lua as generated; nothing is
--- inferred, so it is only as current as the last boot/reload.
-local function sorted(list)
-    table.sort(list)
-    return list
-end
-
-function M.print_routing()
-    if not M.sends or #M.sends == 0 then
-        print("[sc_id_bus_defs] no send map loaded -- boot the SC server first")
-        return
-    end
-
-    -- destination name -> slot names targeting it (from M.renders' `to`)
-    local feeders = {}
-    for slot, info in pairs(M.renders or {}) do
-        feeders[info.to] = feeders[info.to] or {}
-        table.insert(feeders[info.to], slot)
-    end
-
-    -- slot name -> defs that can address it (reverse of def_slots)
-    local usedBy = {}
-    for def, slots in pairs(M.def_slots or {}) do
-        for _, slot in ipairs(slots) do
-            usedBy[slot] = usedBy[slot] or {}
-            table.insert(usedBy[slot], def)
-        end
-    end
-
-    -- destination name -> node names that read/write it
-    local readers, writers = {}, {}
-    for _, name in ipairs(M._node_names) do
-        local node = M[name]
-        for _, dest in ipairs(node.reads or {}) do
-            readers[dest] = readers[dest] or {}
-            table.insert(readers[dest], name)
-        end
-        if node.to then
-            writers[node.to] = writers[node.to] or {}
-            table.insert(writers[node.to], name)
-        end
-    end
-
-    for _, dest in ipairs(M.sends) do
-        print(string.format("[bus %s] %s  (%s ch%s)", tostring(dest.bus),
-            dest.name, tostring(dest.chans), dest.auxBus and ", aux" or ""))
-
-        for _, slot in ipairs(sorted(feeders[dest.name] or {})) do
-            local info = M.renders[slot]
-            local defs = table.concat(sorted(usedBy[slot] or {}), ", ")
-            print(string.format("    fed by slot '%s' (method %s)%s", slot,
-                tostring(info.method), defs ~= "" and ("  used by: " .. defs) or ""))
-        end
-        if writers[dest.name] then
-            print("    written by node: " .. table.concat(sorted(writers[dest.name]), ", "))
-        end
-        if readers[dest.name] then
-            print("    read by node: " .. table.concat(sorted(readers[dest.name]), ", "))
-        end
-        if not feeders[dest.name] and not writers[dest.name] and not readers[dest.name] then
-            print("    (nothing reads or writes this yet)")
-        end
-    end
 end
 
 return M
