@@ -8,6 +8,81 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-25 — `sc_id_bus_defs.lua` is gone; `mix()` moved into `lib.sc`
+
+**BREAKING for cues.** `proj/<name>/sc_id_bus_defs.lua` is deleted. Everything it exposed is now
+on `lib.sc` itself:
+
+```lua
+-- before
+local sc_lib      = require("lib.sc")
+local id_bus_defs = require("sc_id_bus_defs")
+outAmpBuf = id_bus_defs.mix{ encoded = 1.0, reverb = 0.5 }
+node_id   = id_bus_defs.bformatReverb.id
+
+-- after
+local sc_lib = require("lib.sc")
+outAmpBuf = sc_lib.mix{ encoded = 1.0, reverb = 0.5 }
+node_id   = sc_lib.node("bformatReverb").id
+```
+
+Every cue in `proj/sc-dev/` is migrated; drop the `package.loaded["sc_id_bus_defs"] = nil` /
+`require("sc_id_bus_defs")` pair, which `lib.sc`'s own force-reload line already covers.
+
+**Why.** Nothing in the file was project-specific -- it was a generic reader over the generated
+`sc_send_map.lua`, and it was the *second* such reader: `lib.sc` already required, cached and
+overrode that same file for `dynamic_input`/`report_unused_sends`, with its own separate cache
+variable. Two modules parsing one generated file, and a cue had to require both to route a voice.
+There is now one `load_send_map()` and one `set_send_map()` behind all of it.
+
+The routing layer is being built to carry **many** projects, not just `sc-dev`; anything generic
+belongs in `lua-lib/lib/` where a new `proj/` directory gets it for free, rather than in a file
+each project would have to copy and then keep in step. Copying this one would have meant copying
+its hardcoded fallback too -- see below.
+
+**The pre-boot fallback is gone, deliberately.** The old file shipped a hand-typed slot map
+(`reverb=1, delay=2, aux1=3, aux2=4, main=5, verbOut=6`, `total_slots=6`) plus `reverb`/`delay`
+node IDs, for the case where the server had never booted in a checkout. Measured against the
+current generated map, one of those six entries was still correct:
+
+```
+fallback total_slots = 6      real total_slots = 17
+
+NAME       fb_idx  that idx REALLY is   verdict
+reverb     1       reverb               ok
+delay      2       delaySend1           slot no longer exists
+aux1       3       delaySend2           slot no longer exists
+aux2       4       example_fx1          slot no longer exists
+main       5       example_fx2          slot no longer exists
+verbOut    6       lpMoog               WRONG (really 17)
+
+fallback reverb = 2000  ->  real reverb = 2006   (2000 is actually bformatReverb)
+fallback delay  = 2001  ->  real delay  = nil    (2001 is actually delay1)
+```
+
+So on that path `mix{ verbOut = 1.0 }` put full level on **lpMoog's aux send**; `mix{ main = 1.0 }`
+put it on **example_fx2** and raised no "unknown slot" warning, because the fallback's own table
+vouched for the name; the array came out **6 long where the server unrolls 17**, leaving 11 slots
+reading whatever the pooled buffer held before; and `id_bus_defs.reverb.id` aimed `/n_set` at the
+**B-format reverb**. None of it errored. That is precisely the failure the generated map exists to
+prevent, reintroduced by the branch meant to cover for its absence.
+
+Without a map now: `sc_lib.mix{}` warns and returns `{}`, which `alloc_buffer` then warns about and
+drops, which trips spawn's `SILENT_BUF` check for a third warning -- **three warnings and a silent
+voice**, instead of a plausible wrong routing. `sc_lib.node()` throws, listing the known names.
+
+The real fresh-checkout fallback already existed and is better: `sc_send_map.lua` is **committed**,
+so a clone gets a map that was generated rather than guessed.
+
+**`node()` guards the name**, matching the boot script's `~speakerArray.()` / `~sendNamed.()`:
+an unknown name throws and lists the known ones, rather than returning nil and surfacing later as a
+`/n_set` that silently reaches nothing. It also carries `def` and `reads`, not just `id`.
+
+`sc_send_map.lua` itself is unchanged in shape -- only the generator's header comment moved on
+(`ServerFramework.writeSendMap` in the external SC repo).
+
+---
+
 ## 2026-08-24 — sclang REPL: line editing/history, and `~reload.()`
 
 Both in the external `~/Documents/SuperCollider` repo (`sclang-run.sh`, the two `start_sc_server*.scd`

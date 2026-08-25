@@ -16,7 +16,8 @@ struct AppConfig {
 
     // Node ID of the group every dynamic voice is spawned into, and the only
     // group the app is allowed to clear at startup. Must not collide with a
-    // synth node ID (see proj/<name>/sc_id_bus_defs.lua) and must be outside
+    // synth node ID (the boot script's ~nodes, exported to
+    // proj/<name>/sc_send_map.lua) and must be outside
     // SuperColliderManager's allocator range.
     int sc_voice_group = 1500;
 

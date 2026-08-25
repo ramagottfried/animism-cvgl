@@ -68,7 +68,7 @@ local function balanced(src, from)
 end
 
 --- Keys declared at the TOP level of a table literal. Depth-aware so that
---- `id_bus_defs.mix({ main = 1 })` and `sc_lib.param{ x = {...} }` do not leak
+--- `sc_lib.mix({ main = 1 })` and `sc_lib.param{ x = {...} }` do not leak
 --- their inner keys in -- which is what made a hand-maintained skip list
 --- necessary in the first draft.
 local function top_level_keys(tbl)

@@ -720,7 +720,7 @@ end
 ---
 --- The index spaces are NOT the same and that is the trap worth naming here.
 --- `outAmpBuf` is indexed by GAIN SLOT (an auxBus destination or a ~renders
---- name), which is what `id_bus_defs.mix{}` pads against. `inAmpBuf` is indexed
+--- name), which is what `sc_lib.mix{}` pads against. `inAmpBuf` is indexed
 --- by ~sends POSITION, so `mix{}` is the wrong builder for it -- one entry out
 --- of step and a level lands on the wrong bus, silently. A persistent node
 --- should declare its levels in ~nodes (`in: ( reverb: 1.0 )`) rather than have
@@ -728,7 +728,7 @@ end
 local SILENT_BUF = {
     outAmpBuf = {
         " -- every send amplitude is 0 and this voice is routed nowhere.",
-        " = id_bus_defs.mix{ main = 1.0 }.",
+        " = sc_lib.mix{ main = 1.0 }.",
     },
     inAmpBuf = {
         " -- every input gain is 0, so this reads its bus and hears SILENCE.",
@@ -1713,28 +1713,31 @@ function M.chain(output, cfg)
 end
 
 -- ---------------------------------------------------------------------------
--- Input reads -- pointing a generic def at a ~sends destination
+-- The generated send map -- gain slots, buses and persistent node IDs
 --
--- A SynthDef says how many sources it reads and how wide they are, never
--- which: `~synthInputWrapper.value(( streams: 1, chans: 2 ))` leaves an `in`
--- control (the bus) and a `gainSlot` control (an index into inAmpBuf) open, so
--- ONE compiled def can be several independent effects. A persistent node is
--- pointed by its ~nodes entry's `reads:`; a SPAWNED one is pointed from here.
+-- `sc_send_map.lua` is written into the project directory by the server on
+-- every boot (ServerFramework.writeSendMap, from ~sends / ~renders / ~nodes /
+-- ~decoders). It is the single source of truth for three things a cue needs
+-- and cannot derive: the outAmpBuf slot order, each ~sends destination's bus
+-- and width, and the node ID of every persistent fx.
 --
--- Three values, and all three are needed or the voice is silent:
+-- SLOTS, not sends. A gain slot is either an `auxBus` destination (every
+-- voice's aux tap reaches it, so the bus name is the slot) or a *rendering*
+-- named in ~renders (`encoded`, `verbOut`). A destination that only ever
+-- receives placed signals -- the speaker bus, the B-format bus -- has no slot
+-- of its own, because the renderings writing to it each have one.
 --
---   in         the destination's bus. Defaults to -1, "not connected", which
---              reads as silence rather than as hardware output 0.
---   gainSlot   the destination's position in ~sends -- inAmpBuf's index space,
---              which is NOT the gain-slot space id_bus_defs.mix{} builds for
---              outAmpBuf. Two different orders; using the wrong one lands the
---              level on another bus with no error.
---   inAmpBuf   the level vector itself, one entry per ~sends destination.
+-- The order is not decorative: outAmpBuf is an array indexed by POSITION, so a
+-- map one entry out of step turns a cue's reverb level into its delay level,
+-- silently. Hence generated, never typed, and never guessed at -- there is no
+-- fallback slot map here. A checkout whose server has not booted gets a
+-- warning and an empty mix, not a plausible wrong one.
 --
--- LEVELS ARE REQUIRED, not defaulted to 1.0. The server side says an unset
--- inAmpBuf is silence on purpose -- an all-ones default existed for one stage
--- and was removed, because a level belongs where the node is declared. This is
--- where a spawned reader is declared, so it says its level here.
+-- Printing the routing (which slot feeds which bus, as text or as a graph or
+-- an SVG) is NOT here -- it is server-side, `~printRouting.()` /
+-- `~printGraph.()` / `~writeRoutingGraph.()`. That data is already in memory
+-- the moment ~sends/~renders/~nodes/~decoders are built; reconstructing it
+-- here would only ever read what was true as of the last boot.
 -- ---------------------------------------------------------------------------
 
 local send_map = nil                -- nil = not looked up, false = unavailable
@@ -1759,6 +1762,95 @@ end
 function M.set_send_map(tbl)
     send_map = tbl or false
 end
+
+--- The gain-slot levels a spawn's `outAmpBuf` takes: names in, a padded array
+--- of levels out, indexed the way the server unrolled the buffer.
+---
+---     outAmpBuf = sc_lib.mix{ encoded = 1.0, reverb = 0.5 }
+---
+--- Every slot the caller does not name is 0.0, so a mix states the whole
+--- routing of that voice rather than editing a previous one.
+function M.mix(levels)
+    local map = load_send_map()
+    if not map then return {} end
+
+    local padded = {}
+    for i = 1, map.total_slots do padded[i] = 0.0 end
+
+    for name, level in pairs(levels or {}) do
+        local idx = map.slot_map[name]
+        if idx then
+            padded[idx] = level
+        else
+            printc("yellow", "[sc.lua] mix: unknown gain slot '" .. tostring(name)
+                .. "' -- known: " .. table.concat(M.slot_names(), ", "))
+        end
+    end
+
+    return padded
+end
+
+--- The gain-slot names, in outAmpBuf index order.
+function M.slot_names()
+    local map = load_send_map()
+    if not map then return {} end
+
+    local names = {}
+    for name, idx in pairs(map.slot_map) do names[idx] = name end
+    -- pairs() gives no order and a gap would leave a hole, so walk the count.
+    local out = {}
+    for i = 1, map.total_slots do out[#out + 1] = names[i] or "?" end
+    return out
+end
+
+--- A persistent node declared in the boot script's ~nodes, by name:
+--- `sc_lib.node("bformatReverb").id`. Also carries `def` and `reads`.
+---
+--- Throws on an unknown name, listing the known ones -- same guard as the boot
+--- script's ~speakerArray/~sendNamed, and for the same reason: a nil `.id` here
+--- surfaces much later as a /n_set that silently reaches nothing.
+function M.node(name)
+    local map = load_send_map()
+    if not map then
+        error("[sc.lua] node('" .. tostring(name) .. "'): no sc_send_map.lua -- "
+            .. "boot the SC server to generate it.", 2)
+    end
+
+    local n = (map.nodes or {})[name]
+    if not n then
+        local known = {}
+        for k in pairs(map.nodes or {}) do known[#known + 1] = k end
+        table.sort(known)
+        error("[sc.lua] no persistent node called '" .. tostring(name)
+            .. "'. Known: " .. table.concat(known, ", "), 2)
+    end
+    return n
+end
+
+-- ---------------------------------------------------------------------------
+-- Input reads -- pointing a generic def at a ~sends destination
+--
+-- A SynthDef says how many sources it reads and how wide they are, never
+-- which: `~synthInputWrapper.value(( streams: 1, chans: 2 ))` leaves an `in`
+-- control (the bus) and a `gainSlot` control (an index into inAmpBuf) open, so
+-- ONE compiled def can be several independent effects. A persistent node is
+-- pointed by its ~nodes entry's `reads:`; a SPAWNED one is pointed from here.
+--
+-- Three values, and all three are needed or the voice is silent:
+--
+--   in         the destination's bus. Defaults to -1, "not connected", which
+--              reads as silence rather than as hardware output 0.
+--   gainSlot   the destination's position in ~sends -- inAmpBuf's index space,
+--              which is NOT the gain-slot space sc_lib.mix{} builds for
+--              outAmpBuf. Two different orders; using the wrong one lands the
+--              level on another bus with no error.
+--   inAmpBuf   the level vector itself, one entry per ~sends destination.
+--
+-- LEVELS ARE REQUIRED, not defaulted to 1.0. The server side says an unset
+-- inAmpBuf is silence on purpose -- an all-ones default existed for one stage
+-- and was removed, because a level belongs where the node is declared. This is
+-- where a spawned reader is declared, so it says its level here.
+-- ---------------------------------------------------------------------------
 
 -- Destinations a spawned generic voice has actually read, THIS SESSION. Parked
 -- on a global rather than in this module, deliberately: a cue load clears
@@ -1909,7 +2001,7 @@ end
                     amp  = sc_lib.param{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
                 },
             },
-            outAmpBuf = id_bus_defs.mix{ main = 1.0, reverb = 0.5 },
+            outAmpBuf = sc_lib.mix{ main = 1.0, reverb = 0.5 },
         }
     })
 
@@ -1936,7 +2028,7 @@ end
     --    vectors that are not breakpoint pairs (routing mixes, lookup tables).
     sc_lib.spawn(output, {
         def  = "granubuf",
-        args = { outAmpBuf = id_bus_defs.mix{ main = 1, reverb = 0.25 } }
+        args = { outAmpBuf = sc_lib.mix{ main = 1, reverb = 0.25 } }
     })
 
     -- 6. Buffers larger than a pool slot (128 frames) still go through

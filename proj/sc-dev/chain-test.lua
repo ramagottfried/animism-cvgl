@@ -12,8 +12,6 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
-package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
-local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -48,7 +46,7 @@ local function noise_source(name)
                 },
             },
             henon_freq_mode = 1,
-            outAmpBuf = id_bus_defs.mix{},
+            outAmpBuf = sc_lib.mix{},
         },
     }
 end
@@ -84,7 +82,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                                 pan    = sc_lib.param(0),
                             },
                         },
-                        outAmpBuf = id_bus_defs.mix{},   -- a middle stage is not heard
+                        outAmpBuf = sc_lib.mix{},   -- a middle stage is not heard
                     },
                 },
                 {
@@ -100,7 +98,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             },
                         },
                         doneAction = sc_lib.done.freeGroup,
-                        outAmpBuf  = id_bus_defs.mix{ chainOut = 1.0, reverb = 0.25 },
+                        outAmpBuf  = sc_lib.mix{ chainOut = 1.0, reverb = 0.25 },
                     },
                 },
             },
@@ -137,7 +135,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         },
                     },
                     doneAction = ends_chain and sc_lib.done.freeGroup or nil,
-                    outAmpBuf  = id_bus_defs.mix{ chainOut = level, reverb = 0.2 },
+                    outAmpBuf  = sc_lib.mix{ chainOut = level, reverb = 0.2 },
                 },
             }
         end

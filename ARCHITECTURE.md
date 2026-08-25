@@ -834,7 +834,10 @@ throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (ove
 ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`
 is generated every boot so the Lua `outAmpBuf` index order cannot drift from the server's — that
 order being the **gain slots**: the `auxBus` destinations plus every distinct `~renders` name,
-not the raw `~sends` list. `bus:` is optional — `packSends` starts a destination where the previous
+not the raw `~sends` list. `lib/sc.lua` is the only reader on the Lua side:
+`sc_lib.mix{ name = level, ... }` pads against that order, `sc_lib.node("<name>")` resolves a
+persistent node's ID out of the same file, and both warn or throw rather than guess when no map
+has been generated yet. `bus:` is optional — `packSends` starts a destination where the previous
 one ended, deterministically, while an explicit `bus:` anchors it and re-bases everything after.
 
 `xGains` returns the per-channel gain array; bare `x` applies it and returns the signal. Prefer

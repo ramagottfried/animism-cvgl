@@ -281,9 +281,10 @@ void SuperColliderManager::onNodeEnd(int id)
   std::lock_guard<std::mutex> lock(managerMutex);
 
   // Pool slots are released for ANY node id, including the static ones defined
-  // outside the allocator's range (see sc_id_bus_defs.lua: reverb 2000, delay
-  // 2001). Those are legitimate targets for set_persistent with a table-valued
-  // arg, and the range guard below would otherwise leak their slots forever.
+  // outside the allocator's range (the boot script's ~nodes: bformatReverb 2000,
+  // delay1 2001, ...). Those are legitimate targets for set_persistent with a
+  // table-valued arg, and the range guard below would otherwise leak their slots
+  // forever.
   releasePoolSlotsLocked(id);
 
   // Same reasoning, and the same unconditional placement: a chain's buses are

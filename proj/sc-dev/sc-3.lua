@@ -1,8 +1,6 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
-package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
-local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -38,7 +36,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 def = "bufPlayer",
                 args = {
                     bufNum = sc:getSampleBufferIdByName("rimshot"),
-                    outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.5 })
+                    outAmpBuf = sc_lib.mix({ encoded =1.0, reverb=0.5 })
                 }
             })
 --[[
@@ -52,7 +50,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.0, reverb=1 })
                 }
             })
 --]]
@@ -79,7 +77,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         buf = sc_lib.param{ offset = sc:getSampleBufferIdByIndex(6) }, --sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.025, 0., sampleCount) % sampleCount), -- Provide the buffer ID
                         rate = sc_lib.param{ offset = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0) },
 
-                        outAmpBuf = id_bus_defs.mix({ encoded =1, reverb=0. })
+                        outAmpBuf = sc_lib.mix({ encoded =1, reverb=0. })
                     }
                 })
 
@@ -101,7 +99,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         trigRate = sc_lib.param{ offset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001) },
                         amp = sc_lib.param{ offset = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0) },
                         rate = sc_lib.param{ offset = lib.scale(analysis:contour_area(idx), 0, 0.25, 100, 10.0) },
-                        outAmpBuf = id_bus_defs.mix({ encoded =1, reverb=lib.scale_clip(analysis:elapsed_contour(idx), 0, 5, 0, 0.012) })
+                        outAmpBuf = sc_lib.mix({ encoded =1, reverb=lib.scale_clip(analysis:elapsed_contour(idx), 0, 5, 0, 0.012) })
 
                     }
                 })
@@ -138,7 +136,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.5, reverb=1 })
                 }
             })
 
@@ -152,7 +150,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1.0 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.0, reverb=1.0 })
                 }
             })
         end

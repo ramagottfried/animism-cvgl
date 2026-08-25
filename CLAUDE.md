@@ -695,11 +695,16 @@ Rules when writing cue code:
 - **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`
   for `\linear`/`\ring`/`\vbap`, `order:` for `\hoa`. Then `adaptWidth` insists the result fits
   the bus, which is the only cross-check needed.
-- **`mix{}` addresses gain SLOTS, not sends.** A slot is an `auxBus` destination or a
+- **`sc_lib.mix{}` addresses gain SLOTS, not sends.** A slot is an `auxBus` destination or a
   *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
   its own, because the renderings writing to it each have one. Two renderings to one destination
   get two names and so crossfade rather than sum. The generated map exports `slot_map` /
-  `total_slots` / `def_slots`; `mix()`'s signature is unchanged.
+  `total_slots` / `def_slots`. It lives on **`lib.sc`** — `sc_id_bus_defs.lua` was deleted
+  2026-08-25, being a second reader of `sc_send_map.lua` alongside the one `lib.sc` already had;
+  `sc_lib.node("bformatReverb").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
+  There is **no pre-boot fallback slot map** any more: without a generated `sc_send_map.lua`,
+  `mix{}` warns and returns `{}` rather than guessing an order, because a map one entry out of step
+  puts a cue's reverb level on its delay send silently.
 - **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width
   like any other bus (`chans: { ~hoaChans.(3) }`); its ORDER is derived from that width by
   `~panLib.hoa.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an

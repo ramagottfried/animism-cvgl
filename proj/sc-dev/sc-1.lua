@@ -1,22 +1,19 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
-package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
-local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
 local cue = {}
 
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
-    printc("green", "basic cue, only sending osc to max")
+    printc("green", "test cue, looping sequence")
     -- You can perform one-time setup here if needed.
     --outputBundle:add("/track/reset", 1)
 
         -- You can perform one-time setup here if needed.
     --outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots, but sometimes it gets lost in the mix
     --outputBundle:print()
-
 end
 
 local count = 0
@@ -42,7 +39,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 def = "bufPlayer",
                 args = {
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
-                    outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.5 })
+                    outAmpBuf = sc_lib.mix({ encoded =1.0, bRevSend=0.5 })
                 }
             })
 
@@ -56,7 +53,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =1.0, reverb=0.4 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.0, bRevSend=0.4 })
                 }
             })
             --outputBundle:print()
@@ -79,7 +76,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         freq = sc_lib.param{ offset = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000) },
                         amp  = sc_lib.param{ offset = lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3) },
 
-                        outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
+                        outAmpBuf = sc_lib.mix({ encoded =0.5, reverb=1 })
                     }
                 })
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -133,7 +130,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =0.5, reverb=1 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.5, reverb=1 })
                 }
             })
 
@@ -147,7 +144,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                             amp  = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 },
                         }
                     },
-                    outAmpBuf = id_bus_defs.mix({ encoded =0.0, reverb=1.0 })
+                    outAmpBuf = sc_lib.mix({ encoded =0.0, reverb=1.0 })
                 }
             })
         end

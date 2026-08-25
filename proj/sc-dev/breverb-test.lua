@@ -35,8 +35,6 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
-package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
-local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -67,7 +65,7 @@ local function burst(output, azim, dry, wet)
                 },
             },
             henon_freq_mode = 1,
-            outAmpBuf = id_bus_defs.mix({ encoded = dry, bRevSend = wet }),
+            outAmpBuf = sc_lib.mix({ encoded = dry, bRevSend = wet }),
         },
     }
     sc_lib.spawn(output, ev)
@@ -120,7 +118,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     },
                 },
                 henon_freq_mode = 1,
-                outAmpBuf = id_bus_defs.mix({ encoded = 0.0, bRevSend = WET }),
+                outAmpBuf = sc_lib.mix({ encoded = 0.0, bRevSend = WET }),
             },
         }
         sc_lib.spawn(outputBundle, ev)
@@ -144,7 +142,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         pan      = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} },
                     },
                 },
-                outAmpBuf = id_bus_defs.mix({ encoded = 0.0, bRevSend = WET }),
+                outAmpBuf = sc_lib.mix({ encoded = 0.0, bRevSend = WET }),
             },
         }
         sc_lib.spawn(outputBundle, ev)
@@ -157,7 +155,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- cue selection and would never arrive here.
         revMuted = not revMuted
         sc_lib.set_persistent(outputBundle, {
-            node_id = id_bus_defs.bformatReverb.id,
+            node_id = sc_lib.node("bformatReverb").id,
             args = { amp = revMuted and 0.0 or 1.0 },
         })
         printc("yellow", revMuted and "reverb MUTED (amp 0)" or "reverb on (amp 1)")

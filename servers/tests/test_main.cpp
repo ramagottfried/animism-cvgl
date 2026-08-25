@@ -588,8 +588,8 @@ bool test_supercollider_pool()
     fail("ending an unknown node must not change pool occupancy");
 
   // --- static node IDs are released too -----------------------------------
-  // sc_id_bus_defs.lua uses fixed IDs outside the allocator range (reverb 2000,
-  // delay 2001), and set_persistent against them is legitimate. onNodeEnd must
+  // The boot script's ~nodes uses fixed IDs outside the allocator range (2000,
+  // 2001, ...), and set_persistent against them is legitimate. onNodeEnd must
   // release their slots despite the id-range guard.
   mgr.configurePool(4);
   for (int slot = 0; slot < 4; ++slot)

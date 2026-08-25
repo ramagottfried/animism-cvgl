@@ -153,7 +153,7 @@ sc_lib.spawn(outputBundle, {
             }
         }),
         henonFreq_mode = 1,
-        outAmpBuf = id_bus_defs.mix({ encoded = 1.0, reverb = 0.2 }),
+        outAmpBuf = sc_lib.mix({ encoded = 1.0, reverb = 0.2 }),
     },
 })
 ```

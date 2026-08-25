@@ -1,8 +1,6 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
-package.loaded["sc_id_bus_defs"] = nil -- Force reload for dev
-local id_bus_defs = require("sc_id_bus_defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -43,7 +41,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         },
                         henon_freq_mode = 1,
 
-                        outAmpBuf = id_bus_defs.mix({ encoded = 1.0, reverb=0.2 })
+                        outAmpBuf = sc_lib.mix({ encoded = 1.0, reverb=0.2 })
                     }
                 }
                 sc_lib.spawn(outputBundle, noise_event)
