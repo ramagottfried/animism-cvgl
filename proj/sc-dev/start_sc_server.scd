@@ -114,6 +114,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \example_fx2,      chans: 2, auxBus: true ),
     ( name: \lpMoog,           chans: 2, auxBus: true ),
     ( name: \biquad,           chans: 2, auxBus: true ),
+    ( name: \graphicEQ,        chans: 2, auxBus: true ),
     ( name: \liveIn,           chans: 2 )
 ];
 
@@ -152,7 +153,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // imaginary full circle. \vbap reads the real +/-30 positions, so pos 0
     // is genuinely centered -- equal power in both -- as expected.
     ( name: \pinkNoise,
-      renders: [ ( name: \pinkOut, method: \vbap, speakers: \monitor, to: \biquad ) ] ),
+      renders: [ ( name: \pinkOut, method: \vbap, speakers: \monitor, to: \graphicEQ ) ] ),
 
     ( name: \sineSlider,
       renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
@@ -181,6 +182,11 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
     ( name: \biquad, inChans: 2,
       renders: [ ( name: \biquadOut, method: \hoa, order: 3, to: \ambi ) ] ),
+
+    // generic N-band cascade (synth-inspector's \graphicEQ view) -- same
+    // def/renders shape as \biquad above, just a different body
+    ( name: \graphicEQ, def: \biquadCascade, inChans: 2,
+      renders: [ ( name: \graphicEQOut, method: \hoa, order: 3, to: \ambi ) ] ),
 
 
     // already B-format, so nothing to place -- \direct, and order: 1 writes
@@ -245,6 +251,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         reads: [ \biquad ],
         in: ( biquad: 1.0 ),
         out: ( biquadOut: 1.0 )
+    ),
+    graphicEQ: (
+        group: \fx,
+        reads: [ \graphicEQ ],
+        in: ( graphicEQ: 1.0 ),
+        out: ( graphicEQOut: 1.0 )
     ),
     bformatReverb: (
         group: \fx,

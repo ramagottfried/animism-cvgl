@@ -8,6 +8,61 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-26 — synth-inspector: generic multi-band EQ, export/freeze, routing-graph click-to-inspect
+
+`~/Documents/SuperCollider/tools/synth-inspector` picks up three of `docs/eq-editor-spec.md`'s
+remaining open items:
+
+- **`\graphicEQ`** (`public/graphic-eq.js`), the multi-band generalization of `\rbjBiquad`: a new
+  body, `synths/biquadCascade.scd`'s `\biquadCascade`, chains a fixed ceiling (8) of the same
+  raw-coefficient stage `\biquad` uses (`b0_0`..`a2_0`, `b0_1`..., each defaulting to an
+  identity/pass-through filter). Fully generic on purpose — no `metadata.uiBands` needed, since
+  the view infers which bands exist by scanning for `b0_N`-named controls, and each band gets an
+  independently-chosen RBJ filter type client-side (the server never sees a "type," only five
+  numbers per stage). `proj/sc-dev/start_sc_server.scd` gets a `\graphicEQ` trio (`~sends`/
+  `~synths`/`~nodes`) mirroring the existing `\biquad` one, for manual testing.
+
+  **Considered and rejected: co-locating `\biquadCascade` inside `synths/biquad.scd`.** It's an
+  unusually tight relationship (one is literally a repeated application of the other), which made
+  co-location tempting, and `~serverFramework.loadBodies` would need generalizing to support it —
+  it loads exactly `<synthPath>/<key>.scd` per key a `~synths` entry names, so two `~synthBodies`
+  keys in one file only works by accident (whichever key's own file happens to get requested first
+  registers both, as a side effect). Decided against: `synths/_exampleBody.scd`'s own header
+  comment states "one body per file, named after the body" as a deliberate rule, not a coincidence
+  — `ls synths/` staying a true, tooling-free index of what's loadable was judged worth the small,
+  constant, per-body labor of one extra file, especially for a library meant to grow to "wrap any
+  interesting UGen" — a cost that's flat per body forever, versus a readability tax that compounds
+  with library size and would need a generated index to claw back. `\biquadCascade` got its own
+  file instead; no `ServerFramework.scd` changes were needed.
+- **Export/freeze**, generic across every panel kind: a new button opens a modal with the panel's
+  current values as JSON and as a paste-ready `Synth(\defName, [...]);` snippet, prefixed with a
+  human-readable band/filter description when a specialized view is mounted.
+- **Routing-graph click-to-inspect**: `lib/ServerFramework.scd`'s `writeGraphSVG` tags each
+  `\node`-kind box that resolves to a live `~nodes` entry with an inert `data-node-name` attribute
+  (cross-checked against `~nodes.keys`, so a `~decoders` box — same `\node` kind, no
+  `~openInspector` target — isn't tagged) — no `<script>` added, so the SVG stays
+  self-contained/JS-free per its documented design. The inspector's own page (a new "routing" tab)
+  fetches and inlines that SVG and supplies the click behavior itself: a new
+  `/inspector/openRequestByName` message, mirroring the existing tree-click `/inspector/openRequest`
+  exactly. Needs no setup: `~setupInspector.()` already knows `~projDir` and tells the relay where
+  `routing.svg` lives over OSC (`/inspector/routingSvgPath`) — the same "learned from sclang, no
+  env var to type in" pattern the relay already uses for sclang's own OSC port. First shipped
+  requiring `INSPECTOR_ROUTING_SVG_PATH` set by hand every time; fixed same-day once that turned
+  out to be exactly the kind of thing sclang already knows and can just say.
+
+  **The pane's layout was wrong on first landing: it lived inside `#tree-pane`, a fixed 260px
+  sidebar, so a wide diagram (2770px in `proj/sc-dev`'s case) rendered unreadably small.**
+  `#routing-pane` moved to be a sibling of `main#panels` in `#layout` instead — same flex slot,
+  full main-content width, only one of the two visible at a time. Caught a real CSS trap doing
+  that: `main#panels[hidden] = display:none` from the browser's default `[hidden]` rule loses to
+  `main#panels { display: flex }` on specificity (id+tag beats a bare attribute selector), so
+  `panelsEl.hidden = true` alone would have silently done nothing — needed an explicit
+  `main#panels[hidden] { display: none }` override.
+
+`rbj-biquad.js`'s coefficient math (RBJ Audio-EQ-Cookbook + the freq/dB/Q pixel mappings) moved
+into a new shared `public/rbj-cookbook.js`, so `\graphicEQ`'s per-band curve is computed by the
+exact same code as `\rbjBiquad`'s, not a second copy.
+
 ## 2026-08-26 — synth-inspector's first specialized view (`\rbjBiquad`), plus three body-writing gotchas
 
 `~/Documents/SuperCollider/tools/synth-inspector` gets its first non-generic browser view:
@@ -2831,6 +2886,25 @@ Roughly in priority order within each group. Items resolved by the
    deliberately don't offer `aux` because they read from an auxBus destination
    themselves, so an automatic tap would feed each one's own output back into the bus
    it reads.
+
+### Open after the 2026-08-26 synth-inspector multi-band/routing-graph work
+
+20. **A server-wide mute would be genuinely useful.** Raised while testing the
+   `\graphicEQ` work live — wanted repeatedly, not designed yet. Candidates worth
+   weighing when this gets picked up: a hardware-output gain on the `~hardware`
+   `out:` wrapper (mutes what leaves the machine, voices keep running/metering),
+   vs. a master-group `\amp` control (mutes the actual DSP, cheaper on CPU while
+   muted), vs. both as separate controls. Whichever, it should be reachable from
+   the synth-inspector web UI too, not just the REPL.
+21. **Visualizing SC data (levels, not audio) in the synth-inspector web UI — wanted, not
+   built.** Scoped down from an initial "monitoring" ask: not audio playback in the
+   browser (a much bigger lift -- a real streaming bridge from scsynth to a browser tab
+   -- for uncertain payoff on a tool running on the same machine as the real speakers;
+   ruled out) but VU/peak-style meters per `~sends` destination or node. Cheap relative
+   to that: fits the existing poll-free, `SendReply`-driven pattern the live node tree
+   already uses, and the OSC-plumbing precedent from this session (sclang pushing a fact
+   to the relay unprompted, e.g. `/inspector/routingSvgPath`) is the same shape a meter
+   feed would take.
 
 ### Resolved
 
