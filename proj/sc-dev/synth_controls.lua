@@ -3,6 +3,7 @@
 -- Consumed by lua-lib/lib/sc.lua to check argument names before sending.
 return {
     ["noiseSynth"] = {
+        ["doneAction"] = { rate = "control", default = 2.0, channels = 1 },
         ["dur"] = { rate = "control", default = 1.0, channels = 1 },
         ["loop"] = { rate = "control", default = 0.0, channels = 1 },
         ["t_trig"] = { rate = "control", default = 1.0, channels = 1 },
@@ -36,6 +37,11 @@ return {
         ["henon_freq_mode"] = { rate = "control", default = 0.0, channels = 1 },
         ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["linkOut"] = { rate = "control", default = -1.0, channels = 1 },
+    },
+    ["pinkNoise"] = {
+        ["amp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["pan"] = { rate = "control", default = 0.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["sineSlider"] = {
         ["dur"] = { rate = "control", default = 1.0, channels = 1 },
@@ -205,6 +211,19 @@ return {
         ["pan_timeBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["pan_valBuf"] = { rate = "control", default = 0.0, channels = 1 },
         ["pan_interp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["biquad"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
+        ["b0"] = { rate = "control", default = 0.0, channels = 1 },
+        ["b1"] = { rate = "control", default = 0.0, channels = 1 },
+        ["b2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["a1"] = { rate = "control", default = 0.0, channels = 1 },
+        ["a2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["pan"] = { rate = "control", default = 0.0, channels = 1 },
         ["outAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["bformatReverb"] = {

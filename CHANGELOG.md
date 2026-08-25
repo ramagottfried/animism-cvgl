@@ -8,6 +8,58 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-26 — synth-inspector's first specialized view (`\rbjBiquad`), plus three body-writing gotchas
+
+`~/Documents/SuperCollider/tools/synth-inspector` gets its first non-generic browser view:
+`\rbjBiquad` (`public/rbj-biquad.js`), for a def whose controls ARE raw biquad coefficients
+(`b0/b1/b2/a1/a2` — `synths/biquad.scd`'s `\biquad`, the test case). A filter-type + freq/Q(or
+S)/gain UI computes the RBJ Audio-EQ-Cookbook coefficients client-side and pushes them via the
+existing `/inspector/set` traffic — no wire-protocol change. The response curve is drawn from
+those same coefficients. Draggable (a handle on the curve: x is always freq, y is gain for
+peaking/shelf or Q/S for the rest, since those have no gain to tie a y-position to) and
+scroll-adjustable (plain scroll on the canvas always adjusts Q/S, reaching it even for
+peaking/shelf where the drag axis is taken by gain; every numeric field takes over its own wheel
+too, log-scale for freq/Q and linear for gain/sample-rate, one shared direction convention instead
+of the browser's native per-field spin behavior).
+
+Where a def's `metadata` (the `uiType` this dispatches on) is declared was worth deciding
+explicitly: on the BODY (`~synthBodyMeta[\biquad] = ( uiType: \rbjBiquad )` in
+`synths/biquad.scd`, a twin registry of `~synthBodies`, both in `lib/ServerFramework.scd`, wired
+through `loadOrBuildSynths`/`tryBody`'s new `metadata:` argument to `SynthDef.add`) rather than
+per-`~synths`-instance — what kind of data a body's controls hold is a property of the DSP graph,
+same reasoning `~synthBodies` itself is keyed by body. `~openInspector`'s `uiType` argument now
+defaults to the def's own `metadata.uiType`, so the common case names no `uiType` at all.
+`loadOrBuildSynths` and `tryBody` both gained a `bodyMeta` parameter for this — every call site
+(`~rebuildSynths` here, `proj/sc-dev/start_sc_server.scd`'s `~bootServer`) had to be updated.
+
+**Three things worth knowing when writing a new synth body**, found wiring `\biquad` and a
+`\pinkNoise` test source up to it:
+
+- **A `render:` offer's `sig` must already be MONO** (or match its destination's exact width) —
+  a body reading `inChans: 2` and placing the result with a single `pos:` has to fold it down
+  first (`sig = sig.asArray; sig = sig.sum / sig.size;`, same pattern `\lpMoog`/`\delay` already
+  use), or the SynthDef fails to compile with `"[HoaUGen] In number of channels (2) does not
+  match expected numInputs (1)"` (or the equivalent for whichever method the render uses).
+- **`~phraseLib.phrase`'s `doneAction` is a literal `2` unless the body explicitly makes it a
+  control** (`doneAction: \doneAction.kr(2)` in the `phrase()` call, same as `\delay`) — `loop`/
+  `trig`/`start`/`end` all default to a real control automatically, but `doneAction` doesn't. A
+  body missing this can't be started as a persistent `~nodes` entry: it plays its default 1-second
+  phrase once and frees itself, gone from the node tree before you'd notice it existed.
+- **`\ring` needs an evenly-spaced, full-circle speaker array** — it wraps `PanAz`, which has no
+  notion of where speakers actually are; it just divides 360° by channel count. Fine for `main`
+  (8 speakers every 45°), wrong for `monitor` (a close ±30° pair, 60° of arc): `pos: 0` landed
+  dead on channel 0 instead of splitting both, because `ring` assumed the pair was 180° apart. Use
+  `\vbap` for any array that isn't genuinely evenly spread around a full circle — it's the method
+  that actually reads `~speakers`' positions.
+
+Also new: a body offering `render:` needs a matching `~renders` entry (`~synths` `renders:` list)
+or `routeRenders` throws at compile time ("would be placed nowhere") — this was already true, not
+new, but came up enough this session to be worth restating. Whether that should instead be a
+silent no-op for a body meant to be reusable render-or-aux-only is an open question, deliberately
+left unresolved — see the "Future improvements" note below.
+
+## 2026-08-25 — `~bootServer` fails fast, and by name, on a taken server port
+
 ## 2026-08-25 — `~bootServer` fails fast, and by name, on a taken server port
 
 `proj/sc-dev/start_sc_server.scd`'s `~bootServer` now calls
@@ -2764,6 +2816,21 @@ Roughly in priority order within each group. Items resolved by the
 18. **`synths/reverb.scd` carries an unfinished edit** predating this work,
    including a `//<< dangerous` note that `posR` at 90 was inaudible on stereo.
    Untouched throughout; needs a decision rather than being swept into a commit.
+
+### Open after the 2026-08-26 synth-inspector `\rbjBiquad` work
+
+19. **Should an offered `render:` with no matching `~renders` entry stop throwing?**
+   `routeRenders` currently requires one whenever a body offers `render:` at all, which
+   is right for catching a genuinely forgotten placement but forces a throwaway
+   `~renders` entry on a generic/reusable body meant to be sometimes render+aux,
+   sometimes aux-only (hit repeatedly writing `synths/pinkNoise.scd`). Discussed three
+   shapes -- leave the throw as-is, make it a silent no-op (symmetric with how an
+   unused `aux` offer already behaves), or warn without throwing -- and deliberately
+   left it unresolved rather than picking one. A related idea (make `aux` automatic
+   for every body, not opt-in) was rejected: `\reverb`/`\delay`/`\lpMoog` all
+   deliberately don't offer `aux` because they read from an auxBus destination
+   themselves, so an automatic tap would feed each one's own output back into the bus
+   it reads.
 
 ### Resolved
 

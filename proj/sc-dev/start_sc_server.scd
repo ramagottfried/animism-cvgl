@@ -113,6 +113,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \example_fx1,      chans: 2, auxBus: true ),
     ( name: \example_fx2,      chans: 2, auxBus: true ),
     ( name: \lpMoog,           chans: 2, auxBus: true ),
+    ( name: \biquad,           chans: 2, auxBus: true ),
     ( name: \liveIn,           chans: 2 )
 ];
 
@@ -141,6 +142,18 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
                  // a gain slot like any other, so mix{ encoded = 1, bRevSend = 0.4 }.
                  ( name: \bRevSend,  method: \hoa,    order: 1,        to: \bRev    ) ] ),
 
+    // \vbap, not \ring: \ring (PanAz) assumes the destination array is
+    // EQUIDISTANT speakers spread around the full 360 -- for `main` (8
+    // speakers every 45 degrees) that's true, but `monitor` is a close
+    // stereo pair at +/-30, only 60 degrees of arc. \ring ignores azim
+    // entirely and just divides 360 by chans, so pos 0 landed dead ON
+    // channel 0 (the whole reason it looked like it "did nothing" near 0)
+    // and only reached an equal-power split a quarter of the way around an
+    // imaginary full circle. \vbap reads the real +/-30 positions, so pos 0
+    // is genuinely centered -- equal power in both -- as expected.
+    ( name: \pinkNoise,
+      renders: [ ( name: \pinkOut, method: \vbap, speakers: \monitor, to: \biquad ) ] ),
+
     ( name: \sineSlider,
       renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),
@@ -165,6 +178,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
     ( name: \lpMoog, inChans: 2,
       renders: [ ( name: \moogOut, method: \hoa, order: 3, to: \ambi ) ] ),
+
+    ( name: \biquad, inChans: 2,
+      renders: [ ( name: \biquadOut, method: \hoa, order: 3, to: \ambi ) ] ),
+
 
     // already B-format, so nothing to place -- \direct, and order: 1 writes
     // harmonics 0..3 of the order-3 bus
@@ -204,6 +221,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // Both default to the zeroed null buffer, so a node declaring neither is silent
 // in both directions. A name in `reads:` with no `in:` level throws.
 ~nodes = (
+    pinkNoise: (
+        group: \source,
+        out: ( pinkOut: 1),
+        args: (
+            [\pan, 0.5]
+        )
+    ),
     reverb: (
         group: \fx,
         reads: [ \reverb ],
@@ -215,6 +239,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         reads: [ \lpMoog ],
         in: ( lpMoog: 1.0 ),
         out: ( moogOut: 1.0 )
+    ),
+    biquad: (
+        group: \fx,
+        reads: [ \biquad ],
+        in: ( biquad: 1.0 ),
+        out: ( biquadOut: 1.0 )
     ),
     bformatReverb: (
         group: \fx,
@@ -300,7 +330,7 @@ Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
 
 // Debugging
 m.dumpOSC(0);
-m.plotTree;
+//m.plotTree;
 
 
 // tweak freely, same as today:
@@ -383,7 +413,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         // FILES back this piece, and which DEFS it runs -- and \mainComp /
         // \monComp are the case where the answers differ.
         ~serverFramework.loadBodies(~synthPath, ~synths);
-        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies);
+        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies, ~synthBodyMeta);
         m.sync;
 
         ~serverFramework.validateReaders(~sends, ~decoders,
