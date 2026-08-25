@@ -568,7 +568,13 @@ Rules when writing cue code:
   sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`render`** is
   `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
-  addition because every method is linear. A def that did the placing ITSELF offers a `render` with
+  addition because every method is linear. A single `sig:` (not an array) must already be MONO --
+  `adaptWidth` broadcasts one channel across a wider destination but refuses any other mismatch, so
+  a body reading a wide `inChans` and placing the result at one `pos:` has to fold it itself first
+  (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef fails to
+  compile ("`[HoaUGen] In number of channels (N) does not match expected numInputs (1)`" for a
+  `\hoa` render; every other method mismatches too, just with a different message). A def that did
+  the placing ITSELF offers a `render` with
   no `pos:` — `granubuf` alone, which applies gains per grain inside the granulator and asks
   `~renderSlot.(\name)` for its width, its gains, and `auxTap` (W for an encode, the channel sum for
   speaker gains); that call is what marks it, so nothing is placed twice. A def may ask **more than
@@ -673,7 +679,14 @@ Rules when writing cue code:
   `vbap`/`vbapGains`, the `hoa` ambisonics namespace, and the `widen` sub-signal helper). The
   dispatcher is `~serverFramework.renderMethods`, and it is per-`~renders`-entry, never
   project-wide. `vbap` is the only method handling unevenly spaced speakers; it needs a `~speakers`
-  config carrying positions. Every method has an `xGains` form returning the gain array instead of
+  config carrying positions. **"Unevenly spaced" includes a close pair, not just an irregular
+  multi-speaker rig** — `ring` (`PanAz`) has no notion of where speakers are at all, it just
+  divides 360° by channel count, so a 2-speaker `~speakers` array that is actually a narrow +/-30°
+  pair (not a symmetric 180° stereo split) gets treated as if it were: `pos: 0` lands dead on
+  channel 0 instead of splitting both, because `ring` assumes the pair sits opposite each other.
+  `vbap` reads the real positions and gets this right; reach for it whenever an array's speakers
+  are not genuinely evenly spread around a full circle, stereo pairs included. Every method has an
+  `xGains` form returning the gain array instead of
   the signal — `granubuf` needs it for per-grain `amps:`. With `hoa.encodeGains` the "channels" it
   spreads across are harmonics, and its fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
@@ -831,6 +844,14 @@ Rules when writing cue code:
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.
+- **A body using `~phraseLib.phrase` needs to opt IN for `doneAction` to be overridable at all.**
+  `loop`/`trig`/`start`/`end` all default to a real `.kr` control automatically, but `doneAction`'s
+  default is the bare literal `2` (`cfg[\doneAction] ? 2`, not run through the same resolver) —
+  so a body that doesn't explicitly pass `doneAction: \doneAction.kr(2)` (as `delay`'s body does)
+  has no control for a `~nodes` entry's `args:` to reach. The failure is silent and looks like a
+  missing-node bug rather than a missing-control one: started as a persistent `~nodes` entry, it
+  plays its default 1-second phrase once, frees itself via the baked-in `Done.freeSelf`, and is
+  gone from the node tree before anyone notices it existed.
 - **New spawn/set paths go through `M.resolve_args(output, node_id, args)`**, or envelope
   termination and buffer ownership get bypassed.
 - **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated
