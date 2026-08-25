@@ -8,6 +8,26 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-25 — `~bootServer` fails fast, and by name, on a taken server port
+
+`proj/sc-dev/start_sc_server.scd`'s `~bootServer` now calls
+`~serverFramework.checkPortFree(m)` before `waitForBoot`. scsynth's own failure
+("`*** ERROR: failed to open UDP socket: address in use.`") names no port, which reads
+as ambiguous between the AUDIO SERVER port (`~udpPort` here, 9999 for this project) and
+sclang's own `-u`/langPort — a different number entirely and never what that error is
+about. The new check runs `lsof` on the server's actual port first and throws
+immediately, naming the port and what's holding it, instead of via scsynth's unlabeled
+stderr line. It takes the Server, not a bare port, and is a no-op when
+`server.serverRunning` — the same guard `Server:waitForBoot` itself uses before
+attempting a real bind — so a repeat `~bootServer.()` reusing a server that already
+legitimately owns that port doesn't flag itself. Same two lines added to
+`start_sc_server_example.scd` (~/Documents/SuperCollider).
+
+Also new in `~/Documents/SuperCollider/tools/synth-inspector`: a browser-based generic
+Synth GUI inspector (Node.js OSC<->WebSocket relay + slider UI), wired into both boot
+scripts via `~setupInspector.()`. See its README.md; design doc is
+`~/Documents/SuperCollider/docs/eq-editor-spec.md`.
+
 ## 2026-08-25 — `sc_id_bus_defs.lua` is gone; `mix()` moved into `lib.sc`
 
 **BREAKING for cues.** `proj/<name>/sc_id_bus_defs.lua` is deleted. Everything it exposed is now

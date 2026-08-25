@@ -283,6 +283,11 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 (~libPath +/+ "ServerFramework.scd").load;
 
+// Generic live-Synth GUI inspector -- ~openInspector.(aSynth) opens a browser
+// panel once tools/synth-inspector's relay is running. See its README.md.
+(~libPath +/+ "../tools/synth-inspector/sc/SynthInspector.scd").load;
+~setupInspector.();
+
 // ~renders, derived from ~synths rather than written a second time. Pure and
 // needs no server -- but it does need ~serverFramework, which is why it sits
 // here and not up in the settings block beside ~synths.
@@ -313,6 +318,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
 ~bootServer = {
 
     ~serverFramework.checkRequirements;
+    ~serverFramework.checkPortFree(m);
 
     m.waitForBoot({
         m.freeAll;
