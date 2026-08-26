@@ -285,7 +285,11 @@ end
 --- base), overridable by giving offset/scale alongside x/y in the same table.
 --- @param spec number|table
 --- @param opts table|nil { time_key = "envX", val_key = "envY" } for synths
----        that do not follow the <name>_timeBuf / <name>_valBuf convention.
+---        that do not follow the <name>_timeBuf / <name>_valBuf convention;
+---        { interp = 0|1|boolean } to set PhraseLib's stepped/linear flag
+---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
+---        Sequencer:toXY, which has no opinion on playback interpolation) --
+---        `spec.interp` always wins if both are given.
 function M.param(spec, opts)
     if M.is_param(spec) then return spec end
 
@@ -315,10 +319,13 @@ function M.param(spec, opts)
                 .. "); the shorter one will read stale data")
         end
 
+        local interp = spec.interp
+        if interp == nil and opts then interp = opts.interp end
+
         return setmetatable({
             offset = spec.offset or 0,
             scale = spec.scale or 1,
-            interp = spec.interp,
+            interp = interp,
             env = {
                 x = lib_vector.setMetatable(x),
                 y = lib_vector.setMetatable(y),
@@ -328,10 +335,13 @@ function M.param(spec, opts)
         }, Param)
     end
 
+    local interp = spec.interp
+    if interp == nil and opts then interp = opts.interp end
+
     return setmetatable({
         offset = spec.offset or 0,
         scale = spec.scale or 0,
-        interp = spec.interp,
+        interp = interp,
     }, Param)
 end
 

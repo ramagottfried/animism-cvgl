@@ -36,7 +36,7 @@ considered and rejected -- see "Rejected" below.
 | 3 | **Shrink the timer's lock scope** (item 3) | **DONE** |
 | 6 | **A voice group of our own** (item 6) | **DONE** -- app no longer clears group 1. |
 | 4 | **Retire the demand engine** (item 4) | Not started. Housekeeping. |
-| 5 | **`Sequencer` -> `SeqLib` bridge** (item 5) | Not started. Speculative. |
+| 5 | **`Sequencer` -> `SeqLib` bridge** (item 5) | **`toXY` landed 2026-08-26** — tested, not yet heard through a real cue. Expanded below. |
 
 Items 1 and 2 were one piece of work in two stages -- 2 is unsafe without 1.
 
@@ -814,37 +814,174 @@ Also note `makeParam` takes a `loop` argument it never uses (`SeqLib.scd:34`).
 
 ## 5. Bridge `Sequencer` to `SeqLib` breakpoints
 
-**Priority: low, speculative.** Listed because it falls out of the above, not because it is needed yet.
+**Priority: promoted 2026-08-26.** Written up when item 5 was still speculative ("falls out of
+the above, not needed yet"); more fluid SC phrase composition is wanted now, which is exactly
+this. The design below corrects two things the original sketch got wrong once checked
+against the code as it stands today, and settles one open question (looping) the sketch didn't
+address at all.
 
-The Lua `Sequencer` (`_dur`, `interp`, `_ease`, phase-driven read) and `makeXYParam` (xBuf/yBuf +
-interp flag) are the same model at two rates. `perc_envs.lua` already stores x/y arrays in the
-`SeqLib` format by hand, but there is no converter, so phrases authored with the `Sequencer`
-combinators (`reverse`, `mapTimes` for swing, `concat`) cannot be handed to the server.
+**Naming has moved since this doc's item 1 was written.** Everywhere below that used to say
+`sc_lib.env{}` is now `sc_lib.param{}` (`lib/sc.lua`'s `Param`/`M.param`) -- `env{}` was the name
+at the time item 1 landed and was later renamed; this doc hadn't been updated to match. Checked
+directly against `lib/sc.lua` rather than trusted from the earlier text in this file.
 
-A `Sequencer:toXY(key, n)` returning an `env` (item 1) would close that, and would incidentally
-resolve the curve TODO at
-`SeqLib.scd:84-92`: sample the eased cursor client-side and the server only ever needs linear
-interpolation, making all of `lib/easing.lua` available server-side with no SC change.
+### What's the same as the original sketch
+
+The Lua `Sequencer` (`_dur`, `interp`, `_ease`, phase-driven read, and real combinators --
+`reverse`, `mapTimes` for swing, `concat`, `filter`, `slice`) and `sc_lib.param`'s envelope shape
+(`x`/`y` parallel arrays -> `<name>TimeBuf`/`<name>ValBuf`) are the same breakpoint model at two
+rates, with no converter between them today. Curves still resolve the same way: sample the eased
+cursor client-side into extra breakpoints, so the server only ever needs linear interpolation and
+all of `lib/easing.lua` becomes usable server-side with no SC change -- confirmed against
+`Param:resample`'s own comment ("PhraseLib only interpolates linearly, so a curve is baked into
+extra points here"), which already does exactly this for a hand-authored `param`; `toXY` is the
+same idea one level up, baking a `Sequencer`'s per-segment `_ease` (or a passed-in fallback) into
+breakpoints instead.
+
+### What's different from the original sketch, and why
+
+1. **Returns ONE value, not two.** The sketch returned `x, y` as two separate return values. Item
+   1 in this same doc explicitly rejected exactly that shape for `M.breakpoints(x, y)` --
+   *"returning two values breaks the inline table literals the cues are written with"* -- and the
+   whole point of `sc_lib.param{}` existing as a single-value carrier was to keep composing inline.
+   A `toXY` that returns two values reintroduces the problem item 1 solved. Fixed: return one
+   plain table, `{x = {...}, y = {...}}`.
+2. **No new code needed in `lib/sc.lua` at all.** `M.param`'s doc comment already lists
+   `M.param{ x = {...}, y = {...} }` as a directly-accepted input shape (`lib/sc.lua:280`). So
+   fixing point 1 above means `toXY`'s output composes as `sc_lib.param(mySeq:toXY("freq"))`
+   with zero glue code -- the "bridge" is that the two shapes already match, not a conversion
+   function. The original sketch's framing ("item 5's `toXY`, which returns an `env`") had the
+   right instinct but the wrong mechanism (an actual `Param` object) where a plain compatible
+   table is simpler and doesn't need `Sequencer.lua` to know `Param` exists at all -- see next
+   point.
+3. **`Sequencer:toXY` must not depend on `lib.sc`.** `Sequencer.lua` is used outside SC pieces
+   entirely -- animism-cvgl's Lua/cue layer has already carried real pieces through a Max backend,
+   not just SC, so `Sequencer` is deliberately backend-agnostic (this is also just
+   [[lua-lib-is-multi-project]] applied to this specific module). Returning a plain `{x=, y=}`
+   table (point 1) rather than an `sc_lib.Param` object (point 2) is what keeps this true --
+   `Sequencer.lua` gains no new `require`, and a Max-backed piece can call `toXY` and get useful
+   breakpoint data too, without a `Param` metatable meaning anything to it.
+4. **Looping, unaddressed by the sketch, resolved: `toXY` always captures exactly one cycle.**
+   `Sequencer:duration()` is the one-cycle extent regardless of how a caller later plays the
+   sequence back, and `toXY` samples `[0, duration())` in one pass -- it does not take a `loop`
+   option and does not know about `Cursor`'s live-playback `loop`/`rate`/`trigger` machinery,
+   which is for a *different* use (Lua dispatching OSC events live off its own clock). Repetition
+   is either the server phrase's own `loop` control (replays the identical baked shape) or, if
+   variation per repeat is wanted, a *fresh* `toXY` call per trigger from Lua -- which is exactly
+   what item 4 above already decided in place of adopting SC's demand-rate generators ("Lua-side
+   generation gives the same variety... and can be inspected, transformed, reused"). `toXY` is not
+   the place to encode that variation; regenerating the envelope per cycle is.
+
+### Design
+
+Below is the design as first landed (`n` required). **Refined 2026-08-26, after landing, once
+actually used**: resampling onto an evenly-spaced grid only matters
+when a per-segment `_ease` needs extra points baked in to approximate a curve server-side --
+`PhraseLib` interpolates linearly by default, and adding points ON an already-straight segment
+changes nothing about the sound. For the common case (no ease, or a synth using `interp = 0` for
+stepped playback), one breakpoint per *event*, at its own native time, is exact and cheaper. `n`
+is now optional: omitted, `toXY` samples once per event (`self:length()` points) instead of a
+fixed grid; given, it resamples onto `n` evenly-spaced phase points exactly as below. See
+`lua-lib/lib/Sequencer.lua` for the current implementation (this block is left as landed, not
+kept in sync line for line -- the code is authoritative for exact behavior).
 
 ```lua
-function Sequencer:toXY(key, n)
-    local cur, dur = self:cursor{ interp = true }, self:duration()
+--- Samples this sequence's `key` field at `n` evenly-spaced phase points across
+--- one full cycle (`[0, self:duration())`), producing plain breakpoint arrays
+--- ready for `sc_lib.param{}` -- e.g. `sc_lib.param(mySeq:toXY("freq", 64))`.
+--- Per-segment `_ease` (or opts.ease as a fallback) is baked into the sampled
+--- values, same as Param:resample does for a hand-authored envelope -- the
+--- server only ever needs linear interpolation either way.
+---@param key string  The event field to sample. Must be numeric at every
+---       point `at()` would return non-nil for, or this errors naming the
+---       key and the offending phase rather than writing NaN/0 silently.
+---@param n number  Breakpoint count, >= 2. Kept well under the pool buffer's
+---       128-frame ceiling -- Param:expand may add one terminator point, so
+---       validate n (+1) against whatever that limit's real name turns out
+---       to be (see "Open, to resolve during implementation" below).
+---@param opts? {ease?: function}
+---@return {x: number[], y: number[]}
+function Sequencer:toXY(key, n, opts)
+    assert(n and n >= 2, "Sequencer:toXY needs n >= 2")
+    local dur = self:duration()
+    assert(dur > 0, "Sequencer:toXY: sequence has zero duration, nothing to sample")
+
+    local cur = self:cursor{ interp = true, ease = opts and opts.ease }
     local x, y = {}, {}
     for i = 0, n - 1 do
-        local t = (i / (n - 1)) * dur
-        local r = cur:at(t)
-        x[i+1], y[i+1] = t / dur, r and r.event[key] or 0   -- phase-normalized
+        local phase = i / (n - 1)
+        local r = cur:at(phase * dur)
+        local v = r and r.event and r.event[key]
+        assert(type(v) == "number",
+            ("Sequencer:toXY: %q is not a number at phase %.3f (got %s)")
+                :format(key, phase, r and r.event and type(r.event[key]) or "nil event"))
+        x[i + 1], y[i + 1] = phase, v
     end
-    return x, y
+    return { x = x, y = y }
 end
 ```
 
-Whatever this emits must be terminated per item 1 -- a converter that samples `n` points over the
-phrase will naturally end at phase 1.0, but that should be explicit rather than incidental.
+Lives in `Sequencer.lua`, next to the other combinators. Uses a `Cursor` rather than repeated
+`self:at(t)` calls for the same reason `Sequencer:at`'s own doc comment gives -- O(1) amortized
+per read walking forward through ascending `sortedTimes`, instead of O(log n) per call.
 
-Related gap, same area: the server knows where it is in a gesture and Lua does not. For tight
-audio-visual sync that matters. Either `SendReply.kr` on `driver.phase` at ~30 Hz, or the `toXY`
-route where both sides run the same breakpoints.
+### Resolved during implementation
+
+- **The pool buffer's 128-frame ceiling.** Confirmed against `ServerFramework.scd`'s
+  `makeEnvBufPool` (`bufSize=128` default) -- no Lua-visible constant exists (`sc.lua` never
+  receives this number from the server), so rather than import a dependency into `Sequencer.lua`
+  for one integer, `toXY` carries its own local `POOL_SLOT_FRAMES = 128`, commented as mirroring
+  that default. `toXY` hard-errors when `n + 1` (the terminator `Param:expand` always appends,
+  since a `toXY` output always ends exactly at phase 1.0) exceeds it, rather than clamping or
+  silently truncating. **Still open:** what an oversized `/b_setn` actually does against a
+  128-frame buffer server-side was not measured -- not needed, since `toXY` never lets one reach
+  the server, but worth a `tests/sc/` probe if a future caller bypasses `toXY`'s guard some other
+  way.
+- **What `lib_vector.interpolate` does when a key is present on one side of a segment and absent
+  on the other.** Read directly (`lib/vector.lua:311-330`) rather than guessed: it iterates only
+  `pairs(a)` (the earlier event), so a key missing from the *later* event passes the earlier
+  event's value through unchanged (held, not interpolated toward anything), while a key present
+  only on the *later* event never appears in the result at all -- genuinely asymmetric, confirmed.
+  This doesn't need special-casing in `toXY`: the second case is exactly what its "not a number"
+  assertion already catches (`r.event[key]` reads `nil`), so the asymmetry surfaces as a clear
+  error naming the phase rather than a silent wrong answer. Covered by the "non-numeric key"
+  test case in `test_sequencer.lua`, built from this exact shape (key absent from the earlier
+  event).
+
+### Rejected (recorded so they aren't re-proposed)
+
+- **`toXY` returning an `x, y` pair, or a real `sc_lib.Param` object.** See points 1-3 above.
+- **Baking cross-cycle variation into `toXY` itself** (e.g. an internal `loop` option that
+  reseeds per pass). Item 4 already decided this belongs in Lua, as a fresh call per trigger, not
+  inside the sampler.
+- **Solving the separate phase-read-back gap (server knows its gesture-position, Lua doesn't) as
+  part of this item.** Still true and still open (`SendReply.kr` on `driver.phase`, or trusting
+  both sides run the same breakpoints since `toXY` makes that true by construction) but it's a
+  distinct problem from authoring the breakpoints in the first place -- not blocking, not solved
+  here.
+
+### Done when
+
+- [x] `Sequencer:toXY(key, n, opts)` exists, matches the design above (one return value, no
+  `lib.sc` dependency, one-cycle sampling, per-segment `_ease` respected, clear errors for
+  `n < 2`, zero duration, a non-numeric key, and now also `n` overflowing the 128-frame pool
+  ceiling). `lua-lib/lib/Sequencer.lua`, new "SC bridge" section. `n` refined to optional
+  2026-08-26 (see "Design" above) -- omitted, samples one point per event instead of a grid.
+- [x] `sc_lib.param(mySeq:toXY("freq"))` composes inline with no wrapper code, and the
+  resulting `<name>TimeBuf`/`<name>ValBuf` sent to the server matches `toXY`'s output by
+  construction. Checked end to end with a real `sc.lua` `M.param(...):expand(...)` call (not just
+  read from source): a `reverse()`d `fromSteps` sequence through `toXY(16)` produced the expected
+  `freq_timeBuf`/`freq_valBuf` pair with the `1.001` terminator appended.
+- [x] `servers/tests/lua/test_sequencer.lua` covers: a known-shape sequence produces the exact
+  expected `x`/`y` arrays; a per-segment `_ease` changes the sampled values where expected; the
+  three error paths (`n < 2`, zero duration, non-numeric key) fire with a message naming the
+  actual problem; and one round-trip test composing a `Sequencer` combinator (`reverse`) then
+  `toXY`-ing the result, confirming the composed shape survives the bridge. All green
+  (`luajit servers/tests/lua/test_sequencer.lua`).
+- [ ] **Not yet done.** An actual short phrase, composed with `Sequencer` combinators and driving
+  a real synth body through `toXY` + `sc_lib.param`, has been heard -- not just tested. This is
+  the real point of the exercise, not a formality; see the surrounding discussion that promoted
+  this item for why. Needs a real cue and a booted server -- next session.
 
 ---
 

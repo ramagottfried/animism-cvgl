@@ -379,7 +379,7 @@ function M.phrase_language()
     local phrase = "x..o.x.o"
 
     for step = 0, 7 do
-        local r = Sequencer.phraseLookupIDX(step + 1, phrase, lang)
+        local r = Sequencer.phraseLangLookupIDX(step + 1, phrase, lang)
         print(string.format("[phrase] step=%d char=%s hit=%s amp=%s",
             step, r.char, tostring(r.event.hit), fmt(r.event.amp)))
     end

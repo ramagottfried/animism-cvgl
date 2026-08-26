@@ -8,6 +8,86 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-08-26 — `Sequencer:toXY`'s `n` is now optional
+
+Resampling onto an evenly-spaced grid only earns its keep when a per-segment `_ease`
+needs extra points baked in to approximate a curve server-side -- `PhraseLib` interpolates
+linearly by default, and points added ON an already-straight segment change nothing about the
+sound. `n` omitted now samples once per *event*, at its own native time (`self:length()` points),
+instead of a fixed grid -- exact for linear playback and the common case:
+
+```lua
+sc_lib.param(mySeq:toXY("freq"))              -- one point per event (new default)
+sc_lib.param(mySeq:toXY("freq", 64))          -- still available: resample for a curve
+```
+
+`n` given still resamples exactly as before. New error message for the native path specifically
+(a sequence needs >= 2 events to sample without an explicit `n`, distinct from the `n < 2` message
+for the explicit path). `test_sequencer.lua` covers both the exact-events shape on an uneven
+sequence and that a native sample reproduces each event's own value unperturbed by `_ease`
+(`ease(0) == 0` for every function in `lib/easing.lua`, so the segment boundary is exact either
+way). `docs/sc-sequencing-plan.md` updated in place, not left to drift from the code.
+
+---
+
+## 2026-08-26 — `sc_lib.param`'s `opts` gains `interp`
+
+Setting a playback-interpolation flag on a `toXY`-sampled envelope (`sc_lib.param(seq:toXY("freq",
+N), { interp = 0 })`) had no one-liner: `toXY` returns a bare `{x=, y=}` table, and `interp` only
+ever came from `spec.interp`. First attempt put `interp` on `toXY`'s own `opts` instead and
+threaded it into the returned table -- wrong layer: `toXY`'s job is sampling a
+`Sequencer`, and playback interpolation is a `sc_lib.param` concern, not a sampling one. Reverted;
+`M.param`'s existing `opts` (previously only `time_key`/`val_key`, for the same "supplement a spec
+that can't carry this itself" job) now also accepts `interp`, used only when `spec.interp` is nil
+-- `spec.interp` always wins if both are given. `toXY` is untouched, still returns only `{x=, y=}`.
+
+Distinct from -- and unrelated to -- `toXY`'s own client-side resampling, which always
+interpolates to bake curves; `interp` only controls whether `PhraseLib` plays the resulting
+breakpoints back linearly (default) or stepped/held on the server (`lib/PhraseLib.scd`'s
+`makeXYParam`: `Select.ar(interp, [Index.ar(...), IndexL.ar(...)])`).
+
+---
+
+## 2026-08-26 — Sequencer: `phraseLookup`/`phraseLookupIDX` renamed back to `phraseLangLookup`/`phraseLangLookupIDX`
+
+Reverts half of the 2026-07-25 (b) rename. `Sequencer.phraseLookup`/`phraseLookupIDX` look up a
+character in a phrase *string* against a `langDef` table (char -> event-generating function) --
+a small pattern language, unrelated to `_dur`/`_ease` sequencing or to the envelope sense of
+"phrase" this same file's `toXY` (above) and `sc_lib.phrase`/`PhraseLib` use. That collision
+didn't exist in July; it does now, and the `Lang` qualifier is what told them apart -- without a
+`langDef`, this is just a `Sequencer`.
+
+No alias kept for `phraseLookup`/`phraseLookupIDX` (the interim 2026-07-25..2026-08-26 name) --
+existing pieces already call `Sequencer.phraseLangLookup` directly, the name this rename restores,
+so there was nothing for a compat shim to bridge. `lib/examples/sequencer_examples.lua` and
+`test_sequencer.lua` updated to the canonical name.
+
+---
+
+## 2026-08-26 — `Sequencer:toXY`: bridge Lua sequences into SC phrase envelopes
+
+`lua-lib/lib/Sequencer.lua` gains `Sequencer:toXY(key, n, opts)`, closing the gap
+`docs/sc-sequencing-plan.md` item 5 named: a phrase built with the `Sequencer` combinators
+(`reverse`, `mapTimes` for swing, `concat`, ...) had no way to reach a server envelope. It samples
+`key` at `n` evenly-spaced phase points across one cycle (`[0, self:duration())`), baking in
+per-segment `_ease` the same way `Param:resample` already does for a hand-authored envelope, and
+returns a plain `{x = {...}, y = {...}}` table -- which is already one of `sc_lib.param{}`'s
+accepted input shapes, so the two compose with no glue code:
+
+```lua
+args = { freqEnv = sc_lib.param(mySeq:toXY("freq", 64)) }
+```
+
+`toXY` always samples exactly one cycle -- no `loop` option -- and takes no dependency on
+`lib.sc`, so it stays usable from a non-SC (e.g. Max-backed) piece too; repetition-with-variation
+is a fresh `toXY` call per trigger from Lua, per item 4's existing decision, not something baked
+into the sampler. Errors, not silent wrong answers, for `n < 2`, a zero-duration sequence, a
+non-numeric key at some sampled phase, and `n` overflowing the 128-frame pool-buffer ceiling
+`Param:expand`'s buffers land in. See the plan doc's item 5 for the full design writeup, what was
+rejected, and what's still open (a real cue has not yet been heard through this path).
+
+---
+
 ## 2026-08-26 — synth-inspector: generic multi-band EQ, export/freeze, routing-graph click-to-inspect
 
 `~/Documents/SuperCollider/tools/synth-inspector` picks up three of `docs/eq-editor-spec.md`'s

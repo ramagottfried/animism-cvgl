@@ -683,10 +683,84 @@ Sequencer.Cursor = Cursor
 
 
 -- ===========================================================================
+-- SC bridge
+--
+-- toXY samples this sequence into the same breakpoint shape sc_lib.param{}
+-- accepts, so a phrase composed with the combinators above can drive a real
+-- envelope: sc_lib.param(mySeq:toXY("freq")). See docs/sc-sequencing-plan.md
+-- item 5 for the design discussion and what this deliberately does not do
+-- (no loop option -- always one cycle; regenerate per trigger for variation).
+-- ===========================================================================
+
+-- A pool slot is 128 frames (ServerFramework.scd `makeEnvBufPool`'s bufSize
+-- default) and Param:expand appends one terminator point whenever the last x
+-- is < 1.0 -- which a toXY output always is, ending exactly at phase 1.0.
+-- Sequencer.lua takes no dependency on lib.sc (see design doc point 3), so
+-- this mirrors that number rather than importing it.
+local POOL_SLOT_FRAMES = 128
+
+--- Samples this sequence's `key` field into plain breakpoint arrays ready for
+--- `sc_lib.param{}` -- e.g. `sc_lib.param(mySeq:toXY("freq"))`.
+---
+--- `n` omitted (the common case): one breakpoint per EVENT, at its own native
+--- time -- exact for linear playback, which is PhraseLib's default, since
+--- resampling a piecewise-linear curve onto a finer grid only adds points ON
+--- the same straight segments. `n` given: `n` evenly-spaced phase points
+--- across one full cycle instead, needed only when a per-segment `_ease` (or
+--- opts.ease) wants extra points baked in to approximate a curve -- the
+--- server only ever interpolates linearly between whatever breakpoints it's
+--- given, same as Param:resample does for a hand-authored envelope.
+---@param key string  The event field to sample. Must be numeric at every
+---       point :at() would return non-nil for, or this errors naming the
+---       key and the offending phase rather than writing NaN/0 silently.
+---@param n? number  Breakpoint count, >= 2, overriding the default of one
+---       per event. Kept under the pool buffer's 128-frame ceiling
+---       (Param:expand adds one terminator point).
+---@param opts? {ease?: function}
+---@return {x: number[], y: number[]}
+function Sequencer:toXY(key, n, opts)
+    assert(type(key) == 'string', "Sequencer:toXY needs a key, got " .. tostring(key))
+    local dur = self:duration()
+    assert(dur > 0, "Sequencer:toXY: sequence has zero duration, nothing to sample")
+
+    local native = (n == nil)
+    if native then n = self:length() end
+
+    assert(type(n) == 'number' and n >= 2, native
+        and ("Sequencer:toXY needs at least 2 events to sample without an explicit n, got "
+            .. tostring(n) .. " event(s)")
+        or ("Sequencer:toXY needs n >= 2, got " .. tostring(n)))
+    assert(n + 1 <= POOL_SLOT_FRAMES,
+        ("Sequencer:toXY: n=%d (+1 terminator) exceeds the %d-frame pool slot ceiling")
+            :format(n, POOL_SLOT_FRAMES))
+
+    local cur = self:cursor{ interp = true, ease = opts and opts.ease }
+    local x, y = {}, {}
+    for i = 1, n do
+        local t = native and self.sortedTimes[i] or (((i - 1) / (n - 1)) * dur)
+        local phase = t / dur
+        local r = cur:at(t)
+        local v = r and r.event and r.event[key]
+        assert(type(v) == 'number',
+            ("Sequencer:toXY: %q is not a number at phase %.3f (got %s)")
+                :format(key, phase, r and r.event and type(r.event[key]) or "nil event"))
+        x[i], y[i] = phase, v
+    end
+    return { x = x, y = y }
+end
+
+
+-- ===========================================================================
 -- Phrase language
 --
 -- Pure functions of (phrase, langDef): a phrase string is read by phase or
--- index, and each character maps to a function generating an event.
+-- index, and each character maps to a function generating an event. "Lang"
+-- names the langDef these need -- without one this is just a Sequencer, so
+-- the qualifier stays even now that "phrase" elsewhere in this codebase
+-- (sc_lib.phrase, PhraseLib, toXY's output) means a timed envelope instead.
+-- Renamed from phraseLangLookup/phraseLangLookupIDX to phraseLookup/
+-- phraseLookupIDX on 2026-07-25, then back on 2026-08-26 once that collision
+-- with the envelope sense of "phrase" was noticed -- see CHANGELOG.md.
 -- ===========================================================================
 
 --- Looks up a character in a phrase by phase (0-1).
@@ -695,7 +769,7 @@ Sequencer.Cursor = Cursor
 ---@param langDef table Map of character -> fun(args): event. `default` catches misses.
 ---@param args any Passed to the generating function.
 ---@return {event: any, char: string, phase: number, idx: number} | {err: string}
-function Sequencer.phraseLookup(phase, phrase, langDef, args)
+function Sequencer.phraseLangLookup(phase, phrase, langDef, args)
     local len = string.len(phrase)
     if len == 0 then return { err = "?" } end
 
@@ -719,7 +793,7 @@ end
 ---@param langDef table
 ---@param args any
 ---@return {event: any, char: string, idx: number} | {err: string}
-function Sequencer.phraseLookupIDX(idx, phrase, langDef, args)
+function Sequencer.phraseLangLookupIDX(idx, phrase, langDef, args)
     local len = string.len(phrase)
     if len == 0 then return { err = "?" } end
 

@@ -197,6 +197,16 @@ local exn = named:expand("anything")
 check("explicit key override (non-conforming synths)",
     (exn.envX ~= nil and exn.envY ~= nil), true)
 
+-- opts.interp fills in when the spec (e.g. a plain {x=, y=} table from
+-- Sequencer:toXY, which has no opinion on playback interpolation) carries none.
+local optInterp = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 } }, { interp = 0 })
+check("opts.interp fills in when spec has none", optInterp:expand("a").a_interp, 0)
+local specWins = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 }, interp = 1 }, { interp = 0 })
+check("spec.interp wins over opts.interp", specWins:expand("a").a_interp, 1)
+local constOptInterp = sc_lib.param({ offset = 5 }, { interp = 0 })
+check("opts.interp also fills in on the constant (no-envelope) shape",
+    constOptInterp:expand("a").a_interp, 0)
+
 -- Termination must NOT happen at construction, or manipulating x would
 -- silently rescale the terminator and reintroduce the out-of-range scan.
 local manip = sc_lib.param({ x = { 0, 1.0 }, y = { 0, 1 } })

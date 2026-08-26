@@ -226,17 +226,57 @@ check("reverse: last event first",             sp:reverse().times[0].n, 7)
 check("shift roundtrip snaps clean",           sp:shift(0.3):shift(-0.3).times[0] ~= nil, true)
 check("repeatN keys stay addressable",         sp:repeatN(3).times[1.6] ~= nil, true)
 
+print("\n=== toXY (SC bridge) ===")
+local function xy_str(t)
+    local ox, oy = {}, {}
+    for i, v in ipairs(t.x) do ox[i] = string.format("%.4g", v) end
+    for i, v in ipairs(t.y) do oy[i] = string.format("%.4g", v) end
+    return "x=" .. table.concat(ox, ",") .. " y=" .. table.concat(oy, ",")
+end
+
+local lin = Sequencer:new{ times = { [0] = { freq = 100 }, [1] = { freq = 200 } } }
+check("toXY: linear known shape",              xy_str(lin:toXY("freq", 5)),
+    "x=0,0.25,0.5,0.75,1 y=100,125,150,175,200")
+
+local eased = Sequencer:new{ times = {
+    [0] = { v = 0, _ease = easing.inQuad }, [1] = { v = 10 } } }
+check("toXY: per-segment _ease respected",     xy_str(eased:toXY("v", 3)),
+    "x=0,0.5,1 y=0,2.5,10")
+
+check("toXY: n < 2 errors",                    select(2, pcall(function() return lin:toXY("freq", 1) end))
+    :find("n >= 2") ~= nil, true)
+check("toXY: zero duration errors",            select(2, pcall(function()
+    return Sequencer:new{ times = { [0] = { v = 1 } } }:toXY("v", 4) end)):find("zero duration") ~= nil, true)
+check("toXY: non-numeric key errors",          select(2, pcall(function()
+    return Sequencer:new{ times = { [0] = {}, [1] = { v = 5 } } }:toXY("v", 2) end))
+    :find("not a number") ~= nil, true)
+
+-- n omitted: one breakpoint per event, at its own native time
+check("toXY: no n -> one point per event",     xy_str(lin:toXY("freq")), "x=0,1 y=100,200")
+local uneven = Sequencer.fromSteps(0.1, { { v = 0 }, { v = 10, _dur = 0.3 }, { v = 5 } })
+check("toXY: no n -> native times, uneven spacing", xy_str(uneven:toXY("v")),
+    xy_str{ x = { 0 / 0.5, 0.1 / 0.5, 0.4 / 0.5 }, y = { 0, 10, 5 } })
+check("toXY: no n -> _ease doesn't distort the events' own values (ease(0)=0)",
+    xy_str(eased:toXY("v")), "x=0,1 y=0,10")
+check("toXY: no n, fewer than 2 events errors", select(2, pcall(function()
+    return Sequencer:new{ times = { [5] = { v = 1 } } }:toXY("v") end))
+    :find("at least 2 events") ~= nil, true)
+
+-- round-trip: a sequence built with a combinator, then bridged
+local rt = Sequencer:new{ times = { [0] = { v = 0 }, [1] = { v = 10 } } }:reverse()
+check("toXY: survives :reverse()",             xy_str(rt:toXY("v", 3)), "x=0,0.5,1 y=10,5,0")
+
 print("\n=== phrase language ===")
 local lang = {
     x = function() return { hit = true, amp = 0.9 } end,
     ["."] = function() return { hit = false } end,
     default = function() return { hit = false } end,
 }
-check("phraseLookup by phase",                 Sequencer.phraseLookup(0, "x.", lang).char, "x")
-check("phrase phase=1.0 clamps",               Sequencer.phraseLookup(1.0, "x.", lang).char, ".")
-check("phraseLookupIDX wraps",                 Sequencer.phraseLookupIDX(3, "x.", lang).char, "x")
-check("phrase generates event",                Sequencer.phraseLookupIDX(1, "x.", lang).event.amp, 0.9)
-check("phrase empty string -> err",            Sequencer.phraseLookup(0, "", lang).err, "?")
+check("phraseLangLookup by phase",             Sequencer.phraseLangLookup(0, "x.", lang).char, "x")
+check("phrase phase=1.0 clamps",               Sequencer.phraseLangLookup(1.0, "x.", lang).char, ".")
+check("phraseLangLookupIDX wraps",             Sequencer.phraseLangLookupIDX(3, "x.", lang).char, "x")
+check("phrase generates event",                Sequencer.phraseLangLookupIDX(1, "x.", lang).event.amp, 0.9)
+check("phrase empty string -> err",            Sequencer.phraseLangLookup(0, "", lang).err, "?")
 
 print("\n=== edge cases ===")
 check("empty sequence cursor -> nil",          Sequencer:new():cursor():at(0), "nil")

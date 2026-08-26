@@ -7,6 +7,7 @@ return {
     "sc-3",
     "input-test",
     "noise-test",
+    "seq-toxy-test",
     "chain-test",
     "breverb-test",
 }
