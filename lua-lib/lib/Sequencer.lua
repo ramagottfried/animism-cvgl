@@ -36,6 +36,22 @@
 --   -- in update():
 --   local r = cur:at(cueTime)
 --   if r and r.changed then send(r.event.note) end
+--
+-- THREE WAYS TO BUILD ONE (see each method's own doc comment below for more)
+--
+--   -- 1. Explicit times, when you already know exactly when things happen:
+--   local pat = Sequencer:new{ times = {
+--       [0.0] = { note = 60 }, [0.5] = { note = 64 }, [1.0] = { note = 67 },
+--   } }
+--
+--   -- 2. From an array of events that carry their own time field:
+--   local pat = Sequencer:new():from_array({
+--       { time = 0.0, note = 60 }, { time = 0.5, note = 64 },
+--   }, "time")
+--
+--   -- 3. Laid out end to end by duration, no explicit times at all --
+--   --    see QUICK START above for a full example.
+--   local pat = Sequencer.fromSteps(0.1, { { note = 60 }, { note = 64 } })
 
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")
@@ -206,6 +222,11 @@ end
 -- ===========================================================================
 
 --- Creates a sequence. Auto-indexes when constructed with data.
+---
+---   local pat = Sequencer:new{ times = {
+---       [0.0] = { note = 60 }, [0.5] = { note = 64 }, [1.0] = { note = 67 },
+---   } }
+---
 ---@param o? table e.g. { times = { [0.0] = {...}, ... } }
 ---@return Sequencer
 function Sequencer:new(o)
@@ -228,6 +249,11 @@ function Sequencer:init()
 end
 
 --- Builds a sequence from an array of event tables carrying their own times.
+---
+---   local pat = Sequencer:new():from_array({
+---       { time = 0.0, note = 60 }, { time = 0.5, note = 64 },
+---   }, "time")
+---
 ---@param event_array table[] Each entry is an event containing a time value.
 ---@param time_key_name? string Key holding the time. Defaults to "time".
 ---@return Sequencer self, for chaining.
