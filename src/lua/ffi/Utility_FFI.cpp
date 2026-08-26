@@ -1,4 +1,5 @@
 #include "Utility_FFI.h"
+#include "cvglHelperFunctions.hpp"
 #include <atomic>
 #include <iostream>
 #include <string>
@@ -26,6 +27,9 @@ void Utility_FFI::init(lua_State *L)
   // Cursor position, polled rather than pushed -- see Utility_FFI.h.
   lua_register(L, "mouseX", lua_mouseX);
   lua_register(L, "mouseY", lua_mouseY);
+
+  // Note name -> fractional MIDI number (cvgl::ntom, cvglHelperFunctions.hpp).
+  lua_register(L, "ntom", lua_ntom);
 }
 
 int Utility_FFI::lua_mouseX(lua_State *L)
@@ -37,6 +41,19 @@ int Utility_FFI::lua_mouseX(lua_State *L)
 int Utility_FFI::lua_mouseY(lua_State *L)
 {
   lua_pushnumber(L, g_mouse_y.load(std::memory_order_relaxed));
+  return 1;
+}
+
+int Utility_FFI::lua_ntom(lua_State *L)
+{
+  // note name -> fractional MIDI number, e.g. ntom("F#:4-21") ~= 65.79
+  // (name, ':', octave, then an optional +/-cents suffix). Thin wrapper
+  // over cvgl::ntom (cvglHelperFunctions.hpp) so Lua cues and any tool
+  // exporting note-name strings (e.g. svg-parse-to-data's notation
+  // pipeline) share one conversion, not two independently-maintained
+  // ports of the same algorithm.
+  const char *note = luaL_checkstring(L, 1);
+  lua_pushnumber(L, cvgl::ntom(std::string(note)));
   return 1;
 }
 

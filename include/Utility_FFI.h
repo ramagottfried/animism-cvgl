@@ -24,4 +24,5 @@ private:
   static int lua_printc(lua_State *L);
   static int lua_mouseX(lua_State *L);
   static int lua_mouseY(lua_State *L);
+  static int lua_ntom(lua_State *L);
 };
