@@ -20,10 +20,14 @@
 -- Two things to know before reading:
 --
 --   Keys beginning with "_" are sequencer metadata; everything else is your
---   payload and is never touched. `_dur` is the important one -- it defines
---   where a sequence ENDS, and therefore how it loops and concatenates. An
---   8-step 0.1s pattern ends at 0.7 unless its events carry _dur = 0.1, in
---   which case it ends at 0.8, on the beat. Sequencer.fromSteps sets it for you.
+--   payload and is never touched. What `_dur` means depends on how you built
+--   the sequence. With fromSteps, durations are primary and times are derived
+--   by accumulating them, so every event carries a _dur and the result loops
+--   and concatenates flush -- an 8-step 0.1s pattern ends at 0.8, not 0.7.
+--   With from_array or explicit times, onsets are primary and already imply
+--   each event's length, so _dur is optional there: an override, plus a
+--   terminator on the LAST event, which has nothing after it to measure
+--   against. Both modes appear below.
 --
 --   A Sequencer is data; a Cursor is a playhead over it. Cursors hold all the
 --   per-reader state, so one sequence can feed several independent readers
@@ -117,12 +121,22 @@ end
 
 -- from_array builds from a flat list of tables that carry their own times.
 -- Use it when times are irregular; use fromSteps when they're on a grid.
+--
+-- Note where _dur is and isn't needed here. The first two events don't carry
+-- one: a segment runs to the next event's start by default, so the onsets
+-- already say how long each lasts. Only the LAST event needs a _dur, because
+-- nothing follows it to measure against -- that's what carries duration() to
+-- 1.0 rather than stopping at 0.75, and so what makes this loop and
+-- concatenate on the beat. (Giving the first two an explicit _dur of 0.25 and
+-- 0.5 would be exactly equivalent, just redundant -- same phases, same
+-- duration.) Contrast fromSteps below, where every entry's _dur is what
+-- advances the timeline, since there are no explicit times at all.
 
 function M.build_from_array()
     local seq = Sequencer:new():from_array({
-        { time = 0.0,  gate = 1, _dur = 0.25 },
-        { time = 0.25, gate = 0, _dur = 0.5  },
-        { time = 0.75, gate = 1, _dur = 0.25 },
+        { time = 0.0,  gate = 1 },
+        { time = 0.25, gate = 0 },
+        { time = 0.75, gate = 1, _dur = 0.25 },  -- closes the sequence at 1.0
     }, "time")
     print("[from_array] times    :", timeline(seq))
     print("[from_array] duration :", seq:duration())

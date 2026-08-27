@@ -15,12 +15,39 @@
 --   Keys beginning with "_" are reserved for the sequencer; everything else is
 --   your payload and is never touched. Two metadata keys are understood:
 --
---     _dur   how long this event lasts. This is what defines where a sequence
---            ENDS: duration() is the largest time + _dur across all events. An
---            8-step 0.1s pattern ends at 0.7 unless its events carry
---            _dur = 0.1, in which case it ends at 0.8 -- which is what makes it
---            loop and concatenate on the beat. Sequencer.fromSteps() sets it
---            for you.
+--     _dur   How long this event lasts. What it MEANS depends on which way
+--            the sequence was built, and the two are worth keeping straight:
+--
+--            STEPS (Sequencer.fromSteps) -- durations are primary, times are
+--            DERIVED by accumulating them. Here _dur is the organizing
+--            quantity rather than an extra: every event ends up with one
+--            (defaulted from `step`), and that is also what makes the result
+--            loop and concatenate flush. An 8-step 0.1s pattern ends at 0.8,
+--            not 0.7. Rests are just gaps in the accumulation.
+--
+--            TIMES (:from_array, or an explicit `times` table) -- onsets are
+--            primary, and they already imply how long each event lasts, since
+--            a segment runs to the NEXT event's start by default. Here _dur is
+--            OPTIONAL and most events don't need one. It is an override when
+--            an event should span something other than the gap to its
+--            successor -- and, the one place it's genuinely needed, a
+--            terminator on the LAST event, which has nothing after it to
+--            measure against.
+--
+--            That terminator is what guarantees the playhead actually REACHES
+--            the final event. Without it duration() stops *on* that event, so
+--            a looping cursor wraps at its onset and never plays it at all --
+--            three events at 0/1/2 with no _dur give duration() == 2, and at
+--            t=2 the loop is already back on event 1. Give the last one
+--            _dur = 1 and it holds 2..3 as intended. concat() has the same
+--            shortfall: without it the next sequence's first event lands on
+--            top of the last one and they shallow-merge.
+--
+--            Either way, think of an event as a spawned object carrying its
+--            own duration in its payload (possibly a whole sequence in itself
+--            -- an envelope, say). _dur is what the SEQUENCER needs in order
+--            to lay events out; it is not necessarily how long the spawned
+--            thing runs.
 --     _ease  easing function applied to this segment's phase when a cursor is
 --            interpolating.
 --
@@ -159,6 +186,11 @@ local function callAllFunctions(tab, args)
 end
 
 --- Raw (unclamped) phase of `t` within the segment starting at index `idx`.
+--- Segment length is resolved in three steps, in order: this event's own
+--- `_dur` if it has one (an override); otherwise the gap to the next event's
+--- start time (the normal case -- onsets alone define interior spacing);
+--- otherwise 0, which is the last event with no `_dur` and so nothing to
+--- measure against. See EVENT METADATA at the top of this file.
 local function phaseAt(seq, idx, t)
     local t0 = seq.sortedTimes[idx]
     local event = seq.times[t0]
@@ -351,6 +383,11 @@ end
 --- Total length: the largest `time + _dur` across all events. An event's `_dur`
 --- may extend past the last time key, so this takes the max rather than only
 --- inspecting the final event.
+---
+--- Events with no `_dur` contribute only their `time`. A sequence whose final
+--- event has no `_dur` therefore ends *on* that event rather than after it --
+--- see EVENT METADATA at the top of this file for why that matters to
+--- `concat()` and `loop()`.
 ---@return number
 function Sequencer:duration()
     local n = #self.sortedTimes

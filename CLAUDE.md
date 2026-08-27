@@ -511,6 +511,28 @@ Two `Sequencer` conventions: event keys beginning with `_` are metadata (`_dur`,
 everything else is your payload; and a `Sequencer` is data while a `Cursor` (`seq:cursor{...}`) is
 a playhead over it, so one sequence can feed several readers independently.
 
+`_dur` means different things in the two construction modes — check which one you're in before
+adding it. With `fromSteps`, durations are primary and times are *derived* by accumulating them, so
+every event carries a `_dur` and that's what makes the result loop/concat flush. With `from_array`
+or explicit times, onsets are primary and already imply each event's length (a segment runs to the
+next event's start by default), so `_dur` is **optional** there — an override, plus a terminator on
+the **last** event. That terminator is what guarantees the playhead actually *reaches* the final
+event: without it `duration()` stops on that event's own onset, so a looping cursor wraps there and
+never plays it (events at 0/1/2 with no `_dur` give `duration() == 2`, and t=2 is already back on
+event 1). `concat()` has the same shortfall. Don't add `_dur` to every event when building from
+known onsets — just close the sequence.
+
+**`Sequencer` is not restricted to note events.** It holds time→value data, and how it's *read*
+decides what it is: discretely it's a note sequence; with `seq:cursor{ interp = true }` it is a
+breakpoint-function evaluator. `Sequencer:toXY` is the same equivalence in the other direction. So a
+breakpoint curve authored elsewhere (e.g. an SVG-composed BPF from `svg-parse-to-data`) can arrive
+as a `Sequencer` and drive control-rate parameters, without going near `lib.sc`.
+
+**Coupling to watch — `POOL_SLOT_FRAMES`.** `Sequencer.lua` hardcodes `128` to mirror
+`ServerFramework.scd`'s `makeEnvBufPool` `bufSize` default, deliberately (it takes no dependency on
+`lib.sc`). That default is **adjustable in the SC setup**, so raising `bufSize` there without
+updating this constant leaves `toXY` rejecting sizes the server would happily accept.
+
 ### SuperCollider integration (see `ARCHITECTURE.md` §9)
 
 The `.scd` library lives *outside this repo* at `~/Documents/SuperCollider/`; `proj/sc-dev/` holds
