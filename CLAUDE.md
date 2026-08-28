@@ -128,6 +128,12 @@ luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_control
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
 ```
 
+**Use `luajit`, not `lua`, for those three.** The engine's scripting layer *is* LuaJIT, and the
+library targets it — so LuaJIT-isms are legitimate, not portability bugs. Substituting a plain
+`lua` 5.2+ binary makes suites die partway through on things like the global `unpack`
+(`Sequencer:repeatN`), which reads as a library fault when it is only the wrong interpreter.
+`lua-lib/lib/examples/*.lua` are runnable the same way and have the same requirement.
+
 `test_cue_args.lua` reads the cue *source*, so unlike the runtime check in `lib.sc` it also sees
 code that has not run — a block behind `if nil and ...`, say. Literal tables only: a dynamically
 built `args`, or a `def` in a variable, is skipped silently. Any mismatch fails; there is no allowlist,
