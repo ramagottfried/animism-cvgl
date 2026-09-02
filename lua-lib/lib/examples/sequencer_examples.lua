@@ -16,6 +16,7 @@
 --   2. Composing    -- shift/scale/slice/map/mapTimes/filter/concat/merge/...
 --   3. Playing      -- cursors: step triggers, looping, interpolation, one-shots
 --   4. Phrase lang  -- character-driven generative patterns
+--   5. Lookup       -- curves, Bezier, and reporting skipped steps
 --
 -- Two things to know before reading:
 --
@@ -408,12 +409,111 @@ function M.run_all()
         "play_stepped_loop", "play_interpolated", "play_one_shot",
         "play_multiple_cursors", "play_generative", "play_stateless_lookup",
         "phrase_language",
+        "lookup_modes", "lookup_from_sequence", "lookup_cursor_steps",
     }
     for _, name in ipairs(demos) do
         print("\n-- " .. name .. " --")
         M[name]()
     end
 end
+
+-- ==========================================================================
+-- 5. LOOKUP (curves, Bezier, step queue)
+--
+-- lib.Lookup is a port of the PhraseLookup UGen's evaluation core, so the
+-- same phrase/curve maths runs client-side in Lua instead of only on the
+-- server. It takes flat breakpoint arrays rather than Sequencer's event map:
+--   Lookup:new{ x = {...}, y = {...}, c = , bezier = , interp = , loop = }
+--   lk:at(phase) -> { val, relPhase, stepIndex, delta, mode, crossed }
+--
+-- `stepIndex` is 1-BASED here, unlike the UGen's 0-based output, so
+-- `y[r.stepIndex]` works directly.
+-- ==========================================================================
+
+-- The four XY modes over one table. `c` is indexed BY SEGMENT and follows
+-- SC's Env convention: positive bends slow-then-fast, negative the reverse.
+
+function M.lookup_modes()
+    local Lookup = Sequencer.Lookup
+    local x = { 0.0, 0.5, 1.0 }
+    local y = { 0.0, 1.0, 0.0 }
+
+    local modes = {
+        { name = "stepped", opts = { x = x, y = y, interp = 0 } },
+        { name = "linear ", opts = { x = x, y = y, interp = 1 } },
+        { name = "exp +4 ", opts = { x = x, y = y, interp = 1, c = 4 } },
+        { name = "exp -4 ", opts = { x = x, y = y, interp = 1, c = -4 } },
+    }
+
+    for _, m in ipairs(modes) do
+        local lk = Lookup:new(m.opts)
+        local out = {}
+        for i = 0, 4 do
+            local r = lk:at(i / 8) -- 0 .. 0.5, the first segment
+            out[#out + 1] = string.format("%.3f", r.val)
+        end
+        print(string.format("[lookup] %s  %s", m.name, table.concat(out, "  ")))
+    end
+
+    -- Bezier wins over x/y when present, and wraps into [0,1) because its
+    -- duration table is normalized -- so its `delta` is a RATIO, not a span.
+    local bez = Lookup:new{ bezier = { 1, 0, 0, 0.1, 0.9, 0.9, 0.1, 1, 1 } }
+    local out = {}
+    for i = 0, 4 do out[#out + 1] = string.format("%.3f", bez:at(i / 4).val) end
+    print(string.format("[lookup] bezier   %s (mode=%s)",
+        table.concat(out, "  "), bez:at(0).mode))
+end
+
+-- toXY is already the bridge from a sequence's event map to flat arrays, so
+-- a composed phrase can drive a Lookup with no extra translation step.
+
+function M.lookup_from_sequence()
+    local Lookup = Sequencer.Lookup
+    local seq = Sequencer:new({ times = {
+        [0.0] = { freq = 200 }, [0.5] = { freq = 800 }, [1.0] = { freq = 300 },
+    } })
+
+    local xy = seq:toXY("freq")
+    local lk = Lookup:new{ x = xy.x, y = xy.y, interp = 1, c = -3 }
+
+    for i = 0, 4 do
+        local ph = i / 4
+        local r = lk:at(ph)
+        print(string.format("[toXY] phase=%.2f freq=%7.2f seg=%d relPhase=%.2f",
+            ph, r.val, r.stepIndex, r.relPhase))
+    end
+end
+
+-- A cursor with `curve` shaping its interpolation, and `stepQueue` reporting
+-- the steps a coarse tick jumped over. Without stepQueue those events are
+-- silently dropped -- the cursor only ever reports where it LANDED.
+
+function M.lookup_cursor_steps()
+    local seq = step_pattern(0.1) -- 8 steps, 0.1s apart
+    local cur = seq:cursor{ loop = true, stepQueue = 1 }
+
+    -- Tick coarsely: 0.35s per frame crosses 3-4 steps each time.
+    for i = 0, 3 do
+        local t = i * 0.35
+        local r = cur:at(t)
+        local skipped = (r.crossed and #r.crossed > 0)
+            and table.concat(r.crossed, ",") or "-"
+        print(string.format("[steps] t=%.2f idx=%d delta=%.2f crossed=%s%s",
+            t, r.idx, r.delta, skipped,
+            r.wrapped and "   <- the loop wrapped" or ""))
+    end
+    print("[steps] note: a wrap is one large REVERSE crossing, so stepQueue=1")
+    print("[steps]       ignores it by design. Use stepQueue=2 to hear it too.")
+
+    -- The same curve number is reusable as a plain easing function.
+    local cur2 = seq:cursor{ interp = 1, curve = 4 }
+    local ease = Sequencer.Lookup.curveEase(4)
+    print(string.format("[curve] curveEase(4) at u=0.5 -> %.4f (linear would be 0.5000)",
+        ease(0.5)))
+    print(string.format("[curve] cursor interp=1 accepts 0/1 as well as booleans: interp=%s",
+        tostring(cur2.interp)))
+end
+
 
 -- Only auto-run when executed directly (e.g. `luajit sequencer_examples.lua`),
 -- not when required as a module from a cue.

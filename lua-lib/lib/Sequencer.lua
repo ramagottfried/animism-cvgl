@@ -82,6 +82,7 @@
 
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")
+local Lookup = require("lib.Lookup")
 
 ---@class Sequencer
 local Sequencer = {}
@@ -205,10 +206,59 @@ local function phaseAt(seq, idx, t)
     return 0
 end
 
+--- Width of segment `idx` in time units -- the `_dur`-or-gap that `phaseAt`
+--- already resolves internally, exposed so a Cursor can REPORT it rather
+--- than only consume it. 0 when neither is available (a trailing event with
+--- no `_dur`).
+---@return number
+local function segWidth(seq, idx)
+    local t0 = seq.sortedTimes[idx]
+    if t0 == nil then return 0 end
+    local event = seq.times[t0]
+    if type(event) == 'table' and type(event._dur) == 'number' and event._dur > 0 then
+        return event._dur
+    end
+    local t1 = seq.sortedTimes[idx + 1]
+    if t1 then return t1 - t0 end
+    return 0
+end
+
+--- Normalizes an `interp` option to a boolean. Accepts booleans as before
+--- and additionally 0/1, so the same value works for a Cursor and for
+--- `Lookup` (whose `interp` is numeric, matching the UGen's control).
+--- Needed rather than nice-to-have: in Lua `0` is TRUTHY, so a bare
+--- `if opts.interp` would read `interp = 0` as "interpolate" -- the exact
+--- opposite of what it means everywhere else in this system.
+---@param v any
+---@return boolean
+local function normInterp(v)
+    if v == nil then return false end
+    if type(v) == "number" then return v ~= 0 end
+    return not not v
+end
+
+-- Curve numbers are converted to easing functions through Lookup.curveEase,
+-- memoized because a Cursor resolves this on every tick and curveEase builds
+-- a fresh closure per call.
+local curveEaseCache = {}
+local function easeForCurve(c)
+    if type(c) ~= "number" then return nil end
+    local fn = curveEaseCache[c]
+    if fn == nil then
+        fn = Lookup.curveEase(c)
+        curveEaseCache[c] = fn
+    end
+    return fn
+end
+
 --- Interpolates between segment `idx` and the following event.
---- Per-event `_ease` wins; `fallbackEase` is the cursor-wide option.
+---
+--- Shaping precedence, per-event before cursor-wide and `_ease` before
+--- `_curve` at each level, because `_ease` is the established key and a
+--- function says more than a number:
+---   e._ease  >  e._curve  >  fallbackEase (cursor `ease`)  >  fallbackCurve
 ---@return any event, number phase
-local function interpAt(seq, idx, t, fallbackEase)
+local function interpAt(seq, idx, t, fallbackEase, fallbackCurve)
     local t0 = seq.sortedTimes[idx]
     local e0 = seq.times[t0]
     local t1 = seq.sortedTimes[idx + 1]
@@ -220,7 +270,10 @@ local function interpAt(seq, idx, t, fallbackEase)
     local raw = getPhase(t0, t1, t)
     local ph = raw < 0 and 0 or (raw > 1 and 1 or raw)
 
-    local fn = (type(e0._ease) == 'function') and e0._ease or fallbackEase
+    local fn = (type(e0._ease) == 'function') and e0._ease
+        or easeForCurve(e0._curve)
+        or fallbackEase
+        or easeForCurve(fallbackCurve)
     local eased = (type(fn) == 'function') and fn(ph) or ph
 
     -- deepCopy the source so keys absent from the target pass through as
@@ -233,8 +286,8 @@ end
 local function readAt(seq, idx, lt, opts)
     local event, phase
 
-    if opts.interp then
-        event, phase = interpAt(seq, idx, lt, opts.ease)
+    if normInterp(opts.interp) then
+        event, phase = interpAt(seq, idx, lt, opts.ease, opts.curve)
     else
         event = seq.times[seq.sortedTimes[idx]]
         phase = phaseAt(seq, idx, lt)
@@ -578,8 +631,17 @@ end
 -- Cursor (playhead)
 --
 -- Options, all optional and independent:
---   interp   bool      interpolate between keyframes
+--   interp   bool|0|1  interpolate between keyframes (0/1 accepted so the
+--                      same value works for Lookup, whose interp is numeric)
 --   ease     function  fallback easing; per-event `_ease` takes precedence
+--   curve    number    fallback Env-style curve, converted via
+--                      Lookup.curveEase; per-event `_curve` takes
+--                      precedence, and `_ease` beats `_curve` on one event
+--   stepQueue 0|1|-1|2 report segments skipped between ticks in `crossed`:
+--                      0 off, 1 forward, -1 reverse, 2 both. Burst mode --
+--                      a tick is a frame and a script wants every note now,
+--                      not trickled over later frames (Lookup's "stream"
+--                      mode is the lagging alternative, for the UGen)
 --   loop     bool      wrap time into [0, duration) forever
 --   clip     bool      non-looping: emit one final frame at the end, then nil
 --   oneshot  bool      stay silent until :trigger() arms a playthrough
@@ -588,6 +650,11 @@ end
 --   rate     number    playback speed multiplier (default 1)
 --   offset   number    subtracted from incoming time before lookup
 --   copy     bool      deep-copy events out (see aliasing note on :at)
+--
+-- Bezier is deliberately NOT wired in here. A per-event `_bezier` control
+-- point set is speculative and no caller has asked for it; Bezier reaches a
+-- sequence through `Lookup:new{ bezier = ... }` directly. The omission is a
+-- decision, not an oversight.
 -- ===========================================================================
 
 local Cursor = {}
@@ -600,8 +667,10 @@ function Sequencer:cursor(opts)
     opts = opts or {}
     local c = setmetatable({
         seq = self,
-        interp = opts.interp or false,
+        interp = normInterp(opts.interp),
         ease = opts.ease,
+        curve = opts.curve,
+        stepQueue = opts.stepQueue or 0,
         loop = opts.loop or false,
         clip = opts.clip or false,
         oneshot = opts.oneshot or false,
@@ -625,6 +694,9 @@ function Cursor:reset()
     self.trigger_t0 = 0
     self.trigger_scalar = 1
     self.result = {}
+    -- Drop the crossing tracker too: a reset playhead must not read its
+    -- pre-reset index as one enormous crossing on the next tick.
+    self._crossTracker = nil
     return self
 end
 
@@ -633,6 +705,8 @@ end
 ---@return table self, for chaining.
 function Cursor:set(opts)
     for k, v in pairs(opts) do self[k] = v end
+    if opts.interp ~= nil then self.interp = normInterp(opts.interp) end
+    if opts.stepQueue ~= nil then self._crossTracker = nil end
     return self
 end
 
@@ -668,6 +742,15 @@ end
 ---                     for discrete triggers instead of tracking idx yourself
 ---   wrapped  boolean  true on the tick a loop wrapped around
 ---   t        number   the sequence-local time actually used
+---   delta    number   width of the active segment in time units (its `_dur`,
+---                     else the gap to the next event, else 0)
+---   relPhase number   `phase` clamped to 0..1. `phase` itself stays RAW and
+---                     may exceed 1 in a gap -- existing callers depend on
+---                     that, so it is not clamped in place
+---   crossed  array    with `stepQueue` set, the event indices stepped OVER
+---                     since the previous tick, in order and excluding `idx`
+---                     itself; empty on a one-segment advance. A reused
+---                     table -- read it before the next :at()
 ---
 --- Aliasing: the result table is reused between calls, and with the default
 --- options `event` is a live reference into the sequence's own data. Read it
@@ -739,10 +822,33 @@ function Cursor:at(t)
     r.changed = changed
     r.wrapped = wrapped
     r.t = lt
+    r.delta = segWidth(seq, idx)
+    r.relPhase = phase < 0 and 0 or (phase > 1 and 1 or phase)
+    r.crossed = self:_crossings(idx)
     return r
 end
 
+--- Indices stepped over since the previous tick, or nil when `stepQueue` is
+--- off. Delegates to a bare `Lookup` in BURST mode -- reusing the UGen's own
+--- admission rule (direction filter included) rather than restating it here,
+--- which is the whole point of `Lookup` being a standalone module. Burst
+--- rather than stream because a cursor tick is a frame: a script wants every
+--- skipped note now, not trickled out over later frames.
+---@param idx number
+---@return table|nil
+function Cursor:_crossings(idx)
+    local sq = tonumber(self.stepQueue) or 0
+    if sq == 0 then return nil end
+    local lk = self._crossTracker
+    if lk == nil then
+        lk = Lookup:new{ interp = 0, stepQueue = sq, queueMode = "burst" }
+        self._crossTracker = lk
+    end
+    return lk:crossings(idx)
+end
+
 Sequencer.Cursor = Cursor
+Sequencer.Lookup = Lookup
 
 
 -- ===========================================================================

@@ -8,6 +8,70 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-02 — `lib.Lookup`: the PhraseLookup UGen's evaluation core, in Lua
+
+The client and the server disagreed about what a curve *is*. `PhraseLib` interpolated
+linearly, so `sc.lua`'s `Param:resample` baked curves into extra breakpoints to approximate
+them server-side; meanwhile a `Cursor` could only interpolate linearly with an optional
+`_ease`, and reported one index per tick -- so a fast cursor silently dropped steps. The
+`PhraseLookup` UGen fixed the server half. This is the client half.
+
+`lua-lib/lib/Lookup.lua` is a standalone port of that UGen's evaluation core -- XY lookup
+in four modes (stepped, linear, and exponential either way), Bezier evaluation with the
+same flat 9-per-segment control-point format `BezierEnv`/`BezierXY` take, and the step
+queue. It takes flat arrays rather than Sequencer's event map, so it has no dependency on
+anything else in `lib/`, and it is re-exported as `Sequencer.Lookup`:
+
+```lua
+local lk = Sequencer.Lookup:new{ x = {0, 0.5, 1}, y = {0, 1, 0}, interp = 1, c = 4 }
+local r = lk:at(phase)        -- { val, relPhase, stepIndex, delta, mode, crossed }
+```
+
+`x`/`y`/`c` are re-read on every `at()` call, so mutating them in place is heard
+immediately, exactly as the UGen re-reads its buffers every sample. `stepIndex` is
+**1-based**, diverging from the UGen's 0-based output, so `y[r.stepIndex]` works directly.
+
+The step queue has two modes over one crossing rule. `"stream"` is the UGen's own -- a ring
+of indices, one popped per call, so the live result lags by however many are pending.
+`"burst"` never lags: `at()` reports where the phase landed and `crossed` lists what it
+stepped over. Both are bit-for-bit the no-queue output until a step is genuinely skipped.
+
+`Cursor` gains three back-compatible options, and every existing cursor keeps its exact
+behaviour:
+
+- **`interp` now accepts `0`/`1`** as well as booleans. Not cosmetic: `0` is truthy in Lua,
+  so the previous `if opts.interp` read `interp = 0` as "yes, interpolate" -- the opposite
+  of its meaning everywhere else.
+- **`curve`** (a number, Env-style), with per-event **`_curve`**, resolved through
+  `Lookup.curveEase` and dropped into the existing ease slot. Precedence is per-event before
+  cursor-wide and `_ease` before `_curve`: `_ease` > `_curve` > `ease` > `curve`.
+- **`stepQueue`** (0/1/-1/2), in burst mode -- a cursor tick is a frame, and a script wants
+  every skipped note now, not trickled out over later frames. It delegates to a bare
+  `Lookup` rather than restating the admission rule.
+
+The result table also gains `delta` (the active segment's width -- its `_dur`, else the gap
+to the next event) and `relPhase` (`phase` clamped to 0..1). `phase` itself stays raw and may
+still exceed 1 in a gap, because existing callers depend on that.
+
+Bezier is deliberately **not** wired into `Cursor`: a per-event `_bezier` control-point set
+is speculative and no caller has asked for it. Bezier reaches a sequence through
+`Lookup:new{ bezier = ... }` directly.
+
+Direction filtering interacts with looping in a way worth knowing rather than fixing: a wrap
+is one large *reverse* crossing, so `stepQueue = 1` ignores it (correct for a forward
+sequence that loops) while `stepQueue = 2` emits the whole table backwards on every wrap.
+Use 2 for scrubbing.
+
+New suite `servers/tests/lua/test_lookup.lua` (56 checks) ports the 20 assertions of the
+UGen's own `PhraseLookup_verify.scd`; `test_sequencer.lua` gains a cursor block for the new
+options, and passing unchanged otherwise is what proves the wiring is additive. The two
+implementations were also cross-checked against each other for real: 1440 frames of the
+running UGen's output captured off the server and compared to Lua's on the same tables --
+exponential agrees to 8.7e-08, Bezier exactly. Examples in section 5 of
+`lua-lib/lib/examples/sequencer_examples.lua`.
+
+---
+
 ## 2026-08-26 — `Sequencer:toXY`'s `n` is now optional
 
 Resampling onto an evenly-spaced grid only earns its keep when a per-segment `_ease`

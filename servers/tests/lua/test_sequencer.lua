@@ -278,6 +278,77 @@ check("phraseLangLookupIDX wraps",             Sequencer.phraseLangLookupIDX(3, 
 check("phrase generates event",                Sequencer.phraseLangLookupIDX(1, "x.", lang).event.amp, 0.9)
 check("phrase empty string -> err",            Sequencer.phraseLangLookup(0, "", lang).err, "?")
 
+print("\n=== cursor: curves, numeric interp, delta/relPhase, crossed ===")
+-- All new in the Lookup phase. The suite above passing UNCHANGED is what
+-- proves these are additive; these check they actually do something.
+local function approx(v) return string.format("%.4f", v) end
+
+local ramp = Sequencer:new{ times = { [0] = { v = 0 }, [1] = { v = 10 } } }
+
+-- interp accepts 0/1 as well as booleans. The 0 case is the one that matters:
+-- 0 is TRUTHY in Lua, so an unnormalized `if opts.interp` reads it as "yes".
+check("interp = 1 equals interp = true",
+    ramp:cursor{ interp = 1 }:at(0.5).event.v,
+    ramp:cursor{ interp = true }:at(0.5).event.v)
+check("interp = 0 equals interp = false",
+    ramp:cursor{ interp = 0 }:at(0.5).event.v,
+    ramp:cursor{ interp = false }:at(0.5).event.v)
+check("interp = 0 does NOT interpolate",      ramp:cursor{ interp = 0 }:at(0.5).event.v, 0)
+check("Cursor:set normalizes interp = 0",
+    tostring(ramp:cursor{ interp = true }:set{ interp = 0 }.interp), "false")
+
+-- curve shapes the segment: curveEase(4) at u=0.5 is
+-- (exp(2)-1)/(exp(4)-1) = 0.11920, so v = 1.1920 -- well below the linear 5.
+check("cursor-wide curve shapes interpolation",
+    approx(ramp:cursor{ interp = true, curve = 4 }:at(0.5).event.v), "1.1920")
+check("curve = 0 is linear",
+    approx(ramp:cursor{ interp = true, curve = 0 }:at(0.5).event.v), "5.0000")
+
+local perEvent = Sequencer:new{ times = { [0] = { v = 0, _curve = 4 }, [1] = { v = 10 } } }
+check("per-event _curve overrides cursor curve",
+    approx(perEvent:cursor{ interp = true, curve = -4 }:at(0.5).event.v), "1.1920")
+
+local bothKeys = Sequencer:new{
+    times = { [0] = { v = 0, _curve = 4, _ease = function(u) return u end }, [1] = { v = 10 } } }
+check("_ease beats _curve on one event",
+    approx(bothKeys:cursor{ interp = true }:at(0.5).event.v), "5.0000")
+
+-- delta and relPhase are reported, not just consumed. phase stays RAW.
+local gap = Sequencer:new{ times = { [0] = { v = 1 }, [0.25] = { v = 2 } } }
+check("delta is the gap to the next event",      gap:cursor():at(0).delta, 0.25)
+
+-- A _dur SHORTER than the gap to the next event is the case where phase
+-- legitimately exceeds 1: the event is over but the next has not begun.
+-- Existing callers rely on seeing that, so `phase` is never clamped in
+-- place -- `relPhase` is the clamped companion.
+local short = Sequencer:new{ times = { [0] = { v = 1, _dur = 0.1 }, [0.5] = { v = 2 } } }
+check("delta prefers _dur over the gap",         short:cursor():at(0).delta, 0.1)
+check("phase stays raw (> 1 past a short _dur)", short:cursor():at(0.3).phase > 1, true)
+check("relPhase clamps that same tick to 1",     short:cursor():at(0.3).relPhase, 1)
+check("relPhase equals phase inside a segment",
+    approx(short:cursor():at(0.05).relPhase), approx(short:cursor():at(0.05).phase))
+
+-- crossed: off by default, populated when a tick jumps several events.
+local eight = Sequencer:new{ times = {
+    [0] = { i = 1 }, [0.1] = { i = 2 }, [0.2] = { i = 3 }, [0.3] = { i = 4 },
+    [0.4] = { i = 5 }, [0.5] = { i = 6 }, [0.6] = { i = 7 }, [0.7] = { i = 8 } } }
+check("crossed is nil without stepQueue",        eight:cursor():at(0.5).crossed, "nil")
+
+local cq = eight:cursor{ stepQueue = 1 }
+cq:at(0)
+check("crossed empty on a one-step advance",     #cq:at(0.1).crossed, 0)
+check("crossed lists steps jumped over",         table.concat(cq:at(0.5).crossed, ","), "3,4,5")
+check("landing idx excluded from crossed",       cq:at(0.7).idx, 8)
+
+local cr = eight:cursor{ stepQueue = 1 }
+cr:at(0.5)
+check("stepQueue = 1 ignores a backward jump",   #cr:at(0.1).crossed, 0)
+local cb = eight:cursor{ stepQueue = 2 }
+cb:at(0.5)
+check("stepQueue = 2 admits a backward jump",    table.concat(cb:at(0.1).crossed, ","), "5,4,3")
+
+check("Sequencer.Lookup is re-exported",         type(Sequencer.Lookup), "table")
+
 print("\n=== edge cases ===")
 check("empty sequence cursor -> nil",          Sequencer:new():cursor():at(0), "nil")
 check("empty sequence :at -> nil",             Sequencer:new():at(0), "nil")

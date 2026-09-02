@@ -1,0 +1,655 @@
+-- File: lib/Lookup.lua
+-- A faithful, standalone port of the PhraseLookup UGen's evaluation core
+-- (ugens/source/PhraseLookup/PhraseLookup.cpp's XYStep) plus the Bezier
+-- segment/solve machinery it shares with BezierEnv/BezierXY
+-- (ugens/source/Bezier/BezierCore.hpp). See
+-- ugens/source/PhraseLookup/phase3-lua-lookup-plan.md for the full spec.
+--
+-- PORTING NOTES -- read these before changing anything below
+--
+--   * 1-BASED INDICES THROUGHOUT, diverging from the UGen's 0-based ones.
+--     `stepIndex` in the result table is 1-based: segment `i` runs between
+--     points `i` and `i+1` in `x`/`y` (or Bezier control block `i`), so
+--     `y[r.stepIndex]` works directly the way `Cursor`'s `r.idx` already
+--     does. The UGen's `len==1` case reports stepIndex 0 (0-based "no
+--     segment" sentinel); ported here it is stepIndex 1, since 1 is the
+--     only valid 1-based point index. `len==0`/no-table/Bezier-with-no-
+--     segments keep stepIndex 0 as the "nothing selected" sentinel in both
+--     bases, matching `mode = "none"`.
+--   * WRAP RANGE ASYMMETRY, and it is intentional, not a bug: XY loop mode
+--     wraps `phase` into `[0, maxPhase)` where `maxPhase = x[len]` -- real
+--     units, whatever `x` is measured in. Bezier loop mode wraps into
+--     `[0, 1)` because its cum-duration table is normalized to sum to 1.
+--     `delta` follows the same split: an XY `delta` is a real span in
+--     `x`'s units, a Bezier `delta` is a duration *ratio*.
+--   * LUA IS DOUBLE-PRECISION throughout; the UGen is float32. Ported
+--     assertions need a tolerance (the spec's own verify script uses
+--     1e-4 for the Bezier case) -- do not expect bit-exact agreement.
+--   * TWO DELIBERATE DIVERGENCES FROM MAX'S `o.lookup~`: no Max-style
+--     curve pre-warp is applied anywhere here, and `c` is indexed BY
+--     SEGMENT (`c[i]` shapes the whole i'th span), matching SC's
+--     `Env(levels, times, curves)` convention rather than `o.lookup~`'s
+--     per-destination-point one.
+--   * `x`/`y`/`c` are re-read LIVE on every `at()` call -- mutating
+--     `lk.x` in place takes effect on the very next call, mirroring how
+--     the UGen re-reads `buf->data` every sample. The Bezier cum table is
+--     the one exception: it is cached, and only rebuilt by `new`/`set`/
+--     `reload` -- never by `at()` -- because it is a normalized prefix
+--     sum, not a plain re-read. This asymmetry is the UGen's own and is
+--     deliberate; don't "fix" it into symmetry.
+--   * THE STEP QUEUE HAS TWO MODES over one crossing mechanism, and only
+--     runs in stepped mode (`interp == 0`) -- an interpolating sweep is
+--     already traversing the intervening values call by call, so nothing
+--     went unheard. `queueMode = "stream"` is the UGen's own: a ring of
+--     indices, ONE popped per `at()` call, so the live result lags by
+--     however many are pending. `queueMode = "burst"` never lags -- `at()`
+--     returns the live landing segment and `crossed` lists what was
+--     skipped. Both are bit-for-bit the no-queue output until a step is
+--     genuinely skipped.
+--   * DIRECTION FILTER VS. LOOPING, inherited from the UGen and documented
+--     rather than fixed: a wrap is one large REVERSE crossing, so
+--     `stepQueue = 1` ignores it (correct), while `stepQueue = 2` emits the
+--     whole table backwards on every wrap. Use 2 for scrubbing, 1 for a
+--     forward sequence that loops.
+
+---@class Lookup
+local Lookup = {}
+Lookup.__index = Lookup
+
+-- ===========================================================================
+-- Small numeric helpers
+-- ===========================================================================
+
+--- Clamp v into [lo, hi].
+---@param v number
+---@param lo number
+---@param hi number
+---@return number
+local function clip(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+--- True if `v` means "on" for a loop/gate-style option: not nil, not
+--- false, not the number 0.
+---@param v any
+---@return boolean
+local function isOn(v)
+    return v ~= nil and v ~= false and v ~= 0
+end
+
+-- ===========================================================================
+-- Construction
+-- ===========================================================================
+
+--- lk = Lookup:new{ x=, y=, c=, bezier=, interp=1, loop=0, maxSegments=256 }
+--- See the module header for what each option means; `Lookup:set` documents
+--- the full option list and defaults.
+---@param opts table|nil
+---@return Lookup
+function Lookup:new(opts)
+    local self = setmetatable({}, Lookup)
+    self._warned = {}
+    self._xyIdx = nil
+    self._bezierSeg = nil
+    self._bezierFirst = true
+    self._bezierLastT = 0
+    self._cum = nil
+    self._numSegments = 0
+    self._result = { val = 0, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
+    self._crossed = {} -- reused burst-mode scratch, like _result
+    self:_qClear()
+    self:set(opts or {})
+    return self
+end
+
+--- Merge `opts` into this Lookup in place (mirrors `Cursor:set`), then
+--- re-validate and rebuild the Bezier cum table. Does NOT re-arm warnings
+--- that already fired -- use `:reload()` for that.
+---
+--- Options: `x`, `y` (breakpoint arrays, 1-based, #x may differ from #y --
+--- the shorter wins), `c` (curve, a number or an array indexed BY SEGMENT,
+--- broadcast to every segment if it has one element), `bezier` (flat
+--- 9-per-segment array, wins over x/y when present), `interp` (0 = stepped,
+--- non-zero = interpolating; default 1), `loop` (falsy/0 = clamp-and-hold,
+--- truthy/non-zero = wrap; default 0), `stepQueue` (0 off, 1 forward,
+--- -1 reverse, 2 both; default 0 -- stepped mode only), `queueMode`
+--- ("stream" = UGen-faithful, one crossing per call; "burst" = report the
+--- landing segment live and list the skipped ones in `crossed`; default
+--- "stream"), `maxSegments` (ring capacity and the Bezier segment clamp;
+--- default 256).
+---@param opts table
+---@return Lookup self
+function Lookup:set(opts)
+    for k, v in pairs(opts or {}) do
+        self[k] = v
+    end
+    self:_validate()
+    self:_buildCum()
+    return self
+end
+
+--- Mirrors the UGen's `t_reload`: re-validate, rebuild the Bezier cum
+--- table, and re-arm every warning so a condition that already printed
+--- once can print again.
+---@return Lookup self
+function Lookup:reload()
+    self._warned = {}
+    self._xyIdx = nil
+    self._bezierSeg = nil
+    self._bezierFirst = true
+    self._bezierLastT = 0
+    self:_qClear()
+    self:_validate()
+    self:_buildCum()
+    return self
+end
+
+--- Structural validation -- assert, never error(), matching Sequencer.lua's
+--- convention. Anything the UGen can only discover mid-stream (non-monotonic
+--- x, a zero duration sum, a clamped segment count) is handled separately,
+--- via `:_warn`, not here.
+function Lookup:_validate()
+    if self.x ~= nil then
+        assert(type(self.x) == "table", "Lookup:set: x must be a table, got " .. type(self.x))
+    end
+    if self.y ~= nil then
+        assert(type(self.y) == "table", "Lookup:set: y must be a table, got " .. type(self.y))
+    end
+    if self.c ~= nil then
+        assert(type(self.c) == "table" or type(self.c) == "number",
+            "Lookup:set: c must be a table or a number, got " .. type(self.c))
+    end
+    if self.bezier ~= nil then
+        assert(type(self.bezier) == "table",
+            "Lookup:set: bezier must be a table, got " .. type(self.bezier))
+        assert(#self.bezier % 9 == 0,
+            "Lookup:set: bezier length must be a multiple of 9, got " .. #self.bezier)
+    end
+    if self.interp == nil then self.interp = 1 end
+    if self.loop == nil then self.loop = 0 end
+    if self.stepQueue == nil then self.stepQueue = 0 end
+    if self.queueMode == nil then self.queueMode = "stream" end
+    assert(self.queueMode == "stream" or self.queueMode == "burst",
+        'Lookup:set: queueMode must be "stream" or "burst", got ' .. tostring(self.queueMode))
+    if self.maxSegments == nil then
+        self.maxSegments = 256
+    else
+        assert(type(self.maxSegments) == "number" and self.maxSegments >= 1,
+            "Lookup:set: maxSegments must be a number >= 1, got " .. tostring(self.maxSegments))
+    end
+end
+
+--- Print `msg` once per warned window (re-armed by `:reload()`), mirroring
+--- the UGen's `Print` calls for conditions found mid-stream rather than at
+--- construction.
+---
+--- Keyed PER CONDITION, as the UGen is (`qWarnedAlloc` and `qWarnedFull` are
+--- separate fields): with one shared flag the first warning to fire would
+--- silence every other condition for the life of the object, so a ring
+--- overflow could go unreported because a non-monotonic `x` spoke first.
+---@param key string
+---@param msg string
+function Lookup:_warn(key, msg)
+    if not self._warned[key] then
+        print(msg)
+        self._warned[key] = true
+    end
+end
+
+-- ===========================================================================
+-- Step queue (port of PhraseLookup.cpp:160-202 and the crossing block at
+-- :395-423)
+--
+-- A fixed-capacity ring of SEGMENT INDICES, never of captured values: what
+-- `y[k]` and `x[k+1] - x[k]` are is read at POP time, for the same reason
+-- `at()` re-reads the tables every call -- an in-place edit between push and
+-- pop should be seen, not held back by a stale copy.
+-- ===========================================================================
+
+--- Reset the ring and un-prime it, so that switching the queue back on does
+--- not read a stale `_qPrevIdx` as one enormous crossing.
+function Lookup:_qClear()
+    self._q = self._q or {}
+    self._qHead = 1
+    self._qCount = 0
+    self._qPrimed = false
+    self._qPrevIdx = nil
+end
+
+--- Push segment index `k`. A full ring drops the OLDEST entry: the entries
+--- nearest the playhead are the ones still worth hearing, the ones furthest
+--- behind it are already late.
+---@param k number
+function Lookup:_qPush(k)
+    local cap = math.floor(self.maxSegments or 256)
+    if cap < 1 then return end
+    if self._qCount >= cap then
+        self._qHead = (self._qHead % cap) + 1
+        self._qCount = self._qCount - 1
+        self:_warn("queueFull", ("Lookup: step queue full at %d entries -- dropping the oldest. "
+            .. "Raise maxSegments, or slow the phase down."):format(cap))
+    end
+    self._q[((self._qHead - 1 + self._qCount) % cap) + 1] = k
+    self._qCount = self._qCount + 1
+end
+
+--- Pop the oldest queued index, or nil when the ring is empty.
+---@return number|nil
+function Lookup:_qPop()
+    if self._qCount <= 0 then return nil end
+    local cap = math.floor(self.maxSegments or 256)
+    local k = self._q[self._qHead]
+    self._qHead = (self._qHead % cap) + 1
+    self._qCount = self._qCount - 1
+    return k
+end
+
+--- Crossing detection, shared by both `queueMode`s and ported from the C++
+--- block at PhraseLookup.cpp:395-423. Call once per `at()`, after segment
+--- selection. Fills `self._crossed` with the indices stepped OVER since the
+--- previous call (never the landing index `i`, which the caller reports
+--- live in burst mode), and in "stream" mode pushes them onto the ring.
+---
+--- Stepped mode only: in the interpolating modes the intervening values are
+--- already traversed call by call, so nothing went unheard.
+---@param i number the segment just selected, 1-based
+---@return number|nil popped a queued index owning this call, "stream" only
+function Lookup:_qStep(i)
+    local crossed = self._crossed
+    for n = #crossed, 1, -1 do crossed[n] = nil end
+
+    local sq = tonumber(self.stepQueue) or 0
+    local burst = (self.queueMode == "burst")
+
+    if sq ~= 0 and self.interp == 0 then
+        if self._qPrimed and i ~= self._qPrevIdx then
+            local dir = (i > self._qPrevIdx) and 1 or -1
+            -- 1 -> forward, -1 -> reverse, 2 -> both; read leniently so an
+            -- out-of-range value is a direction choice, not an error.
+            local admitted
+            if dir > 0 then admitted = (sq >= 1) else admitted = (sq >= 2 or sq <= -1) end
+            if admitted then
+                for k = self._qPrevIdx + dir, i - dir, dir do
+                    crossed[#crossed + 1] = k
+                    if not burst then self:_qPush(k) end
+                end
+                -- ...and then the segment we actually LANDED on, but only if
+                -- the ring is now non-empty -- because in that case the live
+                -- result below does not run this call, and without this push
+                -- index `i` would be reported by nobody: the next search
+                -- compares against _qPrevIdx == i and sees no crossing at
+                -- all. When nothing was queued (the ordinary one-segment
+                -- advance, ring empty) the live result reports `i` with its
+                -- REAL relPhase, which is strictly better than a queued
+                -- entry's 0 -- so stepQueue changes nothing whatsoever until
+                -- a step is genuinely skipped. Burst mode never needs this:
+                -- it always reports `i` live.
+                if not burst and self._qCount > 0 then self:_qPush(i) end
+            end
+        end
+        self._qPrevIdx = i
+        self._qPrimed = true
+    elseif self._qCount ~= 0 or self._qPrimed then
+        -- Turned off, or the mode changed under it. Drop what is pending
+        -- rather than trickling it out.
+        self:_qClear()
+    end
+
+    if burst then return nil end
+    return self:_qPop()
+end
+
+--- Public crossing step, for callers that own their own segment search and
+--- want only the admission rule. `Sequencer`'s Cursor uses this: it walks
+--- its own event index, then asks a bare burst-mode `Lookup` which indices
+--- were stepped over, rather than restating the direction filter.
+---
+--- Returns the reused `crossed` array (empty on a one-segment advance).
+---@param i number the segment index just selected, 1-based
+---@return table crossed
+function Lookup:crossings(i)
+    self:_qStep(i)
+    return self._crossed
+end
+
+-- ===========================================================================
+-- Bezier: cum-duration table (cached; rebuilt only by new/set/reload)
+-- ===========================================================================
+
+--- Port of BS_RebuildTable (BezierCore.hpp:89-126): a normalized prefix sum
+--- of each segment's duration (`bezier[(s-1)*9 + 1]`). A zero total falls
+--- back to equal ratios; the last edge is forced to exactly 1 against fp
+--- rounding; a segment count over `maxSegments` is clamped. Both fallback
+--- paths warn once. No-op (clears the cache) when `bezier` isn't a table.
+function Lookup:_buildCum()
+    self._bezierSeg = nil
+
+    if type(self.bezier) ~= "table" then
+        self._cum = nil
+        self._numSegments = 0
+        return
+    end
+
+    local buf = self.bezier
+    local numSeg = math.floor(#buf / 9)
+    if numSeg > self.maxSegments then
+        self:_warn("bezierClamp", ("Lookup:_buildCum: bezier has %d segments, maxSegments is %d -- clamping")
+            :format(numSeg, self.maxSegments))
+        numSeg = self.maxSegments
+    end
+
+    local sum = 0.0
+    for s = 0, numSeg - 1 do
+        sum = sum + buf[s * 9 + 1]
+    end
+
+    local cum = { [1] = 0.0 }
+    if sum <= 0.0 then
+        if numSeg > 0 then
+            self:_warn("bezierZeroSum",
+                "Lookup:_buildCum: segment durations sum to 0 -- using equal ratios")
+        end
+        for s = 0, numSeg - 1 do
+            cum[s + 2] = (s + 1) / numSeg
+        end
+    else
+        local acc = 0.0
+        for s = 0, numSeg - 1 do
+            acc = acc + buf[s * 9 + 1]
+            cum[s + 2] = acc / sum
+        end
+        if numSeg > 0 then
+            cum[numSeg + 1] = 1.0 -- guard fp rounding so the last edge is exactly 1
+        end
+    end
+
+    self._cum = cum
+    self._numSegments = numSeg
+end
+
+-- ===========================================================================
+-- Bezier: segment select + Horner coefficients + Newton solve
+-- ===========================================================================
+
+--- Port of BezierSolveY (BezierCore.hpp:273-303): solve target-x -> t within
+--- the active segment with four unrolled Newton iterations, seeded from the
+--- previous call's t when still in the same segment (else from u), then
+--- evaluate y at the solved t. The C++'s branchless `copysign` denominator
+--- guard becomes an explicit sign branch -- there is no `math.copysign`.
+---@return number val
+function Lookup:_bezierSolveY(ax, bx, cx, dx, ay, by, cy, dy, x3, u, seg, prevSeg)
+    local targetX = dx + u * (x3 - dx)
+
+    local sameSeg = (not self._bezierFirst) and (seg == prevSeg)
+    local t = sameSeg and self._bezierLastT or u
+
+    for _ = 1, 4 do
+        local xv = ((ax * t + bx) * t + cx) * t + dx
+        local sl = (3 * ax * t + 2 * bx) * t + cx
+        -- Branchless-in-C++, explicit-branch-in-Lua zero guard: nudge the
+        -- denominator away from 0 while keeping its sign, so a flat slope
+        -- (t already at an extremum of x) gets a ~0 correction instead of
+        -- an inf/nan.
+        local nudge = (sl >= 0) and 1e-9 or -1e-9
+        sl = sl + nudge + ((sl == 0) and 1e-9 or 0)
+        t = t - (xv - targetX) / sl
+    end
+
+    t = clip(t, 0, 1)
+    self._bezierLastT = t
+    self._bezierFirst = false
+
+    return ((ay * t + by) * t + cy) * t + dy
+end
+
+--- Port of BezierStep (BezierCore.hpp:209-266) + BezierSolveY. Returns
+--- val, relPhase (u), stepIndex (1-based segment), delta (a duration
+--- RATIO -- see the module header) for the current `bezier` table.
+---@param phaseVal number
+---@return number val, number relPhase, number stepIndex, number delta
+function Lookup:_bezierStep(phaseVal)
+    local numSeg = self._numSegments or 0
+    if numSeg == 0 or self._cum == nil then
+        return 0, 0, 0, 0
+    end
+    local cum = self._cum
+
+    -- 1. Read phase, wrap/clamp.
+    local phase
+    if isOn(self.loop) then
+        phase = phaseVal - math.floor(phaseVal) -- wrap into [0, 1)
+    else
+        phase = clip(phaseVal, 0, 1)
+    end
+
+    -- 2. Segment selection: cached index first, else binary search the
+    -- prefix sum.
+    local i = self._bezierSeg
+    if i == nil or i < 1 or i > numSeg or phase < cum[i] or phase >= cum[i + 1] then
+        local lo, hi = 1, numSeg + 1
+        while lo < hi - 1 do
+            local mid = math.floor((lo + hi) / 2)
+            if cum[mid] <= phase then lo = mid else hi = mid end
+        end
+        i = lo
+    end
+    if i > numSeg then i = numSeg end
+    if i < 1 then i = 1 end
+    local prevSeg = self._bezierSeg
+    self._bezierSeg = i
+
+    -- 3. Local phase u, guarding a zero-width segment.
+    local loC, hiC = cum[i], cum[i + 1]
+    local width = hiC - loC
+    local u = (width > 0) and clip((phase - loC) / width, 0, 1) or 0
+
+    -- 4. Horner coefficients, computed fresh every call so an in-place
+    -- edit of `bezier` is live.
+    local buf = self.bezier
+    local base = (i - 1) * 9
+    local x0, y0 = buf[base + 2], buf[base + 3]
+    local x1, y1 = buf[base + 4], buf[base + 5]
+    local x2, y2 = buf[base + 6], buf[base + 7]
+    local x3, y3 = buf[base + 8], buf[base + 9]
+
+    local cx = 3 * (x1 - x0)
+    local bx = 3 * (x0 - 2 * x1 + x2)
+    local ax = -x0 + 3 * x1 - 3 * x2 + x3
+
+    local cy = 3 * (y1 - y0)
+    local by = 3 * (y0 - 2 * y1 + y2)
+    local ay = -y0 + 3 * y1 - 3 * y2 + y3
+
+    local val = self:_bezierSolveY(ax, bx, cx, x0, ay, by, cy, y0, x3, u, i, prevSeg)
+    local delta = cum[i + 1] - cum[i]
+
+    return val, u, i, delta
+end
+
+-- ===========================================================================
+-- XY: port of XYStep (PhraseLookup.cpp:299-464), every edge case
+-- ===========================================================================
+
+--- Port of XYStep. Returns val, relPhase (u), stepIndex (1-based segment,
+--- 0 when there is no valid segment), delta for the current x/y/c/interp/
+--- loop settings. `len = min(#x, #y)`.
+---@param phaseVal number
+---@return number val, number relPhase, number stepIndex, number delta
+function Lookup:_xyStep(phaseVal)
+    local x, y = self.x, self.y
+    local len = math.min(#x, #y)
+
+    if len == 0 then
+        self._xyIdx = nil
+        return 0, 0, 0, 0
+    end
+    if len == 1 then
+        self._xyIdx = nil
+        return y[1], 0, 1, 0
+    end
+
+    local phase = phaseVal
+    local maxPhase = x[len]
+    local i, u
+    local held = false
+    local search = true
+
+    if isOn(self.loop) then
+        -- fmod first, THEN add maxPhase only if still negative -- not
+        -- add-then-fmod (see PhraseLookup.cpp:330-346 for why that order
+        -- glitches). maxPhase <= 0 is a degenerate table; skip the wrap.
+        if maxPhase > 0 then
+            phase = math.fmod(phase, maxPhase)
+            if phase < 0 then
+                phase = phase + maxPhase
+            end
+        end
+    else
+        -- Clamp and hold, rather than retrigger, at either end.
+        if phase <= x[1] then
+            i, u, search = 1, 0, false
+        elseif phase >= x[len] then
+            i, u, held, search = len - 1, 1, true, false
+        end
+    end
+
+    if search then
+        -- Cached-index fast path, else binary search -- same shape as
+        -- BezierStep's segment selection.
+        i = self._xyIdx
+        if i == nil or i < 1 or i > len - 1 or phase < x[i] or phase >= x[i + 1] then
+            local lo, hi = 1, len
+            while lo < hi - 1 do
+                local mid = math.floor((lo + hi) / 2)
+                if x[mid] <= phase then lo = mid else hi = mid end
+            end
+            i = lo
+        end
+        i = clip(i, 1, len - 1)
+        u = -1 -- computed below, once delta is known
+    end
+    self._xyIdx = i
+
+    local x0, x1 = x[i], x[i + 1]
+    local y0, y1 = y[i], y[i + 1]
+    local delta = x1 - x0 -- always x1 - x0, never a queue-path negation
+
+    if delta < 0 then
+        self:_warn("nonMonotonic", ("Lookup:_xyStep: x is not monotonically increasing at segment %d " ..
+            "(x[%d]=%s > x[%d]=%s) -- searching anyway"):format(i, i, tostring(x0), i + 1, tostring(x1)))
+    end
+
+    if search then
+        u = (delta > 0) and clip((phase - x0) / delta, 0, 1) or 0
+    end
+
+    -- ---- step queue ------------------------------------------------
+    -- Between segment selection and the value computation: a popped queue
+    -- entry, when there is one, OWNS this call's outputs.
+    local popped = self:_qStep(i)
+    if popped ~= nil then
+        -- The table may have shrunk between push and pop, so clamp to the
+        -- segment range that exists NOW.
+        local qk = clip(popped, 1, len - 1)
+        return y[qk], 0, qk, x[qk + 1] - x[qk]
+    end
+
+    local val
+    if self.interp == 0 then
+        -- stepped -- c is irrelevant regardless of whether it's set.
+        val = held and y[len] or y0
+    elseif self.c == nil then
+        val = y0 + u * (y1 - y0) -- linear
+    else
+        local cv
+        if type(self.c) == "number" then
+            cv = self.c
+        else
+            local nc = #self.c
+            if nc == 0 then
+                cv = nil
+            else
+                cv = self.c[math.min(i, nc)]
+            end
+        end
+        if cv == nil or cv == 0 then
+            val = y0 + u * (y1 - y0) -- c == 0 would divide by exp(0)-1 == 0
+        else
+            local gp = (math.exp(cv * u) - 1) / (math.exp(cv) - 1)
+            val = y0 + gp * (y1 - y0)
+        end
+    end
+
+    return val, u, i, delta
+end
+
+-- ===========================================================================
+-- Public API
+-- ===========================================================================
+
+--- Evaluate at `phase`, resolved fresh every call: Bezier first (wins over
+--- everything, including `interp`), then XY, else a zeroed fallback.
+---
+--- Returns a table REUSED between calls (like `Cursor.result`) --
+--- `val`, `relPhase` (local phase within the active segment, clamped 0..1),
+--- `stepIndex` (**1-based**, see the module header), `delta` (active segment
+--- width -- real units for XY, a duration ratio for Bezier), `mode`
+--- (`"bezier"` | `"xy"` | `"none"`), and `crossed` -- in `queueMode =
+--- "burst"` only, a REUSED array of the segment indices stepped over since
+--- the previous call, in order and excluding the landing segment (which is
+--- reported live as `stepIndex`); `nil` in "stream" mode and outside XY.
+---@param phase number
+---@return table result
+function Lookup:at(phase)
+    local r = self._result
+
+    -- First match wins, and each arm requires the table to VALIDATE, not
+    -- merely to be present: a `bezier` that yields no segments (an empty
+    -- table passes the multiple-of-9 assert) falls through to XY rather
+    -- than claiming the mode and reporting zeros, and an x/y pair with no
+    -- common length reads "none". Mode is the caller's signal for which
+    -- units `delta` is in, so a mode nothing can be evaluated in is a lie.
+    if (self._numSegments or 0) > 0 then
+        -- Bezier takes over: drop anything pending rather than trickling it
+        -- out against a table it no longer refers to.
+        if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
+        local val, relPhase, stepIndex, delta = self:_bezierStep(phase)
+        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "bezier"
+        r.crossed = nil
+    elseif type(self.x) == "table" and type(self.y) == "table"
+        and math.min(#self.x, #self.y) > 0 then
+        local val, relPhase, stepIndex, delta = self:_xyStep(phase)
+        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "xy"
+        r.crossed = (self.queueMode == "burst") and self._crossed or nil
+    else
+        if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
+        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = 0, 0, 0, 0, "none"
+        r.crossed = nil
+    end
+
+    return r
+end
+
+-- ===========================================================================
+-- Also exported
+-- ===========================================================================
+
+--- Factory: turn a curve number (Env-style, indexed by segment elsewhere)
+--- into a plain `function(u)` shaping function usable anywhere easing.lua's
+--- `f(t)` convention is accepted. `c == nil` or `c == 0` is the identity
+--- (linear).
+---@param c number|nil
+---@return fun(u: number): number
+function Lookup.curveEase(c)
+    if c == nil or c == 0 then
+        return function(u) return u end
+    end
+    local denom = math.exp(c) - 1
+    return function(u)
+        return (math.exp(c * u) - 1) / denom
+    end
+end
+
+return Lookup
