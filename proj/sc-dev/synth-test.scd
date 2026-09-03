@@ -25,6 +25,46 @@ s.waitForBoot({
 
 )
 
+
+s.boot;
+
+{ SinOscFB.ar(440, MouseX.kr(0, 4))*0.1 }.play
+
+play({ PMOsc.ar(Line.kr(600, 900, 5), 600, 3, 0, 0.1) }); // modulate carfreq
+
+(
+b = Buffer.alloc(s, 512, 1, { |buf| buf.sine1Msg(1.0/[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) });
+{ COsc.ar(b.bufnum, 200, 0.17, 0.25) }.play;
+)
+
+(
+~sig = { |lowFreq=120, lowGain=0, midFreq=1000, midGain=0, midRQ=1, hiFreq=8000, hiGain=0|
+    var sig = In.ar(0, 8); // or your source
+    sig = BLowShelf.ar(sig, lowFreq, 0.5, lowGain);
+    sig = BPeakEQ.ar(sig, midFreq, midRQ, midGain);
+    sig = BHiShelf.ar(sig, hiFreq, 0.5, hiGain);
+    sig;
+};
+
+~synth = ~sig.play;
+~synth.gui; // auto-generates sliders for every arg, live-updating
+)
+
+(
+"/Users/rgottfri/Documents/SuperCollider/tools/synth-inspector/sc/SynthInspector.scd".load;
+~setupInspector.();
+
+SynthDef(\inspectorSmokeTest, { |out = 0, freq = 440, amp = 0|
+    Out.ar(out, SinOsc.ar(freq) * amp)
+}, metadata: (specs: (freq: [100, 2000, \exp], amp: [0, 1, \lin]))).add;
+)
+
+~t = Synth(\inspectorSmokeTest, [\freq, 440, \amp, 0]);
+~openInspector.(~t);
+
+OSCdef.all.keys.postln;
+~inspectorRelay.postln;
+~inspectorRelay.sendMsg('/inspector/value', 1001, "probe", 123.0);
 (
 {
     var sig;
