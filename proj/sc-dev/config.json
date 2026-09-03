@@ -27,22 +27,6 @@
     "shader_directory": "./shaders/"
   },
   "cameras": [
-    {
-      "type": "dummy_placeholder"
-    },
-    {
-      "type": "decklink",
-      "id": 1,
-      "flip": 3
-    },
-    {
-      "type": "cv",
-      "id": 0,
-      "flip": 0
-    },
-    {
-      "type": "movie",
-      "path": "/Users/rgottfri/Documents/dev/animism-cvgl/tools/tracking_test_clean.mp4"
-    }
+       
   ]
 }

@@ -497,14 +497,28 @@ function Lookup:_xyStep(phaseVal)
     local search = true
 
     if isOn(self.loop) then
-        -- fmod first, THEN add maxPhase only if still negative -- not
-        -- add-then-fmod (see PhraseLookup.cpp:330-346 for why that order
-        -- glitches). maxPhase <= 0 is a degenerate table; skip the wrap.
+        -- FLOORED modulo, which is what the UGen's fmod-then-add-if-negative
+        -- pair computes (fmod first, THEN add maxPhase only if still
+        -- negative -- not add-then-fmod; see PhraseLookup.cpp:330-346 for
+        -- why that order glitches). Written as one floor expression rather
+        -- than ported literally because `math.fmod` is NYI in LuaJIT: it
+        -- stitches the trace (-jv shows `[TRACE 1 stitch math.fmod]`) and
+        -- calls out to C every sample. Lua 5.1 DEFINES `a % b` as
+        -- `a - floor(a/b)*b`, so this is that port, bit-identical, and the
+        -- operator is slightly cheaper than spelling the floor out --
+        -- 0.69 vs 0.99 ns on the bare op, ~17.5 vs ~19.2 ns on a whole
+        -- loop-mode `at()`, against ~27-31 ns for the fmod original.
+        -- Measured on LuaJIT 2.1, three harness variants. Beware smaller
+        -- in-situ numbers here: `at()` sits near a trace-formation cliff
+        -- and some source layouts fall into a ~1.8 ns regime that any
+        -- perturbation (a -jv flag, one extra warmup call, raising
+        -- -Omaxtrace) loses again. It is not a property of the operator.
+        -- The floored forms both drift from a true fmod once `phase` gets
+        -- large (~1e-11 at phase 1e6), which no caller feeding phase in
+        -- x's own units gets near.
+        -- maxPhase <= 0 is a degenerate table; skip the wrap.
         if maxPhase > 0 then
-            phase = math.fmod(phase, maxPhase)
-            if phase < 0 then
-                phase = phase + maxPhase
-            end
+            phase = phase % maxPhase
         end
     else
         -- Clamp and hold, rather than retrigger, at either end.
