@@ -4,6 +4,7 @@ local table_utils = require("lib.table")
 
 local ScalePlayer = {}
 
+-- note: these should be per instance vars not global to the module.
 local scale = {0,2,4,5,7,9,11}
 local baseMIDI = 48
 
