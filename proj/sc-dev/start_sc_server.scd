@@ -159,6 +159,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
       renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),
 
+    ( name: \sinewave,
+      renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
+                 ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),
+
     ( name: \bufPlayer,
       renders: [ ( name: \encoded,  method: \hoa, order: 3, to: \ambi ),
                  ( name: \bRevSend, method: \hoa, order: 1, to: \bRev ) ] ),

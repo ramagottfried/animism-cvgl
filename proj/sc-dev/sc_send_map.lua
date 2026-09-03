@@ -66,6 +66,7 @@ return {
         ["pinkNoise"] = { "reverb", "delaySend1", "delaySend2", "example_fx1", "example_fx2", "lpMoog", "biquad", "graphicEQ", "pinkOut" },
         ["reverb"] = { "verbOut" },
         ["sineSlider"] = { "reverb", "delaySend1", "delaySend2", "example_fx1", "example_fx2", "lpMoog", "biquad", "graphicEQ", "encoded", "bRevSend" },
+        ["sinewave"] = { "reverb", "delaySend1", "delaySend2", "example_fx1", "example_fx2", "lpMoog", "biquad", "graphicEQ", "encoded", "bRevSend" },
     },
     sends = {
         { name = "mainOut", bus = 64, chans = 8, auxBus = false },
