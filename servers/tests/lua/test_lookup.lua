@@ -185,6 +185,89 @@ do
 end
 
 -- ===========================================================================
+-- 4b. Bezier, path_mode = "xy" -- BezierXY_next: evaluate, never solve
+-- ===========================================================================
+print("=== 4b. bezier path_mode=xy ===")
+do
+    -- Closed-form reference: de Casteljau / Bernstein at t, both axes.
+    local function bez3(p0, p1, p2, p3, t)
+        local mt = 1 - t
+        return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3
+    end
+
+    -- (a) A segment whose x DOUBLES BACK (a loop-the-loop): x1 = 1.5,
+    -- x2 = -0.5, so x(t) is non-monotone and no y-from-x solve is
+    -- defined. In xy mode t is the phase, so it evaluates exactly.
+    local seg = { 1.0, 0, 0, 1.5, 1, -0.5, 1, 1, 0 }
+    local lk = Lookup:new{ bezier = seg, path_mode = "xy", loop = 0 }
+    local got, want = {}, {}
+    for _, ph in ipairs(sweep(0, 1, 300)) do
+        local r = lk:at(ph)
+        got[#got + 1], want[#want + 1] = r.x, bez3(0, 1.5, -0.5, 1, ph)
+        got[#got + 1], want[#want + 1] = r.val, bez3(0, 1, 1, 0, ph)
+        got[#got + 1], want[#want + 1] = r.relPhase, ph
+        got[#got + 1], want[#want + 1] = r.stepIndex, 1
+    end
+    checkClose("xy: x(t), y(t) match the Bernstein form on a non-monotone-x segment", got, want, 1e-12)
+    check("xy: mode reports bezierxy", lk:at(0.5).mode, "bezierxy")
+    check("xy: midpoint x is (p0+3p1+3p2+p3)/8", lk:at(0.5).x, (0 + 4.5 - 1.5 + 1) / 8)
+
+    -- (b) Two segments with UNEQUAL durations (0.25 / 0.75): phase 0.25 is
+    -- the seam, and local u inside segment 2 is (phase-0.25)/0.75.
+    local two = {
+        0.25, 0, 0, 0, 1, 1, 1, 1, 0,   -- an arch from (0,0) to (1,0)
+        0.75, 1, 0, 2, 0, 2, 1, 3, 1,   -- an S from (1,0) to (3,1)
+    }
+    local lk2 = Lookup:new{ bezier = two, path_mode = "xy", loop = 0 }
+    got, want = {}, {}
+    for _, ph in ipairs(sweep(0, 1, 400)) do
+        local r = lk2:at(ph)
+        if ph < 0.25 then
+            local t = ph / 0.25
+            got[#got + 1], want[#want + 1] = r.x, bez3(0, 0, 1, 1, t)
+            got[#got + 1], want[#want + 1] = r.val, bez3(0, 1, 1, 0, t)
+            got[#got + 1], want[#want + 1] = r.stepIndex, 1
+            got[#got + 1], want[#want + 1] = r.delta, 0.25
+        else
+            local t = (ph - 0.25) / 0.75
+            got[#got + 1], want[#want + 1] = r.x, bez3(1, 2, 2, 3, t)
+            got[#got + 1], want[#want + 1] = r.val, bez3(0, 0, 1, 1, t)
+            got[#got + 1], want[#want + 1] = r.stepIndex, 2
+            got[#got + 1], want[#want + 1] = r.delta, 0.75
+        end
+    end
+    checkClose("xy: two segments, unequal durations -> segment/u from the cum table", got, want, 1e-9)
+    -- Continuity at the seam from both sides, and the endpoints held.
+    check("xy: phase 0 is the first anchor", lk2:at(0).x .. "," .. lk2:at(0).val, "0,0")
+    check("xy: phase 1 is the last anchor", lk2:at(1).x .. "," .. lk2:at(1).val, "3,1")
+    check("xy: past the end clamps and holds", lk2:at(1.7).x, 3)
+    checkClose("xy: seam is continuous", { lk2:at(0.25 - 1e-9).x, lk2:at(0.25 - 1e-9).val },
+        { lk2:at(0.25).x, lk2:at(0.25).val }, 1e-6)
+
+    -- (c) Loop wraps into [0,1) like env-mode bezier.
+    local lk3 = Lookup:new{ bezier = two, path_mode = "xy", loop = 1 }
+    checkClose("xy: loop wraps phase 1.1 to 0.1", { lk3:at(1.1).x, lk3:at(1.1).val },
+        { lk3:at(0.1).x, lk3:at(0.1).val }, 1e-9)
+
+    -- (d) The same buffer read as env is a DIFFERENT reading, and env leaves
+    -- x nil -- the two modes must not be confusable through the result.
+    local lkEnv = Lookup:new{ bezier = two, loop = 0 }
+    check("env (default) leaves r.x nil", tostring(lkEnv:at(0.5).x), "nil")
+    check("env (default) still reports mode bezier", lkEnv:at(0.5).mode, "bezier")
+    check("path_mode defaults to env", lkEnv.path_mode, "env")
+    -- Switching mode on a live object via :set flips the reading, and the
+    -- reused result table drops x when it goes back.
+    lkEnv:set{ path_mode = "xy" }
+    check("set{path_mode='xy'} flips a live object", lkEnv:at(0.5).mode, "bezierxy")
+    lkEnv:set{ path_mode = "env" }
+    check("set{path_mode='env'} clears r.x on the reused result", tostring(lkEnv:at(0.5).x), "nil")
+    check("x/y breakpoint table ignores path_mode",
+        Lookup:new{ x = { 0, 1 }, y = { 0, 1 }, path_mode = "xy" }:at(0.5).mode, "xy")
+    check("invalid path_mode is refused",
+        (pcall(function() Lookup:new{ bezier = two, path_mode = "trajectory" } end)), false)
+end
+
+-- ===========================================================================
 -- 5. len == 1 -- no search, constant output
 -- ===========================================================================
 print("=== 5. len == 1 ===")

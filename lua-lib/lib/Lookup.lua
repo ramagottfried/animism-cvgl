@@ -46,6 +46,20 @@
 --     returns the live landing segment and `crossed` lists what was
 --     skipped. Both are bit-for-bit the no-queue output until a step is
 --     genuinely skipped.
+--   * A `bezier` TABLE IS READ TWO WAYS, and `path_mode` says which --
+--     the same split as the BezierEnv/BezierXY UGen pair. `"env"` (the
+--     default) is BezierEnv: x is the domain, so each sample SOLVES the
+--     segment for the t whose x matches the phase and returns y. `"xy"`
+--     is BezierXY: the path's own parameter is the motion, so t IS the
+--     local phase u and both x(t) and y(t) are evaluated directly --
+--     no solve, no monotonicity requirement, and the segment's duration
+--     column (arc length, as the exporter packs it) is the only thing
+--     placing phase on the curve. The result then carries `x` beside
+--     `val` (= y) and reports `mode = "bezierxy"`; every other mode
+--     leaves `x` nil, so reading a coordinate off an envelope fails
+--     loudly instead of returning something stale. The key is spelled
+--     `path_mode`, not `mode`, because `mode` is already the result
+--     table's representation word ("bezier"/"xy"/"none").
 --   * DIRECTION FILTER VS. LOOPING, inherited from the UGen and documented
 --     rather than fixed: a wrap is one large REVERSE crossing, so
 --     `stepQueue = 1` ignores it (correct), while `stepQueue = 2` emits the
@@ -97,7 +111,7 @@ function Lookup:new(opts)
     self._bezierLastT = 0
     self._cum = nil
     self._numSegments = 0
-    self._result = { val = 0, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
+    self._result = { val = 0, x = nil, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
     self._crossed = {} -- reused burst-mode scratch, like _result
     self:_qClear()
     self:set(opts or {})
@@ -111,7 +125,9 @@ end
 --- Options: `x`, `y` (breakpoint arrays, 1-based, #x may differ from #y --
 --- the shorter wins), `c` (curve, a number or an array indexed BY SEGMENT,
 --- broadcast to every segment if it has one element), `bezier` (flat
---- 9-per-segment array, wins over x/y when present), `interp` (0 = stepped,
+--- 9-per-segment array, wins over x/y when present), `path_mode` ("env" =
+--- solve y from x, BezierEnv; "xy" = evaluate x(t), y(t) at t = u, BezierXY;
+--- default "env" -- see the module header), `interp` (0 = stepped,
 --- non-zero = interpolating; default 1), `loop` (falsy/0 = clamp-and-hold,
 --- truthy/non-zero = wrap; default 0), `stepQueue` (0 off, 1 forward,
 --- -1 reverse, 2 both; default 0 -- stepped mode only), `queueMode`
@@ -167,6 +183,9 @@ function Lookup:_validate()
         assert(#self.bezier % 9 == 0,
             "Lookup:set: bezier length must be a multiple of 9, got " .. #self.bezier)
     end
+    if self.path_mode == nil then self.path_mode = "env" end
+    assert(self.path_mode == "env" or self.path_mode == "xy",
+        'Lookup:set: path_mode must be "env" or "xy", got ' .. tostring(self.path_mode))
     if self.interp == nil then self.interp = 1 end
     if self.loop == nil then self.loop = 0 end
     if self.stepQueue == nil then self.stepQueue = 0 end
@@ -404,15 +423,18 @@ function Lookup:_bezierSolveY(ax, bx, cx, dx, ay, by, cy, dy, x3, u, seg, prevSe
     return ((ay * t + by) * t + cy) * t + dy
 end
 
---- Port of BezierStep (BezierCore.hpp:209-266) + BezierSolveY. Returns
---- val, relPhase (u), stepIndex (1-based segment), delta (a duration
---- RATIO -- see the module header) for the current `bezier` table.
+--- Port of BezierStep (BezierCore.hpp:209-266) plus the per-UGen last
+--- step: BezierSolveY in "env" mode (BezierEnv_next), a direct Horner
+--- evaluation of both polynomials at t = u in "xy" mode (BezierXY_next).
+--- Returns val, relPhase (u), stepIndex (1-based segment), delta (a
+--- duration RATIO -- see the module header), and x -- the evaluated x
+--- coordinate in "xy" mode, nil in "env" mode.
 ---@param phaseVal number
----@return number val, number relPhase, number stepIndex, number delta
+---@return number val, number relPhase, number stepIndex, number delta, number|nil x
 function Lookup:_bezierStep(phaseVal)
     local numSeg = self._numSegments or 0
     if numSeg == 0 or self._cum == nil then
-        return 0, 0, 0, 0
+        return 0, 0, 0, 0, nil
     end
     local cum = self._cum
 
@@ -462,10 +484,20 @@ function Lookup:_bezierStep(phaseVal)
     local by = 3 * (y0 - 2 * y1 + y2)
     local ay = -y0 + 3 * y1 - 3 * y2 + y3
 
-    local val = self:_bezierSolveY(ax, bx, cx, x0, ay, by, cy, y0, x3, u, i, prevSeg)
     local delta = cum[i + 1] - cum[i]
 
-    return val, u, i, delta
+    if self.path_mode == "xy" then
+        -- BezierXY_next: t IS the driving clock. No solve, so the
+        -- segment need not be x-monotone and the Newton state
+        -- (_bezierLastT/_bezierFirst) is never consulted.
+        local t = u
+        local xv = ((ax * t + bx) * t + cx) * t + x0
+        local yv = ((ay * t + by) * t + cy) * t + y0
+        return yv, u, i, delta, xv
+    end
+
+    local val = self:_bezierSolveY(ax, bx, cx, x0, ay, by, cy, y0, x3, u, i, prevSeg)
+    return val, u, i, delta, nil
 end
 
 -- ===========================================================================
@@ -614,6 +646,9 @@ end
 --- "burst"` only, a REUSED array of the segment indices stepped over since
 --- the previous call, in order and excluding the landing segment (which is
 --- reported live as `stepIndex`); `nil` in "stream" mode and outside XY.
+--- `x` is the evaluated x coordinate when a `bezier` table is read in
+--- `path_mode = "xy"` (then `val` is y and `mode` is "bezierxy"); nil in
+--- every other mode.
 ---@param phase number
 ---@return table result
 function Lookup:at(phase)
@@ -629,17 +664,21 @@ function Lookup:at(phase)
         -- Bezier takes over: drop anything pending rather than trickling it
         -- out against a table it no longer refers to.
         if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
-        local val, relPhase, stepIndex, delta = self:_bezierStep(phase)
-        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "bezier"
+        local val, relPhase, stepIndex, delta, xv = self:_bezierStep(phase)
+        r.val, r.relPhase, r.stepIndex, r.delta = val, relPhase, stepIndex, delta
+        r.x = xv
+        r.mode = (self.path_mode == "xy") and "bezierxy" or "bezier"
         r.crossed = nil
     elseif type(self.x) == "table" and type(self.y) == "table"
         and math.min(#self.x, #self.y) > 0 then
         local val, relPhase, stepIndex, delta = self:_xyStep(phase)
         r.val, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "xy"
+        r.x = nil
         r.crossed = (self.queueMode == "burst") and self._crossed or nil
     else
         if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
         r.val, r.relPhase, r.stepIndex, r.delta, r.mode = 0, 0, 0, 0, "none"
+        r.x = nil
         r.crossed = nil
     end
 

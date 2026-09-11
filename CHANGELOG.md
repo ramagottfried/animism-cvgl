@@ -8,6 +8,37 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-11 — `lib.Lookup` reads a `bezier` table two ways: `path_mode = "env"` or `"xy"`
+
+`Lookup` had one bezier reading, the `BezierEnv` one: pick the segment by cumulative
+duration, then *solve* y from x at the local target. A `BezierXY`-shaped table (a drawn
+trajectory, durations = arc length, x free to double back) went through that same solve and
+came back as one y-from-x scalar with its x coordinate gone -- plausible numbers, since the
+duration column still picked the right segment, and no error.
+
+`path_mode` is now an option, `"env"` (the default; byte-identical to before) or `"xy"`.
+In `"xy"` the last step is `BezierXY_next`'s: no solve, `t` is the local phase `u`, and both
+cubics are evaluated at it. The result carries `x` beside `val` (= y) and reports
+`mode = "bezierxy"`; every other mode sets `x = nil` explicitly, so reading a coordinate
+off an envelope fails loudly rather than returning something stale. A value that is neither
+is refused at `set`. The key is spelled `path_mode` because `mode` is already the result's
+representation word -- and because the SVG score exporter (`svg-parse-to-data`) has put that
+exact key on every curve's `lookup` table since its B5 delta 3, so an exported trajectory now
+reads correctly with no change to the export:
+
+```lua
+local lk = Lookup:new(member.lookup)   -- path_mode = "xy" rides on the table
+local r = lk:at(phase)                 -- r.x, r.val (= y), r.mode == "bezierxy"
+```
+
+`servers/tests/lua/test_lookup.lua` section 4b covers it (a non-monotone-x segment against
+the Bernstein form, unequal durations, the seam, loop wrap, `env` leaving `x` nil, `:set`
+flipping a live object). `loop` still defaults to 0 -- `BezierXY.sc` defaults its own to 1
+because a spatial path usually cycles, but that is the UGen's argument default, and the
+option is the caller's here.
+
+---
+
 ## 2026-09-02 — `lib.Lookup`: the PhraseLookup UGen's evaluation core, in Lua
 
 The client and the server disagreed about what a curve *is*. `PhraseLib` interpolated
