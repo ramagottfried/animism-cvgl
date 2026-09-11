@@ -17,6 +17,8 @@ using json = nlohmann::json;
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
+#include "cvglHelperFunctions.hpp"
+#include <cmath>
 
 // --- FFI Initialization ---
 // Include the actual FFI headers directly. This is cleaner and safer.
@@ -436,6 +438,66 @@ bool test_lua_show_runner()
     std::cout << "OK (Frame 1): /filter/cutoff is present, as expected." << std::endl;
   }
 
+  return success;
+}
+
+bool test_ntom()
+{
+  std::cout << "\n--- Running Test: ntom note-name -> MIDI ---" << std::endl;
+  bool success = true;
+
+  // Expected values are computed by hand from letter + accidental + 12*(oct+1)
+  // + cents/100, NOT read off the function -- and they agree with
+  // svg-parse-to-data's pitch_to_midi.js, whose exported `midi` field a Lua
+  // consumer re-deriving through ntom() must match.
+  struct Case { const char *note; double midi; };
+  const Case cases[] = {
+      // the 17 spellings the old lookup table had, one octave each
+      {"c:4", 60}, {"c#:4", 61}, {"db:4", 61}, {"d:4", 62}, {"d#:4", 63}, {"eb:4", 63},
+      {"e:4", 64}, {"f:4", 65}, {"f#:4", 66}, {"gb:4", 66}, {"g:4", 67}, {"g#:4", 68},
+      {"ab:4", 68}, {"a:4", 69}, {"a#:4", 70}, {"bb:4", 70}, {"b:4", 71},
+      // the holes: enharmonic naturals and double accidentals
+      {"B#:4", 72}, {"E#:4", 65}, {"Cb:4", 59}, {"Fb:4", 64},
+      {"Cx:4", 62}, {"C##:4", 62}, {"Ebb:4", 62}, {"Bbb:4", 69}, {"Fn:4", 65},
+      // case: the old code lowercased only the first character
+      {"EB:5", 75}, {"Eb:5", 75}, {"eb:5", 75},
+      // cents, both signs, fractional
+      {"F#:4-21", 65.79}, {"Bb:3+15", 58.15}, {"A:4+0.5", 69.005},
+      // negative octave: the octave's own sign is not the cents sign (threw before)
+      {"C:-1", 0}, {"C:-1-50", -0.5}, {"G#:-1+10", 8.1},
+      // no colon at all: octave 0 -> 12*(0+1)
+      {"a", 21},
+      // the fixture note that exported as midi = 0
+      {"B#:4-21", 71.79},
+  };
+
+  for (const auto &c : cases)
+  {
+    const double got = cvgl::ntom(c.note);
+    if (std::fabs(got - c.midi) > 1e-9)
+    {
+      std::cerr << "FAILED: ntom(\"" << c.note << "\") = " << got << ", expected " << c.midi << std::endl;
+      success = false;
+    }
+  }
+
+  // Unresolvable input still returns 0 (no caller's arithmetic changes shape)
+  // -- the point of the change is that it now SAYS so on stderr, which the
+  // lines below will show in the test output.
+  const char *bad[] = {"H:4", "Cbbb:4", "C:", "C:x", "C:4=10", "C:4-", ""};
+  for (const char *b : bad)
+  {
+    const double got = cvgl::ntom(b);
+    if (got != 0)
+    {
+      std::cerr << "FAILED: ntom(\"" << b << "\") = " << got << ", expected the 0 fallback" << std::endl;
+      success = false;
+    }
+  }
+
+  if (success)
+    std::cout << "OK: " << (sizeof(cases) / sizeof(cases[0])) << " note names resolve, "
+              << (sizeof(bad) / sizeof(bad[0])) << " malformed ones fall back to 0 (loudly)." << std::endl;
   return success;
 }
 
@@ -961,6 +1023,7 @@ int main()
   // all_tests_passed &= test_cv_camera_atomics();
   // all_tests_passed &= test_video_player_atomics();
   all_tests_passed &= test_lua_show_runner();            // Use the new, more comprehensive test
+  all_tests_passed &= test_ntom();                       // Verify note-name -> MIDI
   all_tests_passed &= test_timetags();                   // Verify timetag functionality
   all_tests_passed &= test_supercollider_manager();      // Verify SuperColliderManager
   all_tests_passed &= test_supercollider_ffi();          // Verify SC FFI
