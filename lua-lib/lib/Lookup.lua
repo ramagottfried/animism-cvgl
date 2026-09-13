@@ -55,9 +55,9 @@
 --     no solve, no monotonicity requirement, and the segment's duration
 --     column (arc length, as the exporter packs it) is the only thing
 --     placing phase on the curve. The result then carries `x` beside
---     `val` (= y) and reports `mode = "bezierxy"`; every other mode
---     leaves `x` nil, so reading a coordinate off an envelope fails
---     loudly instead of returning something stale. The key is spelled
+--     `y` and reports `mode = "bezierxy"`; every other mode leaves `x`
+--     nil, so reading a coordinate off an envelope fails loudly instead
+--     of returning something stale. The key is spelled
 --     `path_mode`, not `mode`, because `mode` is already the result
 --     table's representation word ("bezier"/"xy"/"none").
 --   * DIRECTION FILTER VS. LOOPING, inherited from the UGen and documented
@@ -111,7 +111,7 @@ function Lookup:new(opts)
     self._bezierLastT = 0
     self._cum = nil
     self._numSegments = 0
-    self._result = { val = 0, x = nil, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
+    self._result = { y = 0, x = nil, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
     self._crossed = {} -- reused burst-mode scratch, like _result
     self:_qClear()
     self:set(opts or {})
@@ -392,28 +392,70 @@ end
 -- Bezier: segment select + Horner coefficients + Newton solve
 -- ===========================================================================
 
---- Port of BezierSolveY (BezierCore.hpp:273-303): solve target-x -> t within
---- the active segment with four unrolled Newton iterations, seeded from the
---- previous call's t when still in the same segment (else from u), then
---- evaluate y at the solved t. The C++'s branchless `copysign` denominator
---- guard becomes an explicit sign branch -- there is no `math.copysign`.
----@return number val
+--- Port of BezierSolveY (BezierCore.hpp): solve target-x -> t within the
+--- active segment, then evaluate y at the solved t. A BRACKETED Newton
+--- (Numerical Recipes' rtsafe) since 2026-09-13, moving together with the
+--- C++: a Newton step that would leave the bracket, or that is not shrinking
+--- it at least as fast as bisection would, is replaced by a bisection step.
+--- f(0) = x0 - target and f(1) = x3 - target always have opposite signs, so
+--- a root is guaranteed inside [0, 1] and every step either converges
+--- quadratically or halves the interval. The four unbracketed iterations
+--- this replaces returned a segment's END anchor wherever a handle was
+--- pulled straight up (x'(0) = 0), and stalled for 18-40 samples across a
+--- fold in x -- see svg-parse-to-data's PLAN.md, row 3 (closed by this).
+---
+--- On a segment whose x doubles back there can be several roots; the
+--- bracket keeps whichever one the sign test leaves on its side, which is
+--- deterministic and never stalls but is no promise of continuity across
+--- the fold. Seeded from the previous call's t when still in the same
+--- segment (else from u), as before. Lua is double where the UGen is
+--- float32, so the two agree to ~1e-6, not bit-exactly.
+local SOLVE_MAX_ITER = 24
+local SOLVE_TOL_T = 1e-6
+---@return number y
 function Lookup:_bezierSolveY(ax, bx, cx, dx, ay, by, cy, dy, x3, u, seg, prevSeg)
     local targetX = dx + u * (x3 - dx)
+
+    -- Bracket, oriented so f(lo) <= 0 <= f(hi); a descending segment
+    -- simply gets lo = 1, hi = 0.
+    local lo, hi
+    if dx - targetX <= 0 then lo, hi = 0, 1 else lo, hi = 1, 0 end
 
     local sameSeg = (not self._bezierFirst) and (seg == prevSeg)
     local t = sameSeg and self._bezierLastT or u
 
-    for _ = 1, 4 do
-        local xv = ((ax * t + bx) * t + cx) * t + dx
+    -- A target exactly on an anchor IS that anchor: x(t) is flat there
+    -- when the handle is vertical (a double root), and the seam with the
+    -- next segment -- whose first sample is y0 exactly -- must not carry
+    -- the solver's residual. u == 0 and u == 1 are every segment boundary.
+    -- Skipping the loop is the point: evaluating f there rounds to
+    -- +-1e-16 rather than 0, and a bracket update on that sign would walk
+    -- t back off the anchor to within tolerance instead of onto it.
+    local pinned = false
+    if targetX == x3 then t, pinned = 1, true elseif targetX == dx then t, pinned = 0, true end
+
+    local f = pinned and 0 or (((ax * t + bx) * t + cx) * t + dx - targetX)
+    local dxold = math.abs(hi - lo)
+    local step = dxold
+    for _ = 1, SOLVE_MAX_ITER do
+        if f == 0 then break end
+        if f < 0 then lo = t else hi = t end
         local sl = (3 * ax * t + 2 * bx) * t + cx
-        -- Branchless-in-C++, explicit-branch-in-Lua zero guard: nudge the
-        -- denominator away from 0 while keeping its sign, so a flat slope
-        -- (t already at an extremum of x) gets a ~0 correction instead of
-        -- an inf/nan.
-        local nudge = (sl >= 0) and 1e-9 or -1e-9
-        sl = sl + nudge + ((sl == 0) and 1e-9 or 0)
-        t = t - (xv - targetX) / sl
+        -- Newton lands outside (lo, hi), or is not converging at least as
+        -- fast as bisection: bisect instead. A zero slope makes both
+        -- products f*f > 0, so it takes this branch and never divides.
+        local outside = (((t - hi) * sl - f) * ((t - lo) * sl - f)) > 0
+        local slow = math.abs(2 * f) > math.abs(dxold * sl)
+        dxold = step
+        if outside or slow then
+            step = 0.5 * (hi - lo)
+            t = lo + step
+        else
+            step = f / sl
+            t = t - step
+        end
+        if math.abs(step) < SOLVE_TOL_T then break end
+        f = ((ax * t + bx) * t + cx) * t + dx - targetX
     end
 
     t = clip(t, 0, 1)
@@ -639,7 +681,9 @@ end
 --- everything, including `interp`), then XY, else a zeroed fallback.
 ---
 --- Returns a table REUSED between calls (like `Cursor.result`) --
---- `val`, `relPhase` (local phase within the active segment, clamped 0..1),
+--- `y` (the value -- named `val` until 2026-09-13, so a trajectory reads as
+--- the `x`/`y` pair it is), `relPhase` (local phase within the active
+--- segment, clamped 0..1),
 --- `stepIndex` (**1-based**, see the module header), `delta` (active segment
 --- width -- real units for XY, a duration ratio for Bezier), `mode`
 --- (`"bezier"` | `"xy"` | `"none"`), and `crossed` -- in `queueMode =
@@ -647,8 +691,7 @@ end
 --- the previous call, in order and excluding the landing segment (which is
 --- reported live as `stepIndex`); `nil` in "stream" mode and outside XY.
 --- `x` is the evaluated x coordinate when a `bezier` table is read in
---- `path_mode = "xy"` (then `val` is y and `mode` is "bezierxy"); nil in
---- every other mode.
+--- `path_mode = "xy"` (then `mode` is "bezierxy"); nil in every other mode.
 ---@param phase number
 ---@return table result
 function Lookup:at(phase)
@@ -665,19 +708,19 @@ function Lookup:at(phase)
         -- out against a table it no longer refers to.
         if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
         local val, relPhase, stepIndex, delta, xv = self:_bezierStep(phase)
-        r.val, r.relPhase, r.stepIndex, r.delta = val, relPhase, stepIndex, delta
+        r.y, r.relPhase, r.stepIndex, r.delta = val, relPhase, stepIndex, delta
         r.x = xv
         r.mode = (self.path_mode == "xy") and "bezierxy" or "bezier"
         r.crossed = nil
     elseif type(self.x) == "table" and type(self.y) == "table"
         and math.min(#self.x, #self.y) > 0 then
         local val, relPhase, stepIndex, delta = self:_xyStep(phase)
-        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "xy"
+        r.y, r.relPhase, r.stepIndex, r.delta, r.mode = val, relPhase, stepIndex, delta, "xy"
         r.x = nil
         r.crossed = (self.queueMode == "burst") and self._crossed or nil
     else
         if self._qCount ~= 0 or self._qPrimed then self:_qClear() end
-        r.val, r.relPhase, r.stepIndex, r.delta, r.mode = 0, 0, 0, 0, "none"
+        r.y, r.relPhase, r.stepIndex, r.delta, r.mode = 0, 0, 0, 0, "none"
         r.x = nil
         r.crossed = nil
     end

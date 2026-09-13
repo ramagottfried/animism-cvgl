@@ -120,7 +120,7 @@ local function runXYCase(name, lk, xArr, yArr, cVal, interpFlag, loopFlag, phase
     for _, ph in ipairs(phases) do
         local r = lk:at(ph)
         local wv, wu, wi, wd = xyRef(xArr, yArr, cVal, interpFlag, loopFlag, ph)
-        got[#got + 1], want[#want + 1] = r.val, wv
+        got[#got + 1], want[#want + 1] = r.y, wv
         got[#got + 1], want[#want + 1] = r.relPhase, wu
         got[#got + 1], want[#want + 1] = r.stepIndex, wi
         got[#got + 1], want[#want + 1] = r.delta, wd
@@ -175,7 +175,7 @@ do
     local got, want = {}, {}
     for _, ph in ipairs(sweep(0, 1, 300)) do
         local r = lk:at(ph)
-        got[#got + 1], want[#want + 1] = r.val, ph
+        got[#got + 1], want[#want + 1] = r.y, ph
         got[#got + 1], want[#want + 1] = r.relPhase, ph
         got[#got + 1], want[#want + 1] = r.stepIndex, 1
         got[#got + 1], want[#want + 1] = r.delta, 1
@@ -204,7 +204,7 @@ do
     for _, ph in ipairs(sweep(0, 1, 300)) do
         local r = lk:at(ph)
         got[#got + 1], want[#want + 1] = r.x, bez3(0, 1.5, -0.5, 1, ph)
-        got[#got + 1], want[#want + 1] = r.val, bez3(0, 1, 1, 0, ph)
+        got[#got + 1], want[#want + 1] = r.y, bez3(0, 1, 1, 0, ph)
         got[#got + 1], want[#want + 1] = r.relPhase, ph
         got[#got + 1], want[#want + 1] = r.stepIndex, 1
     end
@@ -225,29 +225,29 @@ do
         if ph < 0.25 then
             local t = ph / 0.25
             got[#got + 1], want[#want + 1] = r.x, bez3(0, 0, 1, 1, t)
-            got[#got + 1], want[#want + 1] = r.val, bez3(0, 1, 1, 0, t)
+            got[#got + 1], want[#want + 1] = r.y, bez3(0, 1, 1, 0, t)
             got[#got + 1], want[#want + 1] = r.stepIndex, 1
             got[#got + 1], want[#want + 1] = r.delta, 0.25
         else
             local t = (ph - 0.25) / 0.75
             got[#got + 1], want[#want + 1] = r.x, bez3(1, 2, 2, 3, t)
-            got[#got + 1], want[#want + 1] = r.val, bez3(0, 0, 1, 1, t)
+            got[#got + 1], want[#want + 1] = r.y, bez3(0, 0, 1, 1, t)
             got[#got + 1], want[#want + 1] = r.stepIndex, 2
             got[#got + 1], want[#want + 1] = r.delta, 0.75
         end
     end
     checkClose("xy: two segments, unequal durations -> segment/u from the cum table", got, want, 1e-9)
     -- Continuity at the seam from both sides, and the endpoints held.
-    check("xy: phase 0 is the first anchor", lk2:at(0).x .. "," .. lk2:at(0).val, "0,0")
-    check("xy: phase 1 is the last anchor", lk2:at(1).x .. "," .. lk2:at(1).val, "3,1")
+    check("xy: phase 0 is the first anchor", lk2:at(0).x .. "," .. lk2:at(0).y, "0,0")
+    check("xy: phase 1 is the last anchor", lk2:at(1).x .. "," .. lk2:at(1).y, "3,1")
     check("xy: past the end clamps and holds", lk2:at(1.7).x, 3)
-    checkClose("xy: seam is continuous", { lk2:at(0.25 - 1e-9).x, lk2:at(0.25 - 1e-9).val },
-        { lk2:at(0.25).x, lk2:at(0.25).val }, 1e-6)
+    checkClose("xy: seam is continuous", { lk2:at(0.25 - 1e-9).x, lk2:at(0.25 - 1e-9).y },
+        { lk2:at(0.25).x, lk2:at(0.25).y }, 1e-6)
 
     -- (c) Loop wraps into [0,1) like env-mode bezier.
     local lk3 = Lookup:new{ bezier = two, path_mode = "xy", loop = 1 }
-    checkClose("xy: loop wraps phase 1.1 to 0.1", { lk3:at(1.1).x, lk3:at(1.1).val },
-        { lk3:at(0.1).x, lk3:at(0.1).val }, 1e-9)
+    checkClose("xy: loop wraps phase 1.1 to 0.1", { lk3:at(1.1).x, lk3:at(1.1).y },
+        { lk3:at(0.1).x, lk3:at(0.1).y }, 1e-9)
 
     -- (d) The same buffer read as env is a DIFFERENT reading, and env leaves
     -- x nil -- the two modes must not be confusable through the result.
@@ -276,7 +276,7 @@ do
     local got, want = {}, {}
     for _, ph in ipairs(sweep(-1, 1, 200)) do
         local r = lk:at(ph)
-        got[#got + 1], want[#want + 1] = r.val, 42
+        got[#got + 1], want[#want + 1] = r.y, 42
         got[#got + 1], want[#want + 1] = r.relPhase, 0
         got[#got + 1], want[#want + 1] = r.stepIndex, 1
         got[#got + 1], want[#want + 1] = r.delta, 0
@@ -293,7 +293,7 @@ do
     local r = lk:at(0.5)
     check("y absent: mode == none", r.mode, "none")
     check("y absent: val/relPhase/stepIndex/delta == 0",
-        string.format("%g,%g,%g,%g", r.val, r.relPhase, r.stepIndex, r.delta), "0,0,0,0")
+        string.format("%g,%g,%g,%g", r.y, r.relPhase, r.stepIndex, r.delta), "0,0,0,0")
 
     local lk2 = Lookup:new{ x = {}, y = {} }
     local r2 = lk2:at(0.5)
@@ -322,7 +322,7 @@ do
     local lk = Lookup:new{ x = { 0, 0, 1 }, y = { 7, 7, 20 }, interp = 1, loop = 0 }
     local r = lk:at(0)
     check("zero-width leading segment via low clamp: val/relPhase/stepIndex/delta",
-        string.format("%g,%g,%g,%g", r.val, r.relPhase, r.stepIndex, r.delta), "7,0,1,0")
+        string.format("%g,%g,%g,%g", r.y, r.relPhase, r.stepIndex, r.delta), "7,0,1,0")
 end
 
 -- ===========================================================================
@@ -335,11 +335,73 @@ do
     local allFinite = true
     for _, ph in ipairs(sweep(0, 3, 400)) do
         local r = lk:at(ph)
-        for _, v in ipairs({ r.val, r.relPhase, r.stepIndex, r.delta }) do
+        for _, v in ipairs({ r.y, r.relPhase, r.stepIndex, r.delta }) do
             if v ~= v or math.abs(v) == math.huge then allFinite = false end
         end
     end
     check("non-monotonic x: renders finite values throughout", allFinite, true)
+end
+
+-- ===========================================================================
+-- 9b. Bezier env solve is BRACKETED (2026-09-13): a vertical tangent and a
+--     fold in x, the two shapes the four-iteration Newton got wrong. The
+--     reference is a double-precision bisection on the same cubic -- the
+--     measurement svg-parse-to-data's PLAN.md row 3 rested on.
+-- ===========================================================================
+print("=== 9b. bracketed env solve ===")
+do
+    local function bez3(p0, p1, p2, p3, t)
+        local mt = 1 - t
+        return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3
+    end
+    local function bisectY(x0, y0, x1, y1, x2, y2, x3, y3, u)
+        local target = x0 + u * (x3 - x0)
+        local lo, hi = 0, 1
+        if bez3(x0, x1, x2, x3, 0) > target then lo, hi = 1, 0 end
+        for _ = 1, 80 do
+            local m = 0.5 * (lo + hi)
+            if bez3(x0, x1, x2, x3, m) - target < 0 then lo = m else hi = m end
+        end
+        return bez3(y0, y1, y2, y3, 0.5 * (lo + hi))
+    end
+    -- (a) Handles pulled straight up at BOTH anchors (x1 == x0, x2 == x3):
+    -- x'(0) = x'(1) = 0, which is what Illustrator emits for a vertical
+    -- handle. The old solve returned y3 for the first samples of every
+    -- such segment.
+    local segs = {
+        { name = "vertical start handle", cp = { 0, 0, 0, 0.9, 0.9, 1, 1, 1 } },
+        { name = "vertical end handle",   cp = { 0, 0, 0.1, 0, 1, 1, 1, 0.3 } },
+        { name = "both handles vertical", cp = { 0, 0.2, 0, 1, 1, 1, 1, 0.2 } },
+        { name = "descending, both vertical", cp = { 1, 0, 1, 1, 0, 1, 0, 0 } },
+    }
+    for _, s in ipairs(segs) do
+        local c = s.cp
+        local lk = Lookup:new{ bezier = { 1.0, c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] }, loop = 0 }
+        local got, want = {}, {}
+        for _, ph in ipairs(sweep(0, 1, 401)) do
+            got[#got + 1] = lk:at(ph).y
+            want[#want + 1] = bisectY(c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], ph)
+        end
+        checkClose("env solve, " .. s.name .. ": y matches a bisection reference", got, want, 1e-6)
+        check("env solve, " .. s.name .. ": phase 1 is y3 exactly", lk:at(1).y, c[8])
+        check("env solve, " .. s.name .. ": phase 0 is y0 exactly", lk:at(0).y, c[2])
+    end
+    -- (b) A FOLD: x1 = 1.2, x2 = -0.2, so x(t) overshoots and doubles
+    -- back. Several t reach some targets, so no value is asserted -- but
+    -- every returned t must be a genuine root of x(t) = target, and the
+    -- solve must not stall (the old one froze for 18-40 samples here).
+    local lk = Lookup:new{ bezier = { 1.0, 0, 0, 1.2, 0.2, -0.2, 0.8, 1, 1 }, loop = 0 }
+    local rootsOK, longestRun, run, last = true, 0, 0, nil
+    for _, ph in ipairs(sweep(0, 1, 1001)) do
+        local r = lk:at(ph)
+        local t = lk._bezierLastT
+        if math.abs(bez3(0, 1.2, -0.2, 1, t) - ph) > 1e-6 then rootsOK = false end
+        if r.y == last then run = run + 1 else run = 0 end
+        if run > longestRun then longestRun = run end
+        last = r.y
+    end
+    check("env solve on a fold: every returned t is a root of x(t) = target", rootsOK, true)
+    check("env solve on a fold: no run of identical samples (no stall)", longestRun, 0)
 end
 
 -- ===========================================================================
@@ -348,10 +410,10 @@ end
 print("=== 10. endpoints exact ===")
 do
     local lk = Lookup:new{ x = { 0, 1, 2, 3 }, y = { 10, 20, 30, 40 }, interp = 1, loop = 0 }
-    check("endpoint below start: val == y[1] exactly", lk:at(-5).val, 10)
-    check("endpoint at start: val == y[1] exactly", lk:at(0).val, 10)
-    check("endpoint above end: val == y[len] exactly", lk:at(10).val, 40)
-    check("endpoint at end: val == y[len] exactly", lk:at(3).val, 40)
+    check("endpoint below start: val == y[1] exactly", lk:at(-5).y, 10)
+    check("endpoint at start: val == y[1] exactly", lk:at(0).y, 10)
+    check("endpoint above end: val == y[len] exactly", lk:at(10).y, 40)
+    check("endpoint at end: val == y[len] exactly", lk:at(3).y, 40)
 end
 
 -- ===========================================================================
@@ -424,12 +486,12 @@ do
     local frames = {}
     for _, p in ipairs(fwdPhases) do
         local r = lk:at(p)
-        frames[#frames + 1] = { val = r.val, stepIndex = r.stepIndex, delta = r.delta }
+        frames[#frames + 1] = { y = r.y, stepIndex = r.stepIndex, delta = r.delta }
     end
     -- Drain the ring: hold phase at the end and keep calling.
     for _ = 1, 100 do
         local r = lk:at(1)
-        frames[#frames + 1] = { val = r.val, stepIndex = r.stepIndex, delta = r.delta }
+        frames[#frames + 1] = { y = r.y, stepIndex = r.stepIndex, delta = r.delta }
     end
 
     local seq = {}
@@ -440,8 +502,8 @@ do
 
     local valOK = true
     for _, f in ipairs(frames) do
-        local heldOK = (f.stepIndex == 64) and (math.abs(f.val - yArr64[65]) < 1e-6)
-        if not (math.abs(f.val - yArr64[f.stepIndex]) < 1e-6 or heldOK) then valOK = false end
+        local heldOK = (f.stepIndex == 64) and (math.abs(f.y - yArr64[65]) < 1e-6)
+        if not (math.abs(f.y - yArr64[f.stepIndex]) < 1e-6 or heldOK) then valOK = false end
     end
     check("stepQueue 1 stream: val == y[stepIndex], bar the held endpoint", valOK, true)
 
@@ -502,12 +564,12 @@ do
 
     local lkA = Lookup:new(opts)
     local valsForward = {}
-    for _, p in ipairs(fwdPhases) do valsForward[#valsForward + 1] = lkA:at(p).val end
+    for _, p in ipairs(fwdPhases) do valsForward[#valsForward + 1] = lkA:at(p).y end
 
     -- Same phases, evaluated by a second lookup in the OPPOSITE call order.
     local lkB = Lookup:new(opts)
     local valsSamePhases = {}
-    for i = #fwdPhases, 1, -1 do valsSamePhases[i] = lkB:at(fwdPhases[i]).val end
+    for i = #fwdPhases, 1, -1 do valsSamePhases[i] = lkB:at(fwdPhases[i]).y end
 
     checkClose("interp=1 + stepQueue=2: same phase gives the same val regardless of call order",
         valsForward, valsSamePhases, 1e-9)
@@ -515,10 +577,10 @@ do
     -- And directly: re-visiting a phase after other calls is unaffected by
     -- what came between -- the queue never engages when interp ~= 0.
     local lkC = Lookup:new(opts)
-    local v1 = lkC:at(0.37).val
+    local v1 = lkC:at(0.37).y
     lkC:at(0.9)
     lkC:at(0.02)
-    local v2 = lkC:at(0.37).val
+    local v2 = lkC:at(0.37).y
     check("interp=1 + stepQueue=2: re-visiting a phase after other calls gives the same val",
         math.abs(v1 - v2) < 1e-9, true)
 end
@@ -533,7 +595,7 @@ do
     local got, want = {}, {}
     for _, p in ipairs(phases) do
         local r0, r1 = lk0:at(p), lk1:at(p)
-        got[#got + 1], want[#want + 1] = r1.val, r0.val
+        got[#got + 1], want[#want + 1] = r1.y, r0.y
         got[#got + 1], want[#want + 1] = r1.stepIndex, r0.stepIndex
         got[#got + 1], want[#want + 1] = r1.relPhase, r0.relPhase
         got[#got + 1], want[#want + 1] = r1.delta, r0.delta
@@ -651,17 +713,17 @@ end
 print("=== Lua-specific: live re-reads vs. cached Bezier cum table ===")
 do
     local lk = Lookup:new{ x = { 0, 1 }, y = { 0, 10 }, interp = 1, loop = 0 }
-    check("y live before mutation: at(0.5) == 5", lk:at(0.5).val, 5)
+    check("y live before mutation: at(0.5) == 5", lk:at(0.5).y, 5)
     lk.y[2] = 20
-    check("y mutated in place, no reload: at(0.5) reflects it immediately", lk:at(0.5).val, 10)
+    check("y mutated in place, no reload: at(0.5) reflects it immediately", lk:at(0.5).y, 10)
 
     -- Bezier control points ARE re-read live (Horner coeffs recomputed
     -- every call)...
     local bez = { 1.0, 0, 0, 1 / 3, 1 / 3, 2 / 3, 2 / 3, 1, 1 }
     local lb = Lookup:new{ bezier = bez, loop = 0 }
-    local before = lb:at(0.5).val
+    local before = lb:at(0.5).y
     bez[9] = 2.0 -- move the segment's endpoint y3 from 1 to 2, in place
-    local after = lb:at(0.5).val
+    local after = lb:at(0.5).y
     check("Bezier control points re-read live: endpoint mutation changes val",
         math.abs(after - before) > 1e-3, true)
 
@@ -706,7 +768,7 @@ do
     local lk = Lookup:new{ x = { 0, 1 }, y = { 0, 1 }, c = c, interp = 1, loop = 0 }
     local got2, want2 = {}, {}
     for _, u in ipairs(sweep(0, 1, 20)) do
-        got2[#got2 + 1] = lk:at(u).val
+        got2[#got2 + 1] = lk:at(u).y
         want2[#want2 + 1] = ease4(u)
     end
     checkClose("curveEase(4) matches _xyStep's own exponential val on a 0..1 segment",

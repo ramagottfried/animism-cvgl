@@ -8,6 +8,36 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-13 — `lib.Lookup`: the env solve is bracketed, and the result field is `y`
+
+**`Lookup:at(phase).val` is now `.y`.** A trajectory reads as the `x`/`y` pair it is, and an
+envelope's value is its y; one name for the same thing in both readings. Every consumer in the
+repo is renamed (`test_lookup.lua`, `sequencer_examples.lua`, the `svg-score-player` cues,
+`docs/voice-state-plan.md`); nothing else about the result table changes.
+
+**`_bezierSolveY` is a bracketed Newton (rtsafe), moving together with the UGen's
+`BezierSolveY` in `~/Documents/SuperCollider`'s `BezierCore.hpp`.** The four unrolled,
+unbracketed iterations it ports failed on geometry Illustrator emits routinely: a handle pulled
+straight up gives `x'(0) = 0`, the slope guard turned the first correction into a jump to
+`t = 1`, and the returned value was that segment's *end anchor* -- 1-3 wrong samples per 401 on
+every envelope of a real page, up to 0.19 of a 0-1 range. Because the clipped `t` seeded the
+next sample, a fold in x stalled the solve for 18-40 samples. Now: `f(0) = x0 - target` and
+`f(1) = x3 - target` always straddle zero, so a root is guaranteed inside `[0, 1]`; a Newton
+step that would leave the bracket, or converge slower than bisection, bisects instead; up to 24
+iterations, stopping at a step below 1e-6 in `t`; a target sitting exactly on an anchor is
+pinned to it with the loop skipped, so every segment seam is exact. On a segment whose x
+doubles back with several roots the bracket keeps whichever the sign test leaves on its side --
+deterministic, never stalling, not a promise of continuity across the fold.
+
+`test_lookup.lua` §9b pins it against a double-precision bisection reference: vertical handles
+at either and both ends, a descending segment, and a fold on which every returned `t` is a true
+root with no run of repeated samples. `svg-parse-to-data`'s `test/lookup_checks.js` check 2 now
+asserts its real envelope layer **by value** against that repo's own BezierEnv model (it was a
+hull bound while the solve was wrong), and its three unclamped fixture envelopes render to
+4e-10 (this port) / 4.4e-6 (the float32 UGen) against the drawing at every one of 2001 phases.
+Their PLAN.md row 3 is closed by this; their env control-point clamp, kept only because of the
+stall, is reopened as a decision there.
+
 ## 2026-09-11 — `lib.Lookup` reads a `bezier` table two ways: `path_mode = "env"` or `"xy"`
 
 `Lookup` had one bezier reading, the `BezierEnv` one: pick the segment by cumulative

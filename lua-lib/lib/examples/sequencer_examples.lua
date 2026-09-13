@@ -450,7 +450,7 @@ function M.lookup_modes()
         local out = {}
         for i = 0, 4 do
             local r = lk:at(i / 8) -- 0 .. 0.5, the first segment
-            out[#out + 1] = string.format("%.3f", r.val)
+            out[#out + 1] = string.format("%.3f", r.y)
         end
         print(string.format("[lookup] %s  %s", m.name, table.concat(out, "  ")))
     end
@@ -459,7 +459,7 @@ function M.lookup_modes()
     -- duration table is normalized -- so its `delta` is a RATIO, not a span.
     local bez = Lookup:new{ bezier = { 1, 0, 0, 0.1, 0.9, 0.9, 0.1, 1, 1 } }
     local out = {}
-    for i = 0, 4 do out[#out + 1] = string.format("%.3f", bez:at(i / 4).val) end
+    for i = 0, 4 do out[#out + 1] = string.format("%.3f", bez:at(i / 4).y) end
     print(string.format("[lookup] bezier   %s (mode=%s)",
         table.concat(out, "  "), bez:at(0).mode))
 end
@@ -480,7 +480,7 @@ function M.lookup_from_sequence()
         local ph = i / 4
         local r = lk:at(ph)
         print(string.format("[toXY] phase=%.2f freq=%7.2f seg=%d relPhase=%.2f",
-            ph, r.val, r.stepIndex, r.relPhase))
+            ph, r.y, r.stepIndex, r.relPhase))
     end
 end
 
