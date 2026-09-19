@@ -971,7 +971,9 @@ per read walking forward through ascending `sortedTimes`, instead of O(log n) pe
   resulting `<name>TimeBuf`/`<name>ValBuf` sent to the server matches `toXY`'s output by
   construction. Checked end to end with a real `sc.lua` `M.param(...):expand(...)` call (not just
   read from source): a `reverse()`d `fromSteps` sequence through `toXY(16)` produced the expected
-  `freq_timeBuf`/`freq_valBuf` pair with the `1.001` terminator appended.
+  `freq_timeBuf`/`freq_valBuf` pair with the `1.001` terminator appended. (Since 2026-09-19 the
+  pair is `freq_xBuf`/`freq_yBuf` and the appended point is the `-1` end mark PhraseLookup
+  reads — `CHANGELOG.md`.)
 - [x] `servers/tests/lua/test_sequencer.lua` covers: a known-shape sequence produces the exact
   expected `x`/`y` arrays; a per-segment `_ease` changes the sampled values where expected; the
   three error paths (`n < 2`, zero duration, non-numeric key) fire with a message naming the

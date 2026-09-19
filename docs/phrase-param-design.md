@@ -18,6 +18,12 @@ files, `Env:expand`) is `<base>_offset`, `<base>_scale`, `<base>_timeBuf`,
 the suffix, but the suffix itself stays camelCase. **Use this form.** Update
 any not-yet-migrated code that assumed full snake_case.
 
+> **2026-09-19:** the buffer pair is now `<base>_xBuf` / `<base>_yBuf`, the names
+> `~phraseLib.phrase` gives them since it moved onto the `PhraseLookup` UGen (SC repo
+> `aa2c338`), and the def carries `_cBuf`, `_bezierBuf`, `_stepQueue` per param plus one
+> shared `t_reload`. `Param:expand` sends the first five. The shape below is otherwise as
+> built; see `CHANGELOG.md` 2026-09-19.
+
 ## Three renames
 
 The current single flat namespace (`SeqLib`/`sc_lib`) does three
@@ -85,8 +91,8 @@ Same role `Env:expand` played: returns the flat map of real control names.
   [base.."_offset"] = self.offset,
   [base.."_scale"]  = self.scale,
   [base.."_interp"] = self.interp,      -- omitted if nil
-  [base.."_timeBuf"] = self.env.x,      -- only if self.env present
-  [base.."_valBuf"]  = self.env.y,      -- only if self.env present
+  [base.."_xBuf"] = self.env.x,         -- only if self.env present
+  [base.."_yBuf"] = self.env.y,         -- only if self.env present
 }
 ```
 
@@ -94,6 +100,13 @@ Termination behavior (append a point past `PHASE_TERMINATOR = 1.001` holding
 the last value, done at `:expand()` time not at construction, so that
 manipulating `.env.x` afterward can't silently reintroduce an out-of-range
 scan) carries over from `Env:expand` unchanged.
+
+> **As built, 2026-09-19:** the appended point is an *end mark*, `X_END = -1`, not a
+> hold point — `PhraseLookup` reads the first strict decrease in x as the end of the
+> table and clamps-and-holds `y[last]` itself, so y gets no counterpart. The
+> expand-time placement is unchanged and now also carries the ordering check: an x that
+> decreases anywhere, or starts below 0, is an `error`. With `loop = 1` a table therefore
+> wraps at its last real x rather than at 1.001.
 
 `resample`/`reverse` move to `Param`, operate on `self.env`, and **must
 error clearly** (not silently no-op) if called on a `Param` with no `.env`

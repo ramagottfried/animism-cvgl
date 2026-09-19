@@ -233,7 +233,7 @@ local function phrase_params(spec)
     local fams = {}
     for name, c in pairs(spec) do
         local base = name:match("^(.+)_scale$")
-        if base and spec[base .. "_offset"] and spec[base .. "_valBuf"] then
+        if base and spec[base .. "_offset"] and spec[base .. "_yBuf"] then
             fams[base] = { offset = spec[base .. "_offset"].default, scale = c.default }
         end
     end
@@ -246,7 +246,8 @@ local function buffer_args(spec)
     local bufs = {}
     for name in pairs(spec) do
         if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("_timeBuf$") and not name:match("_valBuf$") then
+            and not name:match("_xBuf$") and not name:match("_yBuf$")
+            and not name:match("_cBuf$") and not name:match("_bezierBuf$") then
             bufs[#bufs + 1] = name
         end
     end
@@ -373,14 +374,14 @@ for _, proj in ipairs(projects) do
                                     -- A key with no "Env" suffix can still be a Param, sent
                                     -- directly (`freq = sc_lib.param{...}`) -- Param:expand
                                     -- uses the key as-is when it has no "Env" to strip, so this
-                                    -- needs the same offset/scale/timeBuf/valBuf family check
+                                    -- needs the same offset/scale/xBuf/yBuf family check
                                     -- as an "Env"-suffixed key, not a literal-arg-name check.
                                     if not base and call.args:find(key .. "%s*=%s*sc_lib%.param") then
                                         base = key
                                     end
                                     local ok_key
                                     if base then
-                                        ok_key = spec[base .. "_timeBuf"] and spec[base .. "_valBuf"]
+                                        ok_key = spec[base .. "_xBuf"] and spec[base .. "_yBuf"]
                                     else
                                         ok_key = spec[key] ~= nil
                                     end
@@ -401,7 +402,7 @@ for _, proj in ipairs(projects) do
                                         if fam.scale ~= 0 and fam.offset == 0
                                             and not sent[base .. "Env"]
                                             and not sent[base .. "_offset"]
-                                            and not sent[base .. "_valBuf"] then
+                                            and not sent[base .. "_yBuf"] then
                                             warn(file .. ":" .. call.def .. ":" .. base
                                                 .. " -- no " .. base .. "Env or " .. base
                                                 .. "_offset sent; reads the null buffer, so it is 0")

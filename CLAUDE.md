@@ -555,10 +555,10 @@ Rules when writing cue code:
   `/b_setn` bypass the pool and its async-alloc protection. The SynthDef key is **`def`**, not
   `name`. Bind the module as `sc_lib` — the global `sc` is the FFI manager it calls into.
 - **A phrase param's offset/scale/envelope go through `sc_lib.param`**, never hand-written
-  `foo_timeBuf`/`foo_valBuf` pairs — an unterminated x table silently plays the previous buffer
-  occupant's envelope:
+  `foo_xBuf`/`foo_yBuf` pairs — an x table with no end mark silently plays the previous buffer
+  occupant's envelope (`Param:expand` appends it, and errors on an x that decreases):
   ```lua
-  args = { freqEnv = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 100} } }  -- -> freq_timeBuf/_valBuf
+  args = { freqEnv = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 100} } }  -- -> freq_xBuf/_yBuf
   ```
   `x`/`y` (under `.env`) are `lib.vector`-metatabled arrays (`p.env.y = p.env.y * 0.8` works);
   beyond that only `:expand`, `:resample(n, ease)` and `:reverse()` — anything richer belongs in

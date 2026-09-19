@@ -8,6 +8,46 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-19 — `sc_lib.param` follows PhraseLookup: `_xBuf`/`_yBuf`, an end mark instead of a hold point
+
+**Breaking, `lib.sc`.** The SC repo's `aa2c338 feat(PhraseLookup)` rebuilt `~phraseLib.phrase` on
+the `PhraseLookup` UGen and renamed every phrase param's buffer controls `<name>_timeBuf` /
+`<name>_valBuf` → `<name>_xBuf` / `<name>_yBuf` (adding `_cBuf`, `_bezierBuf`, `_stepQueue` per
+param and one per-def `t_reload`). `sc.lua` still sent the old names, so the first real run of
+`proj/svg-score-player/score.lua` warned `sinewave has no arg 'amp_timeBuf'` and every envelope
+was dropped. `Param:expand` now emits `_xBuf`/`_yBuf`; `describe`, the spawn-time null-buffer
+warning and `test_cue_args.lua` recognise the eight-control family. The `time_key`/`val_key`
+overrides are unchanged.
+
+**How the x table ends changed with it**, in the UGen and the client together
+(SC repo `c686228`). `PhraseLookup` had read a table's length off the *buffer's* length — the
+whole 128-frame pool slot — so a 3-point envelope played its slot's stale tail (measured: a
+triangle in a slot read 0 at every phase with `loop = 0`; a recycled slot played the previous
+occupant past its last point). Now the table ends at the **first strict decrease in x** (equal x
+is a step). A recycled slot's tail can continue non-decreasingly from the new table's last point,
+so `Param:expand` appends one x frame of `-1` after the data — the end mark — in place of the old
+`1.001` hold point, and y is sent as given. Consequences:
+
+- **`loop = 1` wraps at the last real x**, not at 1.001. An envelope whose x ends at 0.6 loops
+  every 0.6 of the phrase; before, it held its last value to 1.0 and then wrapped. With `loop = 0`
+  nothing changes: the UGen clamps and holds `y[last]`.
+- **A decreasing x is an `error` from `Param:expand`**, naming the param and the two points, and
+  so is a negative first x — the UGen would read the decrease as the end and play the truncated
+  envelope with no report anywhere a cue can see. Checked at expand time, after any `p.env.x`
+  manipulation.
+- **`set_persistent` rewriting an envelope in place sends `t_reload = 1`** in the same `/n_set`:
+  `PhraseLookup` re-reads values live but caches the table's length, so a shorter or longer
+  envelope into a slot the node already owns was invisible until a reload (`resolve_args`, on any
+  Param landing on an owned slot). A tick that only rewrote buffers used to send no `/n_set`.
+- `describe` counts the points the cue wrote (`env 2 pts`, not 3).
+
+`proj/sc-dev/synth_controls.lua` was refreshed to the new names (identical to what the next boot
+writes). `servers/tests/lua/test_sc_param.lua`, `test_cue_args.lua`; the UGen side is
+`ugens/source/PhraseLookup/PhraseLookup_verify.scd` cases 9 and 9b in the SC repo. The bezier
+param form (`_cBuf`) is still `docs/score-to-sound.md` §4.2, not this.
+
+---
+
 ## 2026-09-19 — `lib.SvgScore`: a drawn score becomes synth parameters
 
 **New module.** `SvgScore.load("exported-score"):player{ orch = ORCH, dyn = DYN }` plays an

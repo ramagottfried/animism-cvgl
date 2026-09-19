@@ -229,19 +229,19 @@ end
 -- Param: offset + scale x an optional breakpoint envelope
 --
 -- PhraseLib reads a phrase param as offset/scale plus, when scale wants one, a
--- pair of buffers -- x (phase) and y (value) -- via
--- IndexInBetween.ar(xBuf, phase) -> IndexL.ar(yBuf, index). Two things about
--- that pairing are easy to get wrong by hand, so `Param` makes them structural
--- rather than remembered:
+-- pair of buffers -- x (phase) and y (value) -- via PhraseLookup.ar(phase,
+-- xBuf, yBuf, ...). Two things about that pairing are easy to get wrong by
+-- hand, so `Param` makes them structural rather than remembered:
 --
---   1. IndexInBetween sizes its scan from the buffer's ALLOCATED length, not
---      from how many values were last written to it. A pool slot is 128 frames
---      and /b_setn only writes #data of them, so an x table that stops before
---      the maximum phase leaves the scan reading whatever the slot held
---      before -- on a fresh slot the parameter collapses to 0, on a recycled
---      one it follows the previous occupant's envelope. `Param` appends a
---      terminator past max phase so the scan always stops inside real data.
---      Measured in tests/sc/test_index_in_between.scd.
+--   1. PhraseLookup reads the table's length off its CONTENTS: the table ends
+--      at the first strict decrease in x (equal x is a step). A pool slot is
+--      128 frames and /b_setn only writes #data of them, so past the data the
+--      slot holds whatever it held before -- on a recycled slot the previous
+--      occupant's x, which can continue non-decreasingly from the new table's
+--      last point and would then be played as part of it. `Param` appends one
+--      x frame below every real point (X_END) after the data, so the table
+--      always ends where the data does. Measured in the SC repo's
+--      ugens/source/PhraseLookup/PhraseLookup_verify.scd, case 9b.
 --
 --   2. x and y must reach the server in the SAME bundle, or a swap can be read
 --      as new-x-against-old-y for a control block, which is a wrong lookup
@@ -260,11 +260,10 @@ end
 -- See docs/phrase-param-design.md for the full constructor-shape spec.
 -- ===========================================================================
 
--- Phase is clipped to 0..1 in PhraseLib (makePhasorDriver), so any x value
--- past 1.0 terminates the scan. 1.0 alone is sufficient (verified); the
--- margin costs nothing and avoids relying on a float comparison at the
--- boundary.
-local PHASE_TERMINATOR = 1.001
+-- The end-of-table mark PhraseLookup reads: one x frame strictly below the
+-- point before it. x is a phase and never negative (Param:expand rejects a
+-- negative first point), so -1 is below every real point.
+local X_END = -1
 
 local Param = {}
 Param.__index = Param
@@ -285,7 +284,7 @@ end
 --- base), overridable by giving offset/scale alongside x/y in the same table.
 --- @param spec number|table
 --- @param opts table|nil { time_key = "envX", val_key = "envY" } for synths
----        that do not follow the <name>_timeBuf / <name>_valBuf convention;
+---        that do not follow the <name>_xBuf / <name>_yBuf convention;
 ---        { interp = 0|1|boolean } to set PhraseLib's stepped/linear flag
 ---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
 ---        Sequencer:toXY, which has no opinion on playback interpolation) --
@@ -408,13 +407,16 @@ function Param:reverse()
 end
 
 --- Expands into the five real synth argument names PhraseLib expects.
---- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_timeBuf/
---- amp_valBuf, and a key with no "Env" suffix is used as the prefix directly
+--- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_xBuf/
+--- amp_yBuf, and a key with no "Env" suffix is used as the prefix directly
 --- ("amp" -> the same names). See docs/phrase-param-design.md.
 ---
---- Envelope termination happens HERE, not at construction, so that
---- manipulating x (e.g. `p.env.x = p.env.x * 0.5`) cannot silently rescale
---- the terminator and reintroduce the out-of-range scan.
+--- The x table is checked and closed HERE, not at construction, so that
+--- manipulating x afterwards (e.g. `p.env.x = p.env.x * 0.5`) can neither
+--- rescale the end mark nor slip an out-of-order point past the check. An x
+--- that decreases anywhere is an error, not a warning: PhraseLookup would
+--- read the decrease as the end of the table and play the truncated
+--- envelope with no report anywhere a cue author can see.
 --- @return table map of { [argName] = value }
 function Param:expand(base)
     local prefix = tostring(base):gsub("Env$", "")
@@ -426,18 +428,27 @@ function Param:expand(base)
     if self.interp ~= nil then out[prefix .. "_interp"] = self.interp end
 
     if self.env then
-        local time_key = self.time_key or (prefix .. "_timeBuf")
-        local val_key = self.val_key or (prefix .. "_valBuf")
+        local time_key = self.time_key or (prefix .. "_xBuf")
+        local val_key = self.val_key or (prefix .. "_yBuf")
 
         local n = #self.env.x
         if n > 0 then
             local x, y = {}, {}
             for i = 1, n do x[i], y[i] = self.env.x[i], self.env.y[i] end
 
-            if x[n] < PHASE_TERMINATOR then
-                x[n + 1] = PHASE_TERMINATOR
-                y[n + 1] = y[n] -- hold the last value to the end of the phrase
+            if x[1] < 0 then
+                error(string.format("sc_lib.param '%s': x[1] is %s -- x is a phase and starts at 0",
+                    tostring(base), tostring(x[1])))
             end
+            for i = 2, n do
+                if x[i] < x[i - 1] then
+                    error(string.format(
+                        "sc_lib.param '%s': x must not decrease, but x[%d] = %s < x[%d] = %s",
+                        tostring(base), i, tostring(x[i]), i - 1, tostring(x[i - 1])))
+                end
+            end
+
+            x[n + 1] = X_END -- the end of the table; y needs no counterpart
 
             out[time_key] = x
             out[val_key] = y
@@ -607,10 +618,10 @@ end
 -- never sends -- which for a PhraseLib phrase param is not "leave it alone",
 -- it is an active value, arrived at through three defaults at once:
 --
---   makeXYParam(driver, offset, scale, xBuf, yBuf, interp)
---       value = IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset
+--   makeLookupParam(driver, offset, scale, xBuf, yBuf, ...)
+--       value = PhraseLookup(phase, xBuf, yBuf, ...) * scale + offset
 --
--- With `<name>_valBuf` left at its default of 0, the read hits buffer 0 -- the
+-- With `<name>_yBuf` left at its default of 0, the read hits buffer 0 -- the
 -- 128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
 -- buffer term is 0 and the parameter is pinned at `<name>_offset`'s default,
 -- however elaborate the SynthDef looks. When that default is also 0 the
@@ -628,7 +639,7 @@ end
 --
 -- Reported at spawn only, never from `set_persistent`: `resolve_args` omits a
 -- buffer arg whose pool slot is already claimed, so a live update legitimately
--- carries no valBuf. It is a spawn-time property anyway.
+-- carries no yBuf. It is a spawn-time property anyway.
 -- ---------------------------------------------------------------------------
 
 --- Groups a manifest spec into PhraseLib phrase-param families.
@@ -637,7 +648,7 @@ local function phrase_params(spec)
     local fams = {}
     for name in pairs(spec) do
         local base = name:match("^(.+)_scale$")
-        if base and spec[base .. "_offset"] and spec[base .. "_valBuf"] then
+        if base and spec[base .. "_offset"] and spec[base .. "_yBuf"] then
             fams[base] = {
                 offset = spec[base .. "_offset"].default,
                 scale = spec[name].default,
@@ -655,7 +666,8 @@ local function buffer_args(spec)
     local bufs = {}
     for name in pairs(spec) do
         if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("_timeBuf$") and not name:match("_valBuf$") then
+            and not name:match("_xBuf$") and not name:match("_yBuf$")
+            and not name:match("_cBuf$") and not name:match("_bezierBuf$") then
             bufs[#bufs + 1] = name
         end
     end
@@ -668,10 +680,13 @@ end
 --- also the four `plain_args` must leave out.
 local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
 
---- The suffixes `phrase`/`Param` add to a phrase param's base name. A family is
---- recognised by _offset/_scale/_valBuf (see `phrase_params`), but all five
---- are reported by the family's own line, so all five are consumed by it.
-local FAMILY_SUFFIXES = { "_offset", "_scale", "_timeBuf", "_valBuf", "_interp" }
+--- The suffixes PhraseLib's `phrase` gives a phrase param's base name. A family
+--- is recognised by _offset/_scale/_yBuf (see `phrase_params`), but all eight
+--- are reported by the family's own line, so all eight are consumed by it.
+--- `Param` sends the first five; `_cBuf`/`_bezierBuf`/`_stepQueue` are the
+--- def's, reachable as plain args (docs/score-to-sound.md section 4.2).
+local FAMILY_SUFFIXES = { "_offset", "_scale", "_xBuf", "_yBuf", "_interp",
+    "_cBuf", "_bezierBuf", "_stepQueue" }
 
 --- Everything a SynthDef declares that is none of the above: plain controls
 --- like `t_trig`, `bufPlayer`'s `rate`, or a mode switch you have just added --
@@ -768,7 +783,7 @@ local function check_silent_defaults(def, arg_map)
     for base, fam in pairs(phrase_params(spec)) do
         local scale = arg_map[base .. "_scale"] or fam.scale
         local offset = arg_map[base .. "_offset"] or fam.offset
-        local env = arg_map[base .. "_valBuf"]
+        local env = arg_map[base .. "_yBuf"]
 
         if scale ~= 0 and not env and offset == 0 then
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
@@ -899,7 +914,7 @@ function M.describe(def, args)
         local fam = fams[base]
         local scale = sent[base .. "_scale"] or fam.scale
         local offset = sent[base .. "_offset"] or fam.offset
-        local env = sent[base .. "_valBuf"]
+        local env = sent[base .. "_yBuf"]
         local color, how
 
         -- Scale is tested BEFORE the env, not after. `value = buffer * scale +
@@ -918,7 +933,7 @@ function M.describe(def, args)
                 how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
             end
         elseif env then
-            -- A Param's envelope, or a raw array written straight into the valBuf slot.
+            -- A Param's envelope, or a raw array written straight into the yBuf slot.
             local ys = (M.is_param(env) and env.env and env.env.y) or (type(env) == "table" and env)
             local lo, hi = nil, nil
             if ys and ys[1] then
@@ -1064,24 +1079,35 @@ function M.resolve_args(output, node_id, args, target_map)
     local has_args = false
     local buffers_ok = true
 
+    --- @return boolean rewritten  true when the slot was already this node's
     local function pool(arg_name, data)
         local buf_id, is_new = write_pool_arg(output, node_id, arg_name, data)
         if not buf_id then
             buffers_ok = false
+            return false
         elseif is_new then
             target_map[arg_name] = buf_id
             has_args = true
+            return false
         end
+        return true
     end
+
+    -- A Param's xBuf/yBuf landing on a slot this node ALREADY owns is an
+    -- in-place rewrite under a running PhraseLookup, which re-reads the
+    -- values live but caches the table's LENGTH -- so the same tick fires the
+    -- def's shared `t_reload` (a .tr control, it resets itself), or a shorter
+    -- or longer envelope keeps playing at the old length.
+    local reload = false
 
     for k, v in pairs(flat) do
         if M.is_param(v) then
-            -- offset/scale/interp are scalars; timeBuf/valBuf (only present
-            -- when this Param has an envelope) are the pooled pair, into the
-            -- same bundle.
+            -- offset/scale/interp are scalars; xBuf/yBuf (only present when
+            -- this Param has an envelope) are the pooled pair, into the same
+            -- bundle.
             for arg_name, data in pairs(v:expand(k)) do
                 if type(data) == "table" then
-                    pool(arg_name, data)
+                    if pool(arg_name, data) then reload = true end
                 else
                     target_map[arg_name] = data
                     has_args = true
@@ -1093,6 +1119,11 @@ function M.resolve_args(output, node_id, args, target_map)
             target_map[k] = v
             has_args = true
         end
+    end
+
+    if reload then
+        target_map.t_reload = 1
+        has_args = true
     end
 
     return target_map, has_args, buffers_ok
@@ -1329,9 +1360,10 @@ function M.set_persistent(output, params)
     end
 
     -- Same choke point as spawn. Buffer args reuse the slot this node already
-    -- owns, so a per-frame update is one /b_setn with no new slot and no
-    -- /n_set -- the synth is already pointing at the right bufnum. A tick that
-    -- only rewrites buffer contents therefore sends no /n_set at all.
+    -- owns, so a per-frame update is one /b_setn with no new slot -- the synth
+    -- is already pointing at the right bufnum. A Param rewritten that way
+    -- does add `t_reload = 1` to the /n_set, so PhraseLookup re-reads the
+    -- table's length (see resolve_args); a plain buffer arg sends no /n_set.
     local set_args, has_args = M.resolve_args(output, node_id, params.args)
 
     -- The def is not passed here, but spawn_persistent recorded it against this
@@ -1994,11 +2026,12 @@ end
 
     -- 1. Phrase params, the normal case. sc_lib.phrase(cfg) builds the
     --    shared clock (`dur`) plus every param in `params`, each a
-    --    sc_lib.param(...) expanding to its five real controls
-    --    (<name>_offset/_scale/_timeBuf/_valBuf/_interp), terminated past max
-    --    phase and written into the same bundle. Do not hand-write the
-    --    timeBuf/valBuf pair: see the notes above `Param` for what goes wrong
-    --    if the x table stops short or the two halves arrive separately.
+    --    sc_lib.param(...) expanding to its real controls
+    --    (<name>_offset/_scale/_interp and, with an envelope, _xBuf/_yBuf),
+    --    the x table closed with an end mark and both halves written into the
+    --    same bundle. Do not hand-write the xBuf/yBuf pair: see the notes
+    --    above `Param` for what goes wrong if the x table is left open or the
+    --    two halves arrive separately.
     --    The phrase() result goes in the ARRAY part of args, spliced together
     --    with plain scalar/buffer args -- see "Array-part splicing" above.
     sc_lib.spawn(output, {

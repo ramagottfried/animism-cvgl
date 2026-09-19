@@ -156,19 +156,19 @@ e3.env.y = e3.env.y + 1
 check("y offsets elementwise via lib.vector", arr(e3.env.y), "1.5,2")
 
 -- ---------------------------------------------------------------------------
-print("\n=== expansion and termination ===")
+print("\n=== expansion and the end mark ===")
 -- ---------------------------------------------------------------------------
 
 local short = sc_lib.param({ x = { 0.0, 0.5 }, y = { 12500, 100 } })
 local ex = short:expand("freqEnv")
 check("expands to <name>_offset", ex.freq_offset, 0)
 check("expands to <name>_scale", ex.freq_scale, 1)
-check("expands to <name>_timeBuf", ex.freq_timeBuf ~= nil, true)
-check("expands to <name>_valBuf", ex.freq_valBuf ~= nil, true)
+check("expands to <name>_xBuf", ex.freq_xBuf ~= nil, true)
+check("expands to <name>_yBuf", ex.freq_yBuf ~= nil, true)
 check("no interp key when interp was not given", ex.freq_interp, nil)
-check("x gains a terminator past max phase", arr(ex.freq_timeBuf), "0,0.5,1.001")
-check("y holds its last value at the terminator", arr(ex.freq_valBuf), "12500,100,100")
-check("x and y stay the same length", #ex.freq_timeBuf == #ex.freq_valBuf, true)
+check("x gains the end mark after its last point", arr(ex.freq_xBuf), "0,0.5,-1")
+check("y is sent as given -- the end mark has no counterpart", arr(ex.freq_yBuf), "12500,100")
+check("x is one longer than y", #ex.freq_xBuf == #ex.freq_yBuf + 1, true)
 
 local withInterp = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 }, interp = 0 })
 check("interp key present when given", withInterp:expand("a").a_interp, 0)
@@ -177,19 +177,31 @@ check("interp key present when given", withInterp:expand("a").a_interp, 0)
 local constEx = sc_lib.param(10000):expand("downSamp")
 check("constant expands offset", constEx.downSamp_offset, 10000)
 check("constant expands scale", constEx.downSamp_scale, 0)
-check("constant has no timeBuf/valBuf", constEx.downSamp_timeBuf, nil)
+check("constant has no xBuf/yBuf", constEx.downSamp_xBuf, nil)
 
 local reaching = sc_lib.param({ x = { 0.0, 0.5, 1.0 }, y = { 0.7, 0.5, 0.0 } })
 local ex2 = reaching:expand("ampEnv")
-check("x already at 1.0 still gets the margin", arr(ex2.amp_timeBuf),
-    "0,0.5,1,1.001")
+check("x reaching 1.0 still gets the end mark", arr(ex2.amp_xBuf),
+    "0,0.5,1,-1")
 
-local over = sc_lib.param({ x = { 0.0, 1.001 }, y = { 1, 0 } })
-check("x already past the terminator is left alone",
-    arr(over:expand("ampEnv").amp_timeBuf), "0,1.001")
+-- PhraseLookup reads a decrease in x as the end of the table, so an x that
+-- decreases anywhere would play truncated with no report a cue could see.
+-- expand() refuses it. Equal x is a step and stays legal.
+local stepped = sc_lib.param({ x = { 0, 0.5, 0.5, 1 }, y = { 0, 0, 1, 1 } })
+check("equal adjacent x (a step) is allowed",
+    arr(stepped:expand("aEnv").a_xBuf), "0,0.5,0.5,1,-1")
+local decreasing = sc_lib.param({ x = { 0, 0.6, 0.4, 1 }, y = { 0, 1, 1, 0 } })
+local ok_dec, err_dec = pcall(function() return decreasing:expand("aEnv") end)
+check("a decrease in x is an error", ok_dec, false)
+check("...naming the param and the two points",
+    tostring(err_dec):find("'aEnv'.*x%[3%] = 0%.4 < x%[2%] = 0%.6") ~= nil, true)
+local negative = sc_lib.param({ x = { -0.1, 1 }, y = { 0, 1 } })
+local ok_neg, err_neg = pcall(function() return negative:expand("aEnv") end)
+check("a negative first x is an error", ok_neg, false)
+check("...saying x is a phase", tostring(err_neg):find("phase") ~= nil, true)
 
 check("key without the Env suffix works too",
-    short:expand("freq").freq_timeBuf ~= nil, true)
+    short:expand("freq").freq_xBuf ~= nil, true)
 
 local named = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 } },
     { time_key = "envX", val_key = "envY" })
@@ -207,14 +219,17 @@ local constOptInterp = sc_lib.param({ offset = 5 }, { interp = 0 })
 check("opts.interp also fills in on the constant (no-envelope) shape",
     constOptInterp:expand("a").a_interp, 0)
 
--- Termination must NOT happen at construction, or manipulating x would
--- silently rescale the terminator and reintroduce the out-of-range scan.
+-- The end mark must NOT be added at construction, or manipulating x would
+-- rescale it -- and the ordering check has to see the manipulated x too.
 local manip = sc_lib.param({ x = { 0, 1.0 }, y = { 0, 1 } })
-check("construction does not pre-terminate", arr(manip.env.x), "0,1")
+check("construction does not add the end mark", arr(manip.env.x), "0,1")
 manip.env.x = manip.env.x * 0.5
 check("x can be scaled freely", arr(manip.env.x), "0,0.5")
-check("terminator applied after manipulation",
-    arr(manip:expand("aEnv").a_timeBuf), "0,0.5,1.001")
+check("end mark applied after manipulation",
+    arr(manip:expand("aEnv").a_xBuf), "0,0.5,-1")
+manip.env.x = manip.env.x * -1
+local ok_manip = pcall(function() return manip:expand("aEnv") end)
+check("ordering is checked on the manipulated x", ok_manip, false)
 
 -- ---------------------------------------------------------------------------
 print("\n=== resample/reverse (curves baked client-side) ===")
@@ -255,7 +270,7 @@ local args1 = sc_lib.resolve_args(out, 4001, {
 })
 check("scalar args pass through", args1.freq, 440)
 check("both halves of the pair are pointed at",
-    (args1.amp_timeBuf ~= nil and args1.amp_valBuf ~= nil), true)
+    (args1.amp_xBuf ~= nil and args1.amp_yBuf ~= nil), true)
 check("one env writes two buffers", out:setn_count(), 2)
 check("two slots claimed", sc.claims, 2)
 
@@ -272,7 +287,7 @@ check("re-update claims no new slots", sc.claims, 2)
 -- only the bufnums (already-owned slots) are omitted.
 check("re-update resends offset/scale, not new bufnums",
     args2.amp_offset == 0 and args2.amp_scale == 1
-        and args2.amp_timeBuf == nil and args2.amp_valBuf == nil, true)
+        and args2.amp_xBuf == nil and args2.amp_yBuf == nil, true)
 
 -- A different node gets its own slots.
 sc_lib.resolve_args(newOut(), 4002, {
@@ -305,9 +320,9 @@ check("phrase: dur", ph.dur, 1)
 check("phrase: loop/trig/start/end omitted when not given",
     ph.loop == nil and ph.t_trig == nil and ph.phraseStart == nil and ph.phraseEnd == nil, true)
 check("phrase: a param with an envelope expands its pair",
-    ph.henonFreq_timeBuf ~= nil and ph.henonFreq_valBuf ~= nil, true)
+    ph.henonFreq_xBuf ~= nil and ph.henonFreq_yBuf ~= nil, true)
 check("phrase: a constant param expands offset/scale only",
-    ph.downSamp_offset == 10000 and ph.downSamp_scale == 0 and ph.downSamp_timeBuf == nil, true)
+    ph.downSamp_offset == 10000 and ph.downSamp_scale == 0 and ph.downSamp_xBuf == nil, true)
 
 local phFull = sc_lib.phrase({
     dur = 2, durName = "macroDur", loop = 1, trig = 0, start = 0.1, ["end"] = 0.9,
@@ -375,8 +390,8 @@ check("spawn wrote the pair", out4:setn_count(), 2)
 
 local found_time, found_val = false, false
 for i, a in ipairs(s_new.args) do
-    if a == "freq_timeBuf" then found_time = true end
-    if a == "freq_valBuf" then found_val = true end
+    if a == "freq_xBuf" then found_time = true end
+    if a == "freq_yBuf" then found_val = true end
 end
 check("s_new points at both buffers", found_time and found_val, true)
 
@@ -534,7 +549,7 @@ local function last_warning() return warnings[#warnings] end
 sc_lib.set_synth_controls({
     sineSlider = {
         dur = {}, amp_offset = {},
-        freq_offset = {}, freq_scale = {}, freq_timeBuf = {}, freq_valBuf = {},
+        freq_offset = {}, freq_scale = {}, freq_xBuf = {}, freq_yBuf = {},
         outAmpBuf = {},
     },
 })
@@ -714,14 +729,14 @@ local function three_param_manifest()
             dur = { default = 1 }, loop = { default = 0 },
             -- scale 1 + offset 0: wants a buffer. Unset == hard zero.
             rate_offset = { default = 0 }, rate_scale = { default = 1 },
-            rate_timeBuf = { default = 0 }, rate_valBuf = { default = 0 },
+            rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
             -- scale 0: a deliberate constant. Unset is correct, stay quiet.
             cutoff_offset = { default = 18000 }, cutoff_scale = { default = 0 },
-            cutoff_timeBuf = { default = 0 }, cutoff_valBuf = { default = 0 },
+            cutoff_xBuf = { default = 0 }, cutoff_yBuf = { default = 0 },
             -- scale 1 + non-zero offset: defensible, so no warning (describe
             -- still reports it as pinned).
             gain_offset = { default = 0.5 }, gain_scale = { default = 1 },
-            gain_timeBuf = { default = 0 }, gain_valBuf = { default = 0 },
+            gain_xBuf = { default = 0 }, gain_yBuf = { default = 0 },
             -- Not a phrase family: the output routing map. Unsent means bufnum
             -- 0, the null buffer, so every send amplitude reads 0.
             outAmpBuf = { default = 0 },
@@ -854,11 +869,10 @@ check("describe shows the driver line", dump:find("%[driver%].*dur 0.1") ~= nil,
 three_param_manifest()
 warnings = {}
 sc_lib.describe("noisy", { rateEnv = sc_lib.param({ x = { 0, 1 }, y = { 100, 4000 } }) })
--- 3, not 2: describe reports the TERMINATED array actually sent to the
--- server (x reaches 1.0, so expand() appends a point past PHASE_TERMINATOR
--- holding the last value).
+-- 2 pts: the end mark expand() appends to x has no y, so describe counts
+-- the points the cue wrote.
 check("describe reports an env with its range",
-    table.concat(warnings, "\n"):find("rate%s+env 3 pts, y 100..4000") ~= nil, true)
+    table.concat(warnings, "\n"):find("rate%s+env 2 pts, y 100..4000") ~= nil, true)
 
 -- A control that is neither a phrase family, a buffer arg nor a driver scalar
 -- still has to be listed. It cannot fail the null-buffer way, so it is never
@@ -869,7 +883,7 @@ sc_lib.set_synth_controls({
     noisy = {
         dur = { default = 1 }, loop = { default = 0 },
         rate_offset = { default = 0 }, rate_scale = { default = 0 },
-        rate_timeBuf = { default = 0 }, rate_valBuf = { default = 0 },
+        rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
         rate_interp = { default = 1 },
         outAmpBuf = { default = 0 },
         t_trig = { default = 1 },

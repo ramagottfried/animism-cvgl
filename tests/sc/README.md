@@ -131,7 +131,10 @@ tail. With an unterminated x table, a fresh slot collapses the parameter to 0 an
 a recycled slot follows the *previous* occupant's breakpoints, giving a different
 but entirely plausible envelope. Terminating the x table at 1.0 or 1.001 fixes
 both, which is what `sc_lib.env` does on expansion — these assertions are why it
-has to, not an outstanding bug.
+has to, not an outstanding bug. **Historical since 2026-09-19:** `~phraseLib.phrase` reads
+through the `PhraseLookup` UGen now, which ends the table at the first decrease in x, and
+`Param:expand` appends a `-1` end mark instead of a terminator; the equivalent measurement is
+`PhraseLookup_verify.scd` case 9b in the SC repo.
 
 `test_bsetn_atomicity.scd` — a `/b_setn` does not tear against a UGen reading the
 same buffer, so a pooled slot can be rewritten in place instead of

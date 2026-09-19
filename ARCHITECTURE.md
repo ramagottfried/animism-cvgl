@@ -707,7 +707,7 @@ implementation: `docs/synthdef-watcher-plan.md`.
 
 **An argument you never sent is an active value, not a default left alone.** The mirror image of
 the above, and the more expensive one, because the cue looks complete. A PhraseLib phrase param
-resolves as `IndexL(yBuf, IndexInBetween(xBuf, phase)) * scale + offset`, so with `<name>_valBuf` at
+resolves as `PhraseLookup(phase, xBuf, yBuf, …) * scale + offset`, so with `<name>_yBuf` at
 its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer that
 `ServerFramework allocNullBuffer` pins there — the buffer term is 0, and the param sits at
 `<name>_offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which

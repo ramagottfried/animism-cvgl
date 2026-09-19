@@ -244,7 +244,7 @@ sound. It is sliced over the note's span exactly as the expression BPF is — th
 - the **expression BPF is piecewise linear**, so a slice is **exact**;
 - a **drawn curve is bezier**, so a slice must be **sampled**, because **`sc_lib.param` has no
   bezier form** — its constructor accepts a constant, `offset`/`scale`, or parallel `x`/`y`, and
-  `Param:expand` emits only `_offset`/`_scale`/`_interp`/`_timeBuf`/`_valBuf`. The sample count
+  `Param:expand` emits only `_offset`/`_scale`/`_interp`/`_xBuf`/`_yBuf`. The sample count
   is the player's `curveSamples` (default 16), a fidelity knob only.
 
   Both *ends* of the exact route exist: this repo's `Lookup.lua` performs the packed bezier, and
@@ -276,9 +276,9 @@ the cue**, not a rule of the library:
 
 | | **server** — bake the envelope into the spawn | **Lua** — read the function each tick and set the node |
 | --- | --- | --- |
-| how | leave it in `r.params`; `sc_lib.phrase` sends the whole slice as a `_timeBuf`/`_valBuf` pair | a `hold` handler reads `score:expression(r.inst, beat)` / `score:curve(…)` (or live input) and calls `sc_lib.set_persistent` |
+| how | leave it in `r.params`; `sc_lib.phrase` sends the whole slice as an `_xBuf`/`_yBuf` pair | a `hold` handler reads `score:expression(r.inst, beat)` / `score:curve(…)` (or live input) and calls `sc_lib.set_persistent` |
 | runs on | the server's clock, audio rate, one message | the timer tick, frame rate, one message per tick |
-| needs | a phrase param in the def (`<name>_valBuf` …) | a persistent node, and only a plain control in the def |
+| needs | a phrase param in the def (`<name>_yBuf` …) | a persistent node, and only a plain control in the def |
 | use when | the note's whole shape is known at its onset — the notated case | the def has no phrase param for that arg; the score value is to be **combined with live input**; or the cue wants to intervene mid-note |
 
 The server path is the default because the score is static data and `Voices.phaseAt(v, t)` reads
