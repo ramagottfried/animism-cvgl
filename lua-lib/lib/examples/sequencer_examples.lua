@@ -17,6 +17,7 @@
 --   3. Playing      -- cursors: step triggers, looping, interpolation, one-shots
 --   4. Phrase lang  -- character-driven generative patterns
 --   5. Lookup       -- curves, Bezier, and reporting skipped steps
+--   6. Voices       -- note-on / sustain / note-off over a sequence
 --
 -- Two things to know before reading:
 --
@@ -410,6 +411,7 @@ function M.run_all()
         "play_multiple_cursors", "play_generative", "play_stateless_lookup",
         "phrase_language",
         "lookup_modes", "lookup_from_sequence", "lookup_cursor_steps",
+        "voices_lifetimes", "voices_pool",
     }
     for _, name in ipairs(demos) do
         print("\n-- " .. name .. " --")
@@ -512,6 +514,88 @@ function M.lookup_cursor_steps()
         ease(0.5)))
     print(string.format("[curve] cursor interp=1 accepts 0/1 as well as booleans: interp=%s",
         tostring(cur2.interp)))
+end
+
+
+-- ==========================================================================
+-- 6. VOICES (note-on / sustain / note-off)
+--
+-- A Sequencer is data and a Cursor is a playhead over it; lib.Voices is a
+-- third thing -- the set of members currently SOUNDING. Reach it the way you
+-- reach a cursor:  seq:voices{ cursor = { loop = true } }
+--
+-- :at(t) always returns an array (never nil) of voice records:
+--   state  1 new | 0 sustaining | -1 ended
+--   member the member table; event, t0/t1, dur, phase, age, evIdx/memIdx
+--   data   an empty table made at the 1, handed back untouched on every tick,
+--          and dropped after the -1 -- stash node ids and prebuilt Lookups here
+--
+-- Every voice sees 1 exactly once, then 0 while it sustains, then -1 exactly
+-- once, so a handler needs no guards and cannot leak a node. The array is
+-- grouped -1, then 0, then 1, so a fixed pool can free a slot and reuse it in
+-- one pass. See lib/Voices.lua's header for the wrap/seek/parked rules.
+-- ==========================================================================
+
+-- Why `changed` is not a note-off. An event is a SIMULTANEITY whose members
+-- carry their own durations, independent of the gap to the next event -- so
+-- notes overlap, and the next event arriving says nothing about the previous
+-- one ending. Voices reports each member's own lifetime instead.
+
+function M.voices_lifetimes()
+    local seq = Sequencer:new{ times = {
+        [0.0] = { events = { { note = 60, duration = 0.9 },    -- outlives the next 2 events
+                             { dynamic = "mf" } } },           -- a POINT: no duration
+        [0.3] = { events = { { note = 64, duration = 0.3 } } },
+        [0.6] = { events = { { note = 67, duration = 0.5 } } },
+    } }
+    local voices = seq:voices{}
+
+    local label = { [1] = "on ", [0] = "   ", [-1] = "off" }
+    for t = 0, 1.2, 0.15 do
+        local line = {}
+        for _, v in ipairs(voices:at(t)) do
+            local what = v.member.note or ("dyn:" .. tostring(v.member.dynamic))
+            line[#line + 1] = string.format("%s %s(%.2f)", label[v.state], tostring(what), v.phase)
+        end
+        print(string.format("[voices] t=%.2f  %s", t, table.concat(line, "  ")))
+    end
+    print("[voices] the mf point gets on then off with dur=0; act on the on, ignore the off")
+    print("[voices] note 60 is still sounding while 64 and 67 begin -- `changed` would have")
+    print("[voices] cut it off at t=0.3, which is why lifetimes are a MEMBER-level fact")
+end
+
+-- The dispatch shape a cue actually writes: one loop, three branches, and the
+-- per-voice `data` table standing in for whatever the handler allocated. The
+-- grouping (-1 first) is what lets a fixed pool free and reuse in one pass.
+
+function M.voices_pool()
+    local seq = Sequencer:new{ times = {
+        [0.0] = { events = { { note = 60, duration = 0.35 } } },
+        [0.2] = { events = { { note = 64, duration = 0.35 } } },
+        [0.4] = { events = { { note = 67, duration = 0.3 } }, _dur = 0.2 },   -- crosses the wrap
+    } }  -- _dur on the LAST event is the loop's terminator: 0.6, not 0.4
+    local voices = seq:voices{ cursor = { loop = true } }
+
+    local nextId, freed = 1, 0
+    for t = 0, 1.19, 0.1 do
+        for _, v in ipairs(voices:at(t)) do
+            if v.state == 1 then
+                v.data.node = nextId; nextId = nextId + 1
+                print(string.format("[pool] t=%.2f spawn node=%d note=%d dur=%.2f",
+                    t, v.data.node, v.member.note, v.dur))
+            elseif v.state == -1 then
+                freed = freed + 1
+                print(string.format("[pool] t=%.2f free  node=%d", t, v.data.node))
+            else
+                -- A sustaining voice: drive it, or ignore it if the server
+                -- performs the whole envelope itself. Nothing is required here.
+            end
+        end
+    end
+    print(string.format("[pool] spawned %d, freed %d, still sounding %d",
+        nextId - 1, freed, voices:count()))
+    print("[pool] a note held across the wrap gets its -1 there and a fresh 1 on the new")
+    print("[pool] cycle, so a pool never leaks a slot across a loop boundary")
 end
 
 

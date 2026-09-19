@@ -83,6 +83,7 @@
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")
 local Lookup = require("lib.Lookup")
+local Voices = require("lib.Voices")
 
 ---@class Sequencer
 local Sequencer = {}
@@ -847,8 +848,24 @@ function Cursor:_crossings(idx)
     return lk:crossings(idx)
 end
 
+--- Creates a voice tracker over this sequence: member lifetimes as
+--- 1 = new / 0 = sustaining / -1 = ended, with per-voice phase and a `data`
+--- stash. A Cursor reports which EVENT is active; an event is a simultaneity
+--- whose members carry their own durations, so lifetime is a member-level
+--- fact a Cursor cannot represent. See lib/Voices.lua for the full argument.
+---
+--- The field names it reads (`events`, `duration`, `endTime`) belong to one
+--- exporter, not to this container, so they stay options there rather than
+--- becoming Sequencer vocabulary.
+---@param opts? table See the OPTIONS block in lib/Voices.lua.
+---@return table Voices
+function Sequencer:voices(opts)
+    return Voices:new(self, opts)
+end
+
 Sequencer.Cursor = Cursor
 Sequencer.Lookup = Lookup
+Sequencer.Voices = Voices
 
 
 -- ===========================================================================
