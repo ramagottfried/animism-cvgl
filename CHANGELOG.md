@@ -8,6 +8,38 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-19 — `lib.SvgScore`: a drawn score becomes synth parameters
+
+**New module.** `SvgScore.load("exported-score"):player{ orch = ORCH, dyn = DYN }` plays an
+svg-parse-to-data export through `lib.sc`. The cue holds three decisions — which score, which
+instrument is which synth (`ORCH`: `def`, `send`, `curves`, `amp`, `args`), what the drawn
+dynamics mean (`DYN`) — and the library does the rest: per voice, dynamics and hairpins fold into
+one piecewise-linear expression BPF at load (a hairpin ramps to its drawn tip and the arrival
+holds; a written `cresc.` ends at its `toTime`); a drawn curve on a voice with notes is context
+for them, sliced under its own name as the synth arg; a curve on a voice with no notes is a
+sound of its own. Each note's onset slices what covers it into `sc_lib.param`s and spawns. A
+dynamic that steps mid-note stays a step in the slice (two points at the knot), where
+`score-2.lua` had rendered it as a ramp from the previous knot.
+
+Handlers `{ note = { on=, hold=, off= }, curve = {...} }` on `:player{}` merge per function over
+`SvgScore.handlers` and receive resolved material (`r.inst`, `r.orch`, `r.params`, `r.dur` in
+seconds, `r.key`). **A `hold` handler on a type is what makes that type persistent** — the player
+spawns it with `spawn_persistent` and fills `r.key`, so `hold` can `set_persistent` against the
+baked envelope (a scalar `sc_lib.param(x)` pins, `{ offset, scale = 1 }` shifts), and the default
+`off` frees it if it is still registered at the note's end — the release for a note `hold` kept
+alive; one that ended itself is left alone. `trace = true`
+prints where every param came from at each onset; `SvgScore.spawnArgs(r)` is the args table the
+default spawn sends, for `sc_lib.describe`. `score:expression(inst, beat)`,
+`score:curve(inst, name, beat)`, `sliceExpression`/`sliceCurve` and `resolve(dyn)` are public.
+Design and rejected alternatives: `docs/score-to-sound.md`.
+
+`proj/svg-score-player/score.lua` is the cue (replacing `score-1.lua`/`score-2.lua`);
+`drive.lua` runs it headless with the engine globals stubbed, printing every `/s_new`.
+`servers/tests/lua/test_svgscore.lua` is the resolver test — `luajit`, from the repo root, like
+its siblings. Not yet heard on a booted server.
+
+---
+
 ## 2026-09-13 — `lib.Lookup`: the env solve is bracketed, and the result field is `y`
 
 **`Lookup:at(phase).val` is now `.y`.** A trajectory reads as the `x`/`y` pair it is, and an

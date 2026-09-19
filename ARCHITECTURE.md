@@ -547,6 +547,9 @@ lua-lib/
 ├── cvgl_annotations.lua    # LuaLS type annotations for the C++/FFI surface
 ├── lib/                    # Utility modules
 │   ├── Sequencer.lua       # Time-based event sequences (build / compose / play)
+│   ├── Lookup.lua          # Bezier/breakpoint table reader (mirrors the PhraseLookup UGen)
+│   ├── Voices.lua          # 1/0/-1 voice state over a Sequencer (note-on / sustain / note-off)
+│   ├── SvgScore.lua        # Drawn score (svg-parse-to-data export) -> resolved sc_lib params + player
 │   ├── ScalePlayer.lua     # Pitch-scale helper
 │   ├── RandomWalk.lua      # Stochastic value generator
 │   ├── KeyboardTracker.lua # Keyboard state tracking
