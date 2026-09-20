@@ -5,28 +5,28 @@
 -- are sounding right now, sc_lib says how to spawn and drive a synth; this
 -- resolves the score's differently-scoped sources -- a dynamic that stays in
 -- force, a hairpin that crosses several notes, a curve drawn over a whole
--- stave -- into the args of each note that sits under them.
---
--- The cue decides three things and nothing else: WHICH score, which
--- instrument is WHICH synth (ORCH), and what the drawn dynamics MEAN (DYN).
+-- stave -- into the facts of each note that sits under them. The cue decides
+-- WHICH score and WHICH instrument plays each stave (ORCH); an instrument
+-- definition decides what its notation means (§1 of the doc) -- the library
+-- never spawns and never maps a curve to a synth arg.
 --
 --   local SvgScore = require("lib.SvgScore")
---   local player = SvgScore.load("exported-score"):player{ orch = ORCH, dyn = DYN }
+--   local player = SvgScore.load("exported-score"):player{ orch = ORCH, trace = true }
 --   -- on every "timer" tick:
---   player:tick(output, cueTime, analysis)
+--   player:tick(event, analysis, output, state, cueTime, pieceTime, source)
 --   -- in cue.close:
 --   player:stop(output)
 --
 -- The design, the rejected alternatives and the open items are in
 -- docs/score-to-sound.md; this header only says what the code does.
 --
--- WHAT `load` RESOLVES, ONCE, BEFORE ANYTHING PLAYS
+-- WHAT `resolve(orch)` RESOLVES, ONCE, BEFORE ANYTHING PLAYS
 --
 --   Per voice, dynamics and hairpins compose into ONE piecewise-linear
---   expression BPF over the whole page: a dynamic is a breakpoint, a hairpin
---   says the segment between two of them RAMPS instead of steps, and the
---   ramp's own arrival is a breakpoint in its turn (so the hold after a
---   wedge holds what the wedge arrived at). Reading it:
+--   expression BPF over the whole page, through that instrument's own `dyn`:
+--   a dynamic is a breakpoint, a hairpin says the segment between two of them
+--   RAMPS instead of steps, and the ramp's own arrival is a breakpoint in its
+--   turn (so the hold after a wedge holds what the wedge arrived at). Reading it:
 --
 --     level(t) = a ramp covering t      -> lerp
 --                otherwise              -> the last breakpoint at or before t
@@ -36,11 +36,11 @@
 --   text) has no tip and ends at its `toTime`, the only end it has.
 --
 --   A `curve` member on a voice that also has notes is CONTEXT for them: it
---   is sliced over each note's span under the curve's name, which is the
---   synth arg by convention (`ORCH.<inst>.curves` aliases a page drawn before
---   that convention). A curve on a voice with NO notes is a sound of its own,
---   spawned over the stave's span. `xy` curves have no readout yet and are
---   skipped in both roles, loudly.
+--   is sliced over each note's span under its drawn name, `r.curves.<name>`
+--   -- which synth arg that drives, and at what range, is the instrument's
+--   line, not the library's. A curve on a voice with NO notes is a sound of
+--   its own, spawned over the stave's span, role "standalone". `xy` curves
+--   have no readout yet and are skipped in both roles, loudly.
 --
 -- SLICING
 --
@@ -52,26 +52,19 @@
 --
 -- HANDLERS
 --
---   `:player{ handlers = { note = { on=, hold=, off= }, curve = {...} } }`
---   merges per FUNCTION over `SvgScore.handlers`, so `note = { on = f }`
---   replaces only `on`. Every handler is `(v, r, output, analysis)`: `v` the
---   Voices record, `r` what the player resolved at the member's onset --
---   `inst`, `orch`, `params` (sc_lib.params keyed by synth arg), `dur` in
---   SECONDS, `role` for a curve ("context"|"standalone"|"xy"), and `key` when
---   the voice was spawned persistent. `r.trace` lists where each param came
---   from; `trace = true` prints it at every onset.
+--   Every ORCH entry is a plain instrument definition: `dyn` (required),
+--   `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
+--   `(v, r, tick)` -- `v` the Voices record, `r` what the player resolved at
+--   the member's onset (`inst`, `orch`, `member`, `role`, `midi`, `dur`
+--   seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
+--   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
+--   the entry is what makes that instrument's voices PERSISTENT: the player
+--   spawns with a filled `r.key`, so `hold` can set_persistent against it.
+--   `SvgScore.defaultOff` -- releases a persistent voice still registered --
+--   is the only default, used when the entry has no `off` of its own.
 --
---   A `hold` handler on a type is what makes that type PERSISTENT: the player
---   spawns it with spawn_persistent and fills `r.key`, so `hold` can
---   set_persistent against it. No second flag. The default `off` frees a
---   persistent voice that is still registered -- the release for a note a
---   `hold` kept alive past its baked `dur`; one that ended itself has had its
---   key reclaimed on /n_end and is left alone. Override `off` for a tail
---   (`sc_lib.release`, a fade) when a hard free is wrong for the instrument.
---
---   `dynamic`, `hairpin`, `slur`, `rest` and a context `curve` are consumed
---   at load or carry no sound; they have no default handler, but a cue may
---   attach one to trace what was authored where.
+--   `dynamic`, `hairpin`, `slur`, `rest` and a context `curve` never reach an
+--   instrument; they are consumed at load or carry no sound of their own.
 
 local Sequencer = require("lib.Sequencer")
 local Lookup    = Sequencer.Lookup
@@ -102,10 +95,10 @@ local function lerp(a, b, t) return a + (b - a) * t end
 -- ---------------------------------------------------------------------------
 
 --- Wraps an already-loaded stream. `info.bpm` (or `info.tempo.bpm`, the
---- sidecar's own shape) is the page tempo; `dyn` may be given here or later
+--- sidecar's own shape) is the page tempo; `orch` may be given here or later
 --- through :player{} / :resolve().
 ---@param stream table the flat time-ordered export
----@param info table { bpm = , dyn = }
+---@param info table { bpm = , orch = }
 ---@return table SvgScore
 function SvgScore.new(stream, info)
     info = info or {}
@@ -122,11 +115,12 @@ function SvgScore.new(stream, info)
         standaloneCurves = {}, -- [inst][name] = { t0=, duration=, lk= }
         notesByInstrument = {},
         instruments = {},      -- every instrument that appears, in first-seen order
-        dyn = nil,
+        orch = nil,
+        defaultLevel = {},     -- [inst] = dyn.mf
         resolved = false,
     }, SvgScore)
     self:scan()
-    if info.dyn then self:resolve(info.dyn) end
+    if info.orch then self:resolve(info.orch) end
     return self
 end
 
@@ -134,7 +128,7 @@ end
 --- (a cue's own directory is on it). Both are un-cached first, so a re-export
 --- is picked up by the cue reload that follows it.
 ---@param name string module name of the export, without ".lua"
----@param info? table overrides for SvgScore.new: { bpm = , dyn = }
+---@param info? table overrides for SvgScore.new: { bpm = , orch = }
 ---@return table SvgScore
 function SvgScore.load(name, info)
     package.loaded[name] = nil
@@ -181,7 +175,8 @@ function SvgScore:scan()
     end
 
     -- Pass B: expression breakpoints and ramps (values still the authored
-    -- strings; :resolve() maps them through DYN), and curve classification.
+    -- strings; :resolve() maps them through each instrument's dyn), and
+    -- curve classification.
     for _, group in ipairs(self.stream) do
         local t = group.time
         for _, m in ipairs(group.events) do
@@ -221,60 +216,67 @@ function SvgScore:scan()
     end
 end
 
---- Maps the authored dynamic strings through `dyn`, resolves every ramp's
---- numeric endpoints, and adds each ramp's arrival as a breakpoint. Called by
---- :player{}; public so the resolver can be read without a player.
----@param dyn table { ppp = 0.05, ..., mf = 0.5, ... } -- `mf` is the default level
+--- Maps each instrument's authored dynamic strings through its own
+--- `orch[inst].dyn`, resolves every ramp's numeric endpoints, and adds each
+--- ramp's arrival as a breakpoint. Called by :player{}; public so the level
+--- functions can be read with no player.
+---@param orch table instrument -> { dyn = { ppp = 0.05, ..., mf = 0.5, ... }, ... } -- `dyn.mf` is the default level
 ---@return table self
-function SvgScore:resolve(dyn)
-    if dyn == nil then error("[SvgScore] resolve needs a dyn table", 2) end
-    if dyn.mf == nil then
-        warn("dyn has no `mf`; a note under nothing authored reads 0.5")
-    end
-    self.dyn = dyn
-    self.defaultLevel = dyn.mf or 0.5
+function SvgScore:resolve(orch)
+    if orch == nil then error("[SvgScore] resolve needs an orch table", 2) end
+    self.orch = orch
 
     -- The plain HOLD reading: the last breakpoint at or before t, ramps
     -- ignored. A ramp's missing endpoint falls back to this; using the full
     -- level() there would have the endpoint depend on itself.
-    local function holdLevel(bps, t)
+    local function holdLevel(inst, bps, t)
         local y
         for _, b in ipairs(bps) do
             if b.t <= t + EPS then if b.y ~= nil then y = b.y end else break end
         end
-        return y or self.defaultLevel
+        return y or self.defaultLevel[inst] or 0.5
     end
 
+    -- An instrument with no orch entry keeps y = nil on its breakpoints, and
+    -- every reader falls back to 0.5.
     for inst, e in pairs(self.expr) do
-        -- Drop the arrival breakpoints of a previous resolve, keep the authored ones.
-        local authored = {}
-        for _, b in ipairs(e.breakpoints) do
-            if b.value ~= nil then
-                b.y = dyn[b.value]
-                if b.y == nil then
-                    warn(("dynamic '%s' (%s at %.3f) not in dyn -- ignored"):format(
-                        tostring(b.value), inst, b.t))
+        local dyn = orch[inst] and orch[inst].dyn
+        if dyn ~= nil then
+            if dyn.mf == nil then
+                warn(("%s: dyn has no `mf`; a note under nothing authored reads 0.5"):format(inst))
+            end
+            self.defaultLevel[inst] = dyn.mf or 0.5
+
+            -- Drop the arrival breakpoints of a previous resolve, keep the authored ones.
+            local authored = {}
+            for _, b in ipairs(e.breakpoints) do
+                if b.value ~= nil then
+                    b.y = dyn[b.value]
+                    if b.y == nil then
+                        warn(("dynamic '%s' (%s at %.3f) not in dyn -- ignored"):format(
+                            tostring(b.value), inst, b.t))
+                    end
+                    authored[#authored + 1] = b -- a nil y is skipped by every reader
                 end
-                authored[#authored + 1] = b -- a nil y is skipped by every reader
             end
-        end
-        for _, r in ipairs(e.ramps) do
-            r.y0 = (r.from and dyn[r.from]) or holdLevel(authored, r.t0)
-            r.y1 = (r.to and dyn[r.to]) or holdLevel(authored, r.t1)
-            if r.from and dyn[r.from] == nil then
-                warn(("hairpin from '%s' (%s at %.3f) not in dyn -- using the held level"):format(
-                    r.from, inst, r.t0))
+            for _, r in ipairs(e.ramps) do
+                r.y0 = (r.from and dyn[r.from]) or holdLevel(inst, authored, r.t0)
+                r.y1 = (r.to and dyn[r.to]) or holdLevel(inst, authored, r.t1)
+                if r.from and dyn[r.from] == nil then
+                    warn(("hairpin from '%s' (%s at %.3f) not in dyn -- using the held level"):format(
+                        r.from, inst, r.t0))
+                end
+                if r.to and dyn[r.to] == nil then
+                    warn(("hairpin to '%s' (%s at %.3f) not in dyn -- using the held level"):format(
+                        r.to, inst, r.t0))
+                end
             end
-            if r.to and dyn[r.to] == nil then
-                warn(("hairpin to '%s' (%s at %.3f) not in dyn -- using the held level"):format(
-                    r.to, inst, r.t0))
+            for _, r in ipairs(e.ramps) do
+                authored[#authored + 1] = { t = r.t1, y = r.y1, arrival = true }
             end
+            table.sort(authored, function(a, b) return a.t < b.t end)
+            e.breakpoints = authored
         end
-        for _, r in ipairs(e.ramps) do
-            authored[#authored + 1] = { t = r.t1, y = r.y1, arrival = true }
-        end
-        table.sort(authored, function(a, b) return a.t < b.t end)
-        e.breakpoints = authored
     end
     self.resolved = true
     return self
@@ -282,23 +284,22 @@ end
 
 local function assertResolved(self, what)
     if not self.resolved then
-        error(("[SvgScore] %s needs the expression BPF resolved: give `dyn` to :player{} or call :resolve(dyn)"):format(what), 3)
+        error(("[SvgScore] %s needs the expression BPF resolved: give `orch` to :player{} or call :resolve(orch)"):format(what), 3)
     end
 end
 
 -- ---------------------------------------------------------------------------
--- Reading
+-- Reading. Every public reader takes SCORE SECONDS; storage stays in beats.
 -- ---------------------------------------------------------------------------
 
+local function toBeat(self, s) return s * self.bpm / 60 end
+
 --- The expression level of `inst` at beat `t`: a covering ramp, else the last
---- breakpoint at or before t, else dyn.mf.
----@param inst string
----@param t number beats
----@return number
-function SvgScore:expression(inst, t)
-    assertResolved(self, "expression")
+--- breakpoint at or before t, else dyn.mf (or 0.5 with no orch entry).
+local function expressionAtBeat(self, inst, t)
     local e = self.expr[inst]
-    if not e then return self.defaultLevel end
+    local dyn = self.orch and self.orch[inst] and self.orch[inst].dyn
+    if not e or not dyn then return self.defaultLevel[inst] or 0.5 end
     for _, r in ipairs(e.ramps) do
         if t >= r.t0 - EPS and t <= r.t1 + EPS then
             if r.t1 > r.t0 then return lerp(r.y0, r.y1, (t - r.t0) / (r.t1 - r.t0)) end
@@ -309,7 +310,16 @@ function SvgScore:expression(inst, t)
     for _, b in ipairs(e.breakpoints) do
         if b.t <= t + EPS then if b.y ~= nil then y = b.y end else break end
     end
-    return y or self.defaultLevel
+    return y or self.defaultLevel[inst] or 0.5
+end
+
+--- The expression level of `inst` at score second `t`.
+---@param inst string
+---@param t number score seconds
+---@return number
+function SvgScore:expression(inst, t)
+    assertResolved(self, "expression")
+    return expressionAtBeat(self, inst, toBeat(self, t))
 end
 
 local function findCurve(self, inst, name)
@@ -320,45 +330,51 @@ local function findCurve(self, inst, name)
     return nil
 end
 
---- The drawn curve `name` on `inst` read at beat `t`, or nil outside its
---- stave (no clamped edge value pretending to be a reading).
+--- The drawn curve `name` on `inst` read at score second `t`, or nil outside
+--- its stave (no clamped edge value pretending to be a reading).
 ---@param inst string
 ---@param name string the curve's exported name
----@param t number beats
+---@param t number score seconds
 ---@return number|nil
 function SvgScore:curve(inst, name, t)
     local c = findCurve(self, inst, name)
     if not c or c.duration <= 0 then return nil end
-    if t < c.t0 - EPS or t > c.t0 + c.duration + EPS then return nil end
-    local phase = (t - c.t0) / c.duration
+    local beat = toBeat(self, t)
+    if beat < c.t0 - EPS or beat > c.t0 + c.duration + EPS then return nil end
+    local phase = (beat - c.t0) / c.duration
     if phase < 0 then phase = 0 elseif phase > 1 then phase = 1 end
     return c.lk:at(phase).y
 end
 
---- EXACT slice of the expression BPF over [t0, t1]: the endpoints plus every
---- knot strictly inside, at their true phases. Flat within epsilon -> a
---- scalar param. Returns the param and a one-line trace of what it holds.
+--- EXACT slice of the expression BPF over score seconds [t0, t1]: the
+--- endpoints plus every knot strictly inside, at their true phases. Flat
+--- within epsilon -> a scalar param. Returns the param and a one-line trace
+--- of what it holds.
+---@param inst string
+---@param t0 number score seconds
+---@param t1 number score seconds
 ---@return table sc_lib.param, string trace
 function SvgScore:sliceExpression(inst, t0, t1)
     assertResolved(self, "sliceExpression")
+    local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
     local e = self.expr[inst]
     local xs, ys = {}, {}
-    local span = (t1 > t0) and (t1 - t0) or 0
+    local span = (bt1 > bt0) and (bt1 - bt0) or 0
 
     local function push(t, y)
-        xs[#xs + 1] = (span > 0) and ((t - t0) / span) or 0
+        xs[#xs + 1] = (span > 0) and ((t - bt0) / span) or 0
         ys[#ys + 1] = y
     end
 
-    push(t0, self:expression(inst, t0))
+    push(bt0, expressionAtBeat(self, inst, bt0))
     if e and span > 0 then
         local knots = {}
         for _, b in ipairs(e.breakpoints) do
-            if b.t > t0 + EPS and b.t < t1 - EPS then knots[#knots + 1] = b.t end
+            if b.t > bt0 + EPS and b.t < bt1 - EPS then knots[#knots + 1] = b.t end
         end
         for _, r in ipairs(e.ramps) do
-            if r.t0 > t0 + EPS and r.t0 < t1 - EPS then knots[#knots + 1] = r.t0 end
-            if r.t1 > t0 + EPS and r.t1 < t1 - EPS then knots[#knots + 1] = r.t1 end
+            if r.t0 > bt0 + EPS and r.t0 < bt1 - EPS then knots[#knots + 1] = r.t0 end
+            if r.t1 > bt0 + EPS and r.t1 < bt1 - EPS then knots[#knots + 1] = r.t1 end
         end
         table.sort(knots)
         local last
@@ -367,14 +383,14 @@ function SvgScore:sliceExpression(inst, t0, t1)
                 -- A dynamic STEPS: where the level just before the knot
                 -- differs from the level at it, both go in, so the step
                 -- stays a step rather than a ramp from the previous knot.
-                local before, at = self:expression(inst, t - STEP), self:expression(inst, t)
+                local before, at = expressionAtBeat(self, inst, t - STEP), expressionAtBeat(self, inst, t)
                 if math.abs(at - before) > 1e-6 then push(t - STEP, before) end
                 push(t, at)
                 last = t
             end
         end
     end
-    push(t1, self:expression(inst, t1))
+    push(bt1, expressionAtBeat(self, inst, bt1))
 
     local ymin, ymax = ys[1], ys[1]
     for _, y in ipairs(ys) do
@@ -388,87 +404,78 @@ function SvgScore:sliceExpression(inst, t0, t1)
            ("expr %.2f..%.2f (%d pts)"):format(ymin, ymax, #ys)
 end
 
---- SAMPLED slice of curve `name` over the note span [t0, t1], `samples`
---- intervals across the overlap with the curve's stave. Returns nil when
---- they do not overlap at all.
+--- SAMPLED slice of curve `name` over the note span [t0, t1] (score
+--- seconds), `samples` intervals across the overlap with the curve's stave.
+--- Returns nil when they do not overlap at all.
+---@param inst string
+---@param name string
+---@param t0 number score seconds
+---@param t1 number score seconds
+---@param samples number|nil
 ---@return table|nil sc_lib.param, string|nil trace
 function SvgScore:sliceCurve(inst, name, t0, t1, samples)
     local c = findCurve(self, inst, name)
     if not c or c.duration <= 0 then return nil end
+    local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
     samples = samples or 16
     local staveT1 = c.t0 + c.duration
-    local lo, hi = math.max(t0, c.t0), math.min(t1, staveT1)
+    local lo, hi = math.max(bt0, c.t0), math.min(bt1, staveT1)
     if hi <= lo then return nil end
 
-    local span = (t1 > t0) and (t1 - t0) or 0
+    local span = (bt1 > bt0) and (bt1 - bt0) or 0
     local xs, ys = {}, {}
     for i = 0, samples do
         local t = lo + (hi - lo) * (i / samples)
         local phase = (t - c.t0) / c.duration
         if phase < 0 then phase = 0 elseif phase > 1 then phase = 1 end
-        xs[#xs + 1] = (span > 0) and ((t - t0) / span) or 0
+        xs[#xs + 1] = (span > 0) and ((t - bt0) / span) or 0
         ys[#ys + 1] = c.lk:at(phase).y
     end
     return sc_lib.param({ x = xs, y = ys }),
            ("curve %s (sampled %d)"):format(name, #ys)
 end
 
--- ---------------------------------------------------------------------------
--- Default handlers. Short and exported: the override idiom is copy, then edit,
--- or call one from inside an override after adjusting `r.params`.
--- ---------------------------------------------------------------------------
-
---- The args table the default spawn sends for a resolved `r`: the phrase
---- (dur + params), the ORCH entry's `send` as outAmpBuf, and its `args`
---- merged in. Hand it to sc_lib.describe(r.orch.def, SvgScore.spawnArgs(r))
---- to see the whole payload.
-function SvgScore.spawnArgs(r)
-    local o = r.orch
-    local args = { sc_lib.phrase{ dur = r.dur, params = r.params } }
-    for k, v in pairs(o.args or {}) do args[k] = v end
-    if o.send then
-        local mixed = sc_lib.mix(o.send)
-        if next(mixed) ~= nil then args.outAmpBuf = mixed end
+--- The authored marks and hairpins over score seconds [t0, t1], symbolic:
+--- `{ t =, value = }` for a mark, `{ t0 =, t1 =, from =, to = }` for a
+--- hairpin (t1 the resolved endTime/toTime) -- times in score seconds, a
+--- flat list sorted by time.
+---@param inst string
+---@param t0 number score seconds
+---@param t1 number score seconds
+---@return table
+function SvgScore:dynamics(inst, t0, t1)
+    local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
+    local out = {}
+    local e = self.expr[inst]
+    if not e then return out end
+    for _, b in ipairs(e.breakpoints) do
+        if b.value ~= nil and b.t >= bt0 - EPS and b.t <= bt1 + EPS then
+            out[#out + 1] = { t = b.t * 60 / self.bpm, value = b.value }
+        end
     end
-    return args
+    for _, r in ipairs(e.ramps) do
+        if r.t1 >= bt0 - EPS and r.t0 <= bt1 + EPS then
+            out[#out + 1] = { t0 = r.t0 * 60 / self.bpm, t1 = r.t1 * 60 / self.bpm, from = r.from, to = r.to }
+        end
+    end
+    table.sort(out, function(a, b) return (a.t or a.t0) < (b.t or b.t0) end)
+    return out
 end
 
-local function spawnResolved(v, r, output)
-    if not r.orch or not r.params then return end
-    local params = { def = r.orch.def, args = SvgScore.spawnArgs(r) }
-    if r.key then
-        params.key = r.key
-        v.data.node = sc_lib.spawn_persistent(output, params)
-    else
-        v.data.node = sc_lib.spawn(output, params)
-    end
-end
+-- ---------------------------------------------------------------------------
+-- The only default handler: releases a persistent voice whose key is still
+-- registered. A note that ended itself has had its key reclaimed on /n_end
+-- and is left alone; a transient voice never carries a key at all.
+-- ---------------------------------------------------------------------------
 
--- A persistent voice is the realtime one, and its `hold` may have kept it
--- alive past the baked `dur` (a longer dur set live, a looping def) -- so its
--- -1 is the release. A key the engine has already cleared on /n_end means the
--- node ended itself, and there is nothing to free. A transient voice always
--- ends itself.
-local function releaseResolved(v, r, output)
+--- The default `off`: releases a persistent voice by `r.key`, if any and
+--- still registered. An instrument overrides `off` for a tail
+--- (`sc_lib.release`, a fade) when a hard free is wrong for it.
+function SvgScore.defaultOff(v, r, tick)
     if not r or not r.key then return end
     local id = sc:persistentID(r.key, false)
-    if id and id >= 0 then sc_lib.kill(output, r.key) end
+    if id and id >= 0 then sc_lib.kill(tick.output, r.key) end
 end
-
-SvgScore.handlers = {
-    note = {
-        on  = function(v, r, output) spawnResolved(v, r, output) end,
-        off = function(v, r, output) releaseResolved(v, r, output) end,
-    },
-    -- Only a STANDALONE curve is a sound; a context curve was consumed into
-    -- the notes on its voice at load.
-    curve = {
-        on = function(v, r, output)
-            if r.role == "standalone" then spawnResolved(v, r, output) end
-        end,
-        off = function(v, r, output) releaseResolved(v, r, output) end,
-    },
-}
 
 -- ---------------------------------------------------------------------------
 -- The player
@@ -477,45 +484,33 @@ SvgScore.handlers = {
 local Player = {}
 Player.__index = Player
 
-local function mergeHandlers(defaults, overrides)
-    local out = {}
-    for typ, h in pairs(defaults) do
-        out[typ] = { on = h.on, hold = h.hold, off = h.off }
-    end
-    for typ, h in pairs(overrides or {}) do
-        out[typ] = out[typ] or {}
-        for _, k in ipairs({ "on", "hold", "off" }) do
-            if h[k] ~= nil then out[typ][k] = h[k] end
-        end
-    end
-    return out
-end
-
 --- Builds a player over this score.
 ---@param opts table
----   orch          table   instrument -> { def=, send=, curves=, amp=, args=, ... } (required)
----   dyn           table   dynamic string -> level (required unless already resolved)
----   handlers      table   per-type { on=, hold=, off= } overrides, merged per function
----   trace         bool    print one line per onset naming each param's source
+---   orch          table   instrument -> { dyn=, on=, hold=?, off=? } (required)
+---   trace         bool    print one line per onset naming each fact's source
 ---   curveSamples  number  intervals per sampled curve slice (16)
----   start         number  beat the cue's t=0 maps to (0)
 ---   catchUp       bool    fire spans the playhead has already passed (false)
 ---   loop          bool    loop the cursor (false)
 ---@return table Player
 function SvgScore:player(opts)
     opts = opts or {}
-    if opts.dyn then self:resolve(opts.dyn) end
-    assertResolved(self, "player")
     if opts.orch == nil then error("[SvgScore] player needs `orch`", 2) end
+    for name, entry in pairs(opts.orch) do
+        if type(entry.dyn) ~= "table" then
+            error(("[SvgScore] instrument '%s' needs a `dyn` table"):format(name), 2)
+        end
+        if type(entry.on) ~= "function" then
+            error(("[SvgScore] instrument '%s' needs an `on` handler"):format(name), 2)
+        end
+    end
+    self:resolve(opts.orch)
 
     local seq = Sequencer:new():from_array(self.stream, "time")
     local p = setmetatable({
         score = self,
         orch = opts.orch,
-        handlers = mergeHandlers(SvgScore.handlers, opts.handlers),
         trace = opts.trace or false,
         curveSamples = opts.curveSamples or 16,
-        start = opts.start or 0,
         seq = seq,
         voices = seq:voices{
             catchUp = opts.catchUp or false,
@@ -534,14 +529,11 @@ function SvgScore:player(opts)
         end
     end
     if p.trace then
-        say(("%s: %d events, %d members, %.3f beats @ %g bpm = %.1fs; start=%.3f catchUp=%s loop=%s"):format(
+        say(("%s: %d events, %d members, %.3f beats @ %g bpm = %.1fs; catchUp=%s loop=%s"):format(
             self.name or "score", #seq.sortedTimes, #p.voices.spans, seq:duration(), self.bpm,
-            seq:duration() * 60 / self.bpm, p.start, tostring(opts.catchUp or false), tostring(opts.loop or false)))
+            seq:duration() * 60 / self.bpm, tostring(opts.catchUp or false), tostring(opts.loop or false)))
         for inst, byName in pairs(self.contextCurves) do
-            for name in pairs(byName) do
-                local o = p.orch[inst]
-                say(("context curve    %-4s %-10s -> %s"):format(inst, name, (o and o.curves and o.curves[name]) or name))
-            end
+            for name in pairs(byName) do say(("context curve    %-4s %s"):format(inst, name)) end
         end
         for inst, byName in pairs(self.standaloneCurves) do
             for name in pairs(byName) do say(("standalone curve %-4s %s"):format(inst, name)) end
@@ -556,68 +548,67 @@ local function warnOnce(p, key, msg)
     warn(msg)
 end
 
---- Resolves a member at its onset into `r`. Only a note and a standalone
---- curve get `params`/`dur`; everything else gets `inst`/`orch` alone.
+--- Resolves a member at its onset into `r` (docs/score-to-sound.md §1.3).
+--- Only a note or a standalone curve, on an instrument with an ORCH entry,
+--- produces one; everything else (a dynamic, hairpin, slur, rest, context
+--- curve, xy curve, or an instrument with no entry) returns nil.
 function Player:resolve(v)
     local m = v.member
     local score = self.score
     local inst = m.instrument
     local o = self.orch[inst]
-    local r = { inst = inst, orch = o, member = m, trace = {} }
+    if not o then return nil end
 
-    if m.type == "curve" then
+    local trace = {}
+    local role
+    if m.type == "note" then
+        role = "note"
+    elseif m.type == "curve" then
         local mode = m.lookup and m.lookup.path_mode
-        if mode == "xy" then r.role = "xy"; return r end
-        r.role = score.notesByInstrument[inst] and "context" or "standalone"
-        if r.role == "context" or not o then return r end
-    elseif m.type ~= "note" then
-        return r
-    elseif not o then
-        return r
+        if mode == "xy" then return nil end
+        if score.notesByInstrument[inst] then return nil end -- context curve: consumed by its notes
+        role = "standalone"
+    else
+        return nil
     end
 
-    r.params = {}
-    r.dur = v.dur * 60 / score.bpm
-    local aliases = o.curves or {}
+    local t0s, t1s = v.t0 * 60 / score.bpm, v.t1 * 60 / score.bpm
+    local r = { inst = inst, orch = o, member = m, role = role, midi = m.midi,
+                dur = v.dur * 60 / score.bpm, score = score, trace = trace }
 
-    if m.type == "note" then
-        if m.midi ~= nil then
-            r.params.freq = sc_lib.param(m.midi)
-            r.trace[#r.trace + 1] = ("freq <- midi %.2f"):format(m.midi)
-        else
-            warnOnce(self, "nomidi:" .. inst, ("%s has notes without midi -- freq not set"):format(inst))
-        end
-        local amp, how = score:sliceExpression(inst, v.t0, v.t1)
-        r.params.amp = amp
-        r.trace[#r.trace + 1] = "amp <- " .. how
+    if role == "note" and m.midi == nil then
+        warnOnce(self, "nomidi:" .. inst, ("%s has notes without midi"):format(inst))
+    end
+
+    local expr, how = score:sliceExpression(inst, t0s, t1s)
+    r.expr = expr
+    trace[#trace + 1] = "expr <- " .. how:gsub("^expr%s+", "")
+
+    r.dynamics = score:dynamics(inst, t0s, t1s)
+
+    r.curves = {}
+    local curveTrace = {}
+    if role == "note" then
         for name in pairs(score.contextCurves[inst] or {}) do
-            local arg = aliases[name] or name
-            local p, how2 = score:sliceCurve(inst, name, v.t0, v.t1, self.curveSamples)
+            local p, how2 = score:sliceCurve(inst, name, t0s, t1s, self.curveSamples)
             if p then
-                r.params[arg] = p
-                r.trace[#r.trace + 1] = arg .. " <- " .. how2
+                r.curves[name] = p
+                curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")
             end
         end
     else -- standalone curve
-        local arg = aliases[m.name] or m.name
-        local p, how = score:sliceCurve(inst, m.name, v.t0, v.t1, self.curveSamples)
+        local p, how2 = score:sliceCurve(inst, m.name, t0s, t1s, self.curveSamples)
         if p then
-            r.params[arg] = p
-            r.trace[#r.trace + 1] = arg .. " <- " .. how
-        end
-        if o.amp ~= nil then
-            r.params.amp = sc_lib.param(o.amp)
-            r.trace[#r.trace + 1] = ("amp <- orch.amp %.2f"):format(o.amp)
-        else
-            local amp, how2 = score:sliceExpression(inst, v.t0, v.t1)
-            r.params.amp = amp
-            r.trace[#r.trace + 1] = "amp <- " .. how2
+            r.curves[m.name] = p
+            curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")
         end
     end
+    if #curveTrace > 0 then
+        trace[#trace + 1] = "curves: " .. table.concat(curveTrace, ", ")
+    end
 
-    -- A `hold` handler on this type is the persistence switch.
-    local h = self.handlers[m.type]
-    if h and h.hold then
+    -- A `hold` on the entry is the persistence switch.
+    if o.hold ~= nil then
         self.nextKey = self.nextKey + 1
         r.key = ("%s.%s.%d"):format(inst, m.type, self.nextKey)
     end
@@ -630,40 +621,52 @@ local function traceLine(v, r)
     if m.type == "note" then
         head = ("on   %-4s midi=%-7s dur=%.3fs"):format(r.inst, tostring(m.midi), r.dur)
     else
-        head = ("on   %-4s %s %-10s dur=%.3fs"):format(r.inst, m.type, tostring(m.name), r.dur)
+        head = ("on   %-4s curve %-10s dur=%.3fs"):format(r.inst, tostring(m.name), r.dur)
     end
     if r.key then head = head .. "  key=" .. r.key end
     say(head .. "  " .. table.concat(r.trace, "  "))
 end
 
---- One tick: converts cue time to beats, asks Voices, resolves each onset,
---- dispatches on/hold/off.
+--- One tick: mirrors cue.update argument for argument. Builds the `tick`
+--- table once, converts scoreTime to a beat, asks Voices, resolves each
+--- onset, dispatches on/hold/off through the member's instrument.
+---@param event any
+---@param analysis any
 ---@param output userdata|nil the MapOSC bundle
----@param cueTime number seconds since the cue began
----@param analysis any handed through to every handler
-function Player:tick(output, cueTime, analysis)
-    local beat = self.start + cueTime * self.score.bpm / 60
+---@param state any
+---@param scoreTime number seconds -- whatever the cue passes; not necessarily cueTime
+---@param pieceTime number
+---@param source string
+function Player:tick(event, analysis, output, state, scoreTime, pieceTime, source)
+    local tick = { event = event, analysis = analysis, output = output, state = state,
+                   scoreTime = scoreTime, pieceTime = pieceTime, source = source }
+    local beat = scoreTime * self.score.bpm / 60
     for _, v in ipairs(self.voices:at(beat)) do
-        local m = v.member
-        local h = self.handlers[m.type]
         if v.state == 1 then
             local r = self:resolve(v)
-            v.data.r = r
-            if self.trace and r.params then traceLine(v, r) end
-            if h and h.on then h.on(v, r, output, analysis) end
-        elseif v.state == -1 then
-            if h and h.off then h.off(v, v.data.r, output, analysis) end
-        else
-            if h and h.hold then h.hold(v, v.data.r, output, analysis) end
+            if r then
+                v.data.r = r
+                if self.trace then traceLine(v, r) end
+                r.orch.on(v, r, tick)
+            end
+        elseif v.state == 0 then
+            local r = v.data.r
+            if r and r.orch.hold then r.orch.hold(v, r, tick) end
+        else -- -1
+            local r = v.data.r
+            if r then (r.orch.off or SvgScore.defaultOff)(v, r, tick) end
         end
     end
 end
 
---- Ends every sounding voice through the same `off` handlers.
-function Player:stop(output, analysis)
+--- Ends every sounding voice through the same off dispatch, with
+--- `tick = { output = output, source = "stop" }`.
+---@param output userdata|nil
+function Player:stop(output)
+    local tick = { output = output, source = "stop" }
     for _, v in ipairs(self.voices:allOff()) do
-        local h = self.handlers[v.member.type]
-        if h and h.off then h.off(v, v.data.r, output, analysis) end
+        local r = v.data.r
+        if r then (r.orch.off or SvgScore.defaultOff)(v, r, tick) end
     end
 end
 

@@ -348,7 +348,21 @@ for _, proj in ipairs(projects) do
         if not ok or type(controls) ~= "table" then
             fail(proj .. "/synth_controls.lua does not load as a Lua table")
         else
-            for _, file in ipairs(ls(dir)) do
+            -- One level of subdirectory (e.g. `instr/`) is included too: every
+            -- `*.lua` in `dir` itself, plus every `*.lua` inside any non-`.lua`
+            -- entry of `dir` (a plain file like `config.json` just fails the
+            -- inner `%.lua$` match, so no separate is-directory check is needed).
+            local files = {}
+            for _, entry in ipairs(ls(dir)) do
+                if entry:match("%.lua$") then
+                    files[#files + 1] = entry
+                else
+                    for _, f in ipairs(ls(dir .. "/" .. entry)) do
+                        if f:match("%.lua$") then files[#files + 1] = entry .. "/" .. f end
+                    end
+                end
+            end
+            for _, file in ipairs(files) do
                 if file:match("%.lua$") and file ~= "synth_controls.lua" then
                     local src = read(dir .. "/" .. file)
                     if src then

@@ -8,6 +8,50 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-20 — `lib.SvgScore`: the instrument definition owns the notation→synth mapping
+
+**Breaking, `lib.SvgScore`.** `:player{}` no longer takes `dyn`/`handlers`/`start`; it takes
+`orch` alone, and every `orch` entry is now a complete **instrument definition**:
+`{ dyn, on, hold?, off? }`. `dyn` and `on` are required and `:player{}` errors naming the
+instrument if either is missing; `dyn` is now per instrument (the old single global `dyn` option
+is gone — a flute's `ff` and a noise generator's `ff` are not the same level). There is no default
+`on` and no `def`/`args`/`send`/`amp`/`curves` on an entry — `SvgScore.handlers`, `mergeHandlers`
+and `SvgScore.spawnArgs`/`spawnResolved` are deleted along with them. `SvgScore.defaultOff` is the
+only default, used when an entry has no `off` of its own. Handlers are `(v, r, tick)`: `tick` is
+the cue's own `update` arguments by name, plus `scoreTime` — `player:tick(event, analysis, output,
+state, scoreTime, pieceTime, source)` now mirrors `cue.update` argument for argument, and the
+player's own transport (`start`) is gone; the cue owns the clock.
+
+`r` is renamed for what things are in the *notation*, never for a synth arg — `expr` (the
+resolved dynamics/hairpin level, a `Param`), `dynamics` (the authored marks/hairpins, symbolic),
+`curves.<drawn name>` (every curve on the stave, 0..1 as drawn — an instrument ranges it by
+setting the Param's public `offset`/`scale`), `midi`, `dur` (seconds), `key`, `score`, `trace`.
+There is no `r.params`: an instrument writes its own `args` table to `sc_lib.spawn`/
+`spawn_persistent`, nothing is hidden. A `hold` on the **entry** (not a per-type handler) is what
+makes that instrument's voices persistent. All public readers (`expression`, `curve`,
+`sliceExpression`, `sliceCurve`) now take **score seconds**, converting to beats internally; new
+`score:dynamics(inst, t0, t1)` returns the authored marks/hairpins over a span, in seconds.
+
+Before (2026-09-19 shape):
+```lua
+local ORCH = { fl = { def = "sinewave", args = { freq_mode = 1 }, curves = { breath = "amp" } } }
+local player = score:player{ orch = ORCH, dyn = DYN }
+```
+After:
+```lua
+-- proj/<name>/instr/fl.lua
+return { dyn = DYN, on = function(v, r, tick)
+    v.data.node = sc_lib.spawn(tick.output, { def = "sinewave",
+        args = { sc_lib.phrase{ dur = r.dur, params = { freq = sc_lib.param(r.midi),
+                                                          amp = r.curves.breath or r.expr } },
+                 freq_mode = 1 } })
+end }
+local player = score:player{ orch = { fl = require("instr.fl"), ... } }
+```
+`docs/score-to-sound.md` §1–§3 is the design and the rejected alternatives.
+
+---
+
 ## 2026-09-19 — `sc_lib.param` follows PhraseLookup: `_xBuf`/`_yBuf`, an end mark instead of a hold point
 
 **Breaking, `lib.sc`.** The SC repo's `aa2c338 feat(PhraseLookup)` rebuilt `~phraseLib.phrase` on

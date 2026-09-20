@@ -8,13 +8,10 @@ definitions** have to write to make that happen.
 Companion reading: `svg-parse-to-data/REFERENCE.md` §3 (the voice record, the 1/0/-1 invariant,
 the three phases) is the authority for what a member carries. This file does not restate it.
 
-**Status (2026-09-20):** redesigned around the instrument; the redesign is the spec below and is
-**not yet built** — `lua-lib/lib/SvgScore.lua`, `proj/svg-score-player/score.lua` and
-`servers/tests/lua/test_svgscore.lua` still implement the 2026-09-19 shape (build-order steps 1–3).
-What changed and why is §3's "reversed" table. The first live listen (2026-09-19) found the
-resolver correct and the cue's mapping opaque: the library was deciding which synth arg a drawn
-curve *is*, which is the notation→synth mapping and belongs to the instrument. Build-order step 5
-is this redesign; §4.2 and §4.4 remain after it.
+**Status (2026-09-20):** built — build-order step 5 landed; §4.2 and §4.4 remain. What changed and
+why is §3's "reversed" table. The first live listen (2026-09-19) found the resolver correct and
+the cue's mapping opaque: the library was deciding which synth arg a drawn curve *is*, which is
+the notation→synth mapping and belongs to the instrument.
 
 ---
 
@@ -561,7 +558,7 @@ one-shot its `off` spawns (§1.6). If held notes become common in the score, the
    case, a written hairpin, a note straddling a wedge and one straddling a step, a context curve
    outside its stave, the persistence switch, per-function handler merge, `stop()`.
 4. **DONE (2026-09-19)** — first live listen; `f18d644` fixed `lib.sc`'s PhraseLookup buffers.
-5. **The instrument redesign (this document, 2026-09-20):**
+5. **DONE (2026-09-20)** — The instrument redesign (this document):
    - `SvgScore.lua`: `resolve(orch)` builds each instrument's level function through its own
      `dyn`; `Player:resolve` produces the `r` of §1.3 (`expr`, `dynamics`, `curves`, `midi`,
      `score`, no `params`); dispatch through the entry's `on`/`hold`/`off` with the library's

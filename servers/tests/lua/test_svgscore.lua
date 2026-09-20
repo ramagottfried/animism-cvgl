@@ -1,9 +1,11 @@
 -- File: servers/tests/lua/test_svgscore.lua
 --
 -- Standalone regression tests for lib.SvgScore's resolver: the expression
--- BPF (dynamics + hairpins), its exact slicing, curve classification and
--- slicing, and the player's handler dispatch / persistence switch. Not wired
--- into the C++ cvgl_tests binary -- run it from the repo root:
+-- BPF (dynamics + hairpins, now per instrument through its own `dyn`), its
+-- exact slicing, curve classification and slicing, `dynamics()`, and the
+-- player's `r` resolution / on-hold-off dispatch through the instrument
+-- (ORCH) entries, the persistence switch and `stop()`. Not wired into the
+-- C++ cvgl_tests binary -- run it from the repo root:
 --
 --   luajit servers/tests/lua/test_svgscore.lua
 --
@@ -73,6 +75,7 @@ function Out:count(pattern)
 end
 
 local SvgScore = require("lib.SvgScore")
+local sc_lib = require("lib.sc")
 
 local DYN = { pp = 0.1, p = 0.2, mf = 0.5, f = 0.7, ff = 0.85 }
 
@@ -137,11 +140,16 @@ check("tr never indexed", score.contextCurves.tr == nil and score.standaloneCurv
 check("expression before resolve raises", pcall(score.expression, score, "cb", 1), false)
 
 -- ---------------------------------------------------------------------------
--- Resolve
+-- Resolve -- each instrument through its own `dyn` (tr has no entry at all)
 -- ---------------------------------------------------------------------------
 print("-- resolve")
+local ORCH0 = {
+    cb  = { dyn = DYN },
+    fl  = { dyn = DYN },
+    foo = { dyn = DYN },
+}
 warnings = {}
-score:resolve(DYN)
+score:resolve(ORCH0)
 check("unknown dynamic warned", #warnings == 1 and warnings[1]:match("'sfz'") ~= nil, true)
 check("fl reads mf under an unknown dynamic", score:expression("fl", 0.5), 0.5)
 
@@ -156,6 +164,7 @@ check("written hairpin to ff", written.y1, 0.85)
 
 -- ---------------------------------------------------------------------------
 -- expression(): lerp under a ramp, hold after the tip, step at a dynamic
+-- (bpm 60 -- score seconds == beats)
 -- ---------------------------------------------------------------------------
 print("-- expression")
 check("mid-wedge lerp", score:expression("cb", 0.75), 0.6)
@@ -211,123 +220,220 @@ check("note half outside: phases cover only the overlap", arr(p.env.x), "0,0.25,
 check("  values from the overlap", arr(p.env.y), "0.65,0.725,0.8")
 
 -- ---------------------------------------------------------------------------
--- Player: dispatch, resolution, default spawn, persistence switch
+-- Player: r resolution, on/hold/off dispatch through the instrument, the
+-- persistence switch, stop()
 -- ---------------------------------------------------------------------------
 print("-- player")
-local ORCH = {
-    cb  = { def = "sinewave", args = { freq_mode = 1 } },
-    fl  = { def = "sinewave", curves = { breath = "lpFreq" } },
-    foo = { def = "noiseSynth", amp = 0.6 },
-}
 
-local function run(opts, stop)
+local function run(orch, stop)
     sc = newPool()
     local out = newOut()
-    local seen = {}
-    opts.orch = opts.orch or ORCH
-    opts.dyn = DYN
-    local player = SvgScore.new(stream, { bpm = 60 }):player(opts)
-    for i = 0, (stop or 9) * 10 do player:tick(out, i / 10, nil) end
+    local player = SvgScore.new(stream, { bpm = 60 }):player{ orch = orch }
+    for i = 0, (stop or 9) * 10 do player:tick(nil, nil, out, nil, i / 10, i / 10, "timer") end
     player:stop(out)
     return out, player
 end
 
+-- 8 notes + 1 standalone curve = 9 onsets; tr never dispatched (and never
+-- warned about, having no entry); dynamic/hairpin/context curve members
+-- never reach `on`.
 warnings = {}
-local out = run({})
-check("no ORCH entry for tr is not warned (it never spawns)", #warnings > 0 and warnings[#warnings]:match("'tr'"), nil)
-check("every note (8) and the standalone curve spawn", out:count("/s_new$"), 9)
-check("nothing spawned persistent without a hold handler", next(sc.keys), nil)
+local onset = {}
+local ORCH = {
+    cb  = { dyn = DYN, on = function(v, r) onset[#onset + 1] = r end },
+    fl  = { dyn = DYN, on = function(v, r) onset[#onset + 1] = r end },
+    foo = { dyn = DYN, on = function(v, r) onset[#onset + 1] = r end },
+}
+local out, player = run(ORCH)
+local trWarned = false
+for _, w in ipairs(warnings) do if w:match("'tr'") then trWarned = true end end
+check("no ORCH entry for tr is not warned (it never spawns)", trWarned, false)
+check("every note (8) and the standalone curve (1) resolve: 9 onsets", #onset, 9)
 
-local resolved = {}
-out = run({ handlers = {
-    note = { on = function(v, r) resolved[#resolved + 1] = r end },
-    curve = { on = function(v, r) resolved[#resolved + 1] = r end },
-} })
-check("override replaces the default spawn", out:count("/s_new$"), 0)
-check("every onset resolved: 8 notes + 3 curves", #resolved, 11)
 local byKey = {}
-for _, r in ipairs(resolved) do
+for _, r in ipairs(onset) do
     byKey[r.inst .. ":" .. tostring(r.member.midi or r.member.name)] = r
 end
+
 local r = byKey["cb:40"]
+check("r.role note", r.role, "note")
+check("r.midi", r.midi, 40)
 check("r.dur in seconds", r.dur, 1)
-check("r.params.freq from midi", r.params.freq.offset, 40)
-check("r.params.amp is the exact slice", arr(r.params.amp.env.y), "0.5,0.7,0.7")
+check("r.expr is the exact slice", arr(r.expr.env.y), "0.5,0.7,0.7")
 check("r.orch is the ORCH entry verbatim", r.orch == ORCH.cb, true)
 check("r.key absent without hold", r.key, nil)
-r = byKey["fl:62"]
-check("context curve arrives under its ORCH alias", r.params.lpFreq ~= nil, true)
-check("  default curveSamples 16 -> 17 points", #r.params.lpFreq.env.y, 17)
-check("  breath itself is not a param", r.params.breath, nil)
-r = byKey["fl:64"]
-check("note outside the context curve's stave gets no lpFreq", r.params.lpFreq, nil)
-r = byKey["foo:env"]
-check("standalone curve resolved", r.role, "standalone")
-check("  its curve under its own name", r.params.env ~= nil, true)
-check("  amp from ORCH.amp", r.params.amp.offset, 0.6)
-r = byKey["tr:traj"]
-check("xy curve resolves to role xy, no params", r.role == "xy" and r.params == nil, true)
+check("r.score is the score", r.score == player.score, true)
+check("cb:40 dynamics: the hairpin, one entry", #r.dynamics, 1)
+check("  its t0/t1/to", r.dynamics[1].t0 == 0.5 and r.dynamics[1].t1 == 1.0 and r.dynamics[1].to == "f", true)
 
--- persistence: a hold handler on note makes notes persistent, not curves
-local holds, offs = 0, 0
-out = run({ handlers = {
-    note = {
-        hold = function(v, r, output) holds = holds + 1; check_key = r.key end,
-        off = function(v, r, output) offs = offs + 1; SvgScore.handlers.note.off(v, r, output) end,
-    },
-} })
+r = byKey["cb:42"]
+check("cb:42 dynamics: the p mark, one entry", #r.dynamics, 1)
+check("  value p at t 3.0", r.dynamics[1].value == "p" and r.dynamics[1].t == 3.0, true)
+
+r = byKey["cb:44"]
+check("cb:44 dynamics: written hairpin + ff mark, two entries", #r.dynamics, 2)
+check("  hairpin first (sorted by time)", r.dynamics[1].t0 == 4.0 and r.dynamics[1].t1 == 5.0, true)
+check("  ff mark second", r.dynamics[2].value == "ff" and r.dynamics[2].t == 5.0, true)
+
+r = byKey["fl:62"]
+check("fl:62 r.curves.breath present", r.curves.breath ~= nil, true)
+check("  default curveSamples 16 -> 17 points", #r.curves.breath.env.y, 17)
+check("  its first value", r.curves.breath.env.y[1], 0.2)
+r = byKey["fl:64"]
+check("fl:64 outside the context curve's stave: no breath", r.curves.breath, nil)
+r = byKey["fl:60"]
+check("fl:60 under nothing authored: flat mf", r.expr.offset, 0.5)
+
+r = byKey["foo:env"]
+check("foo:env resolved as standalone", r.role, "standalone")
+check("  its own curve present", r.curves.env ~= nil, true)
+check("  expr flat mf (no dynamics authored on foo)", r.expr.offset, 0.5)
+check("  midi nil (a curve member has none)", r.midi, nil)
+
+-- the tick table: the cue's own update args by name, plus scoreTime
+local capturedTick
+local ORCH_TICK = { cb = { dyn = DYN, on = function(v, r, tick) capturedTick = capturedTick or tick end } }
+local out2 = run(ORCH_TICK, 2)
+check("tick.output is the bundle passed to :tick", capturedTick.output == out2, true)
+check("tick.source is 'timer'", capturedTick.source, "timer")
+check("tick.scoreTime is a number", type(capturedTick.scoreTime) == "number", true)
+
+-- persistence: a `hold` on the ENTRY makes that instrument's notes
+-- persistent, not a per-note flag; `foo` (no hold) stays transient.
+local function keySpawn(output, def, r)
+    return sc_lib.spawn_persistent(output, { def = def, key = r.key,
+        args = { sc_lib.phrase{ dur = r.dur, params = { freq = sc_lib.param(r.midi), amp = r.expr } } } })
+end
+
+local holds, offs, checkKey = 0, 0, nil
+local ORCH_A = {
+    cb = { dyn = DYN,
+           on = function(v, r, tick) v.data.node = keySpawn(tick.output, "sinewave", r) end,
+           hold = function(v, r) holds = holds + 1; checkKey = r.key end },
+    fl = { dyn = DYN,
+           on = function(v, r, tick) v.data.node = keySpawn(tick.output, "sinewave", r) end,
+           hold = function(v, r) holds = holds + 1; checkKey = r.key end },
+    foo = { dyn = DYN,
+            on = function(v, r, tick)
+                v.data.node = sc_lib.spawn(tick.output, { def = "noiseSynth",
+                    args = { sc_lib.phrase{ dur = r.dur, params = { amp = r.expr } } } })
+            end },
+}
+sc = newPool()
+local outA = newOut()
+local playerA = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_A }
+for i = 0, 90 do playerA:tick(nil, nil, outA, nil, i / 10, i / 10, "timer") end
+playerA:stop(outA)
+
+check("r.key follows inst.note.N", checkKey ~= nil and
+    (checkKey:match("^cb%.note%.%d+$") ~= nil or checkKey:match("^fl%.note%.%d+$") ~= nil), true)
+check("hold ticks dispatched for persistent notes", holds > 0, true)
+
 -- /s_new is (def, node_id, action, target, ...); a persistent node's id is
 -- the one its key was registered under.
 local keyed = {}
 for _, id in pairs(sc.issued) do keyed[id] = true end
 local persistent, transient = 0, 0
-for _, m in ipairs(out.msgs) do
+for _, m in ipairs(outA.msgs) do
     if m.addr:match("/s_new$") then
         if keyed[m.args[2]] then persistent = persistent + 1 else transient = transient + 1 end
     end
 end
 check("notes spawn persistent (8, under registered keys)", persistent, 8)
 check("the standalone curve still spawns transient", transient, 1)
-check("hold ticks dispatched for persistent notes", holds > 0, true)
-check("hold sees r.key", check_key ~= nil and check_key:match("^cb%.note%.%d+$") ~= nil or check_key:match("^fl%.note%.%d+$") ~= nil, true)
-check("off dispatched once per note (8 notes)", offs, 8)
--- the stub never clears a key (no /n_end), so every note is still registered at its -1
-check("default off frees each persistent note still registered", out:count("/n_free$"), 8)
+check("default off frees each persistent note still registered (8)", outA:count("/n_free$"), 8)
 check("  and clears its key client-side", next(sc.keys), nil)
 
--- a key the engine already reclaimed on /n_end is left alone
-sc = newPool()
-local o2 = newOut()
-local pl2 = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH, dyn = DYN, handlers = { note = { hold = function() end } } }
-for i = 0, 7 do pl2:tick(o2, i / 10, nil) end       -- fl 60 and cb 40 sounding, persistent
-sc.keys = {}                                         -- as if /n_end had cleared both
-pl2:stop(o2)
-check("off on an already-ended node sends no /n_free", o2:count("/n_free$"), 0)
-check("transient voices never get a /n_free", (function()
-    sc = newPool(); local o = newOut()
-    local pl = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH, dyn = DYN }
-    for i = 0, 90 do pl:tick(o, i / 10, nil) end
-    pl:stop(o)
-    return o:count("/n_free$") end)(), 0)
-
--- handler merge is per function: an `off` override keeps the default `on`
-out = run({ handlers = { note = { off = function() end } } })
-check("off-only override keeps the default spawn", out:count("/s_new$"), 9)
-
--- stop() runs off through the handlers for what is still sounding
+-- an entry with its own `off` replaces the default
 offs = 0
-local out2, player = (function()
-    sc = newPool()
-    local o = newOut()
-    local pl = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH, dyn = DYN,
-        handlers = { note = { off = function() offs = offs + 1 end } } }
-    for i = 0, 7 do pl:tick(o, i / 10, nil) end -- 0.7s in: fl 60 and cb 40 sounding
-    pl:stop(o)
-    return o, pl
-end)()
-check("stop() offs every sounding voice", offs, 2)
+local ORCH_B = {
+    cb = { dyn = DYN,
+           on = function(v, r, tick) v.data.node = keySpawn(tick.output, "sinewave", r) end,
+           hold = function() end,
+           off = function() offs = offs + 1 end },
+    fl = { dyn = DYN,
+           on = function(v, r, tick) v.data.node = keySpawn(tick.output, "sinewave", r) end,
+           hold = function() end,
+           off = function() offs = offs + 1 end },
+    foo = { dyn = DYN,
+            on = function(v, r, tick)
+                v.data.node = sc_lib.spawn(tick.output, { def = "noiseSynth",
+                    args = { sc_lib.phrase{ dur = r.dur, params = { amp = r.expr } } } })
+            end },
+}
+sc = newPool()
+local outB = newOut()
+local playerB = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_B }
+for i = 0, 90 do playerB:tick(nil, nil, outB, nil, i / 10, i / 10, "timer") end
+playerB:stop(outB)
+check("off dispatched once per note (8)", offs, 8)
+check("own off replaces the default: no /n_free", outB:count("/n_free$"), 0)
 
-check("player without orch raises", pcall(function() SvgScore.new(stream, { bpm = 60 }):player{ dyn = DYN } end), false)
+-- a key the engine already reclaimed (as if /n_end had cleared it) is left alone
+sc = newPool()
+local outC = newOut()
+local playerC = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_A }
+for i = 0, 7 do playerC:tick(nil, nil, outC, nil, i / 10, i / 10, "timer") end -- fl 60 and cb 40 sounding, persistent
+sc.keys = {}                                                                  -- as if /n_end had cleared both
+playerC:stop(outC)
+check("off on an already-ended node sends no /n_free", outC:count("/n_free$"), 0)
+
+-- stop() runs off through the instrument for whatever is still sounding
+local offCalls = {}
+local ORCH_STOP = {
+    cb = { dyn = DYN, on = function() end, off = function(v, r, tick) offCalls[#offCalls + 1] = tick end },
+    fl = { dyn = DYN, on = function() end, off = function(v, r, tick) offCalls[#offCalls + 1] = tick end },
+}
+sc = newPool()
+local outD = newOut()
+local playerD = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_STOP }
+for i = 0, 7 do playerD:tick(nil, nil, outD, nil, i / 10, i / 10, "timer") end -- 0.7s in: fl 60 and cb 40 sounding
+playerD:stop(outD)
+check("stop() offs every sounding voice (2)", #offCalls, 2)
+check("stop's tick.source is 'stop'", offCalls[1].source == "stop" and offCalls[2].source == "stop", true)
+check("stop's tick.output is the bundle passed to :stop", offCalls[1].output == outD and offCalls[2].output == outD, true)
+
+-- ---------------------------------------------------------------------------
+-- Seconds: bpm 120 halves every score-second reading relative to beats
+-- ---------------------------------------------------------------------------
+print("-- seconds")
+local onset120 = {}
+local ORCH120 = {
+    cb  = { dyn = DYN, on = function(v, r) onset120[#onset120 + 1] = r end },
+    fl  = { dyn = DYN, on = function() end },
+    foo = { dyn = DYN, on = function() end },
+}
+local score120 = SvgScore.new(stream, { bpm = 120, orch = ORCH120 })
+check("expression() in score seconds (bpm 120)", score120:expression("cb", 0.375), 0.6)
+check("curve() in score seconds (bpm 120)", score120:curve("fl", "breath", 1.5), 0.5)
+
+local player120 = score120:player{ orch = ORCH120 }
+for i = 0, 40 do player120:tick(nil, nil, newOut(), nil, i / 10, i / 10, "timer") end
+local r120
+for _, rr in ipairs(onset120) do if rr.member.midi == 40 then r120 = rr end end
+check("r.dur halves with bpm 120", r120.dur, 0.5)
+check("r.dynamics[1].t0 halves with bpm 120", r120.dynamics[1].t0, 0.25)
+
+-- ---------------------------------------------------------------------------
+-- Validation
+-- ---------------------------------------------------------------------------
+print("-- validation")
+local function raises(fn)
+    local ok, err = pcall(fn)
+    return not ok, err
+end
+
+local ok1, err1 = raises(function()
+    SvgScore.new(stream, { bpm = 60 }):player{ orch = { cb = { on = function() end } } }
+end)
+check("missing dyn raises naming the instrument", ok1 and err1:match("'cb'") ~= nil and err1:match("dyn") ~= nil, true)
+
+local ok2, err2 = raises(function()
+    SvgScore.new(stream, { bpm = 60 }):player{ orch = { cb = { dyn = DYN } } }
+end)
+check("missing on raises naming the instrument", ok2 and err2:match("'cb'") ~= nil and err2:match("on") ~= nil, true)
+
+check("player without orch raises", pcall(function() SvgScore.new(stream, { bpm = 60 }):player{} end), false)
 check("new without bpm raises", pcall(SvgScore.new, stream, {}), false)
 
 -- ---------------------------------------------------------------------------
