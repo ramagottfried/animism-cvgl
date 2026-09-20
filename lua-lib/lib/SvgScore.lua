@@ -111,8 +111,8 @@ function SvgScore.new(stream, info)
         bpm = bpm,
         -- expr[inst] = { breakpoints = {{t=, value=, y=}}, ramps = {{t0=, t1=, from=, to=, y0=, y1=}} }
         expr = {},
-        contextCurves = {},    -- [inst][name] = { t0=, duration=, lk= }
-        standaloneCurves = {}, -- [inst][name] = { t0=, duration=, lk= }
+        contextCurves = {},    -- [inst][name] = { { t0=, duration=, lk= }, ... } by t0
+        standaloneCurves = {}, -- [inst][name] = { { t0=, duration=, lk= }, ... } by t0
         notesByInstrument = {},
         instruments = {},      -- every instrument that appears, in first-seen order
         orch = nil,
@@ -203,8 +203,15 @@ function SvgScore:scan()
                     local entry = { t0 = t, duration = m.duration or 0, lk = Lookup:new(m.lookup) }
                     local bucket = self.notesByInstrument[m.instrument] and self.contextCurves
                                                                           or self.standaloneCurves
+                    -- A LIST per name, not one entry: a multi-page score draws
+                    -- the same stave (`breath`, `env`) once per page, and the
+                    -- last one overwriting the rest read page 1 as "off the
+                    -- stave" -> nil. Which instance a reading takes is
+                    -- decided by time in findCurve.
                     bucket[m.instrument] = bucket[m.instrument] or {}
-                    bucket[m.instrument][m.name] = entry
+                    local list = bucket[m.instrument][m.name] or {}
+                    list[#list + 1] = entry
+                    bucket[m.instrument][m.name] = list
                 end
             end
         end
@@ -213,6 +220,13 @@ function SvgScore:scan()
     for _, e in pairs(self.expr) do
         table.sort(e.breakpoints, function(a, b) return a.t < b.t end)
         table.sort(e.ramps, function(a, b) return a.t0 < b.t0 end)
+    end
+    for _, bucket in ipairs({ self.contextCurves, self.standaloneCurves }) do
+        for _, byName in pairs(bucket) do
+            for _, list in pairs(byName) do
+                table.sort(list, function(a, b) return a.t0 < b.t0 end)
+            end
+        end
     end
 end
 
@@ -322,10 +336,23 @@ function SvgScore:expression(inst, t)
     return expressionAtBeat(self, inst, toBeat(self, t))
 end
 
-local function findCurve(self, inst, name)
-    local c = self.contextCurves[inst] and self.contextCurves[inst][name]
+--- The instance of curve `name` on `inst` whose stave overlaps beats
+--- [bt0, bt1] (a point when bt1 == bt0), or nil. Instances are sorted by
+--- t0, so where two overlap the earlier one is read.
+local function pickInstance(list, bt0, bt1)
+    if not list then return nil end
+    for _, c in ipairs(list) do
+        if c.duration > 0 and bt1 >= c.t0 - EPS and bt0 <= c.t0 + c.duration + EPS then
+            return c
+        end
+    end
+    return nil
+end
+
+local function findCurve(self, inst, name, bt0, bt1)
+    local c = pickInstance(self.contextCurves[inst] and self.contextCurves[inst][name], bt0, bt1)
     if c then return c, "context" end
-    c = self.standaloneCurves[inst] and self.standaloneCurves[inst][name]
+    c = pickInstance(self.standaloneCurves[inst] and self.standaloneCurves[inst][name], bt0, bt1)
     if c then return c, "standalone" end
     return nil
 end
@@ -337,10 +364,9 @@ end
 ---@param t number score seconds
 ---@return number|nil
 function SvgScore:curve(inst, name, t)
-    local c = findCurve(self, inst, name)
-    if not c or c.duration <= 0 then return nil end
     local beat = toBeat(self, t)
-    if beat < c.t0 - EPS or beat > c.t0 + c.duration + EPS then return nil end
+    local c = findCurve(self, inst, name, beat, beat)
+    if not c then return nil end
     local phase = (beat - c.t0) / c.duration
     if phase < 0 then phase = 0 elseif phase > 1 then phase = 1 end
     return c.lk:at(phase).y
@@ -390,7 +416,10 @@ function SvgScore:sliceExpression(inst, t0, t1)
             end
         end
     end
-    push(bt1, expressionAtBeat(self, inst, bt1))
+    -- The end reads the level just BEFORE bt1: a dynamic placed exactly
+    -- where this note ends (the next event's level) is a step at bt1, and
+    -- reading it here turned a fade to niente into a ramp back up to it.
+    push(bt1, expressionAtBeat(self, inst, (span > 0) and (bt1 - STEP) or bt1))
 
     local ymin, ymax = ys[1], ys[1]
     for _, y in ipairs(ys) do
@@ -414,9 +443,9 @@ end
 ---@param samples number|nil
 ---@return table|nil sc_lib.param, string|nil trace
 function SvgScore:sliceCurve(inst, name, t0, t1, samples)
-    local c = findCurve(self, inst, name)
-    if not c or c.duration <= 0 then return nil end
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
+    local c = findCurve(self, inst, name, bt0, bt1)
+    if not c then return nil end
     samples = samples or 16
     local staveT1 = c.t0 + c.duration
     local lo, hi = math.max(bt0, c.t0), math.min(bt1, staveT1)
