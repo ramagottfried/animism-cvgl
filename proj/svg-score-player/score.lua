@@ -6,7 +6,7 @@
 -- the design. `trace = true` below prints where every fact came from at each
 -- onset.
 
-for _, m in ipairs({ "lib.SvgScore", "instr.fl", "instr.cb", "instr.foo", "instr.mod" }) do
+for _, m in ipairs({ "lib.SvgScore", "instr.fl", "instr.cb", "instr.foo", "instr.held" }) do
     package.loaded[m] = nil -- dev: a saved instrument file reloads with the cue
 end
 local SvgScore = require("lib.SvgScore")
@@ -15,7 +15,7 @@ local ORCH = {
     fl  = require("instr.fl"),
     cb  = require("instr.cb"),
     foo = require("instr.foo"),
-    mod = require("instr.mod"),
+    mod = require("instr.held"), -- the same stave type as foo, held and driven per tick instead of baked
 }
 
 ---@type cvgl.Cue
