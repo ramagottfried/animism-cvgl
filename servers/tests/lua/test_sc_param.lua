@@ -1172,6 +1172,108 @@ check("...into the named group", outG:find("/g_new$").args[3], 1602)
 check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 
 -- ---------------------------------------------------------------------------
+print("\n=== chain map: an earlier bus wired straight onto a control ===")
+-- ---------------------------------------------------------------------------
+
+local function index_of(out, msg)
+    for idx, m in ipairs(out.msgs) do
+        if m == msg then return idx end
+    end
+end
+
+-- map by NAME, two controls on the same stage, each reaching a different
+-- earlier stage -- the worked example from the doc comment.
+sc = chainPool()
+local outMap = newOut()
+local mapG, mapIds = sc_lib.chain(outMap, {
+    stages = {
+        { name = "drv", def = "phraseDriver", args = { dur = 2 } },
+        { name = "freqP", def = "phrase", from = "drv" },
+        { name = "ampP", def = "phrase", from = "drv" },
+        { def = "sine", from = false, map = { freq = "freqP", amp = "ampP" } },
+    },
+})
+check("a chain with map builds", mapG ~= nil, true)
+
+local mapSnew = msgs_of(outMap, "/s_new$")
+check("still one /s_new per stage", #mapSnew, 4)
+check("the mapping stage still defaults `in` off `from`, i.e. nothing here",
+    arg_of(mapSnew[4], "in"), nil)
+
+local mapMapa = msgs_of(outMap, "/n_mapa$")
+check("one /n_mapa per mapped control", #mapMapa, 2)
+check("...naming the mapping stage's node id (amp, sorted first)",
+    mapMapa[1].args[1], mapIds[4])
+check("...the control name (amp, sorted before freq)", mapMapa[1].args[2], "amp")
+check("...the bus of the stage it maps to (ampP)", mapMapa[1].args[3],
+    arg_of(mapSnew[3], "linkOut"))
+check("...and again for freq", mapMapa[2].args[1] .. "/" .. mapMapa[2].args[2],
+    mapIds[4] .. "/freq")
+check("...on freqP's bus", mapMapa[2].args[3], arg_of(mapSnew[2], "linkOut"))
+check("both /n_mapa land after stage 4's /s_new",
+    index_of(outMap, mapMapa[1]) > index_of(outMap, mapSnew[4])
+        and index_of(outMap, mapMapa[2]) > index_of(outMap, mapSnew[4]), true)
+
+-- map by INDEX, and a map-only source (nothing reads it via `in`) still gets
+-- a linkOut.
+sc = chainPool()
+local outIdx = newOut()
+local idxG, idxIds = sc_lib.chain(outIdx, {
+    stages = {
+        { def = "phraseDriver" },
+        { def = "sine", from = false, map = { freq = 1 } },
+    },
+})
+check("map by index builds too", idxG ~= nil, true)
+local idxSnew = msgs_of(outIdx, "/s_new$")
+local idxMapa = msgs_of(outIdx, "/n_mapa$")
+check("map by index produces one /n_mapa", #idxMapa, 1)
+check("...node id is the mapping stage's", idxMapa[1].args[1], idxIds[2])
+check("...naming the control", idxMapa[1].args[2], "freq")
+check("map-only source still gets a linkOut", arg_of(idxSnew[1], "linkOut") ~= nil, true)
+check("...and that is the bus /n_mapa points at", idxMapa[1].args[3],
+    arg_of(idxSnew[1], "linkOut"))
+check("the mapping stage reads nothing via `in`", arg_of(idxSnew[2], "in"), nil)
+
+-- A stage read by both `from` and `map` shares ONE bus.
+sc = chainPool()
+local outBoth = newOut()
+sc_lib.chain(outBoth, {
+    stages = {
+        { name = "src", def = "noiseSynth" },
+        { def = "distortStage", from = "src" },
+        { def = "sine", from = false, map = { freq = "src" } },
+    },
+})
+check("a stage read by both from and map claims one bus", sc.chain_next, 1)
+local bothSnew = msgs_of(outBoth, "/s_new$")
+local bothMapa = msgs_of(outBoth, "/n_mapa$")
+check("...shared with the `from` reader", bothMapa[1].args[3],
+    arg_of(bothSnew[2], "in"))
+
+-- Every malformed map is refused before anything is claimed, same as a
+-- malformed `from`.
+refused("map to a later stage is refused", {
+    { def = "a", from = false, map = { freq = 2 } },
+    { name = "b", def = "b" },
+})
+refused("map to an unknown name is refused", {
+    { def = "a" },
+    { def = "b", from = false, map = { freq = "nope" } },
+})
+refused("map to itself is refused", {
+    { name = "a", def = "a", from = false, map = { freq = "a" } },
+})
+refused("a control in both args and map is refused", {
+    { name = "src", def = "noiseSynth" },
+    { def = "sine", from = false, args = { freq = 440 }, map = { freq = "src" } },
+})
+refused("a non-table map is refused", {
+    { def = "a" },
+    { def = "b", from = false, map = "oops" },
+})
+
+-- ---------------------------------------------------------------------------
 -- dynamic_input: pointing a generic-read def at a ~sends destination
 --
 -- A def says `streams: 1, chans: 2` and names no destination, so all three of

@@ -8,6 +8,30 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-09-28 — `sc_lib.chain`: a `map` key wires a stage's bus straight onto a control
+
+A chain stage can now carry `map = { freq = "freqP", amp = "ampP" }` alongside (or instead of)
+`from`: each entry resolves an EARLIER stage exactly like `from` does (name or index), gets it a
+pooled link bus same as a `from` reader, and sends one `/n_mapa` right after the stage's `/s_new`
+to map that bus straight onto the named control -- for a control the def reads directly rather
+than through `in`. `from` still governs the stage's audio input and defaults to the previous
+stage, so a stage that reads nothing but maps controls onto itself needs its own `from = false`:
+
+```lua
+stages = {
+    { name = "drv",  def = "phraseDriver", args = { dur = 2 } },
+    { name = "freqP", def = "phrase", from = "drv", args = { val = sc_lib.param{...} } },
+    { name = "ampP",  def = "phrase", from = "drv", args = { val = sc_lib.param{...} } },
+    { def = "sine", from = false, map = { freq = "freqP", amp = "ampP" } },
+}
+```
+
+A control named in both `map` and that stage's `args` is refused (the map would silently override
+the value); mapping to a later stage, an unknown name, or a stage's own index is refused the same
+way `from` refuses them, before anything is spawned. Note that `/n_mapa` is a one-way street:
+scsynth UNMAPS a control on any later plain `/n_set` of it, so a cue that sets a mapped control
+directly silently disconnects it from the phrase driving it.
+
 ## 2026-09-20 — `lib.SvgScore`: the instrument definition owns the notation→synth mapping
 
 **Breaking, `lib.SvgScore`.** `:player{}` no longer takes `dyn`/`handlers`/`start`; it takes

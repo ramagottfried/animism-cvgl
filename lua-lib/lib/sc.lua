@@ -1563,8 +1563,18 @@ end
 --- stages is what makes list order a topological order -- a cycle cannot be
 --- written down, and spawning to the tail in list order always puts a reader
 --- after what it reads.
---- @return table|nil reads, table|nil writes -- reads[i] = index i reads,
----         writes[j] = true if anything reads j. nil after warning.
+---
+--- `map` is the same earlier-stage restriction applied to individual controls
+--- instead of the stage's whole audio input: `map = { freq = "freqPhrase" }`
+--- resolves "freqPhrase" exactly like `from` (name or index, must be earlier),
+--- marks it as a writer so it gets a pooled bus, and returns the resolved
+--- (control, source) pairs for `chain` to turn into `/n_mapa` messages. A
+--- control named in both `map` and that stage's own `args` is refused --
+--- ambiguous, since the map would silently override the value.
+--- @return table|nil reads, table|nil writes, table|nil maps -- reads[i] =
+---         index i reads, writes[j] = true if anything reads j (by `from` or
+---         by `map`), maps[i] = { {control, src}, ... } sorted by control
+---         name. nil (all three) after warning.
 local function resolve_stage_links(stages)
     local by_name = {}
     for i, stage in ipairs(stages) do
@@ -1579,7 +1589,21 @@ local function resolve_stage_links(stages)
         end
     end
 
-    local reads, writes = {}, {}
+    -- Shared by `from` and `map`: resolve a name/index/nil to a stage index,
+    -- or nil with a warning already printed.
+    local function resolve_source(i, raw, what)
+        if type(raw) == "number" then return raw end
+        local src = by_name[raw]
+        if not src then
+            printc("red", "[sc.lua] chain: stage " .. i .. " " .. what .. " '"
+                .. tostring(raw) .. "', which is not the name of any stage. "
+                .. "Give the stage it reads a `name = \"...\"`.")
+            return nil
+        end
+        return src
+    end
+
+    local reads, writes, maps = {}, {}, {}
     for i, stage in ipairs(stages) do
         local from = stage.from
         local src
@@ -1587,16 +1611,9 @@ local function resolve_stage_links(stages)
             src = nil                      -- a second source: reads nothing
         elseif from == nil then
             src = (i > 1) and (i - 1) or nil
-        elseif type(from) == "number" then
-            src = from
         else
-            src = by_name[from]
-            if not src then
-                printc("red", "[sc.lua] chain: stage " .. i .. " reads '"
-                    .. tostring(from) .. "', which is not the name of any stage. "
-                    .. "Give the stage it reads a `name = \"...\"`.")
-                return nil
-            end
+            src = resolve_source(i, from, "reads")
+            if src == nil then return nil end
         end
 
         if src ~= nil then
@@ -1610,8 +1627,53 @@ local function resolve_stage_links(stages)
             reads[i] = src
             writes[src] = true
         end
+
+        if stage.map ~= nil then
+            if type(stage.map) ~= "table" then
+                printc("red", "[sc.lua] chain: stage " .. i .. "'s map must be "
+                    .. "a table of control = source pairs, e.g. "
+                    .. "{ freq = \"freqPhrase\" }. Got "
+                    .. tostring(type(stage.map)) .. ".")
+                return nil
+            end
+
+            -- Sorted so /n_mapa comes out in a deterministic order regardless
+            -- of Lua's table iteration order.
+            local controls = {}
+            for control in pairs(stage.map) do
+                table.insert(controls, control)
+            end
+            table.sort(controls)
+
+            local stage_maps = {}
+            for _, control in ipairs(controls) do
+                if stage.args and stage.args[control] ~= nil then
+                    printc("red", "[sc.lua] chain: stage " .. i .. " maps '"
+                        .. control .. "', which is also a key in its own args. "
+                        .. "That is ambiguous -- the map would silently "
+                        .. "override the value -- so pick one.")
+                    return nil
+                end
+
+                local map_src = resolve_source(i, stage.map[control], "maps '"
+                    .. control .. "' to")
+                if map_src == nil then return nil end
+                if map_src < 1 or map_src >= i then
+                    printc("red", "[sc.lua] chain: stage " .. i .. " maps '"
+                        .. control .. "' to stage " .. tostring(map_src)
+                        .. ". A map may only reach a stage BEFORE it -- same "
+                        .. "rule as `from`, so a feedback loop cannot be "
+                        .. "written down.")
+                    return nil
+                end
+
+                writes[map_src] = true
+                table.insert(stage_maps, { control, map_src })
+            end
+            maps[i] = stage_maps
+        end
     end
-    return reads, writes
+    return reads, writes, maps
 end
 
 --- Assembles several synths into one logical unit: source -> distortion ->
@@ -1654,14 +1716,36 @@ end
 --- site -- so chaining `noiseSynth` into a distortion and giving BOTH `encoded`
 --- and `chainOut` a level is parallel dry/wet, not a series insert. Zero the
 --- source's own slot for a true insert.
+---
+--- `map` connects an earlier stage's link bus to a plain control via
+--- `/n_mapa` (audio-rate; the bus's channel 0), instead of that control
+--- reading a constant or its own buffer -- for a control a def was not
+--- written to read through `in`. A later `/n_set` of that control UNMAPS it
+--- (scsynth resets the mapping when a control is set directly): a feature,
+--- since a cue can always take a param back with a plain set, and a trap,
+--- since it silently disconnects a phrase that was supposed to keep driving
+--- it. And a stage with `map` still defaults to reading the PREVIOUS stage
+--- through `in`, same as any other stage -- a stage with no link input at all
+--- needs its own `from = false`:
+---
+---     stages = {
+---         { name = "drv",  def = "phraseDriver", args = { dur = 2 } },
+---         { name = "freqP", def = "phrase", from = "drv", args = { val = sc_lib.param{...} } },
+---         { name = "ampP",  def = "phrase", from = "drv", args = { val = sc_lib.param{...} } },
+---         { def = "sine", from = false, map = { freq = "freqP", amp = "ampP" } },
+---     }
 -- @param output (userdata) MapOSC bundle
 -- @param cfg (table)
 --    - stages (array, required): per stage,
---         { def=, args=, duration=, name=, from= }.
+--         { def=, args=, duration=, name=, from=, map= }.
 --         `name` (string, optional) is how a later stage refers to this one.
 --         `from` (string|int|false, optional) names the EARLIER stage this one
 --         reads; absent = the previous stage, `false` = nothing (a second
 --         source inside the same group).
+--         `map` (table, optional): { control = source, ... } -- wires an
+--         EARLIER stage's link bus straight onto a control via `/n_mapa`,
+--         resolved the same way as `from` (name or index, must be earlier).
+--         A control named in both `map` and `args` is refused.
 --    - group / before / after / action: where the chain's GROUP lands, exactly
 --         as on spawn. Defaults to the voice group.
 -- @return group_id (int), stage_ids (table) -- indexed by position AND by any
@@ -1678,7 +1762,7 @@ function M.chain(output, cfg)
     end
 
     -- Refused before anything is claimed, so a typo costs nothing to recover.
-    local reads, writes = resolve_stage_links(stages)
+    local reads, writes, maps = resolve_stage_links(stages)
     if not reads then return nil end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and
@@ -1748,6 +1832,16 @@ function M.chain(output, cfg)
             sc:releaseNode(group_id)
             return nil
         end
+
+        -- One /n_mapa per mapped control, right after this stage's /s_new so
+        -- the mapping lands in the same block the synth is created in.
+        if maps[i] then
+            for _, pair in ipairs(maps[i]) do
+                local control, src = pair[1], pair[2]
+                output:add(prefix("/n_mapa"), ids[i], control, bus_of[src])
+            end
+        end
+
         if stage.name then ids[stage.name] = ids[i] end
     end
 
