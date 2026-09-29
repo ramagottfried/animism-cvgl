@@ -1,7 +1,7 @@
 -- B-format reverb test.
 --
 -- The claim this cue exists to check by ear: the reverb PRESERVES DIRECTION.
--- A voice sends its ENCODED signal to \bRev, each harmonic is convolved with
+-- A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then sendBRev), each harmonic is convolved with
 -- the matching channel of a B-format IR, and the return goes back onto \ambi --
 -- so a source at 90 degrees should reverberate at 90 degrees. An ordinary aux
 -- send cannot do that, because the aux tap is deliberately the UNPLACED source.
@@ -39,36 +39,49 @@ local sc_lib = require("lib.sc")
 ---@type cvgl.Cue
 local cue = {}
 
--- Wet and dry are separate gain SLOTS on the same voice, so "wet only" is a
--- level, not a different signal path. That is what makes the comparison fair:
--- `a` and `q` spawn the identical synth and differ only in outAmpBuf.
+-- noiseSynth writes raw mono; each voice is a chain: src -> renderHoa3 -> ambi
+-- (dry, only when dry > 0) and src -> renderHoa1 -> sendBRev (wet, only when
+-- wet > 0). Render stages have no gain, so DRY level is folded into the
+-- source's amp and WET is a send level. That keeps the comparison fair: `a` and
+-- `q` are the identical source and differ only in which stages exist.
 local WET, DRY = 0.6, 0.8
 
 local lastAzim = 0
 local revMuted = false
 
 local function burst(output, azim, dry, wet)
-    local ev = {
-        def = "noiseSynth",
-        args = {
-            sc_lib.phrase{
-                dur = 2.5,
-                params = {
-                    -- short attack, long decay: the tail is the thing being
-                    -- listened to, so the source must get out of its way
-                    amp       = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, 1.0, 0.0} },
-                    henonFreq = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} },
-                    lpFreq    = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} },
-                    downSamp  = sc_lib.param(12000),
-                    -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
-                    pan       = sc_lib.param(azim),
-                },
-            },
+    -- Dry level lives in the source amp; the wet send is relative to that
+    -- already-scaled source, so divide it back out (1 when there is no dry).
+    local scale = dry > 0 and dry or 1.0
+    local stages = {
+        { name = "drv", def = "phraseDriver", args = { dur = 2.5 } },
+        -- short attack, long decay: the tail is the thing being
+        -- listened to, so the source must get out of its way
+        { name = "ampP", def = "phrase", from = "drv",
+          args = { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } } },
+        { name = "henonP", def = "phrase", from = "drv",
+          args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } } },
+        { name = "lpP", def = "phrase", from = "drv",
+          args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } } },
+        { name = "src", def = "noiseSynth", from = false,
+          map = { amp = "ampP", henonFreq = "henonP", lpFreq = "lpP" },
+          args = {
+            downSamp = 12000,
             henon_freq_mode = 1,
-            outAmpBuf = sc_lib.mix({ encoded = dry, bRevSend = wet }),
-        },
+            doneAction = sc_lib.done.freeGroup,
+        } },
     }
-    sc_lib.spawn(output, ev)
+    -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
+    if dry > 0 then
+        stages[#stages + 1] = sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = azim }
+    end
+    if wet > 0 then
+        stages[#stages + 1] = sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", pos = azim }
+        -- wet / scale: the send reads a source already multiplied by dry
+        stages[#stages + 1] = sc_lib.send{ def = "sendBRev", from = "enc1", levels = { bRev = wet / scale } }
+    end
+    local ev = { stages = stages }
+    sc_lib.chain(output, ev)
     return ev
 end
 
@@ -104,48 +117,55 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- One voice, one phrase, pan swept the whole way round. A moving source
         -- is a harder test than four static ones: it fails visibly if the
         -- harmonics are convolved out of order, because the tail stops tracking.
-        local ev = {
-            def = "noiseSynth",
-            args = {
-                sc_lib.phrase{
-                    dur = 8.0,
-                    params = {
-                        amp       = sc_lib.param{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} },
-                        henonFreq = sc_lib.param(80.0),
-                        lpFreq    = sc_lib.param(100.0),
-                        downSamp  = sc_lib.param(12000),
-                        pan       = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 360.0} },
-                    },
-                },
+        -- The swept position is a phrase stage mapped onto renderHoa1's pos;
+        -- wet only, so no ambi render and the source amp is left alone.
+        local ev = { stages = {
+            { name = "drv",  def = "phraseDriver", args = { dur = 8.0 } },
+            { name = "panP", def = "phrase", from = "drv", args = {
+                val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 360.0} },
+            } },
+            { name = "ampP", def = "phrase", from = "drv", args = {
+                val = sc_lib.param{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} },
+            } },
+            { name = "src", def = "noiseSynth", from = false,
+              map = { amp = "ampP" },
+              args = {
+                henonFreq = 80.0,
+                lpFreq = 100.0,
+                downSamp = 12000,
                 henon_freq_mode = 1,
-                outAmpBuf = sc_lib.mix({ encoded = 0.0, bRevSend = WET }),
-            },
-        }
-        sc_lib.spawn(outputBundle, ev)
+                doneAction = sc_lib.done.freeGroup,
+            } },
+            sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", map = { pos = "panP" } },
+            sc_lib.send{ def = "sendBRev", from = "enc1", levels = { bRev = WET } },
+        } }
+        sc_lib.chain(outputBundle, ev)
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
 
     elseif key == "g" then
         -- granubuf places its own signal per grain, and its \bRevSend is
         -- harmonics 0..3 of that same order-3 encode -- no second granulator.
         -- This is the path that only exists since ~renderSlot took a name.
-        local ev = {
-            def = "granubuf",
-            args = {
-                sc_lib.phrase{
-                    dur = 4.0,
-                    params = {
-                        trigRate = sc_lib.param(0.02),
-                        dur      = sc_lib.param(0.12),
-                        rate     = sc_lib.param(1.0),
-                        pos      = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} },
-                        amp      = sc_lib.param(0.5),
-                        pan      = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} },
-                    },
-                },
-                outAmpBuf = sc_lib.mix({ encoded = 0.0, bRevSend = WET }),
-            },
-        }
-        sc_lib.spawn(outputBundle, ev)
+        -- sendBRev reads the first four channels of granubuf's 16 (the order-1
+        -- prefix) straight off "src"; no dry render, so wet only.
+        local ev = { stages = {
+            { name = "drv", def = "phraseDriver", args = { dur = 4.0 } },
+            { name = "posP", def = "phrase", from = "drv",
+              args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } } },
+            { name = "panP", def = "phrase", from = "drv",
+              args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } } },
+            { name = "src", def = "granubuf", from = false,
+              map = { pos = "posP", pan = "panP" },
+              args = {
+                trigRate = 0.02,
+                dur      = 0.12,
+                rate     = 1.0,
+                amp      = 0.5,
+                doneAction = sc_lib.done.freeGroup,
+            } },
+            sc_lib.send{ def = "sendBRev", from = "src", levels = { bRev = WET } },
+        } }
+        sc_lib.chain(outputBundle, ev)
         printc("cyan", "granubuf, wet only -- needs a buf/envBuf set to be audible")
 
     elseif key == "0" then
