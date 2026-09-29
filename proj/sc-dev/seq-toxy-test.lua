@@ -78,34 +78,34 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- forward and reversed, then re-sample fresh each time.
             local seq = baseSeq
 
-            local phrase_event = {
-                def = "noiseSynth",
-                args = {
-                    sc_lib.phrase{
-                        dur = seq:duration(),
-                        params = {
-                            -- sc_lib.param takes toXY's {x=, y=} table directly --
-                            -- this IS the bridge, not a call into a converter.
-                            henonFreq = sc_lib.param(seq:toXY("henonFreq")),
-                            amp = sc_lib.param(seq:toXY("amp")),
-                            -- MIDI-note range, not Hz -- the body runs this through
-                            -- .midicps unconditionally (noiseSynth.scd), same units
-                            -- noise-test.lua's own lpFreq envelope uses.
-                            lpFreq = sc_lib.param{ x = {0.0, 1.0}, y = {96, 55} },
-                            -- Constant off, no buffer: downSamp = 0 already bypasses
-                            -- the downsampler (Select.ar in the body), so this only
-                            -- exists to silence sc_lib.describe's generic "no buffer
-                            -- sent" warning -- see the Scale=0 idiom in CLAUDE.md.
-                            downSamp = sc_lib.param{ offset = 0, scale = 0 },
-                        }
-                    },
+            -- noiseSynth is a mono source now: placement and the reverb send are
+            -- chain stages. The driver's dur ends the phrase and, with it, the group;
+            -- freeGroup on the source does the same for a released gate.
+            local phrase_event = { stages = {
+                { name = "drv", def = "phraseDriver", args = { dur = seq:duration() } },
+                -- sc_lib.param takes toXY's {x=, y=} table directly --
+                -- this IS the bridge, not a call into a converter.
+                { name = "henonP", def = "phrase", from = "drv",
+                  args = { val = sc_lib.param(seq:toXY("henonFreq")) } },
+                { name = "ampP", def = "phrase", from = "drv",
+                  args = { val = sc_lib.param(seq:toXY("amp")) } },
+                -- MIDI-note range, not Hz -- the body runs this through
+                -- .midicps unconditionally (noiseSynth.scd), same units
+                -- noise-test.lua's own lpFreq envelope uses.
+                { name = "lpP", def = "phrase", from = "drv",
+                  args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {96, 55} } } },
+                { name = "src", def = "noiseSynth", from = false,
+                  map = { henonFreq = "henonP", amp = "ampP", lpFreq = "lpP" },
+                  args = {
+                    -- Constant off: downSamp = 0 bypasses the downsampler.
+                    downSamp = 0,
                     henon_freq_mode = 1, -- henonFreq read as MIDI notes (.midicps)
-
-                    outAmpBuf = sc_lib.mix({ encoded = 1.0, reverb = 0.2 })
-                }
-            }
-            sc_lib.spawn(outputBundle, phrase_event)
-            sc_lib.describe(phrase_event)
+                    doneAction = sc_lib.done.freeGroup,
+                } },
+                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
+                sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.2 } },
+            } }
+            sc_lib.chain(outputBundle, phrase_event)
         end
 
         if key == "x" then
@@ -116,23 +116,23 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
             local seq = timePitchSeq
 
-            local phrase_event = {
-                def = "sinewave",
-                args = {
+            -- sine is raw mono: placement (pos 0, the old pan) and the
+            -- reverb send are chain stages.
+            local phrase_event = { stages = {
+                { name = "drv", def = "phraseDriver", args = { dur = 1 } },
+                { name = "freqP", def = "phrase", from = "drv",
+                  args = { val = sc_lib.param(seq:toXY("midi"), {interp = 0}) } },
+                { name = "src", def = "sine", from = false,
+                  map = { freq = "freqP" },
+                  args = {
                     freq_mode = 1, -- midi
-                    sc_lib.phrase{
-                        dur = 1,
-                        params = {
-                            freq = sc_lib.param(seq:toXY("midi"), {interp = 0}),
-                            amp = sc_lib.param(0.5),
-                            pan = sc_lib.param(0)
-                        }
-                    },
-
-                    outAmpBuf = sc_lib.mix({ encoded = 1.0, reverb = 0.2 })
-                }
-            }
-            sc_lib.spawn(outputBundle, phrase_event)
+                    amp = 0.5,
+                    doneAction = sc_lib.done.freeGroup,   -- a released gate frees its render/send stages too
+                } },
+                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
+                sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.2 } },
+            } }
+            sc_lib.chain(outputBundle, phrase_event)
             --sc_lib.describe(phrase_event)
         end
     end
