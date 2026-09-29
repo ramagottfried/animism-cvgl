@@ -20,6 +20,9 @@ Sections:
      backwards or jumps?")
   6. null test: the phrase-chain (driver -> 2 phrases -> sine, mapped via
      /n_mapa) against the in-def ~phraseLib.phrase() sinewave, same curves.
+  7. driver: pos is AUDIO rate -- a pos MAPPED to a fast-varying source bus
+     via /n_mapa follows it sample-exact while scrub is held, not stepped
+     once per control block.
 
 A CPU comparison lives separately in bench_phrase_chain.scd -- it is a
 measurement, not a pass/fail check, and does not belong in this file's
@@ -486,7 +489,74 @@ s.waitForBoot({
                 "residuals " ++ rStatic);
         }.value;
 
+        // ==================================================================
+        // 7. pos is audio-rate: mapped-in bus followed sample-exact
+        // ==================================================================
+        {
+            var dur = 0.3, frames = (dur * sr).round.asInteger;
+            var srcBus = bus1.(), linkBus = bus1.();
+            var rec, recSynth, driverSynth, srcSynth, g, arr, srcArr, drvArr;
+            var blockSize = s.options.blockSize;
+            var residuals, bestShift, bestResidual;
+            var nBlocks, distinctCounts, manyDistinctBlocks, fraction;
+
+            SynthDef(\t_fastSrc, { |out = 0|
+                Out.ar(out, LFSaw.ar(311).range(0.05, 0.95))
+            }).add;
+            s.sync;
+
+            rec = startRec.([srcBus.index, linkBus.index], frames);
+            atomically.({
+                g = Group.new(s, \addToTail);
+                srcSynth = Synth.new(\t_fastSrc, [\out, srcBus.index], g, \addToTail);
+                driverSynth = Synth.new(\t_driver,
+                    [\dur, 1, \loop, 1, \offset, 0, \scale, 1, \scrub, 1,
+                        \linkOut, linkBus.index],
+                    g, \addToTail);
+                // Node has no `mapa` method -- `map` inspects the bus's own rate
+                // and sends /n_mapan (audio) vs /n_mapn (control) accordingly;
+                // srcBus is audio-rate, so this is exactly /n_mapa's effect.
+                driverSynth.map(\pos, srcBus);
+                recSynth = Synth.tail(s, rec[\defName], rec[\args]);
+            });
+            (dur + 0.1).wait;
+            arr = fetchRec.(rec, recSynth);
+            srcArr = arr[0];
+            drvArr = arr[1];
+            g.free;
+
+            // Best-of-shift residual, same convention as the null test in 6.
+            residuals = [-1, 0, 1].collect { |shift|
+                var n = drvArr.size - shift.abs;
+                var a = if(shift >= 0) { drvArr[shift..] } { drvArr[..(drvArr.size - 1 + shift)] };
+                var b = if(shift >= 0) { srcArr[..(srcArr.size - 1 - shift)] } { srcArr[shift.neg..] };
+                n.collect { |i| (a[i] - b[i]).abs }.maxItem
+            };
+            bestResidual = residuals.minItem;
+            bestShift = [-1, 0, 1][residuals.indexOf(bestResidual)];
+            ~note.("7. mapa/pos residual: shift -1 = " ++ residuals[0] ++ ", shift 0 = "
+                ++ residuals[1] ++ ", shift +1 = " ++ residuals[2]);
+            ~ok.("7. driver output tracks a MAPPED audio bus sample-exact "
+                ++ "(best-of-shift residual <= 1e-6)",
+                bestResidual <= 1e-6,
+                "best shift " ++ bestShift ++ " residual " ++ bestResidual);
+
+            // Discrimination: within a single control block, an AR pos gives many
+            // distinct output values; a KR pos would hold one value per block.
+            nBlocks = (drvArr.size / blockSize).asInteger;
+            distinctCounts = nBlocks.collect { |b|
+                drvArr[(b * blockSize)..(b * blockSize + blockSize - 1)].asSet.size
+            };
+            manyDistinctBlocks = distinctCounts.count { |c| c > 1 };
+            fraction = manyDistinctBlocks / nBlocks;
+            ~ok.("7. driver output varies within single control blocks (>90% of "
+                ++ "blocks have >1 distinct value) -- would FAIL if pos were .kr",
+                fraction > 0.9,
+                manyDistinctBlocks.asString ++ " of " ++ nBlocks ++ " blocks ("
+                    ++ fraction ++ ")");
+        }.value;
+
         endWatcher.free;
-        ~report.("phrase_chain", 21);
+        ~report.("phrase_chain", 23);
     };
 });
