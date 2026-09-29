@@ -131,12 +131,12 @@ fork {
     "  noiseSynth".postln;
     [0.0, 0.5, 1.0].do { |p|
         play.value("panOffset " ++ p, \noiseSynth, [
-            \dur, 4, \loop, 1, \auxAmpBuf, auxBuf.bufnum,
-            \ampOffset, 0.3, \ampScale, 0,
-            \henonFreqOffset, 400, \henonFreqScale, 0,
-            \lpFreqOffset, 110, \lpFreqScale, 0,
-            \downSampOffset, 0, \downSampScale, 0,
-            \panOffset, p, \panScale, 0]);
+            \auxAmpBuf, auxBuf.bufnum,
+            \amp, 0.3,
+            \henonFreq, 400,
+            \lpFreq, 110,
+            \downSamp, 0,
+            \pan, p]);
     };
 
     "  bufPlayer".postln;
@@ -148,25 +148,25 @@ fork {
     "  sineSlider".postln;
     [[0.5, 1.0], [0.5, 0.0], [0.0, 0.0]].do { |pw|
         play.value("pan " ++ pw[0] ++ " width " ++ pw[1], \sineSlider, [
-            \dur, 4, \loop, 1, \auxAmpBuf, auxBuf.bufnum,
-            \freqOffset, 440, \freqScale, 0, \ampOffset, 0.3, \ampScale, 0,
-            \panOffset, pw[0], \panScale, 0, \width, pw[1]]);
+            \auxAmpBuf, auxBuf.bufnum,
+            \freq, 440, \amp, 0.3,
+            \pan, pw[0], \width, pw[1]]);
     };
 
     "  granubuf".postln;
     [0.0, 0.5, 1.0].do { |p|
         play.value("panOffset " ++ p, \granubuf, [
-            \macroDur, 8, \loop, 1, \auxAmpBuf, auxBuf.bufnum,
+            \auxAmpBuf, auxBuf.bufnum,
             \envMode, 1, \envBuf, -1,
-            \trigRateOffset, 0.02, \trigRateScale, 0,
-            \durOffset, 0.08, \durScale, 0,
-            \overlapOffset, 0, \overlapScale, 0,
-            \rateOffset, 1, \rateScale, 0,
-            \posOffset, 0.2, \posScale, 0,
-            \bufOffset, sampBuf.bufnum, \bufScale, 0,
-            \shapeXOffset, 1, \shapeYOffset, 1,
-            \ampOffset, 0.5, \ampScale, 0,
-            \panOffset, p, \panScale, 0]);
+            \trigRate, 0.02,
+            \dur, 0.08,
+            \overlap, 0,
+            \rate, 1,
+            \pos, 0.2,
+            \buf, sampBuf.bufnum,
+            \shapeX, 1, \shapeY, 1,
+            \amp, 0.5,
+            \pan, p]);
     };
 
     // ---- freeing is where a corrupt real-time heap surfaces (see PanLib on
