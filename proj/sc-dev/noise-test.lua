@@ -27,25 +27,28 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- but toggling over to the gl window to press the button is annoying
                 -- better to use a midi controller for this or automate the call with a timer
                 -- for testing.
-                local noise_event = {
-                    def = "noiseSynth",
-                    args = {
-                        sc_lib.phrase{
-                            dur = 1,
-                            params = {
-                                amp = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} },
-                                henonFreq = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} },
-                                lpFreq = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} },
-                                downSamp = sc_lib.param(10000),
-                            }
-                        },
+                -- noiseSynth writes raw mono and nothing else: placement and the
+                -- reverb send are chain stages. The driver's dur ends the chain (and
+                -- its render stage); doneAction freeGroup does the same on a release.
+                local noise_event = { stages = {
+                    { name = "drv", def = "phraseDriver", args = { dur = 1 } },
+                    { name = "ampP", def = "phrase", from = "drv",
+                      args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } } },
+                    { name = "henonP", def = "phrase", from = "drv",
+                      args = { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } } },
+                    { name = "lpP", def = "phrase", from = "drv",
+                      args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } } },
+                    { name = "src", def = "noiseSynth", from = false,
+                      map = { amp = "ampP", henonFreq = "henonP", lpFreq = "lpP" },
+                      args = {
+                        downSamp = 10000,
                         henon_freq_mode = 1,
-
-                        outAmpBuf = sc_lib.mix({ encoded = 1.0, reverb=0.2 })
-                    }
-                }
-                sc_lib.spawn(outputBundle, noise_event)
-                sc_lib.describe(noise_event)
+                        doneAction = sc_lib.done.freeGroup,
+                    } },
+                    sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
+                    sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.2 } },
+                } }
+                sc_lib.chain(outputBundle, noise_event)
             end
 
     end
