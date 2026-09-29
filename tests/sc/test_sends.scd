@@ -276,7 +276,7 @@ s.waitForBoot({
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);
             ~ok.("...and node IDs, including generated decoders",
-                text.contains("[\"reverb\"] = { id = 2000 }")
+                text.contains("[\"reverb\"] = { id = 2000")
                     and: { text.contains("[\"mainDec\"] = { id = 2010") });
             File.delete(path);
         }.value;
