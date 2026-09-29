@@ -414,6 +414,7 @@ for _, proj in ipairs(projects) do
                                 if call.fn == "spawn" then
                                     for base, fam in pairs(phrase_params(spec)) do
                                         if fam.scale ~= 0 and fam.offset == 0
+                                            and not sent[base]           -- `val = sc_lib.param(...)`
                                             and not sent[base .. "Env"]
                                             and not sent[base .. "_offset"]
                                             and not sent[base .. "_yBuf"] then
