@@ -13,15 +13,19 @@ return {
         -- body does .midicps), so the drawn 0..1 alone would be a filter at 8-9 Hz: silence.
         local lp = r.curves.env
         if lp then lp.offset, lp.scale = 40, 60 end   -- 0..1 -> MIDI 40..100
-        v.data.node = sc_lib.spawn(tick.output, {
-            def  = "noiseSynth",
-            args = { sc_lib.phrase{ dur = r.dur, params = { lpFreq = lp, amp = sc_lib.param(0.6) } },
-                     -- henonFreq/downSamp have no default of their own (offset 0 = a
-                     -- frozen generator); downSamp 0 is "bypass".
-                     henonFreq = sc_lib.param(8000),
-                     downSamp  = sc_lib.param(0),
-                     outAmpBuf = sc_lib.mix{ encoded = 1.0 } },
-        })
+        -- The clock, then (where a curve is drawn) one phrase stage for lpFreq, then the
+        -- source and its render onto the 3rd-order bus. freeGroup: when the driver's
+        -- dur runs out it takes the render with it; it is also what a released gate does.
+        local stages = { { name = "drv", def = "phraseDriver", args = { dur = r.dur } } }
+        if lp then stages[#stages + 1] = { name = "lpFreqP", def = "phrase", from = "drv", args = { val = lp } } end
+        stages[#stages + 1] = { name = "src", def = "noiseSynth", from = false,
+                                map = lp and { lpFreq = "lpFreqP" } or nil,
+                                -- henonFreq/downSamp have no default of their own (0 = a
+                                -- frozen generator); downSamp 0 is "bypass".
+                                args = { amp = 0.6, henonFreq = 8000, downSamp = 0,
+                                         doneAction = sc_lib.done.freeGroup } }
+        stages[#stages + 1] = sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 }
+        v.data.node = sc_lib.chain(tick.output, { stages = stages })
     end,
     -- off: the default releases a persistent voice by r.key; a one-shot ends itself.
 }
