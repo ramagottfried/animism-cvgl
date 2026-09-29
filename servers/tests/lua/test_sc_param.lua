@@ -1009,20 +1009,20 @@ check("one /s_new per stage", #snew, 3)
 check("every stage lands in the chain's group", snew[1].args[4], gid)
 check("...at the TAIL, so signal order is list order", snew[1].args[3], 1)
 
--- The wiring itself: writer's linkOut and reader's `in` are the same bus, and
+-- The wiring itself: writer's out and reader's `in` are the same bus, and
 -- consecutive links get different buses.
 local function arg_of(msg, name)
     for i = 5, #msg.args - 1 do
         if msg.args[i] == name then return msg.args[i + 1] end
     end
 end
-check("stage 1 writes a link bus", arg_of(snew[1], "linkOut"), 200)
+check("stage 1 writes a link bus", arg_of(snew[1], "out"), 200)
 check("...which stage 2 reads", arg_of(snew[2], "in"), 200)
 check("stage 2 writes the NEXT bus, not the one it reads",
-    arg_of(snew[2], "linkOut"), 202)
+    arg_of(snew[2], "out"), 202)
 check("...which stage 3 reads", arg_of(snew[3], "in"), 202)
 check("the source reads nothing", arg_of(snew[1], "in"), nil)
-check("the last stage writes no link", arg_of(snew[3], "linkOut"), nil)
+check("the last stage writes no link", arg_of(snew[3], "out"), nil)
 
 -- --- Done actions, by name --------------------------------------------------
 -- A bare 14 in a cue is a number nobody can check. The guard matters more than
@@ -1052,10 +1052,10 @@ local fanG, fanIds = sc_lib.chain(outF, {
 local fanSnew = msgs_of(outF, "/s_new$")
 check("a fan-out spawns every stage", #fanSnew, 4)
 check("...and claims ONE bus for the shared source", sc.chain_next, 1)
-check("the source writes it", arg_of(fanSnew[1], "linkOut"), 200)
+check("the source writes it", arg_of(fanSnew[1], "out"), 200)
 check("...and all three readers read it", arg_of(fanSnew[2], "in") == 200
     and arg_of(fanSnew[3], "in") == 200 and arg_of(fanSnew[4], "in") == 200, true)
-check("a reader nobody reads gets no linkOut", arg_of(fanSnew[2], "linkOut"), nil)
+check("a reader nobody reads gets no out", arg_of(fanSnew[2], "out"), nil)
 check("named stages are addressable in the returned ids",
     fanIds.src, fanIds[1])
 
@@ -1206,16 +1206,16 @@ check("...naming the mapping stage's node id (amp, sorted first)",
     mapMapa[1].args[1], mapIds[4])
 check("...the control name (amp, sorted before freq)", mapMapa[1].args[2], "amp")
 check("...the bus of the stage it maps to (ampP)", mapMapa[1].args[3],
-    arg_of(mapSnew[3], "linkOut"))
+    arg_of(mapSnew[3], "out"))
 check("...and again for freq", mapMapa[2].args[1] .. "/" .. mapMapa[2].args[2],
     mapIds[4] .. "/freq")
-check("...on freqP's bus", mapMapa[2].args[3], arg_of(mapSnew[2], "linkOut"))
+check("...on freqP's bus", mapMapa[2].args[3], arg_of(mapSnew[2], "out"))
 check("both /n_mapa land after stage 4's /s_new",
     index_of(outMap, mapMapa[1]) > index_of(outMap, mapSnew[4])
         and index_of(outMap, mapMapa[2]) > index_of(outMap, mapSnew[4]), true)
 
 -- map by INDEX, and a map-only source (nothing reads it via `in`) still gets
--- a linkOut.
+-- an out.
 sc = chainPool()
 local outIdx = newOut()
 local idxG, idxIds = sc_lib.chain(outIdx, {
@@ -1230,9 +1230,9 @@ local idxMapa = msgs_of(outIdx, "/n_mapa$")
 check("map by index produces one /n_mapa", #idxMapa, 1)
 check("...node id is the mapping stage's", idxMapa[1].args[1], idxIds[2])
 check("...naming the control", idxMapa[1].args[2], "freq")
-check("map-only source still gets a linkOut", arg_of(idxSnew[1], "linkOut") ~= nil, true)
+check("map-only source still gets an out", arg_of(idxSnew[1], "out") ~= nil, true)
 check("...and that is the bus /n_mapa points at", idxMapa[1].args[3],
-    arg_of(idxSnew[1], "linkOut"))
+    arg_of(idxSnew[1], "out"))
 check("the mapping stage reads nothing via `in`", arg_of(idxSnew[2], "in"), nil)
 
 -- A stage read by both `from` and `map` shares ONE bus.
