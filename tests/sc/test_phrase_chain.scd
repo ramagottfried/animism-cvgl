@@ -125,8 +125,8 @@ s.waitForBoot({
         sineOutBus = Bus.audio(s, 1);
         sinewaveOutBus = Bus.audio(s, 1);
 
-        ~sends = [ (name: \sOut, bus: sineOutBus.index, chans: 1) ];
-        ~renders = ( t_sine: [ (name: \sOut, method: \direct, to: \sOut) ] );
+        // sine is ported to the modular `( out: sig )` contract: it writes
+        // its own `\out` bus directly, no ~renders entry and no gain buffer.
         ~speakers = ();
         SynthDef(\t_sine, { ~synthBodies[\sine].value(1) }).add;
 
@@ -155,7 +155,7 @@ s.waitForBoot({
             atomically.({
                 var g = Group.new(s, \addToTail);
                 Synth.new(\t_driver,
-                    [\dur, 0.5, \loop, 1, \offset, 0.2, \scale, 0.3, \linkOut, bus.index],
+                    [\dur, 0.5, \loop, 1, \offset, 0.2, \scale, 0.3, \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -195,7 +195,7 @@ s.waitForBoot({
                 var g = Group.new(s, \addToTail);
                 Synth.new(\t_driver,
                     [\dur, 0.3, \loop, 0, \offset, 0.1, \scale, 0.5, \doneAction, 0,
-                        \linkOut, bus.index],
+                        \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -216,7 +216,7 @@ s.waitForBoot({
                 var g = Group.new(s, \addToTail);
                 driverSynth = Synth.new(\t_driver,
                     [\dur, 0.3, \loop, 0, \offset, 0.1, \scale, 0.5, \doneAction, 2,
-                        \linkOut, bus.index],
+                        \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -238,7 +238,7 @@ s.waitForBoot({
                 var g = Group.new(s, \addToTail);
                 Synth.new(\t_driver,
                     [\dur, 0.3, \loop, 0, \offset, 1, \scale, -1, \doneAction, 0,
-                        \linkOut, bus.index],
+                        \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -261,7 +261,7 @@ s.waitForBoot({
                 var g = Group.new(s, \addToTail);
                 Synth.new(\t_driver,
                     [\dur, 1, \loop, 1, \offset, 0, \scale, 1,
-                        \t_jump, 1, \pos, 0.3, \linkOut, bus.index],
+                        \t_jump, 1, \pos, 0.3, \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -284,7 +284,7 @@ s.waitForBoot({
             atomically.({
                 var g = Group.new(s, \addToTail);
                 driverSynth = Synth.new(\t_driver,
-                    [\dur, 1, \loop, 0, \offset, 0, \scale, 1, \linkOut, bus.index],
+                    [\dur, 1, \loop, 0, \offset, 0, \scale, 1, \out, bus.index],
                     g, \addToTail);
                 recSynth = Synth.tail(s, rec[\defName], rec[\args]);
             });
@@ -344,11 +344,11 @@ s.waitForBoot({
                 atomically.({
                     var g = Group.new(s, \addToTail);
                     driverSynth = Synth.new(\t_driver,
-                        driverArgs ++ [\linkOut, driverBus.index], g, \addToTail);
+                        driverArgs ++ [\out, driverBus.index], g, \addToTail);
                     phraseSynth = Synth.new(\t_phrase,
                         [\in, driverBus.index, \loop, 1,
                             \val_xBuf, curve[\x].bufnum, \val_yBuf, curve[\y].bufnum,
-                            \linkOut, phraseBus.index],
+                            \out, phraseBus.index],
                         g, \addToTail);
                     recSynth = Synth.tail(s, rec[\defName], rec[\args]);
                 });
@@ -416,27 +416,27 @@ s.waitForBoot({
                     chainGroup = g;
                     Synth.new(\t_driver,
                         [\dur, 1, \loop, 0, \offset, 0, \scale, 1, \doneAction, 0,
-                            \linkOut, driverBus.index],
+                            \out, driverBus.index],
                         g, \addToTail);
                     Synth.new(\t_phrase,
                         [\in, driverBus.index, \loop, 0,
                             \val_xBuf, freqCurve[\x].bufnum, \val_yBuf, freqCurve[\y].bufnum,
-                            \linkOut, freqBus.index],
+                            \out, freqBus.index],
                         g, \addToTail);
                     Synth.new(\t_phrase,
                         [\in, driverBus.index, \loop, 0,
                             \val_xBuf, ampCurve[\x].bufnum, \val_yBuf, ampCurve[\y].bufnum,
-                            \linkOut, ampBus.index],
+                            \out, ampBus.index],
                         g, \addToTail);
                     sineSynth = Synth.new(\t_sine,
-                        [\gate, 1, \pan, 0, \outAmpBuf, gainBuf.bufnum], g, \addToTail);
+                        [\gate, 1, \out, sineOutBus.index], g, \addToTail);
                     sineSynth.map(\freq, Bus.new(\audio, freqBus.index, 1, s),
                         \amp, Bus.new(\audio, ampBus.index, 1, s));
 
                     oldSynth = Synth.new(\t_sinewave,
                         [\dur, 1, \freq_xBuf, freqCurve[\x].bufnum, \freq_yBuf, freqCurve[\y].bufnum,
                             \amp_xBuf, ampCurve[\x].bufnum, \amp_yBuf, ampCurve[\y].bufnum,
-                            \outAmpBuf, gainBuf.bufnum],
+                            \out, sinewaveOutBus.index],
                         s, \addToTail);
 
                     recSynth = Synth.tail(s, rec[\defName], rec[\args]);
@@ -511,7 +511,7 @@ s.waitForBoot({
                 srcSynth = Synth.new(\t_fastSrc, [\out, srcBus.index], g, \addToTail);
                 driverSynth = Synth.new(\t_driver,
                     [\dur, 1, \loop, 1, \offset, 0, \scale, 1, \scrub, 1,
-                        \linkOut, linkBus.index],
+                        \out, linkBus.index],
                     g, \addToTail);
                 // Node has no `mapa` method -- `map` inspects the bus's own rate
                 // and sends /n_mapan (audio) vs /n_mapn (control) accordingly;
