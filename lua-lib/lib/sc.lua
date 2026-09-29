@@ -1706,8 +1706,8 @@ end
 --- buffers, so a `mix{}` per stage still sets their levels apart.
 ---
 --- The wiring convention is two control names, and it is why nothing here needs
---- to know anything about a particular def: the writer's `linkOut` (built by
---- ~synthOutputWrapper's \link offer) and the reader's `in` (built by
+--- to know anything about a particular def: the writer's `out` (built by
+--- ~synthOutputWrapper for an `out:` or `link:` offer) and the reader's `in` (built by
 --- ~synthInputWrapper for a numeric `from:`). A stage that names its own
 --- controls opts out of `chain` and wires them by hand.
 ---
@@ -1746,6 +1746,10 @@ end
 --         EARLIER stage's link bus straight onto a control via `/n_mapa`,
 --         resolved the same way as `from` (name or index, must be earlier).
 --         A control named in both `map` and `args` is refused.
+--         sc_lib.render{} / sc_lib.send{} build the routing stages.
+--    - key (string, optional): register the group under this persistent key,
+--         as spawn_persistent does -- set_persistent / kill then address the
+--         whole chain. A key already running is refused.
 --    - group / before / after / action: where the chain's GROUP lands, exactly
 --         as on spawn. Defaults to the voice group.
 -- @return group_id (int), stage_ids (table) -- indexed by position AND by any
@@ -1761,6 +1765,20 @@ function M.chain(output, cfg)
         return nil
     end
 
+    -- A helper that refused (sc_lib.render{} with a bad `to`, say) leaves a
+    -- nil in the list, and # may then stop short of it -- dropping every stage
+    -- after the hole without a word. Count the real extent instead.
+    local last = 0
+    for k in pairs(stages) do
+        if type(k) == "number" and k > last then last = k end
+    end
+    for i = 1, last do
+        if stages[i] == nil then
+            printc("red", "[sc.lua] chain: stage " .. i .. " is nil (a helper refused it) -- not building.")
+            return nil
+        end
+    end
+
     -- Refused before anything is claimed, so a typo costs nothing to recover.
     local reads, writes, maps = resolve_stage_links(stages)
     if not reads then return nil end
@@ -1768,11 +1786,30 @@ function M.chain(output, cfg)
     -- The group ID next, because the link buses are claimed AGAINST it, and
     -- still before /g_new is written, because a pool that cannot serve this
     -- chain should cost nothing at all -- not a group the bundle then frees.
-    local group_id = sc:nextID("chain")
+    -- A `key` makes the chain persistent the way spawn_persistent does: the
+    -- GROUP is what the key names, so set_persistent's /n_set reaches every
+    -- stage (each ignores controls it lacks) and kill(key) frees them all.
+    local group_id
+    if cfg.key then
+        local is_new
+        group_id, is_new = sc:persistentID(cfg.key, true)
+        if not is_new then
+            printc("red", "[sc.lua] chain: key '" .. tostring(cfg.key)
+                .. "' is already running (ID: " .. group_id .. ") -- not rebuilt.")
+            return nil
+        end
+    else
+        group_id = sc:nextID("chain")
+    end
+    local function release()
+        sc:releaseNode(group_id)
+        if cfg.key then sc:clearPersistentID(cfg.key) end
+    end
 
     -- ONE BUS PER WRITER, not one per adjacent pair. A stage read by three
     -- others feeds all three off the one bus; a stage nothing reads (the end of
-    -- a line, or a parallel leaf) needs none and gets no linkOut at all.
+    -- a line, or a parallel leaf) needs none and gets no `out` from here -- a
+    -- render stage's `out` is its destination bus, set by sc_lib.render{}.
     local bus_of = {}
     for i = 1, #stages do
         if writes[i] then
@@ -1786,7 +1823,7 @@ function M.chain(output, cfg)
                 -- wide its bus pool is. Said here once per module load, i.e.
                 -- once per cue reload, which is the rate you actually want.
                 warn_no_chain_pool()
-                sc:releaseNode(group_id)
+                release()
                 return nil
             end
             bus_of[i] = bus
@@ -1800,7 +1837,7 @@ function M.chain(output, cfg)
         after   = cfg.after,
         action  = cfg.action,
     }) then
-        sc:releaseNode(group_id)
+        release()
         return nil
     end
 
@@ -1813,7 +1850,7 @@ function M.chain(output, cfg)
         -- sc_lib.phrase() result lives.
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
-        if bus_of[i] then args.linkOut = bus_of[i] end
+        if bus_of[i] then args.out = bus_of[i] end
         if reads[i] then args["in"] = bus_of[reads[i]] end
 
         ids[i] = M.spawn(output, {
@@ -1829,7 +1866,7 @@ function M.chain(output, cfg)
             printc("red", "[sc.lua] chain: stage " .. i .. " ("
                 .. tostring(stage.def) .. ") could not spawn -- freeing the chain.")
             output:add(prefix("/n_free"), group_id)
-            sc:releaseNode(group_id)
+            release()
             return nil
         end
 
@@ -1923,6 +1960,126 @@ function M.mix(levels)
         end
     end
 
+    return padded
+end
+
+--- A generated ~stages def, by name, or nil after saying why. `kind` is
+--- "render" or "send"; the map's `stages` section is what buildStages built.
+local function stage_info(fn, def, kind)
+    local map = load_send_map()
+    if not map then return nil end
+    local info = (map.stages or {})[def]
+    if not info or info.stage ~= kind then
+        local known = {}
+        for name, st in pairs(map.stages or {}) do
+            if st.stage == kind then known[#known + 1] = name end
+        end
+        table.sort(known)
+        printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' is not a "
+            .. kind .. " stage in ~stages. Known: " .. table.concat(known, ", "))
+        return nil
+    end
+    return info, map
+end
+
+-- A render stage at width N has N scalar controls `pos`, `pos2`, ... (not one
+-- arrayed control, which an args table cannot spell). `pos` takes a number for
+-- the first, or a table { a, b, ... } for as many as the def reads.
+local function set_pos(args, pos)
+    if type(pos) == "table" then
+        for i, v in ipairs(pos) do
+            args[i == 1 and "pos" or ("pos" .. i)] = v
+        end
+    elseif pos ~= nil then
+        args.pos = pos
+    end
+end
+
+--- A `render` stage for sc_lib.chain: places the stage it reads and writes it
+--- to a ~sends destination. Gainless by design -- level is the source's amp, or
+--- a send stage's -- so all it takes is where to write and where to place:
+---
+---     sc_lib.render{ def = "renderHoa3", to = "ambi", pos = 0.25 }
+---
+--- Leave out `to` when a later stage reads the placed signal instead (a send
+--- into the B-format reverb: render{ def = "renderHoa1", name = "enc1" } then
+--- send{ def = "sendBRev", from = "enc1", ... }).
+---
+--- `from` / `name` / `map` pass through to the chain stage as usual, so a
+--- phrase stage can drive the position: `map = { pos = "panP" }`.
+--- `pos` is a single number: at width N > 1 it sets channel 0's position only;
+--- set the rest by mapping, until array args have a spelling here.
+--- @return table a chain stage, or nil if `def`/`to` do not resolve
+function M.render(cfg)
+    cfg = cfg or {}
+    local info, map = stage_info("render", cfg.def, "render")
+    if not info then return nil end
+
+    -- No `to`: the render feeds a LATER stage (a send tapping the placed
+    -- signal), so chain gives it a private bus -- which must be at least
+    -- `out_chans` wide; the pool's width is the boot script's packChainBusPool.
+    if cfg.to == nil then
+        local args = {}
+        set_pos(args, cfg.pos)
+        return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
+                 duration = cfg.duration, args = args }
+    end
+
+    local dest = nil
+    for _, d in ipairs(map.sends) do
+        if d.name == cfg.to then dest = d; break end
+    end
+    if not dest then
+        local names = {}
+        for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
+        printc("red", "[sc.lua] render: to = '" .. tostring(cfg.to)
+            .. "' is not a ~sends destination. Known: " .. table.concat(names, ", "))
+        return nil
+    end
+    if dest.chans ~= info.out_chans then
+        printc("red", "[sc.lua] render: " .. cfg.def .. " writes " .. tostring(info.out_chans)
+            .. " channels but '" .. dest.name .. "' is " .. tostring(dest.chans)
+            .. " wide.")
+        return nil
+    end
+
+    local args = { out = dest.bus }
+    set_pos(args, cfg.pos)
+    return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
+             duration = cfg.duration, args = args }
+end
+
+--- A `send` stage for sc_lib.chain: the aux sends, as their own node, tapping
+--- whatever stage it reads (pre- or post-effect is just where it sits).
+---
+---     sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.3 } }
+---
+--- Levels are padded against THIS def's slot order (`to:` in ~stages), not
+--- the global outAmpBuf order; every destination not named is 0.
+--- @return table a chain stage, or nil if `def` does not resolve
+function M.send(cfg)
+    cfg = cfg or {}
+    local levels = M.send_levels(cfg.def, cfg.levels)
+    if not levels then return nil end
+    return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
+             duration = cfg.duration, args = { sendAmpBuf = levels } }
+end
+
+--- The padded `sendAmpBuf` for a send stage: names in, levels in the def's
+--- own slot order out. For re-leveling a running send by hand.
+function M.send_levels(def, levels)
+    local info = stage_info("send", def, "send")
+    if not info then return nil end
+    local idx, padded = {}, {}
+    for i, name in ipairs(info.slots) do idx[name] = i; padded[i] = 0.0 end
+    for name, level in pairs(levels or {}) do
+        if idx[name] then
+            padded[idx[name]] = level
+        else
+            printc("yellow", "[sc.lua] send: " .. def .. " has no destination '"
+                .. tostring(name) .. "' -- it sends to: " .. table.concat(info.slots, ", "))
+        end
+    end
     return padded
 end
 
@@ -2208,8 +2365,8 @@ end
     --    each to the next, and the stages run in list order.
     --
     --    Two SynthDef-side controls make this work, and both are generated
-    --    rather than hand-written: a def offering `link: ( sig:, chans: )` to
-    --    ~synthOutputWrapper gets a `linkOut` bus control, and one offering
+    --    rather than hand-written: a def offering `out: sig` to
+    --    ~synthOutputWrapper gets an `out` bus control, and one offering
     --    ~synthInputWrapper `linkIn: 1` -- a private chain bus, unconnected
     --    rather than `reads:` -- gets the usual `in`. Both default to -1, "not
     --    connected", which reads and writes as silence, so a stage spawned on
