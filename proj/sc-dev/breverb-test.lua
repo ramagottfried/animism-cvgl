@@ -1,7 +1,7 @@
 -- B-format reverb test.
 --
 -- The claim this cue exists to check by ear: the reverb PRESERVES DIRECTION.
--- A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then sendBRev), each harmonic is convolved with
+-- A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then a send to bRev), each harmonic is convolved with
 -- the matching channel of a B-format IR, and the return goes back onto \ambi --
 -- so a source at 90 degrees should reverberate at 90 degrees. An ordinary aux
 -- send cannot do that, because the aux tap is deliberately the UNPLACED source.
@@ -40,7 +40,7 @@ local sc_lib = require("lib.sc")
 local cue = {}
 
 -- noiseSynth writes raw mono; each voice is a chain: src -> renderHoa3 -> ambi
--- (dry, only when dry > 0) and src -> renderHoa1 -> sendBRev (wet, only when
+-- (dry, only when dry > 0) and src -> renderHoa1 -> send to bRev (wet, only when
 -- wet > 0). Render stages have no gain, so DRY level is folded into the
 -- source's amp and WET is a send level. That keeps the comparison fair: `a` and
 -- `q` are the identical source and differ only in which stages exist.
@@ -78,7 +78,7 @@ local function burst(output, azim, dry, wet)
     if wet > 0 then
         stages[#stages + 1] = sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", pos = azim }
         -- wet / scale: the send reads a source already multiplied by dry
-        stages[#stages + 1] = sc_lib.send{ def = "sendBRev", from = "enc1", levels = { bRev = wet / scale } }
+        stages[#stages + 1] = sc_lib.send{ from = "enc1", to = "bRev", level = wet / scale }
     end
     local ev = { stages = stages }
     sc_lib.chain(output, ev)
@@ -137,7 +137,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 doneAction = sc_lib.done.freeGroup,
             } },
             sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", map = { pos = "panP" } },
-            sc_lib.send{ def = "sendBRev", from = "enc1", levels = { bRev = WET } },
+            sc_lib.send{ from = "enc1", to = "bRev", level = WET },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
@@ -146,7 +146,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- granubuf places its own signal per grain, and its \bRevSend is
         -- harmonics 0..3 of that same order-3 encode -- no second granulator.
         -- This is the path that only exists since ~renderSlot took a name.
-        -- sendBRev reads the first four channels of granubuf's 16 (the order-1
+        -- send{ to = "bRev", chans = 4 } reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src"; no dry render, so wet only.
         local ev = { stages = {
             { name = "drv", def = "phraseDriver", args = { dur = 4.0 } },
@@ -163,7 +163,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 amp      = 0.5,
                 doneAction = sc_lib.done.freeGroup,
             } },
-            sc_lib.send{ def = "sendBRev", from = "src", levels = { bRev = WET } },
+            sc_lib.send{ from = "src", to = "bRev", level = WET, chans = 4 },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "granubuf, wet only -- needs a buf/envBuf set to be audible")

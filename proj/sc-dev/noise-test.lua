@@ -46,7 +46,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         doneAction = sc_lib.done.freeGroup,
                     } },
                     sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                    sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.2 } },
+                    sc_lib.send{ from = "src", to = "reverb", level = 0.2 },
                 } }
                 sc_lib.chain(outputBundle, noise_event)
             end

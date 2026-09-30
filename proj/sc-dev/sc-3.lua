@@ -38,7 +38,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     doneAction = sc_lib.done.freeGroup,
                 } },
                 sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.5 } },
+                sc_lib.send{ from = "src", to = "reverb", level = 0.5 },
             } })
 --[[
             sc_lib.chain(outputBundle, { stages = {
@@ -47,7 +47,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                sc_lib.send{ def = "sendFx2", from = "src", levels = { reverb = 1 } },
+                sc_lib.send{ from = "src", to = "reverb", level = 1 },
             } })
 --]]
         end
@@ -132,7 +132,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                    args = { doneAction = sc_lib.done.freeGroup } },
                  sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = "src", pos = { -22.5, 22.5 } },
-                 sc_lib.send{ def = "sendFx2", from = "src", levels = { reverb = 1 } },
+                 sc_lib.send{ from = "src", to = "reverb", level = 1 },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
@@ -141,7 +141,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                sc_lib.send{ def = "sendFx2", from = "src", levels = { reverb = 1.0 } },
+                sc_lib.send{ from = "src", to = "reverb", level = 1.0 },
             } })
         end
         count = count + 1

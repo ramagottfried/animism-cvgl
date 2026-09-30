@@ -309,17 +309,45 @@ return {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
-    ["sendFx"] = {
+    ["send16to16"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["sendAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
     },
-    ["sendFx2"] = {
+    ["send1to16"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["sendAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
     },
-    ["sendBRev"] = {
+    ["send1to2"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["sendAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["send1to4"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["send1to8"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["send2to2"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["send4to4"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
+    },
+    ["send8to8"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+        ["amp"] = { rate = "control", default = 0.0, channels = 1 },
     },
     ["hoaDecode_monDec"] = {
         ["in"] = { rate = "control", default = 0.0, channels = 1 },

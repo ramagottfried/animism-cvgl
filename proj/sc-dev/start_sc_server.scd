@@ -177,11 +177,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // Modular routing stages (SuperCollider docs/modular-routing-plan.md): generated
 // defs, no body file. Every body writes its raw signal to its own `out`; a
 // render stage places it on a destination (`pos`, `pos2`, ... one per channel
-// read), a send stage feeds aux buses at levels from its sendAmpBuf. Cues reach
-// them with sc_lib.render{} / sc_lib.send{} inside sc_lib.chain; ~nodes below
-// with `render:`.
+// read). Sends are NOT listed here: the framework generates send<W>to<W> /
+// send1to<W> defs from ~sends, one plain node per destination. Cues reach
+// them with sc_lib.render{} / sc_lib.send{ from=, to=, level= } inside
+// sc_lib.chain; ~nodes below with `render:`.
 //
-// renderHoa1 -> sendBRev is the per-voice wet send into the B-format reverb:
+// renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
 // placed at order 1 on a PRIVATE chain bus, then sent with a level. The chain
 // bus pool is 16 wide so granubuf's order-3 out fits one slot.
 ~stages = [
@@ -197,10 +198,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \renderVbapMain2, stage: \render, method: \vbap, speakers: \main,   inChans: 2 ),
     ( name: \renderRingMain2, stage: \render, method: \ring, speakers: \main,   inChans: 2 ),
     // an already-placed order-3 signal, written through
-    ( name: \direct16,      stage: \render, method: \direct, inChans: 16 ),
-    ( name: \sendFx,        stage: \send, to: [ \reverb, \delaySend1, \delaySend2 ], inChans: 1 ),
-    ( name: \sendFx2,       stage: \send, to: [ \reverb, \delaySend1, \delaySend2 ], inChans: 2 ),
-    ( name: \sendBRev,      stage: \send, to: [ \bRev ], inChans: 4 )
+    ( name: \direct16,      stage: \render, method: \direct, inChans: 16 )
 ];
 
 // persistent synths
