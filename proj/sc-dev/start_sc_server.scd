@@ -143,7 +143,6 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \noiseSynth ),
     ( name: \pinkNoise ),
     ( name: \sineSlider ),
-    ( name: \sinewave ),
     ( name: \sine ),
     ( name: \bufPlayer ),
 
