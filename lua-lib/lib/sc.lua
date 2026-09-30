@@ -1743,7 +1743,8 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param cfg (table)
 --    - stages (array, required): per stage,
---         { def=, args=, duration=, name=, from=, map= }.
+--         { def=, args=, duration=, name=, from=, map= }. (`def` is nil on a
+--         send{} stage; chain fills it in.)
 --         `name` (string, optional) is how a later stage refers to this one.
 --         `from` (string|int|false, optional) names the EARLIER stage this one
 --         reads; absent = the previous stage, `false` = nothing (a second
@@ -1752,7 +1753,8 @@ end
 --         EARLIER stage's link bus straight onto a control via `/n_mapa`,
 --         resolved the same way as `from` (name or index, must be earlier).
 --         A control named in both `map` and `args` is refused.
---         sc_lib.render{} / sc_lib.send{} build the routing stages.
+--         sc_lib.render{} / sc_lib.send{} build the routing stages; a send has
+--         no `def` (chain picks send<inW>to<destW> from the source's width).
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
 --         whole chain. A key already running is refused.
@@ -1763,6 +1765,8 @@ end
 ---        malformed stage list, an exhausted bus pool, an unresolvable
 ---        placement, a stage whose buffers could not be served); nothing is
 ---        left half-spawned in any of those cases.
+local finish_send_stages   -- defined with M.send below
+
 function M.chain(output, cfg)
     cfg = cfg or {}
     local stages = cfg.stages
@@ -1788,6 +1792,8 @@ function M.chain(output, cfg)
     -- Refused before anything is claimed, so a typo costs nothing to recover.
     local reads, writes, maps = resolve_stage_links(stages)
     if not reads then return nil end
+    local defs = finish_send_stages(stages, reads)
+    if not defs then return nil end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and
     -- still before /g_new is written, because a pool that cannot serve this
@@ -1860,7 +1866,7 @@ function M.chain(output, cfg)
         if reads[i] then args["in"] = bus_of[reads[i]] end
 
         ids[i] = M.spawn(output, {
-            def      = stage.def,
+            def      = defs[i],
             args     = args,
             duration = stage.duration,
             group    = group_id,
@@ -1870,7 +1876,7 @@ function M.chain(output, cfg)
             -- A half-built chain is worse than none: the stages that did spawn
             -- would play unrouted, and nothing would ever free the group.
             printc("red", "[sc.lua] chain: stage " .. i .. " ("
-                .. tostring(stage.def) .. ") could not spawn -- freeing the chain.")
+                .. tostring(defs[i]) .. ") could not spawn -- freeing the chain.")
             output:add(prefix("/n_free"), group_id)
             release()
             return nil
@@ -1969,20 +1975,21 @@ function M.mix(levels)
     return padded
 end
 
---- A generated ~stages def, by name, or nil after saying why. `kind` is
---- "render" or "send"; the map's `stages` section is what buildStages built.
-local function stage_info(fn, def, kind)
+--- A generated ~stages render def, by name, or nil after saying why. The
+--- map's `stages` section is what buildStages built. (Send defs are not in it:
+--- they are generated from ~sends -- see M.send.)
+local function stage_info(fn, def)
     local map = load_send_map()
     if not map then return nil end
     local info = (map.stages or {})[def]
-    if not info or info.stage ~= kind then
+    if not info or info.stage ~= "render" then
         local known = {}
         for name, st in pairs(map.stages or {}) do
-            if st.stage == kind then known[#known + 1] = name end
+            if st.stage == "render" then known[#known + 1] = name end
         end
         table.sort(known)
         printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' is not a "
-            .. kind .. " stage in ~stages. Known: " .. table.concat(known, ", "))
+            .. "render stage in ~stages. Known: " .. table.concat(known, ", "))
         return nil
     end
     return info, map
@@ -2003,13 +2010,13 @@ end
 
 --- A `render` stage for sc_lib.chain: places the stage it reads and writes it
 --- to a ~sends destination. Gainless by design -- level is the source's amp, or
---- a send stage's -- so all it takes is where to write and where to place:
+--- a send's -- so all it takes is where to write and where to place:
 ---
 ---     sc_lib.render{ def = "renderHoa3", to = "ambi", pos = 0.25 }
 ---
 --- Leave out `to` when a later stage reads the placed signal instead (a send
 --- into the B-format reverb: render{ def = "renderHoa1", name = "enc1" } then
---- send{ def = "sendBRev", from = "enc1", ... }).
+--- send{ from = "enc1", to = "bRev", level = ... }).
 ---
 --- `from` / `name` / `map` pass through to the chain stage as usual, so a
 --- phrase stage can drive the position: `map = { pos = "panP" }`.
@@ -2018,7 +2025,7 @@ end
 --- @return table a chain stage, or nil if `def`/`to` do not resolve
 function M.render(cfg)
     cfg = cfg or {}
-    local info, map = stage_info("render", cfg.def, "render")
+    local info, map = stage_info("render", cfg.def)
     if not info then return nil end
 
     -- No `to`: the render feeds a LATER stage (a send tapping the placed
@@ -2055,38 +2062,98 @@ function M.render(cfg)
              duration = cfg.duration, args = args }
 end
 
---- A `send` stage for sc_lib.chain: the aux sends, as their own node, tapping
---- whatever stage it reads (pre- or post-effect is just where it sits).
----
----     sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.3 } }
----
---- Levels are padded against THIS def's slot order (`to:` in ~stages), not
---- the global outAmpBuf order; every destination not named is 0.
---- @return table a chain stage, or nil if `def` does not resolve
-function M.send(cfg)
-    cfg = cfg or {}
-    local levels = M.send_levels(cfg.def, cfg.levels)
-    if not levels then return nil end
-    return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
-             duration = cfg.duration, args = { sendAmpBuf = levels } }
+--- Resolves a ~sends destination name to its map entry, or nil after a red
+--- error listing the known names. `fn` names the caller in the message.
+local function dest_of(map, fn, to)
+    for _, d in ipairs(map.sends) do
+        if d.name == to then return d end
+    end
+    local names = {}
+    for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
+    printc("red", "[sc.lua] " .. fn .. ": to = '" .. tostring(to)
+        .. "' is not a ~sends destination. Known: " .. table.concat(names, ", "))
+    return nil
 end
 
---- The padded `sendAmpBuf` for a send stage: names in, levels in the def's
---- own slot order out. For re-leveling a running send by hand.
-function M.send_levels(def, levels)
-    local info = stage_info("send", def, "send")
-    if not info then return nil end
-    local idx, padded = {}, {}
-    for i, name in ipairs(info.slots) do idx[name] = i; padded[i] = 0.0 end
-    for name, level in pairs(levels or {}) do
-        if idx[name] then
-            padded[idx[name]] = level
+--- A `send` stage for sc_lib.chain: ONE plain node that copies the stage it
+--- reads onto ONE ~sends destination at a level. Pre- or post-effect is just
+--- where it sits; to feed two destinations, put two sends in the chain, both
+--- reading the same source (`from`).
+---
+---     sc_lib.send{ from = "src", to = "reverb", level = 0.3 }
+---
+--- There is no def to name: the SC side generates `send<W>to<W>` and
+--- `send1to<W>` from ~sends (ServerFramework.buildSendDefs), and chain picks
+--- the one matching the width of the stage this one reads (from the map's
+--- `out_widths`) and the destination. `chans = N` says the source width when
+--- the map does not know it (a def with no `out:` offer, or a send).
+--- `level` defaults to 0, which is silence.
+--- @return table a chain stage, or nil if `to` does not resolve
+function M.send(cfg)
+    cfg = cfg or {}
+    if cfg.def ~= nil or cfg.levels ~= nil then
+        printc("red", "[sc.lua] send: `def=` / `levels=` are gone -- sends are "
+            .. "generated from ~sends, one per destination. Write "
+            .. "sc_lib.send{ from = \"src\", to = \"<destination>\", level = 0.3 }, "
+            .. "and one send{} per destination.")
+        return nil
+    end
+    local map = load_send_map()
+    if not map then return nil end
+    local dest = dest_of(map, "send", cfg.to)
+    if not dest then return nil end
+    local args = { out = dest.bus, amp = cfg.level or 0 }
+    return { def = nil, name = cfg.name, from = cfg.from, map = cfg.map,
+             duration = cfg.duration, args = args, send_to = dest, chans = cfg.chans }
+end
+
+-- Fills in the def of every send stage in a chain: "send" .. inW .. "to" ..
+-- dest.chans, inW being `chans` or the out_widths entry of the stage it reads.
+-- Returns a table of defs by stage index, or nil after a red error. Runs
+-- before anything is claimed. Assigned here, declared above M.chain.
+finish_send_stages = function(stages, reads)
+    local map = load_send_map()
+    local defs = {}
+    for i, stage in ipairs(stages) do
+        if stage.send_to == nil then
+            defs[i] = stage.def
         else
-            printc("yellow", "[sc.lua] send: " .. def .. " has no destination '"
-                .. tostring(name) .. "' -- it sends to: " .. table.concat(info.slots, ", "))
+            local dest = stage.send_to
+            local src = reads[i]
+            local inW, srcdef
+            if src == nil then
+                printc("red", "[sc.lua] chain: stage " .. i .. " is a send with "
+                    .. "no source -- a send reads the stage before it, or one "
+                    .. "named by `from`.")
+                return nil
+            end
+            srcdef = defs[src]
+            inW = stage.chans
+            if inW == nil then
+                inW = map and map.out_widths and map.out_widths[srcdef]
+            end
+            if inW == nil then
+                printc("red", "[sc.lua] chain: stage " .. i .. " is a send from '"
+                    .. tostring(srcdef) .. "', whose output width is not known "
+                    .. "(it offers no `out:`). Say it: send{ ..., chans = N }.")
+                return nil
+            end
+            local name = "send" .. inW .. "to" .. dest.chans
+            local known = false
+            for _, d in ipairs(map and map.send_defs or {}) do
+                if d == name then known = true; break end
+            end
+            if not known then
+                printc("red", "[sc.lua] chain: stage " .. i .. " sends " .. inW
+                    .. " channels to '" .. dest.name .. "' (" .. dest.chans
+                    .. " wide) -- widths are incompatible: the source must be "
+                    .. "exactly " .. dest.chans .. " wide, or 1.")
+                return nil
+            end
+            defs[i] = name
         end
     end
-    return padded
+    return defs
 end
 
 --- The gain-slot names, in outAmpBuf index order.
