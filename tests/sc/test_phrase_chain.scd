@@ -3,7 +3,7 @@
 The phrase-chain pilot: phraseDriver + phrase (SCLIB synths/) as chain
 stages, checked against a real server. See SCLIB's docs/phrase-chain-plan.md.
 
-Nothing here edits phraseDriver.scd / phrase.scd / sine.scd / sinewave.scd --
+Nothing here edits phraseDriver.scd / phrase.scd / sine.scd --
 a failure here is a report against those bodies, not something this file
 should paper over.
 
@@ -18,8 +18,8 @@ Sections:
      (negative scale), and across a t_jump backwards mid-run -- the open
      question in the plan doc ("does PhraseLookup handle a phase that moves
      backwards or jumps?")
-  6. null test: the phrase-chain (driver -> 2 phrases -> sine, mapped via
-     /n_mapa) against the in-def ~phraseLib.phrase() sinewave, same curves.
+  6. (removed 2026-09-30: null test against the in-def sinewave, which was
+     deleted; the numbering of 7 is kept)
   7. driver: pos is AUDIO rate -- a pos MAPPED to a fast-varying source bus
      via /n_mapa follows it sample-exact while scrub is held, not stepped
      once per control block.
@@ -40,7 +40,7 @@ s.waitForBoot({
         var sclib = "/Users/rgottfri/Documents/SuperCollider/";
         var nodeEndTimes, endWatcher;
         var bus1, evalCurve, atomically, startRec, fetchRec, waitEnd, mkCurve;
-        var gainBuf, sineOutBus, sinewaveOutBus, sr;
+        var gainBuf, sineOutBus, sr;
 
         (sclib ++ "lib/PhraseLib.scd").load;
         (sclib ++ "lib/ServerFramework.scd").load;
@@ -50,7 +50,6 @@ s.waitForBoot({
         (sclib ++ "synths/phraseDriver.scd").load;
         (sclib ++ "synths/phrase.scd").load;
         (sclib ++ "synths/sine.scd").load;
-        (sclib ++ "synths/sinewave.scd").load;
 
         sr = s.sampleRate;
 
@@ -123,16 +122,11 @@ s.waitForBoot({
 
         gainBuf = Buffer.sendCollection(s, [1.0], 1);
         sineOutBus = Bus.audio(s, 1);
-        sinewaveOutBus = Bus.audio(s, 1);
 
         // sine is ported to the modular `( out: sig )` contract: it writes
         // its own `\out` bus directly, no ~renders entry and no gain buffer.
         ~speakers = ();
         SynthDef(\t_sine, { ~synthBodies[\sine].value(1) }).add;
-
-        ~sends = [ (name: \swOut, bus: sinewaveOutBus.index, chans: 1) ];
-        ~renders = ( t_sinewave: [ (name: \swOut, method: \direct, to: \swOut) ] );
-        SynthDef(\t_sinewave, { ~synthBodies[\sinewave].value(1) }).add;
 
         SynthDef(\__rec1, { |bufnum = 0, b0 = 0|
             RecordBuf.ar(In.ar(b0, 1), bufnum, loop: 0, doneAction: 0);
@@ -396,100 +390,6 @@ s.waitForBoot({
         }.value;
 
         // ==================================================================
-        // 6. Null test: phrase-chain vs the in-def sinewave
-        // ==================================================================
-        // Run this TWICE with the same rig, only the freq curve differing --
-        // see the note after the results below for why.
-        {
-            var runNull = { |label, freqXY, gate|
-                var dur = 0.9;
-                var freqCurve = mkCurve.(*freqXY);
-                var ampCurve = mkCurve.([0, 0.2, 1], [0, 0.5, 0.2]);
-                var driverBus = bus1.(), freqBus = bus1.(), ampBus = bus1.();
-                var rec, recSynth, sineSynth, arr, newArr, oldArr, residuals;
-                var chainGroup, oldSynth;
-
-                rec = startRec.([sineOutBus.index, sinewaveOutBus.index],
-                    (dur * sr).round.asInteger);
-                atomically.({
-                    var g = Group.new(s, \addToTail);
-                    chainGroup = g;
-                    Synth.new(\t_driver,
-                        [\dur, 1, \loop, 0, \offset, 0, \scale, 1, \doneAction, 0,
-                            \out, driverBus.index],
-                        g, \addToTail);
-                    Synth.new(\t_phrase,
-                        [\in, driverBus.index, \loop, 0,
-                            \val_xBuf, freqCurve[\x].bufnum, \val_yBuf, freqCurve[\y].bufnum,
-                            \out, freqBus.index],
-                        g, \addToTail);
-                    Synth.new(\t_phrase,
-                        [\in, driverBus.index, \loop, 0,
-                            \val_xBuf, ampCurve[\x].bufnum, \val_yBuf, ampCurve[\y].bufnum,
-                            \out, ampBus.index],
-                        g, \addToTail);
-                    sineSynth = Synth.new(\t_sine,
-                        [\gate, 1, \out, sineOutBus.index], g, \addToTail);
-                    sineSynth.map(\freq, Bus.new(\audio, freqBus.index, 1, s),
-                        \amp, Bus.new(\audio, ampBus.index, 1, s));
-
-                    oldSynth = Synth.new(\t_sinewave,
-                        [\dur, 1, \freq_xBuf, freqCurve[\x].bufnum, \freq_yBuf, freqCurve[\y].bufnum,
-                            \amp_xBuf, ampCurve[\x].bufnum, \amp_yBuf, ampCurve[\y].bufnum,
-                            \out, sinewaveOutBus.index],
-                        s, \addToTail);
-
-                    recSynth = Synth.tail(s, rec[\defName], rec[\args]);
-                });
-                (dur + 0.1).wait;
-                arr = fetchRec.(rec, recSynth);
-                newArr = arr[0];
-                oldArr = arr[1];
-
-                // Both the chain (sine's own gate never releases) and the old
-                // sinewave (self-frees ~1s after ITS spawn, doneAction 2) would
-                // otherwise keep writing sineOutBus/sinewaveOutBus into the NEXT
-                // call of runNull, whose synths SUM into the same bus (Out.ar
-                // adds) rather than replacing it -- measured: without this the
-                // second call's residual was corrupted by the first call's
-                // still-running voices.
-                chainGroup.free;
-                oldSynth.free;
-                s.sync;
-
-                residuals = [-1, 0, 1].collect { |shift|
-                    var n = newArr.size - shift.abs;
-                    var a = if(shift >= 0) { newArr[shift..] } { newArr[..(newArr.size - 1 + shift)] };
-                    var b = if(shift >= 0) { oldArr[..(oldArr.size - 1 - shift)] } { oldArr[shift.neg..] };
-                    n.collect { |i| (a[i] - b[i]).abs }.maxItem
-                };
-                ~note.("6. null test (" ++ label ++ ") residual: shift -1 = "
-                    ++ residuals[0] ++ ", shift 0 = " ++ residuals[1]
-                    ++ ", shift +1 = " ++ residuals[2]);
-                residuals
-            };
-
-            var rSwept = runNull.("freq 300->600, as briefed", [[0, 1], [300, 600]]);
-            var rStatic = runNull.("freq constant 440 (isolates ordering/gain/timing)",
-                [[0, 1], [440, 440]]);
-
-            // The swept-freq residual is NOT gated: it is large (~0.26, see the
-            // note above) and NOT a phase/ordering bug in the new chain -- with
-            // freq held constant (below) the two null to float noise. Root cause,
-            // found by bisecting: synths/sinewave.scd computes
-            // `hz = Select.kr(freq_mode, [p.freq, p.freq.midicps])` -- Select.KR
-            // on an AUDIO-RATE PhraseLookup output, which quantizes the swept
-            // frequency to once per control block (64 samples). synths/sine.scd
-            // uses `Select.ar` for the same line and stays sample-accurate. Not
-            // something to edit per the brief -- reported here, not fixed.
-            ~ok.("6. null test: with freq held constant, best-of-shift residual "
-                ++ "is small (<=0.001) -- isolates ordering/gain/mapping from the "
-                ++ "Select.kr artifact above",
-                rStatic.minItem <= 0.001,
-                "residuals " ++ rStatic);
-        }.value;
-
-        // ==================================================================
         // 7. pos is audio-rate: mapped-in bus followed sample-exact
         // ==================================================================
         {
@@ -557,6 +457,6 @@ s.waitForBoot({
         }.value;
 
         endWatcher.free;
-        ~report.("phrase_chain", 23);
+        ~report.("phrase_chain", 22);
     };
 });
