@@ -1,7 +1,8 @@
 /*
 ============================================================================
 CPU comparison: the phrase-chain (phraseDriver + phrase stages + sine,
-wired at runtime) against the in-def ~phraseLib.phrase() sinewave, at scale.
+wired at runtime) against an in-def ~phraseLib.phrase() voice (the deleted
+synths/sinewave.scd's graph, inlined below), at scale.
 
 This is a MEASUREMENT, not a pass/fail check -- no ~ok/~report, and its name
 is deliberately not test_*.scd so tests/sc/run.sh skips it (same convention
@@ -15,7 +16,7 @@ from N=50 to N=200, which is not a property of the graphs. Two fixes:
      identical overhead in every case, swamping the thing being compared.
      Every def here is a PLAIN SynthDef ending in a bare `Out.ar(dummyBus,
      sig)` -- no ~sends, no ~renders, no outAmpBuf. The OLD def replicates
-     synths/sinewave.scd's own graph (calls ~phraseLib.phrase directly, for
+     the graph of the old synths/sinewave.scd, since deleted (calls ~phraseLib.phrase directly, for
      the same 2 params, freq+amp); the NEW case uses the real
      phraseDriver/phrase bodies unchanged (their `\link` offer is already a
      plain Out.ar) plus a bench-local sine def with the same
@@ -36,7 +37,7 @@ Cases, per N:
   C. ONE phraseDriver (loop 1) feeding all N voices' phrase stages (2 per
      voice) + N bench_sines -- 3 nodes/voice plus 1 shared driver total.
 
-D (phrases-per-voice scaling) is skipped: sinewave has no in-def analogue
+D (phrases-per-voice scaling) is skipped: the old sinewave had no in-def analogue
 with 8 phrase params to compare against, per the brief.
 
 N = 100, 400, 800, stopping early (and saying so) if the server drops out.
@@ -74,7 +75,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // Bench-local defs -- plain SynthDefs, no framework routing.
         // ------------------------------------------------------------------
-        // OLD: exactly synths/sinewave.scd's own DSP for freq+amp (the pan
+        // OLD: exactly the old (deleted) synths/sinewave.scd's DSP for freq+amp (the pan
         // param is dropped -- it feeds no audio-rate signal in that def
         // either, and the chain side has no pan stage to match it against).
         defOld = SynthDef(\bench_old, { |dummyOut = 0|
