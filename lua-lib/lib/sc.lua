@@ -459,7 +459,12 @@ function Param:expand(base)
 end
 
 -- ---------------------------------------------------------------------------
--- sc_lib.phrase(cfg): the shared-clock driver, made structural
+-- sc_lib.phrase(cfg): the shared-clock driver, made structural (LEGACY)
+--
+-- LEGACY: the counterpart of ~phraseLib.phrase(cfg), for a body that carries
+-- its phrases IN-DEF as controls. No current body does -- bodies take plain
+-- controls and phrases come from chain stages (sc_lib.chain / map; see SC
+-- docs/phrase-chain-plan.md). Kept as a historical option.
 --
 -- Mirrors ~phraseLib.phrase(cfg)'s shape on the SC side: `dur` is the phrase
 -- clock every param in `params` is read against, kept structurally separate
@@ -807,7 +812,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Array-part splicing
 --
--- `sc_lib.phrase(cfg)` returns a flat arg-map (driver controls + expanded
+-- The legacy `sc_lib.phrase(cfg)` (in-def phrase controls, which no current
+-- body has) returns a flat arg-map (driver controls + expanded
 -- phrase params), and a spawn call combines it with plain scalar/buffer args
 -- by placing it in the ARRAY part of `args` alongside them:
 --
@@ -1175,8 +1181,8 @@ function M.spawn(output, params)
     -- 1. Duration Logic (Janitor needs ms)
     local janitor_duration = params.duration
     if not janitor_duration then
-        -- `dur` may sit in the array part of args (a spliced-in sc_lib.phrase()
-        -- result) rather than as a top-level key, so this goes through the
+        -- `dur` may sit in the array part of args (a spliced-in arg-map such as the
+        -- legacy sc_lib.phrase() result) rather than as a top-level key, so this goes through the
         -- same flattening resolve_args does below.
         local flat_args = flatten_args(params.args)
         if flat_args.dur then
@@ -1847,7 +1853,7 @@ function M.chain(output, cfg)
         -- theirs, not ours -- a cue that reuses one stage table per frame would
         -- otherwise accumulate a stale `in` from the previous chain.
         -- pairs covers the array part too, which is where a spliced
-        -- sc_lib.phrase() result lives.
+        -- legacy sc_lib.phrase() result lives.
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
         if bus_of[i] then args.out = bus_of[i] end
@@ -2196,7 +2202,7 @@ end
 
 --- Resolves ~sends destination name(s) to the controls a generic-read def
 --- leaves open, plus the inAmpBuf vector for the levels given. Splice into a
---- spawn's args the same way as sc_lib.phrase():
+--- spawn's args the same way as the (legacy) sc_lib.phrase():
 ---
 ---     args = { sc_lib.dynamic_input("reverb", 1.0), drive = 4 }
 ---     args = { sc_lib.dynamic_input{ {"liveIn", 1.0}, {"reverb", 0.4} } }
@@ -2275,7 +2281,8 @@ end
     -- The SynthDef key is `def`. Passing `name` warns and is treated as `def`;
     -- passing neither falls back to SuperCollider's "default" synth.
 
-    -- 1. Phrase params, the normal case. sc_lib.phrase(cfg) builds the
+    -- 1. Phrase params, LEGACY (in-def phrase controls; current bodies take
+    --    plain controls, phrases come from chain stages). sc_lib.phrase(cfg) builds the
     --    shared clock (`dur`) plus every param in `params`, each a
     --    sc_lib.param(...) expanding to its real controls
     --    (<name>_offset/_scale/_interp and, with an envelope, _xBuf/_yBuf),
