@@ -46,8 +46,8 @@ s.waitForBoot({
             ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
             ( name: \house,             chans: { ~chansOf.(\house) } ),
             ( name: \ambi,              chans: { ~hoaChans.(1) } ),
-            ( name: \reverb,  bus: 100, chans: 2, auxBus: true ),
-            ( name: \delay,             chans: 2, auxBus: true )
+            ( name: \reverb,  bus: 100, chans: 2 ),
+            ( name: \delay,             chans: 2 )
         ]);
         renders = ( voice: [ ( name: \encoded, method: \hoa, order: 1, to: \ambi ) ] );
 
@@ -147,7 +147,7 @@ s.waitForBoot({
                     ~serverFramework.packSends(map)) } { |e| msg = e.errorString };
                 msg.asString
             };
-            var good, overlap, inHardware, dupName, empty, zeroWide;
+            var good, overlap, inHardware, dupName, empty, zeroWide, aux;
 
             good = bad.(sends);
             ~ok.("the good map passes", good == "nil", "got " ++ good);
@@ -182,6 +182,11 @@ s.waitForBoot({
 
             empty = bad.([]);
             ~ok.("an empty map is caught", empty.contains("~sends is empty"), empty);
+
+            // the aux tap is gone; the flag must throw rather than be ignored
+            aux = bad.([( name: \x, bus: 64, chans: 2, auxBus: true )]);
+            ~ok.("a ~sends entry that still says auxBus: throws",
+                aux.contains("auxBus") and: { aux.contains("sc_lib.send") }, aux);
         }.value;
 
         // ------------------------------------------------------------------
@@ -243,19 +248,18 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 4. The Lua mirror is generated, not typed
         // ------------------------------------------------------------------
-        // The slot list is NOT the ~sends list: it is the auxBus
-        // destinations plus every distinct ~renders name. A bus that only ever
-        // receives placed signals has no slot of its own.
+        // The slot list is NOT the ~sends list: it is every distinct ~renders
+        // name. A bus has no slot of its own -- the renderings writing to it
+        // each have one.
         {
             var path = PathName.tmp +/+ "test_send_map.lua";
             var text;
             // def_slots is OBSERVED, not derived -- routeRenders records what
-            // each def actually fed as it compiled, because whether a def offers
-            // an `aux` tap is decided in its body. So a def has to be BUILT
+            // each def actually fed as it compiled, so a def has to be BUILT
             // before the map can say anything about it.
             SynthDef(\voice, {
                 ~serverFramework.routeRenders(sends, renders, ~speakers,
-                    ( aux: DC.ar(0.1), render: ( sig: DC.ar(0.1), pos: 0 ) ));
+                    ( render: ( sig: DC.ar(0.1), pos: 0 ) ));
             }).add;
             ~serverFramework.writeSendMap(path, sends,
                 ( reverb: ( id: 2000 ) ),
@@ -263,15 +267,18 @@ s.waitForBoot({
                 renders, ( source: 1500, fx: 1600 ));
             text = File.readAllString(path);
 
-            ~ok.("the map names every gain slot in order",
-                text.contains("[\"reverb\"] = 1")
-                    and: { text.contains("[\"encoded\"] = 3") },
-                "auxAmpBuf is indexed by POSITION -- one entry out of step and a"
-                ++ " cue's reverb level becomes its delay level");
+            ~ok.("the map names every gain slot in order -- render names only",
+                text.contains("[\"encoded\"] = 1")
+                    and: { text.contains("[\"reverb\"] = 1").not },
+                "outAmpBuf is indexed by POSITION -- one entry out of step and a"
+                ++ " cue's level lands on the wrong rendering");
             ~ok.("...and reports the count mix() pads against",
-                text.contains("total_slots = 3"), text);
+                text.contains("total_slots = 1"), text);
             ~ok.("...and which slots each def can address, in slot order",
-                text.contains("[\"voice\"] = { \"reverb\", \"delay\", \"encoded\" }"),
+                text.contains("[\"voice\"] = { \"encoded\" }"),
+                text);
+            ~ok.("...and no auxBus field or send_defs list is exported",
+                text.contains("auxBus").not and: { text.contains("send_defs").not },
                 text);
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);
@@ -281,6 +288,6 @@ s.waitForBoot({
             File.delete(path);
         }.value;
 
-        ~report.("bus map", 27);
+        ~report.("bus map", 29);
     };
 });

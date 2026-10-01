@@ -4,7 +4,7 @@ The modular-routing RENDER STAGE, checked against a real server. See SCLIB's
 docs/modular-routing-plan.md. A ported body (synths/sine.scd) writes its raw
 signal to its own `\out` bus; placement is a separate generated render stage
 (~serverFramework.buildStages). The OLD path (a body offering
-`( aux:, render: ( sig:, pos: ) )`, placed by routeRenders) is kept alive here
+`( render: ( sig:, pos: ) )`, placed by routeRenders) is kept alive here
 as a test-local reference body `sineRef`, and the two are nulled against each
 other. Nothing under SCLIB is edited: a failing null is a report against the
 framework, not something to loosen.
@@ -104,7 +104,7 @@ s.waitForBoot({
             var hz = Select.ar(\freq_mode.kr(0), [freq, freq.midicps]);
             var env = EnvGen.ar(Env.asr(0.001, 1, 0.01), \gate.kr(1), doneAction: 2);
             var sig = SinOsc.ar(hz) * \amp.ar(0.1) * env;
-            ~synthOutputWrapper.value(( aux: sig, render: ( sig: sig, pos: \pan.kr(0).lag(0.01) ) ));
+            ~synthOutputWrapper.value(( render: ( sig: sig, pos: \pan.kr(0).lag(0.01) ) ));
         };
         SynthDef(\t_sineRef, { ~synthBodies[\sineRef].value(1) }).add;
         SynthDef(\t_sine, { ~synthBodies[\sine].value(1) }).add;

@@ -580,7 +580,7 @@ Rules when writing cue code:
   per piece, so the same def follows the piece rather than the piece following the def:
   ```supercollider
   // in the def
-  ~synthOutputWrapper.value(( aux: sig, render: ( sig: sig, pos: panSig ) ));
+  ~synthOutputWrapper.value(( render: ( sig: sig, pos: panSig ) ));
   // in the boot script
   ~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
   ```
@@ -588,12 +588,12 @@ Rules when writing cue code:
   shaped for its destination, write it through". A missing one used to mean that silently and now
   throws, at boot (`validateRenders`) and at build time. `\direct` declares no `needs`, so it
   resolves no geometry and demands no `pos`. A def that places its own signal is **not** `\direct`:
-  its entry still names the real method, because `~renderSlot` reads it for the per-grain gains and
-  the aux-tap choice, and that CALL is what marks the def (recorded in `~serverFramework.placedBy`,
+  its entry still names the real method, because `~renderSlot` reads it for the per-grain gains, and that CALL is what marks the def (recorded in `~serverFramework.placedBy`,
   so `routeRenders` writes the signal through instead of placing it twice).
-  Three offer keys and no others. **`aux`** is the unplaced source and reaches every
-  `auxBus: true` destination — one channel or an array, and a def **opts out of the effect
-  sends by not offering one**, which is how `reverb` avoids feeding the bus it reads. **`render`** is
+  Offer keys are `render`, `link` and `out`; the old **`aux`** tap (and the `~sends` `auxBus: true`
+  flag it fed) is gone and throws — an effect send is a `sc_lib.send{ from=, to=, level= }` chain
+  stage (the `send<W>`/`sendDup<W>` bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
+  the boot script's `~synths`), so a def that should not feed some bus simply is not sent to it. **`render`** is
   `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
   (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
   addition because every method is linear. A single `sig:` (not an array) must already be MONO --
@@ -604,8 +604,7 @@ Rules when writing cue code:
   `\hoa` render; every other method mismatches too, just with a different message). A def that did
   the placing ITSELF offers a `render` with
   no `pos:` — `granubuf` alone, which applies gains per grain inside the granulator and asks
-  `~renderSlot.(\name)` for its width, its gains, and `auxTap` (W for an encode, the channel sum for
-  speaker gains); that call is what marks it, so nothing is placed twice. A def may ask **more than
+  `~renderSlot.(\name)` for its width and its gains; that call is what marks it, so nothing is placed twice. A def may ask **more than
   once**, for more than one rendering, and then keys `render:` **by rendering name** —
   `( encoded: ( sig: x ), bRevSend: ( sig: y ) )`, told from a one-source offer by having no `sig`
   of its own. That is how granubuf reaches the B-format reverb: harmonics 0..3 of its order-3
@@ -729,15 +728,14 @@ Rules when writing cue code:
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
   whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
   entry, a `~nodes` entry's `reads:`) — so nothing in `~sends` can disagree with anything
-  elsewhere, because nothing in `~sends` restates it. `auxBus: true` marks the buses every
-  voice's aux tap feeds. **Every destination is private**: `~hardware` owns the converter channels
+  elsewhere, because nothing in `~sends` restates it. Any destination can be sent to (there is
+  no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
   anchors what follows. `tests/sc/test_sends.scd`.
 - **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`
   for `\linear`/`\ring`/`\vbap`, `order:` for `\hoa`. Then `adaptWidth` insists the result fits
   the bus, which is the only cross-check needed.
-- **`sc_lib.mix{}` addresses gain SLOTS, not sends.** A slot is an `auxBus` destination or a
-  *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
+- **`sc_lib.mix{}` addresses gain SLOTS, not sends.** A slot is a *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
   its own, because the renderings writing to it each have one. Two renderings to one destination
   get two names and so crossfade rather than sum. The generated map exports `slot_map` /
   `total_slots` / `def_slots`. It lives on **`lib.sc`** — `sc_id_bus_defs.lua` was deleted

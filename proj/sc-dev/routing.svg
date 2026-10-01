@@ -4,7 +4,7 @@
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888"/></marker></defs>
 <rect x="50" y="33" width="10" height="10" fill="#7c3aed"/>
 <text x="64" y="42" fill="#333">decode</text>
-<text x="50" y="57" font-size="9" fill="#777">purple bus name = plain aux destination (dry tap only, nothing to say but width). Bus names show (channels).</text>
+<text x="50" y="57" font-size="9" fill="#777">Bus names show (channels).</text>
 <text x="50" y="70" font-size="9" fill="#777">def = not a persistent node (may still read input -- see any dashed "in" stub); a node here could equally have been written as a spawned def.</text>
 <text x="390" y="92" font-size="10" fill="#777">processing</text>
 <text x="730" y="92" font-size="10" fill="#777">buses</text>
@@ -35,7 +35,7 @@
 <text x="1115.0" y="127.0" text-anchor="middle" fill="#111">mainComp</text>
 </g>
 <rect x="50" y="750" width="129" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="114.5" y="771.0" text-anchor="middle" fill="#7c3aed">graphicEQ (2ch)</text>
+<text x="114.5" y="771.0" text-anchor="middle" fill="#111">graphicEQ (2ch)</text>
 <rect x="50" y="106" width="101" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="100.5" y="127.0" text-anchor="middle" fill="#111">ambi (16ch)</text>
 <g data-node-name="delay2">
@@ -43,7 +43,7 @@
 <text x="435.0" y="403.0" text-anchor="middle" fill="#111">delay2</text>
 </g>
 <rect x="50" y="382" width="136" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="118.0" y="403.0" text-anchor="middle" fill="#7c3aed">delaySend1 (2ch)</text>
+<text x="118.0" y="403.0" text-anchor="middle" fill="#111">delaySend1 (2ch)</text>
 <rect x="390" y="750" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="771.0" text-anchor="middle" fill="#111">monDec</text>
 <rect x="730" y="198" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
@@ -51,7 +51,7 @@
 <rect x="390" y="658" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="679.0" text-anchor="middle" fill="#111">mainDec</text>
 <rect x="50" y="566" width="143" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="121.5" y="587.0" text-anchor="middle" fill="#7c3aed">example_fx1 (2ch)</text>
+<text x="121.5" y="587.0" text-anchor="middle" fill="#111">example_fx1 (2ch)</text>
 <g data-node-name="reverb">
 <rect x="390" y="842" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="863.0" text-anchor="middle" fill="#111">reverb</text>
@@ -61,15 +61,15 @@
 <text x="95.0" y="1231.0" text-anchor="middle" fill="#111">pinkNoise</text>
 </g>
 <rect x="50" y="474" width="136" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="118.0" y="495.0" text-anchor="middle" fill="#7c3aed">delaySend2 (2ch)</text>
+<text x="118.0" y="495.0" text-anchor="middle" fill="#111">delaySend2 (2ch)</text>
 <g data-node-name="delay1">
 <rect x="390" y="290" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="311.0" text-anchor="middle" fill="#111">delay1</text>
 </g>
 <rect x="50" y="934" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="104.0" y="955.0" text-anchor="middle" fill="#7c3aed">lpMoog (2ch)</text>
+<text x="104.0" y="955.0" text-anchor="middle" fill="#111">lpMoog (2ch)</text>
 <rect x="50" y="290" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="104.0" y="311.0" text-anchor="middle" fill="#7c3aed">biquad (2ch)</text>
+<text x="104.0" y="311.0" text-anchor="middle" fill="#111">biquad (2ch)</text>
 <rect x="730" y="106" width="115" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="787.5" y="127.0" text-anchor="middle" fill="#111">mainPre (8ch)</text>
 <g data-node-name="lpMoog">
@@ -77,7 +77,7 @@
 <text x="435.0" y="587.0" text-anchor="middle" fill="#111">lpMoog</text>
 </g>
 <rect x="50" y="1302" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="104.0" y="1323.0" text-anchor="middle" fill="#7c3aed">reverb (2ch)</text>
+<text x="104.0" y="1323.0" text-anchor="middle" fill="#111">reverb (2ch)</text>
 <g data-node-name="graphicEQ">
 <rect x="390" y="474" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="495.0" text-anchor="middle" fill="#111">graphicEQ</text>
@@ -91,7 +91,7 @@
 <text x="1115.0" y="219.0" text-anchor="middle" fill="#111">monComp</text>
 </g>
 <rect x="50" y="658" width="143" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="121.5" y="679.0" text-anchor="middle" fill="#7c3aed">example_fx2 (2ch)</text>
+<text x="121.5" y="679.0" text-anchor="middle" fill="#111">example_fx2 (2ch)</text>
 <rect x="50" y="198" width="94" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="97.0" y="219.0" text-anchor="middle" fill="#111">bRev (4ch)</text>
 <rect x="50" y="842" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>

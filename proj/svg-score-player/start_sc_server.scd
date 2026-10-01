@@ -81,16 +81,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 // INTERNAL BUSES
 //
-// An `auxBus: true` width has to suit EVERY def's aux tap, not just this bus:
-// the tap is one signal written to all of them, and adaptWidth fills a wider
-// bus from a mono tap but refuses any other mismatch. \sineSlider offers a
-// 2-channel tap (two detuned oscillators, kept decorrelated for FreeVerb2), so
-// every auxBus destination has to be 2 wide while that is true.
-//
-// !! \lpMoog at chans: 1 therefore BREAKS THE BOOT -- sineSlider fails to
-// compile with "\aux is 2 channels, but bus \lpMoog is 1 wide". Measured.
-// Either put it back to 2 (lpMoog folds to mono internally anyway), or make
-// sineSlider's tap mono and give up the decorrelated reverb feed.
+// Every destination is a plain bus: a width and nothing else. What feeds one is
+// a ~renders entry, or a send stage in a chain (sc_lib.send{ to = "reverb" }).
+// The old `auxBus: true` tap -- every voice's dry signal into every flagged bus --
+// is gone, and a ~sends entry that still says it throws.
 //
 // \mainPre / \monPre are PRE-MASTER: everything that used to write straight to
 // \mainOut or \monOut writes to these instead, an outputStage node reads each
@@ -102,19 +96,19 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
     ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
     ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
-    // NOT auxBus: the B-format reverb is fed by ~renders entries, so what
-    // reaches it is ENCODED and keeps its direction
+    // The B-format reverb is fed by ~renders entries, so what reaches it is
+    // ENCODED and keeps its direction
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
     ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
     ( name: \monPre,           chans: { ~chansOf.(\monitor) } ),
-    ( name: \reverb,           chans: 2, auxBus: true ),
-    ( name: \delaySend1,       chans: 2, auxBus: true ),
-    ( name: \delaySend2,       chans: 2, auxBus: true ),
-    ( name: \example_fx1,      chans: 2, auxBus: true ),
-    ( name: \example_fx2,      chans: 2, auxBus: true ),
-    ( name: \lpMoog,           chans: 2, auxBus: true ),
-    ( name: \biquad,           chans: 2, auxBus: true ),
-    ( name: \graphicEQ,        chans: 2, auxBus: true ),
+    ( name: \reverb,           chans: 2 ),
+    ( name: \delaySend1,       chans: 2 ),
+    ( name: \delaySend2,       chans: 2 ),
+    ( name: \example_fx1,      chans: 2 ),
+    ( name: \example_fx2,      chans: 2 ),
+    ( name: \lpMoog,           chans: 2 ),
+    ( name: \biquad,           chans: 2 ),
+    ( name: \graphicEQ,        chans: 2 ),
     ( name: \liveIn,           chans: 2 )
 ];
 
@@ -164,7 +158,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // already B-format: written straight onto the prefix of \ambi (~nodes `to:`)
     ( name: \bformatReverb, inChans: { ~hoaChans.(1) } ),
 
-    // ONE def, TWO ~nodes entries on two aux sends -- see \delay1 / \delay2
+    // ONE def, TWO ~nodes entries on two delay sends -- see \delay1 / \delay2
     ( name: \delay, inChans: 2 ),
 
     // ONE BODY, TWO WIDTHS. Same file, same DSP, compiled 8 wide across the
@@ -172,7 +166,15 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // inChans is config and not a literal in the def.
     ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
     ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } )
-];
+]
+// SENDS (synths/send.scd, synths/sendDup.scd): what sc_lib.send{ from=, to= } spawns. send<W> copies
+// a W-wide stage onto a W-wide bus; sendDup<W> copies a MONO stage across a
+// W-wide one (for sendDup, inChans is the destination width). One of each per
+// destination width this file's ~sends has: 2 (monitor, reverb, ...), 4 (bRev),
+// 8 (main), 16 (ambi). A width a cue needs and this list lacks is a red error
+// from sc_lib.send that names the line to add.
+++ [2, 4, 8, 16].collect { |w| ( name: ("send" ++ w).asSymbol, def: \send, inChans: w ) }
+++ [2, 4, 8, 16].collect { |w| ( name: ("sendDup" ++ w).asSymbol, def: \sendDup, inChans: w ) };
 
 // Modular routing stages (SuperCollider docs/modular-routing-plan.md): generated
 // defs, no body file. Every body writes its raw signal to its own `out`; a

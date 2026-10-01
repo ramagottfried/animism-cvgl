@@ -41,7 +41,7 @@ s.waitForBoot({
 
         sends = ~serverFramework.packSends([
             ( name: \mainOut, bus: 64,  chans: 2 ),
-            ( name: \reverb,  bus: 100, chans: 2, auxBus: true )
+            ( name: \reverb,  bus: 100, chans: 2 )
         ]);
         // \direct: this fixture's "source" is already shaped for the bus, so
         // there is nothing to place. `method:` is required on every entry.
@@ -117,9 +117,9 @@ s.waitForBoot({
             "and needs no ~renders entry: a link is not a rendering");
 
         ~ok.("...and a def may offer a link ALONGSIDE its renderings",
-            build.({ ( aux: DC.ar(0.1), render: ( sig: DC.ar(0.1) ),
+            build.({ ( render: ( sig: DC.ar(0.1) ),
                 link: ( sig: DC.ar(0.1), chans: 2 ) ) }, \stage)
-                == ["reverb", "chainOut->mainOut", "link(2ch)"],
+                == ["chainOut->mainOut", "link(2ch)"],
             "which is what lets one def be a source, a middle stage or the end"
             ++ " of a chain, with a cue's mix{} deciding which you hear");
 

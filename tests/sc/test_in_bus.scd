@@ -32,7 +32,7 @@ s.waitForBoot({
         ~eq.("...and follows a /n_set to bus 22", read.(), 0.75);
         reader.free;
 
-        // 2. ...and can it come from a BUFFER, the auxBus way?
+        // 2. ...and can it come from a BUFFER, the gain-slot way (outAmpBuf)?
         busBuf = Buffer.sendCollection(s, [20, 22]);
         s.sync;
         SynthDef(\rdBuf, {

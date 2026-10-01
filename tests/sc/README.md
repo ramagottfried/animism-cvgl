@@ -189,8 +189,9 @@ from (`~chansOf`, `~hoaChans`) do not exist while the block is read. What a bus 
 by whoever writes and reads it, so nothing here can disagree with anything elsewhere. Covers every
 `packSends` rejection, every `validateSends` rejection (overlaps, a destination inside the hardware
 range — every bus is private now that `~hardware` owns the converter channels — duplicate names, a
-zero width), `validateRenders`, and the generated Lua mirror including `def_slots`, which is
-**observed** rather than derived.
+zero width, and the removed `auxBus:` flag, which throws pointing at `sc_lib.send`),
+`validateRenders`, and the generated Lua mirror including `def_slots`, which is **observed** rather
+than derived. Gain slots are render names only, and the mirror exports no `auxBus` or `send_defs`.
 
 `test_receives.scd` — the pull side. A def says how many sources it reads and how wide
 (`~synthInputWrapper.value(( streams: 1, chans: 2 ))`) and names **no** destination: both the bus
@@ -231,9 +232,16 @@ child **and for the group node itself**, both when freed explicitly and when a s
 `doneAction: 14` frees it — the client side owns a chain's buses against the group, so a quiet
 cascade would leak a slot per chain with nothing to say why.
 
-`test_renders.scd` — spatialisation as config. A def offers `aux` / `render` / `link` and names
-no array, format, method or bus; `~renders[<defName>]` places it. Asserts the aux tap reaching
-every `auxBus` destination and only those, the same offer encoding *or* VBAP-ing depending
+`test_send_stage.scd` — the send bodies (`synths/send.scd`, `synths/sendDup.scd`), on a real server. `send<W>` copies W
+channels to a W-wide bus, `sendDup<W>` copies ONE channel across a W-wide bus (its `inChans` is the
+*output* width); both are ordinary `~synths` entries, nothing is generated. Checks levels read off
+DC recordings, `amp` defaulting to 0, an unset `out` writing nothing to hardware, `out_widths`
+recording both families at their output width, and that the removed things throw: a
+`stage: \send` `~stages` entry, an `aux:` offer, an `auxBus:` `~sends` entry.
+
+`test_renders.scd` — spatialisation as config. A def offers `render` / `link` and names
+no array, format, method or bus; `~renders[<defName>]` places it. Asserts that an `aux:` offer
+now throws (alone, beside a render, beside `out:`), the same offer encoding *or* VBAP-ing depending
 only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
 while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
 method, a missing `method:`, encoding onto speaker feeds, panning onto a bus with no geometry, a

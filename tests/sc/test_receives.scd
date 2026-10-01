@@ -58,7 +58,7 @@ s.waitForBoot({
         ~speakers = speakers;   // ~chansOf resolves through ~speakerArray
         sends = ~serverFramework.packSends([
             ( name: \mainOut, bus: 64,  chans: { ~chansOf.(\main) } ),
-            ( name: \reverb,  bus: 100, chans: 2, auxBus: true ),
+            ( name: \reverb,  bus: 100, chans: 2 ),
             ( name: \ambi,              chans: { ~hoaChans.(3) } )
         ]);
         ~sends = sends;

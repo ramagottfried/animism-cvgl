@@ -1,24 +1,35 @@
 -- File: proj/svg-score-player/instr/fl.lua
 --
--- Flute-role instrument, sketched with sinewave (docs/score-to-sound.md §1.6 --
--- a real flute body is SC-repo work). freq is baked from midi; amp is the
--- drawn breath curve where one is drawn, the dynamics/hairpin level otherwise.
+-- Flute-role instrument, sketched with sine (docs/score-to-sound.md §1.6 --
+-- a real flute body is SC-repo work). freq is the note's pitch function
+-- (flat, or the drawn gliss); amp is the drawn breath curve where one is drawn, the
+-- dynamics/hairpin level otherwise.
 local sc_lib = require("lib.sc")
 
 return {
-    dyn = { ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0 },
+    dyn = { niente = 0, ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0,
+            sfz = 1.0 },
+    -- Every name a hairpin can end on must be here: an end the table cannot name resolves
+    -- to the held level, which makes the wedge flat.
     -- "subp" is the export's flush-joined spelling of the authored "sub p".
 
     on = function(v, r, tick)
-        v.data.node = sc_lib.spawn(tick.output, {
-            def  = "sinewave",
-            args = { sc_lib.phrase{ dur = r.dur, params = {
-                         freq = sc_lib.param(r.midi),
-                         amp  = r.curves.breath or r.expr,   -- the drawn breath where there is one
-                     } },
-                     freq_mode = 1,                           -- sinewave reads freq as MIDI
-                     outAmpBuf = sc_lib.mix{ encoded = 1.0, reverb = 0.2 } },
-        })
+        -- A phrased voice as a chain: the driver is the clock, one `phrase` stage per
+        -- curve reads it, and `sine`'s plain controls are mapped onto their buses.
+        -- The driver is one-shot, so at the end of dur it frees the whole group
+        -- (doneAction 14 by default), render and send stages included.
+        v.data.node = sc_lib.chain(tick.output, { stages = {
+            { name = "drv", def = "phraseDriver", args = { dur = r.dur } },
+            { name = "freqP", def = "phrase", from = "drv",
+              args = { val = sc_lib.param(r.pitch) } },                     -- flat midi, or the drawn gliss
+            { name = "ampP", def = "phrase", from = "drv",
+              args = { val = sc_lib.param(r.curves.breath or r.expr) } },
+            { name = "src", def = "sine", from = false,
+              map = { freq = "freqP", amp = "ampP" },
+              args = { freq_mode = 1, doneAction = sc_lib.done.freeGroup } },  -- sine reads freq as MIDI
+            sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
+            sc_lib.send{ from = "src", to = "reverb", level = 0.2 },
+        } })
     end,
     -- off: the default releases a persistent voice by r.key; a one-shot ends itself.
 }

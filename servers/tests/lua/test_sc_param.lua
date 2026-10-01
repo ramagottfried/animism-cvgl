@@ -1284,9 +1284,9 @@ refused("a non-table map is refused", {
 print("")
 sc_lib.set_send_map({
     sends = {
-        { name = "mainOut", bus = 64,  chans = 8, auxBus = false },
-        { name = "reverb",  bus = 100, chans = 2, auxBus = true  },
-        { name = "delay",   bus = 102, chans = 2, auxBus = true  },
+        { name = "mainOut", bus = 64,  chans = 8 },
+        { name = "reverb",  bus = 100, chans = 2 },
+        { name = "delay",   bus = 102, chans = 2 },
     },
 })
 
@@ -1317,17 +1317,22 @@ check("...and a refused one is not", _G.__sc_dynamic_reads["nowhere"], nil)
 -- ---------------------------------------------------------------------------
 -- sc_lib.send{ from=, to=, level= }: ONE destination; the def is picked by
 -- chain from the source's width (map.out_widths, or `chans`) and the
--- destination's. The SC side generates send<W>to<W> and send1to<W> (send_defs).
+-- destination's: send<W> when they are equal, sendDup<W> when the source is 1
+-- wide and the destination W > 1. Both are ~synths entries compiled from
+-- synths/send.scd, and are verified against map.out_widths.
 -- ---------------------------------------------------------------------------
 print("")
 print("=== send stages: def resolved from widths ===")
 sc_lib.set_send_map({
     sends = {
-        { name = "reverb", bus = 100, chans = 2, auxBus = true },
-        { name = "bRev",   bus = 110, chans = 4, auxBus = true },
+        { name = "reverb", bus = 100, chans = 2 },
+        { name = "bRev",   bus = 110, chans = 4 },
+        { name = "main",   bus = 120, chans = 8 },
+        { name = "solo",   bus = 130, chans = 1 },
     },
-    out_widths = { mono = 1, stereo = 2, wide = 16 },
-    send_defs = { "send1to2", "send1to4", "send2to2", "send4to4" },
+    -- send8, sendDup8 and send1 are deliberately NOT compiled here
+    out_widths = { mono = 1, stereo = 2, wide = 16,
+        send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
 })
 
 local function send_chain(stages)
@@ -1345,7 +1350,7 @@ local g1, o1 = send_chain({
     { name = "src", def = "mono" },
     sc_lib.send{ from = "src", to = "reverb", level = 0.25 },
 })
-check("send: mono source -> stereo dest picks send1to2", g1 ~= nil and (send_def(o1)), "send1to2")
+check("send: mono source -> stereo dest picks sendDup2", g1 ~= nil and (send_def(o1)), "sendDup2")
 local _, m1 = send_def(o1)
 check("...out is the destination bus", arg_of(m1, "out"), 100)
 check("...amp is the level", arg_of(m1, "amp"), 0.25)
@@ -1353,11 +1358,15 @@ check("...in is the source's link bus", arg_of(m1, "in"), 200)
 
 local _, o2 = send_chain({ { name = "src", def = "stereo" },
     sc_lib.send{ from = "src", to = "reverb", level = 1 } })
-check("send: stereo -> stereo picks send2to2", (send_def(o2)), "send2to2")
+check("send: stereo -> stereo picks send2", (send_def(o2)), "send2")
 
 local _, o3 = send_chain({ { name = "src", def = "wide" },
     sc_lib.send{ from = "src", to = "bRev", level = 1, chans = 4 } })
-check("send: `chans` overrides the map (16ch source, 4 read)", (send_def(o3)), "send4to4")
+check("send: `chans` overrides the map (16ch source, 4 read) -> send4", (send_def(o3)), "send4")
+
+local _, o4 = send_chain({ { name = "src", def = "mono" },
+    sc_lib.send{ from = "src", to = "bRev", level = 1 } })
+check("send: mono source -> 4ch dest picks sendDup4", (send_def(o4)), "sendDup4")
 
 local real_printc_send = printc
 local send_warnings = {}
@@ -1371,6 +1380,18 @@ local function send_refused(name, stages, pattern)
 end
 send_refused("send: incompatible widths are refused (stereo -> 4ch)",
     { { name = "src", def = "stereo" }, sc_lib.send{ from = "src", to = "bRev" } },
+    "incompatible")
+send_refused("send: a def the boot did not compile is refused (mono -> 8ch, no sendDup8)",
+    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "main" } },
+    "sendDup8")
+send_refused("...naming the ~synths line to add",
+    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "main" } },
+    "def: \\sendDup, inChans: 8")
+send_refused("send: equal widths with no send<W> compiled (mono -> 1ch, no send1)",
+    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "solo" } },
+    "def: \\send, inChans: 1")
+send_refused("send: stereo -> 8ch is a width mismatch, not a sendDup",
+    { { name = "src", def = "stereo" }, sc_lib.send{ from = "src", to = "main" } },
     "incompatible")
 send_refused("send: a source of unknown width is refused, suggesting chans",
     { { name = "src", def = "mystery" }, sc_lib.send{ from = "src", to = "reverb" } },

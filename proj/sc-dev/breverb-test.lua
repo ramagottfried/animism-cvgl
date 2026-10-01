@@ -3,8 +3,8 @@
 -- The claim this cue exists to check by ear: the reverb PRESERVES DIRECTION.
 -- A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then a send to bRev), each harmonic is convolved with
 -- the matching channel of a B-format IR, and the return goes back onto \ambi --
--- so a source at 90 degrees should reverberate at 90 degrees. An ordinary aux
--- send cannot do that, because the aux tap is deliberately the UNPLACED source.
+-- so a source at 90 degrees should reverberate at 90 degrees. A send of the
+-- unplaced source cannot do that; this one sends the ENCODED signal.
 --
 -- How to hear it:
 --

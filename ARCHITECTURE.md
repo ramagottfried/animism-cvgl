@@ -749,13 +749,13 @@ at all (it needs W, X and Y, hence three speakers minimum), so a two-speaker dec
 for balance and mono-compatibility, not a spatial render.
 
 **Spatialisation is config, not part of a SynthDef.** A def offers a source and where it is —
-`( aux: sig, render: ( sig: sig, pos: panDeg ) )` — and names no speaker array, no ambisonic format,
+`( render: ( sig: sig, pos: panDeg ) )` — and names no speaker array, no ambisonic format,
 no panning method and no bus. `~renders`, in the boot script, says per def how that source is
 placed (`method:`) and onto which `~sends` destination (`to:`), so the same def can be VBAP'd
-across a house rig in one piece and encoded to B-format in another with no edit. `aux` reaches
-every `auxBus: true` destination — the effect sends, declared once on the bus rather than per
-synth — and a def opts out of them by not offering one, which is how the reverb avoids feeding the
-bus it reads. `render` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
+across a house rig in one piece and encoded to B-format in another with no edit. Effect sends are
+not offered by the def at all: a cue adds a `sc_lib.send{ from=, to=, level= }` stage to a chain,
+which spawns a `send<W>`/`sendDup<W>` body onto any `~sends` destination (the old `aux:` tap and
+`auxBus:` flag are gone). `render` may be an *array* of `( sig:, pos: )` for a source made of sub-sources, each
 placed and the results summed. Every entry states a **`method:`** — required, with `\direct` for a
 signal already shaped for its destination; a missing one used to mean that silently. An entry may
 also state `order:`, which is what that rendering *produces*: below the destination's own order it
@@ -836,7 +836,7 @@ nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateRenders` catches a rendering pointed at nothing. `proj/<name>/sc_send_map.lua`
 is generated every boot so the Lua `outAmpBuf` index order cannot drift from the server's — that
-order being the **gain slots**: the `auxBus` destinations plus every distinct `~renders` name,
+order being the **gain slots**: every distinct `~renders` name,
 not the raw `~sends` list. `lib/sc.lua` is the only reader on the Lua side:
 `sc_lib.mix{ name = level, ... }` pads against that order, `sc_lib.node("<name>")` resolves a
 persistent node's ID out of the same file, and both warn or throw rather than guess when no map

@@ -749,8 +749,7 @@ end
 --- looks right, and it makes no sound.
 ---
 --- The index spaces are NOT the same and that is the trap worth naming here.
---- `outAmpBuf` is indexed by GAIN SLOT (an auxBus destination or a ~renders
---- name), which is what `sc_lib.mix{}` pads against. `inAmpBuf` is indexed
+--- `outAmpBuf` is indexed by GAIN SLOT (a ~renders name), which is what `sc_lib.mix{}` pads against. `inAmpBuf` is indexed
 --- by ~sends POSITION, so `mix{}` is the wrong builder for it -- one entry out
 --- of step and a level lands on the wrong bus, silently. A persistent node
 --- should declare its levels in ~nodes (`in: ( reverb: 1.0 )`) rather than have
@@ -1906,11 +1905,9 @@ end
 -- and cannot derive: the outAmpBuf slot order, each ~sends destination's bus
 -- and width, and the node ID of every persistent fx.
 --
--- SLOTS, not sends. A gain slot is either an `auxBus` destination (every
--- voice's aux tap reaches it, so the bus name is the slot) or a *rendering*
--- named in ~renders (`encoded`, `verbOut`). A destination that only ever
--- receives placed signals -- the speaker bus, the B-format bus -- has no slot
--- of its own, because the renderings writing to it each have one.
+-- SLOTS, not sends. A gain slot is a *rendering* named in ~renders (`encoded`,
+-- `verbOut`). A destination has no slot of its own -- the speaker bus, the
+-- B-format bus -- because the renderings writing to it each have one.
 --
 -- The order is not decorative: outAmpBuf is an array indexed by POSITION, so a
 -- map one entry out of step turns a cue's reverb level into its delay level,
@@ -2082,18 +2079,20 @@ end
 ---
 ---     sc_lib.send{ from = "src", to = "reverb", level = 0.3 }
 ---
---- There is no def to name: the SC side generates `send<W>to<W>` and
---- `send1to<W>` from ~sends (ServerFramework.buildSendDefs), and chain picks
---- the one matching the width of the stage this one reads (from the map's
---- `out_widths`) and the destination. `chans = N` says the source width when
---- the map does not know it (a def with no `out:` offer, or a send).
+--- There is no def to name: the boot script's ~synths carries `send<W>` and
+--- `sendDup<W>` (synths/send.scd, sendDup.scd), and chain picks `send<W>` when the stage this
+--- one reads is exactly as wide as the destination, `sendDup<W>` when it is 1
+--- wide and the destination W > 1. The source width comes from the map's
+--- `out_widths`; `chans = N` says it when the map does not know it (a def with
+--- no `out:` offer, or a send). Any other pairing is a red error, as is a
+--- missing def (the error names the ~synths line to add).
 --- `level` defaults to 0, which is silence.
 --- @return table a chain stage, or nil if `to` does not resolve
 function M.send(cfg)
     cfg = cfg or {}
     if cfg.def ~= nil or cfg.levels ~= nil then
         printc("red", "[sc.lua] send: `def=` / `levels=` are gone -- sends are "
-            .. "generated from ~sends, one per destination. Write "
+            .. "the send/sendDup bodies, one stage per destination. Write "
             .. "sc_lib.send{ from = \"src\", to = \"<destination>\", level = 0.3 }, "
             .. "and one send{} per destination.")
         return nil
@@ -2107,8 +2106,10 @@ function M.send(cfg)
              duration = cfg.duration, args = args, send_to = dest, chans = cfg.chans }
 end
 
--- Fills in the def of every send stage in a chain: "send" .. inW .. "to" ..
--- dest.chans, inW being `chans` or the out_widths entry of the stage it reads.
+-- Fills in the def of every send stage in a chain, inW being `chans` or the
+-- out_widths entry of the stage it reads: "send" .. inW when inW equals
+-- dest.chans, "sendDup" .. dest.chans when inW is 1 and dest.chans > 1. The
+-- def must be one the boot compiled (it has an out_widths entry).
 -- Returns a table of defs by stage index, or nil after a red error. Runs
 -- before anything is claimed. Assigned here, declared above M.chain.
 finish_send_stages = function(stages, reads)
@@ -2138,16 +2139,25 @@ finish_send_stages = function(stages, reads)
                     .. "(it offers no `out:`). Say it: send{ ..., chans = N }.")
                 return nil
             end
-            local name = "send" .. inW .. "to" .. dest.chans
-            local known = false
-            for _, d in ipairs(map and map.send_defs or {}) do
-                if d == name then known = true; break end
-            end
-            if not known then
+            local name, line
+            if inW == dest.chans then
+                name = "send" .. inW
+                line = '( name: \\' .. name .. ', def: \\send, inChans: ' .. inW .. ' )'
+            elseif inW == 1 and dest.chans > 1 then
+                name = "sendDup" .. dest.chans
+                line = '( name: \\' .. name .. ', def: \\sendDup, inChans: '
+                    .. dest.chans .. ' )'
+            else
                 printc("red", "[sc.lua] chain: stage " .. i .. " sends " .. inW
                     .. " channels to '" .. dest.name .. "' (" .. dest.chans
                     .. " wide) -- widths are incompatible: the source must be "
                     .. "exactly " .. dest.chans .. " wide, or 1.")
+                return nil
+            end
+            if not (map and map.out_widths and map.out_widths[name] ~= nil) then
+                printc("red", "[sc.lua] chain: stage " .. i .. " needs the def '"
+                    .. name .. "', which the boot did not compile. Add " .. line
+                    .. " to ~synths in the boot script.")
                 return nil
             end
             defs[i] = name

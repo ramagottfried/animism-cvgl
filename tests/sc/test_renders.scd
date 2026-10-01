@@ -44,8 +44,8 @@ s.waitForBoot({
         // carries. `chans:` may be a function, resolved at pack time.
         sends = ~serverFramework.packSends([
             ( name: \mainOut,  bus: 64,  chans: 8 ),
-            ( name: \reverb,   bus: 100, chans: 2, auxBus: true ),
-            ( name: \delay,              chans: 2, auxBus: true ),
+            ( name: \reverb,   bus: 100, chans: 2 ),
+            ( name: \delay,              chans: 2 ),
             ( name: \ambi,               chans: 16 ),
             ( name: \bRev,               chans: 4 ),
             ( name: \frontOut,           chans: 2 )
@@ -90,7 +90,7 @@ s.waitForBoot({
             msg.asString
         };
 
-        // How many UGens consume the auxAmpBuf lookup. One per sub-source means
+        // How many UGens consume the outAmpBuf lookup. One per sub-source means
         // the level folded in ahead of the panner; one per output channel means
         // it did not.
         gainConsumers = { |defName, offers, rmap|
@@ -110,40 +110,39 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 0. The instrument, checked in this run, through this exact path
         // ------------------------------------------------------------------
-        ~ok.("a def with an aux tap and a source feeds both",
-            buildDef.(\voice, { ( aux: DC.ar(0.1),
-                render: ( sig: DC.ar(0.1), pos: 0 ) ) })
-                == ["reverb", "delay", "main->ambi"],
+        ~ok.("a def offering a source feeds its rendering",
+            buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) })
+                == ["main->ambi"],
             "the harness itself is wrong if this fails");
 
         // ------------------------------------------------------------------
-        // 1. The aux tap goes to the matrix buses, and ONLY those
+        // 1. The aux tap is GONE, and says so
         // ------------------------------------------------------------------
-        // Declared once on the bus rather than listed per synth: adding a
-        // rig-wide effect send is one line in ~sends and no SynthDef edit.
-        ~ok.("a def offering only an aux tap feeds every auxBus destination",
-            buildDef.(\dryOnly, { ( aux: DC.ar(0.1) ) })
-                == ["reverb", "delay"],
-            "and nothing else -- \\mainOut and \\ambi take placed signals only");
+        // It wrote every voice's dry signal to every `auxBus: true` destination.
+        // Any bus can be sent to with sc_lib.send now, so the offer throws
+        // instead of being ignored -- a half-ported def must not go silent.
+        {
+            var auxOnly, auxAndRender, auxAndOut;
+            auxOnly = buildErr.(\dryOnly, { ( aux: DC.ar(0.1) ) });
+            ~ok.("offering aux: throws, naming out: and sc_lib.send",
+                auxOnly.contains("aux: is gone")
+                    and: { auxOnly.contains("sc_lib.send") }, auxOnly);
 
-        ~ok.("...and a def offering NO aux tap feeds none of them",
-            buildDef.(\voice, { ( render: ( sig: DC.ar(0.1), pos: 0 ) ) })
-                == ["main->ambi"],
-            "this is the opt-out: the reverb does not offer one, so it cannot"
-            ++ " feed the bus it reads");
+            auxAndRender = buildErr.(\voice, { ( aux: DC.ar(0.1),
+                render: ( sig: DC.ar(0.1), pos: 0 ) ) });
+            ~ok.("...even alongside a render",
+                auxAndRender.contains("aux: is gone"), auxAndRender);
 
-        // indexOfEqual, not includes: Array:includes is IDENTITY-based, so two
-        // equal-but-distinct Strings compare false. (Symbol comparisons are safe
-        // because Symbols are interned -- which is why this only bites here.)
-        ~ok.("one aux channel fills a wider matrix bus",
-            buildDef.(\dryOnly, { ( aux: DC.ar(0.1) ) })
-                .indexOfEqual("reverb").notNil,
-            "In.ar(100, 2) would otherwise read silence on 101");
-
-        ~ok.("...and a real pair goes to it unsummed",
-            buildDef.(\dryOnly, { ( aux: [DC.ar(0.1), DC.ar(0.2)] ) })
-                == ["reverb", "delay"],
-            "FreeVerb2 gets sineSlider's two oscillators decorrelated");
+            // the `out:` path has its own entry point; it must refuse too
+            auxAndOut = "";
+            try {
+                SynthDef(\__auxOut, {
+                    ~serverFramework.routeOut(( out: DC.ar(0.1), aux: DC.ar(0.1) ),
+                        \__auxOut) }).add
+            } { |e| auxAndOut = e.errorString };
+            ~ok.("...and alongside out:",
+                auxAndOut.contains("aux: is gone"), auxAndOut);
+        }.value;
 
         // ------------------------------------------------------------------
         // 2. A rendering is placed by the CONFIG's method, onto its destination
@@ -348,7 +347,7 @@ s.waitForBoot({
             }.value;
 
             badKey = buildErr.(\voice, { ( main: DC.ar(0.1) ) });
-            ~ok.("an offer key that is not aux/render/link is rejected",
+            ~ok.("an offer key that is not render/link is rejected",
                 badKey.contains("not one of"),
                 "a def no longer names its destination. got " ++ badKey);
 
@@ -395,7 +394,7 @@ s.waitForBoot({
         // 4. The gain folds in AHEAD of the panner
         // ------------------------------------------------------------------
         // What the old shape could not do. A def handed over an already-placed
-        // array, so `auxAmpBuf` could only multiply afterwards -- once per
+        // array, so `outAmpBuf` could only multiply afterwards -- once per
         // OUTPUT CHANNEL. Folding it into the mono source ahead of the encoder
         // makes it once per SUB-SOURCE, which on an order-3 encode is 1 rather
         // than 16, and identical arithmetic either way because every method here
@@ -432,14 +431,14 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         {
             var slots = ~serverFramework.gainSlots(sends, renders);
-            ~ok.("slots are the matrix buses, then the distinct render names",
-                slots == [\reverb, \delay, \main], slots.asString);
+            ~ok.("slots are the distinct render names -- a bus has none of its own",
+                slots == [\main], slots.asString);
             ~ok.("...so two defs rendering under one name share one slot",
                 slots.occurrencesOf(\main) == 1,
                 "which is what keeps mix{ main = 1 } meaning one thing across a"
                 ++ " piece; each instance still has its own buffer");
         }.value;
 
-        ~report.("renders", 35);
+        ~report.("renders", 34);
     };
 });
