@@ -1,6 +1,6 @@
 /*
 ============================================================================
-CPU comparison of three shapes for the per-voice "send" stage, on plain
+CPU comparison of four shapes for the per-voice "send" stage, on plain
 standalone SynthDefs defined in this file (no ServerFramework, no body files).
 
 This is a MEASUREMENT, not a pass/fail check -- no ~ok/~report, and its name
@@ -22,13 +22,24 @@ Cases, for K in [1,2,4], N voices in [100,400,800] (n=1), plus n=2 at K=2:
       one shared gain buffer (Buffer.sendCollection), one def per K.
   B.  PROPOSED: K plain send nodes/voice, Out.ar(\out, In.ar(\in, n) * \amp).
   C.  MIDDLE: 1 node/voice with K out_i/amp_i controls, no buffer, one def per K.
+  D.  MONO: per voice and destination, n mono nodes from one def
+      Out.ar(\out, In.ar(\in, 1) * \amp); node i has in = voiceBus + i,
+      out = destBus + i, amp 0.5, in the same sends group as B. Asks whether
+      one node per CHANNEL is affordable next to B's one node per destination.
+
+Default run: all five (S0,A,B,C,D) on [K, width] = [1,2], [2,2], [4,2], [1,16],
+[2,16]; N in [100,400] for width 2 (K=4 only N=100, to fit the time budget),
+[50,200] for width 16. A and C are width-generic (In.ar(\link, w), buses
+indexed per destination), one def per (K,w). Set onlyBD = true for the shorter
+S0,B,D run on [1,2],[2,2],[1,16],[2,16] with N [100,400] / [50,100,200].
+The original sweep was [1,1], [2,1], [4,1], [2,2], N in [100,400,800].
 
 Method is bench_phrase_chain.scd's: constant background load (100 sources)
 pins the CPU clock; idle is measured with it running; 3 interleaved rounds
-(S0,A,B,C, S0,A,B,C, ...) per (K,n,N), reported as mean +/- stdev. The send
+(S0,A,B,C,D, S0,A,B,C,D, ...; S0,B,D when onlyBD) per (K,n,N), reported as mean +/- stdev. The send
 cost is the per-round difference (case minus S0), in % of avgCPU.
 
-Run: perl -e 'alarm 600; exec @ARGV' sclang -l config.yaml bench_sends.scd
+Run: perl -e 'alarm 900; exec @ARGV' sclang -l config.yaml bench_sends.scd
 ============================================================================
 */
 
@@ -37,19 +48,21 @@ s.options.maxNodes = 16384;
 s.options.memSize = 524288; // 512 MB
 
 s.waitForBoot({
-    var combos = [[1, 1], [2, 1], [4, 1], [2, 2]]; // [K, width]
+    var onlyBD = false; // true: S0,B,D only, on the shorter B-vs-D combos
+    var combos = if(onlyBD) { [[1, 2], [2, 2], [1, 16], [2, 16]] }
+        { [[1, 2], [2, 2], [4, 2], [1, 16], [2, 16]] }; // [K, width]
     var bgN = 100;
     var bgGroup, bgBus, destBuses = Dictionary.new, gainBufs = Dictionary.new;
-    var sampleOnce, buildS0, buildA, buildB, buildC, measureCase, meanSD;
+    var sampleOnce, buildS0, buildA, buildB, buildC, buildD, measureCase, meanSD;
     var results = List.new, stopped = false;
 
     bgBus = Bus.audio(s, 1);
-    [1, 2].do { |w| destBuses[w] = Array.fill(4, { Bus.audio(s, w) }) };
+    [1, 2, 16].do { |w| destBuses[w] = Array.fill(4, { Bus.audio(s, w) }) };
 
     // ------------------------------------------------------------------
     // Defs
     // ------------------------------------------------------------------
-    [1, 2].do { |w|
+    [1, 2, 16].do { |w|
         SynthDef(("bench_src_" ++ w).asSymbol, {
             Out.ar(\link.kr(-1), SinOsc.ar(ExpRand(200, 800)).dup(w) * 0.1);
         }).add;
@@ -57,6 +70,9 @@ s.waitForBoot({
             Out.ar(\out.kr(-1), In.ar(\in.kr(-1), w) * \amp.kr(0));
         }).add;
     };
+    SynthDef(\bench_send_mono, {
+        Out.ar(\out.kr(-1), In.ar(\in.kr(-1), 1) * \amp.kr(0));
+    }).add;
     combos.do { |c|
         var k = c[0], w = c[1];
         var dests = destBuses[w];
@@ -168,6 +184,26 @@ s.waitForBoot({
         (nodes: [g], buses: buses.asArray)
     };
 
+    buildD = { |k, w, n|
+        var g = Group.new(s, \addToTail);
+        var srcG = Group.new(g, \addToTail);
+        var sendG = Group.new(g, \addToTail);
+        var buses = List.new;
+        n.do {
+            var link = Bus.audio(s, w);
+            buses.add(link);
+            Synth.new(("bench_src_" ++ w).asSymbol, [\link, link.index], srcG, \addToTail);
+            k.do { |i|
+                w.do { |ch|
+                    Synth.new(\bench_send_mono,
+                        [\in, link.index + ch, \out, destBuses[w][i].index + ch, \amp, 0.5],
+                        sendG, \addToTail);
+                };
+            };
+        };
+        (nodes: [g], buses: buses.asArray)
+    };
+
     measureCase = { |buildFn, k, w, n|
         var built = buildFn.(k, w, n);
         var reading;
@@ -184,10 +220,14 @@ s.waitForBoot({
     // ------------------------------------------------------------------
     combos.do { |c|
         var k = c[0], w = c[1];
-        var ns = if(w == 1) { [100, 400, 800] } { [100, 400, 800] };
+        var ns = if(onlyBD) { if(w == 2) { [100, 400] } { [50, 100, 200] } }
+                { if(w == 2) { if(k == 4) { [100] } { [100, 400] } } { [50, 200] } };
         ns.do { |n|
-            var baseline, rounds = (S0: List.new, A: List.new, B: List.new, C: List.new);
-            var fns = [\S0 -> buildS0, \A -> buildA, \B -> buildB, \C -> buildC];
+            var baseline, rounds = (S0: List.new, A: List.new, B: List.new, C: List.new, D: List.new);
+            var fns = if(onlyBD.not)
+                { [\S0 -> buildS0, \A -> buildA, \B -> buildB, \C -> buildC, \D -> buildD] }
+                { [\S0 -> buildS0, \B -> buildB, \D -> buildD] };
+            var cases = if(onlyBD.not) { [\A, \B, \C, \D] } { [\B, \D] };
 
             if(stopped.not and: { s.serverRunning.not }) { stopped = true };
             if(stopped.not) {
@@ -205,10 +245,10 @@ s.waitForBoot({
                     };
                 };
                 if(stopped) { ("K=" ++ k ++ " N=" ++ n ++ ": server dropped out").postln };
-                if(rounds[\S0].size == 3 and: { rounds[\C].size == 3 }) {
+                if(rounds[\S0].size == 3 and: { rounds[\D].size == 3 }) {
                     var s0 = meanSD.(rounds[\S0]);
                     results.add((case: \S0, k: k, w: w, n: n, total: s0, delta: [0, 0]));
-                    [\A, \B, \C].do { |cs|
+                    cases.do { |cs|
                         var deltas = rounds[cs].collect { |v, i| v - rounds[\S0][i] };
                         results.add((case: cs, k: k, w: w, n: n,
                             total: meanSD.(rounds[cs]), delta: meanSD.(deltas)));
@@ -227,7 +267,7 @@ s.waitForBoot({
     if(stopped) { "STOPPED EARLY -- server dropped out".postln };
     "case, K, w, N, total avgCPU% (mean +/- sd), delta vs S0 (mean +/- sd), delta/voice, delta/send-node".postln;
     results.do { |r|
-        var nodesPer = switch(r[\case], \B, { r[\k] }, { 1 });
+        var nodesPer = switch(r[\case], \B, { r[\k] }, \D, { r[\k] * r[\w] }, { 1 });
         ("%, %, %, %, % +/- %, % +/- %, %, %".format(r[\case], r[\k], r[\w], r[\n],
             r[\total][0].round(0.01), r[\total][1].round(0.01),
             r[\delta][0].round(0.01), r[\delta][1].round(0.01),
