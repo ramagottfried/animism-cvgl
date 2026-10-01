@@ -109,7 +109,7 @@ local function check_args(def, arg_map)
         if not warned_defs[def] then
             warned_defs[def] = true
             printc("red", "[sc.lua] no SynthDef '" .. tostring(def)
-                .. "' in synth_controls.lua -- misspelled, or not in ~synths on the SC side.")
+                .. "' in synth_controls.lua -- misspelled, or not in ~synthDefs on the SC side.")
         end
         return
     end

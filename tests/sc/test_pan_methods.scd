@@ -5,9 +5,9 @@ channels at the expected gains.
 
 There is no panning library any more (lib/PanLib.scd was removed). Each method
 is a body file in the SuperCollider repo's synths/ -- panLinear.scd,
-panRing.scd -- built per geometry by a ~synths entry, e.g.
+panRing.scd -- built per geometry by a ~synthDefs entry, e.g.
 
-    ( name: \lin8, def: \panLinear, inChans: 1, speakers: \main )
+    ( name: \lin8, body: \panLinear, inChans: 1, speakers: \main )
 
 and these tests build them through the framework's real loadBodies /
 loadOrBuildSynths path, spawn  source -> body -> meter, and read the per-channel
@@ -62,12 +62,12 @@ s.waitForBoot({
         ~ppInit.(( main: ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
                    stereo: ( chans: 2 ) ));
         ~ppBuild.([
-            ( name: \lin8,  def: \panLinear, inChans: 1, speakers: \main ),
-            ( name: \ring8, def: \panRing,   inChans: 1, speakers: \main ),
-            ( name: \lin8x2,  def: \panLinear, inChans: 2, speakers: \main ),
-            ( name: \ring8x2, def: \panRing,   inChans: 2, speakers: \main ),
-            ( name: \linSt,  def: \panLinear, inChans: 1, speakers: \stereo ),
-            ( name: \ringSt, def: \panRing,   inChans: 1, speakers: \stereo ) ]);
+            ( name: \lin8,  body: \panLinear, inChans: 1, speakers: \main ),
+            ( name: \ring8, body: \panRing,   inChans: 1, speakers: \main ),
+            ( name: \lin8x2,  body: \panLinear, inChans: 2, speakers: \main ),
+            ( name: \ring8x2, body: \panRing,   inChans: 2, speakers: \main ),
+            ( name: \linSt,  body: \panLinear, inChans: 1, speakers: \stereo ),
+            ( name: \ringSt, body: \panRing,   inChans: 1, speakers: \stereo ) ]);
 
         // ------------------------------------------------------------------
         // 0. The instrument, through this exact path
@@ -195,29 +195,29 @@ s.waitForBoot({
         // 6. Removed forms and bad entries THROW, naming what to do instead
         // ------------------------------------------------------------------
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad1, def: \panLinear, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            [( name: \bad1, body: \panLinear, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a pan entry with no `speakers:` throws and says so",
             msg.contains("no `speakers:`"), msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad2, def: \panLinear, inChans: 1, speakers: \nowhere )],
+            [( name: \bad2, body: \panLinear, inChans: 1, speakers: \nowhere )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `speakers:` that names no ~speakers array lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad3, def: \panLinear, inChans: 1, speakers: \main, speker: \main )],
+            [( name: \bad3, body: \panLinear, inChans: 1, speakers: \main, speker: \main )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a typo'd entry key is rejected by ~synthBuildKeys, naming entry, body and key",
             msg.contains("bad3") and: { msg.contains("panLinear") }
                 and: { msg.contains("speker") } and: { msg.contains("speakers") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad4, def: \panRing, inChans: 1, speakers: \main, order: 3 )],
+            [( name: \bad4, body: \panRing, inChans: 1, speakers: \main, order: 3 )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a key another pan body owns (order:) is rejected on panRing too",
             msg.contains("order") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad5, def: \panLinear, inChans: 1, speakers: \main,
+            [( name: \bad5, body: \panLinear, inChans: 1, speakers: \main,
                renders: [( to: \mainOut )] )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("`renders:` on a ~synths entry throws and says what replaces it",
+        ~ok.("`renders:` on a ~synthDefs entry throws and says what replaces it",
             msg.contains("renders:") and: { msg.contains("gone") }
                 and: { msg.contains("panVbap") }, msg);
         msg = ~ppErr.({ SynthDef(\__badOffer, {

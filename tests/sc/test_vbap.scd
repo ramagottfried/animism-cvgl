@@ -1,7 +1,7 @@
 /*
 ============================================================================
 VBAP, end to end, as a BODY: ~vbapLib.buildSpeakerBuffers -> synths/panVbap.scd
-built from a ~synths entry -> real audio on a bus.
+built from a ~synthDefs entry -> real audio on a bus.
 
 Its own file, not part of test_pan_methods.scd, because VBAP can take scsynth
 down and run.sh gives each file its own process -- a crash here costs this
@@ -60,9 +60,9 @@ s.waitForBoot({
                    mon:  ( chans: 2, azim: [30, -30] ),
                    flat: ( chans: 2 ) ));
         ~ppBuild.([
-            ( name: \vb8,    def: \panVbap, inChans: 1, speakers: \main ),
-            ( name: \vb8x2,  def: \panVbap, inChans: 2, speakers: \main ),
-            ( name: \vbMon,  def: \panVbap, inChans: 1, speakers: \mon ) ]);
+            ( name: \vb8,    body: \panVbap, inChans: 1, speakers: \main ),
+            ( name: \vb8x2,  body: \panVbap, inChans: 2, speakers: \main ),
+            ( name: \vbMon,  body: \panVbap, inChans: 1, speakers: \mon ) ]);
 
         // ------------------------------------------------------------------
         // 0. The instrument, checked in this run, through this exact path
@@ -93,7 +93,7 @@ s.waitForBoot({
         ~ok.("a config with no positions says so (and names panRing as the alternative)",
             msg.contains("no VBAP buffer") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \vbFlat, def: \panVbap, inChans: 1, speakers: \flat )],
+            [( name: \vbFlat, body: \panVbap, inChans: 1, speakers: \flat )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("so a panVbap entry on that array fails the BUILD with that message",
             msg.contains("no VBAP buffer"), msg);

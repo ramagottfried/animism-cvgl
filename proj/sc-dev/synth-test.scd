@@ -324,7 +324,7 @@ x.set( \res, 1.0);
 // MouseX/MouseY in the def. See MouseTestLib.scd for why.
 // ---------------------------------------------------------------------------
 (~libPath +/+ "MouseTestLib.scd").load;
-~rebuildSynths.([\noiseSynth]);  // picks up edits without a reboot; it is in ~synths
+~rebuildSynths.([\noiseSynth]);  // picks up edits without a reboot; it is in ~synthDefs
 g = Group.basicNew(m, ~voiceGroupID); // the app's voice group, see quick_cmds.scd
 
 // loop:1 so the phrase driver's gate never drops (no doneAction fires);

@@ -128,7 +128,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   (other)  the keys the body lists in its `~synthBuildKeys`: a pan body takes
 //            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
 //            granubuf takes `encode:`. Anything else throws.
-~synths = [
+~synthDefs = [
     // phrase-chain stages: a clock and one curve per param, mapped onto a
     // later stage's control (sc_lib.chain map = { ... })
     ( name: \phraseDriver ),
@@ -153,7 +153,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \lpMoog, inChans: 2 ),
     ( name: \biquad, inChans: 2 ),
     // generic N-band cascade (synth-inspector's \graphicEQ view)
-    ( name: \graphicEQ, def: \biquadCascade, inChans: 2 ),
+    ( name: \graphicEQ, body: \biquadCascade, inChans: 2 ),
 
     // already B-format: written straight onto the prefix of \ambi (~nodes `to:`)
     ( name: \bformatReverb, inChans: { ~hoaChans.(1) } ),
@@ -164,8 +164,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // ONE BODY, TWO WIDTHS. Same file, same DSP, compiled 8 wide across the
     // house rig and 2 wide across the monitor pair -- which is the whole reason
     // inChans is config and not a literal in the def.
-    ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
-    ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } ),
+    ( name: \mainComp, body: \outputStage, inChans: { ~chansOf.(\main) } ),
+    ( name: \monComp,  body: \outputStage, inChans: { ~chansOf.(\monitor) } ),
 
     // SENDS (synths/send.scd, synths/sendDup.scd), one pair per destination
     // width in ~sends: 2 (monitor, reverb, ...), 4 (bRev), 8 (main), 16 (ambi).
@@ -174,18 +174,18 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // inChans is the OUTPUT width). There is no send1: no destination is 1 wide.
     // A new destination width needs its pair added here -- a stage naming a
     // missing one is a red error when it is spawned.
-    ( name: \send2, def: \send, inChans: 2 ),
-    ( name: \send4, def: \send, inChans: 4 ),
-    ( name: \send8, def: \send, inChans: 8 ),
-    ( name: \send16, def: \send, inChans: 16 ),
-    ( name: \sendDup2, def: \sendDup, inChans: 2 ),
-    ( name: \sendDup4, def: \sendDup, inChans: 4 ),
-    ( name: \sendDup8, def: \sendDup, inChans: 8 ),
-    ( name: \sendDup16, def: \sendDup, inChans: 16 )
+    ( name: \send2, body: \send, inChans: 2 ),
+    ( name: \send4, body: \send, inChans: 4 ),
+    ( name: \send8, body: \send, inChans: 8 ),
+    ( name: \send16, body: \send, inChans: 16 ),
+    ( name: \sendDup2, body: \sendDup, inChans: 2 ),
+    ( name: \sendDup4, body: \sendDup, inChans: 4 ),
+    ( name: \sendDup8, body: \sendDup, inChans: 8 ),
+    ( name: \sendDup16, body: \sendDup, inChans: 16 )
 ];
 
 // Pan renders, built per geometry from the pan bodies in synths/ -- one
-// ~synths entry each. Every body writes its raw signal to its own `out`; a pan
+// ~synthDefs entry each. Every body writes its raw signal to its own `out`; a pan
 // def reads it on a private bus and places it on a destination (`pos`, `pos2`,
 // ... one per channel read, in degrees). Cues reach them as chain stages
 // with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below with `render:`. Sends are named above, the
@@ -194,18 +194,18 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
 // placed at order 1 on a PRIVATE chain bus, then sent with a level. The chain
 // bus pool is 16 wide so granubuf's order-3 out fits one slot.
-~synths = ~synths ++ [
-    ( name: \renderHoa3,    def: \hoaEncode, inChans: 1, order: 3 ),
-    ( name: \renderHoa3x2,  def: \hoaEncode, inChans: 2, order: 3 ),
-    ( name: \renderHoa1,    def: \hoaEncode, inChans: 1, order: 1 ),
-    ( name: \renderHoa1x2,  def: \hoaEncode, inChans: 2, order: 1 ),
+~synthDefs = ~synthDefs ++ [
+    ( name: \renderHoa3,    body: \hoaEncode, inChans: 1, order: 3 ),
+    ( name: \renderHoa3x2,  body: \hoaEncode, inChans: 2, order: 3 ),
+    ( name: \renderHoa1,    body: \hoaEncode, inChans: 1, order: 1 ),
+    ( name: \renderHoa1x2,  body: \hoaEncode, inChans: 2, order: 1 ),
     // \panVbap, not \panRing, for the monitor pair: ring assumes equidistant
     // speakers around the full 360 and ignores azim, so on a +/-30 pair pos 0
     // lands on channel 0. VBAP reads the real positions.
-    ( name: \renderVbapMon,   def: \panVbap, inChans: 1, speakers: \monitor ),
-    ( name: \renderVbapMain,  def: \panVbap, inChans: 1, speakers: \main ),
-    ( name: \renderVbapMain2, def: \panVbap, inChans: 2, speakers: \main ),
-    ( name: \renderRingMain2, def: \panRing, inChans: 2, speakers: \main )
+    ( name: \renderVbapMon,   body: \panVbap, inChans: 1, speakers: \monitor ),
+    ( name: \renderVbapMain,  body: \panVbap, inChans: 1, speakers: \main ),
+    ( name: \renderVbapMain2, body: \panVbap, inChans: 2, speakers: \main ),
+    ( name: \renderRingMain2, body: \panRing, inChans: 2, speakers: \main )
 ];
 
 // persistent synths
@@ -213,9 +213,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   reads   which ~sends destinations this node's inputs read, in order: first
 //           fills the def's `in`, second `in2`. The def says only how many.
 //   in      levels for what this node READS, by ~sends destination name.
-//   def     which ~synths entry this node runs, when the node's own name differs.
+//   def     which ~synthDefs entry this node runs, when the node's own name differs.
 //           \delay1 / \delay2 are two instances of \delay on two sends.
-//   render  where its `out` is placed: ( def: <a pan ~synths entry>, to: <dest>,
+//   render  where its `out` is placed: ( def: <a pan ~synthDefs entry>, to: <dest>,
 //           pos: deg | [ deg, ... ] ). The body writes a private bus and the
 //           pan def runs after it in the same group.
 //   to      instead of `render:`, write `out` straight onto a destination --
@@ -395,17 +395,17 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         
         m.sync;
 
-        // Load the body files ~synths names, then compile one SynthDef per
+        // Load the body files ~synthDefs names, then compile one SynthDef per
         // entry. Two steps because they are two different questions -- which
         // FILES back this piece, and which DEFS it runs -- and \mainComp /
         // \monComp are the case where the answers differ.
-        ~serverFramework.loadBodies(~synthPath, ~synths);
-        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies, ~synthBuildKeys,
+        ~serverFramework.loadBodies(~synthPath, ~synthDefs);
+        ~serverFramework.loadOrBuildSynths(~synthDefs, ~synthBodies, ~synthBuildKeys,
             ~synthMetadata);
         m.sync;
 
         ~serverFramework.validateReaders(~sends, ~decoders,
-            ~synths.collect { |e| e[\name] }, ~hardware, ~nodes);
+            ~synthDefs.collect { |e| e[\name] }, ~hardware, ~nodes);
 
         ~writeControls.();
         ~writeSendMap.();

@@ -46,9 +46,9 @@ s.waitForBoot({
 
         ~ppInit.(( main: ( chans: 8, azim: azims ) ));
         ~ppBuild.([
-            ( name: \enc1,  def: \hoaEncode, inChans: 1, order: 1 ),
-            ( name: \enc3,  def: \hoaEncode, inChans: 1, order: 3 ),
-            ( name: \enc3x2, def: \hoaEncode, inChans: 2, order: 3 ) ]);
+            ( name: \enc1,  body: \hoaEncode, inChans: 1, order: 1 ),
+            ( name: \enc3,  body: \hoaEncode, inChans: 1, order: 3 ),
+            ( name: \enc3x2, body: \hoaEncode, inChans: 2, order: 3 ) ]);
 
         ~sends = ~serverFramework.packSends([
             ( name: \ambi1, bus: 120, chans: 4 ),
@@ -152,11 +152,11 @@ s.waitForBoot({
         // 4. What the errors say
         // ------------------------------------------------------------------
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \badEnc, def: \hoaEncode, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            [( name: \badEnc, body: \hoaEncode, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a hoaEncode entry with no `order:` throws and says so",
             msg.contains("no `order:`"), msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \badEnc2, def: \hoaEncode, inChans: 1, order: 1, speakers: \main )],
+            [( name: \badEnc2, body: \hoaEncode, inChans: 1, order: 1, speakers: \main )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("`speakers:` on hoaEncode is rejected by params: (it takes order:)",
             msg.contains("speakers") and: { msg.contains("hoaEncode") }

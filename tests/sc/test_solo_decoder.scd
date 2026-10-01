@@ -36,7 +36,7 @@ s.waitForBoot({
 
         ~ppInit.(( main:    ( chans: 8, azim: [0,45,90,135,180,225,270,315] ),
                    monitor: ( chans: 2, azim: [30, -30] ) ));
-        ~ppBuild.([ ( name: \enc3, def: \hoaEncode, inChans: 1, order: 3 ) ]);
+        ~ppBuild.([ ( name: \enc3, body: \hoaEncode, inChans: 1, order: 3 ) ]);
 
         // Every destination is private -- ~hardware owns the converter channels.
         ~sends = [ ( name: \mainOut, bus: 64,  chans: 8 ),

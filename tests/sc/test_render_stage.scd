@@ -3,7 +3,7 @@
 The modular-routing RENDER STAGE, checked against a real server. A body
 (synths/sine.scd) offers its raw signal as `out:`, which is one write to its own
 `\out` bus; PLACEMENT is a pan body (synths/panLinear.scd, panVbap.scd,
-hoaEncode.scd) built per geometry from a ~synths entry and chained after it,
+hoaEncode.scd) built per geometry from a ~synthDefs entry and chained after it,
 reading the private bus through `in` and writing `out`. There is no generated
 stage and no `render:` offer any more (see test_pan_methods.scd for the
 removed-form errors). docs/modular-routing-plan.md, docs/panlib-removal-plan.md.
@@ -45,11 +45,11 @@ s.waitForBoot({
 
         ~ppInit.(( main: ( chans: 8, azim: azims ) ));
         ~ppBuild.([
-            ( name: \sine,    def: \sine,      inChans: 1 ),
-            ( name: \lin8,    def: \panLinear, inChans: 1, speakers: \main ),
-            ( name: \lin8x2,  def: \panLinear, inChans: 2, speakers: \main ),
-            ( name: \vb8,     def: \panVbap,   inChans: 1, speakers: \main ),
-            ( name: \hoa3,    def: \hoaEncode, inChans: 1, order: 3 ) ]);
+            ( name: \sine,    body: \sine,      inChans: 1 ),
+            ( name: \lin8,    body: \panLinear, inChans: 1, speakers: \main ),
+            ( name: \lin8x2,  body: \panLinear, inChans: 2, speakers: \main ),
+            ( name: \vb8,     body: \panVbap,   inChans: 1, speakers: \main ),
+            ( name: \hoa3,    body: \hoaEncode, inChans: 1, order: 3 ) ]);
         sr = s.sampleRate;
         frames = (dur * sr).round.asInteger;
 

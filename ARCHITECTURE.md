@@ -596,11 +596,11 @@ nothing corrects), `lib/BodyWatcher.scd` (the synth edit loop, below), and `synt
 `distortStage`, `bformatReverb`, `compressor`, `downsampFilter`, `outputStage`, `delay`,
 `autoTune`, the pan bodies `panLinear`/`panRing`/`panVbap`/`hoaEncode`/`hoaDecode`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
 files calls `SynthDef(...).add`: each registers a width-taking BODY
-(`~synthBodies[\name] = { |inChans, entry| ... }`) and the boot script's `~synths` array compiles one
+(`~synthBodies[\name] = { |inChans, entry| ... }`) and the boot script's `~synthDefs` array compiles one
 SynthDef per entry, which is what lets one file be two effects at two widths.
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
-(ports, sample path, `~projDir`, `~synths`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
+(ports, sample path, `~projDir`, `~synthDefs`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
 `~decoders`, `~sends`, `~nodes`,
 `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~rebuildSynths`,
 `~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
@@ -689,10 +689,10 @@ again and nothing is freed. Negligible while the `sc-dev` cue `init`s only print
 when an idempotent `writeSynthControls` becomes worth building.
 
 **The whole edit loop runs itself.** `~watchSynths.()` loads `lib/BodyWatcher.scd` and polls the
-BODY files `~synths` names every 0.1s from sclang, running `~rebuildSynths.([changed])` then
+BODY files `~synthDefs` names every 0.1s from sclang, running `~rebuildSynths.([changed])` then
 `~writeControls.()` when one changes — which reloads the cue by the paragraph above, so saving a
 `.scd` is the entire gesture. Keyed by body rather than by def, because one file can back several
-`~synths` entries at several widths: one save has to rebuild all of them, or one instance keeps
+`~synthDefs` entries at several widths: one save has to rebuild all of them, or one instance keeps
 its old graph silently. `~bootServer` starts it last, after the defs are compiled and after the
 persistent synths, so a boot that failed earlier never leaves one polling and the priming scan sees
 the files the server was actually built from; `~autoWatchSynths = false` opts out for a show, where
@@ -723,13 +723,13 @@ channels), `panRing` (equidistant speakers, wrapping `PanAz`), `panVbap` (explic
 degrees, the sc3-plugins Pulkki UGen) with `~synthBuildKeys[\name] = [\speakers]`, and `hoaEncode` (ambisonics over the
 atk-sc3 quark) with `[\order]`. Each reads `in: 1`, writes `out:`, and has one
 `pos`/`pos2`/... `.ar` control per input channel, in **degrees** for every method; N channels are each
-placed and the results summed. A pan body is built per geometry as an ordinary `~synths` entry —
-`( name: \renderVbapMain, def: \panVbap, inChans: 1, speakers: \main )` — so one voice can be VBAP'd
+placed and the results summed. A pan body is built per geometry as an ordinary `~synthDefs` entry —
+`( name: \renderVbapMain, body: \panVbap, inChans: 1, speakers: \main )` — so one voice can be VBAP'd
 over a house ring while another plays a stereo pair and a third feeds differently-ordered subs. What
 the boot script's venue blocks own is the *geometry*: the named `~speakers` configs (`channels`, plus
 Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers by
 `~vbapLib.buildSpeakerBuffers` (`lib/Vbap.scd`, loaded by `ServerFramework.scd`) before the defs
-compile. A body's build keys sit flat on the `~synths` entry and must be listed in
+compile. A body's build keys sit flat on the `~synthDefs` entry and must be listed in
 `~synthBuildKeys[\name]`; an unknown key throws.
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
@@ -739,7 +739,7 @@ destination whose WIDTH is `(order+1)²` — there is no separate container, and
 either: order fully determines
 an ambisonic format — and its `chans` is derived, `(order+1)²`. `~decoders` names the nodes;
 `~hoaLib.buildDecoders` (the decoder handler) builds one SynthDef per entry from the
-`hoaDecode` body — not listed in `~synths` — alongside `buildSpeakerBuffers` and
+`hoaDecode` body — not listed in `~synthDefs` — alongside `buildSpeakerBuffers` and
 for the same reason — the decode matrix and the harmonic count bake in at build time — and
 `~bootServer` starts each as a persistent fixed-ID node at the **tail of group 1**, after the voice
 group. **Several decoders may read one bus**, which is the point of decoding per venue: one encode,
@@ -762,7 +762,7 @@ writes a **prefix** of the bus — harmonics 0..(order+1)²−1 and no further, 
 genuinely zero for that source — which is the mirror of the prefix *read* below, and how the
 B-format reverb returns an order-1 tail onto the order-3 bus. A def that mixes internally
 (`granubuf`, `granScrub`) places per grain instead: it asks `~encodeSlot` for its width and gains,
-reading `encode: ( method:, order: | speakers: )` off its `~synths` entry, and writes the finished
+reading `encode: ( method:, order: | speakers: )` off its `~synthDefs` entry, and writes the finished
 encode. Positions are **degrees** throughout, because the config picks the method and a
 channel-index position would change meaning when a piece re-routes an instrument. Gains fold in
 ahead of the panner: one multiply per sub-source rather than per output channel.

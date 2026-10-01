@@ -2,7 +2,7 @@
 ============================================================================
 The SEND BODIES (synths/send.scd, synths/sendDup.scd), checked against a real server. A send is one
 plain node: `send<W>` (W in, W out) and `sendDup<W>` (1 in, W out, the channel
-duplicated) -- ordinary ~synths entries compiled from the `send` / `sendDup`
+duplicated) -- ordinary ~synthDefs entries compiled from the `send` / `sendDup`
 bodies, nothing generated. The graph is Out.ar(\out, In.ar(\in) * \amp), with
 \in / \out defaulting to -1 ("not connected", silence) and \amp to 0. All
 sources here are DC, so a level is a number you can read off the recording.
@@ -16,7 +16,7 @@ Checks:
   5. two sends off one source, to two destinations, each deliver their own
      level.
   6. out_widths records send<W> as W and sendDup<W> as W (the OUTPUT width),
-     sendDup4 writes all 4 channels, and a ~synths entry still carrying the old
+     sendDup4 writes all 4 channels, and a ~synthDefs entry still carrying the old
      `stage: \send` key is rejected (there is no ~stages any more).
   7. an `aux:` offer throws, and so does an `auxBus:` ~sends entry.
 ============================================================================
@@ -51,15 +51,15 @@ s.waitForBoot({
             (name: \destB, bus: destB.index, chans: 2),
             (name: \dest4, bus: dest4.index, chans: 4)
         ];
-        // The send bodies come from synths/send.scd and sendDup.scd, compiled from ~synths
+        // The send bodies come from synths/send.scd and sendDup.scd, compiled from ~synthDefs
         // entries exactly as a boot script's would be.
-        ~synths = [2, 4].collect { |w|
-                ( name: ("send" ++ w).asSymbol, def: \send, inChans: w ) }
+        ~synthDefs = [2, 4].collect { |w|
+                ( name: ("send" ++ w).asSymbol, body: \send, inChans: w ) }
             ++ [2, 4].collect { |w|
-                ( name: ("sendDup" ++ w).asSymbol, def: \sendDup, inChans: w ) };
+                ( name: ("sendDup" ++ w).asSymbol, body: \sendDup, inChans: w ) };
         ~serverFramework.loadBody(sclib ++ "synths/send.scd");
         ~serverFramework.loadBody(sclib ++ "synths/sendDup.scd");
-        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies);
+        ~serverFramework.loadOrBuildSynths(~synthDefs, ~synthBodies);
 
         SynthDef(\t_dc1, { |out = 0, val = 1| Out.ar(out, DC.ar(val)) }).add;
         SynthDef(\t_dc2, { |out = 0, a = 1, b = 0.25| Out.ar(out, [DC.ar(a), DC.ar(b)]) }).add;
@@ -164,15 +164,15 @@ s.waitForBoot({
 
         // ~stages and buildStages are gone, so `stage: \send` has no handler to
         // throw a replacement message. What is left to catch the old spelling is
-        // the entry check: a ~synths entry carrying `stage:`/`to:` is not a
+        // the entry check: a ~synthDefs entry carrying `stage:`/`to:` is not a
         // framework key and not in send's params, so it is refused by name.
         threw = false;
         try {
             ~serverFramework.loadOrBuildSynths(
-                [(name: \oldSend, def: \send, stage: \send, to: [\destA], inChans: 1)],
+                [(name: \oldSend, body: \send, stage: \send, to: [\destA], inChans: 1)],
                 ~synthBodies, ~synthBuildKeys, ~synthMetadata)
         } { |e| threw = true; msg = e.errorString };
-        ~ok.("6. a ~synths entry with the old `stage: \\send` key throws, naming the key"
+        ~ok.("6. a ~synthDefs entry with the old `stage: \\send` key throws, naming the key"
             ++ " and the entry", threw and: { msg.find("stage").notNil }
             and: { msg.find("oldSend").notNil }, msg);
 

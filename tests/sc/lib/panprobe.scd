@@ -12,7 +12,7 @@ waits (.sync, .wait) must be called from inside a Routine -- the test's fork.
 
     ~ppInit.(speakers, extraSends)   load the framework + bodies; build the VBAP
                                      buffers; set ~speakers/~synthPath/~libPath
-    ~ppBuild.(entries)               compile ~synths entries through the REAL
+    ~ppBuild.(entries)               compile ~synthDefs entries through the REAL
                                      loadBodies/loadOrBuildSynths path
     ~ppLevels.(defName, ins, args, outChans, mapper)
                                      spawn  source -> body -> meter  and return
@@ -49,7 +49,7 @@ TAIL, and ~startDecoders' group (1601) between them.
 };
 
 ~ppBuild = { |entries|
-    ~synths = entries;
+    ~synthDefs = entries;
     ~serverFramework.loadBodies(~synthPath, entries);
     ~serverFramework.loadOrBuildSynths(entries, ~synthBodies, ~synthBuildKeys, ~synthMetadata);
     s.sync;
@@ -120,7 +120,7 @@ TAIL, and ~startDecoders' group (1601) between them.
 
 // source (DC per input channel) -> encoder body -> B-format bus -> decoder def
 // -> speaker bus, with a meter on each. Returns [bformatLevels, speakerLevels].
-//   encDef    a hoaEncode ~synths entry name; encArgs its controls ([\pos, 90])
+//   encDef    a hoaEncode ~synthDefs entry name; encArgs its controls ([\pos, 90])
 //   decDef    a def built by ~hoaLib.buildDecoders (or by hand)
 // Everything runs in group 1700, in creation order: src, encoder, decoder.
 ~ppHoa = { |encDef, ins, encArgs, decDef, nB, nOut|

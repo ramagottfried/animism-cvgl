@@ -163,7 +163,7 @@ The shape to keep:
 
 - **Every instrument names its own panning method and its own speaker array** — one voice can be
   VBAP'd across the house ring while another plays a stereo pair. What changed in the 2026-08-13
-  routing work is only *where that is written down*: a pan-body `~synths` entry per geometry and a
+  routing work is only *where that is written down*: a pan-body `~synthDefs` entry per geometry and a
   `render:` stage in the boot script's `~nodes` (or a cue's chain), rather than a panning call inside
   the shared def file. **This is still per-instrument**; the chain names its pan body per voice.
   A project-wide wrapper fixing one method for every synth remains the thing to refuse.
@@ -364,7 +364,7 @@ look the same from inside. Notes about a stage as built are for the reasoning an
 they are not a place to legitimise a departure.
 
 **Do not change the config API without asking, however obviously better it looks.** Every block in
-`~speakers` / `~sends` / `~synths` / `~nodes` / `~decoders` / `~hardware` was designed before it
+`~speakers` / `~sends` / `~synthDefs` / `~nodes` / `~decoders` / `~hardware` was designed before it
 was implemented. An improvement noticed mid-implementation is a proposal, not a decision: raise it,
 in one or two sentences, and wait. Three separate departures had to be unwound in the routing work
 — a whole invented config block among them — and each cost more to remove than asking would have.
@@ -580,18 +580,18 @@ Rules when writing cue code:
   its raw signal on its own `\out` bus (width-N `out:` is N channels held apart). Placing is a
   PAN BODY — `panLinear`/`panRing`/`panVbap` (`~synthBuildKeys` `[\speakers]`), `hoaEncode` (`[\order]`),
   in the SC repo's `synths/` — each `in: 1` in, `out:` out, one `pos`/`pos2`/... `.ar` control per
-  input channel in DEGREES, built per geometry as an ordinary `~synths` entry and named by a `~nodes`
+  input channel in DEGREES, built per geometry as an ordinary `~synthDefs` entry and named by a `~nodes`
   `render:` or a chain, per piece, so the same def follows the piece rather than the piece following the def:
   ```supercollider
   // boot script
-  ~synths = ~synths ++ [ ( name: \renderVbapMain, def: \panVbap, inChans: 1, speakers: \main ) ];
+  ~synthDefs = ~synthDefs ++ [ ( name: \renderVbapMain, body: \panVbap, inChans: 1, speakers: \main ) ];
   ~nodes = ( src: ( def: \noiseSynth, render: ( def: \renderVbapMain, to: \mainPre, pos: 0.5 ) ) );
   ```
   Removed, and each now throws naming its replacement: the def-side `render:` offer, the `~renders`
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
   `~sends` `auxBus: true` flag. An effect send is a plain chain stage
   `{ def = "send<W>"|"sendDup<W>", from=, to=, args = { amp= } }` (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synths`). The `~nodes` `render: ( def:, to:, pos: )` key stays, and a Lua chain
+  the boot script's `~synthDefs`). The `~nodes` `render: ( def:, to:, pos: )` key stays, and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
   against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
@@ -600,7 +600,7 @@ Rules when writing cue code:
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
   fails to compile. A def that mixes internally — `granubuf`/`granScrub` — places per grain: it asks
   `~encodeSlot` for its width and gains, reading `encode: ( method:, order: | speakers: )` off its
-  `~synths` entry, and offers the finished encode as `out:`. That is how granubuf reaches the B-format
+  `~synthDefs` entry, and offers the finished encode as `out:`. That is how granubuf reaches the B-format
   reverb: harmonics 0..3 of its order-3 per-grain encode *are* that source at order 1, so the `bRev`
   tap is a 4-wide send reading the prefix of the 16-wide bus, costing no second granulator.
   **`link`** is `( sig:, chans: )` — one direct write to a private bus (no body offers it today;
@@ -629,14 +629,14 @@ Rules when writing cue code:
   chain running. Make `doneAction` a CONTROL in the def, never the constant — baked in, every
   instance ends its chain, so a three-stage chain lives only as long as its shortest phrase. A chain
   that cannot be built emits nothing at all. `docs/synth-chaining-plan.md`.
-- **Every synth is a registered, width-taking BODY; `~synths` compiles it.** No file in `synths/`
+- **Every synth is a registered, width-taking BODY; `~synthDefs` compiles it.** No file in `synths/`
   calls `SynthDef(...).add` — each does `~synthBodies[\name] = { |inChans, entry| ... }`, and the boot
-  script's `~synths` array says which bodies become which defs, at which widths, placed how:
+  script's `~synthDefs` array says which bodies become which defs, at which widths, placed how:
   ```supercollider
-  ~synths = [ ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
-              ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } ) ];
+  ~synthDefs = [ ( name: \mainComp, body: \outputStage, inChans: { ~chansOf.(\main) } ),
+              ( name: \monComp,  body: \outputStage, inChans: { ~chansOf.(\monitor) } ) ];
   ```
-  `name:` is the compiled def (what a cue spawns); `def:` names the body when it differs, which is
+  `name:` is the compiled def (what a cue spawns); `body:` names the body when it differs, which is
   how ONE file is two effects at two widths; `inChans:` is a number **or a function** (same rule as
   a `~sends` `chans:`, because `~chansOf`/`~hoaChans` do not exist when the block is read), absent
   for a source, whose body ignores the argument. Why config and not a literal in the def: `In.ar`'s
@@ -702,7 +702,7 @@ Rules when writing cue code:
   no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
   anchors what follows. `tests/sc/test_sends.scd`.
-- **The pan body ENTRY carries the geometry.** `( name:, def:, inChans:, speakers: | order: )` —
+- **The pan body ENTRY carries the geometry.** `( name:, body:, inChans:, speakers: | order: )` —
   `speakers:` for `panLinear`/`panRing`/`panVbap`, `order:` for `hoaEncode`. Then the chain's width
   check (`to =` against the send map's `in_widths`/`out_widths`) insists the result fits
   the bus, which is the only cross-check needed.

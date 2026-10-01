@@ -162,8 +162,8 @@ second — a group that vanished mid-session wants attention, not self-healing.
 Reproducing that one needs `maxLogins = 2` set **before** the server is created,
 for the reason in `ARCHITECTURE.md` §9 dev notes.
 
-`test_pan_methods.scd` — `panLinear` and `panRing` as BODIES (`synths/`, built from a `~synths`
-entry like `( name: \lin8, def: \panLinear, inChans: 1, speakers: \main )`), measured on a real
+`test_pan_methods.scd` — `panLinear` and `panRing` as BODIES (`synths/`, built from a `~synthDefs`
+entry like `( name: \lin8, body: \panLinear, inChans: 1, speakers: \main )`), measured on a real
 server: a constant source through each body, per-channel levels read off the output bus and compared
 with values derived from the maths (linear's triangular window, which does not wrap; ring's `PanAz`
 equal-power law with orientation 0 so position 0 is *on* channel 0, which wraps). Also a 2-input
@@ -234,14 +234,14 @@ cascade would leak a slot per chain with nothing to say why.
 
 `test_send_stage.scd` — the send bodies (`synths/send.scd`, `synths/sendDup.scd`), on a real server. `send<W>` copies W
 channels to a W-wide bus, `sendDup<W>` copies ONE channel across a W-wide bus (its `inChans` is the
-*output* width); both are ordinary `~synths` entries, nothing is generated. Checks levels read off
+*output* width); both are ordinary `~synthDefs` entries, nothing is generated. Checks levels read off
 DC recordings, `amp` defaulting to 0, an unset `out` writing nothing to hardware, `out_widths`
 recording both families at their output width, and that the removed things throw: a
 `stage: \send` `~stages` entry, an `aux:` offer, an `auxBus:` `~sends` entry.
 
 `test_renders.scd` — spatialisation as config. A def offers its raw signal as `out:` and names
 no array, format, method or bus; a pan body (`panLinear`/`panRing`/`panVbap`/`hoaEncode`) built from a
-`~synths` entry that carries the geometry (`speakers:`/`order:`) places it, and a `~nodes`
+`~synthDefs` entry that carries the geometry (`speakers:`/`order:`) places it, and a `~nodes`
 `render: ( def:, to:, pos: )` wires a source through it. Section 1 asserts every removed form
 throws and names its replacement (the `render:`/`aux:` offers, `~renders`/`renders:`, gain slots,
 `~stages`); then that the entry's geometry sets the widths the def announces (one body file, several

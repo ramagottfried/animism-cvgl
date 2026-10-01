@@ -1,27 +1,27 @@
 /*
 ============================================================================
-Spatialisation as config: a PAN BODY is placed by a ~synths entry, and a ~nodes
+Spatialisation as config: a PAN BODY is placed by a ~synthDefs entry, and a ~nodes
 `render:` wires a source through it.
 
 A body offers a SOURCE (`out:`) and the def names no speaker array, no
 ambisonic format, no panning method and no bus. Placement is a pan body
 (synths/panLinear.scd, panRing.scd, panVbap.scd, hoaEncode.scd) built per
-geometry by a ~synths entry that carries the geometry as build keys:
+geometry by a ~synthDefs entry that carries the geometry as build keys:
 
-    ( name: \renderRing, def: \panRing,   inChans: 1, speakers: \main )
-    ( name: \renderHoa3, def: \hoaEncode, inChans: 1, order: 3 )
+    ( name: \renderRing, body: \panRing,   inChans: 1, speakers: \main )
+    ( name: \renderHoa3, body: \hoaEncode, inChans: 1, order: 3 )
 
 and a ~nodes entry puts one after a source:
 
     ( group: \source, def: \src, render: ( def: \renderRing, to: \mainOut, pos: 45 ) )
 
-The old shape (a `render:` offer, ~renders, `renders:` on a ~synths entry, gain
+The old shape (a `render:` offer, ~renders, `renders:` on a ~synthDefs entry, gain
 slots, ~stages, `stage: \send`, a ~nodes `out:` level table) is GONE, and each of
 those throws -- section 1 asserts every one throws and says what to do instead.
 
 Sections:
   1. every removed form throws with its replacement named.
-  2. a ~synths entry carries the geometry: the widths the def announces follow
+  2. a ~synthDefs entry carries the geometry: the widths the def announces follow
      the entry (one body file, several geometries), and a bad entry is
      caught while the def compiles.
   3. config-level checks on a ~nodes `to:`/`render:` (startNodes refuses a
@@ -56,15 +56,15 @@ s.waitForBoot({
         ~synthBodies[\dcSrc] = { |inChans|
             ~synthOutputWrapper.value(( out: DC.ar(0.5) ! inChans )) };
         ~ppBuild.([
-            ( name: \dc1,       def: \dcSrc,     inChans: 1 ),
-            ( name: \dc2,       def: \dcSrc,     inChans: 2 ),
-            ( name: \renderLin, def: \panLinear, inChans: 1, speakers: \main ),
-            ( name: \renderLin2, def: \panLinear, inChans: 2, speakers: \main ),
-            ( name: \renderLinF, def: \panLinear, inChans: 1, speakers: \front ),
-            ( name: \renderVbap, def: \panVbap,  inChans: 1, speakers: \main ),
-            ( name: \renderRing, def: \panRing,  inChans: 1, speakers: \main ),
-            ( name: \renderHoa3, def: \hoaEncode, inChans: 1, order: 3 ),
-            ( name: \renderHoa1, def: \hoaEncode, inChans: 1, order: 1 ) ]);
+            ( name: \dc1,       body: \dcSrc,     inChans: 1 ),
+            ( name: \dc2,       body: \dcSrc,     inChans: 2 ),
+            ( name: \renderLin, body: \panLinear, inChans: 1, speakers: \main ),
+            ( name: \renderLin2, body: \panLinear, inChans: 2, speakers: \main ),
+            ( name: \renderLinF, body: \panLinear, inChans: 1, speakers: \front ),
+            ( name: \renderVbap, body: \panVbap,  inChans: 1, speakers: \main ),
+            ( name: \renderRing, body: \panRing,  inChans: 1, speakers: \main ),
+            ( name: \renderHoa3, body: \hoaEncode, inChans: 1, order: 3 ),
+            ( name: \renderHoa1, body: \hoaEncode, inChans: 1, order: 1 ) ]);
 
         ~sends = ~serverFramework.packSends([
             ( name: \mainOut, bus: 64,  chans: 8 ),
@@ -82,10 +82,10 @@ s.waitForBoot({
             msg.contains("render:") and: { msg.contains("gone") } and: { msg.contains("out:") }
                 and: { msg.contains("panLinear") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x1, def: \panLinear, inChans: 1, speakers: \main,
+            [( name: \x1, body: \panLinear, inChans: 1, speakers: \main,
                renders: [( name: \a, method: \hoa, to: \ambi )] )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("a `renders:` KEY on a ~synths entry throws, pointing at a pan body entry"
+        ~ok.("a `renders:` KEY on a ~synthDefs entry throws, pointing at a pan body entry"
             ++ " and ~nodes render:",
             msg.contains("renders:") and: { msg.contains("gone") }
                 and: { msg.contains("panVbap") } and: { msg.contains("render:") }, msg);
@@ -95,15 +95,15 @@ s.waitForBoot({
             msg.contains("out:") and: { msg.contains("to:") } and: { msg.contains("render:") }
                 and: { msg.contains("\\v") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x2, def: \panLinear, inChans: 1, speakers: \main,
+            [( name: \x2, body: \panLinear, inChans: 1, speakers: \main,
                stage: \send, to: [\mainOut] )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `stage: \\send` entry (the old ~stages form) is rejected by name",
             msg.contains("x2") and: { msg.contains("stage") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x3, def: \panRing, inChans: 1, speakers: \main, sepakers: \main )],
+            [( name: \x3, body: \panRing, inChans: 1, speakers: \main, sepakers: \main )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("an UNKNOWN ~synths entry key is rejected by ~synthBuildKeys, naming it and the"
+        ~ok.("an UNKNOWN ~synthDefs entry key is rejected by ~synthBuildKeys, naming it and the"
             ++ " accepted ones",
             msg.contains("sepakers") and: { msg.contains("speakers") }
                 and: { msg.contains("panRing") }, msg);
@@ -115,7 +115,7 @@ s.waitForBoot({
         ~ok.("an `auxBus:` ~sends entry throws, naming send<W>",
             msg.contains("auxBus") and: { msg.contains("send<W>") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x4, def: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            [( name: \x4, body: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("an entry naming a body nothing registered lists the known ones",
             msg.contains("noSuchBody") and: { msg.contains("panLinear") }, msg);
 
@@ -144,12 +144,12 @@ s.waitForBoot({
                 SynthDescLib.global[\renderLin].controls.collect { |c| c.name }
                     .includes(k).not });
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x5, def: \panVbap, inChans: 1, speakers: \nowhere )],
+            [( name: \x5, body: \panVbap, inChans: 1, speakers: \nowhere )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a pan entry naming an array ~speakers does not have lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x6, def: \hoaEncode, inChans: 1, speakers: \main )],
+            [( name: \x6, body: \hoaEncode, inChans: 1, speakers: \main )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("geometry keys are per BODY: speakers: on hoaEncode is refused",
             msg.contains("speakers") and: { msg.contains("order") }, msg);
@@ -173,7 +173,7 @@ s.waitForBoot({
             ( n3: ( group: \source, def: \dc1, id: 9302, render: ( def: \dc2, to: \mainOut ) ) ),
             ~sends, ~groupIDs, 300) });
         ~ok.("a render: def that is not a pan body (reads no chain bus) is refused",
-            msg.contains("not a built ~synths"), msg);
+            msg.contains("not a built ~synthDefs"), msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
             ( n4: ( group: \source, def: \dc2, id: 9303,
                     render: ( def: \renderLin, to: \mainOut ) ) ),

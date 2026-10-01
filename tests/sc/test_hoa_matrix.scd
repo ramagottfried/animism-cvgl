@@ -49,7 +49,7 @@ s.waitForBoot({
         feeds = { |m, b| m.matrix.asArray.collect { |row| (row * b).sum } };
 
         ~ppInit.(( ring: ( chans: 8, azim: azims ) ));
-        ~ppBuild.([ ( name: \enc3, def: \hoaEncode, inChans: 1, order: 3 ) ]);
+        ~ppBuild.([ ( name: \enc3, body: \hoaEncode, inChans: 1, order: 3 ) ]);
         fixtures = thisProcess.nowExecutingPath.dirname +/+ "fixtures";
         ~venueDir = fixtures;
 

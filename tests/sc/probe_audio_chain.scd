@@ -94,7 +94,7 @@ fork {
     };
 
     // def -> [placer ->] meter. `place` is nil (meter the def's own \out, `chans`
-    // wide) or a pan-body ~synths name plus its position and output width:
+    // wide) or a pan-body ~synthDefs name plus its position and output width:
     //   [\renderVbapMon, pos, 2]  -- source on a private bus, pan body reads it
     play = { |label, defName, args, chans, place|
         var src, pan, srcBus, outBus, res;
@@ -150,7 +150,7 @@ fork {
     };
 
     // granubuf places per grain: its own \out is already 16-wide B-format (order
-    // 3, `encode:` in its ~synths entry), so there is no pan body to add. W is
+    // 3, `encode:` in its ~synthDefs entry), so there is no pan body to add. W is
     // channel 0; \pan is the encode direction in degrees.
     "  granubuf (16 ch HOA3; W, then the rest summed)".postln;
     [0, 90, 180].do { |p|
