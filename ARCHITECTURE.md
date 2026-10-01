@@ -554,7 +554,7 @@ lua-lib/
 │   ├── RandomWalk.lua      # Stochastic value generator
 │   ├── KeyboardTracker.lua # Keyboard state tracking
 │   ├── WFS.lua             # Wave field synthesis helpers
-│   ├── sc.lua              # SuperCollider spawn/buffer wrapper (see note below)
+│   ├── sc.lua              # SuperCollider spawn/buffer wrapper: facade over sc/ (see note below)
 │   ├── easing.lua          # Animation easing functions
 │   ├── vector.lua          # Vector ops + operator metatables
 │   ├── table.lua           # Table utilities (deepCopy, obj2string, ...)
@@ -658,19 +658,19 @@ not normal is a steady 2s cadence: that is `requestBufferMapIfUnmapped()` retryi
 show-affecting, are collected in `docs/osc-routing-plan.md`.
 
 **`MapOSC` is an `unordered_map`.** Messages inside a single bundle have no guaranteed order.
-Anything order-dependent must be sent as separate bundles or go through `lib/sc.lua`'s
+Anything order-dependent must be sent as separate bundles or go through `lib/sc/core.lua`'s
 `/sc/NNNNN/` numeric prefix, which `processSCMessages` sorts before serializing.
 
 **`sc:persistentID(key, false)` answers `{-1, false}` for an unknown key.** It is the *id* that says
 "not found"; the second return is `false` either way. Guards written against the boolean never fire
 — that is how `/n_free -1` reached the server for a while. A cue that spawns on note-on and updates
 on sustain will legitimately hit unknown keys after a cue change, having never seen the note-on for
-contours already being tracked, so `lib/sc.lua` reports these once per key rather than per frame.
+contours already being tracked, so `lib/sc/core.lua` reports these once per key rather than per frame.
 
 **SynthDef arguments and cue code are coupled by hand — but now checked.** scsynth ignores an
 `s_new`/`n_set` argument a SynthDef does not have: no error, no reply, and on the Lua side a pooled
 buffer consumed to set a parameter that does not exist. `ServerFramework.writeSynthControls` exports
-what the loaded SynthDefs accept to `proj/<name>/synth_controls.lua` on every boot, and `lib/sc.lua`
+what the loaded SynthDefs accept to `proj/<name>/synth_controls.lua` on every boot, and `lib/sc/args.lua`
 warns once per `(def, arg)` for anything unknown. Note it can only see arguments actually *sent*: a
 static scan of the cues caught `fOffset`/`fScale`/`aOffset`/`aScale` (the synth has
 `freqOffset`/`freqScale`/`ampOffset`/`ampScale`) in blocks that are currently disabled, which the
@@ -712,7 +712,7 @@ its default of 0 the read lands on buffer 0 — the 128-frame zeroed null buffer
 `<name>_offset`'s default. Where that is also 0 the param is a hard zero for the whole phrase, which
 into a rate input is silence or a frozen sample rather than a quiet sound: `noiseSynth` without
 `downSampEnv` gives `Impulse.ar(0)`, one impulse ever, so `Latch.ar` holds a single sample and the
-voice is a DC click. `lib/sc.lua` warns at spawn for both unconditional cases — a
+voice is a DC click. `lib/sc/args.lua` warns at spawn for both unconditional cases — a
 phrase param at hard zero, and an unsent buffer arg defaulting to 0 — while `sc_lib.describe(params)`
 prints the resolution of every param on demand. A non-zero default is a sentinel, not a null-buffer
 read, and is left alone. Details and the deliberate non-warnings are in `CHANGELOG.md`.
@@ -816,7 +816,7 @@ That is all a bus says: what it CARRIES is decided by whoever writes it (a chain
 nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateNodes` is out of scope here. `proj/<name>/sc_send_map.lua`
-is generated every boot so the Lua side's bus numbers, widths and node IDs cannot drift from the server's. `lib/sc.lua` is the only reader on the Lua side:
+is generated every boot so the Lua side's bus numbers, widths and node IDs cannot drift from the server's. `lib/sc/sends.lua` is the only reader on the Lua side:
 `sc_lib.node("<name>")` resolves a
 persistent node's ID out of the same file, and both warn or throw rather than guess when no map
 has been generated yet. `bus:` is optional — `packSends` starts a destination where the previous

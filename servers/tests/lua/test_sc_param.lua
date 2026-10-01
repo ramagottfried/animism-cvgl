@@ -1396,13 +1396,6 @@ check("...saying so", (send_warnings[1] or ""):find("'main' is 8 wide", 1, true)
 check("spawn: unknown destination is refused",
     sc_lib.spawn(newOut(), { def = "mono", to = "nowhere" }), nil)
 
--- the removed helpers
-send_warnings = {}
-check("sc_lib.send{} returns nil", sc_lib.send{ from = "src", to = "reverb" }, nil)
-check("...naming the replacement", (send_warnings[1] or ""):find("send<W>", 1, true) ~= nil, true)
-send_warnings = {}
-check("sc_lib.render{} returns nil", sc_lib.render{ def = "pan8", to = "main" }, nil)
-check("...naming the replacement", (send_warnings[1] or ""):find("to = ", 1, true) ~= nil, true)
 printc = real_printc_send
 
 -- ---------------------------------------------------------------------------

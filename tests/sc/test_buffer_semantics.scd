@@ -4,7 +4,7 @@ Does /b_setn change a buffer's length?
 
 Background: lib/sc.lua's get_pool_buffer() writes into a pre-allocated
 128-frame pool slot with /b_setn bufnum 0 #data ... (M.set_buffer,
-lib/sc.lua:79). The open question is whether the `count` argument scopes only
+lib/sc/core.lua:150). The open question is whether the `count` argument scopes only
 the write, or whether the reading UGens somehow see the shorter length.
 ============================================================================
 */
