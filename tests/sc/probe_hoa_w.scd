@@ -14,10 +14,15 @@ A probe, not a test: run.sh skips probe_*.scd.
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
 s.waitForBoot({
     fork {
-        var fmt, sum0, sum90;
-        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
+        var root = "/Users/rgottfri/Documents/SuperCollider", enc, sum0, sum90;
+        // The gains come from the hoaEncode body's own core run on a unit
+        // signal -- the same thing ~encodeSlot does for granubuf.
+        ~libPath = root +/+ "lib";
+        ~synthPath = root +/+ "synths";
+        (~libPath +/+ "ServerFramework.scd").load;
+        ~serverFramework.loadBody(~synthPath +/+ "hoaEncode.scd");
         0.2.wait;
-        fmt = ( name: \ambi, chans: 16 );
+        enc = { |deg| ~synthCores[\hoaEncode].(DC.ar(1), deg, 3) };   // order 3 = 16 harmonics
 
         // Section 0: a known answer through this exact path, before trusting
         // any number it produces.
@@ -25,14 +30,14 @@ s.waitForBoot({
             ~at.(~render.(0.05, { DC.ar(0.5) }), 0.5), 0.5, 1e-5);
 
         [0, 45, 90, 180, 270, 337.5].do { |deg|
-            var w = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(deg, fmt)[0] }), 0.5);
+            var w = ~at.(~render.(0.05, { enc.(deg)[0] }), 0.5);
             ~eq.("W gain at " ++ deg ++ " deg is 1.0", w, 1.0, 1e-5);
         };
 
         // ...and the thing granubuf's comment warns against: the SUM of all 16
         // harmonics is direction-dependent, so it is not the source.
-        sum0  = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(0, fmt).sum }), 0.5);
-        sum90 = ~at.(~render.(0.05, { ~panLib.hoa.encodeGains(90, fmt).sum }), 0.5);
+        sum0  = ~at.(~render.(0.05, { enc.(0).sum }), 0.5);
+        sum90 = ~at.(~render.(0.05, { enc.(90).sum }), 0.5);
         ~ok.("summing all harmonics is direction-dependent, so NOT the tap",
             (sum0 - sum90).abs > 0.1,
             "0 deg sums to " ++ sum0.round(0.0001) ++ ", 90 deg to " ++ sum90.round(0.0001));

@@ -76,7 +76,7 @@ s.waitForBoot({
             idx = def.allControlNames.detectIndex { |c| c.name == name };
             if(idx.isNil) { nil } { def.allControlNames[idx].defaultValue }
         };
-        // How many UGens read an inAmpBuf lookup -- 0 means no gain applied.
+        // How many UGens read an Index lookup -- 0 means no gain applied.
         // The Out.ar is load-bearing: SynthDef DROPS a UGen nothing consumes, so
         // a body that only returns its signal builds a def with no Index in it
         // whatever the code did, and every count here would be 0. Measured.
@@ -182,34 +182,39 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. Reading a private bus
         // ------------------------------------------------------------------
-        // `linkIn:` is a COUNT of private buses, not a name and not a number.
-        // Nothing owns one permanently, so the def states the width and no
-        // ~sends lookup happens at all.
-        ~ok.("linkIn: builds the `in` control at -1",
+        // `in:` is a COUNT of buses, not a name and not a number. Nothing owns
+        // one permanently, so the def states the width and no ~sends lookup
+        // happens at all. Input gain is gone: no inAmpBuf, no gainSlot.
+        ~ok.("in: builds the `in` control at -1",
             ctlDefault.({ ~serverFramework.routeInput(
-                ( linkIn: 1, chans: 2 )) }, \in) == -1,
+                ( in: 1, chans: 2 )) }, \in) == -1,
             "-1 is `not connected`; sc_lib.chain sets the real bus at spawn");
 
-        ~ok.("a private bus takes NO inAmpBuf gain",
+        ~ok.("a read takes NO inAmpBuf gain",
             countIndex.({ ~serverFramework.routeInput(
-                ( linkIn: 1, chans: 2 )) }) == 0,
-            "the mirror image of the link having no gain slot");
+                ( in: 1, chans: 2 )) }) == 0
+            and: { controlNames.({ ~serverFramework.routeInput(
+                ( in: 1, chans: 2 )) }).includes(\inAmpBuf).not },
+            "input gain is deleted; the level lives on the send node's amp");
 
-        // One per channel: In.ar(bus, 2) is an array, so the multiply expands.
-        ~ok.("...while a generic `streams:` read still does",
-            countIndex.({ ~serverFramework.routeInput(
-                ( streams: 1, chans: 2 )) }) > 0,
-            "which is what makes the private-bus count above a property rather"
-            ++ " than an artefact of counting");
+        {
+            var names = controlNames.({ ~serverFramework.routeInput(
+                ( in: 2, chans: 2 )).sum });
+            ~ok.("an `in: 2` def has `in` and `in2` controls and no inAmpBuf",
+                names.includes(\in) and: { names.includes(\in2) }
+                    and: { names.includes(\inAmpBuf).not }
+                    and: { names.includes(\gainSlot).not },
+                names.asString);
+        }.value;
 
         {
             var msg = nil;
             try {
                 SynthDef(\__cn1, {
-                    ~serverFramework.routeInput(( linkIn: 1 ))
+                    ~serverFramework.routeInput(( in: 1 ))
                 });
             } { |e| msg = e.errorString };
-            ~ok.("linkIn: with no chans throws",
+            ~ok.("in: with no chans throws",
                 msg.asString.contains("chans"),
                 "nothing in the def names a destination, so the width is the"
                 ++ " def's to state. " ++ msg.asString);
@@ -219,13 +224,22 @@ s.waitForBoot({
             var msg = nil;
             try {
                 SynthDef(\__cn2, {
-                    ~serverFramework.routeInput(( linkIn: 1, streams: 1, chans: 2 ))
+                    ~serverFramework.routeInput(( streams: 1, chans: 2 ))
                 });
             } { |e| msg = e.errorString };
-            ~ok.("`linkIn:` and `streams:` together throw",
-                msg.asString.contains("one or the other"),
-                "a chain link is plumbing with no gain slot; a `streams:` source"
-                ++ " is a levelled send. A def does one. " ++ msg.asString);
+            ~ok.("`streams:` throws and says to write `in: N`",
+                msg.asString.contains("in: N"), msg.asString);
+        }.value;
+
+        {
+            var msg = nil;
+            try {
+                SynthDef(\__cn3, {
+                    ~serverFramework.routeInput(( linkIn: 1, chans: 2 ))
+                });
+            } { |e| msg = e.errorString };
+            ~ok.("`linkIn:` throws and says to write `in: N`",
+                msg.asString.contains("in: N"), msg.asString);
         }.value;
 
         // ------------------------------------------------------------------
@@ -363,6 +377,6 @@ s.waitForBoot({
                 ++ " the thing that ends another");
         }.value;
 
-        ~report.("chain", 27);
+        ~report.("chain", 28);
     };
 });

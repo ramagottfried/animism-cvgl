@@ -223,33 +223,28 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     reverb: (
         group: \fx,
         reads: [ \reverb ],
-        in: ( reverb: 1.0 ),
         // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
         render: ( def: \renderRingMain2, to: \mainPre, pos: [ 0, 90 ] )
     ),
     lpMoog: (
         group: \fx,
         reads: [ \lpMoog ],
-        in: ( lpMoog: 1.0 ),
         render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
     ),
     biquad: (
         group: \fx,
         reads: [ \biquad ],
-        in: ( biquad: 1.0 ),
         render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
     ),
     graphicEQ: (
         group: \fx,
         reads: [ \graphicEQ ],
-        in: ( graphicEQ: 1.0 ),
         render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
     ),
     // already B-format: harmonics 0..3 of the order-3 bus
     bformatReverb: (
         group: \fx,
         reads: [ \bRev ],
-        in: ( bRev: 1.0 ),
         to: \ambi,
         // creation args: PartConv caches its IR bufnum, so /n_set is too late
         args: { ~irACN.collect { |name, i|
@@ -265,7 +260,6 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \fx,
         def: \delay,
         reads: [ \delaySend1 ],
-        in: ( delaySend1: 1.0 ),
         render: ( def: \renderVbapMain2, to: \mainPre, pos: [ -30, 30 ] ),
         args: { [ \doneAction, 0 ] }
     ),
@@ -273,7 +267,6 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \fx,
         def: \delay,
         reads: [ \delaySend2 ],
-        in: ( delaySend2: 1.0 ),
         render: ( def: \renderVbapMain2, to: \mainPre, pos: [ -30, 30 ] ),
         args: { [ \doneAction, 0 ] }
     ),
@@ -285,13 +278,11 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     mainComp: (
         group: \master,
         reads: [ \mainPre ],
-        in: ( mainPre: 1.0 ),
         to: \mainOut
     ),
     monComp: (
         group: \master,
         reads: [ \monPre ],
-        in: ( monPre: 1.0 ),
         to: \monOut
     )
 );

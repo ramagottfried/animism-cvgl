@@ -2,18 +2,18 @@
 ============================================================================
 The pull side: a def says HOW MANY sources it reads, never WHICH.
 
-    var sig = ~synthInputWrapper.value(( streams: 1, chans: 2 ));
+    var sig = ~synthInputWrapper.value(( in: 1, chans: 2 ));
 
 The destination is named by whoever STARTS the node -- a ~nodes entry's
-`reads: [ \reverb ]`, or sc_lib.dynamic_input for a spawned voice. That is what
+`reads: [ \reverb ]`, or sc_lib.chain for a link in a chain. That is what
 lets one compiled def be two independent effects on two buses; a def that named
 its own destination could only ever be the one thing it was written as.
 
-`streams:` on the offer, `reads:` on the ~nodes entry -- one is a COUNT and the
-other a LIST OF NAMES, and they were both called `reads` until the ~synths work
-renamed the offer key. Both spellings appear below; which is which is the point.
+`in:` on the offer, `reads:` on the ~nodes entry -- one is a COUNT and the
+other a LIST OF NAMES. (`streams:`/`linkIn:` were the old spellings of the
+offer; both throw now, as does a ~nodes `in:` level key -- input gain is gone.)
 
-Five properties, each of which costs a rehearsal to find by ear:
+Four properties, each of which costs a rehearsal to find by ear:
 
   NOTHING IS SUMMED. One source returns the bare signal; N return an array of N,
   held apart, with no flag to ask for a mix. Sources meant to blend already
@@ -26,19 +26,12 @@ Five properties, each of which costs a rehearsal to find by ear:
   (measured, test_in_bus.scd). So a reader is pointed when it starts and can be
   moved while it runs.
 
-  THE GAIN SLOT IS A CONTROL TOO. inAmpBuf is indexed by ~sends POSITION, and
-  baking that index at compile time is what made a def structurally "the reverb
-  def" -- repointing `in` still multiplied by \reverb's slot, silently wrong
-  rather than an error.
-
   UNPOINTED IS SILENT. Every bus control defaults to -1, "not connected", read
   through linkRead. Bus 0 is hardware OUTPUT 0, so the alternative is a reader
   that hears the mains.
 
-  A LEVEL IS DECLARED WHERE THE NODE IS. inAmpBuf reads bufnum 0 -- the zeroed
-  null buffer -- until something sets it, and what sets it for a persistent node
-  is its ~nodes entry: `in: ( reverb: 1.0 )`. A name in `reads:` with no level
-  there THROWS: the two lists sit side by side and are meant to agree.
+  THERE IS NO INPUT GAIN. No inAmpBuf, no gainSlot: a level lives on the
+  send/sendDup node's `amp`.
 ============================================================================
 */
 
@@ -103,9 +96,9 @@ s.waitForBoot({
         // the bare signal, not a one-element array holding it. Section 2 leans
         // on the same helper meaning tap count once there is more than one.
         ~ok.("a read is as wide as the `chans` it declares",
-            width.({ ( streams: 1, chans: 2 ) }) == 2,
+            width.({ ( in: 1, chans: 2 ) }) == 2,
             "the harness itself is wrong if this fails. got "
-            ++ width.({ ( streams: 1, chans: 2 ) }));
+            ++ width.({ ( in: 1, chans: 2 ) }));
 
         ~ok.("...and `reads` defaults to 1, so a lone `chans` is one source",
             width.({ ( chans: 4 ) }) == 4,
@@ -115,25 +108,17 @@ s.waitForBoot({
         // 1. The def names no destination, so the controls carry it
         // ------------------------------------------------------------------
         ~ok.("the bus is an `in` control at -1, `not connected`",
-            ctlDefault.({ ( streams: 1, chans: 2 ) }, \in) == -1,
+            ctlDefault.({ ( in: 1, chans: 2 ) }, \in) == -1,
             "bus 0 is hardware output 0, so an unpointed reader would hear the"
-            ++ " mains. got " ++ ctlDefault.({ ( streams: 1, chans: 2 ) }, \in));
+            ++ " mains. got " ++ ctlDefault.({ ( in: 1, chans: 2 ) }, \in));
 
-        ~ok.("...and the inAmpBuf index is a `gainSlot` control",
-            ctlDefault.({ ( streams: 1, chans: 2 ) }, \gainSlot) == 0,
-            "baked, this is what made a def permanently one destination's."
-            ++ " got " ++ ctlDefault.({ ( streams: 1, chans: 2 ) }, \gainSlot));
-
-        {
-            var deflt = ctlDefault.({ ( streams: 1, chans: 2 ) }, \inAmpBuf);
-            ~ok.("inAmpBuf defaults to bufnum 0, the zeroed null buffer",
-                deflt == 0,
-                "a reader declares its levels where it is started, rather than"
-                ++ " having them defaulted into existence here. got " ++ deflt);
-        }.value;
+        ~ok.("...and there is no `gainSlot` or `inAmpBuf` control",
+            ctlDefault.({ ( in: 1, chans: 2 ) }, \gainSlot).isNil
+                and: { ctlDefault.({ ( in: 1, chans: 2 ) }, \inAmpBuf).isNil },
+            "input gain is deleted");
 
         // ------------------------------------------------------------------
-        // 2. streams: N -- several sources, HELD APART, each with its own pair
+        // 2. in: N -- several inputs, HELD APART, each with its own control
         // ------------------------------------------------------------------
         // Nothing is summed and nothing asks for it. Two sources meant to blend
         // into one signal already summed at the point they were written to a
@@ -143,14 +128,14 @@ s.waitForBoot({
         // returns the BARE signal (2 channels, not one tap holding two), so a
         // single-source def is written exactly as it always was.
         ~ok.("two sources come back as two taps, not one sum",
-            width.({ ( streams: 2, chans: 3 ) }) == 2,
-            "taps[0] and taps[1]. got " ++ width.({ ( streams: 2, chans: 3 ) }));
+            width.({ ( in: 2, chans: 3 ) }) == 2,
+            "taps[0] and taps[1]. got " ++ width.({ ( in: 2, chans: 3 ) }));
 
         {
             var got = nil;
             n = n + 1;
             SynthDef(("__tap" ++ n).asSymbol, {
-                got = ~serverFramework.routeInput(( streams: 2, chans: 3 ))[1]
+                got = ~serverFramework.routeInput(( in: 2, chans: 3 ))[1]
                     .asArray.size;
                 Out.ar(0, DC.ar(0));
             });
@@ -160,16 +145,16 @@ s.waitForBoot({
         }.value;
 
         ~ok.("the second source gets `in2`",
-            ctlDefault.({ ( streams: 2, chans: 2 ) }, \in2) == -1,
-            "got " ++ ctlDefault.({ ( streams: 2, chans: 2 ) }, \in2));
+            ctlDefault.({ ( in: 2, chans: 2 ) }, \in2) == -1,
+            "got " ++ ctlDefault.({ ( in: 2, chans: 2 ) }, \in2));
 
-        ~ok.("...and `gainSlot2` with it",
-            ctlDefault.({ ( streams: 2, chans: 2 ) }, \gainSlot2) == 0,
-            "one pair per source, or two sources would share a level. got "
-            ++ ctlDefault.({ ( streams: 2, chans: 2 ) }, \gainSlot2));
+        ~ok.("...and no `inAmpBuf` or `gainSlot2` beside it",
+            ctlDefault.({ ( in: 2, chans: 2 ) }, \inAmpBuf).isNil
+                and: { ctlDefault.({ ( in: 2, chans: 2 ) }, \gainSlot2).isNil },
+            "input gain is deleted");
 
         ~ok.("a one-source read has no `in2` at all",
-            ctlDefault.({ ( streams: 1, chans: 2 ) }, \in2).isNil,
+            ctlDefault.({ ( in: 1, chans: 2 ) }, \in2).isNil,
             "controls exist per source, not per possible source");
 
         // ------------------------------------------------------------------
@@ -179,26 +164,26 @@ s.waitForBoot({
         // exception is thrown and caught deep inside an argument. See ~report's
         // expected count at the end of this file.
         {
-            var noChans, named, both, none;
+            var noChans, streamsErr, linkErr, none, nonNum;
 
-            noChans = readErr.({ ( streams: 1 ) });
+            noChans = readErr.({ ( in: 1 ) });
             ~ok.("a read that declares no width",
                 noChans.contains("no `chans`"), noChans);
 
-            named = readErr.({ ( linkIn: [\reverb] ) });
-            ~ok.("a ~sends NAME in `linkIn:` -- the shape this replaced",
-                named.contains("streams: 1"),
-                "the message has to say where the name went, or a def written"
-                ++ " the old way reads as broken rather than as moved. " ++ named);
+            streamsErr = readErr.({ ( streams: 1, chans: 2 ) });
+            ~ok.("`streams:` throws, saying to write `in: N`",
+                streamsErr.contains("in: N"), streamsErr);
 
-            both = readErr.({ ( streams: 1, linkIn: 1, chans: 2 ) });
-            ~ok.("a private bus and a `streams:` together",
-                both.contains("one or the other"),
-                "a chain link has no gain slot; a `streams:` source has one. "
-                ++ both);
+            linkErr = readErr.({ ( linkIn: 1, chans: 2 ) });
+            ~ok.("`linkIn:` throws, saying to write `in: N`",
+                linkErr.contains("in: N"), linkErr);
 
-            none = readErr.({ ( streams: 0, chans: 2 ) });
-            ~ok.("streams: 0", none.contains("reads 0 source"), none);
+            nonNum = readErr.({ ( in: [\reverb], chans: 2 ) });
+            ~ok.("`in:` is a count, not a list of names",
+                nonNum.contains("a count"), nonNum);
+
+            none = readErr.({ ( in: 0, chans: 2 ) });
+            ~ok.("in: 0", none.contains("reads 0 input"), none);
         }.value;
 
         // ------------------------------------------------------------------
@@ -210,8 +195,7 @@ s.waitForBoot({
         // entry that starts the node, which is readable at boot like the rest.
         {
             var hardware = ( out: [ ( from: \mainOut, startCh: 0 ) ] );
-            var nodes = ( someFx: ( group: \fx, reads: [ \reverb ],
-                                    in: ( reverb: 1.0 ) ) );
+            var nodes = ( someFx: ( group: \fx, reads: [ \reverb ] ) );
             var unread = ~serverFramework.validateReaders(sends, (), [],
                 hardware, nodes);
             ~ok.("a destination a ~nodes entry reads is not reported unread",
@@ -239,22 +223,21 @@ s.waitForBoot({
         // matters is what startNodes actually SENT.
         {
             var nodes, synths, got = ();
-            var want = [ [\fxA, \in, 100], [\fxA, \gainSlot, 1],
-                         [\fxB, \in, 102], [\fxB, \gainSlot, 2] ];
+            var want = [ [\fxA, \in, 100], [\fxB, \in, 102] ];
 
             // Written to a bus nothing reads rather than multiplied by zero:
             // sclang folds `sig * 0` to a constant and the whole read -- In.ar,
-            // `in`, `gainSlot` -- would be optimised out of the def entirely.
+            // `in` -- would be optimised out of the def entirely.
             SynthDef(\__generic, {
-                Out.ar(1000, ~serverFramework.routeInput(( streams: 1, chans: 2 )));
+                Out.ar(1000, ~serverFramework.routeInput(( in: 1, chans: 2 )));
             }).add;
             s.sync;
 
             nodes = (
                 fxA: ( group: \fx, def: \__generic, id: 9100,
-                       reads: [ \reverb ], in: ( reverb: 1.0 ) ),
+                       reads: [ \reverb ] ),
                 fxB: ( group: \fx, def: \__generic, id: 9101,
-                       reads: [ \ambi ],   in: ( ambi: 0.5 ) )
+                       reads: [ \ambi ] )
             );
             synths = ~serverFramework.startNodes(s, nodes, sends, ( fx: 1 ));
             // startPersistentSynth sends its /s_new in a bundle 0.2s ahead, and
@@ -273,11 +256,6 @@ s.waitForBoot({
                 "\\reverb is at 100 and \\ambi at 102. got "
                 ++ [got[\fxAin], got[\fxBin]].asString);
 
-            ~ok.("...each at its own inAmpBuf index",
-                (got[\fxAgainSlot] == 1) and: { got[\fxBgainSlot] == 2 },
-                "~sends order: mainOut, reverb, ambi. got "
-                ++ [got[\fxAgainSlot], got[\fxBgainSlot]].asString);
-
             synths.keysValuesDo { |k, sy| sy.free };
             s.sync;
         }.value;
@@ -291,32 +269,28 @@ s.waitForBoot({
         // room. routeInput records the widths as each def compiles; startNodes
         // reads them back.
         {
-            var badName = nil, noLevel = nil, tooWide = nil, wrongCount = nil,
-                readsNothing = nil;
+            var tooWide = nil, wrongCount = nil;
 
             ~ok.("routeInput records what a def read, per source",
-                ~serverFramework.readWidths[\__generic] == [2],
+                ~serverFramework.inWidths[\__generic] == [2],
                 "one entry per source, in `in`, `in2`, ... order. got "
-                ++ ~serverFramework.readWidths[\__generic].asString);
+                ++ ~serverFramework.inWidths[\__generic].asString);
 
             SynthDef(\__wide, {
-                Out.ar(1000, ~serverFramework.routeInput(( streams: 1, chans: 8 )));
+                Out.ar(1000, ~serverFramework.routeInput(( in: 1, chans: 8 )));
             }).add;
             SynthDef(\__two, {
                 // Two taps, so one of them is summed HERE to be written -- which
                 // is the def's own choice, not something the wrapper did for it.
-                Out.ar(1000, ~serverFramework.routeInput(( streams: 2, chans: 2 ))
+                Out.ar(1000, ~serverFramework.routeInput(( in: 2, chans: 2 ))
                     .sum);
-            }).add;
-            SynthDef(\__private, {
-                Out.ar(1000, ~serverFramework.routeInput(( linkIn: 1, chans: 2 )));
             }).add;
             s.sync;
 
             try {
                 ~serverFramework.startNodes(s,
                     ( fxE: ( group: \fx, def: \__wide, id: 9104,
-                             reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
+                             reads: [ \reverb ] ) ),
                     sends, ( fx: 1 ));
             } { |e| tooWide = e.errorString };
             ~ok.("a destination NARROWER than the def reads",
@@ -327,33 +301,22 @@ s.waitForBoot({
             try {
                 ~serverFramework.startNodes(s,
                     ( fxF: ( group: \fx, def: \__two, id: 9105,
-                             reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
+                             reads: [ \reverb ] ) ),
                     sends, ( fx: 1 ));
             } { |e| wrongCount = e.errorString };
             ~ok.("one name for a def that reads two sources",
                 wrongCount.asString.contains("Every source needs one"),
                 "the unnamed one stays at bus -1 and is silent. "
                 ++ wrongCount.asString);
-
-            try {
-                ~serverFramework.startNodes(s,
-                    ( fxG: ( group: \fx, def: \__private, id: 9106,
-                             reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
-                    sends, ( fx: 1 ));
-            } { |e| readsNothing = e.errorString };
-            ~ok.("a `reads:` on a def that reads a private bus",
-                readsNothing.asString.contains("no ~sends destination"),
-                "a chain bus takes no name and no level. "
-                ++ readsNothing.asString);
         }.value;
 
         {
-            var badName = nil, noLevel = nil;
+            var badName = nil, inKey = nil;
 
             try {
                 ~serverFramework.startNodes(s,
                     ( fxC: ( group: \fx, def: \__generic, id: 9102,
-                             reads: [ \nowhere ], in: ( reverb: 1.0 ) ) ),
+                             reads: [ \nowhere ] ) ),
                     sends, ( fx: 1 ));
             } { |e| badName = e.errorString };
             ~ok.("a `reads:` name that is not a ~sends destination",
@@ -362,16 +325,13 @@ s.waitForBoot({
             try {
                 ~serverFramework.startNodes(s,
                     ( fxD: ( group: \fx, def: \__generic, id: 9103,
-                             reads: [ \reverb ], in: ( ambi: 1.0 ) ) ),
+                             reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
                     sends, ( fx: 1 ));
-            } { |e| noLevel = e.errorString };
-            ~ok.("a `reads:` name with no `in:` level -- a THROW, not a warning",
-                noLevel.asString.contains("SILENCE"),
-                "the two lists sit side by side and are meant to agree entry"
-                ++ " for entry, so a name in one and not the other is a typo. "
-                ++ noLevel.asString);
+            } { |e| inKey = e.errorString };
+            ~ok.("a ~nodes `in:` level key THROWS -- input gain is gone",
+                inKey.asString.contains("Input gain is gone"), inKey.asString);
         }.value;
 
-        ~report.("receives", 25);
+        ~report.("receives", 23);
     };
 });

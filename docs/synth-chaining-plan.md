@@ -1,5 +1,12 @@
 # Runtime synth chaining — plan brief
 
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
+
 > **Status: LANDED, 2026-08-15.** Everything in sections 1–5 is built and
 > tested (`tests/sc/test_chain.scd`, `servers/tests/test_main.cpp`'s
 > `test_supercollider_chain_buses`, the chain section of

@@ -163,15 +163,15 @@ The shape to keep:
 
 - **Every instrument names its own panning method and its own speaker array** — one voice can be
   VBAP'd across the house ring while another plays a stereo pair. What changed in the 2026-08-13
-  routing work is only *where that is written down*: a `~renders` entry per SynthDef in the boot
-  script, rather than a `~panLib` call inside the shared def file. **This is still per-instrument**;
-  `~renders` is a dispatcher and is allowed to be one precisely because it dispatches per entry.
+  routing work is only *where that is written down*: a pan-body `~synths` entry per geometry and a
+  `render:` stage in the boot script's `~nodes` (or a cue's chain), rather than a panning call inside
+  the shared def file. **This is still per-instrument**; the chain names its pan body per voice.
   A project-wide wrapper fixing one method for every synth remains the thing to refuse.
 - **Arrays differ in channel count, layout and channel order** (subs are not the mains), so there
   is no single "the" output width. `~nOuts` is only the main array's width; it is not a global
   answer to "how many channels".
 - **The boot script owns the venue AND the routing; the SynthDef owns neither.** `~speakers`
-  describes the room, `~sends` the buses, `~renders` which instrument reaches which of them and
+  describes the room, `~sends` the buses, `~nodes`/chains which instrument reaches which of them and
   how. A def offers a source and a position and names nothing.
 
 Before adding any global that a second call site might want to differ on, ask whether it is a
@@ -185,7 +185,7 @@ cheaper than an abstraction that has to be torn out.
 and the SuperCollider repo's own `CLAUDE.md` carries some of the same facts (plus `var`
 placement, nested block comments, and Event-key shadowing) because that is where `lib/` and
 `synths/` are edited. When you change an entry here, grep the other file for the old wording.
-Anything about `lib/ServerFramework.scd` or `lib/PanLib.scd` specifically belongs *there*, not
+Anything about `lib/ServerFramework.scd` or `lib/Speakers.scd` specifically belongs *there*, not
 here; this section is for sclang itself.
 
 sclang is not Python and does not fail like Python. Every one of these was hit for real
@@ -220,8 +220,8 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   does not exist — the routine dies mid-way with no useful message. Use `.asInteger`.
 - **`Object:functionPerformList` is why Event-of-functions libraries work.** Calling
   `~lib.thing` on an Event runs a stored Function with the Event as first arg (`self`), but
-  returns a stored non-Function as-is. So `~panLib.methods[key]` (indexing) and
-  `~panLib.method(...)` (calling) behave differently on purpose — index with `[]` when you
+  returns a stored non-Function as-is. So `~speakerLib.hoa[\key]` (indexing) and
+  `~speakerLib.hoa.nHarm(...)` (calling) behave differently on purpose — index with `[]` when you
   want the value, not a call.
 - **`.key` on an Event only reaches the key if no real method has that name** — a method
   always wins. `~speakers.pair` returns `[~speakers, nil]` because `Object:pair` exists, and
@@ -230,12 +230,12 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   watcher briefly had (it returned the watcher Event's own eleven key names and the thing simply
   never fired). **Read data out of an Event with `[\key]`**;
   reserve `.name` for Event-of-functions dispatch, where the call is the point.
-  The flip side: dispatch libraries (`~panLib`, `~phraseLib`, `~serverFramework`) can only *have*
-  methods whose names are not already methods — `~panLib.value` or `~panLib.sum` would never
+  The flip side: dispatch libraries (`~speakerLib`, `~phraseLib`, `~serverFramework`) can only *have*
+  methods whose names are not already methods — `~speakerLib.value` or `~speakerLib.sum` would never
   reach the stored function. Check a candidate name before using it:
   `().respondsTo(\yourName)` — true means it is shadowed and unusable via dot access.
   Measured as taken: `order`, `pair`, `size`, `sum`, `value`, `play`, `stop`, `next`, `free`,
-  `keys`, `at`. Free: `encode`, `decode`, `matrix`, `kernel`, and every current `~panLib`
+  `keys`, `at`. Free: `encode`, `decode`, `matrix`, `kernel`, and every current `~speakerLib`
   method. **`order` matters for the ambisonics work** — HOA order must be `cfg[\order]`, never
   `cfg.order`.
 - **A file argument to `sclang` runs and exits; piping to stdin does not.** `echo ... |
@@ -299,7 +299,7 @@ What is specific to *this* repo's harness (`tests/sc/`, `run.sh`, `lib/harness.s
   failure. Run once, take the printed count, then set it; do not count by eye.
 - **`~eq` is numeric** — it subtracts and applies a tolerance — so comparing Symbols with it
   fails while printing two identical-looking values. Use `~ok.(name, a == b, ...)`.
-- **Most of `PanLib` needs no server**, so a suite that only checks config validation or error
+- **Most of `Speakers.scd` (`~speakerLib`) needs no server**, so a suite that only checks config validation or error
   messages should not call `s.waitForBoot` at all. Detail in the SuperCollider repo.
 
 ### Measuring the server without fooling yourself
@@ -364,7 +364,7 @@ look the same from inside. Notes about a stage as built are for the reasoning an
 they are not a place to legitimise a departure.
 
 **Do not change the config API without asking, however obviously better it looks.** Every block in
-`~speakers` / `~sends` / `~renders` / `~nodes` / `~decoders` / `~hardware` was designed before it
+`~speakers` / `~sends` / `~synths` / `~nodes` / `~decoders` / `~hardware` was designed before it
 was implemented. An improvement noticed mid-implementation is a proposal, not a decision: raise it,
 in one or two sentences, and wait. Three separate departures had to be unwound in the routing work
 — a whole invented config block among them — and each cost more to remove than asking would have.
@@ -565,7 +565,7 @@ Rules when writing cue code:
   `lib.Sequencer`. **`sc_lib.phrase(cfg)`** builds the shared driver (`dur`/`loop`/`trig`/`start`/
   `end`) plus a `params = { name = sc_lib.param(...), ... }` table in one call; its result goes in
   the ARRAY part of `args`, spliced together with plain scalar/buffer keys:
-  `args = { sc_lib.phrase{ dur = 0.3, params = {...} }, outAmpBuf = ... }`. See
+  `args = { sc_lib.phrase{ dur = 0.3, params = {...} }, someBuf = ... }`. See
   `docs/phrase-param-design.md`.
 - **Never pass `group = 1`.** `spawn`/`spawn_persistent` default to `sc:voiceGroup()`; group 1
   holds the boot script's persistent fx and is not the app's to clear. `group` also takes a name
@@ -575,50 +575,39 @@ Rules when writing cue code:
   `spawn_persistent` key) instead of a group, and override `group` if both are given.
   `sc_lib.order(output, id, { before = ..., after = ..., group = ... })` repositions an
   already-running node the same way, via `/n_order` — no rebuild, no gap in sound.
-- **A SynthDef offers a source and a position; `~renders` places it.** A def names no speaker
-  array, no ambisonic format, no panning method and no bus — that all lives in the boot script,
-  per piece, so the same def follows the piece rather than the piece following the def:
+- **A SynthDef offers a raw signal; a pan body places it.** A def names no speaker array, no
+  ambisonic format, no panning method and no bus — it ends with `~synthOutputWrapper.value(( out: sig ))`,
+  its raw signal on its own `\out` bus (width-N `out:` is N channels held apart). Placing is a
+  PAN BODY — `panLinear`/`panRing`/`panVbap` (`params: [\speakers]`), `hoaEncode` (`params: [\order]`),
+  in the SC repo's `synths/` — each `in: 1` in, `out:` out, one `pos`/`pos2`/... `.ar` control per
+  input channel in DEGREES, built per geometry as an ordinary `~synths` entry and named by a `~nodes`
+  `render:` or a chain, per piece, so the same def follows the piece rather than the piece following the def:
   ```supercollider
-  // in the def
-  ~synthOutputWrapper.value(( render: ( sig: sig, pos: panSig ) ));
-  // in the boot script
-  ~renders = ( noiseSynth: [ ( name: \main, method: \hoa, to: \ambi ) ] );
+  // boot script
+  ~synths = ~synths ++ [ ( name: \renderVbapMain, def: \panVbap, inChans: 1, speakers: \main ) ];
+  ~nodes = ( src: ( def: \noiseSynth, render: ( def: \renderVbapMain, to: \mainPre, pos: 0.5 ) ) );
   ```
-  Every `~renders` entry states a **`method:`** — required, and `\direct` is the name for "already
-  shaped for its destination, write it through". A missing one used to mean that silently and now
-  throws, at boot (`validateRenders`) and at build time. `\direct` declares no `needs`, so it
-  resolves no geometry and demands no `pos`. A def that places its own signal is **not** `\direct`:
-  its entry still names the real method, because `~renderSlot` reads it for the per-grain gains, and that CALL is what marks the def (recorded in `~serverFramework.placedBy`,
-  so `routeRenders` writes the signal through instead of placing it twice).
-  Offer keys are `render`, `link` and `out`; the old **`aux`** tap (and the `~sends` `auxBus: true`
-  flag it fed) is gone and throws — an effect send is a `sc_lib.send{ from=, to=, level= }` chain
-  stage (the `send<W>`/`sendDup<W>` bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synths`), so a def that should not feed some bus simply is not sent to it. **`render`** is
-  `( sig:, pos: )`, or an *array* of those for a source made of sub-sources at their own positions
-  (`sineSlider`'s two detuned oscillators); each is placed and the results summed, which is just
-  addition because every method is linear. A single `sig:` (not an array) must already be MONO --
-  `adaptWidth` broadcasts one channel across a wider destination but refuses any other mismatch, so
-  a body reading a wide `inChans` and placing the result at one `pos:` has to fold it itself first
-  (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef fails to
-  compile ("`[HoaUGen] In number of channels (N) does not match expected numInputs (1)`" for a
-  `\hoa` render; every other method mismatches too, just with a different message). A def that did
-  the placing ITSELF offers a `render` with
-  no `pos:` — `granubuf` alone, which applies gains per grain inside the granulator and asks
-  `~renderSlot.(\name)` for its width and its gains; that call is what marks it, so nothing is placed twice. A def may ask **more than
-  once**, for more than one rendering, and then keys `render:` **by rendering name** —
-  `( encoded: ( sig: x ), bRevSend: ( sig: y ) )`, told from a one-source offer by having no `sig`
-  of its own. That is how granubuf reaches the B-format reverb: harmonics 0..3 of its order-3
-  per-grain encode *are* that source at order 1, so `\bRevSend` is a `\direct` slice of an array it
-  already produced, costing no second granulator.
-  **`link`** is `( sig:, chans:, to: )` — a chain link: one direct write to a private
-  bus with **no gain slot and no `~renders` entry**, because it is plumbing between two halves of
-  one instrument rather than a rendering a cue should be able to level. `chans:` is required (no
-  `~sends` entry behind a chain bus states a width) and `to:` defaults to a generated `\linkOut`.
-  Gains fold in **ahead of the panner**: one multiply per sub-source, not per output
-  channel. `tests/sc/test_renders.scd`, `tests/sc/test_chain.scd`.
+  Removed, and each now throws naming its replacement: the def-side `render:` offer, the `~renders`
+  table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
+  `~sends` `auxBus: true` flag. An effect send is a `sc_lib.send{ from=, to=, level= }` chain stage
+  (the `send<W>`/`sendDup<W>` bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
+  the boot script's `~synths`). The `~nodes` `render: ( def:, to:, pos: )` key and `sc_lib.render{}` in
+  a Lua chain stay: they name a pan body def. A pan body at width N places N sub-sources
+  (`sineSlider`'s two detuned oscillators, `pos: { a, b }`) and sums the results, which is just
+  addition because every method is linear; a one-channel body fed a wider `out:` must fold it itself
+  first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
+  fails to compile. A def that mixes internally — `granubuf`/`granScrub` — places per grain: it asks
+  `~encodeSlot` for its width and gains, reading `encode: ( method:, order: | speakers: )` off its
+  `~synths` entry, and offers the finished encode as `out:`. That is how granubuf reaches the B-format
+  reverb: harmonics 0..3 of its order-3 per-grain encode *are* that source at order 1, so the `bRev`
+  tap is a 4-wide send reading the prefix of the 16-wide bus, costing no second granulator.
+  **`link`** is `( sig:, chans: )` — one direct write to a private bus (no body offers it today;
+  `out:` is the usual way): plumbing between two halves of one instrument, no gain slot. Gains fold
+  in **ahead of the panner**: one multiply per sub-source, not per output channel.
+  `tests/sc/test_renders.scd`, `tests/sc/test_render_stage.scd`, `tests/sc/test_chain.scd`.
 - **A chain is one group, and nothing frees it for you.** `sc_lib.chain(output, { stages = {...} })`
   spawns each stage to the tail of one fresh group (list order = execution order) and wires them
-  with pooled private buses: the writer's generated `linkOut`, the reader's generated `in`. A stage's
+  with pooled private buses: the writer's `out`, the reader's generated `in`. A stage's
   `from` names the EARLIER stage it reads (by `name` or index), so one source can feed several
   effects in parallel for **one** bus — `In.ar` does not consume a bus, and buses are allocated per
   writer-that-is-read, not per pair. Absent means the previous stage; `false` means no input.
@@ -639,14 +628,11 @@ Rules when writing cue code:
   instance ends its chain, so a three-stage chain lives only as long as its shortest phrase. A chain
   that cannot be built emits nothing at all. `docs/synth-chaining-plan.md`.
 - **Every synth is a registered, width-taking BODY; `~synths` compiles it.** No file in `synths/`
-  calls `SynthDef(...).add` — each does `~synthBodies[\name] = { |inChans| ... }`, and the boot
+  calls `SynthDef(...).add` — each does `~synthBodies[\name] = { |inChans, entry| ... }`, and the boot
   script's `~synths` array says which bodies become which defs, at which widths, placed how:
   ```supercollider
-  ~synths = [ ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) },
-                renders: [ ( name: \mainCompOut, method: \direct, to: \mainOut ) ] ),
-              ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) },
-                renders: [ ( name: \monCompOut,  method: \direct, to: \monOut ) ] ) ];
-  ~renders = ~serverFramework.extractRenders(~synths);
+  ~synths = [ ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
+              ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } ) ];
   ```
   `name:` is the compiled def (what a cue spawns); `def:` names the body when it differs, which is
   how ONE file is two effects at two widths; `inChans:` is a number **or a function** (same rule as
@@ -654,121 +640,99 @@ Rules when writing cue code:
   for a source, whose body ignores the argument. Why config and not a literal in the def: `In.ar`'s
   channel count must be a build-time constant, so a width can never be a control. **One shape, no
   exceptions** — including sources that read nothing — because a two-shape split makes "this now
-  needs a second width" a structural rewrite. `renders:` sits on the entry and `~renders` is
-  DERIVED from it, so a rendering for a def that does not exist cannot be written down. **`~nodes`
-  is unchanged**; it still names the bus. `~rebuildSynths.()` (or `.([\body])`) reloads the files
+  needs a second width" a structural rewrite. Build keys (`speakers:`, `order:`, ...) sit flat on the entry and a body lists them in
+  `~synthBodyMeta[\name].params`; any other key throws, and a body must never branch on `entry[\name]`.
+  **`~nodes` still names the bus.** `~rebuildSynths.()` (or `.([\body])`) reloads the files
   and re-sends the defs; `~bodyWatcher` does both on save, keyed by BODY so one save rebuilds every
-  def built from that file. **`~serverFramework.tryBody(\key, 2 [, \name])`** compiles a body with
-  no `~synths` entry into a playable def — the only way to hear something you are still sketching.
+  def built from that file. `~audition.(\body, ( inChans: 2, feed: \src ))` makes the entries a body needs (`tryBody` was removed:
+  a def with no entry is silent by construction); `~dismiss.(\body)` takes them out.
   `synths/_exampleBody.scd`, `docs/synth-templates-plan.md`, `test/BodyWatcher_test.scd`.
-- **A def says HOW MANY buses it reads, never WHICH.** `~synthInputWrapper.value(( streams: 1,
+- **A def says HOW MANY inputs it reads, never WHICH.** `~synthInputWrapper.value(( in: 1,
   chans: 2 ))` — `chans:` required, because nothing here names a destination to derive a width from.
-  The bus becomes an `in` control and the `inAmpBuf` index a `gainSlot` control, both filled by
-  whoever STARTS the node: a `~nodes` entry's `reads: [ \reverb ]`, or `sc_lib.dynamic_input` for a
-  spawned voice. That is what lets one compiled def be two independent effects on two buses; baking
-  the slot was the dead end, because repointing `in` still multiplied by the original destination's
-  gain — silently wrong rather than an error. N sources give `in`/`gainSlot`, `in2`/`gainSlot2`, …,
-  every bus defaulting to **-1**, "not connected", read through `linkRead` so an unpointed reader is
-  silent rather than hearing hardware out 0. **NOTHING IS SUMMED** and no flag asks for it: one
-  source returns the bare signal (so a single-source def is written as it always was), N return an
-  array of N held apart. Sources meant to blend already summed on the shared destination they were
-  written to, before any reader saw them — so every remaining reason to read two at once is
-  asymmetric (ducking, an envelope follower, a modulator) and needs them separate; `.sum` in the def
-  if it genuinely wants one signal. The **width bakes in**, because `In.ar`'s numChannels
-  must be a build-time literal though its bus may be a UGen (measured). `order:` on a read is gone
-  with the name it needed; write `chans: ~hoaChans.(1)`. `linkIn: N` is the private chain-bus side —
-  a plain COUNT, no gain slot, every bus defaulting to -1 because `sc_lib.chain` sets the real one
-  at spawn; `linkIn:` and `streams:` together throw. (These two were `reads:` and `from: [-1]`
-  before 2026-08-23 — renamed because `reads:` collided with the `~nodes` key of the same name,
-  which is a LIST OF DESTINATION NAMES and is untouched.) **Input gains default to 0**, not
-  1: `inAmpBuf` reads bufnum 0, the zeroed null buffer, exactly as `outAmpBuf` does, so a reader
-  nothing has given a level is SILENT. A persistent node declares both halves in `~nodes` and a name
-  in one without the other throws; a spawned one gets all three controls from
-  `sc_lib.dynamic_input(name, level)`, where the level is required for the same reason. An all-ones
-  default existed for one stage and was removed on purpose — a level belongs where the node is
-  declared, not in a default that quietly makes an unset buffer audible. If you find a doc claiming
-  otherwise it predates that: the authority is `tests/sc/test_receives.scd` and the "what is
-  actually true" table at the top of `docs/sc-routing-plan.md`. There is no `reader:` on a `~sends`
-  entry and no `pulled` record either: `validateReaders` reads the `~nodes` `reads:` lists, config
-  like its `~hardware`/`~decoders` routes. What it cannot see is a destination read only by a
-  SPAWNED voice — `sc_lib.report_unused_sends()` covers that, per session, from the side that knows.
-  **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's read widths
-  as it compiles (`readWidths`, like `placedBy`/`fedSlots`), and starting a node throws if a
-  `reads:` destination is NARROWER than the def reads there, if the list length is not the number of
-  sources the def reads, or if the def reads no `~sends` destination at all. A SHORT read stays
-  legal — a prefix of a wider bus is how a lower-order effect works. A spawned reader's width is
-  still unchecked: `dynamic_input` is not told the def.
+  The bus becomes an `in` control (`in2`, … for N), filled by whoever STARTS the node: a `~nodes`
+  entry's `reads: [ \reverb ]`, or `sc_lib.chain` for a chain link. That is what lets one compiled def
+  be two independent effects on two buses. Every bus defaults to **-1**, "not connected", read
+  through `linkRead` so an unpointed reader is silent rather than hearing hardware out 0. **NOTHING
+  IS SUMMED** and no flag asks for it: one input returns the bare signal, N return an array of N held
+  apart; `.sum` in the def if it genuinely wants one signal. The **width bakes in**, because
+  `In.ar`'s numChannels must be a build-time literal though its bus may be a UGen (measured). **There
+  is no input gain** (deleted 2026-10-01): `inAmpBuf`, `gainSlot`, the `~nodes` `in:` key and
+  `sc_lib.dynamic_input` are gone, and `streams:`/`linkIn:` (the old two spellings of `in:`) and a
+  `~nodes` `in:` key all throw. A level lives on the `send`/`sendDup` node's `amp`; a reader wanting
+  an input level adds an `amp` control to its body. `order:` on a read is gone; write `chans:
+  ~hoaChans.(1)`. There is no `reader:` on a `~sends` entry and no `pulled` record:
+  `validateReaders` reads the `~nodes` `reads:` lists, config like its `~hardware`/`~decoders`
+  routes. **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's input
+  widths as it compiles (`inWidths`, def -> [width of `in`, `in2`, …]; `in_widths` in the send map is
+  the width of `in`), and starting a node throws if a `reads:` destination is NARROWER than the def
+  reads there, or if the list length is not the number of inputs the def reads. A SHORT read stays
+  legal — a prefix of a wider bus is how a lower-order effect works.
   `tests/sc/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
 - **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
   RIGHT) — the same convention `~speakers` is written in, and method-independent because the config
-  picks the method. `\linear` and `\ring` convert internally.
-- **`lib/PanLib.scd` holds the methods** (`linear`, `ring`/`ringGains` over `PanAz`,
-  `vbap`/`vbapGains`, the `hoa` ambisonics namespace, and the `widen` sub-signal helper). The
-  dispatcher is `~serverFramework.renderMethods`, and it is per-`~renders`-entry, never
-  project-wide. `vbap` is the only method handling unevenly spaced speakers; it needs a `~speakers`
+  picks the method. `panLinear` and `panRing` convert internally.
+- **The pan bodies hold the methods; `lib/Speakers.scd` holds the geometry.** `panLinear`, `panRing`
+  (`PanAz`), `panVbap`, `hoaEncode` in the SC repo's `synths/` (there is no `PanLib`, no dispatcher, no
+  `*Gains` forms, no `widen`); a method is chosen per voice by which pan body the chain names.
+  `panVbap` is the only method handling unevenly spaced speakers; it needs a `~speakers`
   config carrying positions. **"Unevenly spaced" includes a close pair, not just an irregular
-  multi-speaker rig** — `ring` (`PanAz`) has no notion of where speakers are at all, it just
+  multi-speaker rig** — `panRing` (`PanAz`) has no notion of where speakers are at all, it just
   divides 360° by channel count, so a 2-speaker `~speakers` array that is actually a narrow +/-30°
   pair (not a symmetric 180° stereo split) gets treated as if it were: `pos: 0` lands dead on
-  channel 0 instead of splitting both, because `ring` assumes the pair sits opposite each other.
-  `vbap` reads the real positions and gets this right; reach for it whenever an array's speakers
-  are not genuinely evenly spread around a full circle, stereo pairs included. Every method has an
-  `xGains` form returning the gain array instead of
-  the signal — `granubuf` needs it for per-grain `amps:`. With `hoa.encodeGains` the "channels" it
-  spreads across are harmonics, and its fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
+  channel 0 instead of splitting both, because `panRing` assumes the pair sits opposite each other.
+  `panVbap` reads the real positions and gets this right; reach for it whenever an array's speakers
+  are not genuinely evenly spread around a full circle, stereo pairs included. A per-grain placer
+  (`granubuf`) gets gains from `~encodeSlot`, which runs the matching body's `~synthCores` on a unit
+  signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
   `tests/sc/probe_hoa_w.scd`.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
-  ambisonics design. **Build its speaker buffer with `~panLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  ambisonics design. **Build the speaker buffer with `~speakerLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
-  per speaker set where the UGen reads 6; details in `PanLib.scd`). Verified end to end in
+  per speaker set where the UGen reads 6; details in `Speakers.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.
 - **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
-  whoever writes it (a `~renders` entry, a `~hardware` wrapper) and whoever reads it (a `~decoders`
+  whoever writes it (a pan body or `send` stage in a chain, a `~hardware` wrapper) and whoever reads it (a `~decoders`
   entry, a `~nodes` entry's `reads:`) — so nothing in `~sends` can disagree with anything
   elsewhere, because nothing in `~sends` restates it. Any destination can be sent to (there is
   no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
   anchors what follows. `tests/sc/test_sends.scd`.
-- **The RENDER carries the geometry.** `( name:, method:, speakers:, order:, to: )` — `speakers:`
-  for `\linear`/`\ring`/`\vbap`, `order:` for `\hoa`. Then `adaptWidth` insists the result fits
+- **The pan body ENTRY carries the geometry.** `( name:, def:, inChans:, speakers: | order: )` —
+  `speakers:` for `panLinear`/`panRing`/`panVbap`, `order:` for `hoaEncode`. Then the chain's width
+  check (`sc_lib.render{}` against the send map's `in_widths`/`out_widths`) insists the result fits
   the bus, which is the only cross-check needed.
-- **`sc_lib.mix{}` addresses gain SLOTS, not sends.** A slot is a *rendering* name; a destination receiving only placed signals (`\main`, `\ambi`) has no slot of
-  its own, because the renderings writing to it each have one. Two renderings to one destination
-  get two names and so crossfade rather than sum. The generated map exports `slot_map` /
-  `total_slots` / `def_slots`. It lives on **`lib.sc`** — `sc_id_bus_defs.lua` was deleted
-  2026-08-25, being a second reader of `sc_send_map.lua` alongside the one `lib.sc` already had;
+- **`sc_lib.mix{}` and gain slots are gone** (with `slot_map`/`def_slots` in the send map): a level is
+  a source's own amp or a `sc_lib.send{ level= }` stage, never a render's. Input gains went too
+  (2026-10-01). `sc_id_bus_defs.lua` was deleted 2026-08-25;
   `sc_lib.node("bformatReverb").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
-  There is **no pre-boot fallback slot map** any more: without a generated `sc_send_map.lua`,
-  `mix{}` warns and returns `{}` rather than guessing an order, because a map one entry out of step
-  puts a cue's reverb level on its delay send silently.
 - **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width
   like any other bus (`chans: { ~hoaChans.(3) }`); its ORDER is derived from that width by
-  `~panLib.hoa.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
+  `~speakerLib.hoa.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
   ambisonic format, so a second set of names discriminated nothing. (`~speakers` stays separate
   precisely because it does not have that property — `house` and `subs` can be the same width and
   utterly different things, so there the **name** carries what the width cannot.) Read one with
-  `~sendNamed.(\name)` and read its order with `~panLib.hoa.orderFromChans`.
+  `~sendNamed.(\name)` and read its order with `~speakerLib.hoa.orderFromChans`.
   **A lower-order consumer READS A PREFIX of the bus; nothing truncates on write.** ACN is
   order-nested, so the first 4 channels of an order-3 signal *are* the order-1 signal (measured
   against spaudiopy at exactly 0.0) — and because encoding is linear and buses sum, those 4
   channels of the shared bus already are the whole scene at first order. No second write per voice,
   no second bus, no gain slot. What that costs is per-voice wetness, making such an effect an
   insert rather than a send; one that genuinely needs per-voice wetness gets its own destination
-  and its own `~renders` entry encoding at that order.
-  **A render that DECLARES `order:` may WRITE a prefix**, the mirror of that read and the one short
-  write `adaptWidth` allows: harmonics 0..(order+1)²−1 of a wider *ambisonic* destination, the rest
+  and its own `hoaEncode` entry at that order.
+  **A `hoaEncode` entry that DECLARES `order:` may WRITE a prefix**, the mirror of that read and the one short
+  write the framework allows: harmonics 0..(order+1)²−1 of a wider *ambisonic* destination, the rest
   left alone because zero is this source's correct higher-order part. Nothing is dropped, so it is
   not the narrowing the rule above refuses — and it beats padding with silence by 12 channel writes
-  on an order-1-into-order-3. Works for any method, not just `\direct`; the B-format reverb's return
-  is the case it exists for. The destination's width goes through `~panLib.hoa.orderFromChans`, so a
+  on an order-1-into-order-3. The B-format reverb's return
+  is the case it exists for. The destination's width goes through `~speakerLib.hoa.orderFromChans`, so a
   non-ambisonic width throws — 8 speakers are not order 2. Writing *up* needs no check of its own:
   more harmonics than the bus is wide is never a short write, and the ordinary width error catches
   it. `tests/sc/test_renders.scd`.
 - **Ambisonics: encode per source, decode per venue.** Encoding is per-instrument like any other
-  method — `method: \hoa` on a `~renders` entry, degrees, same sense as `vbap`; decoding is
+  method — a `hoaEncode` pan body, degrees, same sense as `vbap`; decoding is
   *not* — it is one persistent node per `~decoders`
   entry, its SynthDef generated at boot from the ambisonic `~sends` destinations + `~speakers`.
   A `~decoders` entry names its source destination with `ambi: \<sendName>`. On a stereo rig,
@@ -781,7 +745,7 @@ Rules when writing cue code:
   `tests/sc/test_hoa.scd`.
 - **A decoder can be designed outside SuperCollider.** A `~decoders` entry takes **either**
   `kind:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
-  on `spaudiopy` and loaded by `~panLib.hoa.loadMatrix`) — both is an error, not a precedence
+  on `spaudiopy` and loaded by `~speakerLib.hoa.loadMatrix`) — both is an error, not a precedence
   rule. That toolkit exists for AllRAD, the standard decoder for irregular and horizontal-only
   arrays, which ATK has no equivalent for, and for the performance plots that make the choice
   visible; setup is `python/README.md`. Geometry only ever travels *out* — `~writeVenue` exports
@@ -794,7 +758,7 @@ Rules when writing cue code:
   encode, several renders — an array plus a stereo monitor downmix, say. `~soloDecoder.(\name)`
   puts one of them on outs 0.. and mutes the rest, in a single call: repointing without muting
   sums two decodes into the same outs, which sounds like a broken decode rather than like two
-  decoders. No rebuild — `out` and `gain` are plain controls on the generated def and `gain` is
+  decoders. No rebuild — `out` and `gain` are plain controls on the `hoaDecode`-built def and `gain` is
   lagged, so it fades. That is the difference from `~switchDecoder`, which changes the *matrix*
   and so costs a def rebuild and a respawn. A two-speaker decode cannot resolve azimuth at all
   (measured), so treat it as a downmix for balance and mono-compatibility, not a spatial render.
@@ -818,8 +782,8 @@ Rules when writing cue code:
   there and nowhere else (`tests/sc/test_pan_methods.scd`). One caveat: a `\panto` decoder derives
   its own even ring in ATK's sense and never reads your positions, so on a clockwise-ordered rig it
   mirrors; use `\modeMatch` or `\projection`, which read the positions. **Everything is 3D** — elevation and z are zero
-  unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~panLib.dimOf`)
-  so it cannot contradict the positions. Read a layout with `~panLib.positionsOf(cfg, name)`,
+  unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~speakerLib.dimOf`)
+  so it cannot contradict the positions. Read a layout with `~speakerLib.positionsOf(cfg, name)`,
   which returns `[azimuth, elevation, distance]` triples whichever key was written, so nothing
   branches on the spelling. Signed and unsigned azimuths are interchangeable and may be mixed
   (`-135` == `225`, measured to 1e-16 on both sides); `xy`/`xyz` return ±180 because that is
@@ -834,10 +798,10 @@ Rules when writing cue code:
   not.
 - **Every name typed by hand goes through a guard that throws.** `~speakerArray.(\main)` reports
   `~speakers has no array called \mian. Known: [...]` where a bare `~speakers[\mian]` returns nil
-  and surfaces later as `~panLib` reporting "no speaker config passed" — a message that suggests
+  and surfaces later as `~speakerLib` reporting "no speaker config passed" — a message that suggests
   the array you meant and hides that the fault is the name. Same shape: `~sendNamed.(\name)`, and
   `~chansOf.(\array)` / `~hoaChans.(order)`, the two helpers a `chans:` function calls. No def in
-  `synths/` names any of them: the config does, and `validateRenders` checks it at boot.
+  `synths/` names any of them: the config does, and `validateSends`/`validateReaders` check it at boot.
 - **What a boot script must provide is declared, not documented.**
   `~serverFramework.requirements` lists every setting `lib/` reads, what it is for, and whether
   it is `\required` / `\default` / `\optional` / `\written`; `~bootServer` checks it *before*
@@ -851,8 +815,7 @@ Rules when writing cue code:
   by a persistent fx (a `~nodes` entry names it in `reads:`). All three are CONFIG, read at boot —
   it no longer observes compiled defs, because a def names no destination. It
   warns rather than throws, because declaring the send before writing the fx is normal while
-  building; a destination read only by a SPAWNED voice is expected to show up here, and
-  `sc_lib.report_unused_sends()` is what covers those. `\delay`, `\example_fx1` and `\example_fx2`
+  building; `\delay`, `\example_fx1` and `\example_fx2`
   currently have no reader.
 - **A persistent node that needs CREATION arguments declares `args:`** — a *function* returning a
   flat `[ \key, value, ... ]` list, evaluated by `startNodes`, because the buffers it names do not
@@ -897,9 +860,7 @@ Rules when writing cue code:
   same as any cue edit.
 - **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
   reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
-  when that is 0 too, which into a rate input is silence or a frozen sample. `outAmpBuf` unset is
-  worse: every send amplitude reads 0 and the synth is routed nowhere. `spawn` warns for both
-  unconditional cases; `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
+  when that is 0 too, which into a rate input is silence or a frozen sample. `spawn` warns for an unsent buffer arg (default 0); `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
   param's value comes from and counts the silent ones. A bare `sc_lib.describe("myDef")` shows what
   the defaults alone would do, which is how to read a SynthDef you have just written.
 

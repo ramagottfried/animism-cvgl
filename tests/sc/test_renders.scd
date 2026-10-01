@@ -124,12 +124,12 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         ~ok.("panLinear on the 8 ring announces an 8-wide out, 1-wide read",
             ~serverFramework.outWidths[\renderLin] == 8
-                and: { ~serverFramework.linkWidths[\renderLin] == 1 },
+                and: { ~serverFramework.inWidths[\renderLin] == [1] },
             ~serverFramework.outWidths[\renderLin].asString);
         ~ok.("...the SAME body on a stereo array announces 2 (one file, two geometries)",
             ~serverFramework.outWidths[\renderLinF] == 2);
         ~ok.("...with two inputs it reads 2 and still writes 8",
-            ~serverFramework.linkWidths[\renderLin2] == 2
+            ~serverFramework.inWidths[\renderLin2] == [2]
                 and: { ~serverFramework.outWidths[\renderLin2] == 8 });
         ~ok.("hoaEncode order 3 announces 16, order 1 announces 4",
             ~serverFramework.outWidths[\renderHoa3] == 16

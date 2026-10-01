@@ -1,5 +1,12 @@
 # Panning: PanLib, speaker arrays, and ambisonics
 
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
+
 Working document for the spatialization layer — `~/Documents/SuperCollider/lib/PanLib.scd`
 (outside this repo), the `~speakers` venue config in `proj/sc-dev/start_sc_server.scd`, and the
 SynthDefs that call them. **Items 0–5 have landed**, including the ATK/ambisonics wrapper and the

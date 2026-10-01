@@ -1,4 +1,11 @@
 **Status: LANDED 2026-08-23.** Drafted and built the same day. Every section below is implemented;
+
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
 the plan is kept as written and the departures are listed in "As built" at the end. Read that
 alongside the plan, not instead of it.
 

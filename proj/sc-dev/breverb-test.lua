@@ -29,7 +29,7 @@
 --
 -- NOTE the reverb is a persistent node started by the boot script (~nodes), so
 -- nothing here spawns it. If there is no tail at all, check that first: it
--- reads \bRev at in: ( bRev: 1.0 ) and writes \bRevOut, and its IR buffers are
+-- reads \bRev and writes \bRevOut, and its IR buffers are
 -- creation arguments (PartConv reads them once, in its constructor).
 
 local lib = require("lib.utils")

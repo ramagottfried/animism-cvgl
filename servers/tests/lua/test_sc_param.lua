@@ -740,7 +740,7 @@ local function three_param_manifest()
             -- Not a phrase family: the input gain vector. Unsent means bufnum
             -- 0, the null buffer, so every input gain reads 0 (SILENT_BUF in
             -- sc.lua carries the message for this one name).
-            inAmpBuf = { default = 0 },
+            bufNum = { default = 0 },
             -- A non-zero default is a deliberate sentinel, not a null-buffer
             -- read, so it must not be counted as a problem.
             envBuf = { default = -1 },
@@ -748,7 +748,7 @@ local function three_param_manifest()
     })
 end
 
--- Every spawn below carries inAmpBuf so that these assertions isolate the
+-- Every spawn below carries bufNum so that these assertions isolate the
 -- phrase-param rule. Omitting it is its own defect, checked further down; a
 -- test that tripped both would not say which rule it was measuring.
 local AUX = { 1, 0, 0, 0, 0 }
@@ -756,7 +756,7 @@ local AUX = { 1, 0, 0, 0, 0 }
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, inAmpBuf = AUX } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, bufNum = AUX } })
 check("an unset scale-1/offset-0 phrase param warns", last_warning() ~= nil and
     last_warning():find("'rate' is 0 for the whole phrase") ~= nil, true)
 check("only the hard-zero param is reported", #warnings, 1)
@@ -766,14 +766,14 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
-    rateEnv = sc_lib.param({ x = { 0, 1 }, y = { 100, 4000 } }), inAmpBuf = AUX } })
+    rateEnv = sc_lib.param({ x = { 0, 1 }, y = { 100, 4000 } }), bufNum = AUX } })
 check("supplying the env silences it", #warnings, 0)
 
 -- So does an explicit offset, which is the "constant, on purpose" statement.
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000, inAmpBuf = AUX } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000, bufNum = AUX } })
 check("supplying an explicit offset silences it", #warnings, 0)
 
 -- Once per (def, param): spawns happen in per-event loops.
@@ -781,32 +781,27 @@ three_param_manifest()
 warnings = {}
 for _ = 1, 5 do
     sc = newPool()
-    sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, inAmpBuf = AUX } })
+    sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, bufNum = AUX } })
 end
 check("the completeness warning repeats only once", #warnings, 1)
 
--- inAmpBuf unsent is unconditional silence -- ~synthInputWrapper multiplies every
--- source it reads by an entry of it, so bufnum 0 gives the reader gain 0 on all of
--- its inputs. There is no reading of that which makes sound, so it warns without
--- being asked. (inAmpBuf, its output twin, is gone with the gain slots: a body's
--- `out:` has no level, so there is nothing to warn about on the output side.)
+-- A buffer arg unsent reads bufnum 0, the null buffer: unconditional silence or
+-- zeros. There is no reading of that which makes sound, so it warns without
+-- being asked. (`bufNum` stands in for any such arg; the real input-gain buffer
+-- is gone.)
 three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
-check("a forgotten inAmpBuf warns at spawn", last_warning() ~= nil and
-    last_warning():find("'inAmpBuf' was not sent") ~= nil, true)
-check("and says the reader hears silence",
-    last_warning():find("hears SILENCE") ~= nil, true)
-check("and says how to fix it (sc_lib.dynamic_input)",
-    last_warning():find("sc_lib.dynamic_input") ~= nil, true)
+check("a forgotten bufNum warns at spawn", last_warning() ~= nil and
+    last_warning():find("'bufNum' was not sent") ~= nil, true)
 
 three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rate_offset = 4000, inAmpBuf = { 1, 0, 0, 0, 0 } } })
-check("sending inAmpBuf silences that warning", #warnings, 0)
+    args = { rate_offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
+check("sending bufNum silences that warning", #warnings, 0)
 
 -- envBuf's default is -1, a sentinel meaning "no envelope", not a null-buffer
 -- read. It must not warn even though it is an unsent buffer arg.
@@ -814,7 +809,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rate_offset = 4000, inAmpBuf = { 1, 0, 0, 0, 0 } } })
+    args = { rate_offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
 check("a sentinel default does not warn",
     table.concat(warnings, "\n"):find("envBuf") == nil, true)
 
@@ -825,7 +820,7 @@ for _ = 1, 5 do
     sc = newPool()
     sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
 end
-check("the inAmpBuf warning repeats only once", #warnings, 1)
+check("the bufNum warning repeats only once", #warnings, 1)
 
 -- Pinning a param to a constant while leaving its env in place is a debugging
 -- technique, not a bug -- it is how you check whether the envelope was what you
@@ -839,7 +834,7 @@ sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
     rateEnv = sc_lib.param({ offset = 4000, scale = 0, x = { 0, 1 }, y = { 100, 4000 } }),
-    inAmpBuf = AUX,
+    bufNum = AUX,
 }})
 check("scale 0 with an env still sent does not warn", #warnings, 0)
 
@@ -890,13 +885,13 @@ sc_lib.set_synth_controls({
         rate_offset = { default = 0 }, rate_scale = { default = 0 },
         rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
         rate_interp = { default = 1 },
-        inAmpBuf = { default = 0 },
+        bufNum = { default = 0 },
         t_trig = { default = 1 },
         henon_freq_mode = { default = 0 },
     },
 })
 warnings = {}
-local n_plain = sc_lib.describe("noisy", { henon_freq_mode = 2, inAmpBuf = AUX })
+local n_plain = sc_lib.describe("noisy", { henon_freq_mode = 2, bufNum = AUX })
 local plain = table.concat(warnings, "\n")
 check("describe lists a plain control that was sent",
     plain:find("henon_freq_mode%s+sent 2") ~= nil, true)
@@ -930,7 +925,7 @@ local complete = {
     def = "noisy",
     args = {
         rateEnv = sc_lib.param({ x = { 0, 1 }, y = { 100, 4000 } }),
-        inAmpBuf = { 1, 0, 0, 0, 0 },
+        bufNum = { 1, 0, 0, 0, 0 },
     },
 }
 local n_problems = sc_lib.describe(complete)
@@ -938,16 +933,16 @@ check("describe accepts the spawn params table", n_problems, 0)
 check("a complete spawn reports nothing missing",
     table.concat(warnings, "\n"):find("nothing missing") ~= nil, true)
 check("a sent buffer arg is shown with its length",
-    table.concat(warnings, "\n"):find("inAmpBuf%s+sent %(5 vals%)") ~= nil, true)
+    table.concat(warnings, "\n"):find("bufNum%s+sent %(5 vals%)") ~= nil, true)
 
--- inAmpBuf is the other way a spawn goes silent while looking complete:
+-- bufNum is the other way a spawn goes silent while looking complete:
 -- unsent, it reads buffer 0 and every input gain is 0 (the reader hears silence).
 three_param_manifest()
 warnings = {}
-complete.args.inAmpBuf = nil
-check("a forgotten inAmpBuf counts as a problem", sc_lib.describe(complete), 1)
+complete.args.bufNum = nil
+check("a forgotten bufNum counts as a problem", sc_lib.describe(complete), 1)
 local dump2 = table.concat(warnings, "\n")
-check("and says why", dump2:find("inAmpBuf%s+NOT SENT.*hears silence") ~= nil, true)
+check("and says why", dump2:find("bufNum%s+NOT SENT") ~= nil, true)
 check("the verdict line counts it", dump2:find("1 thing will be silent") ~= nil, true)
 
 -- A non-zero default is a sentinel, not a null-buffer read.
@@ -1277,47 +1272,6 @@ refused("a non-table map is refused", {
     { def = "a" },
     { def = "b", from = false, map = "oops" },
 })
-
--- ---------------------------------------------------------------------------
--- dynamic_input: pointing a generic-read def at a ~sends destination
---
--- A def says `streams: 1, chans: 2` and names no destination, so all three of
--- `in` / `gainSlot` / `inAmpBuf` have to arrive from here. The slot index is
--- ~sends ORDER, 0-based on the server (Index.kr) against a 1-based Lua array --
--- the one place this can be off by one, so it is asserted directly.
--- ---------------------------------------------------------------------------
-print("")
-sc_lib.set_send_map({
-    sends = {
-        { name = "mainOut", bus = 64,  chans = 8 },
-        { name = "reverb",  bus = 100, chans = 2 },
-        { name = "delay",   bus = 102, chans = 2 },
-    },
-})
-
-local one = sc_lib.dynamic_input("reverb", 0.5)
-check("dynamic_input: in is the destination's bus", one["in"], 100)
-check("dynamic_input: gainSlot is ~sends position, 0-based", one.gainSlot, 1)
-check("dynamic_input: inAmpBuf is one entry per destination", #one.inAmpBuf, 3)
-check("dynamic_input: the level lands on that destination", arr(one.inAmpBuf),
-    "0,0.5,0")
-
-local two = sc_lib.dynamic_input({ { "delay", 1.0 }, { "reverb", 0.25 } })
-check("two sources: first fills in/gainSlot", two["in"] .. "/" .. two.gainSlot,
-    "102/2")
-check("...second fills in2/gainSlot2", two.in2 .. "/" .. two.gainSlot2, "100/1")
-check("...and both levels are in the one vector", arr(two.inAmpBuf),
-    "0,0.25,1")
-
-check("an unknown destination resolves to nothing",
-    next(sc_lib.dynamic_input("nowhere", 1.0)), nil)
-check("...and so does a destination with no level",
-    next(sc_lib.dynamic_input("reverb")), nil)
-
--- The observed-reads record: marked by dynamic_input itself, so a call site
--- cannot forget to. The failed calls above must not have marked anything.
-check("a resolved read is marked", _G.__sc_dynamic_reads["reverb"], 2)
-check("...and a refused one is not", _G.__sc_dynamic_reads["nowhere"], nil)
 
 -- ---------------------------------------------------------------------------
 -- sc_lib.send{ from=, to=, level= }: ONE destination; the def is picked by

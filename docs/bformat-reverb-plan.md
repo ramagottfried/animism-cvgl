@@ -1,5 +1,12 @@
 # B-format reverb — plan brief
 
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
+
 > **Status: built, and it makes sound.** Implemented, SC suite green (289
 > assertions), and a first pass through `proj/sc-dev/breverb-test.lua` on
 > 2026-08-15 confirmed the reverb is audible and behaving. What that first

@@ -1,5 +1,12 @@
 # Generic input reads (v2) -- supersedes `generic-input-defs-plan.md`
 
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
+
 **LANDED 2026-08-17.** Every checklist item below is done; SC suite green (294 assertions),
 `test_sc_param.lua` green. What the build decided where this document left a choice open -- and the
 one check that had to move rather than disappear -- is in "As built" at the end. Read that alongside

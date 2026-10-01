@@ -12,6 +12,9 @@ measure than to reason about.
 Each test boots a real scsynth (a few seconds each), so they run serially. The
 runner filters sclang's boot noise down to result lines and exits non-zero if any
 file fails.
+Every test leaves its scsynth behind (`~report` calls `0.exit`), so `run.sh` kills any scsynth
+that appeared since it started, before and after each test, and leaves servers already running
+(a live piece in the IDE) alone — which also means two `run.sh` at once kill each other's servers.
 
 ## Three outcomes, not two
 
@@ -159,21 +162,19 @@ second — a group that vanished mid-session wants attention, not self-healing.
 Reproducing that one needs `maxLogins = 2` set **before** the server is created,
 for the reason in `ARCHITECTURE.md` §9 dev notes.
 
-`test_pan_methods.scd` — what `lib/PanLib.scd` is allowed to assume. The load-bearing
-one is that `PanAz` is a **pure per-channel gain**: `PanAz(sig, p)` equals
-`sig * PanAz(1, p)` to the sample, which is what makes `ringGains`/`vbapGains` the real panner
-rather than a model of it, and is the only reason `granubuf` can pan per grain
-through `amps:`. Also that `orientation` 0 (not `PanAz`'s own default of 0.5) is
-what puts position 0 *on* channel 0, so `ring` and `linear` agree on units; that a
-full circle is `numChans` in channel-index units; and that `width` below 2 drops a
-source between speakers into **silence** — the one way to configure `ring` into no
-sound. `linear` and `widen` are pure sclang and are checked against the real file
-in the same run.
+`test_pan_methods.scd` — `panLinear` and `panRing` as BODIES (`synths/`, built from a `~synths`
+entry like `( name: \lin8, def: \panLinear, inChans: 1, speakers: \main )`), measured on a real
+server: a constant source through each body, per-channel levels read off the output bus and compared
+with values derived from the maths (linear's triangular window, which does not wrap; ring's `PanAz`
+equal-power law with orientation 0 so position 0 is *on* channel 0, which wraps). Also a 2-input
+build placing each input at `pos`/`pos2`, `pos` following an audio-rate `/n_mapa`, and that every
+removed form of the old render design throws naming its replacement. The shared helper is
+`lib/panprobe.scd`.
 
-`test_vbap.scd` — the VBAP chain end to end: `~vbapDirections` → `~vbapBuffer` →
-`~panLib.vbap`/`vbapGains`, and `widen` over them. Its own file because VBAP can
+`test_vbap.scd` — the VBAP body end to end: `~speakerLib.buildSpeakerBuffers` → `synths/panVbap.scd`
+→ levels on a bus, checked against the tangent law. Its own file because VBAP can
 take scsynth down and `run.sh` gives each file its own process. What it guards: the
-speaker buffer **must** come from `~panLib.makeVbapBuffer`, not `VBAPSpeakerArray`'s
+speaker buffer **must** come from `~speakerLib.makeVbapBuffer`, not `VBAPSpeakerArray`'s
 `loadToBuffer`. For 2D the latter writes 10 floats per speaker set where the UGen reads
 and strides 6, so the plugin counts more sets than exist and reads speaker *indices* out
 of neighbouring sets' unread data — an index past the output count writes outside the
@@ -190,23 +191,22 @@ by whoever writes and reads it, so nothing here can disagree with anything elsew
 `packSends` rejection, every `validateSends` rejection (overlaps, a destination inside the hardware
 range — every bus is private now that `~hardware` owns the converter channels — duplicate names, a
 zero width, and the removed `auxBus:` flag, which throws pointing at `sc_lib.send`),
-`validateRenders`, and the generated Lua mirror including `def_slots`, which is **observed** rather
-than derived. Gain slots are render names only, and the mirror exports no `auxBus` or `send_defs`.
+and the generated Lua mirror, which exports no `auxBus`, `send_defs`, `slot_map` or `def_slots`.
 
-`test_receives.scd` — the pull side. A def says how many sources it reads and how wide
-(`~synthInputWrapper.value(( streams: 1, chans: 2 ))`) and names **no** destination: both the bus
-(`in`) and the `inAmpBuf` index (`gainSlot`) are controls, filled by the `~nodes` entry's `reads:`
-that starts the node or by `sc_lib.dynamic_input` for a spawned one. So one compiled def runs as
-two independent effects on two buses — asserted end to end by starting two nodes off one def and
-reading the controls back. Every bus defaults to −1, "not connected", which reads as silence;
-`inAmpBuf` mirrors `outAmpBuf`, default included (bufnum 0), and a name in `reads:` with no `in:`
-level throws. `validateReaders` reads `~nodes` as its third route, alongside `~hardware`/`~decoders`.
-Also the checks that can only stand in `startNodes`, where a def's recorded read widths and a
-destination's config width are both in the room at last: a destination narrower than the def reads,
-a `reads:` list of the wrong length, a `reads:` on a def that reads no `~sends` destination at all.
+`test_receives.scd` — the pull side. A def says how many inputs it reads and how wide
+(`~synthInputWrapper.value(( in: 1, chans: 2 ))`) and names **no** destination: the bus is a
+control (`in`, `in2`, …), filled by the `~nodes` entry's `reads:` that starts the node (or by
+`sc_lib.chain` for a chain link). So one compiled def runs as two independent effects on two buses —
+asserted end to end by starting two nodes off one def and reading the controls back. Every bus
+defaults to −1, "not connected", which reads as silence. There is no input gain: `streams:`/`linkIn:`
+and a `~nodes` `in:` key all throw. `validateReaders` reads `~nodes` as its third route, alongside
+`~hardware`/`~decoders`.
+Also the checks that can only stand in `startNodes`, where a def's recorded read widths (`inWidths`)
+and a destination's config width are both in the room at last: a destination narrower than the def
+reads, a `reads:` list of the wrong length.
 
 `test_hoa_matrix.scd` — a decoder matrix designed in `python/` on spaudiopy, loaded by
-`~panLib.hoa.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D
+`~speakerLib.hoa.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D
 conventions agree to 1.8e-15 up to one scalar of `2*sqrt(pi)`. Also the `--bank` form and
 `~switchDecoder`.
 
@@ -223,7 +223,7 @@ Only the second half is easy to get wrong: repointing without muting sums two de
 same outs, which sounds like a broken decode rather than like two decoders.
 
 `test_chain.scd` — runtime synth chains. `\link` is the fourth offer key and it is *plumbing*:
-one direct write to a private bus, no gain slot, no `~renders` entry, and a width the def has to
+one direct write to a private bus, no gain slot, and a width the def has to
 declare because there is no `~sends` entry behind a chain bus. `from:` accepting a NUMBER is the
 mirror image on the read side. Both ends default to bus **−1**, which is not a bus: they clamp and
 mute, because bus 0 is hardware output 0 and an unwired stage must be silent rather than arriving
@@ -239,23 +239,25 @@ DC recordings, `amp` defaulting to 0, an unset `out` writing nothing to hardware
 recording both families at their output width, and that the removed things throw: a
 `stage: \send` `~stages` entry, an `aux:` offer, an `auxBus:` `~sends` entry.
 
-`test_renders.scd` — spatialisation as config. A def offers `render` / `link` and names
-no array, format, method or bus; `~renders[<defName>]` places it. Asserts that an `aux:` offer
-now throws (alone, beside a render, beside `out:`), the same offer encoding *or* VBAP-ing depending
-only on the config, sub-sources placed and summed, and every way a rendering can be wrong caught
-while the def compiles (no `~renders` entry, a destination that does not exist, an unknown
-method, a missing `method:`, encoding onto speaker feeds, panning onto a bus with no geometry, a
-source with no position, a width mismatch). Also the two shapes a *lower-order* write takes: a
-rendering declaring `order:` below its destination's writes a **prefix** of an ambisonic bus (and
-is refused against a non-ambisonic one, or a channel count that is not that order), and a def whose
-renderings need different signals keys `render:` **by rendering name** — granubuf's `\bRevSend`
-being harmonics 0..3 of its own order-3 encode. Section 4 is structural: the gain folds in
-**ahead** of the panner, counted as consumers of the `outAmpBuf` lookup — one per sub-source, not
-one per output channel.
+`test_renders.scd` — spatialisation as config. A def offers its raw signal as `out:` and names
+no array, format, method or bus; a pan body (`panLinear`/`panRing`/`panVbap`/`hoaEncode`) built from a
+`~synths` entry that carries the geometry (`speakers:`/`order:`) places it, and a `~nodes`
+`render: ( def:, to:, pos: )` wires a source through it. Section 1 asserts every removed form
+throws and names its replacement (the `render:`/`aux:` offers, `~renders`/`renders:`, gain slots,
+`~stages`); then that the entry's geometry sets the widths the def announces (one body file, several
+geometries), that a bad entry is caught while the def compiles, `startNodes` refusing a width that
+does not fit or a def that is not a pan body, and — functionally, with real audio — the level reaching
+each channel. Also a rendering declaring `order:` below its destination's writing a **prefix** of an
+ambisonic bus (refused against a non-ambisonic one, or a width that is not that order).
 
-`test_hoa.scd` — ambisonics end to end: an ambisonic `~sends` destination → `buildDecoders`
-→ `encode` → `decode`,
-with azimuth landing on the right speaker at 0/90/180/−90°, the first-order
+`test_render_stage.scd` — the chain with a real signal: a 300 Hz sine body → pan body, both recorded
+off their buses and nulled against `gain * source` per channel (static positions on `panLinear`,
+`panVbap`, `hoaEncode`; a swept `pos` mapped onto an audio-rate ramp; a 2-input pan equal to the two
+mono placements summed). A pan stage with `out` left at -1 writes nothing to hardware.
+
+`test_hoa.scd` — ambisonics end to end: `hoaEncode` → an ambisonic `~sends` destination → a
+def built by `~speakerLib.hoa.buildDecoders` from `hoaDecode` → speaker bus, with the encoder
+checked against the N3D/ACN maths and the decoder against `matrix · b`; azimuth landing on the right speaker at 0/90/180/−90°, the first-order
 opposite-speaker leak that proves the decode is still ambisonic, two decoders rendering
 one B-format, and order 3 measured **against order 1 on the same array** rather than
 against a threshold someone once read off this machine. Its own file, like `test_vbap`.
@@ -264,7 +266,7 @@ irrelevant — they back the FOA file-based decoders, and this suite passing wit
 screen is the evidence.
 
 `probe_hoa_w.scd` — is harmonic 0 (W) the source at unity, independent of direction?
-`granubuf` takes its fx-send tap from `sig[0]` rather than `sig.sum`, because GranuBuf applies
+`granubuf`'s B-format-reverb tap reads W (`sig[0]`) rather than `sig.sum`, because GranuBuf applies
 the encode gains per grain and there is no pre-pan signal to tap. Measures W's gain at six
 azimuths (1.0 at every one) and that the sum of all 16 harmonics is direction-dependent, so it
 is *not* the source. A probe rather than a test because it backs a comment, not a contract.
@@ -281,8 +283,8 @@ asserting, because the right balance for a def is a musical judgement. Needs por
 free. Its header carries the three things that silently produce zeros: the meter must be
 at the tail of **group 1** (this server is `clientID` 1, so its default group precedes
 group 1 and `Synth.tail(nil, …)` runs *before* the voices), the meter must be validated
-against a known signal in the same run, and `outAmpBuf` must be a real buffer or
-`~synthOutputWrapper` routes the voice nowhere by design.
+against a known signal in the same run, and a chain's `out` must be wired, because a framework-built def's `\out` is -1 (silent)
+until something fills it.
 
 **This directory's cautionary tale.** Getting to that one-line fix took a long detour
 through a confident, committed, and completely wrong "the VBAP UGen is broken". The

@@ -120,8 +120,6 @@ return {
     },
     ["reverb"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["mix"] = { rate = "control", default = 1.0, channels = 1 },
         ["roomSize"] = { rate = "control", default = 0.85000002384186, channels = 1 },
         ["damping"] = { rate = "control", default = 0.20000000298023, channels = 1 },
@@ -130,8 +128,6 @@ return {
     },
     ["lpMoog"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["midi"] = { rate = "audio", default = 100.0, channels = 1 },
         ["midiLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["gain"] = { rate = "audio", default = 0.5, channels = 1 },
@@ -144,8 +140,6 @@ return {
     },
     ["biquad"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["b0"] = { rate = "control", default = 0.0, channels = 1 },
         ["b1"] = { rate = "control", default = 0.0, channels = 1 },
         ["b2"] = { rate = "control", default = 0.0, channels = 1 },
@@ -156,8 +150,6 @@ return {
     },
     ["graphicEQ"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["b0_0"] = { rate = "control", default = 1.0, channels = 1 },
         ["b1_0"] = { rate = "control", default = 0.0, channels = 1 },
         ["b2_0"] = { rate = "control", default = 0.0, channels = 1 },
@@ -203,8 +195,6 @@ return {
     },
     ["bformatReverb"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["pregain"] = { rate = "control", default = 1.0, channels = 1 },
         ["amp"] = { rate = "control", default = 1.0, channels = 1 },
         ["ir0"] = { rate = "control", default = -1.0, channels = 1 },
@@ -215,8 +205,6 @@ return {
     },
     ["delay"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["delayTime"] = { rate = "audio", default = 0.30000001192093, channels = 1 },
         ["delayTimeLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["feedback"] = { rate = "audio", default = 0.30000001192093, channels = 1 },
@@ -229,8 +217,6 @@ return {
     },
     ["mainComp"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["thresh"] = { rate = "control", default = 0.0, channels = 1 },
         ["knee"] = { rate = "control", default = 0.0, channels = 1 },
         ["ratioParam"] = { rate = "control", default = 1.0, channels = 1 },
@@ -246,8 +232,6 @@ return {
     },
     ["monComp"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["inAmpBuf"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gainSlot"] = { rate = "control", default = 0.0, channels = 1 },
         ["thresh"] = { rate = "control", default = 0.0, channels = 1 },
         ["knee"] = { rate = "control", default = 0.0, channels = 1 },
         ["ratioParam"] = { rate = "control", default = 1.0, channels = 1 },
@@ -303,46 +287,46 @@ return {
     },
     ["renderHoa3"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderHoa3x2"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
-        ["pos2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["pos2"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderHoa1"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderHoa1x2"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
-        ["pos2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["pos2"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderVbapMon"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderVbapMain"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderVbapMain2"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
-        ["pos2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["pos2"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["renderRingMain2"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
-        ["pos"] = { rate = "control", default = 0.0, channels = 1 },
-        ["pos2"] = { rate = "control", default = 0.0, channels = 1 },
+        ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["pos2"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["hoaDecode_monDec"] = {

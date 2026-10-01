@@ -469,7 +469,7 @@ end
 -- Mirrors ~phraseLib.phrase(cfg)'s shape on the SC side: `dur` is the phrase
 -- clock every param in `params` is read against, kept structurally separate
 -- from a plain scalar control (`henonFreq_mode`) or a non-phrase buffer arg
--- (`inAmpBuf`) rather than being one more sibling key in a flat args table.
+-- (`bufNum`) rather than being one more sibling key in a flat args table.
 -- Combine the two via array-part splicing in resolve_args -- see
 -- docs/phrase-param-design.md.
 -- ---------------------------------------------------------------------------
@@ -663,7 +663,7 @@ local function phrase_params(spec)
     return fams
 end
 
---- Buffer args that are NOT half of a phrase pair -- `inAmpBuf`, `bufPlayer`'s
+--- Buffer args that are NOT half of a phrase pair -- `bufPlayer`'s
 --- `bufNum`, `granubuf`'s `envBuf`. Shared by the spawn warning and `describe`
 --- so the two cannot disagree about what counts as one.
 --- @return table sorted array of arg names
@@ -726,8 +726,7 @@ end
 ---   a phrase param   `scale` wants a buffer, none was sent, and `offset` is 0,
 ---                    so the param is exactly 0 for the whole phrase -- silence,
 ---                    or a frozen sample if it feeds a rate input.
----   a routing buffer  `inAmpBuf` unsent means a reader's input gain is 0 and it
----                    hears silence. `bufPlayer`'s `bufNum` fails the same way.
+---   a plain buffer    `bufPlayer`'s `bufNum` unsent reads zeros.
 ---
 --- Both are unconditional: there is no reading of either that produces sound, so
 --- neither can be a deliberate choice.
@@ -743,23 +742,6 @@ end
 ---                       which is what you want when you call it deliberately.
 ---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
---- The routing buffer fails in a specific, nameable way, and invisibly: the synth
---- starts, the node tree looks right, and it makes no sound.
----
---- `inAmpBuf` is indexed by ~sends POSITION. One entry out of step and a level
---- lands on the wrong bus, silently. A persistent node should declare its levels
---- in ~nodes (`in: ( reverb: 1.0 )`) rather than have a cue send them at all.
-local SILENT_BUF = {
-    inAmpBuf = {
-        " -- every input gain is 0, so this reads its bus and hears SILENCE.",
-        " via sc_lib.dynamic_input(\"<sendName>\", 1.0), which fills `in` and"
-            .. " `gainSlot` alongside it -- a spawned reader needs all three, and"
-            .. " the vector is indexed by ~sends ORDER. A persistent node"
-            .. " declares reads: [ \\<sendName> ] and in: ( <sendName>: 1.0 ) in"
-            .. " its ~nodes entry instead.",
-    },
-}
-
 local function check_silent_defaults(def, arg_map)
     local all = load_synth_controls()
     local spec = all and all[def]
@@ -790,10 +772,8 @@ local function check_silent_defaults(def, arg_map)
 
     for _, name in ipairs(buffer_args(spec)) do
         if arg_map[name] == nil and spec[name].default == 0 then
-            local how = SILENT_BUF[name]
             once(name, "'" .. name .. "' was not sent, so it reads buffer 0, the "
-                .. "null buffer" .. (how and how[1] or " (all zeros).")
-                .. " Send " .. name .. (how and how[2] or " = <bufnum>."))
+                .. "null buffer (all zeros). Send " .. name .. " = <bufnum>.")
         end
     end
 end
@@ -806,7 +786,7 @@ end
 -- phrase params), and a spawn call combines it with plain scalar/buffer args
 -- by placing it in the ARRAY part of `args` alongside them:
 --
---     args = { sc_lib.phrase{...}, henonFreq_mode = 1, inAmpBuf = ... }
+--     args = { sc_lib.phrase{...}, henonFreq_mode = 1, bufNum = ... }
 --
 -- `flatten_args` does the one pass this needs: splice every array-part
 -- sub-table's keys in, then the string-keyed part of `args` itself, warning
@@ -955,12 +935,10 @@ function M.describe(def, args)
         printc(color, string.format("           %-16s %s", base, how))
     end
 
-    -- Buffer args that are NOT part of a phrase family -- inAmpBuf above all.
-    -- These are the other way a spawn goes silent while looking complete, and
-    -- the reason is the same null buffer: `~synthInputWrapper` reads the input
-    -- level with Index.kr(inAmpBuf, i), so leaving it at its default of 0
-    -- reads 128 zeroed frames and the reader hears silence. bufPlayer's
-    -- `bufNum` fails identically.
+    -- Buffer args that are NOT part of a phrase family. These are the other
+    -- way a spawn goes silent while looking complete, and the reason is the
+    -- same null buffer: leaving one at its default of 0 reads 128 zeroed
+    -- frames. bufPlayer's `bufNum` is the example.
     --
     -- Buffer 0 being the null buffer is a project invariant, pinned by
     -- ServerFramework `allocNullBuffer` (bufnum: 0, then .zero), so a default of
@@ -975,7 +953,7 @@ function M.describe(def, args)
         elseif spec[name].default == 0 then
             problems = problems + 1
             printc("red", string.format("           %-16s NOT SENT -> buffer 0, the null buffer%s",
-                name, name == "inAmpBuf" and " -- this reader hears silence" or " (reads zeros)"))
+                name, " (reads zeros)"))
         else
             printc("dim", string.format("           %-16s not sent, default %s", name,
                 tostring(spec[name].default)))
@@ -1048,7 +1026,7 @@ end
 --- Buffer args are only included in the returned map when the slot was newly
 --- claimed: after that the synth is already pointing at the right bufnum and
 --- rewriting the contents is enough. That is what makes a per-frame update of
---- a plain buffer arg (`inAmpBuf`, say) cost one /b_setn instead of a slot
+--- a plain buffer arg (`bufNum`, say) cost one /b_setn instead of a slot
 --- plus an /n_set. A Param's offset/scale/interp are NOT buffer args -- they
 --- are the param's own value, not a pointer -- so re-sending a Param always
 --- resends them via /n_set alongside any rewritten envelope buffers. This is
@@ -2151,147 +2129,6 @@ function M.node(name)
     return n
 end
 
--- ---------------------------------------------------------------------------
--- Input reads -- pointing a generic def at a ~sends destination
---
--- A SynthDef says how many sources it reads and how wide they are, never
--- which: `~synthInputWrapper.value(( streams: 1, chans: 2 ))` leaves an `in`
--- control (the bus) and a `gainSlot` control (an index into inAmpBuf) open, so
--- ONE compiled def can be several independent effects. A persistent node is
--- pointed by its ~nodes entry's `reads:`; a SPAWNED one is pointed from here.
---
--- Three values, and all three are needed or the voice is silent:
---
---   in         the destination's bus. Defaults to -1, "not connected", which
---              reads as silence rather than as hardware output 0.
---   gainSlot   the destination's position in ~sends -- inAmpBuf's index space.
---              The wrong index lands the level on another bus with no error.
---   inAmpBuf   the level vector itself, one entry per ~sends destination.
---
--- LEVELS ARE REQUIRED, not defaulted to 1.0. The server side says an unset
--- inAmpBuf is silence on purpose -- an all-ones default existed for one stage
--- and was removed, because a level belongs where the node is declared. This is
--- where a spawned reader is declared, so it says its level here.
--- ---------------------------------------------------------------------------
-
--- Destinations a spawned generic voice has actually read, THIS SESSION. Parked
--- on a global rather than in this module, deliberately: a cue load clears
--- package.loaded["lib.sc"], so module state resets every time a cue file is
--- saved -- and a session-observed record that forgets on every edit would
--- report nothing but false alarms.
-_G.__sc_dynamic_reads = _G.__sc_dynamic_reads or {}
-
---- Records that a spawned voice was pointed at `dest_name`. Called by
---- M.dynamic_input, so every call site is covered without remembering to.
-function M.mark_dynamic_read(dest_name)
-    _G.__sc_dynamic_reads[dest_name] = (_G.__sc_dynamic_reads[dest_name] or 0) + 1
-end
-
---- Prints which ~sends destinations a spawned generic voice has read this
---- session, and which none has.
----
---- SCOPED TO SPAWNED VOICES, and that is the whole of what it covers. A
---- destination read by a persistent fx is claimed in config -- a ~nodes entry's
---- `reads:`, a ~decoders `from:`, a ~hardware `from:` -- and validateReaders
---- checks all three at boot, structurally, in ServerFramework.scd. Those
---- destinations appear in the second list here and that is expected: this side
---- cannot see config, only spawns.
----
---- And it reports what was OBSERVED to run, never what is guaranteed to. A
---- destination read only by a cue branch that has not fired yet reads as
---- unused until it does -- a false alarm in the "unused" direction and never in
---- the other, so treat the second list as "worth a look", not as broken.
-function M.report_unused_sends()
-    local map = load_send_map()
-    if not map then return end
-
-    local read, unread = {}, {}
-    for _, dest in ipairs(map.sends) do
-        local n = _G.__sc_dynamic_reads[dest.name]
-        if n then
-            read[#read + 1] = dest.name .. " (" .. n .. ")"
-        else
-            unread[#unread + 1] = dest.name
-        end
-    end
-
-    printc("green", "[sc.lua] read by a spawned voice this session: "
-        .. (#read > 0 and table.concat(read, ", ") or "(none)"))
-    printc("yellow", "[sc.lua] not read by any spawned voice: "
-        .. (#unread > 0 and table.concat(unread, ", ") or "(none)")
-        .. "\n         Expected for anything a ~nodes/~decoders/~hardware entry"
-        .. " reads -- validateReaders covers those at boot.")
-end
-
---- Resolves ~sends destination name(s) to the controls a generic-read def
---- leaves open, plus the inAmpBuf vector for the levels given. Splice into a
---- spawn's args the same way as the (legacy) sc_lib.phrase():
----
----     args = { sc_lib.dynamic_input("reverb", 1.0), drive = 4 }
----     args = { sc_lib.dynamic_input{ {"liveIn", 1.0}, {"reverb", 0.4} } }
----
---- The list form is for a def declaring `reads: 2` or more, and ITS ORDER IS
---- THE DEF'S: the first pair fills `in`/`gainSlot`, the second `in2`/
---- `gainSlot2`. How many a def takes is something the caller has to know, the
---- same way it has to know its `chans`. The def keeps those sources APART --
---- nothing sums them -- so the order is which one plays which part, not a mix:
---- the second entry above is a key, a modulator or a sidechain, and giving it a
---- level sets how hard it drives whatever it drives.
----
---- Returns an empty table on an unknown name, so a typo costs a silent voice
---- and a red line rather than a wrongly-routed one -- an `in` left at its -1
---- default reads silence.
-function M.dynamic_input(spec, level)
-    local pairs_in = spec
-    if type(spec) == "string" then pairs_in = { { spec, level } } end
-    if type(pairs_in) ~= "table" or #pairs_in == 0 then
-        printc("red", "[sc.lua] dynamic_input: expected a destination name and "
-            .. "a level, or a list of { name, level } pairs.")
-        return {}
-    end
-
-    local map = load_send_map()
-    if not map then return {} end
-
-    local levels = {}
-    for i = 1, #map.sends do levels[i] = 0.0 end
-
-    local out = {}
-    for i, entry in ipairs(pairs_in) do
-        local name, lvl = entry[1], entry[2]
-        local slot = nil
-        for j, dest in ipairs(map.sends) do
-            if dest.name == name then slot = j; break end
-        end
-        if not slot then
-            local names = {}
-            for _, dest in ipairs(map.sends) do names[#names + 1] = dest.name end
-            printc("red", "[sc.lua] dynamic_input: '" .. tostring(name)
-                .. "' is not a ~sends destination. Known: "
-                .. table.concat(names, ", "))
-            return {}
-        end
-        if type(lvl) ~= "number" then
-            printc("red", "[sc.lua] dynamic_input: '" .. tostring(name)
-                .. "' was given no level. An unset input gain is silence -- say "
-                .. "what this should hear and how loud.")
-            return {}
-        end
-        -- The def's controls: `in`/`gainSlot`, then `in2`/`gainSlot2`, ... and
-        -- the slot is 0-based on the server (Index.kr into inAmpBuf) while
-        -- `levels` is a 1-based Lua array of the same order.
-        local in_ctl   = (i == 1) and "in" or ("in" .. i)
-        local slot_ctl = (i == 1) and "gainSlot" or ("gainSlot" .. i)
-        out[in_ctl] = map.sends[slot].bus
-        out[slot_ctl] = slot - 1
-        levels[slot] = lvl
-        M.mark_dynamic_read(name)
-    end
-
-    out.inAmpBuf = levels
-    return out
-end
-
 --[[
     USAGE EXAMPLES
     --------------
@@ -2352,7 +2189,7 @@ end
     --    vectors that are not breakpoint pairs (routing mixes, lookup tables).
     sc_lib.spawn(output, {
         def  = "granubuf",
-        args = { inAmpBuf = { 1, 0.25 } }
+        args = { bufNum = { 1, 0.25 } }
     })
 
     -- 6. Buffers larger than a pool slot (128 frames) still go through
@@ -2368,7 +2205,7 @@ end
     --    there is no second copy of the def name to keep in sync. It prints
     --    where each param's value actually comes from and counts the ones that
     --    will be silent -- an unset phrase param reading the null buffer, or a
-    --    forgotten inAmpBuf, which leaves a reader hearing nothing.
+    --    forgotten bufNum.
     local params = { def = "noiseSynth", args = { dur = 5, ampEnv = p } }
     sc_lib.describe(params)
     sc_lib.spawn(output, params)
@@ -2397,8 +2234,8 @@ end
     --    Two SynthDef-side controls make this work, and both are generated
     --    rather than hand-written: a def offering `out: sig` to
     --    ~synthOutputWrapper gets an `out` bus control, and one offering
-    --    ~synthInputWrapper `linkIn: 1` -- a private chain bus, unconnected
-    --    rather than `reads:` -- gets the usual `in`. Both default to -1, "not
+    --    ~synthInputWrapper `in: 1` -- a private chain bus, unconnected
+    --    until chain wires it -- gets the usual `in`. Both default to -1, "not
     --    connected", which reads and writes as silence, so a stage spawned on
     --    its own to audition it does not arrive at hardware channel 0.
     local chain_id = sc_lib.chain(output, {
@@ -2435,36 +2272,6 @@ end
     --    exhausted bus pool (raise the count in the boot script's
     --    packChainBusPool), an unresolvable before=/after=, or a stage whose
     --    buffers the pool could not serve.
-
-    -- 10. Pointing a spawned effect at a ~sends destination. A def says how
-    --     many sources it reads and how wide (`streams: 1, chans: 2`) and never
-    --     which -- so the same compiled def is as many independent effects as
-    --     you spawn, each on its own bus at its own level. `dynamic_input`
-    --     fills the three controls that takes: `in`, `gainSlot` and inAmpBuf.
-    sc_lib.spawn(output, {
-        def  = "reverb",
-        args = { sc_lib.dynamic_input("reverb", 1.0),
-                 sc_lib.phrase{ dur = 4, params = { ... } } },
-    })
-
-    --     A def reading two sources takes them in ITS order -- first pair to
-    --     `in`/`gainSlot`, second to `in2`/`gainSlot2` -- and keeps them apart:
-    --     nothing sums them, so the order says which source plays which PART.
-    --     Here the second is a key, not a second thing to hear, and its level
-    --     is how hard it drives the ducking.
-    sc_lib.dynamic_input{ {"reverb", 1.0}, {"liveIn", 0.4} }
-
-    --     THE LEVEL IS REQUIRED. An unset input gain reads the zeroed null
-    --     buffer, which is silence, and that is deliberate on the server side:
-    --     a level belongs where the node is declared, and for a spawned reader
-    --     that is here. A persistent one declares reads:/in: in ~nodes instead.
-    --
-    --     `report_unused_sends()` lists which destinations spawned voices have
-    --     actually read this session -- the counterpart to validateReaders,
-    --     which covers the config-declared readers at boot and cannot see a
-    --     spawn. Session-observed, so a cue branch that has not fired yet reads
-    --     as unused: "worth a look", not "broken".
-    sc_lib.report_unused_sends()
 ]]
 
 return M

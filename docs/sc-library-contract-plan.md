@@ -1,5 +1,12 @@
 # The library/project contract: required globals, and processor I/O
 
+> **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
+> the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
+> encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,
+> `panVbap`, `hoaEncode`, `hoaDecode`) built as `~synths` entries; geometry and decoder-matrix code is
+> `lib/Speakers.scd` (`~speakerLib`). Kept below as history; current behaviour is in `CLAUDE.md` and
+> `ARCHITECTURE.md`, design in SuperCollider `docs/panlib-removal-plan.md`.
+
 Working document for the seam between `~/Documents/SuperCollider/lib/` (outside this repo) and
 the project that boots it (`proj/sc-dev/start_sc_server.scd`). Two halves of one question —
 *what must a project provide, and what must a SynthDef declare* — because they fail the same
