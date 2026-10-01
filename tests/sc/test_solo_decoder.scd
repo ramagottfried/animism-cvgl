@@ -9,7 +9,7 @@ The bus is named now (`onto:`, defaulting to the first ~hardware.out entry)
 rather than assumed to be 0 -- once a converter patch exists, bus 0 is a
 hardware channel that only a wrapper may write.
 
-The decoders are the hoaDecode BODY, built by ~speakerLib.hoa.buildDecoders and
+The decoders are the hoaDecode BODY, built by ~hoaLib.buildDecoders and
 started by ~serverFramework.startDecoders exactly as ~bootServer does; the
 source is an hoaEncode body (order 3, pos 0) on a DC input, so every bus level
 is a constant the meter (lib/panprobe.scd) reads back exactly. Expected feeds
@@ -50,7 +50,7 @@ s.waitForBoot({
                        method: \projection, id: 2011 ) );
         ~serverFramework.packSends(~sends);
         ~serverFramework.validateSends(s, ~sends);
-        ~speakerLib.hoa.buildDecoders(s, ~decoders, ~speakers, ~sends);
+        ~hoaLib.buildDecoders(s, ~decoders, ~speakers, ~sends);
         s.sync;
         mainBus = ~sendNamed.(\mainOut)[\bus];
         monBus  = ~sendNamed.(\monOut)[\bus];

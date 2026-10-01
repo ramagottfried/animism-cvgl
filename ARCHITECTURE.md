@@ -588,7 +588,7 @@ Examples for both live in `lua-lib/lib/examples/`; regression tests are in `serv
 The reusable SuperCollider code is **outside this repo**, at `~/Documents/SuperCollider/`:
 `lib/PhraseLib.scd` (the sequencing UGen library), `lib/ServerFramework.scd` (server creation, the
 envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/Speakers.scd`
-(`~speakerLib`: speaker geometry and decoder-matrix construction), `lib/SampleManager/` (buffer loading, and PartConv's frequency-domain IR buffers —
+(`~speakerLib`: speaker geometry), `lib/Hoa.scd` (`~hoaLib`: ambisonic orders and decoder matrices), `lib/Vbap.scd` (`~vbapLib`: VBAP buffers), `lib/SampleManager/` (buffer loading, and PartConv's frequency-domain IR buffers —
 `preparePartConv`/`swapPartConv`; it warns, and still loads, when a file's rate is not the
 server's, since `Buffer.read` does not resample and an impulse response is filter coefficients that
 nothing corrects), `lib/BodyWatcher.scd` (the synth edit loop, below), and `synths/`
@@ -728,7 +728,7 @@ placed and the results summed. A pan body is built per geometry as an ordinary `
 over a house ring while another plays a stereo pair and a third feeds differently-ordered subs. What
 the boot script's venue blocks own is the *geometry*: the named `~speakers` configs (`channels`, plus
 Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers by
-`~speakerLib.buildSpeakerBuffers` (`lib/Speakers.scd`, loaded by `ServerFramework.scd`) before the defs
+`~vbapLib.buildSpeakerBuffers` (`lib/Vbap.scd`, loaded by `ServerFramework.scd`) before the defs
 compile. A body's build keys sit flat on the `~synths` entry and must be listed in
 `~synthBodyMeta[\name].params`; an unknown key throws.
 
@@ -738,7 +738,7 @@ infrastructure, like `~speakers` and the persistent `\reverb`. A B-format bus is
 destination whose WIDTH is `(order+1)²` — there is no separate container, and no `hoaOrder` key
 either: order fully determines
 an ambisonic format — and its `chans` is derived, `(order+1)²`. `~decoders` names the nodes;
-`~speakerLib.hoa.buildDecoders` (the decoder handler) builds one SynthDef per entry from the
+`~hoaLib.buildDecoders` (the decoder handler) builds one SynthDef per entry from the
 `hoaDecode` body — not listed in `~synths` — alongside `buildSpeakerBuffers` and
 for the same reason — the decode matrix and the harmonic count bake in at build time — and
 `~bootServer` starts each as a persistent fixed-ID node at the **tail of group 1**, after the voice
@@ -827,11 +827,11 @@ a def compiles — changing either needs `~rebuildSynths.()`, not an `/n_set`.
 
 `panVbap` is the sc3-plugins Pulkki UGen and the only method here that handles **unevenly** spaced
 speakers; it needs a `~speakers` config with positions, from which `~bootServer` builds that
-config's `buffer` before the defs compile. It must come from `~speakerLib.makeVbapBuffer` and
+config's `buffer` before the defs compile. It must come from `~vbapLib.makeBuffer` and
 **not** from `VBAPSpeakerArray`'s own `loadToBuffer`, which crashes scsynth: for 2D, `vbap.sc`
 writes 10 floats per speaker set while `VBAP.cpp` reads and strides 6, so the plugin counts more
 sets than exist and parses speaker *indices* out of neighbouring sets' unread data — an index
-past the output count writes outside the array. `makeVbapBuffer` repacks to 6 and passes 3D
+past the output count writes outside the array. `makeBuffer` repacks to 6 and passes 3D
 through untouched. Present in every plugin version checked (2018 through 3.14.0), so it is not
 a regression and not fixable by reinstalling.
 

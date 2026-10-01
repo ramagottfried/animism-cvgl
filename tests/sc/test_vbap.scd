@@ -1,11 +1,11 @@
 /*
 ============================================================================
-VBAP, end to end, as a BODY: ~speakerLib.buildSpeakerBuffers -> synths/panVbap.scd
+VBAP, end to end, as a BODY: ~vbapLib.buildSpeakerBuffers -> synths/panVbap.scd
 built from a ~synths entry -> real audio on a bus.
 
 Its own file, not part of test_pan_methods.scd, because VBAP can take scsynth
 down and run.sh gives each file its own process -- a crash here costs this
-suite only. Everything below uses ~speakerLib.makeVbapBuffer (via
+suite only. Everything below uses ~vbapLib.makeBuffer (via
 buildSpeakerBuffers), which is the safe path; the UNSAFE path (VBAPSpeakerArray's
 own loadToBuffer) is deliberately never instantiated here. See
 tests/sc/probe_vbap.scd to exercise that by hand.
@@ -14,7 +14,7 @@ The bug being guarded against: for 2D, vbap.sc writes 10 floats per speaker set
 while VBAP.cpp reads and strides 6, so the plugin believes there are more sets
 than exist and reads speaker INDICES out of neighbouring sets' unread data. An
 index past the output count writes outside the array and scsynth dies.
-makeVbapBuffer repacks to 6. If someone "simplifies" it back to loadToBuffer,
+makeBuffer repacks to 6. If someone "simplifies" it back to loadToBuffer,
 this file stops passing -- by crashing, which run.sh reports as a timeout.
 
 What is measured, with the numbers derived from the MATH, not from a run:
@@ -87,9 +87,9 @@ s.waitForBoot({
         ~ok.("...and left the one without directions alone", ~speakers[\flat][\buffer].isNil);
         ~eq.("repacked to 6 values per set, so the plugin counts the real sets",
             spk[\buffer].numFrames, 2 + (dirs.size * 6));
-        ~ok.("~speakerLib.vbapBufnum reads it out of the config",
-            ~speakerLib.vbapBufnum(spk) == spk[\buffer].bufnum);
-        msg = ~ppErr.({ ~speakerLib.vbapBufnum(~speakers[\flat]) });
+        ~ok.("~vbapLib.bufnumOf reads it out of the config",
+            ~vbapLib.bufnumOf(spk) == spk[\buffer].bufnum);
+        msg = ~ppErr.({ ~vbapLib.bufnumOf(~speakers[\flat]) });
         ~ok.("a config with no positions says so (and names panRing as the alternative)",
             msg.contains("no VBAP buffer") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
@@ -184,7 +184,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         ~ok.("scsynth survived the whole suite -- the repack holds", s.serverRunning);
         ~note.("if this file ever TIMES OUT rather than failing, suspect that "
-            ++ "~speakerLib.makeVbapBuffer was replaced by VBAPSpeakerArray's "
+            ++ "~vbapLib.makeBuffer was replaced by VBAPSpeakerArray's "
             ++ "loadToBuffer: that buffer crashes the server");
 
         ~report.("vbap end to end (panVbap body)", 33);

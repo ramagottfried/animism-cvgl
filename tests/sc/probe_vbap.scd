@@ -11,7 +11,7 @@ UNSAFE path -- it is here precisely to exercise what the project does not do.
 That buffer crashes scsynth (2D layout bug: vbap.sc writes 10 floats per
 speaker set, VBAP.cpp reads and strides 6), so expect this to die partway,
 especially with few speakers. Project code goes through
-`~speakerLib.makeVbapBuffer`, which repacks to 6 and is asserted in
+`~vbapLib.makeBuffer`, which repacks to 6 and is asserted in
 tests/sc/test_vbap.scd.
 
 Run this by EVALUATING IT IN THE IDE (or sclang-run.sh), not by piping it to a
@@ -35,7 +35,7 @@ s.waitForBoot({
     b = a.loadToBuffer;          // the UNSAFE buffer -- see the header
     // For the safe one, and what project code actually uses:
     //   "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
-    //   b = ~speakerLib.makeVbapBuffer(s, [0, 45, 90, 135, 180, -135, -90, -45], 2);
+    //   b = ~vbapLib.makeBuffer(s, [0, 45, 90, 135, 180, -135, -90, -45], 2);
     s.sync;
 
     x = { |azi = 0, ele = 0, spr = 0|

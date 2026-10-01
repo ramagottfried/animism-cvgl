@@ -1,7 +1,7 @@
 /*
 ============================================================================
 Ambisonics as BODIES: synths/hoaEncode.scd -> B-format bus -> a def built by
-the decoder handler (~speakerLib.hoa.buildDecoders, from synths/hoaDecode.scd)
+the decoder handler (~hoaLib.buildDecoders, from synths/hoaDecode.scd)
 -> speaker bus. Real audio, measured on the buses.
 
 Its own file so an ATK failure costs this suite only. NEEDS THE QUARK CLASS
@@ -60,7 +60,7 @@ s.waitForBoot({
                 orientation: \point ) );   // \flat (the default) straddles the front,
                                            // so no speaker sits AT 0; panto ignores
                                            // the azimuth list and derives its ring
-        ~speakerLib.hoa.buildDecoders(s, ~decoders, ~speakers, ~sends);
+        ~hoaLib.buildDecoders(s, ~decoders, ~speakers, ~sends);
         s.sync;
 
         // ------------------------------------------------------------------
@@ -161,20 +161,20 @@ s.waitForBoot({
         ~ok.("`speakers:` on hoaEncode is rejected by params: (it takes order:)",
             msg.contains("speakers") and: { msg.contains("hoaEncode") }
                 and: { msg.contains("order") }, msg);
-        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+        msg = ~ppErr.({ ~hoaLib.decodeMatrix(
             ( from: \ambi3, speakers: \main, matrixFile: "x.scd", method: \panto ),
             ~speakers, ~sends) });
         ~ok.("a decoder with BOTH matrixFile: and method: is refused",
             msg.contains("matrixFile") and: { msg.contains("method") }, msg);
-        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+        msg = ~ppErr.({ ~hoaLib.decodeMatrix(
             ( from: \ambi3, speakers: \main, method: \bogus ), ~speakers, ~sends) });
         ~ok.("an unknown decoder method lists the real ones",
             msg.contains("bogus") and: { msg.contains("modeMatch") }, msg);
-        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+        msg = ~ppErr.({ ~hoaLib.decodeMatrix(
             ( from: \nowhere, speakers: \main ), ~speakers, ~sends) });
         ~ok.("a decoder `from:` that is no ~sends destination lists the known ones",
             msg.contains("nowhere") and: { msg.contains("ambi3") }, msg);
-        msg = ~ppErr.({ ~speakerLib.hoa.nHarm(( chans: 2 )) });
+        msg = ~ppErr.({ ~hoaLib.nHarm(( chans: 2 )) });
         ~ok.("a width with no order says which key is missing", msg.contains("hoaOrder"), msg);
         ~eq.("~hoaChans.(3) is 16 wide", ~hoaChans.(3), 16);
         ~eq.("~hoaChans.(1) is 4 wide", ~hoaChans.(1), 4);

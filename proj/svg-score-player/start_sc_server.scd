@@ -378,11 +378,11 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~irManager.print();
 
 
-        ~speakerLib.buildSpeakerBuffers(m, ~speakers);
+        ~vbapLib.buildSpeakerBuffers(m, ~speakers);
         m.sync;
 
 
-        ~generatedDefs = ~speakerLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends) 
+        ~generatedDefs = ~hoaLib.buildDecoders(m, ~decoders, ~speakers, ~sends) 
             ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
         
         m.sync;

@@ -41,7 +41,7 @@ TAIL, and ~startDecoders' group (1601) between them.
     ~synthPath = ~ppRoot +/+ "synths";
     sf.load;
     ~speakers = speakers;
-    ~speakerLib.buildSpeakerBuffers(s, ~speakers);
+    ~vbapLib.buildSpeakerBuffers(s, ~speakers);
     s.sync;
     0.3.wait;
     s.sendMsg("/g_new", 1700, 0, 1);      // addToHead of group 1
@@ -121,7 +121,7 @@ TAIL, and ~startDecoders' group (1601) between them.
 // source (DC per input channel) -> encoder body -> B-format bus -> decoder def
 // -> speaker bus, with a meter on each. Returns [bformatLevels, speakerLevels].
 //   encDef    a hoaEncode ~synths entry name; encArgs its controls ([\pos, 90])
-//   decDef    a def built by ~speakerLib.hoa.buildDecoders (or by hand)
+//   decDef    a def built by ~hoaLib.buildDecoders (or by hand)
 // Everything runs in group 1700, in creation order: src, encoder, decoder.
 ~ppHoa = { |encDef, ins, encArgs, decDef, nB, nOut|
     var bBus = Bus.audio(s, nB), oBus = Bus.audio(s, nOut), inBus = Bus.audio(s, ins.size);

@@ -171,10 +171,10 @@ build placing each input at `pos`/`pos2`, `pos` following an audio-rate `/n_mapa
 removed form of the old render design throws naming its replacement. The shared helper is
 `lib/panprobe.scd`.
 
-`test_vbap.scd` — the VBAP body end to end: `~speakerLib.buildSpeakerBuffers` → `synths/panVbap.scd`
+`test_vbap.scd` — the VBAP body end to end: `~vbapLib.buildSpeakerBuffers` → `synths/panVbap.scd`
 → levels on a bus, checked against the tangent law. Its own file because VBAP can
 take scsynth down and `run.sh` gives each file its own process. What it guards: the
-speaker buffer **must** come from `~speakerLib.makeVbapBuffer`, not `VBAPSpeakerArray`'s
+speaker buffer **must** come from `~vbapLib.makeBuffer`, not `VBAPSpeakerArray`'s
 `loadToBuffer`. For 2D the latter writes 10 floats per speaker set where the UGen reads
 and strides 6, so the plugin counts more sets than exist and reads speaker *indices* out
 of neighbouring sets' unread data — an index past the output count writes outside the
@@ -206,7 +206,7 @@ and a destination's config width are both in the room at last: a destination nar
 reads, a `reads:` list of the wrong length.
 
 `test_hoa_matrix.scd` — a decoder matrix designed in `python/` on spaudiopy, loaded by
-`~speakerLib.hoa.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D
+`~hoaLib.loadMatrix`, decodes the same as one ATK built: the two libraries' ACN/N3D
 conventions agree to 1.8e-15 up to one scalar of `2*sqrt(pi)`. Also the `--bank` form and
 `~switchDecoder`.
 
@@ -256,7 +256,7 @@ off their buses and nulled against `gain * source` per channel (static positions
 mono placements summed). A pan stage with `out` left at -1 writes nothing to hardware.
 
 `test_hoa.scd` — ambisonics end to end: `hoaEncode` → an ambisonic `~sends` destination → a
-def built by `~speakerLib.hoa.buildDecoders` from `hoaDecode` → speaker bus, with the encoder
+def built by `~hoaLib.buildDecoders` from `hoaDecode` → speaker bus, with the encoder
 checked against the N3D/ACN maths and the decoder against `matrix · b`; azimuth landing on the right speaker at 0/90/180/−90°, the first-order
 opposite-speaker leak that proves the decode is still ambisonic, two decoders rendering
 one B-format, and order 3 measured **against order 1 on the same array** rather than

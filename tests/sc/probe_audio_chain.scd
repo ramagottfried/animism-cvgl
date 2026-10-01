@@ -169,7 +169,7 @@ fork {
     };
 
     // ---- freeing is where a corrupt real-time heap surfaces (see
-    // ---- ~speakerLib.makeVbapBuffer): if the server dies HERE, suspect the speaker buffer
+    // ---- ~vbapLib.makeBuffer): if the server dies HERE, suspect the speaker buffer
     "".postln; "================ TEARDOWN ================".postln;
     m.freeAll; m.sync; 1.0.wait;
     ("  server alive after freeAll: " ++ m.serverRunning).postln;

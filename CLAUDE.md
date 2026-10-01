@@ -220,8 +220,8 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   does not exist — the routine dies mid-way with no useful message. Use `.asInteger`.
 - **`Object:functionPerformList` is why Event-of-functions libraries work.** Calling
   `~lib.thing` on an Event runs a stored Function with the Event as first arg (`self`), but
-  returns a stored non-Function as-is. So `~speakerLib.hoa[\key]` (indexing) and
-  `~speakerLib.hoa.nHarm(...)` (calling) behave differently on purpose — index with `[]` when you
+  returns a stored non-Function as-is. So `~hoaLib[\key]` (indexing) and
+  `~hoaLib.nHarm(...)` (calling) behave differently on purpose — index with `[]` when you
   want the value, not a call.
 - **`.key` on an Event only reaches the key if no real method has that name** — a method
   always wins. `~speakers.pair` returns `[~speakers, nil]` because `Object:pair` exists, and
@@ -299,7 +299,7 @@ What is specific to *this* repo's harness (`tests/sc/`, `run.sh`, `lib/harness.s
   failure. Run once, take the printed count, then set it; do not count by eye.
 - **`~eq` is numeric** — it subtracts and applies a tolerance — so comparing Symbols with it
   fails while printing two identical-looking values. Use `~ok.(name, a == b, ...)`.
-- **Most of `Speakers.scd` (`~speakerLib`) needs no server**, so a suite that only checks config validation or error
+- **Most of `Speakers.scd` and `Hoa.scd` (`~speakerLib`, `~hoaLib`) needs no server**, so a suite that only checks config validation or error
   messages should not call `s.waitForBoot` at all. Detail in the SuperCollider repo.
 
 ### Measuring the server without fooling yourself
@@ -671,7 +671,7 @@ Rules when writing cue code:
 - **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
   RIGHT) — the same convention `~speakers` is written in, and method-independent because the config
   picks the method. `panLinear` and `panRing` convert internally.
-- **The pan bodies hold the methods; `lib/Speakers.scd` holds the geometry.** `panLinear`, `panRing`
+- **The pan bodies hold the methods; `lib/Speakers.scd` holds the geometry (`Hoa.scd`, `Vbap.scd` the ambisonic and VBAP helpers).** `panLinear`, `panRing`
   (`PanAz`), `panVbap`, `hoaEncode` in the SC repo's `synths/` (there is no `PanLib`, no dispatcher, no
   `*Gains` forms, no `widen`); a method is chosen per voice by which pan body the chain names.
   `panVbap` is the only method handling unevenly spaced speakers; it needs a `~speakers`
@@ -687,9 +687,9 @@ Rules when writing cue code:
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
   `tests/sc/probe_hoa_w.scd`.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
-  ambisonics design. **Build the speaker buffer with `~speakerLib.makeVbapBuffer`, never `VBAPSpeakerArray`'s
+  ambisonics design. **Build the speaker buffer with `~vbapLib.makeBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
-  per speaker set where the UGen reads 6; details in `Speakers.scd`). Verified end to end in
+  per speaker set where the UGen reads 6; details in `Vbap.scd`). Verified end to end in
   `tests/sc/test_vbap.scd`.
 - **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
@@ -710,11 +710,11 @@ Rules when writing cue code:
   `sc_lib.node("bformatReverb").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
 - **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width
   like any other bus (`chans: { ~hoaChans.(3) }`); its ORDER is derived from that width by
-  `~speakerLib.hoa.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
+  `~hoaLib.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
   ambisonic format, so a second set of names discriminated nothing. (`~speakers` stays separate
   precisely because it does not have that property — `house` and `subs` can be the same width and
   utterly different things, so there the **name** carries what the width cannot.) Read one with
-  `~sendNamed.(\name)` and read its order with `~speakerLib.hoa.orderFromChans`.
+  `~sendNamed.(\name)` and read its order with `~hoaLib.orderFromChans`.
   **A lower-order consumer READS A PREFIX of the bus; nothing truncates on write.** ACN is
   order-nested, so the first 4 channels of an order-3 signal *are* the order-1 signal (measured
   against spaudiopy at exactly 0.0) — and because encoding is linear and buses sum, those 4
@@ -727,7 +727,7 @@ Rules when writing cue code:
   left alone because zero is this source's correct higher-order part. Nothing is dropped, so it is
   not the narrowing the rule above refuses — and it beats padding with silence by 12 channel writes
   on an order-1-into-order-3. The B-format reverb's return
-  is the case it exists for. The destination's width goes through `~speakerLib.hoa.orderFromChans`, so a
+  is the case it exists for. The destination's width goes through `~hoaLib.orderFromChans`, so a
   non-ambisonic width throws — 8 speakers are not order 2. Writing *up* needs no check of its own:
   more harmonics than the bus is wide is never a short write, and the ordinary width error catches
   it. `tests/sc/test_renders.scd`.
@@ -745,7 +745,7 @@ Rules when writing cue code:
   `tests/sc/test_hoa.scd`.
 - **A decoder can be designed outside SuperCollider.** A `~decoders` entry takes **either**
   `kind:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
-  on `spaudiopy` and loaded by `~speakerLib.hoa.loadMatrix`) — both is an error, not a precedence
+  on `spaudiopy` and loaded by `~hoaLib.loadMatrix`) — both is an error, not a precedence
   rule. That toolkit exists for AllRAD, the standard decoder for irregular and horizontal-only
   arrays, which ATK has no equivalent for, and for the performance plots that make the choice
   visible; setup is `python/README.md`. Geometry only ever travels *out* — `~writeVenue` exports
