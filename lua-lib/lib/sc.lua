@@ -1788,8 +1788,19 @@ function M.chain(output, cfg)
 
     -- `to` resolved for every stage before anything is claimed: one bad
     -- destination refuses the whole chain.
+    -- A stage another stage reads writes to its private link bus, and a def
+    -- has ONE `out` -- so `to` on it would be dropped without a sound. A ~sends
+    -- bus is a shared mix, so the reader cannot take it from there either.
     local to_out = {}
     for i, stage in ipairs(stages) do
+        if stage.to ~= nil and writes[i] then
+            printc("red", "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stage.def)
+                .. "') has to = '" .. tostring(stage.to) .. "' but a later stage reads "
+                .. "it, so its `out` is the link bus. Drop the `to` and add a send: "
+                .. "{ def = \"send<W>\", from = \"" .. tostring(stage.name or i)
+                .. "\", to = \"" .. tostring(stage.to) .. "\", args = { amp = 1 } }.")
+            return nil
+        end
         local ok, bus = resolve_to("chain: stage " .. i, stage.def, stage.to, stage.args)
         if not ok then return nil end
         to_out[i] = bus

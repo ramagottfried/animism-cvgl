@@ -1363,6 +1363,14 @@ send_refused("to together with args.out is refused",
     { { name = "src", def = "mono" },
       { def = "sendDup2", from = "src", to = "reverb", args = { out = 5 } } },
     "both to = 'reverb' and args.out")
+send_refused("to on a stage a later stage reads is refused (its out is the link bus)",
+    { { name = "src", def = "mono", to = "solo" },
+      { def = "sendDup2", from = "src", to = "reverb" } },
+    "Drop the `to` and add a send")
+send_refused("...also when the reader maps it rather than reading `from`",
+    { { name = "src", def = "mono", to = "solo" },
+      { def = "sendDup2", from = false, to = "reverb", map = { amp = "src" } } },
+    "Drop the `to` and add a send")
 send_refused("a bad `to` in a LATER stage still builds nothing (no group, no claims)",
     { { name = "src", def = "mono" },
       { def = "sendDup2", from = "src", to = "reverb" },
