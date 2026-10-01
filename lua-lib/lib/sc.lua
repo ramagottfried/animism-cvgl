@@ -469,7 +469,7 @@ end
 -- Mirrors ~phraseLib.phrase(cfg)'s shape on the SC side: `dur` is the phrase
 -- clock every param in `params` is read against, kept structurally separate
 -- from a plain scalar control (`henonFreq_mode`) or a non-phrase buffer arg
--- (`outAmpBuf`) rather than being one more sibling key in a flat args table.
+-- (`inAmpBuf`) rather than being one more sibling key in a flat args table.
 -- Combine the two via array-part splicing in resolve_args -- see
 -- docs/phrase-param-design.md.
 -- ---------------------------------------------------------------------------
@@ -663,7 +663,7 @@ local function phrase_params(spec)
     return fams
 end
 
---- Buffer args that are NOT half of a phrase pair -- `outAmpBuf`, `bufPlayer`'s
+--- Buffer args that are NOT half of a phrase pair -- `inAmpBuf`, `bufPlayer`'s
 --- `bufNum`, `granubuf`'s `envBuf`. Shared by the spawn warning and `describe`
 --- so the two cannot disagree about what counts as one.
 --- @return table sorted array of arg names
@@ -726,9 +726,8 @@ end
 ---   a phrase param   `scale` wants a buffer, none was sent, and `offset` is 0,
 ---                    so the param is exactly 0 for the whole phrase -- silence,
 ---                    or a frozen sample if it feeds a rate input.
----   a routing buffer  `outAmpBuf` unsent means `~synthOutputWrapper` reads 0 for
----                    every send amplitude and the voice goes to no bus at all.
----                    `bufPlayer`'s `bufNum` fails the same way.
+---   a routing buffer  `inAmpBuf` unsent means a reader's input gain is 0 and it
+---                    hears silence. `bufPlayer`'s `bufNum` fails the same way.
 ---
 --- Both are unconditional: there is no reading of either that produces sound, so
 --- neither can be a deliberate choice.
@@ -744,27 +743,18 @@ end
 ---                       which is what you want when you call it deliberately.
 ---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
---- The two routing buffers fail in a specific, nameable way, from opposite ends
---- of the signal path -- and both are invisible: the synth starts, the node tree
---- looks right, and it makes no sound.
+--- The routing buffer fails in a specific, nameable way, and invisibly: the synth
+--- starts, the node tree looks right, and it makes no sound.
 ---
---- The index spaces are NOT the same and that is the trap worth naming here.
---- `outAmpBuf` is indexed by GAIN SLOT (a ~renders name), which is what `sc_lib.mix{}` pads against. `inAmpBuf` is indexed
---- by ~sends POSITION, so `mix{}` is the wrong builder for it -- one entry out
---- of step and a level lands on the wrong bus, silently. A persistent node
---- should declare its levels in ~nodes (`in: ( reverb: 1.0 )`) rather than have
---- a cue send them at all.
+--- `inAmpBuf` is indexed by ~sends POSITION. One entry out of step and a level
+--- lands on the wrong bus, silently. A persistent node should declare its levels
+--- in ~nodes (`in: ( reverb: 1.0 )`) rather than have a cue send them at all.
 local SILENT_BUF = {
-    outAmpBuf = {
-        " -- every send amplitude is 0 and this voice is routed nowhere.",
-        " = sc_lib.mix{ main = 1.0 }.",
-    },
     inAmpBuf = {
         " -- every input gain is 0, so this reads its bus and hears SILENCE.",
         " via sc_lib.dynamic_input(\"<sendName>\", 1.0), which fills `in` and"
             .. " `gainSlot` alongside it -- a spawned reader needs all three, and"
-            .. " the vector is indexed by ~sends ORDER, NOT by gain slot (mix{}"
-            .. " is outAmpBuf's index space, not this one). A persistent node"
+            .. " the vector is indexed by ~sends ORDER. A persistent node"
             .. " declares reads: [ \\<sendName> ] and in: ( <sendName>: 1.0 ) in"
             .. " its ~nodes entry instead.",
     },
@@ -816,7 +806,7 @@ end
 -- phrase params), and a spawn call combines it with plain scalar/buffer args
 -- by placing it in the ARRAY part of `args` alongside them:
 --
---     args = { sc_lib.phrase{...}, henonFreq_mode = 1, outAmpBuf = ... }
+--     args = { sc_lib.phrase{...}, henonFreq_mode = 1, inAmpBuf = ... }
 --
 -- `flatten_args` does the one pass this needs: splice every array-part
 -- sub-table's keys in, then the string-keyed part of `args` itself, warning
@@ -965,12 +955,12 @@ function M.describe(def, args)
         printc(color, string.format("           %-16s %s", base, how))
     end
 
-    -- Buffer args that are NOT part of a phrase family -- outAmpBuf above all.
+    -- Buffer args that are NOT part of a phrase family -- inAmpBuf above all.
     -- These are the other way a spawn goes silent while looking complete, and
-    -- the reason is the same null buffer: `~synthOutputWrapper` reads the send
-    -- amplitudes with Index.kr(outAmpBuf, i), so leaving it at its default of 0
-    -- reads 128 zeroed frames and the synth is routed nowhere at all -- every
-    -- bus gets sig * 0. bufPlayer's `bufNum` fails identically.
+    -- the reason is the same null buffer: `~synthInputWrapper` reads the input
+    -- level with Index.kr(inAmpBuf, i), so leaving it at its default of 0
+    -- reads 128 zeroed frames and the reader hears silence. bufPlayer's
+    -- `bufNum` fails identically.
     --
     -- Buffer 0 being the null buffer is a project invariant, pinned by
     -- ServerFramework `allocNullBuffer` (bufnum: 0, then .zero), so a default of
@@ -985,7 +975,7 @@ function M.describe(def, args)
         elseif spec[name].default == 0 then
             problems = problems + 1
             printc("red", string.format("           %-16s NOT SENT -> buffer 0, the null buffer%s",
-                name, name == "outAmpBuf" and " -- synth is routed nowhere, silent" or " (reads zeros)"))
+                name, name == "inAmpBuf" and " -- this reader hears silence" or " (reads zeros)"))
         else
             printc("dim", string.format("           %-16s not sent, default %s", name,
                 tostring(spec[name].default)))
@@ -1058,7 +1048,7 @@ end
 --- Buffer args are only included in the returned map when the slot was newly
 --- claimed: after that the synth is already pointing at the right bufnum and
 --- rewriting the contents is enough. That is what makes a per-frame update of
---- a plain buffer arg (`outAmpBuf`, say) cost one /b_setn instead of a slot
+--- a plain buffer arg (`inAmpBuf`, say) cost one /b_setn instead of a slot
 --- plus an /n_set. A Param's offset/scale/interp are NOT buffer args -- they
 --- are the param's own value, not a pointer -- so re-sending a Param always
 --- resends them via /n_set alongside any rewritten envelope buffers. This is
@@ -1707,9 +1697,6 @@ end
 ---         { def = "distortStage", from = "src" },   -- ...the same bus
 ---     }
 ---
---- The two readers share the `chainOut` gain SLOT but have their own outAmpBuf
---- buffers, so a `mix{}` per stage still sets their levels apart.
----
 --- The wiring convention is two control names, and it is why nothing here needs
 --- to know anything about a particular def: the writer's `out` (built by
 --- ~synthOutputWrapper for an `out:` or `link:` offer) and the reader's `in` (built by
@@ -1900,25 +1887,20 @@ end
 -- The generated send map -- gain slots, buses and persistent node IDs
 --
 -- `sc_send_map.lua` is written into the project directory by the server on
--- every boot (ServerFramework.writeSendMap, from ~sends / ~renders / ~nodes /
--- ~decoders). It is the single source of truth for three things a cue needs
--- and cannot derive: the outAmpBuf slot order, each ~sends destination's bus
--- and width, and the node ID of every persistent fx.
+-- every boot (ServerFramework.writeSendMap, from ~sends / ~nodes / ~groups /
+-- ~decoders). It is the single source of truth for what a cue needs and cannot
+-- derive: each ~sends destination's bus and width, the node ID of every
+-- persistent fx, and how wide each compiled def's `out` (out_widths) and chain
+-- read (in_widths) is. There are no output gain slots: a destination is written
+-- by a ~nodes `to:` / `render:` or by a chain's send / render stage.
 --
--- SLOTS, not sends. A gain slot is a *rendering* named in ~renders (`encoded`,
--- `verbOut`). A destination has no slot of its own -- the speaker bus, the
--- B-format bus -- because the renderings writing to it each have one.
+-- A checkout whose server has not booted gets a warning and no map, not a
+-- plausible wrong one.
 --
--- The order is not decorative: outAmpBuf is an array indexed by POSITION, so a
--- map one entry out of step turns a cue's reverb level into its delay level,
--- silently. Hence generated, never typed, and never guessed at -- there is no
--- fallback slot map here. A checkout whose server has not booted gets a
--- warning and an empty mix, not a plausible wrong one.
---
--- Printing the routing (which slot feeds which bus, as text or as a graph or
+-- Printing the routing (which node writes which bus, as text or as a graph or
 -- an SVG) is NOT here -- it is server-side, `~printRouting.()` /
 -- `~printGraph.()` / `~writeRoutingGraph.()`. That data is already in memory
--- the moment ~sends/~renders/~nodes/~decoders are built; reconstructing it
+-- the moment ~sends/~nodes/~decoders are built; reconstructing it
 -- here would only ever read what was true as of the last boot.
 -- ---------------------------------------------------------------------------
 
@@ -1945,51 +1927,30 @@ function M.set_send_map(tbl)
     send_map = tbl or false
 end
 
---- The gain-slot levels a spawn's `outAmpBuf` takes: names in, a padded array
---- of levels out, indexed the way the server unrolled the buffer.
----
----     outAmpBuf = sc_lib.mix{ encoded = 1.0, reverb = 0.5 }
----
---- Every slot the caller does not name is 0.0, so a mix states the whole
---- routing of that voice rather than editing a previous one.
-function M.mix(levels)
-    local map = load_send_map()
-    if not map then return {} end
-
-    local padded = {}
-    for i = 1, map.total_slots do padded[i] = 0.0 end
-
-    for name, level in pairs(levels or {}) do
-        local idx = map.slot_map[name]
-        if idx then
-            padded[idx] = level
-        else
-            printc("yellow", "[sc.lua] mix: unknown gain slot '" .. tostring(name)
-                .. "' -- known: " .. table.concat(M.slot_names(), ", "))
-        end
-    end
-
-    return padded
-end
-
---- A generated ~stages render def, by name, or nil after saying why. The
---- map's `stages` section is what buildStages built. (Send defs are not in it:
---- they are generated from ~sends -- see M.send.)
+--- A render def (a pan body built in ~synths: panLinear, panRing, panVbap or
+--- hoaEncode), by name, or nil after saying why. The map knows it as a def with
+--- both an `in_widths` entry (it reads a chain bus) and an `out_widths` entry.
+--- (Send defs read a chain bus too, but are named by M.send, never here.)
 local function stage_info(fn, def)
     local map = load_send_map()
     if not map then return nil end
-    local info = (map.stages or {})[def]
-    if not info or info.stage ~= "render" then
+    local in_w = (map.in_widths or {})[def]
+    local out_w = (map.out_widths or {})[def]
+    if in_w == nil or out_w == nil then
         local known = {}
-        for name, st in pairs(map.stages or {}) do
-            if st.stage == "render" then known[#known + 1] = name end
+        for name in pairs(map.in_widths or {}) do
+            if (map.out_widths or {})[name] ~= nil
+                and not name:match("^send") then
+                known[#known + 1] = name
+            end
         end
         table.sort(known)
         printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' is not a "
-            .. "render stage in ~stages. Known: " .. table.concat(known, ", "))
+            .. "render def in ~synths (a pan body: panLinear, panRing, panVbap, "
+            .. "hoaEncode). Known: " .. table.concat(known, ", "))
         return nil
     end
-    return info, map
+    return { in_chans = in_w, out_chans = out_w }, map
 end
 
 -- A render stage at width N has N scalar controls `pos`, `pos2`, ... (not one
@@ -2166,19 +2127,6 @@ finish_send_stages = function(stages, reads)
     return defs
 end
 
---- The gain-slot names, in outAmpBuf index order.
-function M.slot_names()
-    local map = load_send_map()
-    if not map then return {} end
-
-    local names = {}
-    for name, idx in pairs(map.slot_map) do names[idx] = name end
-    -- pairs() gives no order and a gap would leave a hole, so walk the count.
-    local out = {}
-    for i = 1, map.total_slots do out[#out + 1] = names[i] or "?" end
-    return out
-end
-
 --- A persistent node declared in the boot script's ~nodes, by name:
 --- `sc_lib.node("bformatReverb").id`. Also carries `def` and `reads`.
 ---
@@ -2216,10 +2164,8 @@ end
 --
 --   in         the destination's bus. Defaults to -1, "not connected", which
 --              reads as silence rather than as hardware output 0.
---   gainSlot   the destination's position in ~sends -- inAmpBuf's index space,
---              which is NOT the gain-slot space sc_lib.mix{} builds for
---              outAmpBuf. Two different orders; using the wrong one lands the
---              level on another bus with no error.
+--   gainSlot   the destination's position in ~sends -- inAmpBuf's index space.
+--              The wrong index lands the level on another bus with no error.
 --   inAmpBuf   the level vector itself, one entry per ~sends destination.
 --
 -- LEVELS ARE REQUIRED, not defaulted to 1.0. The server side says an unset
@@ -2379,7 +2325,7 @@ end
                     amp  = sc_lib.param{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
                 },
             },
-            outAmpBuf = sc_lib.mix{ main = 1.0, reverb = 0.5 },
+            amp = 0.5,
         }
     })
 
@@ -2406,7 +2352,7 @@ end
     --    vectors that are not breakpoint pairs (routing mixes, lookup tables).
     sc_lib.spawn(output, {
         def  = "granubuf",
-        args = { outAmpBuf = sc_lib.mix{ main = 1, reverb = 0.25 } }
+        args = { inAmpBuf = { 1, 0.25 } }
     })
 
     -- 6. Buffers larger than a pool slot (128 frames) still go through
@@ -2422,7 +2368,7 @@ end
     --    there is no second copy of the def name to keep in sync. It prints
     --    where each param's value actually comes from and counts the ones that
     --    will be silent -- an unset phrase param reading the null buffer, or a
-    --    forgotten outAmpBuf, which routes the voice nowhere at all.
+    --    forgotten inAmpBuf, which leaves a reader hearing nothing.
     local params = { def = "noiseSynth", args = { dur = 5, ampEnv = p } }
     sc_lib.describe(params)
     sc_lib.spawn(output, params)

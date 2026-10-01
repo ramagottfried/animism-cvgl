@@ -125,7 +125,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- FAN-OUT. Both effects name the same source with `from`, so they read
         -- ONE bus -- In.ar does not consume it, and a second bus would only
         -- carry an identical copy. The two share the `chainOut` gain slot but
-        -- have their own outAmpBuf buffers, so their levels and pans differ.
+        -- are separate nodes, so their levels and pans differ.
         --
         -- One driver, `drv`, clocks both leaves, so they are matched by construction
         -- and it ends the chain when their 2.4 s runs out.

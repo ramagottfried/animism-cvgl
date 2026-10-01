@@ -1,296 +1,229 @@
 /*
 ============================================================================
-The modular-routing RENDER STAGE, checked against a real server. See SCLIB's
-docs/modular-routing-plan.md. A ported body (synths/sine.scd) writes its raw
-signal to its own `\out` bus; placement is a separate generated render stage
-(~serverFramework.buildStages). The OLD path (a body offering
-`( render: ( sig:, pos: ) )`, placed by routeRenders) is kept alive here
-as a test-local reference body `sineRef`, and the two are nulled against each
-other. Nothing under SCLIB is edited: a failing null is a report against the
-framework, not something to loosen.
+The modular-routing RENDER STAGE, checked against a real server. A body
+(synths/sine.scd) offers its raw signal as `out:`, which is one write to its own
+`\out` bus; PLACEMENT is a pan body (synths/panLinear.scd, panVbap.scd,
+hoaEncode.scd) built per geometry from a ~synths entry and chained after it,
+reading the private bus through `in` and writing `out`. There is no generated
+stage and no `render:` offer any more (see test_pan_methods.scd for the
+removed-form errors). docs/modular-routing-plan.md, docs/panlib-removal-plan.md.
+
+This file runs the CHAIN with a real signal and nulls the output against the
+math -- not a structure check. The source is a 300 Hz sine, recorded off its own
+bus; the pan output is recorded off the destination bus; both land in one
+group in node order, so a sample of one lines up with the same sample of the
+other and the expected output is exactly  gain * source  per channel.
 
 Sections:
-  1. static null at several azimuths (0, 45, -120, 180 deg): sine -> t_rHoa1
-     vs sineRef (old path, hoa order 3), all 16 channels. Also asserts the new
-     output is not silent (peak on W > 0.05), so two silences cannot null.
-  2. full voice chain: driver -> phrase(freq 300->600) -> phrase(amp) ->
-     sine -> t_rHoa1 (pos 30), against sineRef mapped to the SAME phrase
-     buses. Identical inputs, so the residual is float noise even swept.
-  3. width 2: one 2-ch source through t_rHoa2 with pos [a, b] vs the two mono
-     signals each through their own t_rHoa1 at a and b, summing into one bus.
-  4. silent by default: a render stage fed a live `in` but with `out` left at
-     its default -1 writes nothing to hardware buses 0..1.
+  1. static: sine -> panLinear / panVbap on an 8-ring and hoaEncode order 3, at
+     several positions; every output channel nulls against (gain * source),
+     residual <= 1e-4, with the gains from the law, and not silent.
+  2. a SWEPT position: panLinear's `pos` mapped (/n_mapa) onto an audio-rate
+     ramp 0 -> 45 degrees; channel 0 must be source * (1 - ramp/45) and channel
+     1 source * ramp/45 sample by sample -- placement follows a modulation bus.
+  3. width 2: a 2-channel source through a 2-input panLinear at pos / pos2 equals
+     the two mono placements summed.
+  4. silent by default: a pan stage fed a live `in` but with `out` left at its
+     default -1 writes nothing to hardware buses 0..1; and one with `in` unset
+     is silent on its (wired) output.
 ============================================================================
 */
 
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(thisProcess.nowExecutingPath.dirname +/+ "lib/panprobe.scd").load;
 
 s.options.numAudioBusChannels = 1024;
+s.options.numOutputBusChannels = 8;
+s.options.memSize = 8192 * 32;
 s.options.maxNodes = 4096;
 
 s.waitForBoot({
     fork {
-        var sclib = "/Users/rgottfri/Documents/SuperCollider/";
-        var atomically, mkCurve, startRec, fetchRec, bestResidual, sr;
-        var gainBuf, refBus, newBus, cmpBus;
+        var sr, rec, residual, peak, azims = [0, 45, 90, 135, 180, 225, 270, 315];
+        var srcBus, outBus, dur = 0.3, frames;
+        var linGains, vbapGains;
 
-        (sclib ++ "lib/PanLib.scd").load;
-        (sclib ++ "lib/PhraseLib.scd").load;
-        (sclib ++ "lib/ServerFramework.scd").load;
-        1.0.wait;
-        (sclib ++ "synths/phraseDriver.scd").load;
-        (sclib ++ "synths/phrase.scd").load;
-        (sclib ++ "synths/sine.scd").load;
-
+        ~ppInit.(( main: ( chans: 8, azim: azims ) ));
+        ~ppBuild.([
+            ( name: \sine,    def: \sine,      inChans: 1 ),
+            ( name: \lin8,    def: \panLinear, inChans: 1, speakers: \main ),
+            ( name: \lin8x2,  def: \panLinear, inChans: 2, speakers: \main ),
+            ( name: \vb8,     def: \panVbap,   inChans: 1, speakers: \main ),
+            ( name: \hoa3,    def: \hoaEncode, inChans: 1, order: 3 ) ]);
         sr = s.sampleRate;
+        frames = (dur * sr).round.asInteger;
 
-        atomically = { |func| s.makeBundle(nil, func) };
-
-        mkCurve = { |xs, ys|
-            var xb = Buffer.sendCollection(s, xs ++ [-1], 1);
-            var yb = Buffer.sendCollection(s, ys, 1);
-            s.sync;
-            (x: xb, y: yb)
+        // One recorder per width: records `bus` (width channels) for the buffer's length.
+        [1, 2, 8, 16].do { |w|
+            SynthDef(("t_rec" ++ w).asSymbol, { |bus = 0, bufnum = 0|
+                RecordBuf.ar(In.ar(bus, w), bufnum, loop: 0, doneAction: 2);
+            }).add;
         };
-
-        // Records ONE bus of `width` channels into a `width`-channel buffer.
-        startRec = { |bus, width, frames|
-            var buf = Buffer.alloc(s, frames, width);
-            s.sync;
-            (buf: buf, bus: bus, width: width)
-        };
-        // Returns an array of `width` channel arrays. Call inside atomically.
-        // (spawn: returns the recorder synth)
-        fetchRec = { |rec, synth|
-            var arr = nil;
-            synth.free;
-            rec.buf.loadToFloatArray(action: { |a| arr = a });
-            while { arr.isNil } { 0.05.wait };
-            rec.buf.free;
-            arr.clump(rec.width).flop.collect(_.as(Array))
-        };
-
-        // Max abs difference over ALL channels, best of shifts -1, 0, 1.
-        bestResidual = { |a, b|
-            var res = [-1, 0, 1].collect { |shift|
-                var m = 0;
-                a.size.do { |ch|
-                    var x = a[ch], y = b[ch];
-                    var n = x.size - shift.abs;
-                    var xs = if(shift >= 0) { x[shift..] } { x[..(x.size - 1 + shift)] };
-                    var ys = if(shift >= 0) { y[..(y.size - 1 - shift)] } { y[shift.neg..] };
-                    n.do { |i| m = max(m, (xs[i] - ys[i]).abs) };
-                };
-                m
-            };
-            (best: res.minItem, all: res)
-        };
-
-        // ------------------------------------------------------------------
-        // Setup
-        // ------------------------------------------------------------------
-        gainBuf = Buffer.sendCollection(s, [1.0], 1);
-        refBus = Bus.audio(s, 16);
-        newBus = Bus.audio(s, 16);
-        cmpBus = Bus.audio(s, 16);
-
-        ~speakers = ();
-        ~sends = [ (name: \hoaRef, bus: refBus.index, chans: 16) ];
-        ~renders = ( t_sineRef: [ (name: \h, method: \hoa, order: 3, to: \hoaRef) ] );
-
-        // Test-local reference body: the pre-port sine offer, exactly.
-        ~synthBodies[\sineRef] = { |inChans|
-            var freq = \freq.ar(440);
-            var hz = Select.ar(\freq_mode.kr(0), [freq, freq.midicps]);
-            var env = EnvGen.ar(Env.asr(0.001, 1, 0.01), \gate.kr(1), doneAction: 2);
-            var sig = SinOsc.ar(hz) * \amp.ar(0.1) * env;
-            ~synthOutputWrapper.value(( render: ( sig: sig, pos: \pan.kr(0).lag(0.01) ) ));
-        };
-        SynthDef(\t_sineRef, { ~synthBodies[\sineRef].value(1) }).add;
-        SynthDef(\t_sine, { ~synthBodies[\sine].value(1) }).add;
-
-        ~serverFramework.buildStages([
-            (name: \t_rHoa1, stage: \render, method: \hoa, order: 3, inChans: 1),
-            (name: \t_rHoa2, stage: \render, method: \hoa, order: 3, inChans: 2)
-        ], ~sends, ~speakers, []);
-
-        SynthDef(\t_driver, { ~synthBodies[\phraseDriver].value(1) }).add;
-        SynthDef(\t_phrase, { ~synthBodies[\phrase].value(1) }).add;
-
-        // A fixed two-channel source on a 2-ch private bus.
-        SynthDef(\t_src2, { |out = 0|
-            Out.ar(out, [SinOsc.ar(440) * 0.2, SinOsc.ar(660) * 0.2])
-        }).add;
-        // A fixed mono source, freq settable, for the section-3 reference.
-        SynthDef(\t_src1, { |out = 0, freq = 440|
-            Out.ar(out, SinOsc.ar(freq) * 0.2)
-        }).add;
-
-        SynthDef(\__rec, { |bufnum = 0, bus = 0, width = 16|
-            // width is fixed at 16 (hoa3); the 2-ch bus-0 check uses \__rec2.
-            RecordBuf.ar(In.ar(bus, 16), bufnum, loop: 0, doneAction: 0);
-            Silent.ar(1)
-        }).add;
-        SynthDef(\__recHw, { |bufnum = 0|
-            RecordBuf.ar(In.ar(0, 2), bufnum, loop: 0, doneAction: 0);
-            Silent.ar(1)
-        }).add;
         s.sync;
 
-        // ==================================================================
-        // 1. Static null at several azimuths
-        // ==================================================================
-        {
-            var dur = 0.4, frames = (dur * sr).round.asInteger;
-            [0, 45, -120, 180].do { |deg|
-                var priv = Bus.audio(s, 1);
-                var recNew = startRec.(newBus, 16, frames);
-                var recRef = startRec.(refBus, 16, frames);
-                var g, sNew, sRef, aNew, aRef, r;
-
-                atomically.({
-                    g = Group.new(s, \addToTail);
-                    Synth.new(\t_sine, [\freq, 440, \amp, 0.2, \out, priv.index],
-                        g, \addToTail);
-                    Synth.new(\t_rHoa1, [\in, priv.index, \pos, deg, \out, newBus.index],
-                        g, \addToTail);
-                    Synth.new(\t_sineRef, [\freq, 440, \amp, 0.2, \pan, deg,
-                        \outAmpBuf, gainBuf.bufnum], g, \addToTail);
-                    sNew = Synth.tail(s, \__rec, [\bufnum, recNew.buf.bufnum, \bus, newBus.index]);
-                    sRef = Synth.tail(s, \__rec, [\bufnum, recRef.buf.bufnum, \bus, refBus.index]);
-                });
-                (dur + 0.1).wait;
-                aNew = fetchRec.(recNew, sNew);
-                aRef = fetchRec.(recRef, sRef);
-                g.free;
-                s.sync;
-
-                r = bestResidual.(aNew, aRef);
-                ~note.("1. deg % residual: shifts -1/0/+1 = %; W peak new % ref %".format(
-                    deg, r[\all], aNew[0].abs.maxItem, aRef[0].abs.maxItem));
-                ~ok.("1. static null at % deg: 16-ch residual <= 1e-4".format(deg),
-                    r[\best] <= 1e-4, "residuals " ++ r[\all]);
-                ~ok.("1. static null at % deg: output not silent (W peak > 0.05)".format(deg),
-                    aNew[0].abs.maxItem > 0.05, "W peak " ++ aNew[0].abs.maxItem);
+        // Runs `spawn.(group)` (which creates the chain, in order, at the tail of
+        // the group) and records each [bus, width] in `specs` after it. Returns,
+        // per spec, an array of `width` channel arrays.
+        rec = { |specs, spawn|
+            var bufs = specs.collect { |sp| Buffer.alloc(s, frames, sp[1]) };
+            var g, arrs;
+            s.sync;
+            g = Group(1700, \addToTail);
+            s.sync;
+            s.makeBundle(nil, {
+                spawn.value(g);
+                specs.do { |sp, i|
+                    Synth(("t_rec" ++ sp[1]).asSymbol, [\bus, sp[0], \bufnum, bufs[i].bufnum],
+                        g, \addToTail) };
+            });
+            (dur + 0.3).wait;
+            arrs = bufs.collect { |b, i|
+                var a = nil;
+                b.loadToFloatArray(action: { |x| a = x });
+                while { a.isNil } { 0.05.wait };
+                a.clump(specs[i][1]).flop.collect(_.as(Array))
             };
-        }.value;
-
-        // ==================================================================
-        // 2. Full voice chain, swept freq
-        // ==================================================================
-        {
-            var dur = 0.9, frames = (dur * sr).round.asInteger;
-            var freqCurve = mkCurve.([0, 1], [300, 600]);
-            var ampCurve = mkCurve.([0, 0.2, 1], [0, 0.5, 0.2]);
-            var driverBus = Bus.audio(s, 1), freqBus = Bus.audio(s, 1), ampBus = Bus.audio(s, 1);
-            var priv = Bus.audio(s, 1);
-            var recNew = startRec.(newBus, 16, frames);
-            var recRef = startRec.(refBus, 16, frames);
-            var g, sNew, sRef, aNew, aRef, r;
-            var fB = Bus.new(\audio, freqBus.index, 1, s);
-            var aB = Bus.new(\audio, ampBus.index, 1, s);
-
-            atomically.({
-                g = Group.new(s, \addToTail);
-                Synth.new(\t_driver, [\dur, 1, \loop, 0, \offset, 0, \scale, 1,
-                    \doneAction, 0, \out, driverBus.index], g, \addToTail);
-                Synth.new(\t_phrase, [\in, driverBus.index, \loop, 0,
-                    \val_xBuf, freqCurve[\x].bufnum, \val_yBuf, freqCurve[\y].bufnum,
-                    \out, freqBus.index], g, \addToTail);
-                Synth.new(\t_phrase, [\in, driverBus.index, \loop, 0,
-                    \val_xBuf, ampCurve[\x].bufnum, \val_yBuf, ampCurve[\y].bufnum,
-                    \out, ampBus.index], g, \addToTail);
-                Synth.new(\t_sine, [\gate, 1, \out, priv.index], g, \addToTail)
-                    .map(\freq, fB, \amp, aB);
-                Synth.new(\t_rHoa1, [\in, priv.index, \pos, 30, \out, newBus.index],
-                    g, \addToTail);
-                Synth.new(\t_sineRef, [\gate, 1, \pan, 30, \outAmpBuf, gainBuf.bufnum],
-                    g, \addToTail).map(\freq, fB, \amp, aB);
-                sNew = Synth.tail(s, \__rec, [\bufnum, recNew.buf.bufnum, \bus, newBus.index]);
-                sRef = Synth.tail(s, \__rec, [\bufnum, recRef.buf.bufnum, \bus, refBus.index]);
-            });
-            (dur + 0.1).wait;
-            aNew = fetchRec.(recNew, sNew);
-            aRef = fetchRec.(recRef, sRef);
-            g.free;
+            g.free; bufs.do(_.free);
             s.sync;
+            arrs
+        };
+        // max |a - b| over every sample of every channel
+        residual = { |a, b, from = 0|
+            var m = 0;
+            a.size.do { |ch| (a[ch].size - from).do { |j|
+                var i = j + from; m = max(m, (a[ch][i] - b[ch][i]).abs) } };
+            m
+        };
+        peak = { |a| a.collect { |ch| ch.abs.maxItem }.maxItem };
 
-            r = bestResidual.(aNew, aRef);
-            ~note.("2. chain residual: shifts -1/0/+1 = %; W peak new %".format(
-                r[\all], aNew[0].abs.maxItem));
-            ~ok.("2. voice chain (swept freq) nulls vs mapped sineRef: residual <= 1e-4",
-                r[\best] <= 1e-4, "residuals " ++ r[\all]);
-            ~ok.("2. voice chain output not silent (W peak > 0.05)",
-                aNew[0].abs.maxItem > 0.05, "W peak " ++ aNew[0].abs.maxItem);
-        }.value;
+        linGains = { |deg| var p = deg * (8 / 360); 8.collect { |i| (1 - (p - i).abs).max(0) } };
+        // VBAP at a position between two ring speakers: centre of a pair is 1/sqrt(2) each
+        vbapGains = { |deg|
+            var g = 0 ! 8;
+            if(azims.includes(deg)) { g[azims.indexOf(deg)] = 1 } {
+                g[(deg / 45).floor.asInteger] = 0.5.sqrt;
+                g[((deg / 45).floor.asInteger + 1) % 8] = 0.5.sqrt };
+            g
+        };
 
-        // ==================================================================
-        // 3. Width 2
-        // ==================================================================
+        srcBus = Bus.audio(s, 1);
+        outBus = Bus.audio(s, 16);
+
+        // ------------------------------------------------------------------
+        // 0. The instrument: the recording of the source alone is a live sine
+        // ------------------------------------------------------------------
         {
-            var dur = 0.4, frames = (dur * sr).round.asInteger;
-            var a = 20, b = -100;
-            var priv2 = Bus.audio(s, 2), privA = Bus.audio(s, 1), privB = Bus.audio(s, 1);
-            var cmpNew = Bus.audio(s, 16), cmpRef = Bus.audio(s, 16);
-            var recNew = startRec.(cmpNew, 16, frames);
-            var recRef = startRec.(cmpRef, 16, frames);
-            var g, sNew, sRef, aNew, aRef, r;
-
-            atomically.({
-                g = Group.new(s, \addToTail);
-                Synth.new(\t_src2, [\out, priv2.index], g, \addToTail);
-                Synth.new(\t_rHoa2, [\in, priv2.index, \pos, a, \pos2, b, \out, cmpNew.index],
-                    g, \addToTail);
-                Synth.new(\t_src1, [\freq, 440, \out, privA.index], g, \addToTail);
-                Synth.new(\t_src1, [\freq, 660, \out, privB.index], g, \addToTail);
-                Synth.new(\t_rHoa1, [\in, privA.index, \pos, a, \out, cmpRef.index],
-                    g, \addToTail);
-                Synth.new(\t_rHoa1, [\in, privB.index, \pos, b, \out, cmpRef.index],
-                    g, \addToTail);
-                sNew = Synth.tail(s, \__rec, [\bufnum, recNew.buf.bufnum, \bus, cmpNew.index]);
-                sRef = Synth.tail(s, \__rec, [\bufnum, recRef.buf.bufnum, \bus, cmpRef.index]);
-            });
-            (dur + 0.1).wait;
-            aNew = fetchRec.(recNew, sNew);
-            aRef = fetchRec.(recRef, sRef);
-            g.free;
-            s.sync;
-
-            r = bestResidual.(aNew, aRef);
-            ~note.("3. width-2 residual: shifts -1/0/+1 = %; W peak new %".format(
-                r[\all], aNew[0].abs.maxItem));
-            ~ok.("3. t_rHoa2 [a,b] nulls vs two t_rHoa1 summed: residual <= 1e-4",
-                r[\best] <= 1e-4, "residuals " ++ r[\all]);
-            ~ok.("3. width-2 output not silent (W peak > 0.05)",
-                aNew[0].abs.maxItem > 0.05, "W peak " ++ aNew[0].abs.maxItem);
+            var a = rec.([[srcBus.index, 1]], { |g|
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail) });
+            ~ok.("the source alone records as a 300 Hz sine of amplitude 0.5 (peak 0.45..0.5)",
+                peak.(a[0]) > 0.45 and: { peak.(a[0]) <= 0.5001 }, "peak " ++ peak.(a[0]));
         }.value;
 
-        // ==================================================================
-        // 4. Silent by default: `out` unset -> nothing on hardware buses
-        // ==================================================================
+        // ------------------------------------------------------------------
+        // 1. Static placement: output == gain * source, channel by channel
+        // ------------------------------------------------------------------
+        [[\lin8, 45, linGains.(45), 8], [\lin8, 22.5, linGains.(22.5), 8],
+         [\lin8, 100, linGains.(100), 8], [\vb8, 90, vbapGains.(90), 8],
+         [\vb8, 22.5, vbapGains.(22.5), 8]].do { |c|
+            var def = c[0], deg = c[1], gains = c[2], w = c[3], a, want, skip;
+            a = rec.([[srcBus.index, 1], [outBus.index, w]], { |g|
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
+                Synth(def, [\in, srcBus.index, \out, outBus.index, \pos, deg], g, \addToTail) });
+            want = gains.collect { |gn| a[0][0] * gn };
+            // VBAP.ar ramps its gains in from zero over the first blocks, so the
+            // sample-exact null is taken after the first 100 ms there; the
+            // placement laws without a smoother null from sample 0.
+            skip = if(def == \vb8) { (0.1 * sr).asInteger } { 0 };
+            ~ok.(def ++ " pos " ++ deg ++ ": every channel nulls against gain * source"
+                ++ " (residual <= 1e-4 from sample " ++ skip ++ ", gains "
+                ++ gains.round(1e-3) ++ ")",
+                residual.(a[1], want, skip) <= 1e-4, "residual " ++ residual.(a[1], want, skip));
+            ~ok.("...and the output is not silent", peak.(a[1]) > 0.1, "peak " ++ peak.(a[1]));
+        };
         {
-            var dur = 0.3, frames = (dur * sr).round.asInteger;
-            var priv = Bus.audio(s, 1);
-            var buf = Buffer.alloc(s, frames, 2);
-            var g, sRec, arr, peak;
-            s.sync;
-            atomically.({
-                g = Group.new(s, \addToTail);
-                Synth.new(\t_src1, [\freq, 440, \out, priv.index], g, \addToTail);
-                Synth.new(\t_rHoa1, [\in, priv.index, \pos, 45], g, \addToTail); // no \out
-                sRec = Synth.tail(s, \__recHw, [\bufnum, buf.bufnum]);
-            });
-            (dur + 0.1).wait;
-            arr = nil;
-            sRec.free;
-            buf.loadToFloatArray(action: { |x| arr = x });
-            while { arr.isNil } { 0.05.wait };
-            g.free;
-            peak = arr.abs.maxItem;
-            ~ok.("4. render stage with out unset writes nothing to buses 0..1 (peak " ++ peak ++ ")",
-                peak == 0, "peak " ++ peak);
+            // hoaEncode order 3 at 90 deg: W = 1, Y = sqrt(3), Z = 0, X = 0 (ATK, N3D)
+            var a = rec.([[srcBus.index, 1], [outBus.index, 16]], { |g|
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
+                Synth(\hoa3, [\in, srcBus.index, \out, outBus.index, \pos, 90], g, \addToTail) });
+            ~ok.("hoaEncode order 3 pos 90: W = source and Y = sqrt(3) * source (nulls <= 1e-4)",
+                residual.([a[1][0], a[1][1]],
+                    [a[0][0], a[0][0] * 3.sqrt]) <= 1e-4,
+                "residual " ++ residual.([a[1][0], a[1][1]], [a[0][0], a[0][0] * 3.sqrt]));
+            ~ok.("...and X (channel 3) and Z (channel 2) are silent",
+                peak.([a[1][2], a[1][3]]) <= 1e-4, "peak " ++ peak.([a[1][2], a[1][3]]));
         }.value;
 
-        ~report.("render_stage", 13);
+        // ------------------------------------------------------------------
+        // 2. A swept position: pos mapped onto an audio-rate ramp 0 -> 45 deg
+        // ------------------------------------------------------------------
+        {
+            var rampBus = Bus.audio(s, 1), a, want0, want1;
+            SynthDef(\t_ramp, { |out = 0| Out.ar(out, Line.ar(0, 45, 0.25, doneAction: 0)) }).add;
+            s.sync;
+            a = rec.([[srcBus.index, 1], [outBus.index, 8], [rampBus.index, 1]], { |g|
+                var p;
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
+                Synth(\t_ramp, [\out, rampBus.index], g, \addToTail);
+                p = Synth(\lin8, [\in, srcBus.index, \out, outBus.index], g, \addToTail);
+                s.sendMsg("/n_mapa", p.nodeID, "pos", rampBus.index);
+            });
+            // expected from the RECORDED ramp: ch0 = src (1 - r/45), ch1 = src r/45
+            want0 = a[0][0].collect { |x, i| x * (1 - (a[2][0][i] / 45)) };
+            want1 = a[0][0].collect { |x, i| x * (a[2][0][i] / 45) };
+            ~ok.("the ramp itself sweeps 0 -> ~45 over the recording",
+                a[2][0][frames - 1] > 40 and: { a[2][0][10] < 1 },
+                "ends at " ++ a[2][0][frames - 1]);
+            ~ok.("swept pos: channel 0 follows source * (1 - ramp/45), residual <= 1e-4",
+                residual.([a[1][0]], [want0]) <= 1e-4, "residual " ++ residual.([a[1][0]], [want0]));
+            ~ok.("...and channel 1 follows source * ramp/45, residual <= 1e-4",
+                residual.([a[1][1]], [want1]) <= 1e-4, "residual " ++ residual.([a[1][1]], [want1]));
+            ~ok.("...and channels 2-7 stay silent through the whole sweep",
+                peak.(a[1][2..7]) <= 1e-4, "peak " ++ peak.(a[1][2..7]));
+            rampBus.free;
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 3. Width 2: one 2-channel source, a 2-input pan, pos and pos2
+        // ------------------------------------------------------------------
+        {
+            var priv2 = Bus.audio(s, 2), a, want;
+            SynthDef(\t_two, { |out = 0|
+                Out.ar(out, [SinOsc.ar(300, 0, 0.5), SinOsc.ar(450, 0, 0.25)]) }).add;
+            s.sync;
+            a = rec.([[priv2.index, 2], [outBus.index, 8]], { |g|
+                Synth(\t_two, [\out, priv2.index], g, \addToTail);
+                Synth(\lin8x2, [\in, priv2.index, \out, outBus.index,
+                    \pos, 45, \pos2, 225], g, \addToTail) });
+            // input 0 on channel 1 (45 deg), input 1 on channel 5 (225 deg)
+            want = 8.collect { |ch| case { ch == 1 } { a[0][0] } { ch == 5 } { a[0][1] }
+                { 0 ! frames } };
+            ~ok.("width 2: pos puts input 0 on channel 1 and pos2 input 1 on channel 5,"
+                ++ " everything else silent (residual <= 1e-4)",
+                residual.(a[1], want) <= 1e-4, "residual " ++ residual.(a[1], want));
+            ~ok.("...and neither is silent", peak.([a[1][1], a[1][5]]) > 0.1);
+            priv2.free;
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 4. Silent by default: unwired ends read and write nothing
+        // ------------------------------------------------------------------
+        {
+            var a, b;
+            // `out` left at -1, `in` live: nothing may reach hardware buses 0..1
+            a = rec.([[0, 2]], { |g|
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
+                Synth(\lin8, [\in, srcBus.index, \pos, 0], g, \addToTail) });
+            ~ok.("a pan stage with `out` unset writes nothing to buses 0..1 (peak "
+                ++ peak.(a[0]) ++ ")", peak.(a[0]) == 0);
+            // `in` left at -1, `out` wired: the destination stays silent
+            b = rec.([[outBus.index, 8]], { |g|
+                Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
+                Synth(\lin8, [\out, outBus.index, \pos, 0], g, \addToTail) });
+            ~ok.("a pan stage with `in` unset is silent on its wired output (peak "
+                ++ peak.(b[0]) ++ ")", peak.(b[0]) == 0);
+        }.value;
+
+        ~ok.("scsynth survived the whole suite", s.serverRunning);
+        ~report.("render_stage", 22);
     };
 });

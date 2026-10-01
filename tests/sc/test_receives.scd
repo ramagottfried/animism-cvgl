@@ -50,7 +50,6 @@ s.waitForBoot({
     fork {
         var n = 0, sends, speakers, width, readErr, ctlDefault;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
         0.2.wait;
 
@@ -127,7 +126,7 @@ s.waitForBoot({
 
         {
             var deflt = ctlDefault.({ ( streams: 1, chans: 2 ) }, \inAmpBuf);
-            ~ok.("inAmpBuf defaults to bufnum 0, as outAmpBuf does",
+            ~ok.("inAmpBuf defaults to bufnum 0, the zeroed null buffer",
                 deflt == 0,
                 "a reader declares its levels where it is started, rather than"
                 ++ " having them defaulted into existence here. got " ++ deflt);
@@ -257,7 +256,7 @@ s.waitForBoot({
                 fxB: ( group: \fx, def: \__generic, id: 9101,
                        reads: [ \ambi ],   in: ( ambi: 0.5 ) )
             );
-            synths = ~serverFramework.startNodes(s, nodes, sends, (), ( fx: 1 ));
+            synths = ~serverFramework.startNodes(s, nodes, sends, ( fx: 1 ));
             // startPersistentSynth sends its /s_new in a bundle 0.2s ahead, and
             // s.sync does not wait for a scheduled bundle -- a /s_get before the
             // node exists is answered by nothing at all.
@@ -318,7 +317,7 @@ s.waitForBoot({
                 ~serverFramework.startNodes(s,
                     ( fxE: ( group: \fx, def: \__wide, id: 9104,
                              reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
-                    sends, (), ( fx: 1 ));
+                    sends, ( fx: 1 ));
             } { |e| tooWide = e.errorString };
             ~ok.("a destination NARROWER than the def reads",
                 tooWide.asString.contains("run into whatever"),
@@ -329,7 +328,7 @@ s.waitForBoot({
                 ~serverFramework.startNodes(s,
                     ( fxF: ( group: \fx, def: \__two, id: 9105,
                              reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
-                    sends, (), ( fx: 1 ));
+                    sends, ( fx: 1 ));
             } { |e| wrongCount = e.errorString };
             ~ok.("one name for a def that reads two sources",
                 wrongCount.asString.contains("Every source needs one"),
@@ -340,7 +339,7 @@ s.waitForBoot({
                 ~serverFramework.startNodes(s,
                     ( fxG: ( group: \fx, def: \__private, id: 9106,
                              reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
-                    sends, (), ( fx: 1 ));
+                    sends, ( fx: 1 ));
             } { |e| readsNothing = e.errorString };
             ~ok.("a `reads:` on a def that reads a private bus",
                 readsNothing.asString.contains("no ~sends destination"),
@@ -355,7 +354,7 @@ s.waitForBoot({
                 ~serverFramework.startNodes(s,
                     ( fxC: ( group: \fx, def: \__generic, id: 9102,
                              reads: [ \nowhere ], in: ( reverb: 1.0 ) ) ),
-                    sends, (), ( fx: 1 ));
+                    sends, ( fx: 1 ));
             } { |e| badName = e.errorString };
             ~ok.("a `reads:` name that is not a ~sends destination",
                 badName.asString.contains("not a ~sends"), badName.asString);
@@ -364,7 +363,7 @@ s.waitForBoot({
                 ~serverFramework.startNodes(s,
                     ( fxD: ( group: \fx, def: \__generic, id: 9103,
                              reads: [ \reverb ], in: ( ambi: 1.0 ) ) ),
-                    sends, (), ( fx: 1 ));
+                    sends, ( fx: 1 ));
             } { |e| noLevel = e.errorString };
             ~ok.("a `reads:` name with no `in:` level -- a THROW, not a warning",
                 noLevel.asString.contains("SILENCE"),

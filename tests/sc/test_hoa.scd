@@ -1,292 +1,185 @@
 /*
 ============================================================================
-Ambisonics end to end: an ambisonic ~sends destination -> ~panLib.hoa.encode -> its bus ->
-~panLib.hoa.buildDecoders -> ~panLib.hoa.decode -> speaker feeds.
+Ambisonics as BODIES: synths/hoaEncode.scd -> B-format bus -> a def built by
+the decoder handler (~speakerLib.hoa.buildDecoders, from synths/hoaDecode.scd)
+-> speaker bus. Real audio, measured on the buses.
 
-Its own file, like test_vbap.scd, so an ATK failure costs this suite only.
+Its own file so an ATK failure costs this suite only. NEEDS THE QUARK CLASS
+PATH -- run.sh passes -l ~/Documents/SuperCollider/config.yaml.
 
-REQUIRES THE QUARK CLASS PATH -- atk-sc3 is a quark, not an Extensions plugin,
-so a bare sclang reports every class here as "not defined". run.sh passes
--l ~/Documents/SuperCollider/config.yaml. ATK's startup warnings about missing
-kernels/matrices do not apply: those back the FOA file-based decoders, and this
-suite passing with both on screen is the evidence.
+The encoder is checked against the MATH of ATK's convention (ACN order, N3D
+normalisation, azimuth positive counter-clockwise, in degrees here):
 
-Section 0 validates the meter before anything is measured with it -- see
-test_vbap.scd for why that is not ceremony.
+    order 1:   [W, Y, Z, X] = [1, sqrt(3) sin(az), 0, sqrt(3) cos(az)]  (horizontal)
+    any order: for a plane wave the squared harmonics sum to (order + 1)^2
+               (the addition theorem for N3D), so 4 at order 1 and 16 at order 3.
+    inputs add: a 2-channel encode at pos / pos2 is the sum of two one-source
+               encodes, each at its own angle.
+
+The decoder is checked two ways, both independent of the UGen graph:
+    - the speaker feeds must equal  matrix . b  computed in the language from
+      the very HoaMatrixDecoder the def was built from and the B-format the
+      encoder actually put on the bus; and
+    - the speaker with the greatest energy must be the one nearest the encoded
+      direction (circular distance, computed here from the azimuth list).
+
+A source DC.ar makes every harmonic a constant, so a bus reads back exactly.
+Section 0 checks the meter on a known array first.
 ============================================================================
 */
 
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(thisProcess.nowExecutingPath.dirname +/+ "lib/panprobe.scd").load;
 
-s.options.numOutputBusChannels = 2;
+s.options.numOutputBusChannels = 8;
 s.options.memSize = 8192 * 32;
 
 s.waitForBoot({
     fork {
-        var n = 0, recRMS, live, loudest, gains, dirsDeg;
-        var speakers, ambi, fmt, busOf, decoders, spkDec, enc;
+        var r, msg, near, azims = [0, 45, 90, 135, 180, 225, 270, 315];
+        var feeds, check, mtx;
 
-        // Record a multichannel graph straight into a buffer and return per
-        // channel RMS. No Out.ar, no In.ar, no node ordering to get wrong.
-        recRMS = { |func, chans = 4, dur = 0.25|
-            var frames = (dur * s.sampleRate).ceil.asInteger;
-            var rbuf = Buffer.alloc(s, frames, chans);
-            var nm = ("__ht" ++ n).asSymbol, arr = nil, out;
-            n = n + 1;
-            s.sync;
-            SynthDef(nm, { RecordBuf.ar(func.value, rbuf.bufnum, loop: 0, doneAction: 2) }).add;
-            s.sync;
-            Synth(nm);
-            (dur + 0.35).wait;
-            if (s.serverRunning.not) { nil } {
-                rbuf.loadToFloatArray(action: { |d| arr = d });
-                while { arr.isNil } { 0.05.wait };
-                out = chans.collect { |ch|
-                    var sum = 0;
-                    frames.do { |f| var v = arr[(f * chans) + ch]; sum = sum + (v * v) };
-                    (sum / frames).sqrt
-                };
-                rbuf.free; s.sync;
-                out
-            }
+        near = { |name, got, want, tol = 2e-3|
+            ~ok.(name, ~ppNear.(got, want, tol),
+                "got " ++ got.round(1e-4).asString ++ " want " ++ want.round(1e-4).asString)
         };
-        live = { s.serverRunning };
-        loudest = { |g| if (g.isNil or: { g.sum < 1e-4 }) { -1 } { g.maxIndex } };
 
-        // ------------------------------------------------------------------
-        // 0. The instrument, checked in this run, through this exact path
-        // ------------------------------------------------------------------
-        gains = recRMS.value({ [DC.ar(0.1), DC.ar(0.2), DC.ar(0.4), DC.ar(0.8)] });
-        ~ok.("the measurement reads a known 4-channel DC array back exactly",
-            gains.notNil and: {
-                (gains - [0.1, 0.2, 0.4, 0.8]).abs.every { |d| d < 1e-3 }
-            },
-            "got " ++ gains);
+        ~ppInit.(( main: ( chans: 8, azim: azims ) ));
+        ~ppBuild.([
+            ( name: \enc1,  def: \hoaEncode, inChans: 1, order: 1 ),
+            ( name: \enc3,  def: \hoaEncode, inChans: 1, order: 3 ),
+            ( name: \enc3x2, def: \hoaEncode, inChans: 2, order: 3 ) ]);
 
-        // ------------------------------------------------------------------
-        // 1. The boot script's chain, built exactly as start_sc_server.scd does
-        // ------------------------------------------------------------------
-        dirsDeg = (0..7).collect { |i| i * 45 };   // 8-channel ring, spk0 at 0 deg
-        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
-        0.2.wait;
-
-        speakers = ( ring:   ( chans: 8, azim: dirsDeg ),
-                     stereo: ( chans: 2 ) );
-        // A ~sends destination is a WIDTH and nothing else. "Which order does
-        // this bus carry" is derived from that width, by orderFromChans -- the
-        // bus never declares it, because a width that is not (order+1)^2 was
-        // never B-format anyway.
-        ambi = [ ( name: \first, bus: 100, chans: 4 ),
-                 ( name: \third, bus: 200, chans: 16 ) ];
-        // The config an ENCODE takes is built from a ~renders entry's `order:`,
-        // not from the bus -- a ~sends destination is a width. Derived from that
-        // width here so the fixture cannot encode at an order the bus cannot
-        // hold, which is exactly the check routeRenders' adaptWidth performs.
-        fmt = { |n|
-            ( hoaOrder: ~panLib.hoa.orderFromChans(
-                ambi.detect { |d| d[\name] == n }[\chans], n) )
-        };
-        busOf = { |n| ambi.detect { |d| d[\name] == n } };
-        decoders = (
-            ringDec:   ( from: \first, speakers: \ring,   method: \modeMatch, id: 2010 ),
-            stereoDec: ( from: \first, speakers: \stereo, method: \panto,     id: 2011 )
-        );
-
-        ~eq.("4 harmonics is order 1",
-            ~panLib.hoa.orderFromChans(busOf.(\first)[\chans], \first), 1);
-        ~eq.("16 is order 3",
-            ~panLib.hoa.orderFromChans(busOf.(\third)[\chans], \third), 3);
-
-        ~ok.("buildDecoders returns one def name per entry",
-            ~panLib.hoa.buildDecoders(s, decoders, speakers, ambi).asArray.sort
-                == [\hoaDecode_ringDec, \hoaDecode_stereoDec],
-            "got " ++ decoders.keys);
+        ~sends = ~serverFramework.packSends([
+            ( name: \ambi1, bus: 120, chans: 4 ),
+            ( name: \ambi3, bus: 140, chans: 16 ),
+            ( name: \out8,  bus: 64,  chans: 8 ) ]);
+        ~decoders = (
+            d3: ( from: \ambi3, speakers: \main, to: \out8, method: \modeMatch, id: 2010 ),
+            d1: ( from: \ambi1, speakers: \main, to: \out8, method: \panto,     id: 2011,
+                orientation: \point ) );   // \flat (the default) straddles the front,
+                                           // so no speaker sits AT 0; panto ignores
+                                           // the azimuth list and derives its ring
+        ~speakerLib.hoa.buildDecoders(s, ~decoders, ~speakers, ~sends);
         s.sync;
 
-        ~ok.("...and each one compiled, with in/out/gain",
-            SynthDescLib.global[\hoaDecode_ringDec].notNil
-                and: { SynthDescLib.global[\hoaDecode_ringDec].controls
+        // ------------------------------------------------------------------
+        // 0. The instrument
+        // ------------------------------------------------------------------
+        {
+            var bus = Bus.audio(s, 4), src;
+            SynthDef(\__known, { |b| Out.ar(b, [DC.ar(0.1), DC.ar(0.2), DC.ar(0.4), DC.ar(0.8)]) }).add;
+            s.sync;
+            src = Synth(\__known, [\b, bus.index], 1700);
+            r = ~ppMeter.(bus.index, 4);
+            src.free; bus.free;
+            near.("the meter reads a known 4-channel DC array back exactly",
+                r, [0.1, 0.2, 0.4, 0.8], 1e-4);
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 1. hoaEncode alone: the B-format, against the math
+        // ------------------------------------------------------------------
+        r = ~ppLevels.(\enc1, [1], [\pos, 0], 4);
+        near.("order 1, pos 0 (straight ahead): [W Y Z X] = [1, 0, 0, sqrt(3)]",
+            r, [1, 0, 0, 3.sqrt]);
+        r = ~ppLevels.(\enc1, [1], [\pos, 90], 4);
+        near.("order 1, pos 90: [1, sqrt(3), 0, 0] -- ATK azimuth is counter-clockwise,"
+            ++ " and the speaker positions pass through the same convention",
+            r, [1, 3.sqrt, 0, 0]);
+        r = ~ppLevels.(\enc1, [1], [\pos, 30], 4);
+        near.("order 1, pos 30: sqrt(3) * [sin, cos] of 30 degrees",
+            r, [1, 3.sqrt * 30.degrad.sin, 0, 3.sqrt * 30.degrad.cos]);
+        r = ~ppLevels.(\enc3, [1], [\pos, 90], 16);
+        near.("order 3 is 16 wide, and its W, Y, Z, X at pos 90 are the order-1 values"
+            ++ " (the order-1 encode is a prefix of the order-3 one)",
+            r[0..3], [1, 3.sqrt, 0, 0]);
+        ~eq.("order 3: squared harmonics sum to (order+1)^2 = 16 at pos 90",
+            r.squared.sum, 16, 5e-3);
+        r = ~ppLevels.(\enc3, [1], [\pos, 33], 16);
+        ~eq.("...and at an arbitrary pos 33", r.squared.sum, 16, 5e-3);
+        r = ~ppLevels.(\enc1, [1], [\pos, 123], 4);
+        ~eq.("order 1: squared harmonics sum to 4", r.squared.sum, 4, 2e-3);
+        r = ~ppLevels.(\enc3x2, [1, 0.5], [\pos, 0, \pos2, 90], 16);
+        near.("a 2-input encode places each source at its own angle and sums them"
+            ++ " (W = 1.5; X = sqrt(3) from input 0; Y = 0.5 sqrt(3) from input 1)",
+            r[0..3], [1.5, 0.5 * 3.sqrt, 0, 3.sqrt]);
+
+        // ------------------------------------------------------------------
+        // 2. The round trip: order 3, a computed (modeMatch) decoder
+        // ------------------------------------------------------------------
+        mtx = ~decoders[\d3][\matrix];
+        ~ok.("buildDecoders resolved a matrix and left it on the entry",
+            mtx.isKindOf(HoaMatrixDecoder) and: { mtx.numChannels == 8 }
+                and: { mtx.numInputs == 16 });
+        ~ok.("...and built a def with the controls startDecoders drives",
+            SynthDescLib.global[\hoaDecode_d3].notNil
+                and: { SynthDescLib.global[\hoaDecode_d3].controls
                     .collect { |c| c.name }.asArray.sort == [\gain, \in, \out] });
 
-        spkDec = decoders[\ringDec];
-        ~ok.("the decode matrix is cached in the config, as the VBAP buffer is",
-            spkDec[\matrix].notNil
-                and: { ~panLib.hoa.decodeMatrix(spkDec, speakers, ambi)
-                    === spkDec[\matrix] });
-        ~eq.("...and it is as wide as the array it serves",
-            spkDec[\matrix].numChannels, 8);
-
-        ~ok.("\\panto needs no geometry, so a bare `channels` array still decodes",
-            decoders[\stereoDec][\matrix].notNil,
-            "~speakers[\\stereo] has no positions -- this is the kind that"
-            ++ " works for an array declared by width alone");
-
-        // ------------------------------------------------------------------
-        // 2. encode -- a mono source becomes B-format
-        // ------------------------------------------------------------------
-        enc = { |deg| ~panLib.hoa.encode(PinkNoise.ar(1), deg, fmt.(\first)) };
-
-        gains = recRMS.value({ enc.value(0) }, 4);
-        ~ok.("encoding produces 4 harmonics with signal in them",
-            gains.notNil and: { gains[0] > 0.01 },
-            "got " ++ (gains !? { gains.round(1e-3) }));
-        ~ok.("azimuth 0 puts energy in W and X, none in Y or Z",
-            gains.notNil and: {
-                (gains[1] < 1e-3) and: { gains[2] < 1e-3 } and: { gains[3] > 0.01 }
-            },
-            "ACN order is [W, Y, Z, X], NOT FuMa's [W, X, Y, Z]. got "
-            ++ (gains !? { gains.round(1e-3) }));
-
-        gains = recRMS.value({ ~panLib.hoa.encodeGains(0, fmt.(\first)) }, 4);
-        ~ok.("encodeGains is the same thing on a unit source -- granubuf's amps:",
-            gains.notNil and: { (gains[1] < 1e-3) } and: { gains[3] > 0.01 },
-            "got " ++ (gains !? { gains.round(1e-3) }));
+        feeds = { |m, b| m.matrix.asArray.collect { |row| (row * b).sum } };
+        [0, 45, 90, 135, 200, 330, 20, 30].do { |deg|
+            var res = ~ppHoa.(\enc3, [1], [\pos, deg], \hoaDecode_d3, 16, 8);
+            var want = feeds.(mtx, res[0]);
+            var near_i = ~ppNearest.(deg, azims);
+            near.("order 3 pos " ++ deg ++ ": speaker feeds equal matrix . B-format",
+                res[1], want, 2e-3);
+            ~eq.("...and the greatest energy is at speaker " ++ near_i
+                ++ ", the nearest to " ++ deg ++ " degrees",
+                res[1].squared.maxIndex, near_i);
+        };
+        r = ~ppHoa.(\enc3, [1], [\pos, 90], \hoaDecode_d3, 16, 8)[1];
+        ~ok.("order 3 pos 90: speaker 2 dominates -- at least 3x any other, and the"
+            ++ " opposite speaker (6) is far below it",
+            r[2] > (3 * (r.abs.copyRange(0, 1) ++ r.abs.copyRange(3, 7)).maxItem)
+                and: { r[6].abs < (0.25 * r[2]) },
+            "feeds " ++ r.round(1e-3));
 
         // ------------------------------------------------------------------
-        // 3. encode -> decode lands where it was asked to
+        // 3. Order 1, a different matrix (panto) off a different bus width
         // ------------------------------------------------------------------
-        // DEGREES, same sense as vbap: 0 ahead, positive clockwise (90 is RIGHT). This
-        // is what keeps a def interchangeable between ~panLib.vbap and
-        // ~panLib.hoa.encode without rewriting its cue values.
-        [0, 90, 180, -90].do { |deg|
-            var i = dirsDeg.indexOf(deg % 360);
-            ~eq.(("azimuth % decodes loudest on speaker %").format(deg, i),
-                loudest.value(recRMS.value({
-                    ~panLib.hoa.decode(enc.value(deg), spkDec) }, 8)),
-                i);
+        mtx = ~decoders[\d1][\matrix];
+        [0, 45, 90, 225, 300, 30].do { |deg|
+            var res = ~ppHoa.(\enc1, [1], [\pos, deg], \hoaDecode_d1, 4, 8);
+            var want = feeds.(mtx, res[0]);
+            var near_i = ~ppNearest.(deg, azims);
+            near.("order 1 pos " ++ deg ++ ": speaker feeds equal matrix . B-format",
+                res[1], want, 2e-3);
+            ~eq.("...greatest energy at speaker " ++ near_i, res[1].squared.maxIndex, near_i);
         };
 
-        gains = recRMS.value({ ~panLib.hoa.decode(enc.value(22.5), spkDec) }, 8);
-        ~ok.("a source between two speakers splits them evenly",
-            gains.notNil and: { (gains[0] - gains[1]).abs < 0.03 }
-                and: { gains[0] > 0.01 },
-            "got " ++ (gains !? { gains.round(1e-3) }));
-        ~ok.("...and first order still leaks to the opposite side",
-            gains.notNil and: { gains[4] > 1e-3 },
-            "unlike VBAP, which silences all but the two neighbours. got "
-            ++ (gains !? { gains.round(1e-3) }));
-
         // ------------------------------------------------------------------
-        // 4. one B-format, several decoders -- the reason decode is not per-synth
+        // 4. What the errors say
         // ------------------------------------------------------------------
-        gains = recRMS.value({
-            var bformat = enc.value(0);
-            ~panLib.hoa.decode(bformat, decoders[\stereoDec])
-                ++ ~panLib.hoa.decode(bformat, spkDec)[0..1]
-        }, 4);
-        ~ok.("a second decoder renders the same B-format independently",
-            gains.notNil and: { gains[0] > 0.01 } and: { gains[2] > 0.01 },
-            "a stereo monitor decode and the ring decode off one encode. got "
-            ++ (gains !? { gains.round(1e-3) }));
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \badEnc, def: \hoaEncode, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
+        ~ok.("a hoaEncode entry with no `order:` throws and says so",
+            msg.contains("no `order:`"), msg);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \badEnc2, def: \hoaEncode, inChans: 1, order: 1, speakers: \main )],
+            ~synthBodies, ~synthBodyMeta) });
+        ~ok.("`speakers:` on hoaEncode is rejected by params: (it takes order:)",
+            msg.contains("speakers") and: { msg.contains("hoaEncode") }
+                and: { msg.contains("order") }, msg);
+        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+            ( from: \ambi3, speakers: \main, matrixFile: "x.scd", method: \panto ),
+            ~speakers, ~sends) });
+        ~ok.("a decoder with BOTH matrixFile: and method: is refused",
+            msg.contains("matrixFile") and: { msg.contains("method") }, msg);
+        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+            ( from: \ambi3, speakers: \main, method: \bogus ), ~speakers, ~sends) });
+        ~ok.("an unknown decoder method lists the real ones",
+            msg.contains("bogus") and: { msg.contains("modeMatch") }, msg);
+        msg = ~ppErr.({ ~speakerLib.hoa.decodeMatrix(
+            ( from: \nowhere, speakers: \main ), ~speakers, ~sends) });
+        ~ok.("a decoder `from:` that is no ~sends destination lists the known ones",
+            msg.contains("nowhere") and: { msg.contains("ambi3") }, msg);
+        msg = ~ppErr.({ ~speakerLib.hoa.nHarm(( chans: 2 )) });
+        ~ok.("a width with no order says which key is missing", msg.contains("hoaOrder"), msg);
+        ~eq.("~hoaChans.(3) is 16 wide", ~hoaChans.(3), 16);
+        ~eq.("~hoaChans.(1) is 4 wide", ~hoaChans.(1), 4);
 
-        // ------------------------------------------------------------------
-        // 5. higher order -- measured against first order, on the SAME array
-        // ------------------------------------------------------------------
-        // Compared against order 1 on the SAME array, rather than against a
-        // threshold someone once read off this machine.
-        {
-            var dec3 = ( d: ( from: \third, speakers: \ring, method: \modeMatch, id: 2012 ) );
-            var g1, g3;
-            ~panLib.hoa.buildDecoders(s, dec3, speakers, ambi);
-            s.sync;
-
-            g1 = recRMS.value({ ~panLib.hoa.decode(enc.value(0), spkDec) }, 8);
-            g3 = recRMS.value({
-                ~panLib.hoa.decode(
-                    ~panLib.hoa.encode(PinkNoise.ar(1), 0, fmt.(\third)), dec3[\d])
-            }, 8);
-
-            ~ok.("order 3 encodes 16 harmonics and decodes to 8 speakers",
-                live.value and: { g3.notNil } and: { loudest.value(g3) == 0 },
-                "got " ++ (g3 !? { g3.round(1e-3) }));
-            ~ok.("...and the speaker OPPOSITE the source is quieter at order 3",
-                (g1.notNil and: { g3.notNil })
-                    and: { (g3[4] / g3[0]) < (g1[4] / g1[0]) },
-                "localisation sharpening with order. order1 "
-                ++ (g1 !? { g1.round(1e-3) })
-                ++ " order3 " ++ (g3 !? { g3.round(1e-3) }));
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 5b. decoder settings reach ATK, and radius adds the radial stage
-        // ------------------------------------------------------------------
-        {
-            var energy, plain, near, far, det;
-
-            // beamShape/match are ATK's, and different settings must produce
-            // different matrices -- otherwise the config keys are decorative
-            energy = ( from: \first, speakers: \ring, method: \modeMatch,
-                       beamShape: \energy, match: \energy );
-            ~panLib.hoa.decodeMatrix(energy, speakers, ambi);
-            ~ok.("beamShape/match reach the decoder design",
-                (energy[\matrix].matrix.asArray.flat
-                    - spkDec[\matrix].matrix.asArray.flat)
-                    .abs.sum > 1e-3,
-                "\energy/\energy must not produce \basic/\amp's matrix");
-
-            // radius is the radial half of the panning law: omitted, no filters.
-            // DETERMINISTIC source, not PinkNoise: recRMS gives each graph its
-            // own synth, so a noise source is a different realisation every
-            // call and the comparison measures its variance instead of the
-            // filter. NFC is strongly low-frequency, hence 60 Hz.
-            det = { |cfg| ~panLib.hoa.decode(
-                ~panLib.hoa.encode(SinOsc.ar(60), 0, fmt.(\first)), cfg) };
-            plain = recRMS.value({ det.value(spkDec) }, 8);
-            near = recRMS.value({
-                det.value(( matrix: spkDec[\matrix], radius: 0.5 )) }, 8);
-            far = recRMS.value({
-                det.value(( matrix: spkDec[\matrix], radius: AtkHoa.refRadius )) }, 8);
-
-            // exact pole/zero cancellation: FOS(1.0, -0.995247, 0.995247)
-            ~ok.("radius: refRadius is a no-op -- NFC from r to r is unity",
-                (plain.notNil and: { far.notNil })
-                    and: { (plain - far).abs.sum < 1e-4 },
-                "plain " ++ (plain !? { plain.round(1e-3) })
-                ++ " far " ++ (far !? { far.round(1e-3) }));
-            ~ok.("...and a different radius changes the speaker feeds",
-                (plain.notNil and: { near.notNil })
-                    and: { (plain - near).abs.sum > 1e-3 },
-                "HoaNFCtrl should be filtering the l>0 degrees. plain "
-                ++ (plain !? { plain.round(1e-3) })
-                ++ " near " ++ (near !? { near.round(1e-3) }));
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 6. errors name the fix
-        // ------------------------------------------------------------------
-        // SEQUENCED, not nested -- see the note above ~report in lib/harness.scd,
-        // and the expected count passed to ~report below.
-        {
-            var msg = { |f|
-                var out = "no error";
-                try { f.value } { |e| out = e.errorString };
-                out
-            };
-            var noOrder, notBuilt, noGeometry, badKind;
-
-            noOrder = msg.({ ~panLib.hoa.orderFromChans(7, \odd) });
-            ~ok.("a width that is no order at all says so",
-                noOrder.contains("not"),
-                "7 is not (order+1)^2 for any order. got " ++ noOrder);
-
-            notBuilt = msg.({ ~panLib.hoa.decode(nil, ( )) });
-            ~ok.("decoding before buildDecoders points at buildDecoders",
-                notBuilt.contains("buildDecoders"), notBuilt);
-
-            noGeometry = msg.({ ~panLib.hoa.decodeMatrix(
-                ( from: \first, speakers: \stereo, method: \modeMatch ),
-                speakers, ambi) });
-            ~ok.("a geometry-less array with a geometry-needing kind names \\panto",
-                noGeometry.contains("panto"), noGeometry);
-
-            badKind = msg.({ ~panLib.hoa.decodeMatrix(
-                ( from: \first, speakers: \ring, method: \bogus ),
-                speakers, ambi) });
-            ~ok.("an unknown kind lists the real ones",
-                badKind.contains("modeMatch"), badKind);
-        }.value;
-
-        ~ok.("scsynth survived the whole suite", live.value);
-        ~report.("hoa end to end", 28);
+        ~ok.("scsynth survived the whole suite", s.serverRunning);
+        ~report.("hoa encode/decode (bodies)", 49);
     };
 });

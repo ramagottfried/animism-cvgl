@@ -1,325 +1,236 @@
 /*
 ============================================================================
-What lib/PanLib.scd is allowed to assume about its panners.
+panLinear and panRing, as BODIES: a known `pos` puts signal on the expected
+channels at the expected gains.
 
-PanLib exposes panning two ways. `ring(sig, pos)` is the ordinary use -- signal
-in, numChans panned signals out. `ringGains(pos)` instead feeds DC.ar(1) through
-the SAME panner and uses the result AS AMPLITUDES, because GranuBuf applies its
-`amps:` array per grain inside the granulator, where a downstream panner cannot
-reach. That second use is only legitimate if the panner is a pure per-channel
-gain on its input -- section 3 is the assertion the granular path rests on.
+There is no panning library any more (lib/PanLib.scd was removed). Each method
+is a body file in the SuperCollider repo's synths/ -- panLinear.scd,
+panRing.scd -- built per geometry by a ~synths entry, e.g.
 
-Also pins the numbers PanLib's channel-index convention depends on: that
-orientation 0 puts pos 0 ON channel 0 (PanAz's own default of 0.5 does not),
-that the pos scale is 0..2 for a full circle, and that width < 2 leaves DEAD
-ZONES -- the one way to configure `ring` into silence.
+    ( name: \lin8, def: \panLinear, inChans: 1, speakers: \main )
 
-VBAP lives in its own file, test_vbap.scd, because it can take scsynth down and
-run.sh gives each file its own process. Section 6 here only checks the parts of
-VBAP that are safe from inside this suite.
+and these tests build them through the framework's real loadBodies /
+loadOrBuildSynths path, spawn  source -> body -> meter, and read the per-channel
+levels off the output bus (lib/panprobe.scd). The source is DC.ar, so a gain
+stage's output is a constant the meter reads back exactly. The expected numbers
+are DERIVED here from the math of each law, not copied from a run:
+
+    panLinear   triangular window, amplitude-preserving: pos is DEGREES, one
+                lap of the array is 360, so channel i sits at i * 360/n and the
+                gain is max(0, 1 - |pos * n/360 - i|). Does NOT wrap.
+    panRing     PanAz, orientation 0 (pos 0 ON channel 0), width 2: equal-power
+                over the two nearest channels -- cos/sin of the fractional
+                position * 90 degrees -- and it DOES wrap.
+
+Also: a 2-channel build places each input at its own pos/pos2; `pos` follows an
+audio-rate map (/n_mapa from an audio bus) because that is how cues map phrases
+onto it; and the removed forms of the old render design throw with their
+replacement. VBAP lives in test_vbap.scd (its own process -- it can take
+scsynth down).
 ============================================================================
 */
 
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(thisProcess.nowExecutingPath.dirname +/+ "lib/panprobe.scd").load;
 
-s.options.numOutputBusChannels = 2;
+s.options.numOutputBusChannels = 8;
+s.options.memSize = 8192 * 32;
 
 s.waitForBoot({
     fork {
-        var chans, sumSq, activeCount, n = 0;
+        var r, msg, ab, cb, writer, near, expectLin, expectRing;
+        var n8 = 8;
 
-        // Reads a multichannel .ar graph as numbers. Deliberately NOT the
-        // harness's ~render (mono only, one render per channel); this reads the
-        // whole array in one synth. Section 0 proves the instrument before any
-        // result measured with it is trusted -- an earlier version of this file
-        // used RunningMax and quietly reported 0.0 for a plain SinOsc.
-        chans = { |func, wait = 0.4|
-            var res = nil, name = ("__pan_probe_" ++ n).asSymbol;
-            n = n + 1;
-            SynthDef(name, {
-                SendReply.kr(Impulse.kr(30), '/panprobe', A2K.kr(func.value));
-            }).add;
-            s.sync;
-            OSCFunc({ |msg| res = msg[3..] }, '/panprobe').oneShot;
-            Synth(name);
-            wait.wait;
-            s.freeAll; s.sync; 0.1.wait;
-            res
+        near = { |name, got, want, tol = 1e-3|
+            ~ok.(name, ~ppNear.(got, want, tol),
+                "got " ++ got.asString ++ " want " ++ want.round(1e-4).asString)
         };
-        sumSq = { |g| g.squared.sum };
-        activeCount = { |g| g.count { |x| x.abs > 1e-4 } };
+        // Expected gains straight from each law, for an n-channel array.
+        expectLin = { |deg, n|
+            var p = deg * (n / 360);
+            n.collect { |i| (1 - (p - i).abs).max(0) }
+        };
+        expectRing = { |deg, n|
+            // equal-power over the two nearest; wraps. f in channel units.
+            var f = ((deg / 360) * n) % n;
+            var lo = f.floor.asInteger, frac = f - lo, g = 0 ! n;
+            g[lo % n] = (frac * 0.5pi).cos;
+            g[(lo + 1) % n] = g[(lo + 1) % n] + (frac * 0.5pi).sin;
+            g
+        };
+
+        ~ppInit.(( main: ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
+                   stereo: ( chans: 2 ) ));
+        ~ppBuild.([
+            ( name: \lin8,  def: \panLinear, inChans: 1, speakers: \main ),
+            ( name: \ring8, def: \panRing,   inChans: 1, speakers: \main ),
+            ( name: \lin8x2,  def: \panLinear, inChans: 2, speakers: \main ),
+            ( name: \ring8x2, def: \panRing,   inChans: 2, speakers: \main ),
+            ( name: \linSt,  def: \panLinear, inChans: 1, speakers: \stereo ),
+            ( name: \ringSt, def: \panRing,   inChans: 1, speakers: \stereo ) ]);
 
         // ------------------------------------------------------------------
-        // 0. The instrument itself
-        // ------------------------------------------------------------------
-        {
-            var known = chans.value({ [DC.ar(0.11), DC.ar(0.22), DC.ar(0.33)] });
-            ~ok.("probe reads a known 3-channel DC array back exactly",
-                known.notNil and: {
-                    (known - [0.11, 0.22, 0.33]).abs.every { |d| d < 1e-4 }
-                },
-                "got " ++ known);
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 0b. PanLib's language-side methods, against the real file.
-        //
-        // `linear` and `widen` are pure sclang -- they build arrays of numbers
-        // when handed numbers -- so they are checked directly rather than
-        // through a synth. This is the actual library, not a restatement of it.
-        // ------------------------------------------------------------------
-        {
-            var eqArr = { |name, got, want|
-                ~ok.(name,
-                    (got.size == want.size) and: {
-                        got.size.collect { |i| (got[i] - want[i]).abs < 1e-9 }
-                            .every { |b| b }
-                    },
-                    "got " ++ got.asString ++ " want " ++ want.asString)
-            };
-
-            "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
-            ~ok.("PanLib loads", ~panLib.notNil);
-
-            eqArr.value("linearGains centre of 2 channels", ~panLib.linearGains(0.5, ( chans: 2 )), [0.5, 0.5]);
-            eqArr.value("linear hard left", ~panLib.linearGains(0, ( chans: 2 )), [1.0, 0.0]);
-            eqArr.value("linear hard right", ~panLib.linearGains(1, ( chans: 2 )), [0.0, 1.0]);
-            eqArr.value("linear sits on channel 1 of 4",
-                ~panLib.linearGains(1, ( chans: 4 )), [0.0, 1.0, 0.0, 0.0]);
-            eqArr.value("linear does NOT wrap (that is what ring is for)",
-                ~panLib.linearGains(3.5, ( chans: 4 )), [0.0, 0.0, 0.0, 0.5]);
-
-            // widen: the mono / stereo / wide contract every SynthDef relies on
-            eqArr.value("widen of one mono source is just the pan",
-                ~panLib.widen([1.0], [0.5], { |s, p| ~panLib.linear(s, p, ( chans: 2 )) }),
-                [0.5, 0.5]);
-            eqArr.value("widen of a stereo pair at width 1.0 is hard L/R -- "
-                ++ "sineSlider's old behaviour, preserved by its default",
-                ~panLib.widen([1.0, 1.0], [0.5 - 0.5, 0.5 + 0.5],
-                    { |s, p| ~panLib.linear(s, p, ( chans: 2 )) }),
-                [1.0, 1.0]);
-            eqArr.value("widen narrows toward centre as width shrinks",
-                ~panLib.widen([1.0, 0.0], [0.4, 0.6],
-                    { |s, p| ~panLib.linear(s, p, ( chans: 2 )) }),
-                [0.6, 0.4]);
-
-            // SEQUENCED, not nested. Written as
-            //     ~ok.(name, { thatThrows; false }.try { true })
-            // these assertions can silently never run: sclang discards the
-            // pending ~ok frame when the throw happens deep enough inside an
-            // argument, and the suite gets shorter rather than redder. Two of
-            // the five below were doing exactly that. Full note above ~report
-            // in lib/harness.scd; ~report is given an expected count at the end
-            // of this file so a repeat is a FAIL rather than a quiet shrink.
-            {
-                var threw = { |f| { f.value; false }.try { true } };
-                var widenMismatch, encodeNoOrder, vbapNoConfig;
-                var vbapNoDirections, bareCount;
-
-                widenMismatch = threw.({
-                    ~panLib.widen([1.0, 1.0], [0.5], { |s, p| [s] }) });
-                ~ok.("widen rejects a position/signal count mismatch", widenMismatch);
-
-                // hoa.encode is implemented now (see test_hoa.scd); what is
-                // asserted here is that its config errors still name the fix
-                encodeNoOrder = threw.({ ~panLib.hoa.nHarm(( chans: 2 )) });
-                ~ok.("hoa rejects a config with no hoaOrder", encodeNoOrder);
-
-                vbapNoConfig = threw.({ ~panLib.vbapGains(0, nil) });
-                ~ok.("vbap without a speaker config says so instead of failing on nil",
-                    vbapNoConfig);
-
-                vbapNoDirections = threw.({ ~panLib.vbapBufnum(( chans: 2 )) });
-                ~ok.("a config without positions says so instead of failing on nil",
-                    vbapNoDirections);
-
-                // `channels` and the positions describe the same array, so a
-                // disagreement is a config bug and never a thing to guess at.
-                // buildSpeakerBuffers runs positionsOf over every ~speakers
-                // entry at boot, so this fails the BOOT rather than surfacing
-                // later as a channel that never sounds.
-                ~ok.("channels fewer than positions is refused",
-                    threw.({ ~panLib.positionsOf(( chans: 2, azim: [0, 90, 180, 270] ), \x) }));
-                ~ok.("...and more than positions, equally",
-                    threw.({ ~panLib.positionsOf(( chans: 8, azim: [0, 90] ), \x) }));
-                ~ok.("...caught at boot, by buildSpeakerBuffers",
-                    threw.({ ~panLib.buildSpeakerBuffers(s, ( bad: ( chans: 8, azim: [0, 90] ) )) }));
-                ~ok.("omitting channels is fine -- the positions are the count",
-                    ~panLib.positionsOf(( azim: [0, 120, 240] ), \x).size == 3);
-
-                // Spat's angles wrap: -180..180 and 0..360 are the same ring,
-                // and nothing here normalises, because sin/cos are periodic.
-                // AZIMUTH IS CLOCKWISE-POSITIVE, so 90 is the RIGHT speaker.
-                // The two spellings have to agree about that, and only one of
-                // them has a handedness of its own: atan2 is CCW-positive with
-                // y to the left, so positionsOf negates for xy/xyz. Without
-                // that, the same physical array declared both ways comes back
-                // mirrored and nothing says so.
-                //
-                // A speaker at azimuth +90 (clockwise = right) has y = -1,
-                // because the axes are x front, y LEFT.
-                ~near.("azim +90 and xy [0, -1] are the same speaker",
-                    ~panLib.positionsOf(( chans: 1, xy: [0, -1] ), \r)[0][0],
-                    90, 1e-9);
-                ~near.("...and azim -90 is xy [0, 1], to the left",
-                    ~panLib.positionsOf(( chans: 1, xy: [0, 1] ), \l)[0][0],
-                    -90, 1e-9);
-                ~near.("straight ahead is 0 in both",
-                    ~panLib.positionsOf(( chans: 1, xy: [1, 0] ), \f)[0][0],
-                    0, 1e-9);
-                ~near.("...and xyz keeps elevation positive UP",
-                    ~panLib.positionsOf(( chans: 1, xyz: [1, 0, 1] ), \u)[0][1],
-                    45, 1e-9);
-
-                ~ok.("signed and unsigned azimuths give the same directions",
-                    (~panLib.hoa.directionsOf(( azim: [-135, -45] ), \a).flop[0]
-                        - ~panLib.hoa.directionsOf(( azim: [225, 315] ), \b).flop[0])
-                        .collect { |r| (r / 2pi).round.absdif(r / 2pi) }.every { |d| d < 1e-9 });
-
-                bareCount = threw.({ ~panLib.linearGains(0.5, 2) });
-                ~ok.("a bare channel count is rejected, not silently accepted",
-                    bareCount);
-            }.value;
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 1. Channel-index convention: pos 0 is ON channel 0
-        //
-        // PanLib passes orientation 0 rather than PanAz's default 0.5 so that
-        // `ring` and `linear` agree on what a pan value means, and cue values
-        // survive a switch between them.
+        // 0. The instrument, through this exact path
         // ------------------------------------------------------------------
         {
-            var atZero = chans.value({ PanAz.ar(4, DC.ar(1), 0, 1, 2, 0) });
-            var scDefault = chans.value({ PanAz.ar(4, DC.ar(1), 0, 1, 2) });
-            ~note.("orientation 0 at pos 0: " ++ atZero.round(1e-3));
-            ~note.("PanAz's own default orientation at pos 0: " ++ scDefault.round(1e-3));
-            ~near.("orientation 0 puts pos 0 fully on channel 0", atZero[0], 1.0);
-            ~near.("...and nothing on channel 1", atZero[1], 0.0);
-            ~near.("...and nothing on channel 3 (the other neighbour)", atZero[3], 0.0);
-            ~ok.("PanAz's DEFAULT orientation would NOT have done that",
-                (scDefault[0] - 1.0).abs > 0.01,
-                "default put " ++ scDefault[0] ++ " on channel 0");
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 2. The pos scale: 0..2 spans the full circle, so PanLib scales a
-        //    channel index by 2/numChans. Wraps.
-        // ------------------------------------------------------------------
-        {
-            var toPos = { |chanIndex, numChans| chanIndex * (2 / numChans) };
-            var onCh1 = chans.value({ PanAz.ar(4, DC.ar(1), toPos.value(1, 4), 1, 2, 0) });
-            var onCh3 = chans.value({ PanAz.ar(4, DC.ar(1), toPos.value(3, 4), 1, 2, 0) });
-            var wrapped = chans.value({ PanAz.ar(4, DC.ar(1), toPos.value(4, 4), 1, 2, 0) });
-            ~near.("channel index 1 lands on channel 1", onCh1[1], 1.0);
-            ~near.("channel index 3 lands on channel 3", onCh3[3], 1.0);
-            ~near.("channel index 4 wraps back onto channel 0", wrapped[0], 1.0);
-            ~note.("so a full circle is numChans in channel-index units, "
-                ++ "and PanLib scales by 2/numChans to reach PanAz's 0..2");
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 3. THE ONE THAT MATTERS: PanAz is a pure per-channel gain.
-        //
-        // If this holds, ~panLib.ringGains is exact and GranuBuf's per-grain
-        // `amps:` path gets the real panner, not an approximation of it.
-        // ------------------------------------------------------------------
-        {
-            var pos = 0.37 * (2 / 4);   // deliberately not on a speaker
-            var diff = chans.value({
-                var src = SinOsc.ar(220, 0.5pi);
-                PanAz.ar(4, src, pos, 1, 2, 0)
-                    - (src * PanAz.ar(4, DC.ar(1), pos, 1, 2, 0))
-            });
-            ~ok.("PanAz(sig) equals sig * PanAz(1) on every channel",
-                diff.every { |d| d.abs < 1e-6 },
-                "residual " ++ diff);
-            ~note.("so ~panLib.ringGains is the panner itself, not a model of it");
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 4. Equal power, only the bracketing pair, and the width dead zone
-        // ------------------------------------------------------------------
-        {
-            var mid = chans.value({ PanAz.ar(4, DC.ar(1), 0.5 * (2 / 4), 1, 2, 0) });
-            var narrow = chans.value({ PanAz.ar(4, DC.ar(1), 0, 1, 1, 0) });
-            var narrowMid = chans.value({ PanAz.ar(4, DC.ar(1), 0.5 * (2 / 4), 1, 1, 0) });
-
-            ~note.("halfway between channels 0 and 1: " ++ mid.round(1e-3));
-            ~near.("halfway splits the pair evenly", mid[0], mid[1]);
-            ~near.("the pair is equal-POWER (0.707), not equal-amplitude (0.5)",
-                mid[0], 2.sqrt.reciprocal);
-            ~near.("gains square-sum to 1 halfway", sumSq.value(mid), 1.0);
-            ~near.("gains square-sum to 1 on a speaker",
-                sumSq.value(chans.value({ PanAz.ar(4, DC.ar(1), 0, 1, 2, 0) })), 1.0);
-            ~eq.("only the bracketing pair is active halfway",
-                activeCount.value(mid), 2);
-
-            // The one way to configure `ring` into silence, hence the warning
-            // in PanLib's docstring.
-            ~ok.("width 1 still works when sitting exactly on a speaker",
-                narrow[0] > 0.9, "got " ++ narrow.round(1e-3));
-            ~ok.("width 1 DROPS A SOURCE BETWEEN SPEAKERS INTO SILENCE",
-                sumSq.value(narrowMid) < 0.01,
-                "expected a dead zone, got " ++ narrowMid.round(1e-3));
-            ~note.("that is why ~panLib.ring defaults width to 2 and its "
-                ++ "docstring says below 2 leaves dead zones");
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 5. A moving source: no dead zone anywhere.
-        // ------------------------------------------------------------------
-        {
-            var swept = chans.value({
-                PanAz.ar(4, DC.ar(1), Line.kr(0, 2, 0.2), 1, 2, 0)
-            });
-            ~ok.("a swept position survives and still sums to full power",
-                swept.notNil and: { (sumSq.value(swept) - 1.0).abs < 0.05 },
-                "got " ++ (swept !? { swept.round(1e-3) }));
-        }.value;
-
-        // ------------------------------------------------------------------
-        // 6. VBAP: language side only. The UGEN IS DELIBERATELY NOT ASSERTED.
-        //
-        // Not because it is broken -- it works; it pans correctly in a normal
-        // sclang or IDE session. Because THIS HARNESS cannot measure it. Probed
-        // headlessly it reported all-zero gains at every azimuth and repeatedly
-        // took scsynth down, and none of that reproduced interactively. Whatever
-        // that is -- the offline/NRT-ish conditions, the probe synths, the way
-        // this file reads UGen output -- the readings were an artefact of the
-        // measurement, not a property of VBAP, and an assertion built on them
-        // would fail for the wrong reason and mislead the next person.
-        //
-        // What IS asserted below is the language side, which is deterministic
-        // and harness-independent. For the UGen, use ears or a scope:
-        //     tests/sc/probe_vbap.scd
-        // ------------------------------------------------------------------
-        {
-            var ring4, buf, back = nil;
-
-            ring4 = VBAPSpeakerArray.new(2, [0, 90, 180, -90]);
-            buf = ring4.loadToBuffer(s);
-            s.sync; 0.4.wait;
-
-            buf.getn(0, 4, { |a| back = a });
-            while { back.isNil } { 0.05.wait };
-            ~eq.("VBAPSpeakerArray's data reaches the server: dim", back[0], 2);
-            ~eq.("VBAPSpeakerArray's data reaches the server: numSpeakers",
-                back[1], 4);
-            ~note.("the speaker matrices compute and land on the server "
-                ++ "correctly -- that much is safe to assert here");
-            ~note.("the UGen itself is NOT tested in this harness: probed "
-                ++ "headlessly it read all-zero gains and crashed the server, "
-                ++ "and neither reproduces in a normal session. Check VBAP by "
-                ++ "ear or on a scope -- see tests/sc/probe_vbap.scd");
-
-            buf.free;
+            var bus = Bus.audio(s, 4), src;
+            SynthDef(\__known, { |b| Out.ar(b, [DC.ar(0.1), DC.ar(0.2), DC.ar(0.4), DC.ar(0.8)]) }).add;
             s.sync;
+            src = Synth(\__known, [\b, bus.index], 1700);
+            r = ~ppMeter.(bus.index, 4);
+            src.free; bus.free;
+            near.("the meter reads a known 4-channel DC array back exactly",
+                r, [0.1, 0.2, 0.4, 0.8], 1e-4);
         }.value;
+        r = ~ppLevels.(\lin8, [1], [\pos, 0], 8);
+        ~ok.("...and the pan body actually builds and runs (a def with no \\out"
+            ++ " would read all zeros here)", r.notNil and: { r.abs.sum > 0.5 },
+            "got " ++ r);
 
-        // The count is not decoration: this file asserts on thrown errors, and
-        // an assertion of that shape can vanish rather than fail. It reported
-        // 32 for a while with 33 written.
-        ~report.("pan methods", 42);
+        // ------------------------------------------------------------------
+        // 1. panLinear on an 8-speaker ring
+        // ------------------------------------------------------------------
+        [0, 45, 135, 315].do { |deg|
+            r = ~ppLevels.(\lin8, [1], [\pos, deg], 8);
+            near.("panLinear pos " ++ deg ++ " sits ON channel " ++ (deg / 45).asInteger,
+                r, expectLin.(deg, n8));
+        };
+        r = ~ppLevels.(\lin8, [1], [\pos, 22.5], 8);
+        near.("panLinear pos 22.5 splits 0.5 / 0.5 over channels 0 and 1 (amplitude"
+            ++ " preserving, so the pair sums to 1)", r, expectLin.(22.5, n8));
+        r = ~ppLevels.(\lin8, [1], [\pos, 10], 8);
+        near.("panLinear pos 10 is 1 - 10/45 on channel 0 and 10/45 on channel 1",
+            r, expectLin.(10, n8));
+        r = ~ppLevels.(\lin8, [1], [\pos, 337.5], 8);
+        near.("panLinear does NOT wrap: 337.5 is half on channel 7 and nothing on 0",
+            r, expectLin.(337.5, n8));
+
+        // ------------------------------------------------------------------
+        // 2. panRing on the same ring
+        // ------------------------------------------------------------------
+        [0, 90, 225].do { |deg|
+            r = ~ppLevels.(\ring8, [1], [\pos, deg], 8);
+            near.("panRing pos " ++ deg ++ " sits ON channel " ++ (deg / 45).asInteger
+                ++ " (orientation 0, not PanAz's default 0.5)",
+                r, expectRing.(deg, n8));
+        };
+        r = ~ppLevels.(\ring8, [1], [\pos, 22.5], 8);
+        near.("panRing pos 22.5 is equal-POWER: 0.7071 on channels 0 and 1",
+            r, expectRing.(22.5, n8));
+        r = ~ppLevels.(\ring8, [1], [\pos, 10], 8);
+        near.("panRing pos 10 follows cos/sin of the fraction * 90 deg",
+            r, expectRing.(10, n8));
+        ~near.("...and its squared gains sum to 1", r.squared.sum, 1.0, 1e-3);
+        r = ~ppLevels.(\ring8, [1], [\pos, 337.5], 8);
+        near.("panRing DOES wrap: 337.5 is 0.7071 on channel 7 AND on channel 0",
+            r, expectRing.(337.5, n8));
+
+        // ------------------------------------------------------------------
+        // 3. a stereo pair -- the width comes from the array, not the method
+        // ------------------------------------------------------------------
+        r = ~ppLevels.(\linSt, [1], [\pos, 0], 2);
+        near.("panLinear on a stereo pair: pos 0 is hard channel 0", r, [1, 0]);
+        r = ~ppLevels.(\linSt, [1], [\pos, 180], 2);
+        near.("...pos 180 is hard channel 1 (360 degrees is one lap of TWO channels)",
+            r, [0, 1]);
+        r = ~ppLevels.(\linSt, [1], [\pos, 90], 2);
+        near.("...pos 90 is the centre, 0.5 / 0.5", r, [0.5, 0.5]);
+        r = ~ppLevels.(\ringSt, [1], [\pos, 90], 2);
+        near.("panRing on a stereo pair: pos 90 is the centre, 0.7071 / 0.7071",
+            r, [0.5.sqrt, 0.5.sqrt]);
+
+        // ------------------------------------------------------------------
+        // 4. two input channels: each at its OWN position, summed
+        // ------------------------------------------------------------------
+        r = ~ppLevels.(\lin8x2, [1, 0.25], [\pos, 90, \pos2, 270], 8);
+        near.("panLinear inChans 2: input 0 lands at pos (channel 2), input 1 at"
+            ++ " pos2 (channel 6), each at its own level",
+            r, [0, 0, 1, 0, 0, 0, 0.25, 0]);
+        r = ~ppLevels.(\lin8x2, [1, 0.25], [\pos, 270, \pos2, 90], 8);
+        near.("...swapping the positions swaps the channels, so input 0 follows"
+            ++ " `pos` and input 1 follows `pos2`", r, [0, 0, 0.25, 0, 0, 0, 1, 0]);
+        r = ~ppLevels.(\lin8x2, [1, 0.5], [\pos, 45, \pos2, 45], 8);
+        near.("...two inputs at ONE place add (1 + 0.5 on channel 1)",
+            r, [0, 1.5, 0, 0, 0, 0, 0, 0]);
+        r = ~ppLevels.(\ring8x2, [1, 0.25], [\pos, 90, \pos2, 270], 8);
+        near.("panRing inChans 2: same independence",
+            r, [0, 0, 1, 0, 0, 0, 0.25, 0]);
+        r = ~ppLevels.(\ring8x2, [1, 0.5], [\pos, 22.5, \pos2, 202.5], 8);
+        near.("panRing inChans 2 between speakers: 0.7071 pairs at 0/1 and 4/5,"
+            ++ " scaled by each input",
+            r, [0.5.sqrt, 0.5.sqrt, 0, 0, 0.5.sqrt * 0.5, 0.5.sqrt * 0.5, 0, 0]);
+
+        // ------------------------------------------------------------------
+        // 5. `pos` follows an audio-rate map. Cues map phrases onto it with
+        // /n_mapa from an audio bus. The value on the bus is DEGREES.
+        // ------------------------------------------------------------------
+        ab = Bus.audio(s, 1);
+        cb = Bus.control(s, 1);
+        SynthDef(\__posdc, { |b = 0, v = 0| Out.ar(b, K2A.ar(v)) }).add;
+        s.sync;
+        writer = Synth(\__posdc, [\b, ab.index, \v, 45], 1700);
+        cb.set(22.5);
+
+        r = ~ppLevels.(\lin8, [1], [], 8,
+            { |syn| s.sendMsg("/n_mapa", syn.nodeID, "pos", ab.index) });
+        near.("panLinear: /n_mapa of `pos` onto an audio bus carrying 45 -> channel 1",
+            r, expectLin.(45, n8));
+        writer.set(\v, 112.5);
+        0.1.wait;
+        r = ~ppLevels.(\lin8, [1], [], 8,
+            { |syn| s.sendMsg("/n_mapa", syn.nodeID, "pos", ab.index) });
+        near.("...a different value on the bus (112.5) lands where it says"
+            ++ " (half on channels 2 and 3)", r, expectLin.(112.5, n8));
+        r = ~ppLevels.(\ring8, [1], [], 8,
+            { |syn| s.sendMsg("/n_mapa", syn.nodeID, "pos", ab.index) });
+        near.("panRing: the same map follows too (112.5 -> 0.7071 on 2 and 3)",
+            r, expectRing.(112.5, n8));
+        r = ~ppLevels.(\lin8, [1], [], 8,
+            { |syn| s.sendMsg("/n_map", syn.nodeID, "pos", cb.index) });
+        ~ok.("a CONTROL-bus /n_map onto the .ar `pos` is applied too (22.5 -> 0.5/0.5)",
+            ~ppNear.(r, expectLin.(22.5, n8)), "got " ++ r);
+        writer.free; ab.free; cb.free;
+
+        // ------------------------------------------------------------------
+        // 6. Removed forms and bad entries THROW, naming what to do instead
+        // ------------------------------------------------------------------
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad1, def: \panLinear, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
+        ~ok.("a pan entry with no `speakers:` throws and says so",
+            msg.contains("no `speakers:`"), msg);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad2, def: \panLinear, inChans: 1, speakers: \nowhere )],
+            ~synthBodies, ~synthBodyMeta) });
+        ~ok.("a `speakers:` that names no ~speakers array lists the known ones",
+            msg.contains("nowhere") and: { msg.contains("main") }, msg);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad3, def: \panLinear, inChans: 1, speakers: \main, speker: \main )],
+            ~synthBodies, ~synthBodyMeta) });
+        ~ok.("a typo'd entry key is rejected by params:, naming entry, body and key",
+            msg.contains("bad3") and: { msg.contains("panLinear") }
+                and: { msg.contains("speker") } and: { msg.contains("speakers") }, msg);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad4, def: \panRing, inChans: 1, speakers: \main, order: 3 )],
+            ~synthBodies, ~synthBodyMeta) });
+        ~ok.("a key another pan body owns (order:) is rejected on panRing too",
+            msg.contains("order") and: { msg.contains("panRing") }, msg);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad5, def: \panLinear, inChans: 1, speakers: \main,
+               renders: [( to: \mainOut )] )], ~synthBodies, ~synthBodyMeta) });
+        ~ok.("`renders:` on a ~synths entry throws and says what replaces it",
+            msg.contains("renders:") and: { msg.contains("gone") }
+                and: { msg.contains("panVbap") }, msg);
+        msg = ~ppErr.({ SynthDef(\__badOffer, {
+            ~synthOutputWrapper.value(( render: ( sig: DC.ar(0.1) ) )) }) });
+        ~ok.("a leftover `render:` offer throws, saying to offer out: and use a pan body",
+            msg.contains("render:") and: { msg.contains("out:") }
+                and: { msg.contains("panVbap") }, msg);
+        msg = ~ppErr.({ SynthDef(\__badAux, {
+            ~synthOutputWrapper.value(( aux: DC.ar(0.1) )) }) });
+        ~ok.("a leftover `aux:` offer throws, naming out: and sc_lib.send",
+            msg.contains("aux") and: { msg.contains("sc_lib.send") }, msg);
+
+        ~ok.("scsynth survived the whole suite", s.serverRunning);
+        ~report.("pan methods (bodies)", 37);
     };
 });

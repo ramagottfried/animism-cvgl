@@ -82,13 +82,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // INTERNAL BUSES
 //
 // Every destination is a plain bus: a width and nothing else. What feeds one is
-// a ~renders entry, or a send stage in a chain (sc_lib.send{ to = "reverb" }).
+// a ~nodes `to:` / `render:`, or a send stage in a chain (sc_lib.send{ to = "reverb" }).
 // The old `auxBus: true` tap -- every voice's dry signal into every flagged bus --
 // is gone, and a ~sends entry that still says it throws.
 //
 // \mainPre / \monPre are PRE-MASTER: everything that used to write straight to
 // \mainOut or \monOut writes to these instead, an outputStage node reads each
-// one and renders \direct into the real destination, and only then does
+// one and writes the real destination (`to:`), and only then does
 // ~hardware carry it out. That is what makes an output stage an INSERT rather
 // than a send -- reading and writing the same bus would be a loop -- and it is
 // why the two exist at all.
@@ -96,7 +96,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
     ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
     ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
-    // The B-format reverb is fed by ~renders entries, so what reaches it is
+    // The B-format reverb is fed by hoaEncode renders, so what reaches it is
     // ENCODED and keeps its direction
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
     ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
@@ -125,9 +125,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   inChans  how wide this instance reads. A number, or a function when the
 //            width comes from a helper that does not exist yet up here.
 //            Absent for a source, whose body ignores it.
-//   renders  how this def's signal is placed and where it lands -- exactly what
-//            ~renders held, moved next to the entry that builds the def, so a
-//            rendering for a def that does not exist cannot be written down.
+//   (other)  the keys the body lists in its `params:`: a pan body takes
+//            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
+//            granubuf takes `encode:`. Anything else throws.
 ~synths = [
     // phrase-chain stages: a clock and one curve per param, mapped onto a
     // later stage's control (sc_lib.chain map = { ... })
@@ -143,7 +143,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // granubuf places each grain itself, so it cannot be placed after the
     // fact: `encode:` is the geometry it encodes with (~encodeSlot), and its
     // `out` is the finished 16-channel order-3 signal. A cue writes it
-    // through \direct16 and taps harmonics 0..3 for the B-format reverb.
+    // with `to: \ambi` and taps harmonics 0..3 for the B-format reverb.
     ( name: \granubuf, encode: ( method: \hoa, order: 3 ) ),
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
@@ -176,31 +176,28 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ++ [2, 4, 8, 16].collect { |w| ( name: ("send" ++ w).asSymbol, def: \send, inChans: w ) }
 ++ [2, 4, 8, 16].collect { |w| ( name: ("sendDup" ++ w).asSymbol, def: \sendDup, inChans: w ) };
 
-// Modular routing stages (SuperCollider docs/modular-routing-plan.md): generated
-// defs, no body file. Every body writes its raw signal to its own `out`; a
-// render stage places it on a destination (`pos`, `pos2`, ... one per channel
-// read). Sends are NOT listed here: the framework generates send<W>to<W> /
-// send1to<W> defs from ~sends, one plain node per destination. Cues reach
-// them with sc_lib.render{} / sc_lib.send{ from=, to=, level= } inside
-// sc_lib.chain; ~nodes below with `render:`.
+// Pan renders, built per geometry from the pan bodies in synths/ -- one
+// ~synths entry each. Every body writes its raw signal to its own `out`; a pan
+// def reads it on a private bus and places it on a destination (`pos`, `pos2`,
+// ... one per channel read, in degrees). Cues reach them with sc_lib.render{}
+// inside sc_lib.chain; ~nodes below with `render:`. Sends are named above, the
+// same way (send<W>, sendDup<W>).
 //
 // renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
 // placed at order 1 on a PRIVATE chain bus, then sent with a level. The chain
 // bus pool is 16 wide so granubuf's order-3 out fits one slot.
-~stages = [
-    ( name: \renderHoa3,    stage: \render, method: \hoa,  order: 3, inChans: 1 ),
-    ( name: \renderHoa3x2,  stage: \render, method: \hoa,  order: 3, inChans: 2 ),
-    ( name: \renderHoa1,    stage: \render, method: \hoa,  order: 1, inChans: 1 ),
-    ( name: \renderHoa1x2,  stage: \render, method: \hoa,  order: 1, inChans: 2 ),
-    // \vbap, not \ring, for the monitor pair: \ring assumes equidistant
+~synths = ~synths ++ [
+    ( name: \renderHoa3,    def: \hoaEncode, inChans: 1, order: 3 ),
+    ( name: \renderHoa3x2,  def: \hoaEncode, inChans: 2, order: 3 ),
+    ( name: \renderHoa1,    def: \hoaEncode, inChans: 1, order: 1 ),
+    ( name: \renderHoa1x2,  def: \hoaEncode, inChans: 2, order: 1 ),
+    // \panVbap, not \panRing, for the monitor pair: ring assumes equidistant
     // speakers around the full 360 and ignores azim, so on a +/-30 pair pos 0
-    // lands on channel 0. \vbap reads the real positions.
-    ( name: \renderVbapMon,  stage: \render, method: \vbap, speakers: \monitor, inChans: 1 ),
-    ( name: \renderVbapMain, stage: \render, method: \vbap, speakers: \main,    inChans: 1 ),
-    ( name: \renderVbapMain2, stage: \render, method: \vbap, speakers: \main,   inChans: 2 ),
-    ( name: \renderRingMain2, stage: \render, method: \ring, speakers: \main,   inChans: 2 ),
-    // an already-placed order-3 signal, written through
-    ( name: \direct16,      stage: \render, method: \direct, inChans: 16 )
+    // lands on channel 0. VBAP reads the real positions.
+    ( name: \renderVbapMon,   def: \panVbap, inChans: 1, speakers: \monitor ),
+    ( name: \renderVbapMain,  def: \panVbap, inChans: 1, speakers: \main ),
+    ( name: \renderVbapMain2, def: \panVbap, inChans: 2, speakers: \main ),
+    ( name: \renderRingMain2, def: \panRing, inChans: 2, speakers: \main )
 ];
 
 // persistent synths
@@ -210,9 +207,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   in      levels for what this node READS, by ~sends destination name.
 //   def     which ~synths entry this node runs, when the node's own name differs.
 //           \delay1 / \delay2 are two instances of \delay on two sends.
-//   render  where its `out` is placed: ( def: <a ~stages render>, to: <dest>,
+//   render  where its `out` is placed: ( def: <a pan ~synths entry>, to: <dest>,
 //           pos: deg | [ deg, ... ] ). The body writes a private bus and the
-//           render stage runs after it in the same group.
+//           pan def runs after it in the same group.
 //   to      instead of `render:`, write `out` straight onto a destination --
 //           for a signal already in the destination's shape.
 //
@@ -321,11 +318,6 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 (~libPath +/+ "../tools/synth-inspector/sc/SynthInspector.scd").load;
 ~setupInspector.();
 
-// ~renders, derived from ~synths rather than written a second time. Pure and
-// needs no server -- but it does need ~serverFramework, which is why it sits
-// here and not up in the settings block beside ~synths.
-~renders = ~serverFramework.extractRenders(~synths);
-
 s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
 
 m = ~serverFramework.makeOrReuseServer(\myServer, udpPort);
@@ -359,13 +351,12 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
 
         // Recreate the app's voice group 
         ~groupIDs = ~serverFramework.buildGroups(m, ~groups);
-        ~serverFramework.packNodes(~nodes, 2000, ~renders);
+        ~serverFramework.packNodes(~nodes, 2000);
 
         ~serverFramework.freeTrackedBuffers;
         m.sync;
 
         ~serverFramework.loadIfExists(~libPath +/+ "PhraseLib.scd");
-        ~serverFramework.loadIfExists(~libPath +/+ "PanLib.scd");
         m.sync;
 
         // Fill in every ~sends entry that left `bus` out
@@ -376,12 +367,6 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~chainBusPool = ~serverFramework.packChainBusPool(~sends, 16, 128, m);
 
         // debug checks
-        ~serverFramework.validateRenders(
-            ~renders, 
-            ~sends, 
-            ~synths.collect { |e| e[\name] }
-        );
-
         ~serverFramework.checkOutputChannels(m);
 
         ~nullBuffer = ~serverFramework.allocNullBuffer(m);
@@ -402,11 +387,11 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~irManager.print();
 
 
-        ~panLib.buildSpeakerBuffers(m, ~speakers);
+        ~speakerLib.buildSpeakerBuffers(m, ~speakers);
         m.sync;
 
 
-        ~generatedDefs = ~panLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends) 
+        ~generatedDefs = ~speakerLib.hoa.buildDecoders(m, ~decoders, ~speakers, ~sends) 
             ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
         
         m.sync;
@@ -417,7 +402,6 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         // \monComp are the case where the answers differ.
         ~serverFramework.loadBodies(~synthPath, ~synths);
         ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies, ~synthBodyMeta);
-        ~buildStages.();
         m.sync;
 
         ~serverFramework.validateReaders(~sends, ~decoders,
@@ -429,7 +413,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~writeRoutingGraph.();
 
         // persistent instances, decoders, converter patch
-        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~renders, ~groupIDs,
+        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~groupIDs,
             ~chainBusPool[\base] + (~chainBusPool[\width] * ~chainBusPool[\count]));
         ~decoderNodes  = ~serverFramework.startDecoders(m, ~decoders, ~sends, ~groupIDs);
         ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);

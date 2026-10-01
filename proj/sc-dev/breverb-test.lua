@@ -145,7 +145,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     elseif key == "g" then
         -- granubuf places its own signal per grain, and its \bRevSend is
         -- harmonics 0..3 of that same order-3 encode -- no second granulator.
-        -- This is the path that only exists since ~renderSlot took a name.
+        -- (A def that places per grain, like granubuf, offers the finished array as `out:`.)
         -- send{ to = "bRev", chans = 4 } reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src"; no dry render, so wet only.
         local ev = { stages = {

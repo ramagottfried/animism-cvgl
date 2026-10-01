@@ -16,8 +16,8 @@ Checks:
   5. two sends off one source, to two destinations, each deliver their own
      level.
   6. out_widths records send<W> as W and sendDup<W> as W (the OUTPUT width),
-     sendDup4 writes all 4 channels, and a ~stages entry with `stage: \send`
-     throws.
+     sendDup4 writes all 4 channels, and a ~synths entry still carrying the old
+     `stage: \send` key is rejected (there is no ~stages any more).
   7. an `aux:` offer throws, and so does an `auxBus:` ~sends entry.
 ============================================================================
 */
@@ -32,7 +32,6 @@ s.waitForBoot({
         var sr, probe, atomically;
         var destA, destB, dest4, mono, stereo, m, threw, msg;
 
-        (sclib ++ "lib/PanLib.scd").load;
         (sclib ++ "lib/PhraseLib.scd").load;
         (sclib ++ "lib/ServerFramework.scd").load;
         1.0.wait;
@@ -52,7 +51,6 @@ s.waitForBoot({
             (name: \destB, bus: destB.index, chans: 2),
             (name: \dest4, bus: dest4.index, chans: 4)
         ];
-        ~stages = nil;
         // The send bodies come from synths/send.scd and sendDup.scd, compiled from ~synths
         // entries exactly as a boot script's would be.
         ~synths = [2, 4].collect { |w|
@@ -164,14 +162,19 @@ s.waitForBoot({
                 r.flatten.every { |x| (x - 0.25).abs < 1e-4 });
         }.value;
 
+        // ~stages and buildStages are gone, so `stage: \send` has no handler to
+        // throw a replacement message. What is left to catch the old spelling is
+        // the entry check: a ~synths entry carrying `stage:`/`to:` is not a
+        // framework key and not in send's params, so it is refused by name.
         threw = false;
         try {
-            ~serverFramework.buildStages(
-                [(name: \oldSend, stage: \send, to: [\destA], inChans: 1)],
-                ~sends, ~speakers, [])
+            ~serverFramework.loadOrBuildSynths(
+                [(name: \oldSend, def: \send, stage: \send, to: [\destA], inChans: 1)],
+                ~synthBodies, ~synthBodyMeta)
         } { |e| threw = true; msg = e.errorString };
-        ~ok.("6. a ~stages entry with stage: \\send throws", threw
-            and: { msg.find("sendDup<W>").notNil }, msg);
+        ~ok.("6. a ~synths entry with the old `stage: \\send` key throws, naming the key"
+            ++ " and the entry", threw and: { msg.find("stage").notNil }
+            and: { msg.find("oldSend").notNil }, msg);
 
         // 7. the aux tap is gone, loudly
         threw = false;

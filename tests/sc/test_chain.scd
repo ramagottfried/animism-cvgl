@@ -8,7 +8,7 @@ have to hold for that to be one logical unit rather than N voices that happen
 to be playing:
 
   THE LINK IS PLUMBING, NOT A RENDERING. `\link` writes one private bus with
-  no gain slot and no ~renders entry, and declares its own width because there
+  no gain slot, and declares its own width because there
   is no ~sends entry behind it to read one from.
 
   AN UNWIRED STAGE IS SILENT. Both ends default to bus -1, which is not a bus.
@@ -31,10 +31,9 @@ needs a running server and the notification path.
 
 s.waitForBoot({
     fork {
-        var n = 0, build, buildErr, sends, renders;
-        var ctlDefault, countIndex, ended, watcher;
+        var n = 0, build, buildErr, sends;
+        var ctlDefault, controlNames, countIndex, ended, watcher;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/PhraseLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
         0.2.wait;
@@ -43,34 +42,28 @@ s.waitForBoot({
             ( name: \mainOut, bus: 64,  chans: 2 ),
             ( name: \reverb,  bus: 100, chans: 2 )
         ]);
-        // \direct: this fixture's "source" is already shaped for the bus, so
-        // there is nothing to place. `method:` is required on every entry.
-        renders = (
-            stage: [ ( name: \chainOut, method: \direct, to: \mainOut ) ]
-        );
 
-        // Build a def whose body is just the wrapper, under a given def NAME --
-        // the name matters, because that is how routeRenders finds the def's
-        // renderings. Returns what it fed.
-        build = { |offers, defName|
-            var fed = nil;
+        // Build a def whose body is just the output wrapper, under a unique
+        // def NAME (routeOffers records the widths it announces under it).
+        // Returns what the wrapper returned.
+        build = { |offers|
+            var fed = nil, name;
             n = n + 1;
-            SynthDef(("__ch" ++ n).asSymbol, {
-                fed = ~serverFramework.routeRenders(sends, renders, (),
-                    offers.value, defName);
+            name = ("__ch" ++ n).asSymbol;
+            SynthDef(name, {
+                fed = ~serverFramework.routeOffers(offers.value, name);
             });
-            fed
+            [name, fed]
         };
         // Sequenced, never nested at the call site: an exception two
         // Event-dispatch frames deep discards the pending ~ok call, and the
         // suite silently gets shorter instead of failing.
-        buildErr = { |offers, defName|
+        buildErr = { |offers|
             var msg = nil;
             n = n + 1;
             try {
                 SynthDef(("__ce" ++ n).asSymbol, {
-                    ~serverFramework.routeRenders(sends, renders, (),
-                        offers.value, defName ? \stage);
+                    ~serverFramework.routeOffers(offers.value, ("__ce" ++ n).asSymbol);
                 });
             } { |e| msg = e.errorString };
             msg.asString
@@ -84,68 +77,83 @@ s.waitForBoot({
             if(idx.isNil) { nil } { def.allControlNames[idx].defaultValue }
         };
         // How many UGens read an inAmpBuf lookup -- 0 means no gain applied.
-        //
-        // The Out.ar is load-bearing: SynthDef DROPS a UGen nothing consumes,
-        // so a body that only returns its signal builds a def with no Index in
-        // it whatever the code did, and every count here would be 0. Measured.
+        // The Out.ar is load-bearing: SynthDef DROPS a UGen nothing consumes, so
+        // a body that only returns its signal builds a def with no Index in it
+        // whatever the code did, and every count here would be 0. Measured.
         countIndex = { |body|
             var def, idx;
             n = n + 1;
             def = SynthDef(("__ci" ++ n).asSymbol, { Out.ar(0, body.value) });
             idx = def.children.detect { |u| u.class == Index };
-            // `? []` because not every child has inputs -- a Control's are nil,
-            // and nil.includes takes the whole file down with it.
+            // `? []` because not every child has inputs -- a Control's are nil.
             if(idx.isNil) { 0 } {
                 def.children.count { |u| (u.inputs ? []).includes(idx) }
             }
+        };
+        controlNames = { |body|
+            var def;
+            n = n + 1;
+            def = SynthDef(("__cn" ++ n).asSymbol, { body.value });
+            def.allControlNames.collect { |c| c.name }
         };
 
         // ------------------------------------------------------------------
         // 0. The instrument, checked in this run, through this exact path
         // ------------------------------------------------------------------
-        ~ok.("a def offering a render feeds it",
-            build.({ ( render: ( sig: DC.ar(0.1) ) ) }, \stage)
-                == ["chainOut->mainOut"],
-            "the harness itself is wrong if this fails");
+        {
+            var res = build.({ ( out: DC.ar(0.1) ! 2 ) });
+            ~ok.("a def offering out: feeds it, as wide as the signal",
+                res[1] == 2 and: { ~serverFramework.outWidths[res[0]] == 2 },
+                "the harness itself is wrong if this fails. got " ++ res);
+        }.value;
+        ~ok.("...and its `out` control defaults to -1, 'not connected'",
+            ctlDefault.({ ~serverFramework.routeOffers(( out: DC.ar(0.1) ), \__ctl1) },
+                \out) == -1,
+            "bus 0 is hardware output 0; an unwired def must not reach it");
 
         // ------------------------------------------------------------------
         // 1. \link is an offer key, and it is plumbing
         // ------------------------------------------------------------------
-        ~ok.("a def offering only a link feeds only that",
-            build.({ ( link: ( sig: DC.ar(0.1), chans: 2 ) ) }, \noRenders)
-                == ["link(2ch)"],
-            "and needs no ~renders entry: a link is not a rendering");
-
-        ~ok.("...and a def may offer a link ALONGSIDE its renderings",
-            build.({ ( render: ( sig: DC.ar(0.1) ),
-                link: ( sig: DC.ar(0.1), chans: 2 ) ) }, \stage)
-                == ["chainOut->mainOut", "link(2ch)"],
-            "which is what lets one def be a source, a middle stage or the end"
-            ++ " of a chain, with a cue's mix{} deciding which you hear");
-
-        ~ok.("a link takes NO gain slot",
-            ~serverFramework.gainSlots(sends, renders).includes(\link).not,
-            "a level between two halves of one instrument is not something a"
-            ++ " cue should be able to set; the level belongs to the rendering");
-
-        ~ok.("one link channel fills the declared width",
-            build.({ ( link: ( sig: DC.ar(0.1), chans: 2 ) ) }, \noRenders)
-                == ["link(2ch)"],
-            "a mono stage must not need a `!2` at every call site");
+        {
+            var res = build.({ ( link: ( sig: DC.ar(0.1), chans: 2 ) ) });
+            ~ok.("a def offering only a link feeds only that", res[1] == ["link(2ch)"],
+                "got " ++ res);
+        }.value;
 
         {
-            var msg = buildErr.({ ( link: ( sig: DC.ar(0.1) ) ) }, \noRenders);
+            var msg = buildErr.({ ( out: DC.ar(0.1), link: ( sig: DC.ar(0.1), chans: 2 ) ) });
+            ~ok.("out: and link: TOGETHER throw -- out: is the whole contract",
+                msg.contains("together with"), msg);
+        }.value;
+
+        ~ok.("a link takes NO gain slot and no gain buffer",
+            controlNames.({ ~serverFramework.routeOffers(
+                ( link: ( sig: DC.ar(0.1), chans: 2 ) ), \__lk1) })
+                .includes(\gainSlot).not
+            and: { controlNames.({ ~serverFramework.routeOffers(
+                ( link: ( sig: DC.ar(0.1), chans: 2 ) ), \__lk2) })
+                .includes(\outAmpBuf).not },
+            "a level between two halves of one instrument is not something a"
+            ++ " cue should be able to set");
+
+        {
+            var res = build.({ ( link: ( sig: DC.ar(0.1), chans: 2 ) ) });
+            ~ok.("one link channel fills the declared width", res[1] == ["link(2ch)"],
+                "a mono stage must not need a `!2` at every call site");
+        }.value;
+
+        {
+            var msg = buildErr.({ ( link: ( sig: DC.ar(0.1) ) ) });
             ~ok.("a link with no chans throws", msg.contains("chans"), msg);
         }.value;
 
         {
-            var msg = buildErr.({ ( link: ( chans: 2 ) ) }, \noRenders);
+            var msg = buildErr.({ ( link: ( chans: 2 ) ) });
             ~ok.("a link with no sig throws", msg.contains("sig"), msg);
         }.value;
 
         {
-            var msg = buildErr.({ ( link: ( sig: DC.ar(0.1) ! 3, chans: 2 ) ) },
-                \noRenders);
+            var msg = buildErr.({ ( link: ( sig: DC.ar(0.1) ! 3, chans: 2 ) ) });
             ~ok.("...and a mismatched link width throws",
                 msg.contains("3 channels"),
                 "a 3-channel write into a 2-channel slot runs into whatever"
@@ -154,10 +162,21 @@ s.waitForBoot({
 
         {
             var msg = buildErr.({ ( sideways: DC.ar(0.1) ) });
-            ~ok.("an unknown offer key names all four",
-                msg.contains("link"),
-                "the message lists what IS accepted, so a typo is one read"
-                ++ " away. " ++ msg);
+            ~ok.("an unknown offer key names what IS accepted",
+                msg.contains("link") and: { msg.contains("out:") }, msg);
+        }.value;
+
+        // The removed forms throw and name their replacement.
+        {
+            var msg = buildErr.({ ( render: ( sig: DC.ar(0.1) ) ) });
+            ~ok.("a leftover `render:` offer throws and says: offer out: and use a pan body",
+                msg.contains("gone") and: { msg.contains("out:") }
+                    and: { msg.contains("panVbap") }, msg);
+        }.value;
+        {
+            var msg = buildErr.({ ( aux: DC.ar(0.1) ) });
+            ~ok.("a leftover `aux:` offer throws and says: offer out: and sc_lib.send",
+                msg.contains("aux") and: { msg.contains("sc_lib.send") }, msg);
         }.value;
 
         // ------------------------------------------------------------------
@@ -344,6 +363,6 @@ s.waitForBoot({
                 ++ " the thing that ends another");
         }.value;
 
-        ~report.("chain", 24);
+        ~report.("chain", 27);
     };
 });

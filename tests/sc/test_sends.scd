@@ -8,7 +8,7 @@ the \main array" or "how wide is order 3" do not exist yet while the block is
 being read.
 
 What a bus CARRIES is not stated here. It is decided by whoever writes to it
-(a ~renders entry, a ~hardware wrapper) and whoever reads it (a ~decoders
+(a ~nodes entry, a ~hardware wrapper) and whoever reads it (a ~decoders
 entry, a def's ~synthInputWrapper) -- so nothing here can disagree with
 anything there, because nothing here restates it. That is the property this
 file exists to hold onto.
@@ -30,9 +30,8 @@ s.options.numOutputBusChannels = 2;
 
 s.waitForBoot({
     fork {
-        var sends, renders;
+        var sends;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/PanLib.scd".load;
         "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
         0.2.wait;
 
@@ -49,12 +48,11 @@ s.waitForBoot({
             ( name: \reverb,  bus: 100, chans: 2 ),
             ( name: \delay,             chans: 2 )
         ]);
-        renders = ( voice: [ ( name: \encoded, method: \hoa, order: 1, to: \ambi ) ] );
 
         // ------------------------------------------------------------------
         // 0. `chans:` is a number OR a function, resolved at pack time
         // ------------------------------------------------------------------
-        // The function is the point: ~speakers and ~panLib are not necessarily
+        // The function is the point: ~speakers and ~speakerLib are not necessarily
         // loaded when the ~sends block is read, so a width that comes FROM one
         // of them cannot be a value yet.
         ~ok.("every width resolved, functions included",
@@ -190,104 +188,77 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 3. validateRenders -- is every rendering attached to something real?
+        // 3. validateReaders -- is every destination read by something real?
         // ------------------------------------------------------------------
-        // ~renders is read while a SynthDef COMPILES, so a def that never loads
-        // takes its renderings with it silently. Checked at boot instead.
+        // Reads CONFIG (~hardware.out, ~decoders, ~nodes `reads:`), not built
+        // defs. WARNS and returns the unread names: declaring a send before
+        // writing the fx that reads it is a normal state while building.
         {
-            var bad = { |rmap, list|
-                var msg = nil;
-                try { ~serverFramework.validateRenders(rmap, sends, list) }
-                { |e| msg = e.errorString };
-                msg.asString
-            };
-            var nowhere, dup, noName, orphans;
+            var unread = ~serverFramework.validateReaders(sends,
+                ( dec: ( from: \ambi ) ),
+                [],
+                ( out: [( from: \mainOut, startCh: 0 )] ),
+                ( fx: ( group: \fx, reads: [\reverb] ) ));
+            ~ok.("only the destinations nothing reads are reported (hardware, decoder"
+                ++ " and ~nodes readers each count)",
+                unread.sort { |a, b| a <= b } == [\delay, \house], unread.asString);
+            unread = ~serverFramework.validateReaders(sends, (), [], (), ());
+            ~ok.("with no readers at all, every destination is reported",
+                unread.size == sends.size, unread.asString);
+        }.value;
 
-            // \direct throughout: every entry must say HOW it gets there, so
-            // these cases have to be valid in that respect to reach the fault
-            // each one is actually about.
-            nowhere = bad.(( voice: [( name: \a, method: \direct, to: \nowhere )] ),
-                [\voice]);
-            ~ok.("a rendering writing to a destination that does not exist",
-                nowhere.contains("not a ~sends destination"), nowhere);
-
-            dup = bad.(( voice: [( name: \a, method: \direct, to: \ambi ),
-                                 ( name: \a, method: \direct, to: \mainOut )] ),
-                [\voice]);
-            ~ok.("two renderings of one def sharing a name",
-                dup.contains("two renderings"),
-                "the name is a gain slot, so the second would take the first"
-                ++ " one's level. got " ++ dup);
-
-            noName = bad.(( voice: [( method: \direct, to: \ambi )] ), [\voice]);
-            ~ok.("a rendering that does not name itself",
-                noName.contains("no `name`"), noName);
-
-            {
-                var noMethod = bad.(( voice: [( name: \a, to: \ambi )] ), [\voice]);
-                ~ok.("...or say how it gets there",
-                    noMethod.contains("no `method`"),
-                    "caught at BOOT, from the config, rather than when the def"
-                    ++ " happens to compile. got " ++ noMethod);
-            }.value;
-
-            {
-                var badMethod = bad.(( voice: [( name: \a, method: \pan2,
-                    to: \ambi )] ), [\voice]);
-                ~ok.("...with a method that exists",
-                    badMethod.contains("which is not one of"), badMethod);
-            }.value;
-
-            // WARNS rather than throwing: declaring the rendering before adding
-            // the def to ~synths is a normal state while building.
-            orphans = ~serverFramework.validateRenders(renders, sends, []);
-            ~ok.("a def in ~renders that ~synths never builds is reported",
-                orphans == [\voice], orphans.asString);
+        // ------------------------------------------------------------------
+        // 3b. The removed forms THROW, naming what replaced them
+        // ------------------------------------------------------------------
+        {
+            var msg = nil, outTable;
+            try { ~serverFramework.packNodes(
+                ( voice: ( group: \source, out: ( encoded: 0.5 ) ) )) }
+            { |e| msg = e.errorString };
+            outTable = msg.asString;
+            ~ok.("a ~nodes entry with an `out:` level table throws, pointing at to:/render:",
+                outTable.contains("out:") and: { outTable.contains("render:") }
+                    and: { outTable.contains("voice") }, outTable);
         }.value;
 
         // ------------------------------------------------------------------
         // 4. The Lua mirror is generated, not typed
         // ------------------------------------------------------------------
-        // The slot list is NOT the ~sends list: it is every distinct ~renders
-        // name. A bus has no slot of its own -- the renderings writing to it
-        // each have one.
+        // Sends, groups, node IDs (generated decoders too), and the widths each
+        // def announced as it compiled. There is NO slot map any more: no
+        // slot_map / def_slots / total_slots, because there are no output gain
+        // slots -- a level is the source's own amp or a send's.
         {
             var path = PathName.tmp +/+ "test_send_map.lua";
-            var text;
-            // def_slots is OBSERVED, not derived -- routeRenders records what
-            // each def actually fed as it compiled, so a def has to be BUILT
-            // before the map can say anything about it.
+            var text, res;
+            // out_widths is OBSERVED -- routeOffers records what each def offered
+            // as it compiled, so a def has to be BUILT before the map says so.
             SynthDef(\voice, {
-                ~serverFramework.routeRenders(sends, renders, ~speakers,
-                    ( render: ( sig: DC.ar(0.1), pos: 0 ) ));
+                res = ~serverFramework.routeOffers(( out: DC.ar(0.1) ! 4 ), \voice);
             }).add;
             ~serverFramework.writeSendMap(path, sends,
                 ( reverb: ( id: 2000 ) ),
-                ( mainDec: ( id: 2010, defName: \hoaDecode_mainDec ) ),
-                renders, ( source: 1500, fx: 1600 ));
+                ( mainDec: ( id: 2010, defName: \hoaDecode_mainDec, from: \ambi, to: \house ) ),
+                ( source: 1500, fx: 1600 ));
             text = File.readAllString(path);
 
-            ~ok.("the map names every gain slot in order -- render names only",
-                text.contains("[\"encoded\"] = 1")
-                    and: { text.contains("[\"reverb\"] = 1").not },
-                "outAmpBuf is indexed by POSITION -- one entry out of step and a"
-                ++ " cue's level lands on the wrong rendering");
-            ~ok.("...and reports the count mix() pads against",
-                text.contains("total_slots = 1"), text);
-            ~ok.("...and which slots each def can address, in slot order",
-                text.contains("[\"voice\"] = { \"encoded\" }"),
+            ~ok.("the map lists every destination with its bus and width",
+                text.contains("{ name = \"house\", bus = 66, chans = 4 }")
+                    and: { text.contains("{ name = \"reverb\", bus = 100, chans = 2 }") },
                 text);
-            ~ok.("...and no auxBus field or send_defs list is exported",
-                text.contains("auxBus").not and: { text.contains("send_defs").not },
-                text);
+            ~ok.("...the def's observed output width",
+                text.contains("[\"voice\"] = 4"), text);
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);
             ~ok.("...and node IDs, including generated decoders",
                 text.contains("[\"reverb\"] = { id = 2000")
                     and: { text.contains("[\"mainDec\"] = { id = 2010") });
+            ~ok.("...and NO slot map, def_slots, total_slots, auxBus or send_defs",
+                [ "slot_map", "def_slots", "total_slots", "auxBus", "send_defs" ]
+                    .every { |k| text.contains(k).not }, text);
             File.delete(path);
         }.value;
 
-        ~report.("bus map", 29);
+        ~report.("bus map", 25);
     };
 });
