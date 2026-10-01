@@ -39,6 +39,26 @@ run_with_timeout() {
   perl -e 'alarm shift; exec @ARGV' "$TIMEOUT" "$@"
 }
 
+# A test that dies mid-run can leave its scsynth behind. Two costs: the next
+# test's boot fights it for the port, and -- worse -- it inherits the test's
+# stdout, so capturing output with $(...) waits on it forever, past the alarm
+# that already killed sclang. So output goes to a file (nothing can hold a file
+# "open" against us), and any scsynth that appeared since this script started
+# is killed before and after every test. Servers that were ALREADY running --
+# a live piece in the IDE -- are recorded here and never touched.
+preexisting=" $(pgrep -x scsynth | tr '\n' ' ') "
+kill_strays() {
+  local pid killed=0
+  for pid in $(pgrep -x scsynth); do
+    [[ "$preexisting" == *" $pid "* ]] && continue
+    kill -9 "$pid" 2>/dev/null && killed=$((killed + 1))
+  done
+  [[ $killed -gt 0 ]] && echo "  (killed $killed stray scsynth)"
+  return 0
+}
+outfile="$(mktemp -t sc-test)"
+trap 'rm -f "$outfile"; kill_strays >/dev/null' EXIT
+
 if [[ $# -gt 0 ]]; then
   tests=()
   for arg in "$@"; do
@@ -62,8 +82,11 @@ for t in "${tests[@]}"; do
   # sclang prints a lot of boot noise; keep only harness lines and errors.
   # ${arr[@]+"${arr[@]}"} rather than "${arr[@]}": macOS ships bash 3.2, where
   # expanding an empty array under `set -u` is an unbound-variable error.
-  out="$(run_with_timeout "$SCLANG" ${SCLANG_ARGS[@]+"${SCLANG_ARGS[@]}"} "$t" < /dev/null 2>&1)"
+  kill_strays
+  run_with_timeout "$SCLANG" ${SCLANG_ARGS[@]+"${SCLANG_ARGS[@]}"} "$t" < /dev/null > "$outfile" 2>&1
   status=$?
+  kill_strays
+  out="$(cat "$outfile")"
 
   echo "$out" | grep -E '^\s*(PASS|HAZARD|FAIL|\.)\s|^----|^ +[0-9]+ known defect|^ERROR|^EXCEPTION|Command line parse error'
 
