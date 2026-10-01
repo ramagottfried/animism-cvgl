@@ -38,8 +38,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     bufNum = sc:getSampleBufferIdByName("rimshot"),
                     doneAction = sc_lib.done.freeGroup,
                 } },
-                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                sc_lib.send{ from = "src", to = "reverb", level = 0.5 },
+                { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
+                { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.5 } },
             } })
 --[[
             sc_lib.chain(outputBundle, { stages = {
@@ -48,7 +48,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                sc_lib.send{ from = "src", to = "reverb", level = 1 },
+                { def = "send2", from = "src", to = "reverb", args = { amp = 1 } },
             } })
 --]]
         end
@@ -63,11 +63,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if #noteOn > 0 then
             for _, idx in ipairs(noteOn) do
                 local id = analysis:id(idx)
-                -- granubuf is already order-3 encoded and places itself per grain: a
-                -- direct16 stage carries it to ambi. No send fits a 16-channel source, so
+                -- granubuf is already order-3 encoded and places itself per grain, so it
+                -- writes straight to ambi (`to`). No send fits a 16-channel source, so
                 -- the old reverb send is dropped (see the sustain block).
                 local node_id = sc_lib.chain(outputBundle, { key = "granu_" .. id, stages = {
-                    { name = "src", def = "granubuf", from = false, args = {
+                    { name = "src", def = "granubuf", from = false, to = "ambi", args = {
                         -- no driver: the plain controls never end, so the node lives until killed
                         -- (loop = 1 was what kept the old in-def phrase from auto-killing it).
                         -- <name>Lag smooths the per-frame sets below.
@@ -78,7 +78,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         buf = sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.5, 0., sampleCount) % sampleCount), -- Provide the buffer ID
                         rate = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0),
                     } },
-                    sc_lib.render{ def = "direct16", to = "ambi", from = "src" },
                 } })
                 local is_new = node_id ~= nil
 
@@ -132,8 +131,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
                  { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                    args = { doneAction = sc_lib.done.freeGroup } },
-                 sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = "src", pos = { -22.5, 22.5 } },
-                 sc_lib.send{ from = "src", to = "reverb", level = 1 },
+                 { def = "renderHoa3x2", to = "ambi", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
+                 { def = "send2", from = "src", to = "reverb", args = { amp = 1 } },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
@@ -142,7 +141,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                sc_lib.send{ from = "src", to = "reverb", level = 1.0 },
+                { def = "send2", from = "src", to = "reverb", args = { amp = 1.0 } },
             } })
         end
         count = count + 1

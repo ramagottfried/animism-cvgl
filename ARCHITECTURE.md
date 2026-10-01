@@ -751,9 +751,9 @@ for balance and mono-compatibility, not a spatial render.
 **Spatialisation is chain stages, not part of a SynthDef.** A def offers its raw signal —
 `( out: sig )` — onto its own `\out` bus, and names no speaker array, no ambisonic format, no panning
 method and no bus. Placing is a `~nodes` entry `render: ( def: \renderVbapMain, to: \mainPre, pos: [ -30, 30 ] )`
-or `sc_lib.render{ def =, to =, pos = }` in a chain, which names a pan body built as above, so the
+or a plain chain stage `{ def = "renderVbapMain", from =, to = "main", args = { pos = } }`, which names a pan body built as above, so the
 same def can be VBAP'd across a house rig in one piece and encoded to B-format in another with no
-edit. Effect sends are likewise chain stages: `sc_lib.send{ from=, to=, level= }` spawns a
+edit. Effect sends are likewise chain stages: `{ def = "send<W>"/"sendDup<W>", from =, to =, args = { amp = } }` is a
 `send<W>`/`sendDup<W>` body (`synths/send.scd`, `sendDup.scd`) onto any `~sends` destination. The
 old `render:` offer, `~renders`/`renders:`, `~stages`, output gain slots, `outAmpBuf`, the `aux:` offer
 and the `~sends` `auxBus:` flag are gone, and a leftover one throws naming its replacement. A

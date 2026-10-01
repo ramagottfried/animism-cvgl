@@ -1274,14 +1274,13 @@ refused("a non-table map is refused", {
 })
 
 -- ---------------------------------------------------------------------------
--- sc_lib.send{ from=, to=, level= }: ONE destination; the def is picked by
--- chain from the source's width (map.out_widths, or `chans`) and the
--- destination's: send<W> when they are equal, sendDup<W> when the source is 1
--- wide and the destination W > 1. Both are ~synths entries compiled from
--- synths/send.scd, and are verified against map.out_widths.
+-- `to = "<~sends destination>"` on a spawn or a chain stage: sets args.out to
+-- the destination's bus after checking the def's `out:` width (map.out_widths)
+-- against the destination's. Sends are plain stages (send<W> / sendDup<W>, from
+-- synths/send.scd, sendDup.scd); a pan body is a plain stage too.
 -- ---------------------------------------------------------------------------
 print("")
-print("=== send stages: def resolved from widths ===")
+print("=== `to`: destination resolved on stages and spawns ===")
 sc_lib.set_send_map({
     sends = {
         { name = "reverb", bus = 100, chans = 2 },
@@ -1289,8 +1288,7 @@ sc_lib.set_send_map({
         { name = "main",   bus = 120, chans = 8 },
         { name = "solo",   bus = 130, chans = 1 },
     },
-    -- send8, sendDup8 and send1 are deliberately NOT compiled here
-    out_widths = { mono = 1, stereo = 2, wide = 16,
+    out_widths = { mono = 1, stereo = 2, wide = 16, pan8 = 8,
         send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
 })
 
@@ -1300,32 +1298,38 @@ local function send_chain(stages)
     local g, ids = sc_lib.chain(out, { stages = stages })
     return g, out, ids
 end
-local function send_def(out)
+local function last_snew(out)
     local snew = msgs_of(out, "/s_new$")
     return snew[#snew].args[1], snew[#snew]
 end
 
 local g1, o1 = send_chain({
     { name = "src", def = "mono" },
-    sc_lib.send{ from = "src", to = "reverb", level = 0.25 },
+    { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.25 } },
 })
-check("send: mono source -> stereo dest picks sendDup2", g1 ~= nil and (send_def(o1)), "sendDup2")
-local _, m1 = send_def(o1)
+local d1, m1 = last_snew(o1)
+check("to: a sendDup2 stage is built", g1 ~= nil and d1, "sendDup2")
 check("...out is the destination bus", arg_of(m1, "out"), 100)
 check("...amp is the level", arg_of(m1, "amp"), 0.25)
 check("...in is the source's link bus", arg_of(m1, "in"), 200)
 
 local _, o2 = send_chain({ { name = "src", def = "stereo" },
-    sc_lib.send{ from = "src", to = "reverb", level = 1 } })
-check("send: stereo -> stereo picks send2", (send_def(o2)), "send2")
+    { def = "send2", from = "src", to = "reverb", args = { amp = 1 } } })
+check("to: send2 reads stereo, out is the bus", arg_of(select(2, last_snew(o2)), "out"), 100)
 
 local _, o3 = send_chain({ { name = "src", def = "wide" },
-    sc_lib.send{ from = "src", to = "bRev", level = 1, chans = 4 } })
-check("send: `chans` overrides the map (16ch source, 4 read) -> send4", (send_def(o3)), "send4")
+    { def = "send4", from = "src", to = "bRev", args = { amp = 1 } } })
+check("to: send4 reads the first 4 of a 16ch source", arg_of(select(2, last_snew(o3)), "out"), 110)
 
 local _, o4 = send_chain({ { name = "src", def = "mono" },
-    sc_lib.send{ from = "src", to = "bRev", level = 1 } })
-check("send: mono source -> 4ch dest picks sendDup4", (send_def(o4)), "sendDup4")
+    { def = "pan8", from = "src", to = "main", args = { pos = 0.25 } } })
+local _, m4 = last_snew(o4)
+check("to: a pan body writes its destination bus", arg_of(m4, "out"), 120)
+check("...and keeps its own args", arg_of(m4, "pos"), 0.25)
+
+local keep_stage = { def = "send2", from = "src", to = "reverb", args = { amp = 0.5 } }
+send_chain({ { name = "src", def = "mono" }, keep_stage })
+check("chain does not write `out` into the caller's stage args", keep_stage.args.out, nil)
 
 local real_printc_send = printc
 local send_warnings = {}
@@ -1337,42 +1341,61 @@ local function send_refused(name, stages, pattern)
     check(name, g == nil and #o.msgs == 0 and #sc.released == 0, true)
     check("...and says why", (send_warnings[#send_warnings] or ""):find(pattern, 1, true) ~= nil, true)
 end
-send_refused("send: incompatible widths are refused (stereo -> 4ch)",
-    { { name = "src", def = "stereo" }, sc_lib.send{ from = "src", to = "bRev" } },
-    "incompatible")
-send_refused("send: a def the boot did not compile is refused (mono -> 8ch, no sendDup8)",
-    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "main" } },
+send_refused("to: width mismatch is refused (send2 -> 4ch dest)",
+    { { name = "src", def = "stereo" }, { def = "send2", from = "src", to = "bRev" } },
+    "writes 2 channels but 'bRev' is 4 wide")
+send_refused("...with the send hint",
+    { { name = "src", def = "stereo" }, { def = "send2", from = "src", to = "bRev" } },
+    "Use send4 for a 4-wide source, sendDup4 for a mono one")
+send_refused("to: sendDup2 -> 8ch dest is refused",
+    { { name = "src", def = "mono" }, { def = "sendDup2", from = "src", to = "main" } },
     "sendDup8")
-send_refused("...naming the ~synths line to add",
-    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "main" } },
-    "def: \\sendDup, inChans: 8")
-send_refused("send: equal widths with no send<W> compiled (mono -> 1ch, no send1)",
-    { { name = "src", def = "mono" }, sc_lib.send{ from = "src", to = "solo" } },
-    "def: \\send, inChans: 1")
-send_refused("send: stereo -> 8ch is a width mismatch, not a sendDup",
-    { { name = "src", def = "stereo" }, sc_lib.send{ from = "src", to = "main" } },
-    "incompatible")
-send_refused("send: a source of unknown width is refused, suggesting chans",
-    { { name = "src", def = "mystery" }, sc_lib.send{ from = "src", to = "reverb" } },
-    "chans = N")
-send_refused("send: a send with no source is refused",
-    { sc_lib.send{ to = "reverb" } }, "no source")
-send_refused("send: from = false is refused",
-    { { def = "mono" }, sc_lib.send{ from = false, to = "reverb" } }, "no source")
+send_refused("to: a non-send def of the wrong width is refused, no send hint",
+    { { name = "src", def = "mono" }, { def = "stereo", from = "src", to = "main" } },
+    "writes 2 channels but 'main' is 8 wide")
+send_refused("to: a def with no `out:` is refused",
+    { { name = "src", def = "mono" }, { def = "mystery", from = "src", to = "reverb" } },
+    "offers no `out:`, so `to` cannot place it")
+send_refused("to: an unknown destination is refused, listing the known names",
+    { { name = "src", def = "mono" }, { def = "sendDup2", from = "src", to = "nowhere" } },
+    "reverb, bRev, main, solo")
+send_refused("to together with args.out is refused",
+    { { name = "src", def = "mono" },
+      { def = "sendDup2", from = "src", to = "reverb", args = { out = 5 } } },
+    "both to = 'reverb' and args.out")
+send_refused("a bad `to` in a LATER stage still builds nothing (no group, no claims)",
+    { { name = "src", def = "mono" },
+      { def = "sendDup2", from = "src", to = "reverb" },
+      { def = "sendDup4", from = "src", to = "main" } },
+    "stage 3")
+
+-- spawn
+sc = chainPool()
+local so = newOut()
+local sid = sc_lib.spawn(so, { def = "mono", to = "solo", args = { freq = 440 } })
+local _, sm = last_snew(so)
+check("spawn: `to` sets out to the destination bus", sid ~= nil and arg_of(sm, "out"), 130)
+check("...and keeps its args", arg_of(sm, "freq"), 440)
+local spawn_args = { freq = 440 }
+sc_lib.spawn(newOut(), { def = "mono", to = "solo", args = spawn_args })
+check("spawn does not write `out` into the caller's args", spawn_args.out, nil)
 
 send_warnings = {}
-check("send: an unknown destination returns nil", sc_lib.send{ from = "src", to = "nowhere" }, nil)
-check("...listing the known names", (send_warnings[1] or ""):find("reverb, bRev", 1, true) ~= nil, true)
+local so2 = newOut()
+check("spawn: width mismatch is refused", sc_lib.spawn(so2, { def = "stereo", to = "main" }), nil)
+check("...and emits nothing", #so2.msgs, 0)
+check("...saying so", (send_warnings[1] or ""):find("'main' is 8 wide", 1, true) ~= nil, true)
+check("spawn: unknown destination is refused",
+    sc_lib.spawn(newOut(), { def = "mono", to = "nowhere" }), nil)
+
+-- the removed helpers
 send_warnings = {}
-check("send: the old def= spelling returns nil",
-    sc_lib.send{ def = "sendFx", from = "src", levels = { reverb = 0.3 } }, nil)
-check("...and names the new spelling", (send_warnings[1] or ""):find("to =", 1, true) ~= nil, true)
+check("sc_lib.send{} returns nil", sc_lib.send{ from = "src", to = "reverb" }, nil)
+check("...naming the replacement", (send_warnings[1] or ""):find("send<W>", 1, true) ~= nil, true)
+send_warnings = {}
+check("sc_lib.render{} returns nil", sc_lib.render{ def = "pan8", to = "main" }, nil)
+check("...naming the replacement", (send_warnings[1] or ""):find("to = ", 1, true) ~= nil, true)
 printc = real_printc_send
-
-local keep = { name = "src", def = "mono" }
-local send_stage = sc_lib.send{ from = "src", to = "reverb", level = 0.5 }
-send_chain({ keep, send_stage })
-check("chain does not write the def into the caller's send stage", send_stage.def, nil)
 
 -- ---------------------------------------------------------------------------
 print("")

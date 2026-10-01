@@ -73,12 +73,12 @@ local function burst(output, azim, dry, wet)
     }
     -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
     if dry > 0 then
-        stages[#stages + 1] = sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = azim }
+        stages[#stages + 1] = { def = "renderHoa3", to = "ambi", from = "src", args = { pos = azim } }
     end
     if wet > 0 then
-        stages[#stages + 1] = sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", pos = azim }
+        stages[#stages + 1] = { def = "renderHoa1", name = "enc1", from = "src", args = { pos = azim } }
         -- wet / scale: the send reads a source already multiplied by dry
-        stages[#stages + 1] = sc_lib.send{ from = "enc1", to = "bRev", level = wet / scale }
+        stages[#stages + 1] = { def = "send4", from = "enc1", to = "bRev", args = { amp = wet / scale } }
     end
     local ev = { stages = stages }
     sc_lib.chain(output, ev)
@@ -136,8 +136,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 henon_freq_mode = 1,
                 doneAction = sc_lib.done.freeGroup,
             } },
-            sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", map = { pos = "panP" } },
-            sc_lib.send{ from = "enc1", to = "bRev", level = WET },
+            { def = "renderHoa1", name = "enc1", from = "src", map = { pos = "panP" } },
+            { def = "send4", from = "enc1", to = "bRev", args = { amp = WET } },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
@@ -146,7 +146,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- granubuf places its own signal per grain, and its \bRevSend is
         -- harmonics 0..3 of that same order-3 encode -- no second granulator.
         -- (A def that places per grain, like granubuf, offers the finished array as `out:`.)
-        -- send{ to = "bRev", chans = 4 } reads the first four channels of granubuf's 16 (the order-1
+        -- a send4 stage (to = "bRev") reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src"; no dry render, so wet only.
         local ev = { stages = {
             { name = "drv", def = "phraseDriver", args = { dur = 4.0 } },
@@ -163,7 +163,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 amp      = 0.5,
                 doneAction = sc_lib.done.freeGroup,
             } },
-            sc_lib.send{ from = "src", to = "bRev", level = WET, chans = 4 },
+            { def = "send4", from = "src", to = "bRev", args = { amp = WET } },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "granubuf, wet only -- needs a buf/envBuf set to be audible")

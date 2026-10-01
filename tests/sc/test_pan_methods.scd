@@ -227,8 +227,8 @@ s.waitForBoot({
                 and: { msg.contains("panVbap") }, msg);
         msg = ~ppErr.({ SynthDef(\__badAux, {
             ~synthOutputWrapper.value(( aux: DC.ar(0.1) )) }) });
-        ~ok.("a leftover `aux:` offer throws, naming out: and sc_lib.send",
-            msg.contains("aux") and: { msg.contains("sc_lib.send") }, msg);
+        ~ok.("a leftover `aux:` offer throws, naming out: and send<W>",
+            msg.contains("aux") and: { msg.contains("send<W>") }, msg);
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
         ~report.("pan methods (bodies)", 37);

@@ -589,10 +589,12 @@ Rules when writing cue code:
   ```
   Removed, and each now throws naming its replacement: the def-side `render:` offer, the `~renders`
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
-  `~sends` `auxBus: true` flag. An effect send is a `sc_lib.send{ from=, to=, level= }` chain stage
-  (the `send<W>`/`sendDup<W>` bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synths`). The `~nodes` `render: ( def:, to:, pos: )` key and `sc_lib.render{}` in
-  a Lua chain stay: they name a pan body def. A pan body at width N places N sub-sources
+  `~sends` `auxBus: true` flag. An effect send is a plain chain stage
+  `{ def = "send<W>"|"sendDup<W>", from=, to=, args = { amp= } }` (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
+  the boot script's `~synths`). The `~nodes` `render: ( def:, to:, pos: )` key stays, and a Lua chain
+  stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
+  `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
+  against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
   (`sineSlider`'s two detuned oscillators, `pos: { a, b }`) and sums the results, which is just
   addition because every method is linear; a one-channel body fed a wider `out:` must fold it itself
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
@@ -702,10 +704,10 @@ Rules when writing cue code:
   anchors what follows. `tests/sc/test_sends.scd`.
 - **The pan body ENTRY carries the geometry.** `( name:, def:, inChans:, speakers: | order: )` —
   `speakers:` for `panLinear`/`panRing`/`panVbap`, `order:` for `hoaEncode`. Then the chain's width
-  check (`sc_lib.render{}` against the send map's `in_widths`/`out_widths`) insists the result fits
+  check (`to =` against the send map's `in_widths`/`out_widths`) insists the result fits
   the bus, which is the only cross-check needed.
 - **`sc_lib.mix{}` and gain slots are gone** (with `slot_map`/`def_slots` in the send map): a level is
-  a source's own amp or a `sc_lib.send{ level= }` stage, never a render's. Input gains went too
+  a source's own amp or a send stage's `amp`, never a render's. Input gains went too
   (2026-10-01). `sc_id_bus_defs.lua` was deleted 2026-08-25;
   `sc_lib.node("bformatReverb").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
 - **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width

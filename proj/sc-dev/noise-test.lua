@@ -45,8 +45,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         henon_freq_mode = 1,
                         doneAction = sc_lib.done.freeGroup,
                     } },
-                    sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                    sc_lib.send{ from = "src", to = "reverb", level = 0.2 },
+                    { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
+                    { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
                 } }
                 sc_lib.chain(outputBundle, noise_event)
             end

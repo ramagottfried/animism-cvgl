@@ -182,17 +182,17 @@ s.waitForBoot({
             SynthDef(\t_auxOffer, {
                 ~synthOutputWrapper.value(( aux: DC.ar(0.1) )) }).add
         } { |e| threw = true; msg = e.errorString };
-        ~ok.("7. offering aux: throws, pointing at out: and sc_lib.send", threw
+        ~ok.("7. offering aux: throws, pointing at out: and send<W>", threw
             and: { msg.find("aux: is gone").notNil }
-            and: { msg.find("sc_lib.send").notNil }, msg);
+            and: { msg.find("send<W>").notNil }, msg);
 
         threw = false;
         try {
             ~serverFramework.validateSends(s, ~serverFramework.packSends(
                 [( name: \x, bus: 64, chans: 2, auxBus: true )]))
         } { |e| threw = true; msg = e.errorString };
-        ~ok.("7. a ~sends entry with auxBus: throws, pointing at sc_lib.send", threw
-            and: { msg.find("auxBus").notNil } and: { msg.find("sc_lib.send").notNil }, msg);
+        ~ok.("7. a ~sends entry with auxBus: throws, pointing at send<W>", threw
+            and: { msg.find("auxBus").notNil } and: { msg.find("send<W>").notNil }, msg);
 
         ~report.("send_stage", 13);
     };

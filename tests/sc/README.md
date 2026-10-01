@@ -190,7 +190,7 @@ from (`~chansOf`, `~hoaChans`) do not exist while the block is read. What a bus 
 by whoever writes and reads it, so nothing here can disagree with anything elsewhere. Covers every
 `packSends` rejection, every `validateSends` rejection (overlaps, a destination inside the hardware
 range — every bus is private now that `~hardware` owns the converter channels — duplicate names, a
-zero width, and the removed `auxBus:` flag, which throws pointing at `sc_lib.send`),
+zero width, and the removed `auxBus:` flag, which throws pointing at `send<W>`),
 and the generated Lua mirror, which exports no `auxBus`, `send_defs`, `slot_map` or `def_slots`.
 
 `test_receives.scd` — the pull side. A def says how many inputs it reads and how wide

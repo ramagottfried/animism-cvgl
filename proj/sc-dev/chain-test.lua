@@ -30,7 +30,7 @@ end
 -- phrase stage per curve, and noiseSynth with the phrases mapped on. noiseSynth writes
 -- raw mono and nothing else, so with no render stage after it the chain is a true
 -- series insert: you hear the distortion, not the dry source alongside it. Add a
--- render{} stage reading "src" and you get parallel dry/wet for free -- `chain` never
+-- render stage (`to = "ambi"`) reading "src" and you get parallel dry/wet for free -- `chain` never
 -- touches a level, because those belong to the cue.
 -- The source's driver has doneAction none: every effect behind it outlives its 2.0 s,
 -- and a driver that ran out first would free the group and cut them off.
@@ -108,9 +108,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
                 -- render's pos/pos2 (distortStage is stereo, both at the same spot).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
-                sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = "d2",
-                               map = { pos = "panP", pos2 = "panP" } },
-                sc_lib.send{ from = "d2", to = "reverb", level = 0.25 },
+                { def = "renderHoa3x2", to = "ambi", from = "d2", map = { pos = "panP", pos2 = "panP" } },
+                { def = "send2", from = "d2", to = "reverb", args = { amp = 0.25 } },
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })
@@ -150,8 +149,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         doneAction = sc_lib.done.freeGroup,
                     },
                 },
-                sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = name, pos = { deg, deg } },
-                sc_lib.send{ from = name, to = "reverb", level = 0.2 / level },
+                { def = "renderHoa3x2", to = "ambi", from = name, args = { pos = deg, pos2 = deg } },
+                { def = "send2", from = name, to = "reverb", args = { amp = 0.2 / level } },
             }
         end
 

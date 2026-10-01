@@ -27,6 +27,9 @@ local unpack = table.unpack or unpack
 --         4=replace; defaults to 0). Raw escape hatch -- before=/after= is the
 --         friendlier way to get 2/3.
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
+--    - to (string, optional): a ~sends destination; sets args.out to its bus
+--         (the def must offer `out:` at the destination's width; `to` plus
+--         args.out, an unknown destination or a width mismatch refuses the spawn).
 --    - buffers (table, optional): Buffers to allocate and set.
 --         Key = Synth argument name for the buffer number.
 --         Value = Array of floats OR { data={...}, channels=1 }
@@ -1130,6 +1133,8 @@ local function resolve_order(fn_name, params)
     return params.action or 0, resolve_group(params.group)
 end
 
+local resolve_to   -- defined with the send map below
+
 function M.spawn(output, params)
     local synth_name = params.def
     if not synth_name then
@@ -1145,13 +1150,24 @@ function M.spawn(output, params)
         end
     end
 
+    -- `to`: a ~sends destination, resolved into args.out on a copy (the
+    -- caller's table is theirs). Refused before anything is claimed.
+    local args = params.args
+    if params.to ~= nil then
+        local ok, bus = resolve_to("spawn", synth_name, params.to, args)
+        if not ok then return nil end
+        args = {}
+        for k, v in pairs(params.args or {}) do args[k] = v end
+        args.out = bus
+    end
+
     -- 1. Duration Logic (Janitor needs ms)
     local janitor_duration = params.duration
     if not janitor_duration then
         -- `dur` may sit in the array part of args (a spliced-in arg-map such as the
         -- legacy sc_lib.phrase() result) rather than as a top-level key, so this goes through the
         -- same flattening resolve_args does below.
-        local flat_args = flatten_args(params.args)
+        local flat_args = flatten_args(args)
         if flat_args.dur then
             -- Fallback: Use synth 'dur' arg (seconds) -> ms
             janitor_duration = flat_args.dur * 1000
@@ -1181,7 +1197,7 @@ function M.spawn(output, params)
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
     -- bufnum lands in the /s_new args.
-    local final_args, _, buffers_ok = M.resolve_args(output, node_id, params.args)
+    local final_args, _, buffers_ok = M.resolve_args(output, node_id, args)
 
     -- Don't spawn a synth we already know is broken. Without its buffers it
     -- would read bufnum 0 (silence) while still taking a node ID and a Janitor
@@ -1245,6 +1261,8 @@ end
 --         4=replace; defaults to 0). Raw escape hatch -- before=/after= is the
 --         friendlier way to get 2/3.
 --    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
+--    - to (string, optional): a ~sends destination; sets args.out to its bus
+--         (the def must offer `out:` at the destination's width).
 -- @return node_id (int), is_new (bool)
 function M.spawn_persistent(output, params)
     local key = params.key
@@ -1258,6 +1276,15 @@ function M.spawn_persistent(output, params)
     if not synth_def then
         printc("red", "[sc.lua] Error: spawn_persistent requires 'def' (SynthDef name)")
         return nil, false
+    end
+
+    local args = params.args
+    if params.to ~= nil then
+        local ok, bus = resolve_to("spawn_persistent", synth_def, params.to, args)
+        if not ok then return nil, false end
+        args = {}
+        for k, v in pairs(params.args or {}) do args[k] = v end
+        args.out = bus
     end
 
     -- Resolve where it lands before reserving the key: an unresolvable
@@ -1277,7 +1304,7 @@ function M.spawn_persistent(output, params)
     end
     
     -- New node - spawn it
-    local final_args, _, buffers_ok = M.resolve_args(output, node_id, params.args)
+    local final_args, _, buffers_ok = M.resolve_args(output, node_id, args)
 
     -- Same as spawn, plus: persistentID(key, true) has already reserved the
     -- key, so release it. Otherwise the next call believes the synth exists
@@ -1707,8 +1734,7 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param cfg (table)
 --    - stages (array, required): per stage,
---         { def=, args=, duration=, name=, from=, map= }. (`def` is nil on a
---         send{} stage; chain fills it in.)
+--         { def=, args=, duration=, name=, from=, map=, to= }.
 --         `name` (string, optional) is how a later stage refers to this one.
 --         `from` (string|int|false, optional) names the EARLIER stage this one
 --         reads; absent = the previous stage, `false` = nothing (a second
@@ -1717,8 +1743,12 @@ end
 --         EARLIER stage's link bus straight onto a control via `/n_mapa`,
 --         resolved the same way as `from` (name or index, must be earlier).
 --         A control named in both `map` and `args` is refused.
---         sc_lib.render{} / sc_lib.send{} build the routing stages; a send has
---         no `def` (chain picks send<inW>to<destW> from the source's width).
+--         `to` (string, optional): a ~sends destination; the stage writes its
+--         `out` there (checked against the def's `out:` width). Sends and pan
+--         bodies are ordinary stages:
+--             { def = "send2", from = "src", to = "reverb", args = { amp = 0.3 } }
+--             { def = "renderVbapMain", from = "src", to = "main", args = { pos = 0.25 } }
+--         A bad `to`, or `to` plus args.out, refuses the whole chain.
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
 --         whole chain. A key already running is refused.
@@ -1729,7 +1759,6 @@ end
 ---        malformed stage list, an exhausted bus pool, an unresolvable
 ---        placement, a stage whose buffers could not be served); nothing is
 ---        left half-spawned in any of those cases.
-local finish_send_stages   -- defined with M.send below
 
 function M.chain(output, cfg)
     cfg = cfg or {}
@@ -1739,7 +1768,7 @@ function M.chain(output, cfg)
         return nil
     end
 
-    -- A helper that refused (sc_lib.render{} with a bad `to`, say) leaves a
+    -- A helper that refused (a stub like the removed sc_lib.send{}) leaves a
     -- nil in the list, and # may then stop short of it -- dropping every stage
     -- after the hole without a word. Count the real extent instead.
     local last = 0
@@ -1756,8 +1785,15 @@ function M.chain(output, cfg)
     -- Refused before anything is claimed, so a typo costs nothing to recover.
     local reads, writes, maps = resolve_stage_links(stages)
     if not reads then return nil end
-    local defs = finish_send_stages(stages, reads)
-    if not defs then return nil end
+
+    -- `to` resolved for every stage before anything is claimed: one bad
+    -- destination refuses the whole chain.
+    local to_out = {}
+    for i, stage in ipairs(stages) do
+        local ok, bus = resolve_to("chain: stage " .. i, stage.def, stage.to, stage.args)
+        if not ok then return nil end
+        to_out[i] = bus
+    end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and
     -- still before /g_new is written, because a pool that cannot serve this
@@ -1785,7 +1821,7 @@ function M.chain(output, cfg)
     -- ONE BUS PER WRITER, not one per adjacent pair. A stage read by three
     -- others feeds all three off the one bus; a stage nothing reads (the end of
     -- a line, or a parallel leaf) needs none and gets no `out` from here -- a
-    -- render stage's `out` is its destination bus, set by sc_lib.render{}.
+    -- stage's `out` is its destination bus when it has a `to`.
     local bus_of = {}
     for i = 1, #stages do
         if writes[i] then
@@ -1826,11 +1862,12 @@ function M.chain(output, cfg)
         -- legacy sc_lib.phrase() result lives.
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
+        if to_out[i] then args.out = to_out[i] end
         if bus_of[i] then args.out = bus_of[i] end
         if reads[i] then args["in"] = bus_of[reads[i]] end
 
         ids[i] = M.spawn(output, {
-            def      = defs[i],
+            def      = stage.def,
             args     = args,
             duration = stage.duration,
             group    = group_id,
@@ -1840,7 +1877,7 @@ function M.chain(output, cfg)
             -- A half-built chain is worse than none: the stages that did spawn
             -- would play unrouted, and nothing would ever free the group.
             printc("red", "[sc.lua] chain: stage " .. i .. " ("
-                .. tostring(defs[i]) .. ") could not spawn -- freeing the chain.")
+                .. tostring(stage.def) .. ") could not spawn -- freeing the chain.")
             output:add(prefix("/n_free"), group_id)
             release()
             return nil
@@ -1905,204 +1942,74 @@ function M.set_send_map(tbl)
     send_map = tbl or false
 end
 
---- A render def (a pan body built in ~synths: panLinear, panRing, panVbap or
---- hoaEncode), by name, or nil after saying why. The map knows it as a def with
---- both an `in_widths` entry (it reads a chain bus) and an `out_widths` entry.
---- (Send defs read a chain bus too, but are named by M.send, never here.)
-local function stage_info(fn, def)
+--- Resolves a `to = "<~sends destination>"` key on a spawn or chain stage into
+--- the bus the def must write: returns ok, bus. No `to` is a no-op success
+--- (bus nil). Never mutates the caller's tables -- the caller puts the bus in
+--- its own copy of args as `out`. On any problem prints a red error and returns
+--- false, so the caller refuses the whole spawn / chain.
+---
+--- The def must offer `out:` (the map's out_widths knows its width) and be as
+--- wide as the destination; a send<W> / sendDup<W> body is how a signal of
+--- another width gets there. `to` together with an explicit `args.out` is
+--- ambiguous and refused.
+resolve_to = function(fn, def, to, args)
+    if to == nil then return true, nil end
     local map = load_send_map()
-    if not map then return nil end
-    local in_w = (map.in_widths or {})[def]
-    local out_w = (map.out_widths or {})[def]
-    if in_w == nil or out_w == nil then
-        local known = {}
-        for name in pairs(map.in_widths or {}) do
-            if (map.out_widths or {})[name] ~= nil
-                and not name:match("^send") then
-                known[#known + 1] = name
-            end
-        end
-        table.sort(known)
-        printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' is not a "
-            .. "render def in ~synths (a pan body: panLinear, panRing, panVbap, "
-            .. "hoaEncode). Known: " .. table.concat(known, ", "))
-        return nil
+    if not map then
+        printc("red", "[sc.lua] " .. fn .. ": to = '" .. tostring(to)
+            .. "' needs the send map (sc_send_map.lua) -- boot the SC server.")
+        return false
     end
-    return { in_chans = in_w, out_chans = out_w }, map
-end
-
--- A render stage at width N has N scalar controls `pos`, `pos2`, ... (not one
--- arrayed control, which an args table cannot spell). `pos` takes a number for
--- the first, or a table { a, b, ... } for as many as the def reads.
-local function set_pos(args, pos)
-    if type(pos) == "table" then
-        for i, v in ipairs(pos) do
-            args[i == 1 and "pos" or ("pos" .. i)] = v
-        end
-    elseif pos ~= nil then
-        args.pos = pos
-    end
-end
-
---- A `render` stage for sc_lib.chain: places the stage it reads and writes it
---- to a ~sends destination. Gainless by design -- level is the source's amp, or
---- a send's -- so all it takes is where to write and where to place:
----
----     sc_lib.render{ def = "renderHoa3", to = "ambi", pos = 0.25 }
----
---- Leave out `to` when a later stage reads the placed signal instead (a send
---- into the B-format reverb: render{ def = "renderHoa1", name = "enc1" } then
---- send{ from = "enc1", to = "bRev", level = ... }).
----
---- `from` / `name` / `map` pass through to the chain stage as usual, so a
---- phrase stage can drive the position: `map = { pos = "panP" }`.
---- `pos` is a single number: at width N > 1 it sets channel 0's position only;
---- set the rest by mapping, until array args have a spelling here.
---- @return table a chain stage, or nil if `def`/`to` do not resolve
-function M.render(cfg)
-    cfg = cfg or {}
-    local info, map = stage_info("render", cfg.def)
-    if not info then return nil end
-
-    -- No `to`: the render feeds a LATER stage (a send tapping the placed
-    -- signal), so chain gives it a private bus -- which must be at least
-    -- `out_chans` wide; the pool's width is the boot script's packChainBusPool.
-    if cfg.to == nil then
-        local args = {}
-        set_pos(args, cfg.pos)
-        return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
-                 duration = cfg.duration, args = args }
-    end
-
-    local dest = nil
+    local dest
     for _, d in ipairs(map.sends) do
-        if d.name == cfg.to then dest = d; break end
+        if d.name == to then dest = d; break end
     end
     if not dest then
         local names = {}
         for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
-        printc("red", "[sc.lua] render: to = '" .. tostring(cfg.to)
+        printc("red", "[sc.lua] " .. fn .. ": to = '" .. tostring(to)
             .. "' is not a ~sends destination. Known: " .. table.concat(names, ", "))
-        return nil
+        return false
     end
-    if dest.chans ~= info.out_chans then
-        printc("red", "[sc.lua] render: " .. cfg.def .. " writes " .. tostring(info.out_chans)
+    if args and args.out ~= nil then
+        printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' has both to = '"
+            .. tostring(to) .. "' and args.out -- pick one.")
+        return false
+    end
+    local w = (map.out_widths or {})[def]
+    if w == nil then
+        printc("red", "[sc.lua] " .. fn .. ": '" .. tostring(def)
+            .. "' offers no `out:`, so `to` cannot place it.")
+        return false
+    end
+    if w ~= dest.chans then
+        local msg = "[sc.lua] " .. fn .. ": '" .. tostring(def) .. "' writes " .. w
             .. " channels but '" .. dest.name .. "' is " .. tostring(dest.chans)
-            .. " wide.")
-        return nil
+            .. " wide."
+        if type(def) == "string" and (def:match("^send") or def:match("^sendDup")) then
+            msg = msg .. " Use send" .. dest.chans .. " for a " .. dest.chans
+                .. "-wide source, sendDup" .. dest.chans .. " for a mono one."
+        end
+        printc("red", msg)
+        return false
     end
-
-    local args = { out = dest.bus }
-    set_pos(args, cfg.pos)
-    return { def = cfg.def, name = cfg.name, from = cfg.from, map = cfg.map,
-             duration = cfg.duration, args = args }
+    return true, dest.bus
 end
 
---- Resolves a ~sends destination name to its map entry, or nil after a red
---- error listing the known names. `fn` names the caller in the message.
-local function dest_of(map, fn, to)
-    for _, d in ipairs(map.sends) do
-        if d.name == to then return d end
-    end
-    local names = {}
-    for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
-    printc("red", "[sc.lua] " .. fn .. ": to = '" .. tostring(to)
-        .. "' is not a ~sends destination. Known: " .. table.concat(names, ", "))
+--- sc_lib.render{} is gone: a pan body is a plain stage with `to`.
+function M.render()
+    printc("red", "[sc.lua] sc_lib.render{} is gone -- write a plain stage "
+        .. "{ def = \"<pan body>\", from = ..., to = \"<dest>\", args = { pos = 0.25 } } "
+        .. "(`pos` table { a, b } -> pos = a, pos2 = b).")
     return nil
 end
 
---- A `send` stage for sc_lib.chain: ONE plain node that copies the stage it
---- reads onto ONE ~sends destination at a level. Pre- or post-effect is just
---- where it sits; to feed two destinations, put two sends in the chain, both
---- reading the same source (`from`).
----
----     sc_lib.send{ from = "src", to = "reverb", level = 0.3 }
----
---- There is no def to name: the boot script's ~synths carries `send<W>` and
---- `sendDup<W>` (synths/send.scd, sendDup.scd), and chain picks `send<W>` when the stage this
---- one reads is exactly as wide as the destination, `sendDup<W>` when it is 1
---- wide and the destination W > 1. The source width comes from the map's
---- `out_widths`; `chans = N` says it when the map does not know it (a def with
---- no `out:` offer, or a send). Any other pairing is a red error, as is a
---- missing def (the error names the ~synths line to add).
---- `level` defaults to 0, which is silence.
---- @return table a chain stage, or nil if `to` does not resolve
-function M.send(cfg)
-    cfg = cfg or {}
-    if cfg.def ~= nil or cfg.levels ~= nil then
-        printc("red", "[sc.lua] send: `def=` / `levels=` are gone -- sends are "
-            .. "the send/sendDup bodies, one stage per destination. Write "
-            .. "sc_lib.send{ from = \"src\", to = \"<destination>\", level = 0.3 }, "
-            .. "and one send{} per destination.")
-        return nil
-    end
-    local map = load_send_map()
-    if not map then return nil end
-    local dest = dest_of(map, "send", cfg.to)
-    if not dest then return nil end
-    local args = { out = dest.bus, amp = cfg.level or 0 }
-    return { def = nil, name = cfg.name, from = cfg.from, map = cfg.map,
-             duration = cfg.duration, args = args, send_to = dest, chans = cfg.chans }
-end
-
--- Fills in the def of every send stage in a chain, inW being `chans` or the
--- out_widths entry of the stage it reads: "send" .. inW when inW equals
--- dest.chans, "sendDup" .. dest.chans when inW is 1 and dest.chans > 1. The
--- def must be one the boot compiled (it has an out_widths entry).
--- Returns a table of defs by stage index, or nil after a red error. Runs
--- before anything is claimed. Assigned here, declared above M.chain.
-finish_send_stages = function(stages, reads)
-    local map = load_send_map()
-    local defs = {}
-    for i, stage in ipairs(stages) do
-        if stage.send_to == nil then
-            defs[i] = stage.def
-        else
-            local dest = stage.send_to
-            local src = reads[i]
-            local inW, srcdef
-            if src == nil then
-                printc("red", "[sc.lua] chain: stage " .. i .. " is a send with "
-                    .. "no source -- a send reads the stage before it, or one "
-                    .. "named by `from`.")
-                return nil
-            end
-            srcdef = defs[src]
-            inW = stage.chans
-            if inW == nil then
-                inW = map and map.out_widths and map.out_widths[srcdef]
-            end
-            if inW == nil then
-                printc("red", "[sc.lua] chain: stage " .. i .. " is a send from '"
-                    .. tostring(srcdef) .. "', whose output width is not known "
-                    .. "(it offers no `out:`). Say it: send{ ..., chans = N }.")
-                return nil
-            end
-            local name, line
-            if inW == dest.chans then
-                name = "send" .. inW
-                line = '( name: \\' .. name .. ', def: \\send, inChans: ' .. inW .. ' )'
-            elseif inW == 1 and dest.chans > 1 then
-                name = "sendDup" .. dest.chans
-                line = '( name: \\' .. name .. ', def: \\sendDup, inChans: '
-                    .. dest.chans .. ' )'
-            else
-                printc("red", "[sc.lua] chain: stage " .. i .. " sends " .. inW
-                    .. " channels to '" .. dest.name .. "' (" .. dest.chans
-                    .. " wide) -- widths are incompatible: the source must be "
-                    .. "exactly " .. dest.chans .. " wide, or 1.")
-                return nil
-            end
-            if not (map and map.out_widths and map.out_widths[name] ~= nil) then
-                printc("red", "[sc.lua] chain: stage " .. i .. " needs the def '"
-                    .. name .. "', which the boot did not compile. Add " .. line
-                    .. " to ~synths in the boot script.")
-                return nil
-            end
-            defs[i] = name
-        end
-    end
-    return defs
+--- sc_lib.send{} is gone: a send is a plain stage with `to`.
+function M.send()
+    printc("red", "[sc.lua] sc_lib.send{} is gone -- write a plain stage "
+        .. "{ def = \"send<W>\" or \"sendDup<W>\", from = ..., to = \"<dest>\", "
+        .. "args = { amp = level } }")
+    return nil
 end
 
 --- A persistent node declared in the boot script's ~nodes, by name:

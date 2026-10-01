@@ -184,7 +184,7 @@ s.waitForBoot({
             // the aux tap is gone; the flag must throw rather than be ignored
             aux = bad.([( name: \x, bus: 64, chans: 2, auxBus: true )]);
             ~ok.("a ~sends entry that still says auxBus: throws",
-                aux.contains("auxBus") and: { aux.contains("sc_lib.send") }, aux);
+                aux.contains("auxBus") and: { aux.contains("send<W>") }, aux);
         }.value;
 
         // ------------------------------------------------------------------

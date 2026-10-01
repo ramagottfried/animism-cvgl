@@ -102,8 +102,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     henon_freq_mode = 1, -- henonFreq read as MIDI notes (.midicps)
                     doneAction = sc_lib.done.freeGroup,
                 } },
-                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                sc_lib.send{ from = "src", to = "reverb", level = 0.2 },
+                { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
+                { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
             } }
             sc_lib.chain(outputBundle, phrase_event)
         end
@@ -129,8 +129,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     amp = 0.5,
                     doneAction = sc_lib.done.freeGroup,   -- a released gate frees its render/send stages too
                 } },
-                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                sc_lib.send{ from = "src", to = "reverb", level = 0.2 },
+                { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
+                { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
             } }
             sc_lib.chain(outputBundle, phrase_event)
             --sc_lib.describe(phrase_event)

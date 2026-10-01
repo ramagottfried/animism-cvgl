@@ -175,8 +175,8 @@ s.waitForBoot({
         }.value;
         {
             var msg = buildErr.({ ( aux: DC.ar(0.1) ) });
-            ~ok.("a leftover `aux:` offer throws and says: offer out: and sc_lib.send",
-                msg.contains("aux") and: { msg.contains("sc_lib.send") }, msg);
+            ~ok.("a leftover `aux:` offer throws and says: offer out: and send<W>",
+                msg.contains("aux") and: { msg.contains("send<W>") }, msg);
         }.value;
 
         // ------------------------------------------------------------------

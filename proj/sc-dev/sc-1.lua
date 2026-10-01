@@ -46,9 +46,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
                     doneAction = sc_lib.done.freeGroup,
                 } },
-                sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
-                sc_lib.render{ def = "renderHoa1", name = "enc1", from = "src", pos = 0 },
-                sc_lib.send{ from = "enc1", to = "bRev", level = 0.5 },
+                { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
+                { def = "renderHoa1", name = "enc1", from = "src", args = { pos = 0 } },
+                { def = "send4", from = "enc1", to = "bRev", args = { amp = 0.5 } },
             } })
 
             -- sineSlider is stereo (its old width 45 is the pos spread); wet only, so no ambi render.
@@ -62,8 +62,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "src", def = "sineSlider", from = false,
                   map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },   -- a released gate frees its render/send stages too
-                sc_lib.render{ def = "renderHoa1x2", name = "enc1", from = "src", pos = { -22.5, 22.5 } },
-                sc_lib.send{ from = "enc1", to = "bRev", level = 0.4 },
+                { def = "renderHoa1x2", name = "enc1", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
+                { def = "send4", from = "enc1", to = "bRev", args = { amp = 0.4 } },
             } })
             --outputBundle:print()
         end
@@ -87,8 +87,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         freqLag = 0.1, ampLag = 0.01,
                         doneAction = sc_lib.done.freeGroup,
                     } },
-                    sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = "src", pos = { -22.5, 22.5 } },
-                    sc_lib.send{ from = "src", to = "reverb", level = 2 },
+                    { def = "renderHoa3x2", to = "ambi", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
+                    { def = "send2", from = "src", to = "reverb", args = { amp = 2 } },
                 } })
                 local is_new = node_id ~= nil
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -138,8 +138,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
                  { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                    args = { doneAction = sc_lib.done.freeGroup } },
-                 sc_lib.render{ def = "renderHoa3x2", to = "ambi", from = "src", pos = { -22.5, 22.5 } },
-                 sc_lib.send{ from = "src", to = "reverb", level = 1 },
+                 { def = "renderHoa3x2", to = "ambi", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
+                 { def = "send2", from = "src", to = "reverb", args = { amp = 1 } },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
@@ -148,7 +148,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                sc_lib.send{ from = "src", to = "reverb", level = 1.0 },
+                { def = "send2", from = "src", to = "reverb", args = { amp = 1.0 } },
             } })
         end
         count = count + 1

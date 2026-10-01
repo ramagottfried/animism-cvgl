@@ -82,7 +82,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // INTERNAL BUSES
 //
 // Every destination is a plain bus: a width and nothing else. What feeds one is
-// a ~nodes `to:` / `render:`, or a send stage in a chain (sc_lib.send{ to = "reverb" }).
+// a ~nodes `to:` / `render:`, or a send stage in a chain ({ def = "send2", to = "reverb" }).
 // The old `auxBus: true` tap -- every voice's dry signal into every flagged bus --
 // is gone, and a ~sends entry that still says it throws.
 //
@@ -167,20 +167,20 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
     ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } )
 ]
-// SENDS (synths/send.scd, synths/sendDup.scd): what sc_lib.send{ from=, to= } spawns. send<W> copies
+// SENDS (synths/send.scd, synths/sendDup.scd): what a chain stage `{ def = "send<W>", from=, to= }` spawns. send<W> copies
 // a W-wide stage onto a W-wide bus; sendDup<W> copies a MONO stage across a
 // W-wide one (for sendDup, inChans is the destination width). One of each per
 // destination width this file's ~sends has: 2 (monitor, reverb, ...), 4 (bRev),
 // 8 (main), 16 (ambi). A width a cue needs and this list lacks is a red error
-// from sc_lib.send that names the line to add.
+// when the stage is spawned (the def has no `out:` in the send map).
 ++ [2, 4, 8, 16].collect { |w| ( name: ("send" ++ w).asSymbol, def: \send, inChans: w ) }
 ++ [2, 4, 8, 16].collect { |w| ( name: ("sendDup" ++ w).asSymbol, def: \sendDup, inChans: w ) };
 
 // Pan renders, built per geometry from the pan bodies in synths/ -- one
 // ~synths entry each. Every body writes its raw signal to its own `out`; a pan
 // def reads it on a private bus and places it on a destination (`pos`, `pos2`,
-// ... one per channel read, in degrees). Cues reach them with sc_lib.render{}
-// inside sc_lib.chain; ~nodes below with `render:`. Sends are named above, the
+// ... one per channel read, in degrees). Cues reach them as chain stages
+// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below with `render:`. Sends are named above, the
 // same way (send<W>, sendDup<W>).
 //
 // renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:

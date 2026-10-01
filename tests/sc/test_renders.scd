@@ -109,11 +109,11 @@ s.waitForBoot({
                 and: { msg.contains("panRing") }, msg);
         msg = errOf.({ SynthDef(\__rAux, {
             ~synthOutputWrapper.value(( aux: DC.ar(0.1) )) }) });
-        ~ok.("an `aux:` offer throws, naming sc_lib.send", msg.contains("sc_lib.send"), msg);
+        ~ok.("an `aux:` offer throws, naming send<W>", msg.contains("send<W>"), msg);
         msg = errOf.({ ~serverFramework.validateSends(s, ~serverFramework.packSends(
             [( name: \x, bus: 64, chans: 2, auxBus: true )])) });
-        ~ok.("an `auxBus:` ~sends entry throws, naming sc_lib.send",
-            msg.contains("auxBus") and: { msg.contains("sc_lib.send") }, msg);
+        ~ok.("an `auxBus:` ~sends entry throws, naming send<W>",
+            msg.contains("auxBus") and: { msg.contains("send<W>") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x4, def: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
         ~ok.("an entry naming a body nothing registered lists the known ones",
