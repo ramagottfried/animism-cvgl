@@ -84,7 +84,7 @@ s.waitForBoot({
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x1, def: \panLinear, inChans: 1, speakers: \main,
                renders: [( name: \a, method: \hoa, to: \ambi )] )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `renders:` KEY on a ~synths entry throws, pointing at a pan body entry"
             ++ " and ~nodes render:",
             msg.contains("renders:") and: { msg.contains("gone") }
@@ -97,13 +97,13 @@ s.waitForBoot({
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x2, def: \panLinear, inChans: 1, speakers: \main,
                stage: \send, to: [\mainOut] )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `stage: \\send` entry (the old ~stages form) is rejected by name",
             msg.contains("x2") and: { msg.contains("stage") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x3, def: \panRing, inChans: 1, speakers: \main, sepakers: \main )],
-            ~synthBodies, ~synthBodyMeta) });
-        ~ok.("an UNKNOWN ~synths entry key is rejected by params:, naming it and the"
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+        ~ok.("an UNKNOWN ~synths entry key is rejected by ~synthBuildKeys, naming it and the"
             ++ " accepted ones",
             msg.contains("sepakers") and: { msg.contains("speakers") }
                 and: { msg.contains("panRing") }, msg);
@@ -115,7 +115,7 @@ s.waitForBoot({
         ~ok.("an `auxBus:` ~sends entry throws, naming send<W>",
             msg.contains("auxBus") and: { msg.contains("send<W>") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x4, def: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
+            [( name: \x4, def: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("an entry naming a body nothing registered lists the known ones",
             msg.contains("noSuchBody") and: { msg.contains("panLinear") }, msg);
 
@@ -145,12 +145,12 @@ s.waitForBoot({
                     .includes(k).not });
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x5, def: \panVbap, inChans: 1, speakers: \nowhere )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a pan entry naming an array ~speakers does not have lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x6, def: \hoaEncode, inChans: 1, speakers: \main )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("geometry keys are per BODY: speakers: on hoaEncode is refused",
             msg.contains("speakers") and: { msg.contains("order") }, msg);
 

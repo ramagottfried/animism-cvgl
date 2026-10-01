@@ -170,7 +170,7 @@ s.waitForBoot({
         try {
             ~serverFramework.loadOrBuildSynths(
                 [(name: \oldSend, def: \send, stage: \send, to: [\destA], inChans: 1)],
-                ~synthBodies, ~synthBodyMeta)
+                ~synthBodies, ~synthBuildKeys, ~synthMetadata)
         } { |e| threw = true; msg = e.errorString };
         ~ok.("6. a ~synths entry with the old `stage: \\send` key throws, naming the key"
             ++ " and the entry", threw and: { msg.find("stage").notNil }

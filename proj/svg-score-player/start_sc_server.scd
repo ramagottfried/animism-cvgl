@@ -125,7 +125,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   inChans  how wide this instance reads. A number, or a function when the
 //            width comes from a helper that does not exist yet up here.
 //            Absent for a source, whose body ignores it.
-//   (other)  the keys the body lists in its `params:`: a pan body takes
+//   (other)  the keys the body lists in its `~synthBuildKeys`: a pan body takes
 //            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
 //            granubuf takes `encode:`. Anything else throws.
 ~synths = [
@@ -165,16 +165,24 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // house rig and 2 wide across the monitor pair -- which is the whole reason
     // inChans is config and not a literal in the def.
     ( name: \mainComp, def: \outputStage, inChans: { ~chansOf.(\main) } ),
-    ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } )
-]
-// SENDS (synths/send.scd, synths/sendDup.scd): what a chain stage `{ def = "send<W>", from=, to= }` spawns. send<W> copies
-// a W-wide stage onto a W-wide bus; sendDup<W> copies a MONO stage across a
-// W-wide one (for sendDup, inChans is the destination width). One of each per
-// destination width this file's ~sends has: 2 (monitor, reverb, ...), 4 (bRev),
-// 8 (main), 16 (ambi). A width a cue needs and this list lacks is a red error
-// when the stage is spawned (the def has no `out:` in the send map).
-++ [2, 4, 8, 16].collect { |w| ( name: ("send" ++ w).asSymbol, def: \send, inChans: w ) }
-++ [2, 4, 8, 16].collect { |w| ( name: ("sendDup" ++ w).asSymbol, def: \sendDup, inChans: w ) };
+    ( name: \monComp,  def: \outputStage, inChans: { ~chansOf.(\monitor) } ),
+
+    // SENDS (synths/send.scd, synths/sendDup.scd), one pair per destination
+    // width in ~sends: 2 (monitor, reverb, ...), 4 (bRev), 8 (main), 16 (ambi).
+    // A W-wide stage reaches a W-wide destination through send<W>; a MONO
+    // source reaches it through sendDup<W> (there,
+    // inChans is the OUTPUT width). There is no send1: no destination is 1 wide.
+    // A new destination width needs its pair added here -- a stage naming a
+    // missing one is a red error when it is spawned.
+    ( name: \send2, def: \send, inChans: 2 ),
+    ( name: \send4, def: \send, inChans: 4 ),
+    ( name: \send8, def: \send, inChans: 8 ),
+    ( name: \send16, def: \send, inChans: 16 ),
+    ( name: \sendDup2, def: \sendDup, inChans: 2 ),
+    ( name: \sendDup4, def: \sendDup, inChans: 4 ),
+    ( name: \sendDup8, def: \sendDup, inChans: 8 ),
+    ( name: \sendDup16, def: \sendDup, inChans: 16 )
+];
 
 // Pan renders, built per geometry from the pan bodies in synths/ -- one
 // ~synths entry each. Every body writes its raw signal to its own `out`; a pan
@@ -392,7 +400,8 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         // FILES back this piece, and which DEFS it runs -- and \mainComp /
         // \monComp are the case where the answers differ.
         ~serverFramework.loadBodies(~synthPath, ~synths);
-        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies, ~synthBodyMeta);
+        ~serverFramework.loadOrBuildSynths(~synths, ~synthBodies, ~synthBuildKeys,
+            ~synthMetadata);
         m.sync;
 
         ~serverFramework.validateReaders(~sends, ~decoders,

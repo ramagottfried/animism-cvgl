@@ -51,7 +51,7 @@ TAIL, and ~startDecoders' group (1601) between them.
 ~ppBuild = { |entries|
     ~synths = entries;
     ~serverFramework.loadBodies(~synthPath, entries);
-    ~serverFramework.loadOrBuildSynths(entries, ~synthBodies, ~synthBodyMeta);
+    ~serverFramework.loadOrBuildSynths(entries, ~synthBodies, ~synthBuildKeys, ~synthMetadata);
     s.sync;
 };
 

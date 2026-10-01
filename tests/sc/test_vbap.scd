@@ -94,7 +94,7 @@ s.waitForBoot({
             msg.contains("no VBAP buffer") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \vbFlat, def: \panVbap, inChans: 1, speakers: \flat )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("so a panVbap entry on that array fails the BUILD with that message",
             msg.contains("no VBAP buffer"), msg);
 

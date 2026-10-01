@@ -720,8 +720,8 @@ read, and is left alone. Details and the deliberate non-warnings are in `CHANGEL
 **Panning method is a per-synth decision; the venue is a project setting.** There is no panning
 library: each method is a body in `~/Documents/SuperCollider/synths/` — `panLinear` (a line of
 channels), `panRing` (equidistant speakers, wrapping `PanAz`), `panVbap` (explicit speaker angles in
-degrees, the sc3-plugins Pulkki UGen) with `params: [\speakers]`, and `hoaEncode` (ambisonics over the
-atk-sc3 quark) with `params: [\order]`. Each reads `in: 1`, writes `out:`, and has one
+degrees, the sc3-plugins Pulkki UGen) with `~synthBuildKeys[\name] = [\speakers]`, and `hoaEncode` (ambisonics over the
+atk-sc3 quark) with `[\order]`. Each reads `in: 1`, writes `out:`, and has one
 `pos`/`pos2`/... `.ar` control per input channel, in **degrees** for every method; N channels are each
 placed and the results summed. A pan body is built per geometry as an ordinary `~synths` entry —
 `( name: \renderVbapMain, def: \panVbap, inChans: 1, speakers: \main )` — so one voice can be VBAP'd
@@ -730,7 +730,7 @@ the boot script's venue blocks own is the *geometry*: the named `~speakers` conf
 Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers by
 `~vbapLib.buildSpeakerBuffers` (`lib/Vbap.scd`, loaded by `ServerFramework.scd`) before the defs
 compile. A body's build keys sit flat on the `~synths` entry and must be listed in
-`~synthBodyMeta[\name].params`; an unknown key throws.
+`~synthBuildKeys[\name]`; an unknown key throws.
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
 decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue

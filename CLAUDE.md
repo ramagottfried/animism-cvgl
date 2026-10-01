@@ -578,7 +578,7 @@ Rules when writing cue code:
 - **A SynthDef offers a raw signal; a pan body places it.** A def names no speaker array, no
   ambisonic format, no panning method and no bus — it ends with `~synthOutputWrapper.value(( out: sig ))`,
   its raw signal on its own `\out` bus (width-N `out:` is N channels held apart). Placing is a
-  PAN BODY — `panLinear`/`panRing`/`panVbap` (`params: [\speakers]`), `hoaEncode` (`params: [\order]`),
+  PAN BODY — `panLinear`/`panRing`/`panVbap` (`~synthBuildKeys` `[\speakers]`), `hoaEncode` (`[\order]`),
   in the SC repo's `synths/` — each `in: 1` in, `out:` out, one `pos`/`pos2`/... `.ar` control per
   input channel in DEGREES, built per geometry as an ordinary `~synths` entry and named by a `~nodes`
   `render:` or a chain, per piece, so the same def follows the piece rather than the piece following the def:
@@ -643,7 +643,7 @@ Rules when writing cue code:
   channel count must be a build-time constant, so a width can never be a control. **One shape, no
   exceptions** — including sources that read nothing — because a two-shape split makes "this now
   needs a second width" a structural rewrite. Build keys (`speakers:`, `order:`, ...) sit flat on the entry and a body lists them in
-  `~synthBodyMeta[\name].params`; any other key throws, and a body must never branch on `entry[\name]`.
+  `~synthBuildKeys[\name]`; any other key throws, and a body must never branch on `entry[\name]`.
   **`~nodes` still names the bus.** `~rebuildSynths.()` (or `.([\body])`) reloads the files
   and re-sends the defs; `~bodyWatcher` does both on save, keyed by BODY so one save rebuilds every
   def built from that file. `~audition.(\body, ( inChans: 2, feed: \src ))` makes the entries a body needs (`tryBody` was removed:

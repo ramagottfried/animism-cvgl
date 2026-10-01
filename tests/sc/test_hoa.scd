@@ -152,12 +152,12 @@ s.waitForBoot({
         // 4. What the errors say
         // ------------------------------------------------------------------
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \badEnc, def: \hoaEncode, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
+            [( name: \badEnc, def: \hoaEncode, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a hoaEncode entry with no `order:` throws and says so",
             msg.contains("no `order:`"), msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \badEnc2, def: \hoaEncode, inChans: 1, order: 1, speakers: \main )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("`speakers:` on hoaEncode is rejected by params: (it takes order:)",
             msg.contains("speakers") and: { msg.contains("hoaEncode") }
                 and: { msg.contains("order") }, msg);

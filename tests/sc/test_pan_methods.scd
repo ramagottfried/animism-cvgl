@@ -195,28 +195,28 @@ s.waitForBoot({
         // 6. Removed forms and bad entries THROW, naming what to do instead
         // ------------------------------------------------------------------
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad1, def: \panLinear, inChans: 1 )], ~synthBodies, ~synthBodyMeta) });
+            [( name: \bad1, def: \panLinear, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a pan entry with no `speakers:` throws and says so",
             msg.contains("no `speakers:`"), msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad2, def: \panLinear, inChans: 1, speakers: \nowhere )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `speakers:` that names no ~speakers array lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad3, def: \panLinear, inChans: 1, speakers: \main, speker: \main )],
-            ~synthBodies, ~synthBodyMeta) });
-        ~ok.("a typo'd entry key is rejected by params:, naming entry, body and key",
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+        ~ok.("a typo'd entry key is rejected by ~synthBuildKeys, naming entry, body and key",
             msg.contains("bad3") and: { msg.contains("panLinear") }
                 and: { msg.contains("speker") } and: { msg.contains("speakers") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad4, def: \panRing, inChans: 1, speakers: \main, order: 3 )],
-            ~synthBodies, ~synthBodyMeta) });
+            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a key another pan body owns (order:) is rejected on panRing too",
             msg.contains("order") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad5, def: \panLinear, inChans: 1, speakers: \main,
-               renders: [( to: \mainOut )] )], ~synthBodies, ~synthBodyMeta) });
+               renders: [( to: \mainOut )] )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("`renders:` on a ~synths entry throws and says what replaces it",
             msg.contains("renders:") and: { msg.contains("gone") }
                 and: { msg.contains("panVbap") }, msg);
