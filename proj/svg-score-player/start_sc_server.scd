@@ -82,7 +82,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // INTERNAL BUSES
 //
 // Every destination is a plain bus: a width and nothing else. What feeds one is
-// a ~nodes `to:` / `render:`, or a send stage in a chain ({ def = "send2", to = "reverb" }).
+// a ~nodes `to:`, or a send stage in a chain ({ def = "send2", to = "reverbSend" }).
 // The old `auxBus: true` tap -- every voice's dry signal into every flagged bus --
 // is gone, and a ~sends entry that still says it throws.
 //
@@ -101,7 +101,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
     ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
     ( name: \monPre,           chans: { ~chansOf.(\monitor) } ),
-    ( name: \reverb,           chans: 2 ),
+    ( name: \reverbSend,       chans: 2 ),
     ( name: \delaySend1,       chans: 2 ),
     ( name: \delaySend2,       chans: 2 ),
     ( name: \example_fx1,      chans: 2 ),
@@ -188,7 +188,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // ~synthDefs entry each. Every body writes its raw signal to its own `out`; a pan
 // def reads it on a private bus and places it on a destination (`pos`, `pos2`,
 // ... one per channel read, in degrees). Cues reach them as chain stages
-// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below with `render:`. Sends are named above, the
+// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below with `from:`. Sends are named above, the
 // same way (send<W>, sendDup<W>).
 //
 // renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
@@ -215,39 +215,72 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   in      levels for what this node READS, by ~sends destination name.
 //   def     which ~synthDefs entry this node runs, when the node's own name differs.
 //           \delay1 / \delay2 are two instances of \delay on two sends.
-//   render  where its `out` is placed: ( def: <a pan ~synthDefs entry>, to: <dest>,
-//           pos: deg | [ deg, ... ] ). The body writes a private bus and the
-//           pan def runs after it in the same group.
-//   to      instead of `render:`, write `out` straight onto a destination --
-//           for a signal already in the destination's shape.
+//   from    another node whose `out` this one reads, over a private bus: how a
+//           body is PLACED. The pan is its own node -- ( def: <a pan ~synthDefs
+//           entry>, from: <source node>, to: <dest>, args: [ \pos, deg, \pos2, deg, ... ] )
+//           -- and the source has no `to:`. It starts after its source (same
+//           group: node order; across groups the source's group must come first
+//           in ~groups). `reads:` names a ~sends bus; a node has one or the other.
+//           One pan control per channel: `pos`, `pos2`, ... -- NOT [ \pos, [ a, b ] ],
+//           which sets only `pos`.
+//   to      write `out` straight onto a destination -- for a signal already in
+//           the destination's shape. A node that is read with `from:` has none.
 //
 // A node reading something with no `in:` level throws, and so does a node
-// whose body writes `out` with neither `render:` nor `to:`.
+// whose body writes `out` with neither `to:` nor a `from:` reader.
 ~nodes = (
-    pinkNoise: (
+    pinkNoise: ( group: \source ),
+    pinkNoisePan: (
         group: \source,
-        render: ( def: \renderVbapMon, to: \graphicEQ, pos: 0.5 )
+        def: \renderVbapMon,
+        from: \pinkNoise,
+        to: \graphicEQ,
+        args: [ \pos, 0.5 ]
     ),
     reverb: (
         group: \fx,
-        reads: [ \reverb ],
+        reads: [ \reverbSend ]
+    ),
+    reverbPan: (
+        group: \fx,
+        def: \renderRingMain2,
+        from: \reverb,
+        to: \mainPre,
         // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
-        render: ( def: \renderRingMain2, to: \mainPre, pos: [ 0, 90 ] )
+        args: [ \pos, 0, \pos2, 90 ]
     ),
     lpMoog: (
         group: \fx,
-        reads: [ \lpMoog ],
-        render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
+        reads: [ \lpMoog ]
+    ),
+    lpMoogPan: (
+        group: \fx,
+        def: \renderHoa3x2,
+        from: \lpMoog,
+        to: \ambi,
+        args: [ \pos, -30, \pos2, 30 ]
     ),
     biquad: (
         group: \fx,
-        reads: [ \biquad ],
-        render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
+        reads: [ \biquad ]
+    ),
+    biquadPan: (
+        group: \fx,
+        def: \renderHoa3x2,
+        from: \biquad,
+        to: \ambi,
+        args: [ \pos, -30, \pos2, 30 ]
     ),
     graphicEQ: (
         group: \fx,
-        reads: [ \graphicEQ ],
-        render: ( def: \renderHoa3x2, to: \ambi, pos: [ -30, 30 ] )
+        reads: [ \graphicEQ ]
+    ),
+    graphicEQPan: (
+        group: \fx,
+        def: \renderHoa3x2,
+        from: \graphicEQ,
+        to: \ambi,
+        args: [ \pos, -30, \pos2, 30 ]
     ),
     // already B-format: harmonics 0..3 of the order-3 bus
     bformatReverb: (
@@ -268,15 +301,27 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \fx,
         def: \delay,
         reads: [ \delaySend1 ],
-        render: ( def: \renderVbapMain2, to: \mainPre, pos: [ -30, 30 ] ),
         args: { [ \doneAction, 0 ] }
+    ),
+    delay1Pan: (
+        group: \fx,
+        def: \renderVbapMain2,
+        from: \delay1,
+        to: \mainPre,
+        args: [ \pos, -30, \pos2, 30 ]
     ),
     delay2: (
         group: \fx,
         def: \delay,
         reads: [ \delaySend2 ],
-        render: ( def: \renderVbapMain2, to: \mainPre, pos: [ -30, 30 ] ),
         args: { [ \doneAction, 0 ] }
+    ),
+    delay2Pan: (
+        group: \fx,
+        def: \renderVbapMain2,
+        from: \delay2,
+        to: \mainPre,
+        args: [ \pos, -30, \pos2, 30 ]
     ),
 
     // THE OUTPUT STAGES, in \master: after \fx and \decode have written the

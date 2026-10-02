@@ -234,7 +234,7 @@ end
 --         `to` (string, optional): a ~sends destination; the stage writes its
 --         `out` there (checked against the def's `out:` width). Sends and pan
 --         bodies are ordinary stages:
---             { def = "send2", from = "src", to = "reverb", args = { amp = 0.3 } }
+--             { def = "send2", from = "src", to = "reverbSend", args = { amp = 0.3 } }
 --             { def = "renderVbapMain", from = "src", to = "main", args = { pos = 0.25 } }
 --         A bad `to`, or `to` plus args.out, refuses the whole chain.
 --    - key (string, optional): register the group under this persistent key,

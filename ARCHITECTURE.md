@@ -750,7 +750,8 @@ for balance and mono-compatibility, not a spatial render.
 
 **Spatialisation is chain stages, not part of a SynthDef.** A def offers its raw signal —
 `( out: sig )` — onto its own `\out` bus, and names no speaker array, no ambisonic format, no panning
-method and no bus. Placing is a `~nodes` entry `render: ( def: \renderVbapMain, to: \mainPre, pos: [ -30, 30 ] )`
+method and no bus. Placing is its own `~nodes` entry that names its source with `from:`,
+`( def: \renderVbapMain, from: \vox, to: \mainPre, args: [ \pos, -30, \pos2, 30 ] )`,
 or a plain chain stage `{ def = "renderVbapMain", from =, to = "main", args = { pos = } }`, which names a pan body built as above, so the
 same def can be VBAP'd across a house rig in one piece and encoded to B-format in another with no
 edit. Effect sends are likewise chain stages: `{ def = "send<W>"/"sendDup<W>", from =, to =, args = { amp = } }` is a

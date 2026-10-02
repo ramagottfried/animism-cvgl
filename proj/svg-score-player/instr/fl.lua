@@ -28,7 +28,7 @@ return {
               map = { freq = "freqP", amp = "ampP" },
               args = { freq_mode = 1, doneAction = sc_lib.done.freeGroup } },  -- sine reads freq as MIDI
             { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
-            { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
+            { def = "sendDup2", from = "src", to = "reverbSend", args = { amp = 0.2 } },
         } })
     end,
     -- off: the default releases a persistent voice by r.key; a one-shot ends itself.

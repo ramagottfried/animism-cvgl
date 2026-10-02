@@ -109,7 +109,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- render's pos/pos2 (distortStage is stereo, both at the same spot).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
                 { def = "renderHoa3x2", to = "ambi", from = "d2", map = { pos = "panP", pos2 = "panP" } },
-                { def = "send2", from = "d2", to = "reverb", args = { amp = 0.25 } },
+                { def = "send2", from = "d2", to = "reverbSend", args = { amp = 0.25 } },
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })
@@ -150,7 +150,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     },
                 },
                 { def = "renderHoa3x2", to = "ambi", from = name, args = { pos = deg, pos2 = deg } },
-                { def = "send2", from = name, to = "reverb", args = { amp = 0.2 / level } },
+                { def = "send2", from = name, to = "reverbSend", args = { amp = 0.2 / level } },
             }
         end
 

@@ -591,7 +591,7 @@ Rules when writing cue code:
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
   `~sends` `auxBus: true` flag. An effect send is a plain chain stage
   `{ def = "send<W>"|"sendDup<W>", from=, to=, args = { amp= } }` (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synthDefs`). The `~nodes` `render: ( def:, to:, pos: )` key stays, and a Lua chain
+  the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, from: <node>, to:, args: [ \pos, deg, \pos2, deg ] )` (`render:` is gone; the source has no `to:`), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
   against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
@@ -646,13 +646,13 @@ Rules when writing cue code:
   `~synthBuildKeys[\name]`; any other key throws, and a body must never branch on `entry[\name]`.
   **`~nodes` still names the bus.** `~rebuildSynths.()` (or `.([\body])`) reloads the files
   and re-sends the defs; `~bodyWatcher` does both on save, keyed by BODY so one save rebuilds every
-  def built from that file. `~audition.(\body, ( inChans: 2, feed: \src ))` makes the entries a body needs (`tryBody` was removed:
-  a def with no entry is silent by construction); `~dismiss.(\body)` takes them out.
+  def built from that file. A body under development is tried in its own file: DSP in `~synthCores[\name]`, played from below a
+  `// ==== dev ====` marker (`~audition`/`~dismiss` are removed and throw; a def with no `~nodes` entry is silent by construction).
   `synths/_exampleBody.scd`, `docs/synth-templates-plan.md`, `test/BodyWatcher_test.scd`.
 - **A def says HOW MANY inputs it reads, never WHICH.** `~synthInputWrapper.value(( in: 1,
   chans: 2 ))` — `chans:` required, because nothing here names a destination to derive a width from.
   The bus becomes an `in` control (`in2`, … for N), filled by whoever STARTS the node: a `~nodes`
-  entry's `reads: [ \reverb ]`, or `sc_lib.chain` for a chain link. That is what lets one compiled def
+  entry's `reads: [ \reverbSend ]`, or `sc_lib.chain` for a chain link. That is what lets one compiled def
   be two independent effects on two buses. Every bus defaults to **-1**, "not connected", read
   through `linkRead` so an unpointed reader is silent rather than hearing hardware out 0. **NOTHING
   IS SUMMED** and no flag asks for it: one input returns the bare signal, N return an array of N held

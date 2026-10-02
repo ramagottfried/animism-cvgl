@@ -216,8 +216,8 @@ s.waitForBoot({
                 ( voice: ( group: \source, out: ( encoded: 0.5 ) ) )) }
             { |e| msg = e.errorString };
             outTable = msg.asString;
-            ~ok.("a ~nodes entry with an `out:` level table throws, pointing at to:/render:",
-                outTable.contains("out:") and: { outTable.contains("render:") }
+            ~ok.("a ~nodes entry with an `out:` level table throws, pointing at to:/from:",
+                outTable.contains("out:") and: { outTable.contains("from:") }
                     and: { outTable.contains("voice") }, outTable);
         }.value;
 

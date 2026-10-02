@@ -46,7 +46,7 @@ adapt it -- each one silently reports plausible zeros when broken.
 ----------------------------------------------------------------------------
 
 To check a per-def method swap by hand: edit that one synth file (e.g. point
-the ~nodes `render:` entry's `def:` at another pan body, e.g. \panVbap), let the
+the pan ~nodes entry's `def:` (the one with `from:`) at another pan body, e.g. \panVbap), let the
 watcher reload it, and re-run. Nothing else needs touching -- that is the design.
 ============================================================================
 */

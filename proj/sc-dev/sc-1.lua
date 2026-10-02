@@ -88,7 +88,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         doneAction = sc_lib.done.freeGroup,
                     } },
                     { def = "renderHoa3x2", to = "ambi", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                    { def = "send2", from = "src", to = "reverb", args = { amp = 2 } },
+                    { def = "send2", from = "src", to = "reverbSend", args = { amp = 2 } },
                 } })
                 local is_new = node_id ~= nil
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -139,7 +139,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                    args = { doneAction = sc_lib.done.freeGroup } },
                  { def = "renderHoa3x2", to = "ambi", from = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                 { def = "send2", from = "src", to = "reverb", args = { amp = 1 } },
+                 { def = "send2", from = "src", to = "reverbSend", args = { amp = 1 } },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
@@ -148,7 +148,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "ampP", def = "phrase", from = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
                 { name = "src", def = "sineSlider", from = false, map = { freq = "freqP", amp = "ampP" },
                   args = { doneAction = sc_lib.done.freeGroup } },
-                { def = "send2", from = "src", to = "reverb", args = { amp = 1.0 } },
+                { def = "send2", from = "src", to = "reverbSend", args = { amp = 1.0 } },
             } })
         end
         count = count + 1

@@ -103,7 +103,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     doneAction = sc_lib.done.freeGroup,
                 } },
                 { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
-                { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
+                { def = "sendDup2", from = "src", to = "reverbSend", args = { amp = 0.2 } },
             } }
             sc_lib.chain(outputBundle, phrase_event)
         end
@@ -130,7 +130,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     doneAction = sc_lib.done.freeGroup,   -- a released gate frees its render/send stages too
                 } },
                 { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
-                { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.2 } },
+                { def = "sendDup2", from = "src", to = "reverbSend", args = { amp = 0.2 } },
             } }
             sc_lib.chain(outputBundle, phrase_event)
             --sc_lib.describe(phrase_event)

@@ -13,7 +13,7 @@ local M = {}
 -- derive: each ~sends destination's bus and width, the node ID of every
 -- persistent fx, and how wide each compiled def's `out` (out_widths) and chain
 -- read (in_widths) is. There are no output gain slots: a destination is written
--- by a ~nodes `to:` / `render:` or by a chain's send / render stage.
+-- by a ~nodes `to:` (a pan node reads its source with `from:`) or by a chain's send / render stage.
 --
 -- A checkout whose server has not booted gets a warning and no map, not a
 -- plausible wrong one.
