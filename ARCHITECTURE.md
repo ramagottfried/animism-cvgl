@@ -594,7 +594,7 @@ server's, since `Buffer.read` does not resample and an impulse response is filte
 nothing corrects), `lib/BodyWatcher.scd` (the synth edit loop, below), and `synths/`
 (`granubuf`, `granScrub`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`, `lpMoog`,
 `distortStage`, `bformatReverb`, `compressor`, `downsampFilter`, `outputStage`, `delay`,
-`autoTune`, the pan bodies `panLinear`/`panRing`/`panVbap`/`hoaEncode`/`hoaDecode`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
+`autoTune`, `pitchTrack`, `pitchQuantize`, `sawChord`, the pan bodies `panLinear`/`panRing`/`panVbap`/`hoaEncode`/`hoaDecode`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
 files calls `SynthDef(...).add`: each registers a width-taking BODY
 (`~synthBodies[\name] = { |inChans, entry| ... }`) and the boot script's `~synthDefs` array compiles one
 SynthDef per entry, which is what lets one file be two effects at two widths.
