@@ -237,6 +237,8 @@ end
 --             { def = "send2", from = "src", to = "reverbSend", args = { amp = 0.3 } }
 --             { def = "renderVbapMain", from = "src", to = "main", args = { pos = 0.25 } }
 --         A bad `to`, or `to` plus args.out, refuses the whole chain.
+--         So does a stage that reads more channels than its source writes
+--         (send map in_widths vs out_widths); reading fewer is fine.
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
 --         whole chain. A key already running is refused.
@@ -292,6 +294,29 @@ function M.chain(output, cfg)
         local ok, bus = resolve_to("chain: stage " .. i, stage.def, stage.to, stage.args)
         if not ok then return nil end
         to_out[i] = bus
+    end
+
+    -- A reader WIDER than its source reads channels nothing writes; narrower is
+    -- fine (send4 takes the first 4 of a 16ch source). Widths come from the send
+    -- map; a def missing from it, or no map at all, is not checked.
+    local map = sc_sends.load_send_map()
+    if map then
+        local out_w, in_w = map.out_widths or {}, map.in_widths or {}
+        for i, src in pairs(reads) do
+            local rw, sw = in_w[stages[i].def], out_w[stages[src].def]
+            if rw and sw and rw > sw then
+                local msg = "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stages[i].def)
+                    .. "') reads " .. rw .. " channels but stage " .. src .. " ('"
+                    .. tostring(stages[src].def) .. "') writes " .. sw .. "."
+                local w = type(stages[i].def) == "string" and stages[i].def:match("^send%a*(%d+)$")
+                if w then
+                    msg = msg .. " Use sendDup" .. w .. " for a mono source, send"
+                        .. w .. " for a " .. w .. "-wide one."
+                end
+                printc("red", msg)
+                return nil
+            end
+        end
     end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and

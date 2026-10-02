@@ -1290,6 +1290,7 @@ sc_lib.set_send_map({
     },
     out_widths = { mono = 1, stereo = 2, wide = 16, pan8 = 8,
         send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
+    in_widths = { pan8 = 1, send2 = 2, send4 = 4, sendDup2 = 1, sendDup4 = 1 },
 })
 
 local function send_chain(stages)
@@ -1328,7 +1329,7 @@ check("to: a pan body writes its destination bus", arg_of(m4, "out"), 120)
 check("...and keeps its own args", arg_of(m4, "pos"), 0.25)
 
 local keep_stage = { def = "send2", from = "src", to = "reverb", args = { amp = 0.5 } }
-send_chain({ { name = "src", def = "mono" }, keep_stage })
+send_chain({ { name = "src", def = "stereo" }, keep_stage })
 check("chain does not write `out` into the caller's stage args", keep_stage.args.out, nil)
 
 local real_printc_send = printc
@@ -1376,6 +1377,23 @@ send_refused("a bad `to` in a LATER stage still builds nothing (no group, no cla
       { def = "sendDup2", from = "src", to = "reverb" },
       { def = "sendDup4", from = "src", to = "main" } },
     "stage 3")
+
+-- Input width: a reader wider than its source (map.in_widths vs out_widths).
+send_refused("in: send2 reading a mono source is refused",
+    { { name = "src", def = "mono" }, { def = "send2", from = "src", to = "reverb" } },
+    "stage 2 ('send2') reads 2 channels but stage 1 ('mono') writes 1")
+send_refused("...with the send hint",
+    { { name = "src", def = "mono" }, { def = "send2", from = "src", to = "reverb" } },
+    "Use sendDup2 for a mono source, send2 for a 2-wide one")
+send_refused("in: the implicit read of the previous stage is checked too",
+    { { def = "stereo" }, { def = "send4", to = "bRev" } },
+    "reads 4 channels but stage 1 ('stereo') writes 2")
+local gw = send_chain({ { name = "src", def = "mono" },
+    { def = "mystery", from = "src" } })
+check("in: a def missing from in_widths is not checked", gw ~= nil, true)
+local gn = send_chain({ { name = "src", def = "unlisted" },
+    { def = "send2", from = "src", to = "reverb" } })
+check("in: a source missing from out_widths is not checked", gn ~= nil, true)
 
 -- spawn
 sc = chainPool()
