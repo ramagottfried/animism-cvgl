@@ -62,17 +62,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if #noteOn > 0 then
             for _, idx in ipairs(noteOn) do
                 local id = analysis:id(idx)
-                -- granubuf is already order-3 encoded and places itself per grain, so it
+                -- granubuf reads its per-grain order-3 gains from the pan stage before it, so it
                 -- writes straight to ambi (`to`). No send fits a 16-channel source, so
                 -- the old reverb send is dropped (see the sustain block).
                 local node_id = sc_lib.chain(outputBundle, { key = "granu_" .. id, stages = {
-                    { name = "src", def = "granubuf", from = false, to = "ambi", args = {
+                    { name = "pan", def = "gainsHoa3", from = false, args = { pos = 0 } },
+                    { name = "src", def = "granubuf", to = "ambi", args = {
                         -- no driver: the plain controls never end, so the node lives until killed
                         -- (loop = 1 was what kept the old in-def phrase from auto-killing it).
                         -- <name>Lag smooths the per-frame sets below.
                         trigRate = 1,
                         trigRateLag = 0.1, rateLag = 0.1, ampLag = 0.01,
-                        doneAction = sc_lib.done.freeGroup,
                         amp = lib.scale_clip(analysis:contour_area(idx), 0, 0.25, 0., 1.0),
                         buf = sc:getSampleBufferIdByIndex(6), --sc:getSampleBufferIdByIndex(lib.scale(analysis:contour_area(idx), 0, 0.025, 0., sampleCount) % sampleCount), -- Provide the buffer ID
                         rate = lib.scale(analysis:contour_area(idx), 0, 0.025, 0.5, 2.0),

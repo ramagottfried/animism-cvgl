@@ -143,9 +143,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
 
     elseif key == "g" then
-        -- granubuf places its own signal per grain, and its \bRevSend is
-        -- harmonics 0..3 of that same order-3 encode -- no second granulator.
-        -- (A def that places per grain, like granubuf, offers the finished array as `out:`.)
+        -- granubuf reads its per-grain order-3 gains from the "pan" stage (a
+        -- gains: true hoaEncode), and its \bRevSend is harmonics 0..3 of that
+        -- same order-3 encode -- no second granulator.
         -- a send4 stage (to = "bRev") reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src"; no dry render, so wet only.
         local ev = { stages = {
@@ -154,14 +154,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } } },
             { name = "panP", def = "phrase", from = "drv",
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } } },
-            { name = "src", def = "granubuf", from = false,
-              map = { pos = "posP", pan = "panP" },
+            { name = "pan", def = "gainsHoa3", from = false, map = { pos = "panP" } },
+            { name = "src", def = "granubuf",
+              map = { pos = "posP" },
               args = {
                 trigRate = 0.02,
                 dur      = 0.12,
                 rate     = 1.0,
                 amp      = 0.5,
-                doneAction = sc_lib.done.freeGroup,
             } },
             { def = "send4", from = "src", to = "bRev", args = { amp = WET } },
         } }

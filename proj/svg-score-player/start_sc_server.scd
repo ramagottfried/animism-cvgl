@@ -127,7 +127,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //            Absent for a source, whose body ignores it.
 //   (other)  the keys the body lists in its `~synthBuildKeys`: a pan body takes
 //            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
-//            granubuf takes `encode:`. Anything else throws.
+//            and any pan body takes `gains: true`. Anything else throws.
 ~synthDefs = [
     // phrase-chain stages: a clock and one curve per param, mapped onto a
     // later stage's control (sc_lib.chain map = { ... })
@@ -140,11 +140,14 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \sine ),
     ( name: \bufPlayer ),
 
-    // granubuf places each grain itself, so it cannot be placed after the
-    // fact: `encode:` is the geometry it encodes with (~encodeSlot), and its
-    // `out` is the finished 16-channel order-3 signal. A cue writes it
-    // with `to: \ambi` and taps harmonics 0..3 for the B-format reverb.
-    ( name: \granubuf, encode: ( method: \hoa, order: 3 ) ),
+    // granubuf does not place itself: it READS its per-grain gains on its input
+    // bus, so its inChans is also its output width (16, order 3). The gains
+    // come from \gainsHoa3, a hoaEncode built with `gains: true` (it encodes a
+    // unit signal, so it reads nothing and is a source; `pos` is degrees). A cue
+    // chains pan -> granubuf, writes it with `to: \ambi` and taps harmonics 0..3
+    // for the B-format reverb.
+    ( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true ),
+    ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
     ( name: \distortStage, inChans: 2 ),

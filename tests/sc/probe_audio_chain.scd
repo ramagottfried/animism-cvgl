@@ -149,12 +149,14 @@ fork {
         };
     };
 
-    // granubuf places per grain: its own \out is already 16-wide B-format (order
-    // 3, `encode:` in its ~synthDefs entry), so there is no pan body to add. W is
-    // channel 0; \pan is the encode direction in degrees.
-    "  granubuf (16 ch HOA3; W, then the rest summed)".postln;
+    // granubuf reads its per-grain gains on its input bus, 16 wide (order 3),
+    // from a gains: true hoaEncode node (\gainsHoa3, a source; \pos in degrees).
+    // The boot script must name both. W is channel 0.
+    "  gainsHoa3 -> granubuf (16 ch HOA3; W, then the rest summed)".postln;
     [0, 90, 180].do { |p|
-        var res = play.value("pan " ++ p ++ " (W | rest)", \granubuf, [
+        var gBus = Bus.audio(m, 16), oBus = Bus.audio(m, 16), g, src, res;
+        g = Synth(\gainsHoa3, [\out, gBus.index, \pos, p], 1, \addToTail);
+        src = Synth(\granubuf, [\in, gBus.index, \out, oBus.index,
             \envMode, 1, \envBuf, -1,
             \trigRate, 0.02,
             \dur, 0.08,
@@ -163,9 +165,14 @@ fork {
             \pos, 0.2,
             \buf, sampBuf.bufnum,
             \shapeX, 1, \shapeY, 1,
-            \amp, 0.5,
-            \pan, p], 16);
+            \amp, 0.5], 1, \addToTail);
+        0.35.wait;
+        res = level.value(oBus.index, 16);
+        ("    " ++ ("pan " ++ p ++ " (W | rest)").padRight(28) ++ res.collect { |v| v.round(1e-3) }).postln;
         ("      W = " ++ res[0].round(1e-3) ++ ", rest sum = " ++ res[1..].sum.round(1e-3)).postln;
+        [src, g].do(_.free);
+        m.sync; 0.2.wait;
+        [gBus, oBus].do(_.free);
     };
 
     // ---- freeing is where a corrupt real-time heap surfaces (see

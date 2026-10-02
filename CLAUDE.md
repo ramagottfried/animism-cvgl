@@ -598,9 +598,10 @@ Rules when writing cue code:
   (`sineSlider`'s two detuned oscillators, `pos: { a, b }`) and sums the results, which is just
   addition because every method is linear; a one-channel body fed a wider `out:` must fold it itself
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
-  fails to compile. A def that mixes internally — `granubuf`/`granScrub` — places per grain: it asks
-  `~encodeSlot` for its width and gains, reading `encode: ( method:, order: | speakers: )` off its
-  `~synthDefs` entry, and offers the finished encode as `out:`. That is how granubuf reaches the B-format
+  fails to compile. A def that mixes internally — `granubuf`/`granScrub` — does not place itself: it reads its
+  per-grain gains on its input bus (so its `inChans` is also its output width), written by a pan body
+  built with `gains: true` (`( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true )`;
+  a source, no `from:`, `pos` in degrees) that the granulator's node/stage reads. That is how granubuf reaches the B-format
   reverb: harmonics 0..3 of its order-3 per-grain encode *are* that source at order 1, so the `bRev`
   tap is a 4-wide send reading the prefix of the 16-wide bus, costing no second granulator.
   **`link`** is `( sig:, chans: )` — one direct write to a private bus (no body offers it today;
@@ -684,8 +685,7 @@ Rules when writing cue code:
   channel 0 instead of splitting both, because `panRing` assumes the pair sits opposite each other.
   `panVbap` reads the real positions and gets this right; reach for it whenever an array's speakers
   are not genuinely evenly spread around a full circle, stereo pairs included. A per-grain placer
-  (`granubuf`) gets gains from `~encodeSlot`, which runs the matching body's `~synthCores` on a unit
-  signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
+  (`granubuf`) gets its gains from a pan body built with `gains: true`, which pans a unit signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
   `tests/sc/probe_hoa_w.scd`.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the

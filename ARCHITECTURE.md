@@ -762,9 +762,8 @@ and the `~sends` `auxBus:` flag are gone, and a leftover one throws naming its r
 writes a **prefix** of the bus — harmonics 0..(order+1)²−1 and no further, the higher ones being
 genuinely zero for that source — which is the mirror of the prefix *read* below, and how the
 B-format reverb returns an order-1 tail onto the order-3 bus. A def that mixes internally
-(`granubuf`, `granScrub`) places per grain instead: it asks `~encodeSlot` for its width and gains,
-reading `encode: ( method:, order: | speakers: )` off its `~synthDefs` entry, and writes the finished
-encode. Positions are **degrees** throughout, because the config picks the method and a
+(`granubuf`, `granScrub`) reads per-grain gains on its input bus instead (its `inChans` is also its output width), written by
+a pan body built with `gains: true` (a source that pans a unit signal) and named by `from:`. Positions are **degrees** throughout, because the config picks the method and a
 channel-index position would change meaning when a piece re-routes an instrument. Gains fold in
 ahead of the panner: one multiply per sub-source rather than per output channel.
 
