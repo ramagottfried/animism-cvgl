@@ -8,7 +8,7 @@ the \main array" or "how wide is order 3" do not exist yet while the block is
 being read.
 
 What a bus CARRIES is not stated here. It is decided by whoever writes to it
-(a ~nodes entry, a ~hardware wrapper) and whoever reads it (a ~decoders
+(a ~nodes entry, a ~hardware wrapper) and whoever reads it (a ~nodes
 entry, a def's ~synthInputWrapper) -- so nothing here can disagree with
 anything there, because nothing here restates it. That is the property this
 file exists to hold onto.
@@ -190,19 +190,19 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 3. validateReaders -- is every destination read by something real?
         // ------------------------------------------------------------------
-        // Reads CONFIG (~hardware.out, ~decoders, ~nodes `reads:`), not built
+        // Reads CONFIG (~hardware.out, ~nodes `reads:` -- decoders included), not built
         // defs. WARNS and returns the unread names: declaring a send before
         // writing the fx that reads it is a normal state while building.
         {
             var unread = ~serverFramework.validateReaders(sends,
-                ( dec: ( from: \ambi ) ),
                 [],
                 ( out: [( from: \mainOut, startCh: 0 )] ),
-                ( fx: ( group: \fx, reads: [\reverb] ) ));
-            ~ok.("only the destinations nothing reads are reported (hardware, decoder"
-                ++ " and ~nodes readers each count)",
+                ( fx: ( group: \fx, reads: [\reverb] ),
+                  dec: ( group: \decode, reads: [\ambi] ) ));
+            ~ok.("only the destinations nothing reads are reported (hardware and"
+                ++ " ~nodes readers each count -- a decoder is a node)",
                 unread.sort { |a, b| a <= b } == [\delay, \house], unread.asString);
-            unread = ~serverFramework.validateReaders(sends, (), [], (), ());
+            unread = ~serverFramework.validateReaders(sends, [], (), ());
             ~ok.("with no readers at all, every destination is reported",
                 unread.size == sends.size, unread.asString);
         }.value;
@@ -224,7 +224,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 4. The Lua mirror is generated, not typed
         // ------------------------------------------------------------------
-        // Sends, groups, node IDs (generated decoders too), and the widths each
+        // Sends, groups, node IDs (decoders are ordinary nodes), and the widths each
         // def announced as it compiled. There is NO slot map any more: no
         // slot_map / def_slots / total_slots, because there are no output gain
         // slots -- a level is the source's own amp or a send's.
@@ -237,8 +237,7 @@ s.waitForBoot({
                 res = ~serverFramework.routeOffers(( out: DC.ar(0.1) ! 4 ), \voice);
             }).add;
             ~serverFramework.writeSendMap(path, sends,
-                ( reverb: ( id: 2000 ) ),
-                ( mainDec: ( id: 2010, defName: \hoaDecode_mainDec, from: \ambi, to: \house ) ),
+                ( reverb: ( id: 2000 ), mainDec: ( id: 2010, reads: [ \ambi ], to: \house ) ),
                 ( source: 1500, fx: 1600 ));
             text = File.readAllString(path);
 
@@ -250,7 +249,7 @@ s.waitForBoot({
                 text.contains("[\"voice\"] = 4"), text);
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);
-            ~ok.("...and node IDs, including generated decoders",
+            ~ok.("...and node IDs, decoders included (they are ordinary nodes)",
                 text.contains("[\"reverb\"] = { id = 2000")
                     and: { text.contains("[\"mainDec\"] = { id = 2010") });
             ~ok.("...and NO slot map, def_slots, total_slots, auxBus or send_defs",

@@ -16,7 +16,7 @@ shuts down cleanly.
 
 The ~bootServer.() at the end of this file is ACTIVE and runs on first load.
 `~bootServer.()` re-boots without reloading the file; `~reload.()` reloads this
-file from disk first (picks up a ~sends/~speakers/~decoders/etc. edit), then
+file from disk first (picks up a ~sends/~speakers/~synthDefs/etc. edit), then
 calls ~bootServer.() itself. Both are safe to call repeatedly.
 See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 ============================================================================
@@ -49,7 +49,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname } ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
 
 // Reloads this whole file from disk -- not just ~bootServer.() -- so an edit
-// to ~sends/~speakers/~decoders/~hardware/etc. (anything outside ~bootServer's
+// to ~sends/~speakers/~synthDefs/~hardware/etc. (anything outside ~bootServer's
 // own body) is picked up without restarting sclang. Safe to call repeatedly:
 // re-running the file re-defines everything and ends by calling ~bootServer.()
 // itself, and every one-time registration it makes along the way already frees
@@ -181,7 +181,15 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \sendDup2, body: \sendDup, inChans: 2 ),
     ( name: \sendDup4, body: \sendDup, inChans: 4 ),
     ( name: \sendDup8, body: \sendDup, inChans: 8 ),
-    ( name: \sendDup16, body: \sendDup, inChans: 16 )
+    ( name: \sendDup16, body: \sendDup, inChans: 16 ),
+
+    // AMBISONIC DECODERS (synths/hoaDecode.scd) -- an ordinary entry each, run by
+    // the ~nodes entry of the same name. `inChans` is the width of the B-format
+    // bus it reads (\ambi); speakers/method are the body's build keys.
+    ( name: \mainDec, body: \hoaDecode, inChans: { ~hoaChans.(3) },
+      speakers: \main, method: \modeMatch ),
+    ( name: \monDec,  body: \hoaDecode, inChans: { ~hoaChans.(3) },
+      speakers: \monitor, method: \projection )
 ];
 
 // Pan renders, built per geometry from the pan bodies in synths/ -- one
@@ -337,17 +345,12 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \master,
         reads: [ \monPre ],
         to: \monOut
-    )
-);
+    ),
 
-// A decode lands on the PRE-MASTER bus like everything else, so the output
-// stage compresses the decoded scene rather than sitting in front of it.
-~decoders = (
-    mainDec: ( from: \ambi, speakers: \main,    to: \mainPre,
-               method: \modeMatch,  group: \decode ),
-
-    monDec:  ( from: \ambi, speakers: \monitor, to: \monPre,
-               method: \projection, group: \decode )
+    // A decode lands on the PRE-MASTER bus like everything else, so the output
+    // stage compresses the decoded scene rather than sitting in front of it.
+    mainDec: ( reads: [ \ambi ], to: \mainPre, group: \decode ),
+    monDec:  ( reads: [ \ambi ], to: \monPre,  group: \decode )
 );
 
 
@@ -435,8 +438,11 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         m.sync;
 
 
-        ~generatedDefs = ~hoaLib.buildDecoders(m, ~decoders, ~speakers, ~sends) 
-            ++ ~serverFramework.buildHardware(m, ~hardware, ~sends);
+        // Every decoder (a hoaDecode ~synthDefs entry) is run by a ~nodes entry, is
+        // not silent, and writes the full width of its `to:`.
+        ~hoaLib.checkDecoders(~synthDefs, ~nodes, ~sends);
+
+        ~generatedDefs = ~serverFramework.buildHardware(m, ~hardware, ~sends);
         
         m.sync;
 
@@ -449,7 +455,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
             ~synthMetadata);
         m.sync;
 
-        ~serverFramework.validateReaders(~sends, ~decoders,
+        ~serverFramework.validateReaders(~sends,
             ~synthDefs.collect { |e| e[\name] }, ~hardware, ~nodes);
 
         ~writeControls.();
@@ -457,10 +463,9 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~writeVenue.();
         ~writeRoutingGraph.();
 
-        // persistent instances, decoders, converter patch
+        // persistent instances (decoders included), converter patch
         ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~groupIDs,
             ~chainBusPool[\base] + (~chainBusPool[\width] * ~chainBusPool[\count]));
-        ~decoderNodes  = ~serverFramework.startDecoders(m, ~decoders, ~sends, ~groupIDs);
         ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);
         
         ~reverb = ~nodeSynths[\reverb]; // << why is this needed? it is already in ~nodes, and the synth is in ~nodeSynths

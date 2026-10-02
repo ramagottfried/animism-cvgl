@@ -601,7 +601,7 @@ SynthDef per entry, which is what lets one file be two effects at two widths.
 `proj/sc-dev/` keeps only the project-specific parts — `start_sc_server.scd`, `perc_envs.scd`,
 `synth-test.scd`, `quick_cmds.scd`. `start_sc_server.scd` is two labelled blocks: **SETTINGS**
 (ports, sample path, `~projDir`, `~synthDefs`, `~autoWatchSynths`, `~nOuts`, `~speakers`,
-`~decoders`, `~sends`, `~nodes`,
+`~sends`, `~nodes`,
 `~helpExtraRows`) and **MECHANICS** (make the server, define `~bootServer`). The REPL-facing helpers — `~rebuildSynths`,
 `~writeControls`, `~writeSendMap`, `~writeVenue`, `~watchSynths`, `~sendNamed`/`~sendFor`,
 `~synthOutputWrapper`, `~help` — are *not* project code: `ServerFramework.scd` defines
@@ -737,9 +737,9 @@ decoder is one node reading one shared B-format bus and rendering it to one spea
 infrastructure, like `~speakers` and the persistent `\reverb`. A B-format bus is simply a `~sends`
 destination whose WIDTH is `(order+1)²` — there is no separate container, and no `hoaOrder` key
 either: order fully determines
-an ambisonic format — and its `chans` is derived, `(order+1)²`. `~decoders` names the nodes;
-`~hoaLib.buildDecoders` (the decoder handler) builds one SynthDef per entry from the
-`hoaDecode` body — not listed in `~synthDefs` — alongside `buildSpeakerBuffers` and
+an ambisonic format — and its `chans` is derived, `(order+1)²`. A decoder is an ordinary `~synthDefs`
+entry (`body: \hoaDecode`, whose matrix is resolved when it compiles) run by an ordinary
+`~nodes` entry; `~hoaLib.checkDecoders` is the boot step that checks them, alongside `buildSpeakerBuffers` and
 for the same reason — the decode matrix and the harmonic count bake in at build time — and
 `~bootServer` starts each as a persistent fixed-ID node at the **tail of group 1**, after the voice
 group. **Several decoders may read one bus**, which is the point of decoding per venue: one encode,
@@ -784,7 +784,7 @@ wants its own adds an `amp` control. The def and the destination are checked aga
 compiles (`inWidths`), and a `reads:` pointing at a destination *narrower* than the def reads
 throws, as does a list whose length is not the number of inputs the def takes. A short read stays
 legal — a prefix of a wider bus is how a lower-order effect works. `validateReaders` reads the
-`~nodes` entries' `reads:` at boot, alongside `~hardware`/`~decoders`.
+`~nodes` entries' `reads:` at boot, alongside `~hardware` (a decoder is a `~nodes` entry).
 
 **A chain is one group, not N tracked voices.** `sc_lib.chain(output, { stages = {...} })` spawns
 each stage to the tail of one fresh group — list order is execution order — and wires them with
@@ -813,7 +813,7 @@ itself and not only for its children.
 **A `~sends` destination declares what it carries** — `speakers: <array>` (width from the array),
 a number or a **function** resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`).
 That is all a bus says: what it CARRIES is decided by whoever writes it (a chain's `render:` stage, a
-`~hardware` wrapper) and whoever reads it (a `~decoders` entry, a `~nodes` entry's `reads:`), so
+`~hardware` wrapper) and whoever reads it (a `~nodes` entry's `reads:`, a decoder included), so
 nothing in `~sends` can disagree with anything elsewhere. Mismatches
 throw at SynthDef build time, `validateSends` rejects a bad bus map at boot (overlaps, hardware
 ranges) and `validateNodes` is out of scope here. `proj/<name>/sc_send_map.lua`
@@ -884,7 +884,7 @@ structure — is written up in the SuperCollider repo at
 that adds a REPL (line editing, up-arrow history) and a Ctrl-C that shuts down cleanly. Note that
 plain `sclang boot.scd` gives **no REPL at all** — with a file argument sclang never reads stdin.
 `~bootServer.()` at the prompt re-boots the server without restarting sclang or re-reading the file;
-`~reload.()` re-`.load`s the boot script from disk first (so a `~sends`/`~speakers`/`~decoders`/etc.
+`~reload.()` re-`.load`s the boot script from disk first (so a `~sends`/`~speakers`/`~synthDefs`/etc.
 edit takes effect too), then calls `~bootServer.()` itself.
 
 None of that is wired into this repo, and deliberately so: `launch_animism.sh` starts the app only.

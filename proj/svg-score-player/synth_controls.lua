@@ -285,6 +285,16 @@ return {
         ["amp"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
+    ["mainDec"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
+    ["monDec"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
     ["renderHoa3"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
@@ -328,16 +338,6 @@ return {
         ["pos"] = { rate = "audio", default = 0.0, channels = 1 },
         ["pos2"] = { rate = "audio", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
-    },
-    ["hoaDecode_monDec"] = {
-        ["in"] = { rate = "control", default = 0.0, channels = 1 },
-        ["out"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
-    },
-    ["hoaDecode_mainDec"] = {
-        ["in"] = { rate = "control", default = 0.0, channels = 1 },
-        ["out"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gain"] = { rate = "control", default = 1.0, channels = 1 },
     },
     ["hwOut_mainOut"] = {
         ["gain"] = { rate = "control", default = 1.0, channels = 1 },

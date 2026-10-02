@@ -253,7 +253,7 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   Assign to a variable and let the last expression be the result. Hit twice in one session.
 - **`.wait` only exists inside a Routine.** A REPL-facing helper that needs to wait (ramp a
   gain, then free a node) must wrap its body in `fork`, which also means it returns a Routine
-  rather than the thing it made — `~switchDecoder` parks its result in `~decoderNodes`.
+  rather than the thing it made — `~switchDecoder` takes an `onDone` for that reason, and its respawn keeps the node in `~nodeSynths`.
 - **`0.exit` is the only reliable way to end a headless run**, and it must be reached — an
   exception inside a `fork` kills the routine silently and the process then hangs until the
   harness timeout, which looks identical to a crash.
@@ -364,7 +364,7 @@ look the same from inside. Notes about a stage as built are for the reasoning an
 they are not a place to legitimise a departure.
 
 **Do not change the config API without asking, however obviously better it looks.** Every block in
-`~speakers` / `~sends` / `~synthDefs` / `~nodes` / `~decoders` / `~hardware` was designed before it
+`~speakers` / `~sends` / `~synthDefs` / `~nodes` / `~hardware` was designed before it
 was implemented. An improvement noticed mid-implementation is a proposal, not a decision: raise it,
 in one or two sentences, and wait. Three separate departures had to be unwound in the routing work
 — a whole invented config block among them — and each cost more to remove than asking would have.
@@ -663,8 +663,8 @@ Rules when writing cue code:
   `~nodes` `in:` key all throw. A level lives on the `send`/`sendDup` node's `amp`; a reader wanting
   an input level adds an `amp` control to its body. `order:` on a read is gone; write `chans:
   ~hoaChans.(1)`. There is no `reader:` on a `~sends` entry and no `pulled` record:
-  `validateReaders` reads the `~nodes` `reads:` lists, config like its `~hardware`/`~decoders`
-  routes. **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's input
+  `validateReaders` reads the `~nodes` `reads:` lists, config like its `~hardware`
+  route (a decoder is a `~nodes` entry, so it counts). **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's input
   widths as it compiles (`inWidths`, def -> [width of `in`, `in2`, …]; `in_widths` in the send map is
   the width of `in`), and starting a node throws if a `reads:` destination is NARROWER than the def
   reads there, or if the list length is not the number of inputs the def reads. A SHORT read stays
@@ -696,8 +696,8 @@ Rules when writing cue code:
 - **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
-  whoever writes it (a pan body or `send` stage in a chain, a `~hardware` wrapper) and whoever reads it (a `~decoders`
-  entry, a `~nodes` entry's `reads:`) — so nothing in `~sends` can disagree with anything
+  whoever writes it (a pan body or `send` stage in a chain, a `~hardware` wrapper) and whoever reads it (a `~nodes` entry's `reads:`, a
+  decoder included) — so nothing in `~sends` can disagree with anything
   elsewhere, because nothing in `~sends` restates it. Any destination can be sent to (there is
   no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
@@ -735,23 +735,25 @@ Rules when writing cue code:
   it. `tests/sc/test_renders.scd`.
 - **Ambisonics: encode per source, decode per venue.** Encoding is per-instrument like any other
   method — a `hoaEncode` pan body, degrees, same sense as `vbap`; decoding is
-  *not* — it is one persistent node per `~decoders`
-  entry, its SynthDef generated at boot from the ambisonic `~sends` destinations + `~speakers`.
-  A `~decoders` entry names its source destination with `ambi: \<sendName>`. On a stereo rig,
-  leave `~decoders` empty and declare no `\hoa` destination: first order
+  *not* — it is one persistent `~nodes`
+  entry per decoder (`mainDec: ( reads: [ \ambi ], to: \mainPre, group: \decode )`) running an
+  ordinary `~synthDefs` entry (`body: \hoaDecode`, `speakers:`, `method:`, `inChans:` = the bus width),
+  whose matrix is resolved when the def compiles. `~hoaLib.checkDecoders` is the boot step that
+  refuses an entry no node runs and a `to:` narrower than the array. `~decoders` is gone and throws.
+  On a stereo rig, run no decoder and declare no `\hoa` destination: first order
   needs W, X and Y, so **fewer than three speakers cannot resolve azimuth at all** — a swept
   encoded voice comes out of a 2-speaker decode at an identical level either side while the
   B-format bus behind it moves correctly. ATK's kernel/matrix download warnings are irrelevant
   here (they back the FOA file-based decoders), but the **quark class path is required**: a bare
   `sclang` has no ATK, which is why `tests/sc/run.sh` passes `-l ~/Documents/SuperCollider/config.yaml`.
   `tests/sc/test_hoa.scd`.
-- **A decoder can be designed outside SuperCollider.** A `~decoders` entry takes **either**
-  `kind:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
+- **A decoder can be designed outside SuperCollider.** A `hoaDecode` `~synthDefs` entry takes **either**
+  `method:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
   on `spaudiopy` and loaded by `~hoaLib.loadMatrix`) — both is an error, not a precedence
   rule. That toolkit exists for AllRAD, the standard decoder for irregular and horizontal-only
   arrays, which ATK has no equivalent for, and for the performance plots that make the choice
   visible; setup is `python/README.md`. Geometry only ever travels *out* — `~writeVenue` exports
-  `~speakers`/`~decoders`/`~sends` to `venue/venue.json` on every boot (its `"ambi"` block is
+  `~speakers`/`~sends` and the decoder nodes to `venue/venue.json` on every boot (its `"ambi"` block is
   derived from the ambisonic destinations, so the JSON shape and the Python reader are unchanged),
   so the room stays described in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
   scalar of `2*sqrt(pi)`, measured elementwise against ATK's own matrices — never re-derive this
@@ -766,9 +768,9 @@ Rules when writing cue code:
   (measured), so treat it as a downmix for balance and mono-compatibility, not a spatial render.
   `tests/sc/probe_solo_decoder.scd`.
 - **A bank of decoders is auditioned live, not chosen from a plot.** `--bank` writes every
-  candidate into one file; `~decoders` names it plus `matrixKey:`, and
-  `~switchDecoder.(\houseDec, \epad)` swaps it with the music playing. Naming a bank with no key
-  errors listing the keys. The swap rebuilds that def and respawns its node — a ~50ms dip,
+  candidate into one file; the `hoaDecode` entry names it plus `matrixKey:`, and
+  `~switchDecoder.(\houseDec, \epad)` (the decoder's node name) swaps it with the music playing. Naming a bank with no key
+  errors listing the keys. The swap rebuilds the `hoaDecode` defs and `~respawnNode`s the node (same id, live values kept) — a ~50ms dip,
   because the matrix bakes in at SynthDef build time (same as the VBAP buffer) and a playing node
   keeps its original graph. Python can read `~speakers` straight out of the boot script with
   `--from-scd`, so designing needs no SC run; it strips `//` comments first, because the shipped
@@ -813,8 +815,7 @@ Rules when writing cue code:
   `lib/` reads without a row in the table.
 - **A destination nothing reads is warned about at boot.** `validateSends` checks a `~sends`
   entry is writable; `validateReaders` checks the signal is picked back up — by the hardware (it
-  carries feeds for a `~speakers` array), by a decoder (a `~decoders` entry names it as its `ambi:` source), or
-  by a persistent fx (a `~nodes` entry names it in `reads:`). All three are CONFIG, read at boot —
+  carries feeds for a `~speakers` array), or by a persistent node (a `~nodes` entry names it in `reads:` — a decoder is one). Both are CONFIG, read at boot —
   it no longer observes compiled defs, because a def names no destination. It
   warns rather than throws, because declaring the send before writing the fx is normal while
   building; `\delay`, `\example_fx1` and `\example_fx2`

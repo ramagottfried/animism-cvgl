@@ -187,16 +187,16 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 4. validateReaders reads ~nodes now, alongside ~hardware/~decoders
+        // 4. validateReaders reads ~nodes now (decoders included), alongside ~hardware
         // ------------------------------------------------------------------
-        // All three routes are CONFIG. The one this replaced -- `pulled`,
+        // Both routes are CONFIG. The one this replaced -- `pulled`,
         // observed as each def compiled -- could not survive a def that names no
         // destination, and did not need to: the name simply moved to the ~nodes
         // entry that starts the node, which is readable at boot like the rest.
         {
             var hardware = ( out: [ ( from: \mainOut, startCh: 0 ) ] );
             var nodes = ( someFx: ( group: \fx, reads: [ \reverb ] ) );
-            var unread = ~serverFramework.validateReaders(sends, (), [],
+            var unread = ~serverFramework.validateReaders(sends, [],
                 hardware, nodes);
             ~ok.("a destination a ~nodes entry reads is not reported unread",
                 unread.includes(\reverb).not,
@@ -208,7 +208,7 @@ s.waitForBoot({
                 ++ unread.asString);
 
             ~ok.("...and with no ~nodes at all, the read goes unclaimed",
-                ~serverFramework.validateReaders(sends, (), [], hardware, ())
+                ~serverFramework.validateReaders(sends, [], hardware, ())
                     .indexOfEqual(\reverb).notNil,
                 "which is what makes the assertion above a property rather than"
                 ++ " an artefact of \\reverb being read some other way");

@@ -57,7 +57,7 @@ fork {
     var cnt = 0, level, play, sampBuf, r, calBus;
 
     // ---- wait for ~bootServer to finish, not just for the server to exist ----
-    while { m.isNil or: { m.serverRunning.not } or: { ~decoderNodes.isNil } } { 0.5.wait };
+    while { m.isNil or: { m.serverRunning.not } or: { ~nodeSynths.isNil } } { 0.5.wait };
     2.0.wait;
 
     "".postln;

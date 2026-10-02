@@ -8,8 +8,8 @@ local M = {}
 -- The generated send map -- gain slots, buses and persistent node IDs
 --
 -- `sc_send_map.lua` is written into the project directory by the server on
--- every boot (ServerFramework.writeSendMap, from ~sends / ~nodes / ~groups /
--- ~decoders). It is the single source of truth for what a cue needs and cannot
+-- every boot (ServerFramework.writeSendMap, from ~sends / ~nodes / ~groups;
+-- a decoder is an ordinary ~nodes entry, so it is a `nodes` row). It is the single source of truth for what a cue needs and cannot
 -- derive: each ~sends destination's bus and width, the node ID of every
 -- persistent fx, and how wide each compiled def's `out` (out_widths) and chain
 -- read (in_widths) is. There are no output gain slots: a destination is written
@@ -21,7 +21,7 @@ local M = {}
 -- Printing the routing (which node writes which bus, as text or as a graph or
 -- an SVG) is NOT here -- it is server-side, `~printRouting.()` /
 -- `~printGraph.()` / `~writeRoutingGraph.()`. That data is already in memory
--- the moment ~sends/~nodes/~decoders are built; reconstructing it
+-- the moment ~sends/~nodes are built; reconstructing it
 -- here would only ever read what was true as of the last boot.
 -- ---------------------------------------------------------------------------
 

@@ -200,7 +200,7 @@ control (`in`, `in2`, …), filled by the `~nodes` entry's `reads:` that starts 
 asserted end to end by starting two nodes off one def and reading the controls back. Every bus
 defaults to −1, "not connected", which reads as silence. There is no input gain: `streams:`/`linkIn:`
 and a `~nodes` `in:` key all throw. `validateReaders` reads `~nodes` as its third route, alongside
-`~hardware`/`~decoders`.
+`~hardware` (a decoder is a `~nodes` entry).
 Also the checks that can only stand in `startNodes`, where a def's recorded read widths (`inWidths`)
 and a destination's config width are both in the room at last: a destination narrower than the def
 reads, a `reads:` list of the wrong length.
@@ -256,7 +256,7 @@ off their buses and nulled against `gain * source` per channel (static positions
 mono placements summed). A pan stage with `out` left at -1 writes nothing to hardware.
 
 `test_hoa.scd` — ambisonics end to end: `hoaEncode` → an ambisonic `~sends` destination → a
-def built by `~hoaLib.buildDecoders` from `hoaDecode` → speaker bus, with the encoder
+def built from a `body: \hoaDecode` `~synthDefs` entry → speaker bus, with the encoder
 checked against the N3D/ACN maths and the decoder against `matrix · b`; azimuth landing on the right speaker at 0/90/180/−90°, the first-order
 opposite-speaker leak that proves the decode is still ambisonic, two decoders rendering
 one B-format, and order 3 measured **against order 1 on the same array** rather than

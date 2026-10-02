@@ -1,7 +1,7 @@
 /*
 ============================================================================
-Ambisonics as BODIES: synths/hoaEncode.scd -> B-format bus -> a def built by
-the decoder handler (~hoaLib.buildDecoders, from synths/hoaDecode.scd)
+Ambisonics as BODIES: synths/hoaEncode.scd -> B-format bus -> a def built from
+an ordinary ~synthDefs entry (body: \hoaDecode, synths/hoaDecode.scd)
 -> speaker bus. Real audio, measured on the buses.
 
 Its own file so an ATK failure costs this suite only. NEEDS THE QUARK CLASS
@@ -37,7 +37,7 @@ s.options.memSize = 8192 * 32;
 s.waitForBoot({
     fork {
         var r, msg, near, azims = [0, 45, 90, 135, 180, 225, 270, 315];
-        var feeds, check, mtx;
+        var feeds, check, mtx, d3entry, d1entry, keysBefore;
 
         near = { |name, got, want, tol = 2e-3|
             ~ok.(name, ~ppNear.(got, want, tol),
@@ -48,20 +48,15 @@ s.waitForBoot({
         ~ppBuild.([
             ( name: \enc1,  body: \hoaEncode, inChans: 1, order: 1 ),
             ( name: \enc3,  body: \hoaEncode, inChans: 1, order: 3 ),
-            ( name: \enc3x2, body: \hoaEncode, inChans: 2, order: 3 ) ]);
-
-        ~sends = ~serverFramework.packSends([
-            ( name: \ambi1, bus: 120, chans: 4 ),
-            ( name: \ambi3, bus: 140, chans: 16 ),
-            ( name: \out8,  bus: 64,  chans: 8 ) ]);
-        ~decoders = (
-            d3: ( from: \ambi3, speakers: \main, to: \out8, method: \modeMatch, id: 2010 ),
-            d1: ( from: \ambi1, speakers: \main, to: \out8, method: \panto,     id: 2011,
-                orientation: \point ) );   // \flat (the default) straddles the front,
-                                           // so no speaker sits AT 0; panto ignores
-                                           // the azimuth list and derives its ring
-        ~hoaLib.buildDecoders(s, ~decoders, ~speakers, ~sends);
-        s.sync;
+            ( name: \enc3x2, body: \hoaEncode, inChans: 2, order: 3 ),
+            // decoders are ordinary entries: inChans is the B-format width (it gives the order)
+            ( name: \d3, body: \hoaDecode, inChans: 16, speakers: \main, method: \modeMatch ),
+            ( name: \d1, body: \hoaDecode, inChans: 4,  speakers: \main, method: \panto,
+                orientation: \point ) ]);   // \flat (the default) straddles the front,
+                                            // so no speaker sits AT 0; panto ignores
+                                            // the azimuth list and derives its ring
+        d3entry = ~synthDefs.detect { |e| e[\name] == \d3 };
+        d1entry = ~synthDefs.detect { |e| e[\name] == \d1 };
 
         // ------------------------------------------------------------------
         // 0. The instrument
@@ -108,18 +103,21 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 2. The round trip: order 3, a computed (modeMatch) decoder
         // ------------------------------------------------------------------
-        mtx = ~decoders[\d3][\matrix];
-        ~ok.("buildDecoders resolved a matrix and left it on the entry",
+        keysBefore = d3entry.keys.asArray.sort;
+        mtx = ~hoaLib.decodeMatrix(d3entry, ~speakers, 16);
+        ~ok.("decodeMatrix resolves a matrix from the entry and the width",
             mtx.isKindOf(HoaMatrixDecoder) and: { mtx.numChannels == 8 }
                 and: { mtx.numInputs == 16 });
-        ~ok.("...and built a def with the controls startDecoders drives",
-            SynthDescLib.global[\hoaDecode_d3].notNil
-                and: { SynthDescLib.global[\hoaDecode_d3].controls
+        ~ok.("...and writes nothing into the entry (a cached key would break the next rebuild)",
+            d3entry.keys.asArray.sort == keysBefore, "got " ++ d3entry.keys.asArray.sort);
+        ~ok.("...and the def compiled, with the controls a decoder node is driven by",
+            SynthDescLib.global[\d3].notNil
+                and: { SynthDescLib.global[\d3].controls
                     .collect { |c| c.name }.asArray.sort == [\gain, \in, \out] });
 
         feeds = { |m, b| m.matrix.asArray.collect { |row| (row * b).sum } };
         [0, 45, 90, 135, 200, 330, 20, 30].do { |deg|
-            var res = ~ppHoa.(\enc3, [1], [\pos, deg], \hoaDecode_d3, 16, 8);
+            var res = ~ppHoa.(\enc3, [1], [\pos, deg], \d3, 16, 8);
             var want = feeds.(mtx, res[0]);
             var near_i = ~ppNearest.(deg, azims);
             near.("order 3 pos " ++ deg ++ ": speaker feeds equal matrix . B-format",
@@ -128,7 +126,7 @@ s.waitForBoot({
                 ++ ", the nearest to " ++ deg ++ " degrees",
                 res[1].squared.maxIndex, near_i);
         };
-        r = ~ppHoa.(\enc3, [1], [\pos, 90], \hoaDecode_d3, 16, 8)[1];
+        r = ~ppHoa.(\enc3, [1], [\pos, 90], \d3, 16, 8)[1];
         ~ok.("order 3 pos 90: speaker 2 dominates -- at least 3x any other, and the"
             ++ " opposite speaker (6) is far below it",
             r[2] > (3 * (r.abs.copyRange(0, 1) ++ r.abs.copyRange(3, 7)).maxItem)
@@ -138,9 +136,9 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 3. Order 1, a different matrix (panto) off a different bus width
         // ------------------------------------------------------------------
-        mtx = ~decoders[\d1][\matrix];
+        mtx = ~hoaLib.decodeMatrix(d1entry, ~speakers, 4);
         [0, 45, 90, 225, 300, 30].do { |deg|
-            var res = ~ppHoa.(\enc1, [1], [\pos, deg], \hoaDecode_d1, 4, 8);
+            var res = ~ppHoa.(\enc1, [1], [\pos, deg], \d1, 4, 8);
             var want = feeds.(mtx, res[0]);
             var near_i = ~ppNearest.(deg, azims);
             near.("order 1 pos " ++ deg ++ ": speaker feeds equal matrix . B-format",
@@ -162,24 +160,29 @@ s.waitForBoot({
             msg.contains("speakers") and: { msg.contains("hoaEncode") }
                 and: { msg.contains("order") }, msg);
         msg = ~ppErr.({ ~hoaLib.decodeMatrix(
-            ( from: \ambi3, speakers: \main, matrixFile: "x.scd", method: \panto ),
-            ~speakers, ~sends) });
+            ( name: \x, speakers: \main, matrixFile: "x.scd", method: \panto ),
+            ~speakers, 16) });
         ~ok.("a decoder with BOTH matrixFile: and method: is refused",
             msg.contains("matrixFile") and: { msg.contains("method") }, msg);
         msg = ~ppErr.({ ~hoaLib.decodeMatrix(
-            ( from: \ambi3, speakers: \main, method: \bogus ), ~speakers, ~sends) });
+            ( name: \x, speakers: \main, method: \bogus ), ~speakers, 16) });
         ~ok.("an unknown decoder method lists the real ones",
             msg.contains("bogus") and: { msg.contains("modeMatch") }, msg);
         msg = ~ppErr.({ ~hoaLib.decodeMatrix(
-            ( from: \nowhere, speakers: \main ), ~speakers, ~sends) });
-        ~ok.("a decoder `from:` that is no ~sends destination lists the known ones",
-            msg.contains("nowhere") and: { msg.contains("ambi3") }, msg);
+            ( name: \x, speakers: \nowhere ), ~speakers, 16) });
+        ~ok.("a decoder `speakers:` that is no ~speakers array lists the known ones",
+            msg.contains("nowhere") and: { msg.contains("main") }, msg);
+        msg = ~ppErr.({ ~hoaLib.decodeMatrix(
+            ( name: \x, speakers: \main ), ~speakers, 5) });
+        ~ok.("an inChans that is no ambisonic width (5) is refused, naming the entry",
+            msg.contains("5 channels") and: { msg.contains("B-format") }
+                and: { msg.contains("\\x") }, msg);
         msg = ~ppErr.({ ~hoaLib.nHarm(( chans: 2 )) });
         ~ok.("a width with no order says which key is missing", msg.contains("hoaOrder"), msg);
         ~eq.("~hoaChans.(3) is 16 wide", ~hoaChans.(3), 16);
         ~eq.("~hoaChans.(1) is 4 wide", ~hoaChans.(1), 4);
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
-        ~report.("hoa encode/decode (bodies)", 49);
+        ~report.("hoa encode/decode (bodies)", 51);
     };
 });
