@@ -424,7 +424,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
 
         // load sample library and create lookup table
-        ~sampManager = SampleManager(~samplePath, m, 1);
+        ~sampManager = SampleManager(~samplePath, m);
         ~sampManager.sendOSCMap("127.0.0.1", sendToPort, "/sampleMap");
         m.sync;
         ~sampManager.print();
@@ -432,7 +432,7 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         // only used locally so not sent to lua. preparePartConv builds the
         // frequency-domain buffers PartConv actually reads; ~nodes[\bformatReverb]
         // hands them over as creation args, in ~irACN order.
-        ~irManager = SampleManager(~irPath, m, 1).preparePartConv(~irFFTSize);
+        ~irManager = SampleManager(~irPath, m).preparePartConv(~irFFTSize);
         m.sync;
         ~irManager.print();
 
