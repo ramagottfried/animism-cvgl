@@ -32,6 +32,35 @@ way `from` refuses them, before anything is spawned. Note that `/n_mapa` is a on
 scsynth UNMAPS a control on any later plain `/n_set` of it, so a cue that sets a mapped control
 directly silently disconnects it from the phrase driving it.
 
+## 2026-09-20 — `lib.SvgScore`: a drawn `gliss~` is the note's pitch, `r.pitch`
+
+Every note `r` now carries **`r.pitch`**, a `Param` of the note's pitch over its own span in MIDI —
+`sc_lib.param(r.midi)` for an ordinary note, the drawn curve where a `gliss~` is. An instrument
+writes `freq = r.pitch` once (`instr/{fl,cb}.lua` do) and never branches on the gliss.
+
+```lua
+-- before                                  -- after
+freq = sc_lib.param(r.midi),                freq = r.pitch,
+```
+
+The other half is in `svg-parse-to-data`: until today the `gliss~` gave its note a duration and
+the trajectory was dropped at the Lua export. The note member now carries `gliss = { <Lookup
+table>, semitones = { x, y } }` — x phase 0..1 over the note (a flat lead-in where the path starts
+clear of the head), y in **staff steps from the head**, and the diatonic ladder beside it.
+`SvgScore.pitchOf(m, samples)` samples the Lookup at `curveSamples` and takes each sample's steps
+through the ladder, so E→F is one semitone over one step and F→G two — the staff the gliss was
+drawn on, not 12/7 semitones per step. Applied per sample rather than to the control points
+because the ladder is nonlinear and would bend the curve. `docs/score-to-sound.md` §2.3a; the
+export contract is that repo's `REFERENCE.md` §1.3.
+
+`proj/svg-score-player/exported-score*.lua` regenerated (the page carries one gliss). The trace
+line gains `pitch <- gliss 72.00..82.45 (sampled 17)` where a gliss is drawn.
+
+Also today: **`niente = 0` and `sfz = 1.0` in every instrument's `dyn`** (`instr/*.lua`). A
+hairpin end the `dyn` table cannot name resolves to the *held* level — the library warns — so
+`niente → sfz` was a flat 0.5 → 0.5 and every `niente` wedge on the page was inaudible. Not a
+library change: `dyn` is the instrument's, and `niente` is a dynamic like any other.
+
 ## 2026-09-20 — `lib.SvgScore`: the instrument definition owns the notation→synth mapping
 
 **Breaking, `lib.SvgScore`.** `:player{}` no longer takes `dyn`/`handlers`/`start`; it takes
@@ -72,6 +101,10 @@ return { dyn = DYN, on = function(v, r, tick)
 end }
 local player = score:player{ orch = { fl = require("instr.fl"), ... } }
 ```
+`proj/svg-score-player/instr/` has the four instruments; `instr/held.lua` is the persistent
+one — `spawn_persistent` under `r.key`, `hold` reading the score at `tick.scoreTime` and pinning
+the node with `set_persistent`, `off` freeing by key. A held voice needs `loop = 1`, or the phrase
+frees the node at `dur` and the engine reclaims the key under `hold`'s feet.
 `docs/score-to-sound.md` §1–§3 is the design and the rejected alternatives.
 
 ---

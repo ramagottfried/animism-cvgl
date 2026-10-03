@@ -8,7 +8,8 @@ definitions** have to write to make that happen.
 Companion reading: `svg-parse-to-data/REFERENCE.md` §3 (the voice record, the 1/0/-1 invariant,
 the three phases) is the authority for what a member carries. This file does not restate it.
 
-**Status (2026-09-20):** built — build-order step 5 landed; §4.2 and §4.4 remain. What changed and
+**Status (2026-09-20):** built — build-order steps 5 and 6 landed (the gliss is §2.3a); §4.2 and
+§4.4 remain. What changed and
 why is §3's "reversed" table. The first live listen (2026-09-19) found the resolver correct and
 the cue's mapping opaque: the library was deciding which synth arg a drawn curve *is*, which is
 the notation→synth mapping and belongs to the instrument.
@@ -26,7 +27,7 @@ facts (§2).
 ```lua
 -- proj/svg-score-player/score.lua
 local SvgScore = require("lib.SvgScore")
-for _, m in ipairs({ "lib.SvgScore", "instr.fl", "instr.cb", "instr.foo", "instr.mod" }) do
+for _, m in ipairs({ "lib.SvgScore", "instr.fl", "instr.cb", "instr.foo", "instr.held" }) do
     package.loaded[m] = nil -- dev: a saved instrument file reloads with the cue
 end
 
@@ -34,7 +35,7 @@ local ORCH = {
     fl  = require("instr.fl"),
     cb  = require("instr.cb"),
     foo = require("instr.foo"),
-    mod = require("instr.mod"),
+    mod = require("instr.held"), -- the same stave type as foo, held and driven per tick (§2.4)
 }
 
 local cue, player = {}, nil
@@ -62,7 +63,7 @@ return {
         v.data.node = sc_lib.spawn(tick.output, {
             def  = "sinewave",
             args = { sc_lib.phrase{ dur = r.dur, params = {
-                         freq = sc_lib.param(r.midi),
+                         freq = r.pitch,                  -- flat midi, or the drawn gliss
                          amp  = r.curves.breath or r.expr,   -- the drawn breath where there is one
                      } },
                      freq_mode = 1,                           -- sinewave reads freq as MIDI
@@ -143,6 +144,7 @@ anyone. It is named for what things are in the *notation*, never for a synth arg
 | `member` | the raw member, same as `v.member` — `type`, `name`, `midi`, `articulations`, `technique`, `slur` roles, … |
 | `role` | `"note"`, or `"standalone"` for a curve on a stave with no notes (§2.3). Context and `xy` curves never reach an instrument |
 | `midi` | the note's MIDI pitch, or nil |
+| `pitch` | `Param` — the note's pitch **as a function of time** over the note, in MIDI: flat at `midi` for an ordinary note, the drawn curve where a `gliss~` is (§2.3a). Absent on a standalone curve |
 | `dur` | the member's duration in **seconds** (§2.5) |
 | `expr` | `Param` — the level function §1.2 sampled over the span; a flat slice is a scalar Param |
 | `dynamics` | the marks and hairpins over the span, symbolic (§1.2) |
@@ -352,6 +354,41 @@ layer *of*.
 **`xy` curves have no readout yet.** `Lookup:at()` solves y as a function of x, so a trajectory has
 no 2D value. Four of `system-test.svg`'s five `fl` curves are `xy`. Skipped loudly, in both roles.
 
+### 2.3a A gliss is the pitch's own curve
+
+A `gliss~` drawn from a note is that note's pitch over its span — the same operation as §2.2 and
+§2.3 (a time function sliced over the sounding span), with two differences, both forced by what a
+staff is.
+
+**The export hands it over in staff steps, not pitch.** The parser (`svg-parse-to-data`
+`REFERENCE.md` §1.3 `gliss`) puts a `Lookup` table on the note: x is phase 0..1 over the *note's*
+span (from the head to the path's last anchor — the x that already gave the note its duration —
+with a flat lead-in segment where the path starts clear of the head), y is staff steps from the head,
+a linear rescale of px so the bezier is exact. Beside it rides `semitones = { x = {…steps…},
+y = {…} }`: the diatonic ladder around the head, i.e. how many semitones the natural pitch each
+integer step away is from the note's own pitch (`-1, 0, 2, 4, 5, 7, 9, 11, 12` from a C).
+
+**y → pitch is diatonic and piecewise-linear, applied per sample.** A continuous staff position
+reads through the clef's natural pitches — E→F is one semitone over one step, F→G is two — because
+that is the staff the composer drew on; a smooth 12/7 semitones per step was the alternative and
+was not chosen. The ladder is nonlinear, so it cannot be applied to the bezier's control points (a
+handle routinely overshoots the anchors by many steps, and bending the handles bends the curve);
+`SvgScore.pitchOf` samples the Lookup at `curveSamples` and takes each sample's steps through the
+ladder: `midi = r.midi + lerp(semitones, steps)`. Anchoring at `r.midi` keeps the note's accidental
+and cents; the ladder's offsets are the natural-step distances from there.
+
+The result is `r.pitch`, always present on a note — `sc_lib.param(r.midi)` when nothing is drawn —
+so an instrument writes `freq = r.pitch` once and never branches on the gliss. Stepped/legato pitch
+over a *phrase* (§4.4) is the same Param built from several notes. Sampled today for the same reason
+a curve slice is (§2.3); §4.2's bezier form would not make a gliss exact on its own, because the
+ladder still has to be applied to the values, so the server would need the ladder as a second
+stage — noted there.
+
+The first drawn case, `system-test.svg`'s C5: the gliss's note is a tied pair, so the lead-in holds
+72.00 for 61% of the note, and the curve then climbs to 82.45 (5.725 steps, between A5 and B5,
+deliberately off-grid) — **overshooting to ~87 on the way**, because the drawn handle sits 15.6 steps
+above an endpoint at 5.7. That is what the drawing says.
+
 ### 2.4 Two ways to drive a param: baked on the server, or from Lua
 
 A resolved time function can reach the synth two ways, and **the choice is per param, made in
@@ -394,6 +431,14 @@ Consequences:
   if the instrument has a `hold`;
 - a member on an instrument with a `hold` is spawned persistent, its baked params still bake, and
   `hold` pins, shifts or rescales whichever of them it touches;
+- **a held voice spawns with `loop = 1`**, or nothing is there to hold. The phrase's `dur` still
+  bakes, and a phrase that reaches its end frees the node (`doneAction` 2): scsynth sends
+  `/n_end`, the engine reclaims `r.key`, and every later `hold` warns "unknown key". With
+  `loop = 1` the node lives exactly until `off`. The instrument never handles a node id — `r.key`
+  is the handle for `spawn_persistent`, `set_persistent` and `kill` alike, and `off` checks
+  `sc:persistentID(r.key, false) >= 0` before freeing, so a node that ended early is left alone.
+  `proj/svg-score-player/instr/held.lua` is the worked example (`mod` in the cue), beside
+  `instr/foo.lua` baking the same stave type;
 - an l.v. states no release by design, so its tail is the instrument's `off` to decide.
 
 The server-side answer to a warped transport — one score phasor every phrase reads — is §4.5.
@@ -470,7 +515,10 @@ Would make a curve slice exact instead of sampled (§2.3), and is what a `gliss~
 want as well — so it should land **before** §4.4 rather than after, or the phrase work builds on
 sampling that then has to be replaced. Both ends exist; the missing piece is `sc_lib.param`
 accepting a `Lookup` (or its packed table) and `Param:expand` emitting a `_bezierBuf` for
-`makeLookupParam`.
+`makeLookupParam`. **For a gliss it is not enough on its own**: the curve is exact in staff steps,
+but the diatonic ladder (§2.3a) still has to map steps to semitones per sample, so an exact gliss
+needs the server to apply the ladder as a second lookup stage after the bezier. Until then
+`pitchOf` samples.
 
 ### 4.3 A 2D readout for `xy` curves
 
@@ -565,6 +613,12 @@ one-shot its `off` spawns (§1.6). If held notes become common in the score, the
      `off` as the only default; `:player{}` validates `dyn`/`on` per entry; `tick` mirrors
      `cue.update` and builds the `tick` table; `start` removed; readers take score seconds.
      `mergeHandlers`, `spawnArgs`, `spawnResolved` and the alias/`amp` handling go.
-   - `proj/svg-score-player/instr/{fl,cb,foo,mod}.lua` + `score.lua` as in §1.
+   - `proj/svg-score-player/instr/{fl,cb,foo,held}.lua` + `score.lua` as in §1 (`held` is the
+     `hold`/persistent example of §2.4; `mod` plays it, `foo` the baked form of the same stave).
    - `test_svgscore.lua` follows the API; `CHANGELOG.md` records the break.
-6. Then §4.2, then §4.4, each as its own pass.
+6. **DONE (2026-09-20)** — the gliss as `r.pitch` (§2.3a): `svg-parse-to-data` exports the
+   trajectory on the note (`lua_export.js`/`lookup_export.js` `glissToLookup`, the ladder from
+   `NotationSystem.js`); `SvgScore.pitchOf` and `r.pitch`; `instr/{fl,cb}.lua` write `freq = r.pitch`.
+   `niente` and `sfz` added to every instrument's `dyn` the same day — a hairpin end the table
+   cannot name resolves to the held level, and every `niente` wedge on the page had been flat.
+7. Then §4.2, then §4.4, each as its own pass.

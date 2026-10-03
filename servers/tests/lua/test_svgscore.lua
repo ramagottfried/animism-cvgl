@@ -88,7 +88,8 @@ local DYN = { pp = 0.1, p = 0.2, mf = 0.5, f = 0.7, ff = 0.85 }
 --       written cresc. at 4.0 (no endTime, toTime 5.0, to ff), note 4.0-5.0,
 --       note 3.6-4.5 (begins before the wedge, ends inside it)
 --   fl: note 0-1 under nothing, curve `breath` 2-4 (linear 0.2->0.8), notes 2-3 and 5-6,
---       dynamic "sfz" at 0 -- not in DYN
+--       dynamic "sfz" at 0 -- not in DYN; the 5-6 note carries a gliss: flat for half
+--       the note, then 2 staff steps up (E4 -> G4, i.e. +3 semitones through the ladder)
 --   foo: curve `env` 6-8, no notes -> standalone
 --   tr: curve `traj` xy -> skipped
 -- ---------------------------------------------------------------------------
@@ -119,7 +120,9 @@ local stream = {
     } },
     { time = 5.0, events = {
         { type = "dynamic", instrument = "cb", value = "ff" },
-        { type = "note", instrument = "fl", midi = 64, duration = 1 },
+        { type = "note", instrument = "fl", midi = 64, duration = 1,
+          gliss = { x = { 0, 0.5, 1 }, y = { 0, 0, 2 }, path_mode = "env",
+                    semitones = { x = { -1, 0, 1, 2, 3 }, y = { -1, 0, 1, 3, 5 } } } },
     } },
     { time = 6.0, events = {
         { type = "curve", instrument = "foo", name = "env", duration = 2,
@@ -281,8 +284,15 @@ check("  default curveSamples 16 -> 17 points", #r.curves.breath.env.y, 17)
 check("  its first value", r.curves.breath.env.y[1], 0.2)
 r = byKey["fl:64"]
 check("fl:64 outside the context curve's stave: no breath", r.curves.breath, nil)
+check("fl:64 r.pitch is the sampled gliss: 17 points", #r.pitch.env.y, 17)
+check("  starts on the note's midi", r.pitch.env.y[1], 64)
+check("  still flat at phase 0.5", r.pitch.env.y[9], 64)
+check("  1 step up at phase 0.75 -> E->F is one semitone", r.pitch.env.y[13], 65)
+check("  2 steps up at the end -> +3 through the ladder, not 2*12/7", r.pitch.env.y[17], 67)
+check("  trace names it", (table.concat(r.trace, " | "):match("pitch <%- gliss 64%.00%.%.67%.00") ~= nil), true)
 r = byKey["fl:60"]
 check("fl:60 under nothing authored: flat mf", r.expr.offset, 0.5)
+check("fl:60 r.pitch flat at midi without a gliss", r.pitch.offset, 60)
 
 r = byKey["foo:env"]
 check("foo:env resolved as standalone", r.role, "standalone")
@@ -302,7 +312,7 @@ check("tick.scoreTime is a number", type(capturedTick.scoreTime) == "number", tr
 -- persistent, not a per-note flag; `foo` (no hold) stays transient.
 local function keySpawn(output, def, r)
     return sc_lib.spawn_persistent(output, { def = def, key = r.key,
-        args = { sc_lib.phrase{ dur = r.dur, params = { freq = sc_lib.param(r.midi), amp = r.expr } } } })
+        args = { sc_lib.phrase{ dur = r.dur, params = { freq = r.pitch, amp = r.expr } } } })
 end
 
 local holds, offs, checkKey = 0, 0, nil

@@ -27,7 +27,5 @@
   "paths": {
     "shader_directory": "./shaders/"
   },
-  "cameras": [
-       
-  ]
+  "cameras": []
 }

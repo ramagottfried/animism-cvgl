@@ -36,7 +36,9 @@
 local sc_lib = require("lib.sc")
 
 return {
-    dyn = { ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0 },
+    dyn = { niente = 0, ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0, sfz = 1.0 },
+    -- Every name a hairpin can end on must be here: an end the table cannot name resolves
+    -- to the held level, which makes the wedge flat.
     -- "subp" is the export's flush-joined spelling of the authored "sub p".
 
     -- Spawn with the score's values at the onset; from here on `hold` owns
@@ -47,13 +49,23 @@ return {
         -- Both controls are plain, so there is no phrase stage and no driver: a held
         -- voice ends only when `off` frees the group.
         v.data.node = sc_lib.chain(tick.output, { key = r.key, stages = {
-            { name = "src", def = "noiseSynth", from = false,
-              args = { lpFreq = 40 + 60 * (r.score:curve(r.inst, "env", tick.scoreTime) or 0.5),
-                       amp    = r.score:expression(r.inst, tick.scoreTime),
-                       henonFreq = 8000,
-                       downSamp  = 0,
-                       doneAction = sc_lib.done.freeGroup } },
-            sc_lib.render{ def = "renderHoa3", to = "ambi", from = "src", pos = 0 },
+            {
+                name = "src", def = "noiseSynth",
+                from = false,
+                args = {
+                    lpFreq = 40 + 60 * (r.score:curve(r.inst, "env", tick.scoreTime) or 0.5),
+                    amp = r.score:expression(r.inst, tick.scoreTime),
+                    henonFreq = 8000,
+                    downSamp = 0,
+                    doneAction = sc_lib.done.freeGroup,
+                },
+            },
+            {
+                def = "renderHoa3",
+                from = "src",
+                to = "ambi",
+                args = { pos = 0 },
+            },
         } })
     end,
 

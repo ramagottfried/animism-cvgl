@@ -35,6 +35,14 @@
 --   A ramp ends at the drawn tip (`endTime`); a WRITTEN hairpin (cresc. as
 --   text) has no tip and ends at its `toTime`, the only end it has.
 --
+--   A note's PITCH is a function of time over the note, `r.pitch`, beside the
+--   scalar `r.midi`: flat at `r.midi` for an ordinary note, the drawn curve
+--   where a `gliss~` is drawn. The export hands the gliss over in staff
+--   steps from the head with the diatonic ladder beside it (`semitones`), and
+--   the ladder is applied per sample here -- it is nonlinear (E->F is one
+--   semitone over one step, F->G two), so it cannot be applied to the bezier's
+--   control points without bending the curve.
+--
 --   A `curve` member on a voice that also has notes is CONTEXT for them: it
 --   is sliced over each note's span under its drawn name, `r.curves.<name>`
 --   -- which synth arg that drives, and at what range, is the instrument's
@@ -55,8 +63,8 @@
 --   Every ORCH entry is a plain instrument definition: `dyn` (required),
 --   `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
 --   `(v, r, tick)` -- `v` the Voices record, `r` what the player resolved at
---   the member's onset (`inst`, `orch`, `member`, `role`, `midi`, `dur`
---   seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
+--   the member's onset (`inst`, `orch`, `member`, `role`, `midi`, `pitch`,
+--   `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
 --   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
 --   the entry is what makes that instrument's voices PERSISTENT: the player
 --   spawns with a filled `r.key`, so `hold` can set_persistent against it.
@@ -464,6 +472,47 @@ function SvgScore:sliceCurve(inst, name, t0, t1, samples)
            ("curve %s (sampled %d)"):format(name, #ys)
 end
 
+--- Piecewise-linear read of a `{ x =, y = }` ladder at `x`, clamped at
+--- both ends.
+local function lerpLadder(ladder, x)
+    local xs, ys = ladder.x, ladder.y
+    if x <= xs[1] then return ys[1] end
+    if x >= xs[#xs] then return ys[#ys] end
+    for i = 1, #xs - 1 do
+        if x <= xs[i + 1] then
+            local f = (x - xs[i]) / (xs[i + 1] - xs[i])
+            return ys[i] + (ys[i + 1] - ys[i]) * f
+        end
+    end
+    return ys[#ys]
+end
+
+--- A note's pitch over its own span as a param: flat `midi` for an
+--- ordinary note; for a note carrying a `gliss` (a Lookup in staff steps
+--- from the head, phase 0..1 over the note, with its `semitones` ladder),
+--- SAMPLED at `samples` intervals, each sample's steps taken through the
+--- ladder to semitones from `midi`. A gliss on an unpitched note (no
+--- ladder) is a duration only and reads flat.
+---@param m table note member
+---@param samples number|nil
+---@return table sc_lib.param, string trace
+function SvgScore.pitchOf(m, samples)
+    local g = m.gliss
+    if not g or not g.semitones or m.midi == nil then
+        return sc_lib.param(m.midi), ("pitch %s (flat)"):format(tostring(m.midi))
+    end
+    samples = samples or 16
+    local lk = Lookup:new(g)
+    local xs, ys = {}, {}
+    for i = 0, samples do
+        local phase = i / samples
+        xs[#xs + 1] = phase
+        ys[#ys + 1] = m.midi + lerpLadder(g.semitones, lk:at(phase).y)
+    end
+    return sc_lib.param({ x = xs, y = ys }),
+           ("pitch gliss %.2f..%.2f (sampled %d)"):format(ys[1], ys[#ys], #ys)
+end
+
 --- The authored marks and hairpins over score seconds [t0, t1], symbolic:
 --- `{ t =, value = }` for a mark, `{ t0 =, t1 =, from =, to = }` for a
 --- hairpin (t1 the resolved endTime/toTime) -- times in score seconds, a
@@ -517,7 +566,7 @@ Player.__index = Player
 ---@param opts table
 ---   orch          table   instrument -> { dyn=, on=, hold=?, off=? } (required)
 ---   trace         bool    print one line per onset naming each fact's source
----   curveSamples  number  intervals per sampled curve slice (16)
+---   curveSamples  number  intervals per sampled curve or gliss slice (16)
 ---   catchUp       bool    fire spans the playhead has already passed (false)
 ---   loop          bool    loop the cursor (false)
 ---@return table Player
@@ -612,6 +661,12 @@ function Player:resolve(v)
     local expr, how = score:sliceExpression(inst, t0s, t1s)
     r.expr = expr
     trace[#trace + 1] = "expr <- " .. how:gsub("^expr%s+", "")
+
+    if role == "note" then
+        local pitch, howP = SvgScore.pitchOf(m, self.curveSamples)
+        r.pitch = pitch
+        if m.gliss then trace[#trace + 1] = "pitch <- " .. howP:gsub("^pitch%s+", "") end
+    end
 
     r.dynamics = score:dynamics(inst, t0s, t1s)
 
