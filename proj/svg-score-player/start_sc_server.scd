@@ -149,6 +149,16 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true ),
     ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
 
+    // autoTune reads one voice (mono in, mono out). Its body is composed from the
+    // cores of the five below, and loadBodies loads only what ~synthDefs names,
+    // so they are listed too -- each is also usable as a node of its own.
+    ( name: \autoTune, inChans: 1 ),
+    ( name: \pitchTrack, inChans: 1 ),
+    ( name: \pitchQuantize, inChans: 6 ),       // pitchTrack's analysis width
+    ( name: \sawChord ),
+    ( name: \weightedCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
+    ( name: \moogVocoder, inChans: 1 ),
+
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
     ( name: \distortStage, inChans: 2 ),
 
