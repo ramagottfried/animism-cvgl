@@ -8,12 +8,12 @@
 --      signal, `pos` in degrees). Its output is the 16 harmonics, so it writes
 --      straight onto `ambi` with no render stage.
 --
---   a  autoTune. A looping sample (bufPlayer) through the one-def autoTune --
---      pitchTrack -> pitchQuantize -> sawChord, then cross synth + vocoder of
---      the voice against that chord -- placed on `ambi` by a render stage.
---      The separate-node version (pitchQuantize.scd dev example 2) cannot be
---      a chain yet: the cross synth and the vocoder read TWO stages, and a
---      chain stage has one `from`.
+--   a  the autotune, one node per stage (pitchQuantize.scd dev example 2):
+--      a looping sample (bufPlayer) -> pitchTrack -> pitchQuantize, a sawChord
+--      whose `freq` is MAPPED onto the quantized pitch, then the cross synth
+--      and the vocoder, each reading TWO stages (`from = { voice, harm }`:
+--      the first fills `in`, the second `in2`), each placed on `ambi` by its
+--      own render stage.
 --
 -- Both are plain controls with no driver, so the chains live until killed.
 package.loaded["lib.sc"] = nil -- dev: reload with the cue
@@ -56,23 +56,29 @@ local function autoTune(output)
                 reTrigHz = 2,
             },
         },
+        { name = "track", def = "pitchTrack", from = "voice" },
         {
-            name = "tune", def = "autoTune",
-            from = "voice",
+            name = "quant", def = "pitchQuantize",
+            from = "track",
             args = {
                 baseMIDI = 59,
-                degree = 0,        -- scale steps; one octave = the scale length (4 by default)
-                harmAmp = 0.3,
-                xsynthAmp = 1,
-                vocoderAmp = 1,
+                degree = 4,        -- scale steps; one octave = the scale length (4 by default)
             },
         },
         {
-            def = "renderHoa3",
-            from = "tune",
-            to = "ambi",
-            args = { pos = -45 },
+            name = "harm", def = "sawChord",
+            from = false,
+            map = { freq = "quant" },
+            args = {
+                amp = 1,
+                freqLag = 0.05,
+                intervals = { 0, 3, 7, 10 },   -- semitones above freq, one per voice (/n_setn)
+            },
         },
+        { name = "xsynth", def = "weightedCrossSynth", from = { "voice", "harm" }, args = { amp = 1 } },
+        { name = "vocoder", def = "moogVocoder", from = { "voice", "harm" }, args = { amp = 1 } },
+        { def = "renderHoa3", from = "xsynth", to = "ambi", args = { pos = -45 } },
+        { def = "renderHoa3", from = "vocoder", to = "ambi", args = { pos = 45 } },
     } })
 end
 

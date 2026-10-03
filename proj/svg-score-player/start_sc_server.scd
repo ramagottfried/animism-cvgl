@@ -250,7 +250,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // A node reading something with no `in:` level throws, and so does a node
 // whose body writes `out` with neither `to:` nor a `from:` reader.
 ~nodes = (
-    pinkNoise: ( group: \source ),
+    pinkNoise: ( 
+        group: \source,
+        args: [ \amp, 0.0 ]
+    ),
     pinkNoisePan: (
         group: \source,
         def: \renderVbapMon,
