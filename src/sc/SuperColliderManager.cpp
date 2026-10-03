@@ -841,8 +841,11 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       std::lock_guard<std::mutex> lock(managerMutex);
       bufferNameMap[bufName] = bufId;
 
+      // The map is re-sent on every /getBuffers and after SampleManager.add, so
+      // the same bufnum arrives again: insert it once.
       auto pos = std::lower_bound(bufferIndexMap.begin(), bufferIndexMap.end(), bufId);
-      bufferIndexMap.insert(pos, bufId);
+      if (pos == bufferIndexMap.end() || *pos != bufId)
+        bufferIndexMap.insert(pos, bufId);
 
       // std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID "
       // << bufId << std::endl;
