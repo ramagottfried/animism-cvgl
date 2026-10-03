@@ -51,9 +51,9 @@ local function autoTune(output)
             name = "voice", def = "bufPlayer",
             from = false,
             args = {
-                bufNum = sc:getSampleBufferIdByName("hightom"),
+                bufNum = sc:getSampleBufferIdByName("GazzillionEar"),
                 loop = 1,
-                reTrigHz = 2,
+--                reTrigHz = 2,
             },
         },
         { name = "track", def = "pitchTrack", from = "voice" },
@@ -61,8 +61,8 @@ local function autoTune(output)
             name = "quant", def = "pitchQuantize",
             from = "track",
             args = {
-                baseMIDI = 59,
-                degree = 4,        -- scale steps; one octave = the scale length (4 by default)
+                baseMIDI = 57,
+                degree = 10        -- scale steps; one octave = the scale length (4 by default)
             },
         },
         {
@@ -71,12 +71,12 @@ local function autoTune(output)
             map = { freq = "quant" },
             args = {
                 amp = 1,
-                freqLag = 0.05,
+                freqLag = 0.0,
                 intervals = { 0, 3, 7, 10 },   -- semitones above freq, one per voice (/n_setn)
             },
         },
-        { name = "xsynth", def = "weightedCrossSynth", from = { "voice", "harm" }, args = { amp = 1 } },
-        { name = "vocoder", def = "moogVocoder", from = { "voice", "harm" }, args = { amp = 1 } },
+        { name = "xsynth", def = "weightedCrossSynth", from = { "voice", "harm" }, args = { amp = 1.5 } },
+        { name = "vocoder", def = "moogVocoder", from = { "voice", "harm" }, args = { amp = 0.5 } },
         { def = "renderHoa3", from = "xsynth", to = "ambi", args = { pos = -45 } },
         { def = "renderHoa3", from = "vocoder", to = "ambi", args = { pos = 45 } },
     } })
@@ -95,6 +95,7 @@ end
 
 function cue.init(output)
     printc("green", "chains: g = granubuf, a = autoTune (each key toggles)")
+    toggle(output, "autoTuneEx", autoTune)
 end
 
 function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
