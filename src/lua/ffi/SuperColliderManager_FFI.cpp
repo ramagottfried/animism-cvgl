@@ -22,20 +22,9 @@ static int l_sc_verify(lua_State *L)
 static int l_sc_nextID(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
-  int id = mgr->getNextId();
-
-  // Check for optional arguments: nextID(type, duration)
-  // Only register if BOTH type and duration are provided.
-  // If user calls nextID("type") or nextID(), we do NOT register (untracked/infinite).
-  if (lua_gettop(L) >= 3)
-  {
-    const char *type = luaL_checkstring(L, 2);
-    // luaL_checkinteger throws if not integer, but we want to allow nil/missing for 3rd arg?
-    // But we are in if (gettop >= 3), so 3rd arg exists.
-    int duration = luaL_checkinteger(L, 3);
-    mgr->registerNode(id, type, duration);
-  }
-  // If only 2 args, we do nothing (no default registration)
+  // nextID([type]): type is recorded for the leak sweep report only.
+  const char *type = luaL_optstring(L, 2, "");
+  int id = mgr->getNextId(type);
 
   lua_pushinteger(L, id);
   return 1;
@@ -57,18 +46,6 @@ static int l_sc_immediate(lua_State *L)
   SuperColliderManager *mgr = check_sc_manager(L);
   lua_pushnumber(L, static_cast<double>(mgr->getImmediateTag()));
   return 1;
-}
-
-static int l_sc_register(lua_State *L)
-{
-  SuperColliderManager *mgr = check_sc_manager(L);
-
-  int id = luaL_checkinteger(L, 2);
-  const char *type = luaL_checkstring(L, 3);
-  int duration = luaL_checkinteger(L, 4);
-
-  mgr->registerNode(id, type, duration);
-  return 0;
 }
 
 static int l_sc_persistent(lua_State *L)
@@ -308,7 +285,6 @@ static const struct luaL_Reg sc_methods[] = {
     {"nextID", l_sc_nextID},
     {"timestamp", l_sc_timestamp},
     {"immediate", l_sc_immediate},
-    {"register", l_sc_register},
     {"persistentID", l_sc_persistent},
     {"clearPersistentID", l_sc_clearPersistentID},
     {"get", l_sc_get},

@@ -80,32 +80,17 @@ function M.spawn(output, params)
         args.out = bus
     end
 
-    -- 1. Duration Logic (Janitor needs ms)
-    local janitor_duration = params.duration
-    if not janitor_duration then
-        -- `dur` may sit in the array part of args (a spliced-in arg-map such as the
-        -- legacy sc_lib.phrase() result) rather than as a top-level key, so this goes through the
-        -- same flattening resolve_args does below.
-        local flat_args = flatten_args(args)
-        if flat_args.dur then
-            -- Fallback: Use synth 'dur' arg (seconds) -> ms
-            janitor_duration = flat_args.dur * 1000
-        else
-            janitor_duration = 1000 -- Default
-        end
-    end
-
-    -- 2. Resolve where it lands. Before allocating anything: an
+    -- 1. Resolve where it lands. Before allocating anything: an
     -- unresolvable before=/after= target means there is nothing sane to
-    -- allocate a node ID or a Janitor slot for.
+    -- allocate a node ID or a pool slot for.
     local add_action, target_id = resolve_order("spawn", params)
     if not target_id then return nil end
 
-    -- 3. Get Node ID
+    -- 2. Get Node ID
     local node_id = params.node_id
     local we_allocated = false
     if not node_id then
-        node_id = sc:nextID(synth_name, janitor_duration)
+        node_id = sc:nextID(synth_name)
         we_allocated = true
     end
 
@@ -119,14 +104,14 @@ function M.spawn(output, params)
     local final_args, _, buffers_ok, arrays = sc_args.resolve_args(output, node_id, args, nil, synth_name)
 
     -- Don't spawn a synth we already know is broken. Without its buffers it
-    -- would read bufnum 0 (silence) while still taking a node ID and a Janitor
+    -- would read bufnum 0 (silence) while still taking a node ID and a pool
     -- slot. The manager has already said why, once, so stay quiet here.
     --
     -- Hand back what was claimed on the way: resolve_args pools per arg, so a
     -- synth with three buffer args that fails on the third is still holding two
-    -- slots for a node that will never exist and never send /n_end. The Janitor
-    -- would eventually reclaim these, but only after the node's expected
-    -- duration -- long enough for a burst of failures to exhaust the pool.
+    -- slots for a node that will never exist and never send /n_end. Nothing
+    -- else would reclaim these: IDs come back only on /n_end, and the full-pool
+    -- sweep is a loud backstop, not a plan.
     if not buffers_ok then
         if we_allocated then sc:releaseNode(node_id) end
         return nil
@@ -164,7 +149,7 @@ function M.spawn(output, params)
 end
 
 --- Spawns a persistent synth that survives cue reloads.
---- Uses persistentID(key) for name-based node tracking. No janitor registration.
+--- Uses persistentID(key) for name-based node tracking. 
 -- @param output (userdata) The MapOSC bundle to write commands to.
 -- @param params (table) Configuration:
 --    - key (string): Unique identifier for this synth (e.g., "blob_3")
@@ -231,8 +216,8 @@ function M.spawn_persistent(output, params)
     -- and quietly downgrades to set_persistent against a node that was never
     -- created.
     --
-    -- releaseNode matters more here than in spawn: a persistent node is not
-    -- Janitor-tracked, so nothing would ever reclaim its ID or its pool slots.
+    -- releaseNode matters more here than in spawn: a persistent node that never
+    -- exists never sends /n_end, so nothing would reclaim its ID or its pool slots.
     if not buffers_ok then
         sc:releaseNode(node_id)
         sc:clearPersistentID(key)
@@ -423,14 +408,13 @@ M.done = setmetatable({
 
 --- Creates an empty group (/g_new).
 ---
---- Deliberately NOT Janitor-registered. The Janitor reclaims a node ID after an
---- expected duration, and a group has none of its own -- its lifetime is decided
---- by its children (a stage's doneAction 14) or by an explicit free. Registering
---- it with any duration would hand its ID and its chain buses back while the
---- chain was still playing, which is worse than the leak it would prevent. So a
---- group that nothing frees leaks until the app quits, exactly as a
---- spawn_persistent voice does: `sc_lib.kill(output, group_id)` is the answer,
---- and freeing a group frees every node inside it.
+--- A group's ID is reclaimed only on its /n_end, like any node's: a stage's
+--- doneAction 14 or an explicit free. There is no timeout reclaim; if the ID
+--- pool fills, the manager's full-pool sweep queries scsynth's node tree and
+--- loudly reclaims IDs the server confirms are gone. A group that nothing frees
+--- leaks until the app quits, exactly as a spawn_persistent voice does:
+--- `sc_lib.kill(output, group_id)` is the answer, and freeing a group frees
+--- every node inside it.
 -- @param output (userdata) MapOSC bundle
 -- @param params (table) group/before/after/action, same as spawn, plus:
 --    - node_id (int, optional): use this ID instead of allocating one

@@ -21,14 +21,6 @@
  * Designed to work with OpenCV/C++ systems and a custom OSC library.
  */
 
-struct SCNode
-{
-  int id;
-  std::string type;
-  std::chrono::steady_clock::time_point startTime;
-  std::chrono::milliseconds expectedDuration;
-};
-
 class SuperColliderManager
 {
 private:
@@ -36,9 +28,6 @@ private:
   int m_minId = 4000;
   int m_maxId = 10000;
   int currentId;
-
-  // Track active nodes for the "Janitor" cleanup
-  std::unordered_map<int, SCNode> activeNodes;
 
   // Track persistent IDs by name (for Lua hot-reload)
   std::unordered_map<std::string, int> persistentNodes;
@@ -49,6 +38,18 @@ private:
   // Simple allocation map for O(1) ID collision checking
   // Indexed by (id - 2000). Size = 8001.
   std::vector<bool> idAllocationMap;
+
+  // Parallel to idAllocationMap: what each allocated ID was for, and when it was
+  // handed out. Used only by the full-pool leak sweep (names the leaked IDs, and
+  // skips ones too young for their /s_new to have reached the server).
+  std::vector<std::string> m_idType;
+  std::vector<std::chrono::steady_clock::time_point> m_idAllocTime;
+
+  // Leak sweep: /g_queryTree is rate-limited like the buffer-map request. The
+  // pool-full branch of getNextId runs under managerMutex, so it only raises
+  // m_sweepWanted and tick() sends.
+  std::atomic<int64_t> m_lastSweepSendNs{0};
+  std::atomic<bool> m_sweepWanted{false};
 
   // Track owned resources (Buffer IDs) per Node ID
   // Key: Node ID, Value: List of Buffer IDs owned by this node
@@ -313,9 +314,9 @@ public:
 
   /**
    * Get the next available Node ID using a simple incrementer.
-   * In a production system, you might use a Free List (stack) instead.
+   * `type` is recorded for the leak sweep's report (e.g. the synth name).
    */
-  int getNextId();
+  int getNextId(const std::string &type = "");
 
   /**
    * Allocate a Buffer ID and link it to an owning Node ID.
@@ -409,11 +410,6 @@ public:
   float nextRingID(const std::string &key, float minVal, float maxVal);
 
   /**
-   * Register a new synth node so the Janitor can track it.
-   */
-  void registerNode(int id, const std::string &type, int durationMs);
-
-  /**
    * Call this when an /n_end message is received from scsynth.
    */
   void onNodeEnd(int id);
@@ -447,10 +443,18 @@ public:
   bool stripSCInternalMessages(MapOSC &bundle) const;
 
   /**
-   * The Janitor: Run this once per video frame (e.g., 30/60 FPS).
-   * Cleans up metadata for nodes that missed their /n_end packet (UDP loss).
+   * Periodic housekeeping, called at a low throttled rate: re-requests the
+   * envelope buffer map if unmapped, and runs the leak sweep when the ID pool
+   * is nearly full. IDs are NOT reclaimed on a timeout -- only on a real /n_end.
    */
-  void runJanitor();
+  void tick();
+
+  /**
+   * If >= 75% of the ID pool is allocated (or getNextId found it full), ask
+   * scsynth for its node tree (rate-limited). The /g_queryTree.reply handler
+   * reclaims IDs the server confirms it does not have.
+   */
+  void sweepIfNearlyFull();
 
   /**
    * Generates a 64-bit NTP timestamp for OSC Bundles using MapOSC util.
@@ -465,8 +469,6 @@ public:
    * Special OSC 'Immediate' tag (0x0000000000000001)
    */
   uint64_t getImmediateTag();
-
-  size_t getActiveNodeCount() const;
 
   /**
    * @brief Extracts, sorts, and serializes SuperCollider messages from a MapOSC bundle.

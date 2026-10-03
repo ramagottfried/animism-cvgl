@@ -831,7 +831,7 @@ void LuaShowRunner::maybeRunJanitor()
   if (!m_lastJanitorNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
     return;
 
-  m_scManager->runJanitor();
+  m_scManager->tick();
 }
 
 void LuaShowRunner::sendOutput(MapOSC &bundle)

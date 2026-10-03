@@ -2,13 +2,17 @@
 #include "cvglUDPServer.hpp"
 #include <algorithm>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
+#include <unordered_set>
 
 SuperColliderManager::SuperColliderManager()
 {
   // Allocate map for ids [m_minId, m_maxId] -> size is (max - min) + 1
   // Shifting to m_minId to avoid collision with static IDs (2000-3xxx)
   idAllocationMap.resize((m_maxId - m_minId) + 1, false);
+  m_idType.resize(idAllocationMap.size());
+  m_idAllocTime.resize(idAllocationMap.size());
 
   currentId = m_minId;
 
@@ -57,7 +61,7 @@ void SuperColliderManager::registerForNotifications(bool reg)
   {
     std::cerr
         << "\033[1;33m[SuperColliderManager] No scsynth address configured; skipping /notify. "
-           "Node reclamation will fall back to the Janitor timeout.\033[0m"
+           "Node IDs will never be reclaimed.\033[0m"
         << std::endl;
     return;
   }
@@ -149,7 +153,7 @@ void SuperColliderManager::reportSCFailure(const std::string &cmd, const std::st
   std::cerr << std::endl;
 }
 
-int SuperColliderManager::getNextId()
+int SuperColliderManager::getNextId(const std::string &type)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
   int startId = currentId;
@@ -170,12 +174,15 @@ int SuperColliderManager::getNextId()
       std::cerr << "[SuperColliderManager] FATAL: ID Pool 100% Full! Returning valid ID but "
                    "collision imminent."
                 << std::endl;
+      m_sweepWanted.store(true, std::memory_order_relaxed); // tick() sends; not under the lock
       break;
     }
   }
 
   // Found free spot (or forced)
   idAllocationMap[currentId - m_minId] = true;
+  m_idType[currentId - m_minId] = type;
+  m_idAllocTime[currentId - m_minId] = std::chrono::steady_clock::now();
   int allocatedId = currentId;
 
   // Advance for next call
@@ -204,7 +211,7 @@ std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &ke
   }
 
   // Create new using normal allocator (which acquires the lock internally)
-  int id = getNextId();
+  int id = getNextId(key);
 
   std::lock_guard<std::mutex> lock(managerMutex);
   // Double-check in case another thread inserted it while we were unlocked
@@ -226,9 +233,6 @@ void SuperColliderManager::clearPersistentID(const std::string &key)
   {
     int id = it->second;
     persistentNodes.erase(it);
-
-    // Also remove from active tracking if present (though persistent nodes usually aren't there)
-    activeNodes.erase(id);
 
     // std::cout << "[SuperColliderManager] Cleared persistent ID for " << key << " (" << id << ")"
     // << std::endl;
@@ -267,15 +271,6 @@ float SuperColliderManager::nextRingID(const std::string &key, float minVal, flo
   return current;
 }
 
-void SuperColliderManager::registerNode(int id, const std::string &type, int durationMs)
-{
-  std::lock_guard<std::mutex> lock(managerMutex);
-  // std::cout << "[SC Job] Registered Node " << id << " (" << type << ") for " << durationMs <<
-  // "ms" << std::endl;
-  activeNodes[id] = {id, type, std::chrono::steady_clock::now(),
-                     std::chrono::milliseconds(durationMs)};
-}
-
 void SuperColliderManager::onNodeEnd(int id)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
@@ -296,10 +291,7 @@ void SuperColliderManager::onNodeEnd(int id)
   if (id < m_minId || id > m_maxId)
     return;
 
-  // 1. Remove from active janitor list (if it was ephemeral)
-  activeNodes.erase(id);
-
-  // 2. Check if this was a persistent node (reverse lookup)
+  // 1. Check if this was a persistent node (reverse lookup)
   for (auto it = persistentNodes.begin(); it != persistentNodes.end();)
   {
     if (it->second == id)
@@ -315,6 +307,7 @@ void SuperColliderManager::onNodeEnd(int id)
 
   // 3. Mark as free in allocation map
   idAllocationMap[id - m_minId] = false;
+  m_idType[id - m_minId].clear();
 
   // 4. Free any owned resources (Buffers)
   auto resIt = nodeResources.find(id);
@@ -343,6 +336,7 @@ bool SuperColliderManager::stripSCInternalMessages(MapOSC &bundle) const
       "/n_on",
       "/n_move",
       "/n_info",
+      "/g_queryTree.reply",
       "/status.reply",
       "/done",
       "/fail",
@@ -359,35 +353,45 @@ bool SuperColliderManager::stripSCInternalMessages(MapOSC &bundle) const
   return !bundle.getMap().empty();
 }
 
-void SuperColliderManager::runJanitor()
+void SuperColliderManager::tick()
 {
-  auto now = std::chrono::steady_clock::now();
-  // Allow a 500ms safety buffer before assuming a packet was lost
-  auto safetyBuffer = std::chrono::milliseconds(500);
+  // IDs are reclaimed only by a real /n_end (processInputBundle -> onNodeEnd).
+  // There is deliberately no timeout: a node's lifetime is not known when it is
+  // spawned, and reclaiming a live node's ID hands it to the next spawn.
+  requestBufferMapIfUnmapped();
+  sweepIfNearlyFull();
+}
 
-  std::vector<int> expiredIds;
+void SuperColliderManager::sweepIfNearlyFull()
+{
+  if (!m_udp || m_sc_port <= 0)
+    return;
 
+  bool wanted = m_sweepWanted.load(std::memory_order_relaxed);
+  if (!wanted)
   {
     std::lock_guard<std::mutex> lock(managerMutex);
-    for (const auto &pair : activeNodes)
-    {
-      if (now > (pair.second.startTime + pair.second.expectedDuration + safetyBuffer))
-      {
-        expiredIds.push_back(pair.first);
-      }
-    }
+    size_t used = std::count(idAllocationMap.begin(), idAllocationMap.end(), true);
+    if (used * 4 < idAllocationMap.size() * 3)
+      return;
   }
 
-  for (int id : expiredIds)
-  {
-    // onNodeEnd handles removing from activeNodes, freeing ID, and freeing resources
-    // It locks internally, so we are safe (and no deadlock since we released lock above)
-    onNodeEnd(id);
-  }
+  const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count();
+  const int64_t intervalNs = 2000000000LL;
 
-  // Piggyback on the Janitor's tick: it already runs at a low, throttled rate
-  // from whichever thread is available.
-  requestBufferMapIfUnmapped();
+  int64_t last = m_lastSweepSendNs.load(std::memory_order_relaxed);
+  if (last != 0 && (nowNs - last) < intervalNs)
+    return;
+  if (!m_lastSweepSendNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
+    return;
+  m_sweepWanted.store(false, std::memory_order_relaxed);
+
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/g_queryTree", 0, 0);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
 void SuperColliderManager::requestBufferMapIfUnmapped()
@@ -788,13 +792,122 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
         {
           m_reportedNodeEnd = true;
           std::cout << "\033[1;32m[SuperColliderManager] Receiving /n_end from scsynth -- node "
-                       "reclamation is event-driven, not falling back to the Janitor.\033[0m"
+                       "reclamation is event-driven.\033[0m"
                     << std::endl;
         }
         // Don't lock here! onNodeEnd handles its own locking.
         onNodeEnd(nodeID);
       }
     }
+  }
+
+  // Leak sweep reply: /g_queryTree.reply flag, then depth-first entries of
+  // (nodeID, numChildren); numChildren == -1 is a synth followed by its defName.
+  // NOTE: scsynth sends this as ONE UDP packet, so a very large tree can exceed
+  // the datagram size limit and never arrive; not engineered around here.
+  if (bundle.addressExists("/g_queryTree.reply"))
+  {
+    // A lambda so an early return leaves only the sweep, not the bundle handler.
+    [&]()
+    {
+      const auto &args = bundle.getMap().at("/g_queryTree.reply");
+      auto asInt = [](const auto &a) -> int
+      {
+        char t = a.typetag();
+        if (t == 'i' || t == 'h')
+          return a.getInt();
+        if (t == 'f' || t == 'd')
+          return (int)a.getFloat();
+        return 0;
+      };
+
+      // Every group states its child count, so the reply proves its own
+      // completeness: entries seen must equal 1 (the root) plus the sum of those
+      // counts, with nothing left over. A short or malformed tree would be missing
+      // LIVE nodes, and reclaiming those is the very bug this sweep replaced -- so
+      // anything that does not add up reclaims nothing.
+      std::unordered_set<int> live;
+      size_t i = 1;
+      long entries = 0, expected = 1;
+      bool wellFormed = true;
+      while (i + 1 < args.size())
+      {
+        int id = asInt(args[i]);
+        int n = asInt(args[i + 1]);
+        i += 2;
+        entries++;
+        live.insert(id);
+        if (n == -1)
+        {
+          if (i >= args.size() || args[i].typetag() != 's')
+          {
+            wellFormed = false;
+            break;
+          }
+          i += 1; // defName
+        }
+        else if (n >= 0)
+          expected += n;
+        else
+        {
+          wellFormed = false;
+          break;
+        }
+      }
+      if (!wellFormed || i != args.size() || entries != expected || !live.count(0))
+      {
+        std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: /g_queryTree.reply did not add "
+                     "up ("
+                  << entries << " of " << expected << " nodes), so nothing was reclaimed.\033[0m"
+                  << std::endl;
+        return;
+      }
+
+      struct Leak
+      {
+        int id;
+        std::string type;
+        double age;
+      };
+      std::vector<Leak> leaks;
+      const auto now = std::chrono::steady_clock::now();
+      const int64_t sentNs = m_lastSweepSendNs.load(std::memory_order_relaxed);
+      const auto sentAt = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(sentNs));
+      {
+        std::lock_guard<std::mutex> lock(managerMutex);
+        for (int id = m_minId; id <= m_maxId; id++)
+        {
+          size_t k = id - m_minId;
+          if (!idAllocationMap[k] || live.count(id))
+            continue;
+          // Too young: its /s_new may not have reached the server yet.
+          if (sentAt - m_idAllocTime[k] <= std::chrono::seconds(2))
+            continue;
+          leaks.push_back(
+              {id, m_idType[k], std::chrono::duration<double>(now - m_idAllocTime[k]).count()});
+        }
+      }
+
+      for (const auto &l : leaks)
+        onNodeEnd(l.id);
+
+      if (!leaks.empty())
+      {
+        std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: reclaimed " << leaks.size()
+                  << " IDs the server no longer has -- ";
+        const size_t cap = 10;
+        for (size_t k = 0; k < leaks.size() && k < cap; k++)
+        {
+          if (k)
+            std::cerr << ", ";
+          std::cerr << leaks[k].id << " (" << (leaks[k].type.empty() ? "?" : leaks[k].type) << ", "
+                    << std::fixed << std::setprecision(1) << leaks[k].age << " s)";
+        }
+        if (leaks.size() > cap)
+          std::cerr << ", +" << (leaks.size() - cap) << " more";
+        std::cerr << "\033[0m" << std::endl;
+      }
+    }();
   }
 
   // Reported, never repaired. The app used to answer a failed clear by creating
@@ -1000,12 +1113,6 @@ uint64_t SuperColliderManager::getImmediateTag()
   return OSC_TIME_IMMEDIATE;
 }
 
-size_t SuperColliderManager::getActiveNodeCount() const
-{
-  std::lock_guard<std::mutex> lock(managerMutex);
-  return activeNodes.size();
-}
-
 std::vector<char> SuperColliderManager::createNotifyMessage(bool reg)
 {
   MapOSC notifyMsg;
@@ -1035,7 +1142,6 @@ void SuperColliderManager::clearAllNodes()
   std::lock_guard<std::mutex> lock(managerMutex);
 
   // Reset all tracking state
-  activeNodes.clear();
   persistentNodes.clear();
   nodeResources.clear();
 
@@ -1062,6 +1168,7 @@ void SuperColliderManager::clearAllNodes()
 
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);
+  std::fill(m_idType.begin(), m_idType.end(), std::string());
   std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
 
   // Reset counters

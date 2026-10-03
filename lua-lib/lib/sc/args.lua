@@ -562,7 +562,7 @@ end
 --- resolved -- the pool is unmapped (server not up yet) or exhausted. Callers
 --- creating a NEW synth should skip it entirely in that case: a synth spawned
 --- without its envelope buffers reads bufnum 0, the null buffer, so it is
---- silent anyway while still consuming a node ID and a Janitor registration.
+--- silent anyway while still consuming a node ID.
 ---
 --- The fourth return value is `arrays`, { [name] = {v1, ...} }: a plain table
 --- given for a control the manifest says is an ARRAY control (`channels > 1`)

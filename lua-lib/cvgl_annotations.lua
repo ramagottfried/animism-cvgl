@@ -83,11 +83,10 @@ local SuperColliderManager = {}
 function SuperColliderManager:verify() end
 
 ---Get the next unique Node ID.
----If type and duration are provided, registers the node immediately.
----@param type? string Optional synth/node type to register
----@param duration? number Optional duration in seconds
+---`type` is recorded only so the full-pool leak sweep can name a leaked ID.
+---@param type? string Optional synth/node type
 ---@return integer
-function SuperColliderManager:nextID(type, duration) end
+function SuperColliderManager:nextID(type) end
 
 ---Get a timestamp with offset.
 ---@param offset number Seconds
@@ -98,11 +97,6 @@ function SuperColliderManager:timestamp(offset) end
 ---@return number
 function SuperColliderManager:immediate() end
 
----Register an existing node ID with a type and duration.
----@param id integer
----@param type string
----@param duration number
-function SuperColliderManager:register(id, type, duration) end
 
 ---Get or create a persistent ID for a named key.
 ---@param key string
@@ -193,8 +187,8 @@ function SuperColliderManager:groupID(name) end
 
 ---Release everything a node holds -- ID, pool slots, owned buffers -- as if
 ---/n_end had arrived for it. For nodes that will never exist server-side, where
----no /n_end is coming: an abandoned spawn, or a persistent node (which is not
----Janitor-tracked, so nothing else would ever reclaim it).
+---no /n_end is coming: an abandoned spawn, or a persistent node (which never
+---sends /n_end, so nothing else would ever reclaim it).
 ---@param node_id integer
 function SuperColliderManager:releaseNode(node_id) end
 

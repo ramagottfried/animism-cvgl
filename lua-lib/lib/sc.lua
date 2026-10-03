@@ -32,7 +32,6 @@ local chain = require("lib.sc.chain")
 -- @param params (table) Configuration:
 --    - def (string): SynthDef name. NOTE: the key is `def`, not `name`.
 --    - node_id (int, optional): Explicit node ID (defaults to auto-generated)
---    - duration (int, optional): Expected duration in ms for Janitor (defaults to 1000)
 --    - group (string|int, optional): Target group -- a name from the boot
 --         script's ~groups ("fx", "source", "decode", ...) or a raw group ID.
 --         Defaults to the voice group (see sc:voiceGroup()); do NOT pass the
@@ -157,7 +156,6 @@ return M
     --    `buffers`, which allocates per node. Note /b_alloc is asynchronous.
     sc_lib.spawn(output, {
         def = "mySynth",
-        duration = 1000,             -- Janitor backstop, in MILLISECONDS
         args = { freq = 440 },
         buffers = { wavetable = long_array }
     })

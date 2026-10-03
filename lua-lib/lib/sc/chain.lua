@@ -244,7 +244,7 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param cfg (table)
 --    - stages (array, required): per stage,
---         { def=, args=, duration=, name=, from=, map=, to= }.
+--         { def=, args=, name=, from=, map=, to= }.
 --         `name` (string, optional) is how a later stage refers to this one.
 --         `from` (string|int|table|false, optional) names the EARLIER stage this
 --         one reads; absent = the previous stage, `false` = nothing (a second
@@ -444,7 +444,6 @@ function M.chain(output, cfg)
         ids[i] = sc_nodes.spawn(output, {
             def      = stage.def,
             args     = args,
-            duration = stage.duration,
             group    = group_id,
             action   = 1,   -- tail, so a reader always lands after what it reads
         })
