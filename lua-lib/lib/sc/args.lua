@@ -1,7 +1,9 @@
 -- lib.sc.args: turning a spawn's `args` table into what goes on the wire -- the
 -- pooled-buffer writer, the generated synth_controls.lua manifest and the checks
 -- made against it (unknown args, silent defaults), array-part splicing, describe,
--- and resolve_args/process_args. Owns the manifest, the warn-once tables and the
+-- and resolve_args/process_args. A table-valued arg is a pooled buffer, except
+-- on a control the manifest records with channels > 1 (a SynthDef array
+-- control), where it is an /n_setn of the values. Owns the manifest, the warn-once tables and the
 -- node ID -> def map (node_defs). Loaded through the lib.sc facade; see
 -- lua-lib/lib/sc.lua.
 
@@ -561,10 +563,20 @@ end
 --- creating a NEW synth should skip it entirely in that case: a synth spawned
 --- without its envelope buffers reads bufnum 0, the null buffer, so it is
 --- silent anyway while still consuming a node ID and a Janitor registration.
---- @return table target_map, boolean has_args, boolean buffers_ok
-function M.resolve_args(output, node_id, args, target_map)
+---
+--- The fourth return value is `arrays`, { [name] = {v1, ...} }: a plain table
+--- given for a control the manifest says is an ARRAY control (`channels > 1`)
+--- needs `def` (the fifth argument) to be recognised. It is not a buffer; the
+--- caller sends it as `/n_setn node name count v1 ... vN`. Shorter than the
+--- control's width sets the first N; longer is refused and dropped.
+--- @return table target_map, boolean has_args, boolean buffers_ok, table arrays
+function M.resolve_args(output, node_id, args, target_map, def)
     target_map = target_map or {}
-    if not args then return target_map, false, true end
+    local arrays = {}
+    if not args then return target_map, false, true, arrays end
+
+    local all = def and load_synth_controls()
+    local spec = all and all[def]
 
     local flat = flatten_args(args)
 
@@ -606,7 +618,18 @@ function M.resolve_args(output, node_id, args, target_map)
                 end
             end
         elseif type(v) == "table" then
-            pool(k, v)
+            local width = spec and spec[k] and spec[k].channels
+            if width and width > 1 then
+                if #v > width then
+                    printc("red", "[sc.lua] " .. tostring(def) .. "." .. tostring(k)
+                        .. " is " .. width .. " wide but got " .. #v
+                        .. " values -- dropped (the extra would write into the next control).")
+                else
+                    arrays[k] = v
+                end
+            else
+                pool(k, v)
+            end
         else
             target_map[k] = v
             has_args = true
@@ -618,7 +641,7 @@ function M.resolve_args(output, node_id, args, target_map)
         has_args = true
     end
 
-    return target_map, has_args, buffers_ok
+    return target_map, has_args, buffers_ok, arrays
 end
 
 --- Back-compat shim for the old signature. Prefer M.resolve_args.

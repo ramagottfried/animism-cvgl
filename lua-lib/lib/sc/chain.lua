@@ -52,6 +52,11 @@ end
 --- written down, and spawning to the tail in list order always puts a reader
 --- after what it reads.
 ---
+--- `from` may also be a LIST, `from = { "voice", "harm" }`, for a def with
+--- several inputs: the first source fills `in`, the second `in2`, and so on.
+--- Each entry is a name or an index and each must be earlier. An empty list is
+--- refused.
+---
 --- `map` is the same earlier-stage restriction applied to individual controls
 --- instead of the stage's whole audio input: `map = { freq = "freqPhrase" }`
 --- resolves "freqPhrase" exactly like `from` (name or index, must be earlier),
@@ -60,7 +65,8 @@ end
 --- control named in both `map` and that stage's own `args` is refused --
 --- ambiguous, since the map would silently override the value.
 --- @return table|nil reads, table|nil writes, table|nil maps -- reads[i] =
----         index i reads, writes[j] = true if anything reads j (by `from` or
+---         the LIST of stage indices stage i reads (source k feeds control
+---         `in` for k = 1, `in<k>` after; nil if it reads nothing), writes[j] = true if anything reads j (by `from` or
 ---         by `map`), maps[i] = { {control, src}, ... } sorted by control
 ---         name. nil (all three) after warning.
 local function resolve_stage_links(stages)
@@ -94,26 +100,42 @@ local function resolve_stage_links(stages)
     local reads, writes, maps = {}, {}, {}
     for i, stage in ipairs(stages) do
         local from = stage.from
-        local src
+        local srcs
         if from == false then
-            src = nil                      -- a second source: reads nothing
+            srcs = nil                     -- a second source: reads nothing
         elseif from == nil then
-            src = (i > 1) and (i - 1) or nil
-        else
-            src = resolve_source(i, from, "reads")
-            if src == nil then return nil end
-        end
-
-        if src ~= nil then
-            if src < 1 or src >= i then
-                printc("red", "[sc.lua] chain: stage " .. i .. " reads stage "
-                    .. tostring(src) .. ". A stage may only read one BEFORE it "
-                    .. "-- that is what makes list order execution order, and "
-                    .. "what makes a feedback loop impossible to write down.")
+            srcs = (i > 1) and { i - 1 } or nil
+        elseif type(from) == "table" then
+            if #from < 1 then
+                printc("red", "[sc.lua] chain: stage " .. i .. " has an empty "
+                    .. "`from` list. Name the stages it reads, e.g. "
+                    .. "from = { \"a\", \"b\" }, or use from = false for none.")
                 return nil
             end
-            reads[i] = src
-            writes[src] = true
+            srcs = {}
+            for k, raw in ipairs(from) do
+                local src = resolve_source(i, raw, "reads")
+                if src == nil then return nil end
+                srcs[k] = src
+            end
+        else
+            local src = resolve_source(i, from, "reads")
+            if src == nil then return nil end
+            srcs = { src }
+        end
+
+        if srcs ~= nil then
+            for _, src in ipairs(srcs) do
+                if src < 1 or src >= i then
+                    printc("red", "[sc.lua] chain: stage " .. i .. " reads stage "
+                        .. tostring(src) .. ". A stage may only read one BEFORE it "
+                        .. "-- that is what makes list order execution order, and "
+                        .. "what makes a feedback loop impossible to write down.")
+                    return nil
+                end
+                writes[src] = true
+            end
+            reads[i] = srcs
         end
 
         if stage.map ~= nil then
@@ -224,9 +246,16 @@ end
 --    - stages (array, required): per stage,
 --         { def=, args=, duration=, name=, from=, map=, to= }.
 --         `name` (string, optional) is how a later stage refers to this one.
---         `from` (string|int|false, optional) names the EARLIER stage this one
---         reads; absent = the previous stage, `false` = nothing (a second
---         source inside the same group).
+--         `from` (string|int|table|false, optional) names the EARLIER stage this
+--         one reads; absent = the previous stage, `false` = nothing (a second
+--         source inside the same group). A table lists one source per input of
+--         a multi-input def: source 1 fills `in`, source 2 `in2`, and so on,
+--         and EACH entry must be earlier:
+--             { def = "xsynth", from = { "voice", "harm" } }
+--         An empty list is refused. So is a list (or single name) that gives a
+--         def with the send map's input list too few or too many sources, since
+--         an unfed `in2` would read silence. A stage that reads nothing
+--         (`from = false`, or stage 1) is not checked.
 --         `map` (table, optional): { control = source, ... } -- wires an
 --         EARLIER stage's link bus straight onto a control via `/n_mapa`,
 --         resolved the same way as `from` (name or index, must be earlier).
@@ -238,7 +267,8 @@ end
 --             { def = "renderVbapMain", from = "src", to = "main", args = { pos = 0.25 } }
 --         A bad `to`, or `to` plus args.out, refuses the whole chain.
 --         So does a stage that reads more channels than its source writes
---         (send map in_widths vs out_widths); reading fewer is fine.
+--         (send map in_widths vs out_widths, checked per input); reading
+--         fewer is fine.
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
 --         whole chain. A key already running is refused.
@@ -298,23 +328,40 @@ function M.chain(output, cfg)
 
     -- A reader WIDER than its source reads channels nothing writes; narrower is
     -- fine (send4 takes the first 4 of a 16ch source). Widths come from the send
-    -- map; a def missing from it, or no map at all, is not checked.
+    -- map; a def missing from it, or no map at all, is not checked. in_widths is
+    -- one width per input (`in`, `in2`, ...), and source k feeds input k.
     local map = sc_sends.load_send_map()
     if map then
         local out_w, in_w = map.out_widths or {}, map.in_widths or {}
-        for i, src in pairs(reads) do
-            local rw, sw = in_w[stages[i].def], out_w[stages[src].def]
-            if rw and sw and rw > sw then
-                local msg = "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stages[i].def)
-                    .. "') reads " .. rw .. " channels but stage " .. src .. " ('"
-                    .. tostring(stages[src].def) .. "') writes " .. sw .. "."
-                local w = type(stages[i].def) == "string" and stages[i].def:match("^send%a*(%d+)$")
-                if w then
-                    msg = msg .. " Use sendDup" .. w .. " for a mono source, send"
-                        .. w .. " for a " .. w .. "-wide one."
+        for i = 1, #stages do
+            local srcs = reads[i]
+            local rws = in_w[stages[i].def]
+            if type(rws) == "number" then rws = { rws } end
+            if rws and srcs then
+                if #rws ~= #srcs then
+                    printc("red", "[sc.lua] chain: stage " .. i .. " ('"
+                        .. tostring(stages[i].def) .. "') has " .. #rws
+                        .. " input(s) but was given " .. #srcs .. " source(s). "
+                        .. "Every input needs a source, or the extra ones read "
+                        .. "silence: name one per input, e.g. from = { \"a\", \"b\" }.")
+                    return nil
                 end
-                printc("red", msg)
-                return nil
+                for k, src in ipairs(srcs) do
+                    local rw, sw = rws[k], out_w[stages[src].def]
+                    if rw and sw and rw > sw then
+                        local inname = (k >= 2) and (" (input in" .. k .. ")") or ""
+                        local msg = "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stages[i].def)
+                            .. "')" .. inname .. " reads " .. rw .. " channels but stage " .. src .. " ('"
+                            .. tostring(stages[src].def) .. "') writes " .. sw .. "."
+                        local w = type(stages[i].def) == "string" and stages[i].def:match("^send%a*(%d+)$")
+                        if w then
+                            msg = msg .. " Use sendDup" .. w .. " for a mono source, send"
+                                .. w .. " for a " .. w .. "-wide one."
+                        end
+                        printc("red", msg)
+                        return nil
+                    end
+                end
             end
         end
     end
@@ -388,7 +435,11 @@ function M.chain(output, cfg)
         for k, v in pairs(stage.args or {}) do args[k] = v end
         if to_out[i] then args.out = to_out[i] end
         if bus_of[i] then args.out = bus_of[i] end
-        if reads[i] then args["in"] = bus_of[reads[i]] end
+        if reads[i] then
+            for k, src in ipairs(reads[i]) do
+                args[k == 1 and "in" or ("in" .. k)] = bus_of[src]
+            end
+        end
 
         ids[i] = sc_nodes.spawn(output, {
             def      = stage.def,

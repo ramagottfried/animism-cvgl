@@ -1288,9 +1288,10 @@ sc_lib.set_send_map({
         { name = "main",   bus = 120, chans = 8 },
         { name = "solo",   bus = 130, chans = 1 },
     },
-    out_widths = { mono = 1, stereo = 2, wide = 16, pan8 = 8,
+    out_widths = { mono = 1, stereo = 2, wide = 16, pan8 = 8, xs = 2,
         send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
-    in_widths = { pan8 = 1, send2 = 2, send4 = 4, sendDup2 = 1, sendDup4 = 1 },
+    in_widths = { pan8 = { 1 }, send2 = { 2 }, send4 = { 4 }, sendDup2 = { 1 }, sendDup4 = { 1 },
+        xs = { 1, 2 } },
 })
 
 local function send_chain(stages)
@@ -1395,6 +1396,58 @@ local gn = send_chain({ { name = "src", def = "unlisted" },
     { def = "send2", from = "src", to = "reverb" } })
 check("in: a source missing from out_widths is not checked", gn ~= nil, true)
 
+-- Multi-input: from = { a, b } fills in, in2 (xs has in_widths { 1, 2 }).
+local gm, om = send_chain({
+    { name = "a", def = "mono" },
+    { name = "b", def = "stereo" },
+    { name = "x", def = "xs", from = { "a", "b" } },
+})
+local snew_m = msgs_of(om, "/s_new$")
+local bus_a, bus_b = arg_of(snew_m[1], "out"), arg_of(snew_m[2], "out")
+check("multi: a list `from` builds", gm ~= nil, true)
+check("...in is the first source's bus", arg_of(snew_m[3], "in"), bus_a)
+check("...in2 is the second source's bus", arg_of(snew_m[3], "in2"), bus_b)
+check("...and the two buses differ", bus_a ~= nil and bus_a ~= bus_b, true)
+
+local _, oi = send_chain({
+    { name = "a", def = "mono" }, { name = "b", def = "stereo" },
+    { def = "xs", from = { 1, "b" } } })
+local snew_i = msgs_of(oi, "/s_new$")
+check("multi: indices and names mix in one list",
+    arg_of(snew_i[3], "in") == arg_of(snew_i[1], "out")
+        and arg_of(snew_i[3], "in2") == arg_of(snew_i[2], "out"), true)
+
+local _, os1 = send_chain({ { name = "a", def = "mono" }, { def = "sendDup2", from = "a", to = "reverb" } })
+check("multi: a single-name from still sets only in",
+    arg_of(msgs_of(os1, "/s_new$")[2], "in") ~= nil
+        and arg_of(msgs_of(os1, "/s_new$")[2], "in2"), nil)
+
+send_refused("multi: a source that is not earlier is refused",
+    { { name = "a", def = "mono" }, { def = "xs", from = { "a", 3 } },
+      { name = "c", def = "stereo" } },
+    "may only read one BEFORE it")
+send_refused("multi: an unknown name in the list is refused",
+    { { name = "a", def = "mono" }, { def = "xs", from = { "a", "nope" } } },
+    "'nope'")
+send_refused("multi: an empty list is refused",
+    { { name = "a", def = "mono" }, { def = "xs", from = {} } },
+    "empty `from` list")
+send_refused("multi: too few sources for a 2-input def is refused",
+    { { name = "a", def = "mono" }, { def = "xs", from = "a" } },
+    "has 2 input(s) but was given 1 source(s)")
+send_refused("multi: too many sources is refused",
+    { { name = "a", def = "mono" }, { name = "b", def = "stereo" },
+      { def = "send2", from = { "a", "b" }, to = "reverb" } },
+    "has 1 input(s) but was given 2 source(s)")
+send_refused("multi: a width mismatch on the second input is refused",
+    { { name = "a", def = "mono" }, { name = "b", def = "mono" },
+      { def = "xs", from = { "a", "b" } } },
+    "(input in2) reads 2 channels but stage 2 ('mono') writes 1")
+local gf = send_chain({ { def = "xs" } })
+check("multi: a stage reading nothing is not count-checked", gf ~= nil, true)
+local gf2 = send_chain({ { def = "mono" }, { def = "xs", from = false } })
+check("...nor with from = false", gf2 ~= nil, true)
+
 -- spawn
 sc = chainPool()
 local so = newOut()
@@ -1415,6 +1468,89 @@ check("spawn: unknown destination is refused",
     sc_lib.spawn(newOut(), { def = "mono", to = "nowhere" }), nil)
 
 printc = real_printc_send
+
+-- ---------------------------------------------------------------------------
+print("\n=== array controls: /n_setn, not a pooled buffer ===")
+-- ---------------------------------------------------------------------------
+
+;(function()
+local arr_warnings = {}
+local real_printc_arr = printc
+printc = function(_, msg) arr_warnings[#arr_warnings + 1] = msg end
+
+sc_lib.set_synth_controls({
+    sawChord = {
+        intervals = { rate = "control", default = { 0, 4, 7, 12 }, channels = 4 },
+        amp = { rate = "control", default = 0.1, channels = 1 },
+        wave = { rate = "control", default = 0, channels = 1 },
+    },
+})
+
+local function setn_of(out) return out:find("/n_setn$") end
+local function has_arg(m, name)
+    for _, a in ipairs(m.args) do if a == name then return true end end
+    return false
+end
+
+sc = newPool()
+arr_warnings = {}
+local outA4 = newOut()
+local a4 = sc_lib.spawn(outA4, { def = "sawChord", args = { amp = 0.2, intervals = { 0, 3, 7, 10 } } })
+check("array: spawn succeeds", a4 ~= nil, true)
+check("array: /s_new lacks the array arg", has_arg(outA4:find("/s_new$"), "intervals"), false)
+check("array: no buffer pooled", sc.claims, 0)
+local n4 = setn_of(outA4)
+check("array: /n_setn emitted", n4 ~= nil, true)
+check("array: /n_setn args", n4 and arr({ n4.args[1], n4.args[3], n4.args[4], n4.args[5], n4.args[6], n4.args[7] }), "4001,4,0,3,7,10")
+check("array: /n_setn name", n4 and n4.args[2], "intervals")
+check("array: sent after /s_new", outA4.msgs[#outA4.msgs].addr:match("/n_setn$") ~= nil, true)
+check("array: no unknown-arg warning", #arr_warnings, 0)
+
+sc = newPool()
+local outA2 = newOut()
+sc_lib.spawn(outA2, { def = "sawChord", args = { intervals = { 5, 9 } } })
+local n2 = setn_of(outA2)
+check("array: shorter table sets count 2", n2 and n2.args[3], 2)
+check("array: shorter table values", n2 and n2.args[4] .. "," .. n2.args[5], "5,9")
+
+sc = newPool()
+arr_warnings = {}
+local outA5 = newOut()
+sc_lib.spawn(outA5, { def = "sawChord", args = { amp = 0.2, intervals = { 1, 2, 3, 4, 5 } } })
+check("array: too-long table sends no /n_setn", setn_of(outA5), nil)
+check("array: too-long table is not pooled", sc.claims, 0)
+check("array: too-long table is reported", (arr_warnings[1] or ""):find("sawChord.intervals", 1, true) ~= nil
+    and arr_warnings[1]:find("4", 1, true) ~= nil and arr_warnings[1]:find("5", 1, true) ~= nil, true)
+
+sc = newPool()
+local outW = newOut()
+sc_lib.spawn(outW, { def = "sawChord", args = { wave = { 0, 1, 0 } } })
+check("array: table on a channels-1 control still pools", sc.claims, 1)
+check("array: ...and sends no /n_setn", setn_of(outW), nil)
+
+sc_lib.set_synth_controls(nil)
+sc = newPool()
+local outNM = newOut()
+sc_lib.spawn(outNM, { def = "sawChord", args = { intervals = { 0, 3, 7, 10 } } })
+check("array: no manifest still pools", sc.claims, 1)
+check("array: no manifest sends no /n_setn", setn_of(outNM), nil)
+
+sc_lib.set_synth_controls({
+    sawChord = { intervals = { rate = "control", default = { 0, 4, 7, 12 }, channels = 4 } },
+})
+require("lib.sc.args").node_defs[5001] = "sawChord"
+sc = newPool()
+local outSP = newOut()
+sc_lib.set_persistent(outSP, { key = "chord", args = { intervals = { 0, 5, 7, 11 } } })
+local sp = setn_of(outSP)
+check("array: set_persistent emits /n_setn", sp ~= nil, true)
+check("array: set_persistent emits no /n_set for it", outSP:find("/n_set$"), nil)
+check("array: set_persistent count", sp and sp.args[3], 4)
+require("lib.sc.args").node_defs[5001] = nil
+
+printc = real_printc_arr
+sc_lib.set_synth_controls(nil)
+end)()
 
 -- ---------------------------------------------------------------------------
 print("")

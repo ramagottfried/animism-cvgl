@@ -44,6 +44,16 @@ local function resolve_order(fn_name, params)
     return params.action or 0, resolve_group(params.group)
 end
 
+--- One /n_setn per array-control value resolve_args set aside.
+local function add_array_sets(output, node_id, arrays)
+    if not arrays then return end
+    for name, vals in pairs(arrays) do
+        local msg = { prefix("/n_setn"), node_id, name, #vals }
+        for _, x in ipairs(vals) do msg[#msg + 1] = x end
+        output:add(unpack(msg))
+    end
+end
+
 function M.spawn(output, params)
     local synth_name = params.def
     if not synth_name then
@@ -106,7 +116,7 @@ function M.spawn(output, params)
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
     -- bufnum lands in the /s_new args.
-    local final_args, _, buffers_ok = sc_args.resolve_args(output, node_id, args)
+    local final_args, _, buffers_ok, arrays = sc_args.resolve_args(output, node_id, args, nil, synth_name)
 
     -- Don't spawn a synth we already know is broken. Without its buffers it
     -- would read bufnum 0 (silence) while still taking a node ID and a Janitor
@@ -148,6 +158,7 @@ function M.spawn(output, params)
     end
     
     output:add(unpack(s_new_msg))
+    add_array_sets(output, node_id, arrays)
 
     return node_id
 end
@@ -213,7 +224,7 @@ function M.spawn_persistent(output, params)
     end
     
     -- New node - spawn it
-    local final_args, _, buffers_ok = sc_args.resolve_args(output, node_id, args)
+    local final_args, _, buffers_ok, arrays = sc_args.resolve_args(output, node_id, args, nil, synth_def)
 
     -- Same as spawn, plus: persistentID(key, true) has already reserved the
     -- key, so release it. Otherwise the next call believes the synth exists
@@ -246,6 +257,7 @@ function M.spawn_persistent(output, params)
         table.insert(s_new_msg, v)
     end
     output:add(unpack(s_new_msg))
+    add_array_sets(output, node_id, arrays)
     return node_id, true
 end
 
@@ -273,12 +285,12 @@ function M.set_persistent(output, params)
     -- is already pointing at the right bufnum. A Param rewritten that way
     -- does add `t_reload = 1` to the /n_set, so PhraseLookup re-reads the
     -- table's length (see resolve_args); a plain buffer arg sends no /n_set.
-    local set_args, has_args = sc_args.resolve_args(output, node_id, params.args)
-
-    -- The def is not passed here, but spawn_persistent recorded it against this
+    -- The def is not passed in, but spawn_persistent recorded it against this
     -- node ID. Absent (a hand-supplied node_id like the static reverb, or after
-    -- a module reload) simply means no check, not a warning.
+    -- a module reload) simply means no check, not a warning -- and a table arg
+    -- is then a buffer, since array controls cannot be told apart.
     local def = node_defs[node_id]
+    local set_args, has_args, _, arrays = sc_args.resolve_args(output, node_id, params.args, nil, def)
     if def then check_args(def, set_args) end
 
     if has_args then
@@ -289,7 +301,8 @@ function M.set_persistent(output, params)
         end
         output:add(unpack(set_msg))
     end
-    
+    add_array_sets(output, node_id, arrays)
+
     return node_id
 end
 
