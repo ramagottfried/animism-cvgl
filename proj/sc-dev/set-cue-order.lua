@@ -2,6 +2,7 @@
 -- Defines the order of all available cues for the piece.
 
 return {
+    "chains",
     "sc-1",
     "sc-2",
     "sc-3",

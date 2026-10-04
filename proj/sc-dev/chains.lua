@@ -49,14 +49,14 @@ local function granubuf(output)
 end
 
 local function autoTune(output)
-    local scale = { 0, 2, 4 }   -- semitones above baseMIDI
-    local chord = { 0, 1, 3 }       -- scale degrees from the sung note, one per tap
+    local scale = { 0, 2.04, 3.86, 4.98, 7.02, 9, 10.88 }   -- semitones above baseMIDI
+    local chord = { 0, 2 }       -- scale degrees from the sung note, one per tap
     return sc_lib.chain(output, { key = "autoTuneEx", stages = {
         {
             name = "voice", def = "bufPlayer",
-            to = { "track", "xsynth", "vocoder" },
+            to = { "track", "xsynth", "vocoder"},
             args = {
-                bufNum = sc:getSampleBufferIdByName("GazzillionEar"),
+                bufNum = sc:getSampleBufferIdByName("GazzillionEar"), --bsn_tele_44, GazzillionEar
                 loop = 1,
 --                reTrigHz = 2,
             },
@@ -66,7 +66,7 @@ local function autoTune(output)
             name = "quant", def = "pitchQuantizeBuf",
             to = { "tap1", "tap2", "tap3" },
             args = {
-                baseMIDI = 57,
+                baseMIDI = 48,
                 shift = 0,       -- semitones added to the sung pitch before it is quantized to the scale
                 inBuf = tbl.concat(scale, chord),
                 scaleLen = #scale,
@@ -88,10 +88,10 @@ local function autoTune(output)
         -- Its own `to` (the `{ bus = "harm" }` entry below) feeds the second input
         -- of the cross synth and the vocoder.
         { name = "saw1", def = "sawtooth", to = "harm", args = { amp = 1, freqLag = 0.0 },},
-        { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
-        { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.25 } },
+        { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 1 } },
+        { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
         { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },
-        { name = "xsynth", def = "weightedCrossSynth", to = "xpan", args = { amp = 0.6 } },
+        { name = "xsynth", def = "weightedCrossSynth", to = "xpan", args = { amp = 1 } },
         { name = "vocoder", def = "moogVocoder", to = "vpan", args = { amp = 0.5 } },
         { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
         { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },

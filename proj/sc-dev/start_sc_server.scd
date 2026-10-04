@@ -36,7 +36,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
 ~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
 
-~samplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+~samplePath = ["/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav", 
+"/Users/rgottfri/Documents/_r-lib/_samples/DOOM/GazzillionEar.mp3", "/Users/rgottfri/Documents/_r-lib/_samples/ircam_samples/sounds/bsn_tele_44.aif" ];
+
 ~irPath = "/Users/rgottfri/Documents/Supercollider/lib/samps/IRs/greatHall-WXYZ_48k";
 // no, it does not resample -- it warns. Resample offline; for an IR nothing
 // corrects the rate the way BufRateScale corrects a played sample.
@@ -148,6 +150,20 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // for the B-format reverb.
     ( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true ),
     ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
+
+        // autoTune reads one voice (mono in, mono out). Its body is composed from the
+    // cores of the five below, and loadBodies loads only what ~synthDefs names,
+    // so they are listed too -- each is also usable as a node of its own.
+    ( name: \autoTune, inChans: 1 ),
+    ( name: \pitchTrack, inChans: 1 ),
+    ( name: \pitchQuantize, inChans: 6 ),       // pitchTrack's analysis width
+    ( name: \pitchQuantizeBuf, inChans: 6 ),    // same, offering its scale buffer's number
+    ( name: \bufTap, inChans: 1 ),              // one frame of the buffer whose number it reads
+    ( name: \sawChord ),
+    ( name: \sawtooth ),
+    ( name: \weightedCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
+    ( name: \moogVocoder, inChans: 1 ),
+
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
     ( name: \distortStage, inChans: 2 ),

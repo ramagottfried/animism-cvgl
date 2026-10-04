@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DEFAULT_NAME="svg-score-player" # "sc-dev" # "apo-basic-send" #
+DEFAULT_NAME="sc-dev" #"svg-score-player" # "sc-dev" # "apo-basic-send" #
 
 PROJECT_NAME=${1:-$DEFAULT_NAME}
 
