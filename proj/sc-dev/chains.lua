@@ -50,23 +50,24 @@ end
 
 local function autoTune(output)
     local scale = { 0, 2.04, 3.86, 4.98, 7.02, 9, 10.88 }   -- semitones above baseMIDI
-    local chord = { 0, 2 }       -- scale degrees from the sung note, one per tap
+    local chord = { 0, 2, 4 }       -- scale degrees from the sung note, one per tap
     return sc_lib.chain(output, { key = "autoTuneEx", stages = {
         {
             name = "voice", def = "bufPlayer",
-            to = { "track", "xsynth", "vocoder"},
+            to = { "track", "xsynth", "vocoder", "directOut"},
             args = {
                 bufNum = sc:getSampleBufferIdByName("GazzillionEar"), --bsn_tele_44, GazzillionEar
                 loop = 1,
 --                reTrigHz = 2,
             },
         },
+        { name = "directOut", def = "send1", to = "xpan", args = { amp = 0.0 } },
         { name = "track", def = "pitchTrack", to = "quant" },
         {
             name = "quant", def = "pitchQuantizeBuf",
             to = { "tap1", "tap2", "tap3" },
             args = {
-                baseMIDI = 48,
+                baseMIDI = 45,
                 shift = 0,       -- semitones added to the sung pitch before it is quantized to the scale
                 inBuf = tbl.concat(scale, chord),
                 scaleLen = #scale,
@@ -87,7 +88,7 @@ local function autoTune(output)
         -- `to = "harm"`, a named chain bus: they sum onto it, and no stage owns it.
         -- Its own `to` (the `{ bus = "harm" }` entry below) feeds the second input
         -- of the cross synth and the vocoder.
-        { name = "saw1", def = "sawtooth", to = "harm", args = { amp = 1, freqLag = 0.0 },},
+        { name = "saw1", def = "sawtooth", to = "harm", args = { amp = 1, freqLag = 0.01 },},
         { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 1 } },
         { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
         { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },

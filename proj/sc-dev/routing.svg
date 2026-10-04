@@ -20,29 +20,29 @@
 <text x="2430" y="92" font-size="10" fill="#777">buses</text>
 <text x="2770" y="92" font-size="10" fill="#777">processing</text>
 <text x="3110" y="92" font-size="10" fill="#777">buses</text>
-<line x1="859" y1="399.0" x2="1070" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="887" y1="399.0" x2="1070" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="1160" y1="123.0" x2="1410" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="186" y1="307.0" x2="390" y2="307.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="140" y1="859.0" x2="390" y2="583.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="480" y1="307.0" x2="730" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="498" y1="583.0" x2="730" y2="399.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(-38.418055344822 614.0 487.0)">
 <rect x="527.0" y="477.0" width="174" height="12" fill="#ffffff" opacity="0.85"/>
 <text x="614.0" y="487.0" text-anchor="middle" fill="#dc2626">renderVbapMon (panVbap, 2ch)</text>
 </g>
 <line x1="186" y1="951.0" x2="390" y2="675.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="480" y1="215.0" x2="730" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="480" y1="675.0" x2="730" y2="583.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="820" y1="123.0" x2="1750" y2="132.0" stroke="#db2777" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(0.55445797726091 1285.0 115.5)">
 <rect x="1192.0" y="105.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
 <text x="1285.0" y="115.5" text-anchor="middle" fill="#db2777">renderHoa3x2 (hoaEncode, 16ch)</text>
 </g>
-<line x1="480" y1="675.0" x2="730" y2="583.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="820" y1="583.0" x2="2430" y2="132.0" stroke="#0d9488" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(-15.648846288948 1625.0 353.5)">
 <rect x="1532.0" y="343.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
 <text x="1625.0" y="353.5" text-anchor="middle" fill="#0d9488">renderRingMain2 (panRing, 8ch)</text>
 </g>
 <line x1="186" y1="399.0" x2="390" y2="399.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="480" y1="307.0" x2="730" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="480" y1="399.0" x2="730" y2="307.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="820" y1="215.0" x2="2430" y2="120.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(-3.376891353195 1625.0 163.5)">
 <rect x="1532.0" y="153.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
@@ -52,10 +52,11 @@
 <line x1="2860" y1="123.0" x2="3110" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="2538" y1="215.0" x2="2770" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="2860" y1="215.0" x2="3110" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="140" y1="859.0" x2="390" y2="583.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="1851" y1="117.0" x2="2090" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="2180" y1="123.0" x2="2430" y2="114.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="158" y1="215.0" x2="390" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="480" y1="491.0" x2="730" y2="491.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="186" y1="215.0" x2="390" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="480" y1="215.0" x2="730" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="820" y1="491.0" x2="1750" y2="120.0" stroke="#db2777" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(-21.74827914224 1285.0 301.5)">
 <rect x="1192.0" y="291.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
@@ -63,19 +64,18 @@
 </g>
 <line x1="1851" y1="129.0" x2="2090" y2="215.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="2180" y1="215.0" x2="2430" y2="215.0" stroke="#7c3aed" stroke-width="1.2" marker-end="url(#arrow)"/>
-<line x1="1160" y1="123.0" x2="1410" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="1518" y1="123.0" x2="1750" y2="126.0" stroke="#db2777" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(0.74085240938934 1634.0 120.5)">
 <rect x="1541.0" y="110.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
 <text x="1634.0" y="120.5" text-anchor="middle" fill="#db2777">renderHoa3x2 (hoaEncode, 16ch)</text>
 </g>
-<line x1="480" y1="399.0" x2="730" y2="307.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="820" y1="307.0" x2="2430" y2="126.0" stroke="#dc2626" stroke-width="1.2" marker-end="url(#arrow)"/>
 <g transform="rotate(-6.4143938590674 1625.0 212.5)">
 <rect x="1532.0" y="202.5" width="186" height="12" fill="#ffffff" opacity="0.85"/>
 <text x="1625.0" y="212.5" text-anchor="middle" fill="#dc2626">renderVbapMain2 (panVbap, 8ch)</text>
 </g>
-<line x1="158" y1="767.0" x2="390" y2="491.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="186" y1="767.0" x2="390" y2="491.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
+<line x1="480" y1="491.0" x2="730" y2="491.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="144" y1="123.0" x2="390" y2="123.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <line x1="505" y1="123.0" x2="1750" y2="114.0" stroke="#999999" stroke-width="1.2" marker-end="url(#arrow)"/>
 <rect x="3110" y="198" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
@@ -102,8 +102,8 @@
 <rect x="390" y="382" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="435.0" y="403.0" text-anchor="middle" fill="#111">delay2</text>
 </g>
-<rect x="730" y="382" width="129" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="794.5" y="403.0" text-anchor="middle" fill="#111">graphicEQ (2ch)</text>
+<rect x="730" y="382" width="157" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="808.5" y="403.0" text-anchor="middle" fill="#111">graphicEQSend (2ch)</text>
 <rect x="1750" y="106" width="101" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="1800.5" y="127.0" text-anchor="middle" fill="#111">ambi (16ch)</text>
 <g data-node-name="mainComp">
@@ -126,6 +126,8 @@
 <rect x="2090" y="106" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="2135.0" y="127.0" text-anchor="middle" fill="#111">mainDec</text>
 </g>
+<rect x="50" y="198" width="136" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="118.0" y="219.0" text-anchor="middle" fill="#111">biquadSend (2ch)</text>
 <rect x="50" y="474" width="143" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="121.5" y="495.0" text-anchor="middle" fill="#111">example_fx1 (2ch)</text>
 <g data-node-name="reverb">
@@ -146,10 +148,6 @@
 <rect x="730" y="474" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="775.0" y="495.0" text-anchor="middle" fill="#111">lpMoogPan</text>
 </g>
-<rect x="50" y="750" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="104.0" y="771.0" text-anchor="middle" fill="#111">lpMoog (2ch)</text>
-<rect x="50" y="198" width="108" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
-<text x="104.0" y="219.0" text-anchor="middle" fill="#111">biquad (2ch)</text>
 <rect x="2430" y="106" width="115" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="2487.5" y="127.0" text-anchor="middle" fill="#111">mainPre (8ch)</text>
 <g data-node-name="reverbPan">
@@ -166,10 +164,8 @@
 <rect x="1070" y="106" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="1115.0" y="127.0" text-anchor="middle" fill="#111">graphicEQ</text>
 </g>
-<g data-node-name="bformatReverb">
-<rect x="390" y="106" width="115" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
-<text x="447.5" y="127.0" text-anchor="middle" fill="#111">bformatReverb</text>
-</g>
+<rect x="50" y="750" width="136" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
+<text x="118.0" y="771.0" text-anchor="middle" fill="#111">lpMoogSend (2ch)</text>
 <g data-node-name="monComp">
 <rect x="2770" y="198" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="2815.0" y="219.0" text-anchor="middle" fill="#111">monComp</text>
@@ -179,6 +175,10 @@
 <g data-node-name="delay2Pan">
 <rect x="730" y="290" width="90" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
 <text x="775.0" y="311.0" text-anchor="middle" fill="#111">delay2Pan</text>
+</g>
+<g data-node-name="bformatReverb">
+<rect x="390" y="106" width="115" height="34" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.3"/>
+<text x="447.5" y="127.0" text-anchor="middle" fill="#111">bformatReverb</text>
 </g>
 <rect x="50" y="106" width="94" height="34" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.3"/>
 <text x="97.0" y="127.0" text-anchor="middle" fill="#111">bRev (4ch)</text>
