@@ -31,22 +31,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- reverb send are chain stages. The driver's dur ends the chain (and
                 -- its render stage); doneAction freeGroup does the same on a release.
                 local noise_event = { stages = {
-                    { name = "drv", def = "phraseDriver", args = { dur = 1 } },
-                    { name = "ampP", def = "phrase", inputs = "drv",
+                    { name = "drv", def = "phraseDriver", to = { "ampP", "henonP", "lpP" }, args = { dur = 1 } },
+                    { name = "ampP", def = "phrase", to = "src.amp",
                       args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } } },
-                    { name = "henonP", def = "phrase", inputs = "drv",
+                    { name = "henonP", def = "phrase", to = "src.henonFreq",
                       args = { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } } },
-                    { name = "lpP", def = "phrase", inputs = "drv",
+                    { name = "lpP", def = "phrase", to = "src.lpFreq",
                       args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } } },
-                    { name = "src", def = "noiseSynth", inputs = false,
-                      map = { amp = "ampP", henonFreq = "henonP", lpFreq = "lpP" },
+                    { name = "src", def = "noiseSynth", to = { "rend", "wet" },
                       args = {
                         downSamp = 10000,
                         henon_freq_mode = 1,
                         doneAction = sc_lib.done.freeGroup,
                     } },
-                    { def = "renderHoa3", to = "ambi", inputs = "src", args = { pos = 0 } },
-                    { def = "sendDup2", inputs = "src", to = "reverbSend", args = { amp = 0.2 } },
+                    { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
+                    { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },
                 } }
                 sc_lib.chain(outputBundle, noise_event)
             end

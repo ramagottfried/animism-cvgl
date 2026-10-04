@@ -132,7 +132,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //            and any pan body takes `gains: true`. Anything else throws.
 ~synthDefs = [
     // phrase-chain stages: a clock and one curve per param, mapped onto a
-    // later stage's control (sc_lib.chain map = { ... })
+    // later stage's control (sc_lib.chain to = "stage.control")
     ( name: \phraseDriver ),
     ( name: \phrase ),
 

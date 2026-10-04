@@ -17,35 +17,32 @@ return {
         -- The driver is one-shot, so at the end of dur it frees the whole group
         -- (doneAction 14 by default), render and send stages included.
         v.data.node = sc_lib.chain(tick.output, { stages = {
-            { name = "drv", def = "phraseDriver", args = { dur = r.dur } },
+            { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = r.dur } },
             {
                 name = "freqP", def = "phrase",
-                inputs = "drv",
+                to = "src.freq",
                 args = { val = sc_lib.param(r.pitch) },   -- flat midi, or the drawn gliss
             },
             {
                 name = "ampP", def = "phrase",
-                inputs = "drv",
+                to = "src.amp",
                 args = { val = sc_lib.param(r.curves.breath or r.expr) },
             },
             {
                 name = "src", def = "sine",
-                inputs = false,
-                map = { freq = "freqP", amp = "ampP" },
+                to = { "rend", "wet" },
                 args = {
                     freq_mode = 1,   -- sine reads freq as MIDI
                     doneAction = sc_lib.done.freeGroup,
                 },
             },
             {
-                def = "renderHoa3",
-                inputs = "src",
+                name = "rend", def = "renderHoa3",
                 to = "ambi",
                 args = { pos = 0 },
             },
             {
-                def = "sendDup2",
-                inputs = "src",
+                name = "wet", def = "sendDup2",
                 to = "reverbSend",
                 args = { amp = 0.1 },
             },

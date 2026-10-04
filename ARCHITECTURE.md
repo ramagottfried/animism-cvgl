@@ -752,9 +752,9 @@ for balance and mono-compatibility, not a spatial render.
 `( out: sig )` — onto its own `\out` bus, and names no speaker array, no ambisonic format, no panning
 method and no bus. Placing is its own `~nodes` entry that names its source with `from:`,
 `( def: \renderVbapMain, from: \vox, to: \mainPre, args: [ \pos, -30, \pos2, 30 ] )`,
-or a plain chain stage `{ def = "renderVbapMain", inputs =, to = "main", args = { pos = } }`, which names a pan body built as above, so the
+or a plain chain stage `{ def = "renderVbapMain", to = "main", args = { pos = } }` (its source lists it in its own `to`), which names a pan body built as above, so the
 same def can be VBAP'd across a house rig in one piece and encoded to B-format in another with no
-edit. Effect sends are likewise chain stages: `{ def = "send<W>"/"sendDup<W>", inputs =, to =, args = { amp = } }` is a
+edit. Effect sends are likewise chain stages: `{ name =, def = "send<W>"/"sendDup<W>", to =, args = { amp = } }` is a
 `send<W>`/`sendDup<W>` body (`synths/send.scd`, `sendDup.scd`) onto any `~sends` destination. The
 old `render:` offer, `~renders`/`renders:`, `~stages`, output gain slots, `outAmpBuf`, the `aux:` offer
 and the `~sends` `auxBus:` flag are gone, and a leftover one throws naming its replacement. A
@@ -789,10 +789,12 @@ legal — a prefix of a wider bus is how a lower-order effect works. `validateRe
 each stage to the tail of one fresh group — list order is execution order — and wires them with
 private buses: a def offering `link: ( sig:, chans: )` or `out:` gets an `out` bus control, and a def
 reading `in:` gets the usual `in` control, which chain sets by bus number. It is a DAG rather
-than a line: a stage's `inputs` (was `from`) names the earlier stage it reads, so one source can feed several
-effects in parallel for one bus (`In.ar` does not consume one, so buses are allocated per
-writer-that-is-read, not per pair), and earlier-only makes list order a topological order so a
-feedback loop cannot be expressed. `to` always names a bus: a `~sends` name or an implicit **chain bus** (one pooled bus per name, summed onto by every stage with that `to`, read via another stage's `inputs`/`map`; writers must precede readers). A stage's `doneAction` belongs on a *control* rather than baked
+than a line: the WRITER declares every connection: a stage's `to` (a string or a list; a list is fan-out) names the stages that
+read it (`"stage"` for `in`, `"stage.in2"` for a second input, `"stage.freq"` to map a control), so one source can feed several
+effects in parallel off one bus (`In.ar` does not consume one, so buses are allocated per
+writer, not per pair), and earlier-only makes list order a topological order so a
+feedback loop cannot be expressed. `to` may also name a `~sends` bus, or a **named chain bus** declared by a `{ bus = "harm", to = {...} }` entry
+(one pooled bus, summed onto by every writer naming it; writers must precede readers). There is no `inputs`/`from`/`map` and no "previous stage" default. A stage's `doneAction` belongs on a *control* rather than baked
 into the def — hardcoded, every instance would end its chain, and a chain would live only as long
 as its shortest phrase. A link takes no gain
 slot, because it is plumbing between two halves of one instrument rather

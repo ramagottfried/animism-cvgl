@@ -33,21 +33,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if trigger == 1 then
 
             sc_lib.chain(outputBundle, { stages = {
-                { name = "src", def = "bufPlayer", args = {
+                { name = "src", def = "bufPlayer", to = { "rend", "wet" }, args = {
                     bufNum = sc:getSampleBufferIdByName("rimshot"),
                     doneAction = sc_lib.done.freeGroup,
                 } },
-                { def = "renderHoa3", to = "ambi", inputs = "src", args = { pos = 0 } },
-                { def = "sendDup2", inputs = "src", to = "reverbSend", args = { amp = 0.5 } },
+                { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
+                { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.5 } },
             } })
 --[[
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", args = { dur = 0.1 } },
-                { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
-                { name = "ampP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                { name = "src", def = "sineSlider", inputs = false, map = { freq = "freqP", amp = "ampP" },
+                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
+                { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
+                { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
+                { name = "src", def = "sineSlider", to = "wet",
                   args = { doneAction = sc_lib.done.freeGroup } },
-                { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 1 } },
+                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
             } })
 --]]
         end
@@ -62,11 +62,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if #noteOn > 0 then
             for _, idx in ipairs(noteOn) do
                 local id = analysis:id(idx)
-                -- granubuf reads its per-grain order-3 gains from the pan stage before it, so it
+                -- granubuf reads its per-grain order-3 gains from the pan stage (pan.to = "src"), so it
                 -- writes straight to ambi (`to`). No send fits a 16-channel source, so
                 -- the old reverb send is dropped (see the sustain block).
                 local node_id = sc_lib.chain(outputBundle, { key = "granu_" .. id, stages = {
-                    { name = "pan", def = "gainsHoa3", inputs = false, args = { pos = 0 } },
+                    { name = "pan", def = "gainsHoa3", to = "src", args = { pos = 0 } },
                     { name = "src", def = "granubuf", to = "ambi", args = {
                         -- no driver: the plain controls never end, so the node lives until killed
                         -- (loop = 1 was what kept the old in-def phrase from auto-killing it).
@@ -125,22 +125,22 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
 
              sc_lib.chain(outputBundle, { stages = {
-                 { name = "drv", def = "phraseDriver", args = { dur = 0.1 } },
-                 { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
-                 { name = "ampP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                 { name = "src", def = "sineSlider", inputs = false, map = { freq = "freqP", amp = "ampP" },
+                 { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
+                 { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
+                 { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
+                 { name = "src", def = "sineSlider", to = { "rend", "wet" },
                    args = { doneAction = sc_lib.done.freeGroup } },
-                 { def = "renderHoa3x2", to = "ambi", inputs = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                 { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 1 } },
+                 { name = "rend", def = "renderHoa3x2", to = "ambi", args = { pos = -22.5, pos2 = 22.5 } },
+                 { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", args = { dur = 0.5 } },
-                { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
-                { name = "ampP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
-                { name = "src", def = "sineSlider", inputs = false, map = { freq = "freqP", amp = "ampP" },
+                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.5 } },
+                { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
+                { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
+                { name = "src", def = "sineSlider", to = "wet",
                   args = { doneAction = sc_lib.done.freeGroup } },
-                { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 1.0 } },
+                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1.0 } },
             } })
         end
         count = count + 1

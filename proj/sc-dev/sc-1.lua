@@ -42,28 +42,27 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if trigger == 1 then
             -- bufPlayer is raw mono: dry render to ambi plus a B-format reverb send
             sc_lib.chain(outputBundle, { stages = {
-                { name = "src", def = "bufPlayer", args = {
+                { name = "src", def = "bufPlayer", to = { "rend", "enc1" }, args = {
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
                     doneAction = sc_lib.done.freeGroup,
                 } },
-                { def = "renderHoa3", to = "ambi", inputs = "src", args = { pos = 0 } },
-                { def = "renderHoa1", name = "enc1", inputs = "src", args = { pos = 0 } },
-                { def = "send4", inputs = "enc1", to = "bRev", args = { amp = 0.5 } },
+                { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
+                { def = "renderHoa1", name = "enc1", to = "wet", args = { pos = 0 } },
+                { name = "wet", def = "send4", to = "bRev", args = { amp = 0.5 } },
             } })
 
             -- sineSlider is stereo (its old width 45 is the pos spread); wet only, so no ambi render.
             -- The driver's dur ends the voice and frees the whole group.
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", args = { dur = 0.3 } },
-                { name = "freqP", def = "phrase", inputs = "drv",
+                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.3 } },
+                { name = "freqP", def = "phrase", to = "src.freq",
                   args = { val = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 500} } } },
-                { name = "ampP", def = "phrase", inputs = "drv",
+                { name = "ampP", def = "phrase", to = "src.amp",
                   args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} } } },
-                { name = "src", def = "sineSlider", inputs = false,
-                  map = { freq = "freqP", amp = "ampP" },
+                { name = "src", def = "sineSlider", to = "enc1",
                   args = { doneAction = sc_lib.done.freeGroup } },   -- a released gate frees its render/send stages too
-                { def = "renderHoa1x2", name = "enc1", inputs = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                { def = "send4", inputs = "enc1", to = "bRev", args = { amp = 0.4 } },
+                { def = "renderHoa1x2", name = "enc1", to = "wet", args = { pos = -22.5, pos2 = 22.5 } },
+                { name = "wet", def = "send4", to = "bRev", args = { amp = 0.4 } },
             } })
             --outputBundle:print()
         end
@@ -81,14 +80,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 local node_id = sc_lib.chain(outputBundle, { key = "sine_" .. id, stages = {
                     -- no driver: every control is plain, and the voice lives until killed.
                     -- freqLag/ampLag smooth the per-frame sets below.
-                    { name = "src", def = "sineSlider", inputs = false, args = {
+                    { name = "src", def = "sineSlider", to = { "rend", "wet" }, args = {
                         freq = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
                         amp  = 0.5 * lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                         freqLag = 0.1, ampLag = 0.01,
                         doneAction = sc_lib.done.freeGroup,
                     } },
-                    { def = "renderHoa3x2", to = "ambi", inputs = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                    { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 2 } },
+                    { name = "rend", def = "renderHoa3x2", to = "ambi", args = { pos = -22.5, pos2 = 22.5 } },
+                    { name = "wet", def = "send2", to = "reverbSend", args = { amp = 2 } },
                 } })
                 local is_new = node_id ~= nil
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -133,22 +132,22 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
 
              sc_lib.chain(outputBundle, { stages = {
-                 { name = "drv", def = "phraseDriver", args = { dur = 0.1 } },
-                 { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
-                 { name = "ampP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                 { name = "src", def = "sineSlider", inputs = false, map = { freq = "freqP", amp = "ampP" },
+                 { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
+                 { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
+                 { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
+                 { name = "src", def = "sineSlider", to = { "rend", "wet" },
                    args = { doneAction = sc_lib.done.freeGroup } },
-                 { def = "renderHoa3x2", to = "ambi", inputs = "src", args = { pos = -22.5, pos2 = 22.5 } },
-                 { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 1 } },
+                 { name = "rend", def = "renderHoa3x2", to = "ambi", args = { pos = -22.5, pos2 = 22.5 } },
+                 { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
              } })
 
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", args = { dur = 0.5 } },
-                { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
-                { name = "ampP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
-                { name = "src", def = "sineSlider", inputs = false, map = { freq = "freqP", amp = "ampP" },
+                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.5 } },
+                { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
+                { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
+                { name = "src", def = "sineSlider", to = "wet",
                   args = { doneAction = sc_lib.done.freeGroup } },
-                { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 1.0 } },
+                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1.0 } },
             } })
         end
         count = count + 1

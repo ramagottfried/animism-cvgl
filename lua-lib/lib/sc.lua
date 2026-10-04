@@ -200,19 +200,24 @@ return M
     local chain_id = sc_lib.chain(output, {
         group  = "source",
         stages = {
-            { def = "noiseSynth",   args = { sc_lib.phrase{ dur = 2.0, ... } } },
-            { def = "distortStage", args = { sc_lib.phrase{ dur = 0.4, ... } } },
+            { name = "src", def = "noiseSynth",   to = "dist", args = { sc_lib.phrase{ dur = 2.0, ... } } },
+            { name = "dist", def = "distortStage", args = { sc_lib.phrase{ dur = 0.4, ... } } },
         },
     })
 
-    --    `inputs` names the earlier stage a stage reads, so one source can feed
-    --    several effects in parallel -- off ONE bus, since In.ar does not
-    --    consume one. Absent means the previous stage; `false` means none.
+    --    The WRITER declares every connection: a stage's `to` names the stages
+    --    that read it, so one source can feed several effects in parallel --
+    --    off ONE bus, since In.ar does not consume one. A list is fan-out. No `to`
+    --    means the output is not connected (silence); there is no "previous
+    --    stage" default. `"stage"` fills that stage's `in`, `"stage.in2"` its
+    --    second input, `"stage.freq"` maps a 1-wide output onto a control. A
+    --    `{ bus = "name", to = {...} }` entry is a named bus several writers
+    --    can share by giving it as their `to`.
     sc_lib.chain(output, {
         stages = {
-            { name = "src", def = "noiseSynth" },
-            { def = "distortStage", inputs = "src", args = { ... } },
-            { def = "distortStage", inputs = "src", args = { ... } },
+            { name = "src", def = "noiseSynth", to = { "d1", "d2" } },
+            { name = "d1", def = "distortStage", args = { ... } },
+            { name = "d2", def = "distortStage", args = { ... } },
         },
     })
 

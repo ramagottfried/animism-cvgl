@@ -11,11 +11,12 @@
 --   a  the autotune, one node per stage (pitchQuantize.scd dev example 2):
 --      a looping sample (bufPlayer) -> pitchTrack -> pitchQuantizeBuf, which
 --      writes a chord on the quantized note into a buffer; three bufTaps read one
---      note each, and three voices' `freq`s are MAPPED onto them, summed
---      onto one chain bus (`to = "harm"`), then the cross synth
---      and the vocoder, each reading a stage and that bus (`inputs = { voice, harm }`:
---      the first fills `in`, the second `in2`), each placed on `ambi` by its
---      own render stage.
+--      note each (`to = "saw1.freq"` MAPS a tap onto a voice's `freq`), and the
+--      three voices are summed onto one named bus, `{ bus = "harm" }`, whose `to`
+--      feeds the second input (`in2`) of the cross synth and the vocoder. Those
+--      two also get `voice` on their `in` (voice's `to` lists them), and each is
+--      placed on `ambi` by its own render stage. Every connection is declared by
+--      the WRITER: a stage's `to` names who reads it.
 --
 -- Both are plain controls with no driver, so the chains live until killed.
 package.loaded["lib.sc"] = nil -- dev: reload with the cue
@@ -29,12 +30,11 @@ local function granubuf(output)
     return sc_lib.chain(output, { key = "granuEx", stages = {
         {
             name = "pan", def = "gainsHoa3",
-            inputs = false,
+            to = "src",
             args = { pos = 45 },
         },
         {
             name = "src", def = "granubuf",
-            inputs = "pan",
             to = "ambi",
             args = {
                 buf = sc:getSampleBufferIdByName("cowbell"),
@@ -54,20 +54,20 @@ local function autoTune(output)
     return sc_lib.chain(output, { key = "autoTuneEx", stages = {
         {
             name = "voice", def = "bufPlayer",
-            inputs = false,
+            to = { "track", "xsynth", "vocoder" },
             args = {
                 bufNum = sc:getSampleBufferIdByName("GazzillionEar"),
                 loop = 1,
 --                reTrigHz = 2,
             },
         },
-        { name = "track", def = "pitchTrack", inputs = "voice" },
+        { name = "track", def = "pitchTrack", to = "quant" },
         {
             name = "quant", def = "pitchQuantizeBuf",
-            inputs = "track",
+            to = { "tap1", "tap2", "tap3" },
             args = {
                 baseMIDI = 57,
-                shift = 0,       -- scale steps added to every chord note; one octave = scaleLen
+                shift = 0,       -- semitones added to the sung pitch before it is quantized to the scale
                 inBuf = tbl.concat(scale, chord),
                 scaleLen = #scale,
                 chordLen = #chord,
@@ -77,23 +77,24 @@ local function autoTune(output)
             },
         },
         -- Three taps, each reading ONE note of quant's notesBuf: quant's output is
-        -- that buffer's number, so `inputs = "quant"` is all a tap needs. `index` is
+        -- that buffer's number, so quant's `to` listing the tap is all a tap needs. `index` is
         -- which chord note (0 = the first degree); fractional glides between them.
-        { name = "tap1", def = "bufTap", inputs = "quant", args = { index = 0 } },
-        { name = "tap2", def = "bufTap", inputs = "quant", args = { index = 1 } },
-        { name = "tap3", def = "bufTap", inputs = "quant", args = { index = 2 } },
-        -- Three voices, one note each, `freq` MAPPED onto its tap. Any def with a
-        -- `freq` will do. All three have `to = "harm"`, a chain bus: it is made
-        -- implicitly, they sum onto it, and no stage owns it. The cross synth and
-        -- the vocoder read it as `harm` in their `inputs`.
-        { name = "saw1", def = "sawtooth", inputs = false, to = "harm", map = { freq = "tap1" }, args = { amp = 1, freqLag = 0.0 },},
-        { name = "saw2", def = "sawtooth", inputs = false, to = "harm", map = { freq = "tap2" }, args = { amp = 0.5 } },
-        { name = "saw3", def = "sawtooth", inputs = false, to = "harm", map = { freq = "tap3" }, args = { amp = 0.25 } },
-        
-        { name = "xsynth", def = "weightedCrossSynth", inputs = { "voice", "harm" }, args = { amp = 0.6 } },
-        { name = "vocoder", def = "moogVocoder", inputs = { "voice", "harm" }, args = { amp = 0.5 } },
-        { def = "renderHoa3", inputs = "xsynth", to = "ambi", args = { pos = -45 } },
-        { def = "renderHoa3", inputs = "vocoder", to = "ambi", args = { pos = 45 } },
+        { name = "tap1", def = "bufTap", to = "saw1.freq", args = { index = 0 } },
+        { name = "tap2", def = "bufTap", to = "saw2.freq", args = { index = 1 } },
+        { name = "tap3", def = "bufTap", to = "saw3.freq", args = { index = 2 } },
+        -- Three voices, one note each, `freq` MAPPED onto its tap (the tap's
+        -- `to = "sawN.freq"`). Any def with a `freq` will do. All three have
+        -- `to = "harm"`, a named chain bus: they sum onto it, and no stage owns it.
+        -- Its own `to` (the `{ bus = "harm" }` entry below) feeds the second input
+        -- of the cross synth and the vocoder.
+        { name = "saw1", def = "sawtooth", to = "harm", args = { amp = 1, freqLag = 0.0 },},
+        { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
+        { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.25 } },
+        { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },
+        { name = "xsynth", def = "weightedCrossSynth", to = "xpan", args = { amp = 0.6 } },
+        { name = "vocoder", def = "moogVocoder", to = "vpan", args = { amp = 0.5 } },
+        { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
+        { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
     } })
 end
 

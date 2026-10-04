@@ -27,28 +27,31 @@ function cue.init(outputBundle, stateBundle, pieceTime)
 end
 
 --- The source, in both examples, as a list of stages: its own clock (dur 2.0), one
--- phrase stage per curve, and noiseSynth with the phrases mapped on. noiseSynth writes
+-- phrase stage per curve, and noiseSynth with the phrases mapped on (each phrase's
+-- `to = "<name>.<control>"`). `srcTo` is where the source's output goes; `drvTo` are
+-- extra stages the source's driver also clocks. noiseSynth writes
 -- raw mono and nothing else, so with no render stage after it the chain is a true
 -- series insert: you hear the distortion, not the dry source alongside it. Add a
--- render stage (`to = "ambi"`) reading "src" and you get parallel dry/wet for free -- `chain` never
--- touches a level, because those belong to the cue.
+-- render stage (`to = "ambi"`) that "src" writes to and you get parallel dry/wet for free -- `chain`
+-- never touches a level, because those belong to the cue.
 -- The source's driver has doneAction none: every effect behind it outlives its 2.0 s,
 -- and a driver that ran out first would free the group and cut them off.
-local function noise_source(name)
+local function noise_source(name, srcTo, drvTo)
+    local drvTargets = { "srcAmpP", "srcHenonP", "srcLpP" }
+    for _, t in ipairs(drvTo) do drvTargets[#drvTargets + 1] = t end
     return {
-        { name = "srcDrv", def = "phraseDriver", inputs = false,
+        { name = "srcDrv", def = "phraseDriver", to = drvTargets,
           args = { dur = 2.0, doneAction = sc_lib.done.none } },
-        { name = "srcAmpP", def = "phrase", inputs = "srcDrv",
+        { name = "srcAmpP", def = "phrase", to = name .. ".amp",
           args = { val = sc_lib.param{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} } } },
-        { name = "srcHenonP", def = "phrase", inputs = "srcDrv",
+        { name = "srcHenonP", def = "phrase", to = name .. ".henonFreq",
           args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} } } },
-        { name = "srcLpP", def = "phrase", inputs = "srcDrv",
+        { name = "srcLpP", def = "phrase", to = name .. ".lpFreq",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {120.0, 60.0} } } },
         {
             name = name,
             def  = "noiseSynth",
-            inputs = false,   -- the first audio stage: not chained off the phrase stages before it
-            map  = { amp = "srcAmpP", henonFreq = "srcHenonP", lpFreq = "srcLpP" },
+            to   = srcTo,
             args = {
                 downSamp = 8000,
                 henon_freq_mode = 1,
@@ -63,43 +66,41 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     local key = event:get("/key/name", "?")
 
     if key == "c" then
-        -- SERIES. Each stage reads the one before it, which is what a bare
-        -- list means -- no `from` needed. Two buses: source->grit, grit->body.
+        -- SERIES. Each stage names the next as its `to`: src.to = "d1", d1.to = "d2".
+        -- Two buses: source->grit, grit->body.
         --
         -- `drv` (2.2 s) is the chain's clock and, being the longest, the one that
         -- ends it: d2 outlives the 2.0 s source and rings on. Every body carries
         -- done.freeGroup, so a released gate would end the chain too.
-        local stages = { { name = "drv", def = "phraseDriver", inputs = false, args = { dur = 2.2 } } }
-        for _, st in ipairs(noise_source("src")) do stages[#stages + 1] = st end
+        local stages = { { name = "drv", def = "phraseDriver", to = { "panP", "d2LpP", "d2AmpP" }, args = { dur = 2.2 } } }
+        for _, st in ipairs(noise_source("src", "d1", { "d1DriveP" })) do stages[#stages + 1] = st end
         local rest = {
-                { name = "panP", def = "phrase", inputs = "drv", args = {
+                { name = "panP", def = "phrase", to = { "rend.pos", "rend.pos2" }, args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {-40.0, 40.0} },
                 } },
-                { name = "d1DriveP", def = "phrase", inputs = "srcDrv", args = {
+                { name = "d1DriveP", def = "phrase", to = "d1.drive", args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 40.0} },
                 } },
                 {
                     name = "d1",
                     def  = "distortStage",
-                    inputs = "src",
-                    map  = { drive = "d1DriveP" },
+                    to   = "d2",
                     args = {
                         lpFreq = 110,
                         amp    = 1.0,
                         doneAction = sc_lib.done.freeGroup,
                     },
                 },
-                { name = "d2LpP", def = "phrase", inputs = "drv", args = {
+                { name = "d2LpP", def = "phrase", to = "d2.lpFreq", args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {130.0, 45.0} },
                 } },
-                { name = "d2AmpP", def = "phrase", inputs = "drv", args = {
+                { name = "d2AmpP", def = "phrase", to = "d2.amp", args = {
                     val = sc_lib.param{ x = {0.0, 0.8, 1.0}, y = {1.0, 0.8, 0.0} },
                 } },
                 {
                     name = "d2",
                     def  = "distortStage",
-                    inputs = "d1",
-                    map  = { lpFreq = "d2LpP", amp = "d2AmpP" },
+                    to   = { "rend", "wet" },
                     args = {
                         drive = 3.0,
                         doneAction = sc_lib.done.freeGroup,
@@ -108,8 +109,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
                 -- render's pos/pos2 (distortStage is stereo, both at the same spot).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
-                { def = "renderHoa3x2", to = "ambi", inputs = "d2", map = { pos = "panP", pos2 = "panP" } },
-                { def = "send2", inputs = "d2", to = "reverbSend", args = { amp = 0.25 } },
+                { name = "rend", def = "renderHoa3x2", to = "ambi" },
+                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 0.25 } },
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })
@@ -121,7 +122,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         end
 
     elseif key == "v" then
-        -- FAN-OUT. Both effects name the same source with `from`, so they read
+        -- FAN-OUT. The source's `to` lists both effects, so they read
         -- ONE bus -- In.ar does not consume it, and a second bus would only
         -- carry an identical copy. The two share the `chainOut` gain slot but
         -- are separate nodes, so their levels and pans differ.
@@ -133,29 +134,29 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- keep the wet level at 0.2.
         local function branch(name, deg, tone, level)
             return {
-                { name = name .. "DriveP", def = "phrase", inputs = "drv", args = {
+                { name = name .. "DriveP", def = "phrase", to = name .. ".drive", args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {2.0, 25.0} },
                 } },
-                { name = name .. "AmpP", def = "phrase", inputs = "drv", args = {
+                { name = name .. "AmpP", def = "phrase", to = name .. ".amp", args = {
                     val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, level, 0.0} },
                 } },
                 {
                     name = name,
                     def  = "distortStage",
-                    inputs = "src",
-                    map  = { drive = name .. "DriveP", amp = name .. "AmpP" },
+                    to   = { name .. "Rend", name .. "Wet" },
                     args = {
                         lpFreq = tone,
                         doneAction = sc_lib.done.freeGroup,
                     },
                 },
-                { def = "renderHoa3x2", to = "ambi", inputs = name, args = { pos = deg, pos2 = deg } },
-                { def = "send2", inputs = name, to = "reverbSend", args = { amp = 0.2 / level } },
+                { name = name .. "Rend", def = "renderHoa3x2", to = "ambi", args = { pos = deg, pos2 = deg } },
+                { name = name .. "Wet", def = "send2", to = "reverbSend", args = { amp = 0.2 / level } },
             }
         end
 
-        local stages = { { name = "drv", def = "phraseDriver", inputs = false, args = { dur = 2.4 } } }
-        for _, st in ipairs(noise_source("src")) do stages[#stages + 1] = st end
+        local stages = { { name = "drv", def = "phraseDriver",
+                          to = { "b1DriveP", "b1AmpP", "b2DriveP", "b2AmpP" }, args = { dur = 2.4 } } }
+        for _, st in ipairs(noise_source("src", { "b1", "b2" }, {})) do stages[#stages + 1] = st end
         for _, b in ipairs({ branch("b1", -60, 100, 0.9),
                              branch("b2",  60, 135, 0.7) }) do
             for _, st in ipairs(b) do stages[#stages + 1] = st end

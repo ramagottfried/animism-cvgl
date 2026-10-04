@@ -19,19 +19,17 @@ return {
         -- source and its render onto the 3rd-order bus. freeGroup: when the driver's
         -- dur runs out it takes the render with it; it is also what a released gate does.
         local stages = { 
-            { name = "drv", def = "phraseDriver", args = { dur = r.dur } } 
+            { name = "drv", def = "phraseDriver", to = lp and "lpFreqP" or nil, args = { dur = r.dur } } 
         }
         if lp then 
             stages[#stages + 1] = { 
-                name = "lpFreqP", def = "phrase", inputs = "drv", args = { val = lp } 
+                name = "lpFreqP", def = "phrase", to = "src.lpFreq", args = { val = lp } 
             } 
         end
 
         stages[#stages + 1] = { 
             name = "src", def = "noiseSynth", 
-            inputs = false,
-                                
-            map = lp and { lpFreq = "lpFreqP" } or nil,
+            to = "rend",
             -- henonFreq/downSamp have no default of their own (0 = a
             -- frozen generator); downSamp 0 is "bypass".
             args = { 
@@ -42,9 +40,8 @@ return {
             }
         }
         stages[#stages + 1] = { 
-            def = "renderHoa3", 
+            name = "rend", def = "renderHoa3", 
             to = "ambi", 
-            inputs = "src", 
             args = { pos = 0 } 
         }
         v.data.node = sc_lib.chain(tick.output, { stages = stages })

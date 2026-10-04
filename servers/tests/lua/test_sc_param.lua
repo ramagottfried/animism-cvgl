@@ -983,14 +983,21 @@ local function msgs_of(out, pattern)
     return found
 end
 
+local function arg_of(msg, name)
+    for i = 5, #msg.args - 1 do
+        if msg.args[i] == name then return msg.args[i + 1] end
+    end
+end
+
+do
 sc = chainPool()
 local outC = newOut()
 local gid, sids = sc_lib.chain(outC, {
     group = "fx",
     stages = {
-        { def = "noiseSynth" },
-        { def = "distortStage" },
-        { def = "distortStage" },
+        { name = "src", def = "noiseSynth", to = "d1" },
+        { name = "d1", def = "distortStage", to = "d2" },
+        { name = "d2", def = "distortStage" },
     },
 })
 
@@ -1011,11 +1018,6 @@ check("...at the TAIL, so signal order is list order", snew[1].args[3], 1)
 
 -- The wiring itself: writer's out and reader's `in` are the same bus, and
 -- consecutive links get different buses.
-local function arg_of(msg, name)
-    for i = 5, #msg.args - 1 do
-        if msg.args[i] == name then return msg.args[i + 1] end
-    end
-end
 check("stage 1 writes a link bus", arg_of(snew[1], "out"), 200)
 check("...which stage 2 reads", arg_of(snew[2], "in"), 200)
 check("stage 2 writes the NEXT bus, not the one it reads",
@@ -1035,7 +1037,7 @@ check("done.freeAllInGroup is the one that leaves the group standing",
 check("an unknown done name throws rather than returning nil",
     pcall(function() return sc_lib.done.freeGrp end), false)
 
--- --- fan-out: one source, one bus, N readers -------------------------------
+-- --- fan-out: one writer, one bus, N readers --------------------------------
 -- In.ar does not consume a bus, so a source feeding three effects costs ONE
 -- slot. Getting this wrong -- a bus per reader -- would quarter the pool for
 -- no reason and would still sound identical, so only a count catches it.
@@ -1043,10 +1045,10 @@ sc = chainPool()
 local outF = newOut()
 local fanG, fanIds = sc_lib.chain(outF, {
     stages = {
-        { name = "src", def = "noiseSynth" },
-        { def = "distortStage", inputs = "src" },
-        { def = "distortStage", inputs = "src" },
-        { def = "distortStage", inputs = "src" },
+        { name = "src", def = "noiseSynth", to = { "a", "b", "c" } },
+        { name = "a", def = "distortStage" },
+        { name = "b", def = "distortStage" },
+        { name = "c", def = "distortStage" },
     },
 })
 local fanSnew = msgs_of(outF, "/s_new$")
@@ -1059,68 +1061,175 @@ check("a reader nobody reads gets no out", arg_of(fanSnew[2], "out"), nil)
 check("named stages are addressable in the returned ids",
     fanIds.src, fanIds[1])
 
--- A named stage is not required to be read, and an unnamed one still chains to
--- its predecessor -- so the two styles mix in one list.
+-- `stage` and `stage.in` are the same target, so two writers using one each
+-- have identical `to` sets: one shared bus, summed.
 sc = chainPool()
 local outM = newOut()
 sc_lib.chain(outM, {
     stages = {
-        { name = "src", def = "noiseSynth" },
-        { def = "distortStage" },                   -- implicit: reads src
-        { def = "distortStage", inputs = "src" },     -- explicit: also reads src
+        { def = "noiseSynth", to = "d" },
+        { def = "noiseSynth", to = "d.in" },
+        { name = "d", def = "distortStage" },
     },
 })
 local mixSnew = msgs_of(outM, "/s_new$")
-check("an absent inputs= still means `the previous stage`",
-    arg_of(mixSnew[2], "in"), 200)
-check("...and mixes with an explicit one on the same bus",
-    arg_of(mixSnew[3], "in"), 200)
-check("which is still one bus", sc.chain_next, 1)
+check("`d` and `d.in` are one target: both writers share a bus",
+    arg_of(mixSnew[1], "out") ~= nil and arg_of(mixSnew[1], "out") == arg_of(mixSnew[2], "out"), true)
+check("...which the reader reads", arg_of(mixSnew[3], "in"), arg_of(mixSnew[1], "out"))
+check("...and it is one bus", sc.chain_next, 1)
 
--- `inputs = false` is a second source in the same group: it reads nothing, so a
--- group can hold two independent voices sharing one lifetime.
+-- Identical sets in a different order are still identical.
+sc = chainPool()
+local outO = newOut()
+sc_lib.chain(outO, {
+    stages = {
+        { def = "noiseSynth", to = { "a", "b" } },
+        { def = "noiseSynth", to = { "b", "a" } },
+        { name = "a", def = "distortStage" },
+        { name = "b", def = "distortStage" },
+    },
+})
+check("identical to-lists in another order share one bus", sc.chain_next, 1)
+
+-- A stage with no `to` writes nothing, and a stage nothing writes reads
+-- nothing: there is no implicit "previous stage".
 sc = chainPool()
 local outR = newOut()
 sc_lib.chain(outR, {
     stages = {
         { def = "noiseSynth" },
-        { def = "noiseSynth", inputs = false },
+        { def = "noiseSynth" },
     },
 })
 local rootSnew = msgs_of(outR, "/s_new$")
-check("inputs=false reads nothing", arg_of(rootSnew[2], "in"), nil)
+check("a source with no `to` sets no out", arg_of(rootSnew[1], "out"), nil)
+check("...a following stage does not read it", arg_of(rootSnew[2], "in"), nil)
 check("...and nothing writes, so no bus is claimed", sc.chain_next, 0)
+
+-- An empty `to` list (a cue that builds its targets dynamically) is no `to`.
+sc = chainPool()
+local outE = newOut()
+local emptyG = sc_lib.chain(outE, { stages = { { def = "noiseSynth", to = {} } } })
+check("an empty `to` list builds", emptyG ~= nil, true)
+check("...and sets no out", arg_of(msgs_of(outE, "/s_new$")[1], "out"), nil)
+check("...and claims no bus", sc.chain_next, 0)
+
+-- A stage called "wet" is just a name: checked against ~sends names by exact match.
+sc = chainPool()
+check("a stage named like nothing in ~sends builds", sc_lib.chain(newOut(), {
+    stages = { { def = "noiseSynth", to = "wet" }, { name = "wet", def = "distortStage" } } }) ~= nil, true)
+
+-- `in<k>`: a specific input.
+sc = chainPool()
+local outI2 = newOut()
+sc_lib.chain(outI2, {
+    stages = {
+        { def = "noiseSynth", to = "x.in2" },
+        { name = "x", def = "xsynth" },
+    },
+})
+local i2Snew = msgs_of(outI2, "/s_new$")
+check("stage.in2 sets in2", arg_of(i2Snew[2], "in2"), arg_of(i2Snew[1], "out"))
+check("...and not `in`", arg_of(i2Snew[2], "in"), nil)
 
 -- Every malformed stage list is refused BEFORE anything is claimed, so a typo
 -- costs nothing to recover from.
-local function refused(name, stages)
+local refuse_msgs = {}
+local real_printc_refuse = printc
+printc = function(_, msg) refuse_msgs[#refuse_msgs + 1] = msg end
+local function refused(name, stages, pattern)
+    refuse_msgs = {}
     sc = chainPool()
     local out = newOut()
     local g = sc_lib.chain(out, { stages = stages })
-    check(name, g == nil and #out.msgs == 0 and #sc.released == 0, true)
+    check(name, g == nil and #out.msgs == 0 and #sc.released == 0 and sc.chain_next == 0, true)
+    if pattern then
+        check("...and says why", (refuse_msgs[#refuse_msgs] or ""):find(pattern, 1, true) ~= nil, true)
+    end
 end
-refused("a forward reference is refused", {
-    { def = "a", inputs = 2 },
+refused("a writer reaching an EARLIER stage is refused", {
     { name = "b", def = "b" },
-})
-refused("a stage reading itself is refused", {
-    { name = "a", def = "a", inputs = "a" },
-})
-refused("an unknown stage name is refused", {
-    { def = "a" },
-    { def = "b", inputs = "nope" },
-})
+    { def = "a", to = "b" },
+}, "List order is execution order")
+refused("a stage writing itself is refused", {
+    { name = "a", def = "a", to = "a" },
+}, "List order is execution order")
+refused("an unknown name is refused", {
+    { def = "a", to = "nope" },
+    { def = "b" },
+}, "'nope'")
 refused("two stages with one name are refused", {
     { name = "x", def = "a" },
     { name = "x", def = "b" },
-})
+}, "two stages are called 'x'")
+refused("a stage name with a dot is refused", {
+    { name = "x.y", def = "a" },
+}, "without a `.`")
+refused("a slot on a name that is not a stage is refused", {
+    { def = "a", to = "harm.in2" },
+    { bus = "harm", to = "c" },
+    { name = "c", def = "c" },
+}, "is a bus, not a stage")
+refused("a malformed target is refused", {
+    { def = "a", to = "b.c.d" },
+    { name = "b", def = "b" },
+}, "not 'stage' or 'stage.slot'")
+refused("in1 is refused (the first input is `in`)", {
+    { def = "a", to = "b.in1" },
+    { name = "b", def = "b" },
+}, "first input is `in`")
+refused("a non-string, non-table `to` is refused", {
+    { def = "a", to = 5 },
+}, "malformed `to`")
+refused("a duplicate in one `to` list is refused", {
+    { def = "a", to = { "b", "b.in" } },
+    { name = "b", def = "b" },
+}, "twice")
+
+-- The old reader-side keys are gone, each pointing at `to` on the writer.
+refused("`inputs` is refused, naming `to`", {
+    { name = "a", def = "a" },
+    { def = "b", inputs = "a" },
+}, "`to = \"<this stage's name>\"`")
+refused("`inputs = false` is refused too", {
+    { def = "a" },
+    { def = "b", inputs = false },
+}, "`inputs` = false")
+refused("`from` is refused, naming `to`", {
+    { name = "a", def = "a" },
+    { def = "b", from = "a" },
+}, "has `from`")
+refused("`map` is refused, naming `to`", {
+    { name = "a", def = "a" },
+    { def = "b", map = { freq = "a" } },
+}, "`to = \"<this stage's name>.<control>\"`")
+
+-- A name that is more than one kind of thing is an error, not a priority.
+refused("a stage and a bus sharing a name are refused", {
+    { name = "h", def = "a", to = "h" },
+    { bus = "h", to = "c" },
+    { name = "c", def = "c" },
+}, "both a stage and a bus")
+refused("two buses with one name are refused", {
+    { name = "w", def = "a", to = "h" },
+    { bus = "h", to = "c" },
+    { bus = "h", to = "c" },
+    { name = "c", def = "c" },
+}, "two buses are called 'h'")
+refused("a bus entry with a def is refused", {
+    { bus = "h", def = "a", to = "c" },
+}, "both `bus` and `def`")
 
 -- The caller's stage tables are theirs. A cue that reuses one per frame would
 -- otherwise carry a stale `in` from the previous chain into the next.
-local reused = { def = "distortStage", args = { dur = 0.5 } }
+local reused = { name = "r", def = "distortStage", args = { dur = 0.5 } }
 sc = chainPool()
-sc_lib.chain(newOut(), { stages = { { def = "noiseSynth" }, reused } })
+sc_lib.chain(newOut(), { stages = { { def = "noiseSynth", to = "r" }, reused } })
 check("chain does not write into the caller's args", reused.args["in"], nil)
+local reusedW = { def = "noiseSynth", to = "r2", args = { dur = 0.5 } }
+sc = chainPool()
+sc_lib.chain(newOut(), { stages = { reusedW, { name = "r2", def = "distortStage" } } })
+check("...nor `out` into a writer's args", reusedW.args["out"], nil)
 
 -- An exhausted pool must cost nothing at all: no group, no stages, and the
 -- links already claimed handed back.
@@ -1128,7 +1237,8 @@ sc = chainPool()
 sc.chain_limit = 1
 local outX = newOut()
 local badGid = sc_lib.chain(outX, {
-    stages = { { def = "a" }, { def = "b" }, { def = "c" } },
+    stages = { { def = "a", to = "b" }, { name = "b", def = "b", to = "c" },
+        { name = "c", def = "c" } },
 })
 check("an exhausted bus pool builds no chain", badGid, nil)
 check("...and emits nothing at all", #outX.msgs, 0)
@@ -1143,8 +1253,8 @@ sc.poolBufferFor = function() return -1, false end
 local outY = newOut()
 local halfGid = sc_lib.chain(outY, {
     stages = {
-        { def = "noiseSynth" },
-        { def = "distortStage",
+        { def = "noiseSynth", to = "dist" },
+        { name = "dist", def = "distortStage",
           args = { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 1, 0 } }) } },
     },
 })
@@ -1162,17 +1272,11 @@ check("...and claims none", sc.chain_next, 0)
 
 check("chain refuses an empty stage list",
     sc_lib.chain(newOut(), { stages = {} }), nil)
-
--- spawnGroup on its own, since a cue may want a group without a chain.
-sc = chainPool()
-local outG = newOut()
-local plainG = sc_lib.spawnGroup(outG, { group = "decode" })
-check("spawnGroup emits /g_new", outG:find("/g_new$") ~= nil, true)
-check("...into the named group", outG:find("/g_new$").args[3], 1602)
-check("...and returns the id", plainG, outG:find("/g_new$").args[1])
+printc = real_printc_refuse
+end
 
 -- ---------------------------------------------------------------------------
-print("\n=== chain map: an earlier bus wired straight onto a control ===")
+print("\n=== chain `to` a control: /n_mapa, and named buses ===")
 -- ---------------------------------------------------------------------------
 
 local function index_of(out, msg)
@@ -1181,97 +1285,201 @@ local function index_of(out, msg)
     end
 end
 
--- map by NAME, two controls on the same stage, each reaching a different
--- earlier stage -- the worked example from the doc comment.
+do
+-- Two controls on the same stage, each driven by a different writer.
 sc = chainPool()
 local outMap = newOut()
 local mapG, mapIds = sc_lib.chain(outMap, {
     stages = {
-        { name = "drv", def = "phraseDriver", args = { dur = 2 } },
-        { name = "freqP", def = "phrase", inputs = "drv" },
-        { name = "ampP", def = "phrase", inputs = "drv" },
-        { def = "sine", inputs = false, map = { freq = "freqP", amp = "ampP" } },
+        { name = "drv", def = "phraseDriver", args = { dur = 2 }, to = { "freqP", "ampP" } },
+        { name = "freqP", def = "phrase", to = "s.freq" },
+        { name = "ampP", def = "phrase", to = "s.amp" },
+        { name = "s", def = "sine" },
     },
 })
-check("a chain with map builds", mapG ~= nil, true)
+check("a chain with map targets builds", mapG ~= nil, true)
 
 local mapSnew = msgs_of(outMap, "/s_new$")
 check("still one /s_new per stage", #mapSnew, 4)
-check("the mapping stage still defaults `in` off `from`, i.e. nothing here",
-    arg_of(mapSnew[4], "in"), nil)
+check("the mapped stage gets no `in`", arg_of(mapSnew[4], "in"), nil)
 
 local mapMapa = msgs_of(outMap, "/n_mapa$")
 check("one /n_mapa per mapped control", #mapMapa, 2)
-check("...naming the mapping stage's node id (amp, sorted first)",
-    mapMapa[1].args[1], mapIds[4])
-check("...the control name (amp, sorted before freq)", mapMapa[1].args[2], "amp")
-check("...the bus of the stage it maps to (ampP)", mapMapa[1].args[3],
-    arg_of(mapSnew[3], "out"))
-check("...and again for freq", mapMapa[2].args[1] .. "/" .. mapMapa[2].args[2],
-    mapIds[4] .. "/freq")
+check("...naming the mapped stage's node id", mapMapa[1].args[1], mapIds[4])
+check("...sorted by control name (amp first)", mapMapa[1].args[2], "amp")
+check("...on ampP's bus", mapMapa[1].args[3], arg_of(mapSnew[3], "out"))
+check("...and freq", mapMapa[2].args[1] .. "/" .. mapMapa[2].args[2], mapIds[4] .. "/freq")
 check("...on freqP's bus", mapMapa[2].args[3], arg_of(mapSnew[2], "out"))
 check("both /n_mapa land after stage 4's /s_new",
     index_of(outMap, mapMapa[1]) > index_of(outMap, mapSnew[4])
         and index_of(outMap, mapMapa[2]) > index_of(outMap, mapSnew[4]), true)
 
--- map by INDEX, and a map-only source (nothing reads it via `in`) still gets
--- an out.
+-- Two controls on one stage from ONE writer: one bus, two /n_mapa, sorted.
 sc = chainPool()
-local outIdx = newOut()
-local idxG, idxIds = sc_lib.chain(outIdx, {
+local outTwo = newOut()
+sc_lib.chain(outTwo, {
     stages = {
-        { def = "phraseDriver" },
-        { def = "sine", inputs = false, map = { freq = 1 } },
+        { def = "phraseDriver", to = { "s.freq", "s.amp" } },
+        { name = "s", def = "sine" },
     },
 })
-check("map by index builds too", idxG ~= nil, true)
-local idxSnew = msgs_of(outIdx, "/s_new$")
-local idxMapa = msgs_of(outIdx, "/n_mapa$")
-check("map by index produces one /n_mapa", #idxMapa, 1)
-check("...node id is the mapping stage's", idxMapa[1].args[1], idxIds[2])
-check("...naming the control", idxMapa[1].args[2], "freq")
-check("map-only source still gets an out", arg_of(idxSnew[1], "out") ~= nil, true)
-check("...and that is the bus /n_mapa points at", idxMapa[1].args[3],
-    arg_of(idxSnew[1], "out"))
-check("the mapping stage reads nothing via `in`", arg_of(idxSnew[2], "in"), nil)
+local twoMapa = msgs_of(outTwo, "/n_mapa$")
+check("one writer onto two controls: two /n_mapa", #twoMapa, 2)
+check("...sorted by control name", twoMapa[1].args[2] .. "," .. twoMapa[2].args[2], "amp,freq")
+check("...from one bus", twoMapa[1].args[3] == twoMapa[2].args[3] and sc.chain_next == 1, true)
 
--- A stage read by both `from` and `map` shares ONE bus.
+-- A writer read by `in` and mapped shares ONE bus.
 sc = chainPool()
 local outBoth = newOut()
 sc_lib.chain(outBoth, {
     stages = {
-        { name = "src", def = "noiseSynth" },
-        { def = "distortStage", inputs = "src" },
-        { def = "sine", inputs = false, map = { freq = "src" } },
+        { def = "noiseSynth", to = { "d", "s.freq" } },
+        { name = "d", def = "distortStage" },
+        { name = "s", def = "sine" },
     },
 })
-check("a stage read by both from and map claims one bus", sc.chain_next, 1)
+check("a writer feeding an input and a map claims one bus", sc.chain_next, 1)
 local bothSnew = msgs_of(outBoth, "/s_new$")
 local bothMapa = msgs_of(outBoth, "/n_mapa$")
-check("...shared with the `from` reader", bothMapa[1].args[3],
-    arg_of(bothSnew[2], "in"))
+check("...shared with the `in` reader", bothMapa[1].args[3], arg_of(bothSnew[2], "in"))
 
--- Every malformed map is refused before anything is claimed, same as a
--- malformed `from`.
-refused("map to a later stage is refused", {
-    { def = "a", inputs = false, map = { freq = 2 } },
-    { name = "b", def = "b" },
+-- Malformed map targets are refused before anything is claimed.
+local map_msgs = {}
+printc = function(_, msg) map_msgs[#map_msgs + 1] = msg end
+local function map_refused(name, stages, pattern)
+    map_msgs = {}
+    sc = chainPool()
+    local out = newOut()
+    local g = sc_lib.chain(out, { stages = stages })
+    check(name, g == nil and #out.msgs == 0 and sc.chain_next == 0, true)
+    check("...and says why", (map_msgs[#map_msgs] or ""):find(pattern, 1, true) ~= nil, true)
+end
+map_refused("a map target on a stage before the writer is refused", {
+    { name = "s", def = "sine" },
+    { def = "a", to = "s.freq" },
+}, "List order is execution order")
+map_refused("a map target on an unknown stage is refused", {
+    { def = "a", to = "nope.freq" },
+    { name = "s", def = "sine" },
+}, "'nope.freq'")
+map_refused("a control in both args and a map target is refused", {
+    { def = "a", to = "s.freq" },
+    { name = "s", def = "sine", args = { freq = 440 } },
+}, "also a key in that stage's own args")
+
+printc = real_printc_refuse
+
+-- --- named buses: three writers, two readers --------------------------------
+sc = chainPool()
+local outB = newOut()
+local busG, busIds = sc_lib.chain(outB, {
+    stages = {
+        { name = "w1", def = "mono", to = "harm" },
+        { name = "w2", def = "mono", to = "harm" },
+        { name = "w3", def = "mono", to = "harm" },
+        { bus = "harm", to = { "x.in2", "y.in2" } },
+        { name = "x", def = "xsynth" },
+        { name = "y", def = "xsynth" },
+    },
 })
-refused("map to an unknown name is refused", {
-    { def = "a" },
-    { def = "b", inputs = false, map = { freq = "nope" } },
+check("a named bus with three writers and two readers builds", busG ~= nil, true)
+local busSnew = msgs_of(outB, "/s_new$")
+check("the bus entry is not a node: one /s_new per stage", #busSnew, 5)
+check("...and has no id", busIds[4], nil)
+check("...but the stage ids are still positions", busIds.x, busIds[5])
+check("all three writers write one bus", arg_of(busSnew[1], "out") ~= nil
+    and arg_of(busSnew[1], "out") == arg_of(busSnew[2], "out")
+    and arg_of(busSnew[2], "out") == arg_of(busSnew[3], "out"), true)
+check("...both readers read it as in2", arg_of(busSnew[4], "in2") == arg_of(busSnew[1], "out")
+    and arg_of(busSnew[5], "in2") == arg_of(busSnew[1], "out"), true)
+check("...and the readers' `in` stays unset", arg_of(busSnew[4], "in"), nil)
+check("...one pooled bus", sc.chain_next, 1)
+
+-- The bus entry's position does not matter: first in the list, last in the list.
+sc = chainPool()
+local outB2 = newOut()
+local busG2 = sc_lib.chain(outB2, {
+    stages = {
+        { bus = "harm", to = "x.in2" },
+        { name = "w1", def = "mono", to = "harm" },
+        { name = "x", def = "xsynth" },
+    },
 })
-refused("map to itself is refused", {
-    { name = "a", def = "a", inputs = false, map = { freq = "a" } },
-})
-refused("a control in both args and map is refused", {
-    { name = "src", def = "noiseSynth" },
-    { def = "sine", inputs = false, args = { freq = 440 }, map = { freq = "src" } },
-})
-refused("a non-table map is refused", {
-    { def = "a" },
-    { def = "b", inputs = false, map = "oops" },
-})
+check("a bus entry's position does not affect ordering", busG2 ~= nil, true)
+
+local bus_msgs = {}
+printc = function(_, msg) bus_msgs[#bus_msgs + 1] = msg end
+local function bus_refused(name, stages, pattern)
+    bus_msgs = {}
+    sc = chainPool()
+    local out = newOut()
+    local g = sc_lib.chain(out, { stages = stages })
+    check(name, g == nil and #out.msgs == 0 and sc.chain_next == 0 and #sc.released == 0, true)
+    check("...and says why", (bus_msgs[#bus_msgs] or ""):find(pattern, 1, true) ~= nil, true)
+end
+bus_refused("a bus nobody writes is refused", {
+    { bus = "harm", to = "x" },
+    { name = "x", def = "a" },
+}, "written by no stage")
+bus_refused("a bus with no `to` is refused", {
+    { name = "w", def = "a", to = "harm" },
+    { bus = "harm" },
+}, "has no `to`")
+bus_refused("a bus targeting a bus is refused", {
+    { name = "w", def = "a", to = "h1" },
+    { bus = "h1", to = "h2" },
+    { bus = "h2", to = "x" },
+    { name = "x", def = "a" },
+}, "reaches stage inputs or controls only")
+bus_refused("a writer after a reader of its bus is refused", {
+    { name = "x", def = "a" },
+    { name = "w", def = "a", to = "harm" },
+    { bus = "harm", to = "x.in2" },
+}, "List order is execution order")
+bus_refused("a list mixing a named bus with a stage is refused", {
+    { name = "w", def = "a", to = { "harm", "x" } },
+    { bus = "harm", to = "x.in2" },
+    { name = "x", def = "a" },
+}, "mixes a named bus")
+bus_refused("two writers into one slot with different lists are refused", {
+    { name = "w1", def = "a", to = "x" },
+    { name = "w2", def = "a", to = { "x", "y" } },
+    { name = "x", def = "a" },
+    { name = "y", def = "a" },
+}, "{ bus =")
+bus_refused("a named bus and a plain writer into one slot are refused", {
+    { name = "w1", def = "a", to = "harm" },
+    { name = "w2", def = "a", to = "x" },
+    { bus = "harm", to = "x" },
+    { name = "x", def = "a" },
+}, "{ bus =")
+bus_refused("two writers onto one control are refused", {
+    { name = "w1", def = "a", to = "x.freq" },
+    { name = "w2", def = "a", to = { "x.freq", "y" } },
+    { name = "x", def = "a" },
+    { name = "y", def = "a" },
+}, "{ bus =")
+
+-- An undeclared name ("hamr") lists the stages, buses and ~sends names.
+bus_refused("a typo'd bus name is refused", {
+    { name = "w", def = "a", to = "hamr" },
+    { bus = "harm", to = "x.in2" },
+    { name = "x", def = "a" },
+}, "'hamr'")
+check("...listing the stages", bus_msgs[#bus_msgs]:find("Stages: w, x", 1, true) ~= nil, true)
+check("...the buses", bus_msgs[#bus_msgs]:find("Buses ({ bus = }): harm", 1, true) ~= nil, true)
+check("...and what ~sends says about the send map", bus_msgs[#bus_msgs]:find("~sends buses:", 1, true) ~= nil, true)
+
+printc = real_printc_refuse
+end
+
+-- spawnGroup on its own, since a cue may want a group without a chain.
+sc = chainPool()
+local outG = newOut()
+local plainG = sc_lib.spawnGroup(outG, { group = "decode" })
+check("spawnGroup emits /g_new", outG:find("/g_new$") ~= nil, true)
+check("...into the named group", outG:find("/g_new$").args[3], 1602)
+check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 
 -- ---------------------------------------------------------------------------
 -- `to = "<~sends destination>"` on a spawn or a chain stage: sets args.out to
@@ -1305,33 +1513,42 @@ local function last_snew(out)
     return snew[#snew].args[1], snew[#snew]
 end
 
+do
 local g1, o1 = send_chain({
-    { name = "src", def = "mono" },
-    { def = "sendDup2", inputs = "src", to = "reverb", args = { amp = 0.25 } },
+    { name = "src", def = "mono", to = "snd" },
+    { name = "snd", def = "sendDup2", to = "reverb", args = { amp = 0.25 } },
 })
 local d1, m1 = last_snew(o1)
 check("to: a sendDup2 stage is built", g1 ~= nil and d1, "sendDup2")
 check("...out is the destination bus", arg_of(m1, "out"), 100)
 check("...amp is the level", arg_of(m1, "amp"), 0.25)
 check("...in is the source's link bus", arg_of(m1, "in"), 200)
+check("...and the send's writer claimed no bus of its own", sc.chain_next, 1)
 
-local _, o2 = send_chain({ { name = "src", def = "stereo" },
-    { def = "send2", inputs = "src", to = "reverb", args = { amp = 1 } } })
+local _, o2 = send_chain({ { name = "src", def = "stereo", to = "snd" },
+    { name = "snd", def = "send2", to = "reverb", args = { amp = 1 } } })
 check("to: send2 reads stereo, out is the bus", arg_of(select(2, last_snew(o2)), "out"), 100)
 
-local _, o3 = send_chain({ { name = "src", def = "wide" },
-    { def = "send4", inputs = "src", to = "bRev", args = { amp = 1 } } })
+local _, o3 = send_chain({ { name = "src", def = "wide", to = "snd" },
+    { name = "snd", def = "send4", to = "bRev", args = { amp = 1 } } })
 check("to: send4 reads the first 4 of a 16ch source", arg_of(select(2, last_snew(o3)), "out"), 110)
 
-local _, o4 = send_chain({ { name = "src", def = "mono" },
-    { def = "pan8", inputs = "src", to = "main", args = { pos = 0.25 } } })
+local _, o4 = send_chain({ { name = "src", def = "mono", to = "pan" },
+    { name = "pan", def = "pan8", to = "main", args = { pos = 0.25 } } })
 local _, m4 = last_snew(o4)
 check("to: a pan body writes its destination bus", arg_of(m4, "out"), 120)
 check("...and keeps its own args", arg_of(m4, "pos"), 0.25)
 
-local keep_stage = { def = "send2", inputs = "src", to = "reverb", args = { amp = 0.5 } }
-send_chain({ { name = "src", def = "stereo" }, keep_stage })
+-- A source writing straight to a send needs no stage in between.
+local _, o4b = send_chain({ { def = "stereo", to = "reverb" } })
+check("to: a source writes a ~sends bus directly", arg_of(select(2, last_snew(o4b)), "out"), 100)
+check("...and claims no chain bus", sc.chain_next, 0)
+
+local keep_stage = { name = "snd", def = "send2", to = "reverb", args = { amp = 0.5 } }
+send_chain({ { name = "src", def = "stereo", to = "snd" }, keep_stage })
 check("chain does not write `out` into the caller's stage args", keep_stage.args.out, nil)
+
+end
 
 local real_printc_send = printc
 local send_warnings = {}
@@ -1343,110 +1560,133 @@ local function send_refused(name, stages, pattern)
     check(name, g == nil and #o.msgs == 0 and #sc.released == 0, true)
     check("...and says why", (send_warnings[#send_warnings] or ""):find(pattern, 1, true) ~= nil, true)
 end
+do
 send_refused("to: width mismatch is refused (send2 -> 4ch dest)",
-    { { name = "src", def = "stereo" }, { def = "send2", inputs = "src", to = "bRev" } },
+    { { def = "send2", to = "bRev" } },
     "writes 2 channels but 'bRev' is 4 wide")
 send_refused("...with the send hint",
-    { { name = "src", def = "stereo" }, { def = "send2", inputs = "src", to = "bRev" } },
+    { { def = "send2", to = "bRev" } },
     "Use send4 for a 4-wide source, sendDup4 for a mono one")
 send_refused("to: sendDup2 -> 8ch dest is refused",
-    { { name = "src", def = "mono" }, { def = "sendDup2", inputs = "src", to = "main" } },
+    { { def = "sendDup2", to = "main" } },
     "sendDup8")
 send_refused("to: a non-send def of the wrong width is refused, no send hint",
-    { { name = "src", def = "mono" }, { def = "stereo", inputs = "src", to = "main" } },
+    { { def = "stereo", to = "main" } },
     "writes 2 channels but 'main' is 8 wide")
 send_refused("to: a def with no `out:` is refused",
-    { { name = "src", def = "mono" }, { def = "mystery", inputs = "src", to = "reverb" } },
+    { { def = "mystery", to = "reverb" } },
     "offers no `out:`, so `to` cannot place it")
 send_refused("to: an unknown destination is refused, listing the known names",
-    { { name = "src", def = "mono" }, { def = "sendDup2", inputs = "src", to = "nowhere" } },
+    { { def = "sendDup2", to = "nowhere" } },
     "reverb, bRev, main, solo")
 send_refused("to together with args.out is refused",
-    { { name = "src", def = "mono" },
-      { def = "sendDup2", inputs = "src", to = "reverb", args = { out = 5 } } },
+    { { def = "sendDup2", to = "reverb", args = { out = 5 } } },
     "both to = 'reverb' and args.out")
-send_refused("to on a stage a later stage reads is refused (its out is the link bus)",
-    { { name = "src", def = "mono", to = "solo" },
-      { def = "sendDup2", inputs = "src", to = "reverb" } },
-    "Drop the `to` and add a send")
-send_refused("...also when the reader maps it rather than reading `from`",
-    { { name = "src", def = "mono", to = "solo" },
-      { def = "sendDup2", inputs = false, to = "reverb", map = { amp = "src" } } },
-    "Drop the `to` and add a send")
+send_refused("to together with args.out is refused for a stage target too",
+    { { def = "mono", to = "x", args = { out = 5 } }, { name = "x", def = "send2" } },
+    "both to = 'x' and args.out")
+send_refused("a list mixing a ~sends bus with a stage is refused",
+    { { name = "src", def = "stereo", to = { "reverb", "snd" } },
+      { name = "snd", def = "send2", to = "reverb" } },
+    "mixes a ~sends bus")
+send_refused("a list of two ~sends buses is refused",
+    { { def = "stereo", to = { "reverb", "reverb" } } },
+    "twice")
+send_refused("...and two different ones",
+    { { def = "mono", to = { "solo", "reverb" } } },
+    "mixes a ~sends bus")
+send_refused("a stage and a ~sends bus sharing a name are refused",
+    { { name = "reverb", def = "mono" } },
+    "both a ~sends bus and a stage")
+send_refused("a ~sends target on a { bus = } entry is refused",
+    { { name = "w", def = "mono", to = "h" },
+      { bus = "h", to = "reverb" } },
+    "reaches stage inputs or controls only")
 send_refused("a bad `to` in a LATER stage still builds nothing (no group, no claims)",
-    { { name = "src", def = "mono" },
-      { def = "sendDup2", inputs = "src", to = "reverb" },
-      { def = "sendDup4", inputs = "src", to = "main" } },
+    { { name = "src", def = "mono", to = { "a", "b" } },
+      { name = "a", def = "sendDup2", to = "reverb" },
+      { name = "b", def = "sendDup4", to = "main" } },
     "stage 3")
 
--- Input width: a reader wider than its source (map.in_widths vs out_widths).
+-- Input width: a reader wider than its writer (map.in_widths vs out_widths).
 send_refused("in: send2 reading a mono source is refused",
-    { { name = "src", def = "mono" }, { def = "send2", inputs = "src", to = "reverb" } },
+    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send2", to = "reverb" } },
     "stage 2 ('send2') reads 2 channels but stage 1 ('mono') writes 1")
 send_refused("...with the send hint",
-    { { name = "src", def = "mono" }, { def = "send2", inputs = "src", to = "reverb" } },
+    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send2", to = "reverb" } },
     "Use sendDup2 for a mono source, send2 for a 2-wide one")
-send_refused("in: the implicit read of the previous stage is checked too",
-    { { def = "stereo" }, { def = "send4", to = "bRev" } },
-    "reads 4 channels but stage 1 ('stereo') writes 2")
-local gw = send_chain({ { name = "src", def = "mono" },
-    { def = "mystery", inputs = "src" } })
-check("in: a def missing from in_widths is not checked", gw ~= nil, true)
-local gn = send_chain({ { name = "src", def = "unlisted" },
-    { def = "send2", inputs = "src", to = "reverb" } })
-check("in: a source missing from out_widths is not checked", gn ~= nil, true)
+send_refused("in: a reader of a named bus is width-checked too",
+    { { name = "w", def = "mono", to = "h" }, { bus = "h", to = "snd" },
+      { name = "snd", def = "send2", to = "reverb" } },
+    "reads 2 channels but stage 1 ('mono') writes 1")
+send_refused("in: writing a slot of a def with no in_widths entry is refused",
+    { { name = "src", def = "mono", to = "m" }, { name = "m", def = "mystery" } },
+    "stage 2 ('mystery') has no input, so 'm.in' does not exist")
+send_refused("in: writing .in on a source is refused",
+    { { name = "src", def = "mono", to = "x.in" }, { name = "x", def = "mono" } },
+    "does not exist")
+send_refused("in: a slot past the receiver's input count is refused",
+    { { name = "src", def = "mono", to = "x.in3" }, { name = "x", def = "xs" } },
+    "has 2 input(s), so 'x.in3' does not exist")
+local gn = send_chain({ { name = "src", def = "unlisted", to = "snd" },
+    { name = "snd", def = "send2", to = "reverb" } })
+check("in: a writer missing from out_widths is not checked", gn ~= nil, true)
 
--- Multi-input: inputs = { a, b } fills in, in2 (xs has in_widths { 1, 2 }).
+-- Multi-input: a -> x.in, b -> x.in2 (xs has in_widths { 1, 2 }).
 local gm, om = send_chain({
-    { name = "a", def = "mono" },
-    { name = "b", def = "stereo" },
-    { name = "x", def = "xs", inputs = { "a", "b" } },
+    { name = "a", def = "mono", to = "x" },
+    { name = "b", def = "stereo", to = "x.in2" },
+    { name = "x", def = "xs" },
 })
 local snew_m = msgs_of(om, "/s_new$")
 local bus_a, bus_b = arg_of(snew_m[1], "out"), arg_of(snew_m[2], "out")
-check("multi: a list `from` builds", gm ~= nil, true)
-check("...in is the first source's bus", arg_of(snew_m[3], "in"), bus_a)
-check("...in2 is the second source's bus", arg_of(snew_m[3], "in2"), bus_b)
+check("multi: writers into in and in2 build", gm ~= nil, true)
+check("...in is the first writer's bus", arg_of(snew_m[3], "in"), bus_a)
+check("...in2 is the second writer's bus", arg_of(snew_m[3], "in2"), bus_b)
 check("...and the two buses differ", bus_a ~= nil and bus_a ~= bus_b, true)
 
-local _, oi = send_chain({
-    { name = "a", def = "mono" }, { name = "b", def = "stereo" },
-    { def = "xs", inputs = { 1, "b" } } })
-local snew_i = msgs_of(oi, "/s_new$")
-check("multi: indices and names mix in one list",
-    arg_of(snew_i[3], "in") == arg_of(snew_i[1], "out")
-        and arg_of(snew_i[3], "in2") == arg_of(snew_i[2], "out"), true)
+-- The named-bus form of the same: a voice into `in`, a shared mix into `in2`.
+local gnb, onb = send_chain({
+    { name = "v", def = "mono", to = "x" },
+    { name = "s1", def = "stereo", to = "harm" },
+    { name = "s2", def = "stereo", to = "harm" },
+    { bus = "harm", to = "x.in2" },
+    { name = "x", def = "xs" },
+})
+local snb = msgs_of(onb, "/s_new$")
+check("multi: a named bus feeds in2", gnb ~= nil and arg_of(snb[4], "in2") == arg_of(snb[2], "out")
+    and arg_of(snb[4], "in") == arg_of(snb[1], "out"), true)
 
-local _, os1 = send_chain({ { name = "a", def = "mono" }, { def = "sendDup2", inputs = "a", to = "reverb" } })
-check("multi: a single-name from still sets only in",
-    arg_of(msgs_of(os1, "/s_new$")[2], "in") ~= nil
-        and arg_of(msgs_of(os1, "/s_new$")[2], "in2"), nil)
-
-send_refused("multi: a source that is not earlier is refused",
-    { { name = "a", def = "mono" }, { def = "xs", inputs = { "a", 3 } },
-      { name = "c", def = "stereo" } },
-    "may only read one BEFORE it")
-send_refused("multi: an unknown name in the list is refused",
-    { { name = "a", def = "mono" }, { def = "xs", inputs = { "a", "nope" } } },
-    "'nope'")
-send_refused("multi: an empty list is refused",
-    { { name = "a", def = "mono" }, { def = "xs", inputs = {} } },
-    "empty `inputs` list")
-send_refused("multi: too few sources for a 2-input def is refused",
-    { { name = "a", def = "mono" }, { def = "xs", inputs = "a" } },
-    "has 2 input(s) but was given 1 source(s)")
-send_refused("multi: too many sources is refused",
-    { { name = "a", def = "mono" }, { name = "b", def = "stereo" },
-      { def = "send2", inputs = { "a", "b" }, to = "reverb" } },
-    "has 1 input(s) but was given 2 source(s)")
+send_refused("multi: an unequal-width pair of writers onto one bus is refused",
+    { { name = "a", def = "mono", to = "h" }, { name = "b", def = "stereo", to = "h" },
+      { bus = "h", to = "x.in2" }, { name = "x", def = "xs" } },
+    "different widths")
 send_refused("multi: a width mismatch on the second input is refused",
-    { { name = "a", def = "mono" }, { name = "b", def = "mono" },
-      { def = "xs", inputs = { "a", "b" } } },
+    { { name = "a", def = "mono", to = "x" }, { name = "b", def = "mono", to = "x.in2" },
+      { name = "x", def = "xs" } },
     "(input in2) reads 2 channels but stage 2 ('mono') writes 1")
+send_refused("multi: a reader before its writer is refused",
+    { { name = "x", def = "xs" }, { name = "a", def = "mono", to = "x" } },
+    "List order is execution order")
 local gf = send_chain({ { def = "xs" } })
-check("multi: a stage reading nothing is not count-checked", gf ~= nil, true)
-local gf2 = send_chain({ { def = "mono" }, { def = "xs", inputs = false } })
-check("...nor with inputs = false", gf2 ~= nil, true)
+check("multi: a stage nothing writes is not checked", gf ~= nil, true)
+local gf2 = send_chain({ { name = "a", def = "stereo", to = "x.in2" },
+    { name = "x", def = "xs" } })
+check("...nor is an unfed `in`", gf2 ~= nil, true)
+
+-- Map targets: from a 1-wide writer only.
+local gmap, omap = send_chain({ { name = "a", def = "mono", to = "x.freq" },
+    { name = "x", def = "mystery" } })
+check("map: a 1-wide writer onto a control builds", gmap ~= nil, true)
+check("...as one /n_mapa", #msgs_of(omap, "/n_mapa$"), 1)
+send_refused("map: a 2-wide writer onto a control is refused",
+    { { name = "a", def = "stereo", to = "x.freq" }, { name = "x", def = "mystery" } },
+    "writes 2 channels, but 'x.freq' is a control map, which takes one")
+send_refused("map: a named bus of 2-wide writers onto a control is refused",
+    { { name = "a", def = "stereo", to = "h" }, { bus = "h", to = "x.freq" },
+      { name = "x", def = "mystery" } },
+    "control map")
+end
 
 -- spawn
 sc = chainPool()

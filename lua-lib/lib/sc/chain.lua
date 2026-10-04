@@ -40,241 +40,433 @@ local function warn_no_chain_pool()
     end
 end
 
---- Works out which stage (or chain bus) each stage READS, and therefore which
---- stages need an output bus at all. Shared by nothing else, but kept apart
---- from `chain` so every way a stage list can be malformed is refused in one
---- place, before a node ID or a bus has been claimed.
+--- Works out every connection in a stage list: which bus each stage writes,
+--- which input slots and controls each stage reads from which bus, and so which
+--- buses must be allocated. Kept apart from `chain` so every way a stage list
+--- can be malformed is refused in one place, before a node ID or a bus has been
+--- claimed.
 ---
---- `inputs` names an EARLIER stage, by its `name` or by its index, OR a chain
---- bus (below); absent means the previous stage (so a plain list is a plain
---- chain); `false` means no input, for a second source inside one group.
---- Restricting a stage source to earlier stages is what makes list order a
---- topological order -- a cycle cannot be written down, and spawning to the tail
---- in list order always puts a reader after what it reads.
+--- Every connection is a BUS, and the WRITER declares it with `to`. A stage-to-
+--- stage `to` is a bus that belongs to the writer; a `{ bus = "name", to = ... }`
+--- entry is the same kind of bus with a name, so several writers can share it.
+--- `to` is a string or a list; a list is always fan-out (every entry gets the
+--- whole output), and an empty list is the same as no `to`. A target is one of:
+---     "stage"          that stage's `in`
+---     "stage.in<k>"    that stage's `in<k>` (`in` is the first)
+---     "stage.control"  any other slot: /n_mapa of that control (1-wide writer)
+---     "name"           a named bus, from a `{ bus = }` entry
+---     "name"           a ~sends bus (the `resolve_to` path)
+--- A name resolves as a stage, a named bus or a ~sends bus; one name that is
+--- more than one of those is refused rather than given a priority. Stage names
+--- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
+--- exist and are refused, naming `to` on the writer.
 ---
---- `inputs` may also be a LIST, `inputs = { "voice", "harm" }`, for a def with
---- several inputs: the first source fills `in`, the second `in2`, and so on.
---- Each entry is a stage name, an index or a chain-bus name. An empty list is
---- refused. The old key `from` is refused, naming `inputs`.
----
---- `map` is the same resolution applied to individual controls instead of the
---- stage's whole audio input: `map = { freq = "freqPhrase" }` resolves
---- "freqPhrase" exactly like `inputs`, marks it as a writer so it gets a pooled
---- bus, and returns the resolved (control, source) pairs for `chain` to turn
---- into `/n_mapa` messages. A control named in both `map` and that stage's own
---- `args` is refused -- ambiguous, since the map would silently override the
---- value.
----
---- `to` always names a BUS, never a stage: a ~sends destination, or a CHAIN
---- BUS. Any `to` that is not a ~sends name is a chain bus, created implicitly;
---- every stage with the same `to` writes (`Out` sums) onto one shared pooled bus
---- that no stage owns, so three voices `to = "harm"` are a chord on it. A chain
---- bus is read by naming it in `inputs` or `map`. Refused: a chain-bus name that
---- is also a stage name; a `to` nothing in the chain reads (and that is not a
---- ~sends name -- a typo); an `inputs`/`map` entry naming neither a stage nor a
---- chain bus; a reader that is not AFTER every writer of the bus it reads.
---- @return table|nil reads, table|nil writes, table|nil maps, table|nil
----         cto -- reads[i] = the LIST of sources stage i reads (each a stage
----         index, or a chain-bus name string; source k feeds control `in` for
----         k = 1, `in<k>` after; nil if it reads nothing), writes[j] = true if
----         anything reads stage j (by `inputs` or by `map`), maps[i] =
----         { {control, src}, ... } sorted by control name, cto[i] = the
----         chain-bus name stage i writes to (nil for a stage with no `to` or a
----         ~sends `to`), cbuses = list of chain-bus names in first-use order.
----         nil (all) after warning.
+--- One writer, one bus: a list may not mix a ~sends bus or a named bus with
+--- anything else, and all of a writer's stage-slot targets share one fresh bus.
+--- Two writers into one slot are allowed only when their whole `to` lists are
+--- identical as sets (they then share a bus and `Out` sums them); otherwise use
+--- a `{ bus = }` entry. Every writer (and every writer into a named bus) must
+--- come BEFORE each stage it reaches, so list order is execution order and a
+--- feedback loop cannot be written down.
+--- @return table|nil plan -- nil after warning. plan.out[i] = bus key stage i
+---         writes (nil if it writes none or writes a ~sends bus), plan.send_to[i]
+---         = the ~sends name stage i writes, plan.ins[i] = { {arg, key}, ... }
+---         (arg is `in` or `in<k>`, sorted), plan.maps[i] = { {control, key}, ... }
+---         sorted by control, plan.keys = every bus key to allocate, links
+---         ("link<first writer>") in list order then named buses ("bus:<name>").
 local function resolve_stage_links(stages)
-    local by_name = {}
-    for i, stage in ipairs(stages) do
-        if stage.name ~= nil then
-            if by_name[stage.name] then
-                printc("red", "[sc.lua] chain: two stages are called '"
-                    .. tostring(stage.name) .. "'. A name is how a later stage "
-                    .. "says which one it reads, so it has to pick one of them.")
-                return nil
-            end
-            by_name[stage.name] = i
-        end
-        if stage.from ~= nil then
-            printc("red", "[sc.lua] chain: stage " .. i .. " has `from`, which "
-                .. "was renamed `inputs`. Use inputs = " .. tostring(
-                    type(stage.from) == "table" and "{ ... }" or stage.from)
-                .. " (same meaning).")
-            return nil
-        end
+    local function refuse(msg)
+        printc("red", "[sc.lua] chain: " .. msg)
     end
 
-    -- A `to` that is not a ~sends name is a chain bus. Found before anything is
-    -- resolved, because `inputs` and `map` may name one.
-    local send_names, send_list = {}, {}
     local send_map = sc_sends.load_send_map()
+    local send_names, send_list = {}, {}
     for _, d in ipairs(send_map and send_map.sends or {}) do
         send_names[d.name] = true
         send_list[#send_list + 1] = d.name
     end
-    local cto, cbus, cbuses = {}, {}, {}
-    for i, stage in ipairs(stages) do
-        local to = stage.to
-        if type(to) == "string" and not send_names[to] then
-            if by_name[to] then
-                printc("red", "[sc.lua] chain: stage " .. i .. " has to = '" .. to
-                    .. "', which is also the name of stage " .. by_name[to]
-                    .. ". `to` names a bus, never a stage, so a chain bus and a "
-                    .. "stage may not share a name -- rename one.")
+
+    -- Entries are stages (nodes) or `{ bus = }` declarations (not nodes).
+    local by_name, by_bus, bus_list, stage_list = {}, {}, {}, {}
+    for i, entry in ipairs(stages) do
+        if entry.bus ~= nil then
+            if entry.def ~= nil then
+                refuse("entry " .. i .. " has both `bus` and `def`. A `{ bus = }` "
+                    .. "entry is not a node; a stage is `{ def = }`.")
                 return nil
             end
-            cto[i] = to
-            if not cbus[to] then
-                cbus[to] = { writers = {} }
-                cbuses[#cbuses + 1] = to
-            end
-            table.insert(cbus[to].writers, i)
-        end
-    end
-
-    -- Shared by `inputs` and `map`: resolve a name/index to a stage index or a
-    -- chain-bus name, or nil with a warning already printed.
-    local function resolve_source(i, raw, what)
-        if type(raw) == "number" then return raw end
-        local src = by_name[raw]
-        if src then return src end
-        if cbus[raw] then return raw end
-        printc("red", "[sc.lua] chain: stage " .. i .. " " .. what .. " '"
-            .. tostring(raw) .. "', which is neither the name of a stage nor a "
-            .. "chain bus (a `to` that is not a ~sends name). Give the stage it "
-            .. "reads a `name = \"...\"`, or check the spelling.")
-        return nil
-    end
-
-    local read_buses = {}              -- chain-bus name -> { reader, ... }
-    local function note_read(r, src)
-        if type(src) == "string" then
-            read_buses[src] = read_buses[src] or {}
-            table.insert(read_buses[src], r)
-        end
-    end
-
-    local reads, writes, maps = {}, {}, {}
-    for i, stage in ipairs(stages) do
-        local inputs = stage.inputs
-        local srcs
-        if inputs == false then
-            srcs = nil                     -- a second source: reads nothing
-        elseif inputs == nil then
-            srcs = (i > 1) and { i - 1 } or nil
-        elseif type(inputs) == "table" then
-            if #inputs < 1 then
-                printc("red", "[sc.lua] chain: stage " .. i .. " has an empty "
-                    .. "`inputs` list. Name the stages it reads, e.g. "
-                    .. "inputs = { \"a\", \"b\" }, or use inputs = false for none.")
+            if type(entry.bus) ~= "string" or entry.bus == "" or entry.bus:find(".", 1, true) then
+                refuse("entry " .. i .. " has bus = " .. tostring(entry.bus)
+                    .. ". A bus name is a non-empty string without a `.`.")
                 return nil
             end
-            srcs = {}
-            for k, raw in ipairs(inputs) do
-                local src = resolve_source(i, raw, "reads")
-                if src == nil then return nil end
-                srcs[k] = src
+            if by_bus[entry.bus] then
+                refuse("two buses are called '" .. entry.bus .. "'.")
+                return nil
             end
+            by_bus[entry.bus] = i
+            bus_list[#bus_list + 1] = entry.bus
         else
-            local src = resolve_source(i, inputs, "reads")
-            if src == nil then return nil end
-            srcs = { src }
-        end
-
-        if srcs ~= nil then
-            for _, src in ipairs(srcs) do
-                if type(src) == "number" then
-                    if src < 1 or src >= i then
-                        printc("red", "[sc.lua] chain: stage " .. i .. " reads stage "
-                            .. tostring(src) .. ". A stage may only read one BEFORE it "
-                            .. "-- that is what makes list order execution order, and "
-                            .. "what makes a feedback loop impossible to write down.")
-                        return nil
-                    end
-                    writes[src] = true
-                end
-                note_read(i, src)
-            end
-            reads[i] = srcs
-        end
-
-        if stage.map ~= nil then
-            if type(stage.map) ~= "table" then
-                printc("red", "[sc.lua] chain: stage " .. i .. "'s map must be "
-                    .. "a table of control = source pairs, e.g. "
-                    .. "{ freq = \"freqPhrase\" }. Got "
-                    .. tostring(type(stage.map)) .. ".")
-                return nil
-            end
-
-            -- Sorted so /n_mapa comes out in a deterministic order regardless
-            -- of Lua's table iteration order.
-            local controls = {}
-            for control in pairs(stage.map) do
-                table.insert(controls, control)
-            end
-            table.sort(controls)
-
-            local stage_maps = {}
-            for _, control in ipairs(controls) do
-                if stage.args and stage.args[control] ~= nil then
-                    printc("red", "[sc.lua] chain: stage " .. i .. " maps '"
-                        .. control .. "', which is also a key in its own args. "
-                        .. "That is ambiguous -- the map would silently "
-                        .. "override the value -- so pick one.")
+            stage_list[#stage_list + 1] = i
+            if entry.name ~= nil then
+                if type(entry.name) ~= "string" or entry.name:find(".", 1, true) then
+                    refuse("stage " .. i .. " is called '" .. tostring(entry.name)
+                        .. "'. A stage name is a string without a `.` (the dot "
+                        .. "splits stage from slot in a `to`).")
                     return nil
                 end
-
-                local map_src = resolve_source(i, stage.map[control], "maps '"
-                    .. control .. "' to")
-                if map_src == nil then return nil end
-                if type(map_src) == "number" then
-                    if map_src < 1 or map_src >= i then
-                        printc("red", "[sc.lua] chain: stage " .. i .. " maps '"
-                            .. control .. "' to stage " .. tostring(map_src)
-                            .. ". A map may only reach a stage BEFORE it -- same "
-                            .. "rule as `inputs`, so a feedback loop cannot be "
-                            .. "written down.")
-                        return nil
-                    end
-                    writes[map_src] = true
+                if by_name[entry.name] then
+                    refuse("two stages are called '" .. entry.name .. "'. A name is "
+                        .. "how a `to` says which one it means, so it has to pick one.")
+                    return nil
                 end
-                note_read(i, map_src)
-                table.insert(stage_maps, { control, map_src })
+                by_name[entry.name] = i
             end
-            maps[i] = stage_maps
         end
-    end
-
-    -- A chain bus nothing reads is a typo ("hamr"), since a real send would
-    -- have matched the ~sends names above.
-    for _, name in ipairs(cbuses) do
-        if not read_buses[name] then
-            printc("red", "[sc.lua] chain: stage " .. cbus[name].writers[1]
-                .. " has to = '" .. name .. "', which is not a ~sends bus and "
-                .. "is not read (by `inputs` or `map`) by any stage in this "
-                .. "chain. Check the spelling. ~sends buses: "
-                .. (send_map and table.concat(send_list, ", ")
-                    or "none -- no sc_send_map.lua, so no send can resolve")
-                .. ".")
+        if entry.from ~= nil then
+            refuse("stage " .. i .. " has `from`, which is gone. Connections are "
+                .. "declared on the WRITER: put `to = \"<this stage's name>\"` on "
+                .. "the stage it reads.")
+            return nil
+        end
+        if entry.inputs ~= nil then
+            refuse("stage " .. i .. " has `inputs`"
+                .. (entry.inputs == false and " = false" or "")
+                .. ", which is gone. Connections are declared on the WRITER: put "
+                .. "`to = \"<this stage's name>\"` (or \"name.in2\") on each stage "
+                .. "it reads. A stage nothing writes `to` reads silence, so there "
+                .. "is nothing to opt out of.")
+            return nil
+        end
+        if entry.map ~= nil then
+            refuse("stage " .. i .. " has `map`, which is gone. Declare it on the "
+                .. "WRITER: put `to = \"<this stage's name>.<control>\"` on the "
+                .. "stage that drives the control.")
             return nil
         end
     end
 
-    -- Every reader of a chain bus runs after everything writing onto it.
-    for name, readers in pairs(read_buses) do
-        for _, r in ipairs(readers) do
-            for _, w in ipairs(cbus[name].writers) do
-                if w >= r then
-                    printc("red", "[sc.lua] chain: stage " .. w .. " writes onto "
-                        .. "chain bus '" .. name .. "', but stage " .. r .. " reads "
-                        .. "that bus BEFORE it and would miss it. Move stage " .. w
-                        .. " above stage " .. r .. ".")
+    for name in pairs(by_name) do
+        if by_bus[name] then
+            refuse("'" .. name .. "' is both a stage and a bus. A `to` could mean "
+                .. "either, so rename one.")
+            return nil
+        end
+    end
+    for name in pairs(send_names) do
+        if by_name[name] or by_bus[name] then
+            refuse("'" .. name .. "' is both a ~sends bus and a "
+                .. (by_name[name] and "stage" or "chain bus")
+                .. " name. A `to` could mean either, so rename one.")
+            return nil
+        end
+    end
+
+    local function undeclared(i, raw)
+        local stage_names = {}
+        for _, j in ipairs(stage_list) do
+            if stages[j].name then stage_names[#stage_names + 1] = stages[j].name end
+        end
+        refuse("entry " .. i .. " has to = '" .. raw .. "', which is not declared. "
+            .. "Stages: " .. (#stage_names > 0 and table.concat(stage_names, ", ") or "none")
+            .. ". Buses ({ bus = }): " .. (#bus_list > 0 and table.concat(bus_list, ", ") or "none")
+            .. ". ~sends buses: " .. (send_map and table.concat(send_list, ", ")
+                or "none -- no sc_send_map.lua, so no send can resolve")
+            .. ". Check the spelling.")
+    end
+
+    -- One `to` entry -> { kind = "in"|"map"|"bus"|"send", canon = ... }, or nil
+    -- after a warning.
+    local function resolve_target(i, raw)
+        local sname, slot = raw, nil
+        if raw:find(".", 1, true) then
+            sname, slot = raw:match("^([^.]+)%.([^.]+)$")
+            if not sname then
+                refuse("entry " .. i .. " has to = '" .. raw .. "', which is not "
+                    .. "'stage' or 'stage.slot'.")
+                return nil
+            end
+        end
+        local j = by_name[sname]
+        if j then
+            slot = slot or "in"
+            if slot == "in" or slot:match("^in%d+$") then
+                local k = (slot == "in") and 1 or tonumber(slot:sub(3))
+                if k == 1 and slot ~= "in" or k < 1 then
+                    refuse("entry " .. i .. " has to = '" .. raw .. "'. The first "
+                        .. "input is `in`; later ones are `in2`, `in3`, ...")
+                    return nil
+                end
+                return { kind = "in", stage = j, k = k, arg = slot,
+                         canon = sname .. "." .. slot }
+            end
+            return { kind = "map", stage = j, control = slot,
+                     canon = sname .. "." .. slot }
+        end
+        if slot then
+            if by_bus[sname] or send_names[sname] then
+                refuse("entry " .. i .. " has to = '" .. raw .. "', but '" .. sname
+                    .. "' is a bus, not a stage. Only a stage has slots.")
+            else
+                undeclared(i, raw)
+            end
+            return nil
+        end
+        if by_bus[sname] then
+            return { kind = "bus", name = sname, canon = "bus:" .. sname }
+        end
+        if send_names[sname] then
+            return { kind = "send", name = sname, canon = "send:" .. sname }
+        end
+        undeclared(i, raw)
+        return nil
+    end
+
+    -- Every entry's targets, and what each writer's list is allowed to hold.
+    local targets, send_to = {}, {}
+    local groups, group_list = {}, {}       -- set key -> conn; conns in first-writer order
+    local named = {}                        -- bus name -> conn
+    for _, name in ipairs(bus_list) do
+        named[name] = { key = "bus:" .. name, label = "bus '" .. name .. "'",
+                        writers = {}, name = name }
+    end
+
+    for i, entry in ipairs(stages) do
+        local to = entry.to
+        if type(to) == "table" and #to == 0 then to = nil end   -- an empty list is no `to`
+        if to == nil then
+            if entry.bus ~= nil then
+                refuse("bus '" .. entry.bus .. "' has no `to`, so nothing reads it.")
+                return nil
+            end
+            goto continue
+        end
+        local list
+        if type(to) == "string" then
+            list = { to }
+        elseif type(to) == "table" then
+            list = to
+        else
+            refuse("entry " .. i .. " has a malformed `to`. It is a "
+                .. "string or a list of strings.")
+            return nil
+        end
+        do
+            local seen, res = {}, {}
+            for _, raw in ipairs(list) do
+                if type(raw) ~= "string" then
+                    refuse("entry " .. i .. " has a `to` entry that is not a string ("
+                        .. type(raw) .. ").")
+                    return nil
+                end
+                local t = resolve_target(i, raw)
+                if not t then return nil end
+                if seen[t.canon] then
+                    refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`.")
+                    return nil
+                end
+                seen[t.canon] = true
+                res[#res + 1] = t
+            end
+            targets[i] = res
+
+            local desc = (type(to) == "string") and to or table.concat(list, ", ")
+            local n_send, n_bus, n_slot = 0, 0, 0
+            for _, t in ipairs(res) do
+                if t.kind == "send" then n_send = n_send + 1
+                elseif t.kind == "bus" then n_bus = n_bus + 1
+                else n_slot = n_slot + 1 end
+            end
+
+            if entry.bus ~= nil then
+                if n_send > 0 or n_bus > 0 then
+                    refuse("bus '" .. entry.bus .. "' has to = " .. desc .. ". A bus "
+                        .. "reaches stage inputs or controls only; route a mix to a "
+                        .. "send or another bus through a stage (send<W>).")
+                    return nil
+                end
+                named[entry.bus].targets = res
+            else
+                if entry.args and entry.args.out ~= nil then
+                    refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
+                        .. "to = '" .. desc .. "' and args.out -- pick one.")
+                    return nil
+                end
+                if n_send > 0 or n_bus > 0 then
+                    if #res > 1 then
+                        refuse("stage " .. i .. " has to = { " .. desc .. " }, which "
+                            .. "mixes a " .. (n_send > 0 and "~sends bus" or "named bus")
+                            .. " with other targets. A stage has one `out`, so a "
+                            .. "~sends or named bus must be its only target.")
+                        return nil
+                    end
+                    if n_send > 0 then
+                        send_to[i] = res[1].name
+                    else
+                        table.insert(named[res[1].name].writers, i)
+                    end
+                else
+                    local canons = {}
+                    for _, t in ipairs(res) do canons[#canons + 1] = t.canon end
+                    table.sort(canons)
+                    local setkey = table.concat(canons, "|")
+                    local g = groups[setkey]
+                    if not g then
+                        g = { key = "link" .. i, label = "stage " .. i, writers = {},
+                              targets = res }
+                        groups[setkey] = g
+                        group_list[#group_list + 1] = g
+                    end
+                    table.insert(g.writers, i)
+                end
+            end
+        end
+        ::continue::
+    end
+
+    local conns = {}
+    for _, g in ipairs(group_list) do conns[#conns + 1] = g end
+    for _, name in ipairs(bus_list) do
+        local c = named[name]
+        if not c.targets then
+            refuse("bus '" .. name .. "' has no `to`, so nothing reads it.")
+            return nil
+        end
+        if #c.writers < 1 then
+            refuse("bus '" .. name .. "' is written by no stage. Check the spelling "
+                .. "of the `to` that should name it.")
+            return nil
+        end
+        conns[#conns + 1] = c
+    end
+
+    local out_w = send_map and send_map.out_widths or {}
+    local in_w = send_map and send_map.in_widths or nil
+    local function in_widths_of(j)
+        local rws = in_w and in_w[stages[j].def]
+        if type(rws) == "number" then rws = { rws } end
+        return rws
+    end
+
+    local fed = {}                          -- receiver slot -> conn
+    for _, c in ipairs(conns) do
+        -- One bus per receiver slot.
+        for _, t in ipairs(c.targets) do
+            local other = fed[t.canon]
+            if other and other ~= c then
+                refuse(other.label .. " and " .. c.label .. " both write into '"
+                    .. t.canon .. "' but not with identical `to` lists, so one "
+                    .. "would silently add onto the other. Give them a shared "
+                    .. "`{ bus = \"name\", to = { ... } }` entry and `to` it from "
+                    .. "each.")
+                return nil
+            end
+            fed[t.canon] = c
+            if t.kind == "map" then
+                local a = stages[t.stage].args
+                if a and a[t.control] ~= nil then
+                    refuse("'" .. t.canon .. "' is mapped, and '" .. t.control
+                        .. "' is also a key in that stage's own args. That is "
+                        .. "ambiguous -- the map would silently override the "
+                        .. "value -- so pick one.")
                     return nil
                 end
             end
         end
+
+        -- A bus carries one width: its writers must agree.
+        local bus_w
+        for _, w in ipairs(c.writers) do
+            local ww = out_w[stages[w].def]
+            if ww then
+                if bus_w and bus_w ~= ww then
+                    refuse(c.label .. " is written by stages of different widths ("
+                        .. bus_w .. " and " .. ww .. " channels). Every writer onto "
+                        .. "one bus must write the same width.")
+                    return nil
+                end
+                bus_w = ww
+            end
+        end
+
+        for _, t in ipairs(c.targets) do
+            local r = t.stage
+            -- Ordering: list order is execution order.
+            for _, w in ipairs(c.writers) do
+                if w >= r then
+                    refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
+                        .. "stage " .. r .. " comes BEFORE it (or is it) and would "
+                        .. "miss it. List order is execution order, so a feedback "
+                        .. "loop cannot be written down: move stage " .. w
+                        .. " above stage " .. r .. ".")
+                    return nil
+                end
+            end
+
+            if t.kind == "map" then
+                -- /n_mapa maps one channel.
+                for _, w in ipairs(c.writers) do
+                    local ww = out_w[stages[w].def]
+                    if ww and ww ~= 1 then
+                        refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
+                            .. "') writes " .. ww .. " channels, but '" .. t.canon
+                            .. "' is a control map, which takes one. Map from a "
+                            .. "1-wide stage.")
+                        return nil
+                    end
+                end
+            elseif in_w then
+                -- A slot the receiver does not have would read nothing, forever.
+                local rws = in_widths_of(r)
+                if not rws or t.k > #rws then
+                    refuse("stage " .. r .. " ('" .. tostring(stages[r].def) .. "') "
+                        .. (rws and ("has " .. #rws .. " input(s)") or "has no input")
+                        .. ", so '" .. t.canon .. "' does not exist.")
+                    return nil
+                end
+                -- A reader WIDER than its writer reads channels nothing writes;
+                -- narrower is fine (send4 takes the first 4 of a 16ch source).
+                local rw = rws[t.k]
+                for _, w in ipairs(c.writers) do
+                    local sw = out_w[stages[w].def]
+                    if rw and sw and rw > sw then
+                        local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
+                        local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
+                            .. "')" .. inname .. " reads " .. rw .. " channels but stage "
+                            .. w .. " ('" .. tostring(stages[w].def) .. "') writes " .. sw .. "."
+                        local sw_w = type(stages[r].def) == "string"
+                            and stages[r].def:match("^send%a*(%d+)$")
+                        if sw_w then
+                            msg = msg .. " Use sendDup" .. sw_w .. " for a mono source, send"
+                                .. sw_w .. " for a " .. sw_w .. "-wide one."
+                        end
+                        refuse(msg)
+                        return nil
+                    end
+                end
+            end
+        end
     end
-    return reads, writes, maps, cto, cbuses
+
+    local plan = { out = {}, send_to = send_to, ins = {}, maps = {}, keys = {} }
+    for _, c in ipairs(conns) do
+        plan.keys[#plan.keys + 1] = c.key
+        for _, w in ipairs(c.writers) do plan.out[w] = c.key end
+        for _, t in ipairs(c.targets) do
+            if t.kind == "in" then
+                plan.ins[t.stage] = plan.ins[t.stage] or {}
+                table.insert(plan.ins[t.stage], { t.arg, c.key })
+            else
+                plan.maps[t.stage] = plan.maps[t.stage] or {}
+                table.insert(plan.maps[t.stage], { t.control, c.key })
+            end
+        end
+    end
+    -- Sorted so the messages come out in a deterministic order regardless of
+    -- Lua's table iteration order.
+    for _, l in pairs(plan.ins) do table.sort(l, function(a, b) return a[1] < b[1] end) end
+    for _, l in pairs(plan.maps) do table.sort(l, function(a, b) return a[1] < b[1] end) end
+    return plan
 end
 
 --- Assembles several synths into one logical unit: source -> distortion ->
@@ -293,21 +485,53 @@ end
 --- the pool the boot script declared (~chainBusPool, sent as /sc/chainBusPool);
 --- every stage's `\link chans:` must match its width.
 ---
---- NOT ONLY A LINE. `inputs` lets a stage name which earlier stage it reads, so
---- one source can feed several effects in parallel -- and that costs ONE bus,
---- not one per reader, because `In.ar` does not consume a bus:
+--- EVERY CONNECTION IS A BUS, AND THE WRITER DECLARES IT. A stage's `to` says
+--- where its output goes; the stage it names reads that bus through its `in`
+--- control. A stage-to-stage `to` uses an unnamed bus that belongs to the writer.
+--- A named bus (`{ bus = "harm", to = { ... } }`) is the very same kind of bus
+--- with a name, so several writers can share it -- it is not a special
+--- mechanism, just a shared one. One writer feeding several readers costs ONE
+--- bus, not one per reader, because `In.ar` does not consume a bus:
 ---
 ---     stages = {
----         { name = "src", def = "noiseSynth" },
----         { def = "distortStage", inputs = "src" },   -- both read \
----         { def = "distortStage", inputs = "src" },   -- ...the same bus
+---         { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
+---         { name = "d1",  def = "distortStage" },                      -- both read
+---         { name = "d2",  def = "distortStage" },                      -- ...one bus
+---     }
+---
+--- A `to` list is always fan-out; nothing in it is positional. A stage with no
+--- `to` leaves its `out` at -1 (silence), and a stage nothing writes to reads
+--- silence: there is no "previous stage" default.
+---
+--- MULTI-INPUT: the autotune chord chain. `voice` feeds three readers, a
+--- tracker feeds a quantizer that fans out to three taps, each tap MAPS onto a
+--- saw's `freq`, the three saws share the named bus `harm`, and `harm` is the
+--- second input (`in2`) of both the cross-synth and the vocoder, whose first
+--- input (`in`) is the voice:
+---
+---     stages = {
+---         { name = "voice", def = "bufPlayer",  to = { "track", "xsynth", "vocoder" } },
+---         { name = "track", def = "pitchTrack", to = "quant" },
+---         { name = "quant", def = "pitchQuantizeBuf", to = { "tap1", "tap2", "tap3" } },
+---         { name = "tap1",  def = "bufTap", to = "saw1.freq", args = { index = 0 } },
+---         { name = "tap2",  def = "bufTap", to = "saw2.freq", args = { index = 1 } },
+---         { name = "tap3",  def = "bufTap", to = "saw3.freq", args = { index = 2 } },
+---         { name = "saw1",  def = "sawtooth", to = "harm" },
+---         { name = "saw2",  def = "sawtooth", to = "harm" },
+---         { name = "saw3",  def = "sawtooth", to = "harm" },
+---         { bus  = "harm",  to = { "xsynth.in2", "vocoder.in2" } },
+---         { name = "xsynth",  def = "weightedCrossSynth", to = "xpan" },
+---         { name = "vocoder", def = "moogVocoder",        to = "vpan" },
+---         { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
+---         { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
 ---     }
 ---
 --- The wiring convention is two control names, and it is why nothing here needs
 --- to know anything about a particular def: the writer's `out` (built by
---- ~synthOutputWrapper for an `out:` or `link:` offer) and the reader's `in` (built by
---- ~synthInputWrapper for a numeric `in:`). A stage that names its own
---- controls opts out of `chain` and wires them by hand.
+--- ~synthOutputWrapper for an `out:` or `link:` offer) and the reader's `in`
+--- (`in2`, ... for a def with several inputs; built by ~synthInputWrapper for a
+--- numeric `in:`). A stage that names its own controls opts out of `chain` and
+--- wires them by hand.
 ---
 --- A source's own renderings still play. `chain` never touches a level -- those
 --- are the cue's, per the rule that an instrument's choices stay at the call
@@ -315,73 +539,63 @@ end
 --- and `chainOut` a level is parallel dry/wet, not a series insert. Zero the
 --- source's own slot for a true insert.
 ---
---- `map` connects an earlier stage's link bus to a plain control via
---- `/n_mapa` (audio-rate; the bus's channel 0), instead of that control
---- reading a constant or its own buffer -- for a control a def was not
---- written to read through `in`. A later `/n_set` of that control UNMAPS it
---- (scsynth resets the mapping when a control is set directly): a feature,
---- since a cue can always take a param back with a plain set, and a trap,
---- since it silently disconnects a phrase that was supposed to keep driving
---- it. And a stage with `map` still defaults to reading the PREVIOUS stage
---- through `in`, same as any other stage -- a stage with no link input at all
---- needs its own `inputs = false`:
----
----     stages = {
----         { name = "drv",  def = "phraseDriver", args = { dur = 2 } },
----         { name = "freqP", def = "phrase", inputs = "drv", args = { val = sc_lib.param{...} } },
----         { name = "ampP",  def = "phrase", inputs = "drv", args = { val = sc_lib.param{...} } },
----         { def = "sine", inputs = false, map = { freq = "freqP", amp = "ampP" } },
----     }
+--- A map target, `to = "saw1.freq"`, connects the writer's bus to a plain
+--- control via `/n_mapa` (audio-rate; the bus's channel 0), instead of that
+--- control reading a constant or its own buffer -- for a control a def was not
+--- written to read through `in`. The writer must be 1 wide. A later `/n_set` of
+--- that control UNMAPS it (scsynth resets the mapping when a control is set
+--- directly): a feature, since a cue can always take a param back with a plain
+--- set, and a trap, since it silently disconnects a phrase that was supposed to
+--- keep driving it.
 -- @param output (userdata) MapOSC bundle
 -- @param cfg (table)
---    - stages (array, required): per stage,
---         { def=, args=, name=, inputs=, map=, to= }.
---         `name` (string, optional) is how a later stage refers to this one.
---         `inputs` (string|int|table|false, optional) names the EARLIER stage (or
---         chain bus, see `to`) this one reads; absent = the previous stage, `false` = nothing (a second
---         source inside the same group). A table lists one source per input of
---         a multi-input def: source 1 fills `in`, source 2 `in2`, and so on,
---         and EACH entry must be earlier:
---             { def = "xsynth", inputs = { "voice", "harm" } }
---         An empty list is refused. So is a list (or single name) that gives a
---         def with the send map's input list too few or too many sources, since
---         an unfed `in2` would read silence. A stage that reads nothing
---         (`inputs = false`, or stage 1) is not checked.
---         `map` (table, optional): { control = source, ... } -- wires an
---         EARLIER stage's link bus straight onto a control via `/n_mapa`,
---         resolved the same way as `inputs` (stage name or index, which must be
---         earlier, or a chain-bus name).
---         A control named in both `map` and `args` is refused.
---         `to` (string, optional) always names a BUS, never a stage: a ~sends
---         destination (the stage writes its `out` there, checked against the
---         def's `out:` width), or a CHAIN BUS -- any `to` that is not a ~sends
---         name, created implicitly. Every stage with the same `to` sums onto one
---         pooled bus that no stage owns; a later stage reads it by naming it in
---         `inputs` (or `map`):
---             { name = "v1", def = "sine", inputs = false, to = "harm" }
---             { name = "v2", def = "sine", inputs = false, to = "harm" }
---             { def = "vocoder", inputs = { "voice", "harm" } }   -- hears both
---         Every writer must come BEFORE every reader of the bus; a chain-bus
---         name may not also be a stage name; a `to` that is neither a ~sends
---         name nor read by any stage is refused (a typo). A stage that a later
---         stage reads writes its own link bus, so it cannot also have `to`.
---         Sends and pan bodies are ordinary stages:
---             { def = "send2", inputs = "src", to = "reverbSend", args = { amp = 0.3 } }
---             { def = "renderVbapMain", inputs = "src", to = "main", args = { pos = 0.25 } }
---         A bad `to`, or `to` plus args.out, refuses the whole chain.
---         So does a stage that reads more channels than its source writes
---         (send map in_widths vs out_widths, checked per input); reading
---         fewer is fine.
+--    - stages (array, required): per entry, either a stage
+--         { def=, args=, name=, to= } or a named bus { bus=, to= }.
+--         `name` (string, optional, no `.`) is how a `to` refers to the stage.
+--         `to` (string | list of strings, optional) is where the stage's output
+--         goes; a list is always fan-out. Each entry is one of:
+--             "quant"        that stage's `in`
+--             "xsynth.in2"   that stage's `in2` (any `in<k>`; the first is `in`)
+--             "saw1.freq"    /n_mapa onto that control (writer must be 1 wide)
+--             "harm"         a named bus, declared by a `{ bus = "harm" }` entry
+--             "ambi"         a ~sends bus: the stage's `out` is written there,
+--                            checked against the def's `out:` width
+--         A name resolves as a stage, then a named bus, then a ~sends bus; one
+--         name that is two of those is refused, and so is a name that is none
+--         (the error lists the stages, buses and ~sends names).
+--         A stage with no `to` writes nothing (`out` stays -1).
+--         One writer, one bus: a ~sends bus or a named bus must be the only
+--         entry in a list; the rest of a list share one fresh bus. Two writers
+--         into the same slot are refused unless their `to` lists are identical
+--         as sets (they then share a bus and sum); use a named bus otherwise:
+--             { name = "v1", def = "sine", to = "harm" }
+--             { name = "v2", def = "sine", to = "harm" }
+--             { bus = "harm", to = { "vocoder.in2" } }   -- a bus has `to` too
+--         A bus's `to` reaches stage inputs and controls only (a send goes
+--         through a send<W> stage); a bus nothing writes, or with no `to`, is
+--         refused. Its position in the list does not matter.
+--         Every writer must come BEFORE each stage it reaches (list order is
+--         execution order, so feedback cannot be written down). Writing a slot
+--         the receiver does not have (send map in_widths: `in3` on a two-input
+--         def, `.in` on a source) is refused, and so is a reader wider than its
+--         writer (narrower is fine).
+--         `inputs`, `from` and `map` no longer exist; each is refused, naming
+--         the `to` that replaces it on the writer.
+--         `to` together with args.out, or a bad ~sends `to`, refuses the whole
+--         chain. Sends and pan bodies are ordinary stages:
+--             { name = "src", def = "mono", to = { "snd", "pan" } }
+--             { name = "snd", def = "send2", to = "reverbSend", args = { amp = 0.3 } }
+--             { name = "pan", def = "renderVbapMain", to = "main", args = { pos = 0.25 } }
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
 --         whole chain. A key already running is refused.
 --    - group / before / after / action: where the chain's GROUP lands, exactly
 --         as on spawn. Defaults to the voice group.
 -- @return group_id (int), stage_ids (table) -- indexed by position AND by any
----        `name` a stage was given. nil if the chain could not be built (a
----        malformed stage list, an exhausted bus pool, an unresolvable
----        placement, a stage whose buffers could not be served); nothing is
----        left half-spawned in any of those cases.
+---        `name` a stage was given (a `{ bus = }` entry has no id). nil if the
+---        chain could not be built (a malformed stage list, an exhausted bus
+---        pool, an unresolvable placement, a stage whose buffers could not be
+---        served); nothing is left half-spawned in any of those cases.
 
 function M.chain(output, cfg)
     cfg = cfg or {}
@@ -406,68 +620,19 @@ function M.chain(output, cfg)
     end
 
     -- Refused before anything is claimed, so a typo costs nothing to recover.
-    local reads, writes, maps, cto, cbuses = resolve_stage_links(stages)
-    if not reads then return nil end
+    -- Wiring, ordering and width checks all live there.
+    local plan = resolve_stage_links(stages)
+    if not plan then return nil end
 
-    -- `to` resolved for every stage before anything is claimed: one bad
-    -- destination refuses the whole chain.
-    -- A stage another stage reads writes to its private link bus, and a def
-    -- has ONE `out` -- so `to` on it would be dropped without a sound. A ~sends
-    -- bus is a shared mix, so the reader cannot take it from there either.
+    -- A ~sends `to` resolved for every writer before anything is claimed: one
+    -- bad destination refuses the whole chain.
     local to_out = {}
     for i, stage in ipairs(stages) do
-        if cto[i] and not writes[i] then goto continue end   -- a chain bus, not a send
-        if stage.to ~= nil and writes[i] then
-            printc("red", "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stage.def)
-                .. "') has to = '" .. tostring(stage.to) .. "' but a later stage reads "
-                .. "it, so its `out` is the link bus. Drop the `to` and add a send: "
-                .. "{ def = \"send<W>\", inputs = \"" .. tostring(stage.name or i)
-                .. "\", to = \"" .. tostring(stage.to) .. "\", args = { amp = 1 } }.")
-            return nil
-        end
-        local ok, bus = resolve_to("chain: stage " .. i, stage.def, stage.to, stage.args)
-        if not ok then return nil end
-        to_out[i] = bus
-        ::continue::
-    end
-
-    -- A reader WIDER than its source reads channels nothing writes; narrower is
-    -- fine (send4 takes the first 4 of a 16ch source). Widths come from the send
-    -- map; a def missing from it, or no map at all, is not checked. in_widths is
-    -- one width per input (`in`, `in2`, ...), and source k feeds input k.
-    local map = sc_sends.load_send_map()
-    if map then
-        local out_w, in_w = map.out_widths or {}, map.in_widths or {}
-        for i = 1, #stages do
-            local srcs = reads[i]
-            local rws = in_w[stages[i].def]
-            if type(rws) == "number" then rws = { rws } end
-            if rws and srcs then
-                if #rws ~= #srcs then
-                    printc("red", "[sc.lua] chain: stage " .. i .. " ('"
-                        .. tostring(stages[i].def) .. "') has " .. #rws
-                        .. " input(s) but was given " .. #srcs .. " source(s). "
-                        .. "Every input needs a source, or the extra ones read "
-                        .. "silence: name one per input, e.g. inputs = { \"a\", \"b\" }.")
-                    return nil
-                end
-                for k, src in ipairs(srcs) do
-                    local rw, sw = rws[k], type(src) == "number" and out_w[stages[src].def] or nil
-                    if rw and sw and rw > sw then
-                        local inname = (k >= 2) and (" (input in" .. k .. ")") or ""
-                        local msg = "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stages[i].def)
-                            .. "')" .. inname .. " reads " .. rw .. " channels but stage " .. src .. " ('"
-                            .. tostring(stages[src].def) .. "') writes " .. sw .. "."
-                        local w = type(stages[i].def) == "string" and stages[i].def:match("^send%a*(%d+)$")
-                        if w then
-                            msg = msg .. " Use sendDup" .. w .. " for a mono source, send"
-                                .. w .. " for a " .. w .. "-wide one."
-                        end
-                        printc("red", msg)
-                        return nil
-                    end
-                end
-            end
+        local dest = plan.send_to[i]
+        if dest then
+            local ok, bus = resolve_to("chain: stage " .. i, stage.def, dest, stage.args)
+            if not ok then return nil end
+            to_out[i] = bus
         end
     end
 
@@ -494,39 +659,27 @@ function M.chain(output, cfg)
         if cfg.key then sc:clearPersistentID(cfg.key) end
     end
 
-    -- ONE BUS PER WRITER, not one per adjacent pair. A stage read by three
-    -- others feeds all three off the one bus; a stage nothing reads (the end of
-    -- a line, or a parallel leaf) needs none and gets no `out` from here -- a
-    -- stage's `out` is its destination bus when it has a `to`.
+    -- ONE BUS PER WRITER GROUP, not one per adjacent pair: writers whose `to`
+    -- lists are identical share one, and so does every writer onto a named bus.
+    -- A stage nothing reads (the end of a line, or a parallel leaf) needs none
+    -- and gets no `out` from here -- a stage's `out` is its destination bus
+    -- when it has a `to`.
     local bus_of = {}
-    for i = 1, #stages do
-        if writes[i] then
-            local bus = sc:poolChainBusFor(group_id, "link" .. i)
-            if not bus or bus < 0 then
-                -- Hands back whatever earlier links already claimed, plus the
-                -- ID. The manager warns too, but only ONCE per process, so by
-                -- the second attempt its message has scrolled away and `chain`
-                -- returning nil is the only symptom left -- which reads as the
-                -- cue being wrong rather than the server never having said how
-                -- wide its bus pool is. Said here once per module load, i.e.
-                -- once per cue reload, which is the rate you actually want.
-                warn_no_chain_pool()
-                release()
-                return nil
-            end
-            bus_of[i] = bus
-        end
-    end
-
-    -- One bus per distinct chain-bus name, shared by every writer and reader.
-    for _, name in ipairs(cbuses) do
-        local bus = sc:poolChainBusFor(group_id, "bus:" .. name)
+    for _, key in ipairs(plan.keys) do
+        local bus = sc:poolChainBusFor(group_id, key)
         if not bus or bus < 0 then
+            -- Hands back whatever earlier links already claimed, plus the
+            -- ID. The manager warns too, but only ONCE per process, so by
+            -- the second attempt its message has scrolled away and `chain`
+            -- returning nil is the only symptom left -- which reads as the
+            -- cue being wrong rather than the server never having said how
+            -- wide its bus pool is. Said here once per module load, i.e.
+            -- once per cue reload, which is the rate you actually want.
             warn_no_chain_pool()
             release()
             return nil
         end
-        bus_of[name] = bus
+        bus_of[key] = bus
     end
 
     if not sc_nodes.spawnGroup(output, {
@@ -542,7 +695,9 @@ function M.chain(output, cfg)
 
     local ids = {}
     for i, stage in ipairs(stages) do
-        -- A shallow copy: `chain` adds two controls and the caller's table is
+        if stage.bus ~= nil then goto continue end   -- a named bus is not a node
+
+        -- A shallow copy: `chain` adds controls and the caller's table is
         -- theirs, not ours -- a cue that reuses one stage table per frame would
         -- otherwise accumulate a stale `in` from the previous chain.
         -- pairs covers the array part too, which is where a spliced
@@ -550,12 +705,9 @@ function M.chain(output, cfg)
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
         if to_out[i] then args.out = to_out[i] end
-        if bus_of[i] then args.out = bus_of[i] end
-        if cto[i] then args.out = bus_of[cto[i]] end
-        if reads[i] then
-            for k, src in ipairs(reads[i]) do
-                args[k == 1 and "in" or ("in" .. k)] = bus_of[src]
-            end
+        if plan.out[i] then args.out = bus_of[plan.out[i]] end
+        for _, pair in ipairs(plan.ins[i] or {}) do
+            args[pair[1]] = bus_of[pair[2]]
         end
 
         ids[i] = sc_nodes.spawn(output, {
@@ -576,14 +728,12 @@ function M.chain(output, cfg)
 
         -- One /n_mapa per mapped control, right after this stage's /s_new so
         -- the mapping lands in the same block the synth is created in.
-        if maps[i] then
-            for _, pair in ipairs(maps[i]) do
-                local control, src = pair[1], pair[2]
-                output:add(prefix("/n_mapa"), ids[i], control, bus_of[src])
-            end
+        for _, pair in ipairs(plan.maps[i] or {}) do
+            output:add(prefix("/n_mapa"), ids[i], pair[1], bus_of[pair[2]])
         end
 
         if stage.name then ids[stage.name] = ids[i] end
+        ::continue::
     end
 
     return group_id, ids
