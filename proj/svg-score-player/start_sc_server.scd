@@ -69,7 +69,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 ~nOuts = 8;
 
 ~hardware = (
-    out: [ ( from: \mainOut, startCh: 0 ) ],       // -> outs 0..7
+    out: [ ( readsBus: \mainOut, startCh: 0 ) ],       // -> outs 0..7
     in:  [ ( to:   \liveIn,  startCh: 0 ) ]        // ins 0..1 ->
 );
 
@@ -108,9 +108,9 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \delaySend2,       chans: 2 ),
     ( name: \example_fx1,      chans: 2 ),
     ( name: \example_fx2,      chans: 2 ),
-    ( name: \lpMoog,           chans: 2 ),
-    ( name: \biquad,           chans: 2 ),
-    ( name: \graphicEQ,        chans: 2 ),
+    ( name: \lpMoogSend,       chans: 2 ),
+    ( name: \biquadSend,       chans: 2 ),
+    ( name: \graphicEQSend,    chans: 2 ),
     ( name: \liveIn,           chans: 2 )
 ];
 
@@ -214,7 +214,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // ~synthDefs entry each. Every body writes its raw signal to its own `out`; a pan
 // def reads it on a private bus and places it on a destination (`pos`, `pos2`,
 // ... one per channel read, in degrees). Cues reach them as chain stages
-// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below with `from:`. Sends are named above, the
+// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below, named by their source's `to:`. Sends are named above, the
 // same way (send<W>, sendDup<W>).
 //
 // renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
@@ -236,85 +236,84 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 // persistent synths
 //
-//   reads   which ~sends destinations this node's inputs read, in order: first
-//           fills the def's `in`, second `in2`. The def says only how many.
-//   in      levels for what this node READS, by ~sends destination name.
+//   readsBus  which ~sends destinations this node's inputs read, in order: first
+//           fills the def's `in`, second `in2`. The def says only how many. A
+//           node has this OR nodes writing to it with `to:`, not both.
 //   def     which ~synthDefs entry this node runs, when the node's own name differs.
 //           \delay1 / \delay2 are two instances of \delay on two sends.
-//   from    another node whose `out` this one reads, over a private bus: how a
-//           body is PLACED. The pan is its own node -- ( def: <a pan ~synthDefs
-//           entry>, from: <source node>, to: <dest>, args: [ \pos, deg, \pos2, deg, ... ] )
-//           -- and the source has no `to:`. It starts after its source (same
-//           group: node order; across groups the source's group must come first
-//           in ~groups). `reads:` names a ~sends bus; a node has one or the other.
+//   to      where `out` goes: a name or an ARRAY of names (fan-out), each a ~sends
+//           destination or another ~nodes entry. How a body is PLACED: the pan is
+//           its own node -- ( def: <a pan ~synthDefs entry>, to: <dest>,
+//           args: [ \pos, deg, \pos2, deg, ... ] ) -- and its source says
+//           `to: \thePan`. The writer starts first (same group: node order; across
+//           groups the writer's group must come first in ~groups). Every `to:` is
+//           a patch cable: a node hears the SUM of the cables into it, and the
+//           framework adds a copy node (linkCopy<W>) where one bus can't serve.
 //           One pan control per channel: `pos`, `pos2`, ... -- NOT [ \pos, [ a, b ] ],
 //           which sets only `pos`.
-//   to      write `out` straight onto a destination -- for a signal already in
-//           the destination's shape. A node that is read with `from:` has none.
 //
-// A node reading something with no `in:` level throws, and so does a node
-// whose body writes `out` with neither `to:` nor a `from:` reader.
+// A node whose body writes `out` with no `to:` is refused as silent.
 ~nodes = (
     pinkNoise: ( 
         group: \source,
+        to: \pinkNoisePan,
         args: [ \amp, 0.0 ]
     ),
     pinkNoisePan: (
         group: \source,
         def: \renderVbapMon,
-        from: \pinkNoise,
-        to: \graphicEQ,
+        to: \graphicEQSend,
         args: [ \pos, 0.5 ]
     ),
     reverb: (
         group: \fx,
-        reads: [ \reverbSend ]
+        readsBus: [ \reverbSend ],
+        to: \reverbPan
     ),
     reverbPan: (
         group: \fx,
         def: \renderRingMain2,
-        from: \reverb,
         to: \mainPre,
         // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
         args: [ \pos, 0, \pos2, 90 ]
     ),
     lpMoog: (
         group: \fx,
-        reads: [ \lpMoog ]
+        readsBus: [ \lpMoogSend ],
+        to: \lpMoogPan
     ),
     lpMoogPan: (
         group: \fx,
         def: \renderHoa3x2,
-        from: \lpMoog,
         to: \ambi,
         args: [ \pos, -30, \pos2, 30 ]
     ),
     biquad: (
         group: \fx,
-        reads: [ \biquad ]
+        readsBus: [ \biquadSend ],
+        to: \biquadPan
     ),
     biquadPan: (
         group: \fx,
         def: \renderHoa3x2,
-        from: \biquad,
         to: \ambi,
         args: [ \pos, -30, \pos2, 30 ]
     ),
     graphicEQ: (
         group: \fx,
-        reads: [ \graphicEQ ]
+        readsBus: [ \graphicEQSend ],
+        to: \graphicEQPan
     ),
     graphicEQPan: (
         group: \fx,
         def: \renderHoa3x2,
-        from: \graphicEQ,
         to: \ambi,
         args: [ \pos, -30, \pos2, 30 ]
     ),
     // already B-format: harmonics 0..3 of the order-3 bus
     bformatReverb: (
         group: \fx,
-        reads: [ \bRev ],
+        readsBus: [ \bRev ],
         to: \ambi,
         // creation args: PartConv caches its IR bufnum, so /n_set is too late
         args: { ~irACN.collect { |name, i|
@@ -329,26 +328,26 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     delay1: (
         group: \fx,
         def: \delay,
-        reads: [ \delaySend1 ],
+        readsBus: [ \delaySend1 ],
+        to: \delay1Pan,
         args: { [ \doneAction, 0 ] }
     ),
     delay1Pan: (
         group: \fx,
         def: \renderVbapMain2,
-        from: \delay1,
         to: \mainPre,
         args: [ \pos, -30, \pos2, 30 ]
     ),
     delay2: (
         group: \fx,
         def: \delay,
-        reads: [ \delaySend2 ],
+        readsBus: [ \delaySend2 ],
+        to: \delay2Pan,
         args: { [ \doneAction, 0 ] }
     ),
     delay2Pan: (
         group: \fx,
         def: \renderVbapMain2,
-        from: \delay2,
         to: \mainPre,
         args: [ \pos, -30, \pos2, 30 ]
     ),
@@ -359,19 +358,19 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // actually reads.
     mainComp: (
         group: \master,
-        reads: [ \mainPre ],
+        readsBus: [ \mainPre ],
         to: \mainOut
     ),
     monComp: (
         group: \master,
-        reads: [ \monPre ],
+        readsBus: [ \monPre ],
         to: \monOut
     ),
 
     // A decode lands on the PRE-MASTER bus like everything else, so the output
     // stage compresses the decoded scene rather than sitting in front of it.
-    mainDec: ( reads: [ \ambi ], to: \mainPre, group: \decode ),
-    monDec:  ( reads: [ \ambi ], to: \monPre,  group: \decode )
+    mainDec: ( readsBus: [ \ambi ], to: \mainPre, group: \decode ),
+    monDec:  ( readsBus: [ \ambi ], to: \monPre,  group: \decode )
 );
 
 
@@ -474,6 +473,10 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~serverFramework.loadBodies(~synthPath, ~synthDefs);
         ~serverFramework.loadOrBuildSynths(~synthDefs, ~synthBodies, ~synthBuildKeys,
             ~synthMetadata);
+        // linkCopy1 .. linkCopyN for the chain's slot width and every width a ~nodes
+        // `to:` link carries -- the copy nodes a fan-out needs (the Lua chain spawns them too).
+        ~serverFramework.buildLinkCopies(m,
+            ~serverFramework.linkCopyWidthsFor(~nodes, ~chainBusPool[\width]));
         m.sync;
 
         ~serverFramework.validateReaders(~sends,

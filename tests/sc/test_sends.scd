@@ -190,15 +190,15 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         // 3. validateReaders -- is every destination read by something real?
         // ------------------------------------------------------------------
-        // Reads CONFIG (~hardware.out, ~nodes `reads:` -- decoders included), not built
+        // Reads CONFIG (~hardware.out, ~nodes `readsBus:` -- decoders included), not built
         // defs. WARNS and returns the unread names: declaring a send before
         // writing the fx that reads it is a normal state while building.
         {
             var unread = ~serverFramework.validateReaders(sends,
                 [],
-                ( out: [( from: \mainOut, startCh: 0 )] ),
-                ( fx: ( group: \fx, reads: [\reverb] ),
-                  dec: ( group: \decode, reads: [\ambi] ) ));
+                ( out: [( readsBus: \mainOut, startCh: 0 )] ),
+                ( fx: ( group: \fx, readsBus: [\reverb] ),
+                  dec: ( group: \decode, readsBus: [\ambi] ) ));
             ~ok.("only the destinations nothing reads are reported (hardware and"
                 ++ " ~nodes readers each count -- a decoder is a node)",
                 unread.sort { |a, b| a <= b } == [\delay, \house], unread.asString);
@@ -216,8 +216,8 @@ s.waitForBoot({
                 ( voice: ( group: \source, out: ( encoded: 0.5 ) ) )) }
             { |e| msg = e.errorString };
             outTable = msg.asString;
-            ~ok.("a ~nodes entry with an `out:` level table throws, pointing at to:/from:",
-                outTable.contains("out:") and: { outTable.contains("from:") }
+            ~ok.("a ~nodes entry with an `out:` level table throws, pointing at to:",
+                outTable.contains("out:") and: { outTable.contains("to:") }
                     and: { outTable.contains("voice") }, outTable);
         }.value;
 
@@ -237,7 +237,7 @@ s.waitForBoot({
                 res = ~serverFramework.routeOffers(( out: DC.ar(0.1) ! 4 ), \voice);
             }).add;
             ~serverFramework.writeSendMap(path, sends,
-                ( reverb: ( id: 2000 ), mainDec: ( id: 2010, reads: [ \ambi ], to: \house ) ),
+                ( reverb: ( id: 2000 ), mainDec: ( id: 2010, readsBus: [ \ambi ], to: \house ) ),
                 ( source: 1500, fx: 1600 ));
             text = File.readAllString(path);
 
@@ -252,12 +252,15 @@ s.waitForBoot({
             ~ok.("...and node IDs, decoders included (they are ordinary nodes)",
                 text.contains("[\"reverb\"] = { id = 2000")
                     and: { text.contains("[\"mainDec\"] = { id = 2010") });
+            ~ok.("...a node's readsBus (was reads) and the linkCopy widths are exported",
+                text.contains("readsBus = { \"ambi\" }") and: { text.contains(" reads = ").not }
+                    and: { text.contains("link_copy_widths = {") }, text);
             ~ok.("...and NO slot map, def_slots, total_slots, auxBus or send_defs",
                 [ "slot_map", "def_slots", "total_slots", "auxBus", "send_defs" ]
                     .every { |k| text.contains(k).not }, text);
             File.delete(path);
         }.value;
 
-        ~report.("bus map", 25);
+        ~report.("bus map", 26);
     };
 });

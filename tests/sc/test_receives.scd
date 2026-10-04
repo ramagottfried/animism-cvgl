@@ -5,11 +5,11 @@ The pull side: a def says HOW MANY sources it reads, never WHICH.
     var sig = ~synthInputWrapper.value(( in: 1, chans: 2 ));
 
 The destination is named by whoever STARTS the node -- a ~nodes entry's
-`reads: [ \reverb ]`, or sc_lib.chain for a link in a chain. That is what
+`readsBus: [ \reverb ]`, or sc_lib.chain for a link in a chain. That is what
 lets one compiled def be two independent effects on two buses; a def that named
 its own destination could only ever be the one thing it was written as.
 
-`in:` on the offer, `reads:` on the ~nodes entry -- one is a COUNT and the
+`in:` on the offer, `readsBus:` on the ~nodes entry -- one is a COUNT and the
 other a LIST OF NAMES. (`streams:`/`linkIn:` were the old spellings of the
 offer; both throw now, as does a ~nodes `in:` level key -- input gain is gone.)
 
@@ -194,8 +194,8 @@ s.waitForBoot({
         // destination, and did not need to: the name simply moved to the ~nodes
         // entry that starts the node, which is readable at boot like the rest.
         {
-            var hardware = ( out: [ ( from: \mainOut, startCh: 0 ) ] );
-            var nodes = ( someFx: ( group: \fx, reads: [ \reverb ] ) );
+            var hardware = ( out: [ ( readsBus: \mainOut, startCh: 0 ) ] );
+            var nodes = ( someFx: ( group: \fx, readsBus: [ \reverb ] ) );
             var unread = ~serverFramework.validateReaders(sends, [],
                 hardware, nodes);
             ~ok.("a destination a ~nodes entry reads is not reported unread",
@@ -235,9 +235,9 @@ s.waitForBoot({
 
             nodes = (
                 fxA: ( group: \fx, def: \__generic, id: 9100,
-                       reads: [ \reverb ] ),
+                       readsBus: [ \reverb ] ),
                 fxB: ( group: \fx, def: \__generic, id: 9101,
-                       reads: [ \ambi ] )
+                       readsBus: [ \ambi ] )
             );
             synths = ~serverFramework.startNodes(s, nodes, sends, ( fx: 1 ));
             // startPersistentSynth sends its /s_new in a bundle 0.2s ahead, and
@@ -290,7 +290,7 @@ s.waitForBoot({
             try {
                 ~serverFramework.startNodes(s,
                     ( fxE: ( group: \fx, def: \__wide, id: 9104,
-                             reads: [ \reverb ] ) ),
+                             readsBus: [ \reverb ] ) ),
                     sends, ( fx: 1 ));
             } { |e| tooWide = e.errorString };
             ~ok.("a destination NARROWER than the def reads",
@@ -301,7 +301,7 @@ s.waitForBoot({
             try {
                 ~serverFramework.startNodes(s,
                     ( fxF: ( group: \fx, def: \__two, id: 9105,
-                             reads: [ \reverb ] ) ),
+                             readsBus: [ \reverb ] ) ),
                     sends, ( fx: 1 ));
             } { |e| wrongCount = e.errorString };
             ~ok.("one name for a def that reads two sources",
@@ -316,16 +316,16 @@ s.waitForBoot({
             try {
                 ~serverFramework.startNodes(s,
                     ( fxC: ( group: \fx, def: \__generic, id: 9102,
-                             reads: [ \nowhere ] ) ),
+                             readsBus: [ \nowhere ] ) ),
                     sends, ( fx: 1 ));
             } { |e| badName = e.errorString };
-            ~ok.("a `reads:` name that is not a ~sends destination",
+            ~ok.("a `readsBus:` name that is not a ~sends destination",
                 badName.asString.contains("not a ~sends"), badName.asString);
 
             try {
                 ~serverFramework.startNodes(s,
                     ( fxD: ( group: \fx, def: \__generic, id: 9103,
-                             reads: [ \reverb ], in: ( reverb: 1.0 ) ) ),
+                             readsBus: [ \reverb ], in: ( reverb: 1.0 ) ) ),
                     sends, ( fx: 1 ));
             } { |e| inKey = e.errorString };
             ~ok.("a ~nodes `in:` level key THROWS -- input gain is gone",

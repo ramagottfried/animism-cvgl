@@ -210,7 +210,7 @@ s.waitForBoot({
             ( name: \bank, body: \hoaDecode, inChans: 16, speakers: \ring,
                 matrixFile: "ring8_bank.scd", matrixKey: \allrad ) ]);
         bankEntry = ~synthDefs.detect { |e| e[\name] == \bank };
-        ~nodes = ( bank: ( reads: [ \third ], to: \out8, group: \decode ) );
+        ~nodes = ( bank: ( readsBus: [ \third ], to: \out8, group: \decode ) );
         ~serverFramework.packNodes(~nodes);
         ~hoaLib.checkDecoders(~synthDefs, ~nodes, ~sends);
         ~groupIDs = ( decode: 1601 );

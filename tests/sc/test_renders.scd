@@ -1,7 +1,7 @@
 /*
 ============================================================================
-Spatialisation as config: a PAN BODY is built by a ~synthDefs entry, and a ~nodes
-entry with `from:` wires a source through it.
+Spatialisation as config: a PAN BODY is built by a ~synthDefs entry, and a source's
+~nodes `to:` wires it through that pan.
 
 A body offers a SOURCE (`out:`) and the def names no speaker array, no
 ambisonic format, no panning method and no bus. Placement is a pan body
@@ -11,10 +11,10 @@ geometry by a ~synthDefs entry that carries the geometry as build keys:
     ( name: \renderRing, body: \panRing,   inChans: 1, speakers: \main )
     ( name: \renderHoa3, body: \hoaEncode, inChans: 1, order: 3 )
 
-and a pan is its own ~nodes entry that names its source with `from:`:
+and a pan is its own ~nodes entry that its source names with `to:`:
 
-    src:    ( group: \source, def: \src ),
-    srcPan: ( group: \source, def: \renderRing, from: \src, to: \mainOut,
+    src:    ( group: \source, def: \src, to: \srcPan ),
+    srcPan: ( group: \source, def: \renderRing, to: \mainOut,
               args: [ \pos, 45 ] )
 
 The old shape (a `render:` offer, ~renders, `renders:` on a ~synthDefs entry, gain
@@ -26,12 +26,17 @@ Sections:
   2. a ~synthDefs entry carries the geometry: the widths the def announces follow
      the entry (one body file, several geometries), and a bad entry is
      caught while the def compiles.
-  3. config-level checks on a ~nodes `to:`/`from:` (startNodes refuses a
-     width that does not fit, a def that is not a pan body, an unknown `from:`,
-     a `from:` target with `to:`, a leftover `render:`, a cycle, a reader whose
-     group runs before its source's, neither `to:` nor a reader) and planLinks'
-     start order (source before reader whatever the names, fan-out).
-  4. FUNCTIONAL: startNodes with a real ~nodes `from:` link and real audio -- the
+  3. config-level checks on a ~nodes `to:` (startNodes refuses a width that
+     does not fit, a def that is not a pan body, an unknown `to:`, a leftover
+     `from:`/`reads:`/`render:`, a cycle, a reader whose group runs before its
+     writer's, a name that is both a node and a bus, a node fed by `to:` AND
+     `readsBus:`, no `to:`) and planLinks' start order (writer before reader
+     whatever the names, fan-out).
+  3b. PATCH CABLES (docs/nodes-to-plan.md 3a), pure: planBuses' buses and copy
+     nodes for a fan-out writer, two writers into one node, the a->[pan,eq],
+     b->pan case (exactly one linkCopy), writers sharing one target set, and a
+     fan-out that mixes a node and a ~sends bus.
+  4. FUNCTIONAL: startNodes with real ~nodes `to:` links and real audio -- the
      source is a DC body, and the level that reaches each channel of the
      destination bus is the pan law's gain (expected from the math), for a
      linear pan, an hoaEncode, and a two-position render.
@@ -92,13 +97,13 @@ s.waitForBoot({
                renders: [( name: \a, method: \hoa, to: \ambi )] )],
             ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
         ~ok.("a `renders:` KEY on a ~synthDefs entry throws, pointing at a pan body entry"
-            ++ " and ~nodes from:",
+            ++ " and the source's ~nodes to:",
             msg.contains("renders:") and: { msg.contains("gone") }
-                and: { msg.contains("panVbap") } and: { msg.contains("from:") }, msg);
+                and: { msg.contains("panVbap") } and: { msg.contains("to:") }, msg);
         msg = errOf.({ ~serverFramework.packNodes(
             ( v: ( group: \source, def: \dc1, out: ( encoded: 1.0 ) ) )) });
-        ~ok.("a ~nodes `out:` LEVEL TABLE throws, pointing at to: / from:",
-            msg.contains("out:") and: { msg.contains("to:") } and: { msg.contains("from:") }
+        ~ok.("a ~nodes `out:` LEVEL TABLE throws, pointing at to:",
+            msg.contains("out:") and: { msg.contains("to:") }
                 and: { msg.contains("\\v") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x2, body: \panLinear, inChans: 1, speakers: \main,
@@ -166,40 +171,47 @@ s.waitForBoot({
         ~groupIDs = ( source: 1700, fx: 1701 );
         // each in its own call: startNodes throws at the first bad entry
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( n1: ( group: \source, def: \dc1, id: 9300, to: \mainOut ),
+            ( n1: ( group: \source, def: \dc1, id: 9300 ),
               n1r: ( group: \source, def: \renderLin, id: 9301, from: \n1, to: \mainOut ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("a node that is read with from: AND has to: is refused",
-            msg.contains("n1") and: { msg.contains("has `to:`") }
-                and: { msg.contains("from:") }, msg);
+        ~ok.("`from:` on a node throws, naming the node and `to:` on the source",
+            msg.contains("n1r") and: { msg.contains("gone") }
+                and: { msg.contains("`to: \\n1r`") }, msg);
+        msg = errOf.({ ~serverFramework.startNodes(s,
+            ( n1c: ( group: \fx, def: \renderLin, id: 9302, reads: [ \mainOut ],
+                     to: \mainOut ) ),
+            ~sends, ~groupIDs, 300) });
+        ~ok.("`reads:` on a node throws, naming readsBus:",
+            msg.contains("n1c") and: { msg.contains("readsBus:") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
             ( n2: ( group: \source, def: \dc1, id: 9302 ) ), ~sends, ~groupIDs, 300) });
         ~ok.("a body that writes out: but whose node declares neither is refused as SILENT",
             msg.contains("SILENT"), msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( n3: ( group: \source, def: \dc1, id: 9303 ),
-              n3r: ( group: \source, def: \dc2, id: 9304, from: \n3, to: \mainOut ) ),
+            ( n3: ( group: \source, def: \dc1, id: 9303, to: \n3r ),
+              n3r: ( group: \source, def: \dc2, id: 9304, to: \mainOut ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("a from: reader that is not a pan body (reads no chain bus) is refused",
+        ~ok.("a to: target that is not a pan body (reads no chain bus) is refused",
             msg.contains("not a built ~synthDefs"), msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( n4: ( group: \source, def: \dc2, id: 9305 ),
-              n4r: ( group: \source, def: \renderLin, id: 9306, from: \n4, to: \mainOut ) ),
+            ( n4: ( group: \source, def: \dc2, id: 9305, to: \n4r ),
+              n4r: ( group: \source, def: \renderLin, id: 9306, to: \mainOut ) ),
             ~sends, ~groupIDs, 300) });
         ~ok.("a 2-wide source into a 1-input pan is refused, both widths named",
             msg.contains("writes 2 channels") and: { msg.contains("reads 1") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( n5: ( group: \source, def: \dc1, id: 9307 ),
-              n5r: ( group: \source, def: \renderLin, id: 9308, from: \n5, to: \frontOut ) ),
+            ( n5: ( group: \source, def: \dc1, id: 9307, to: \n5r ),
+              n5r: ( group: \source, def: \renderLin, id: 9308, to: \frontOut ) ),
             ~sends, ~groupIDs, 300) });
         ~ok.("an 8-wide pan written to a 2-wide destination is refused",
             msg.contains("8 channels") and: { msg.contains("2 wide") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( n6: ( group: \source, def: \dc1, id: 9309 ),
-              n6r: ( group: \source, def: \renderLin, id: 9310, from: \n6, to: \nowhere ) ),
+            ( n6: ( group: \source, def: \dc1, id: 9309, to: \n6r ),
+              n6r: ( group: \source, def: \renderLin, id: 9310, to: \nowhere ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("a from: reader to a destination that does not exist lists the known ones",
-            msg.contains("nowhere") and: { msg.contains("mainOut") }, msg);
+        ~ok.("a to: naming neither a node nor a bus lists the known nodes and buses",
+            msg.contains("nowhere") and: { msg.contains("mainOut") } and: { msg.contains("n6r") },
+            msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
             ( n7: ( group: \source, def: \dc1, id: 9311, to: \frontOut ) ),
             ~sends, ~groupIDs, 300) });
@@ -209,49 +221,140 @@ s.waitForBoot({
         msg = errOf.({ ~serverFramework.startNodes(s,
             ( n8r: ( group: \source, def: \renderLin, id: 9312, from: \ghost, to: \mainOut ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("an unknown from: throws, naming it and the known nodes",
-            msg.contains("ghost") and: { msg.contains("n8r") } and: { msg.contains("from:") }, msg);
+        ~ok.("an old from: throws, naming it, the node and to:",
+            msg.contains("ghost") and: { msg.contains("n8r") } and: { msg.contains("to:") }, msg);
+        msg = errOf.({ ~serverFramework.startNodes(s,
+            ( mainOut: ( group: \source, def: \dc1, id: 9330 ),
+              n8w: ( group: \source, def: \dc1, id: 9331, to: \mainOut ) ),
+            ~sends, ~groupIDs, 300) });
+        ~ok.("a to: that is both a ~nodes entry and a ~sends bus is refused, naming it",
+            msg.contains("both") and: { msg.contains("mainOut") }, msg);
+        msg = errOf.({ ~serverFramework.startNodes(s,
+            ( n8a: ( group: \source, def: \dc1, id: 9332, to: \n8p ),
+              n8p: ( group: \source, def: \renderLin, id: 9333, to: \mainOut,
+                     readsBus: [ \ambi ] ) ),
+            ~sends, ~groupIDs, 300) });
+        ~ok.("a node fed by a to: link AND readsBus: is refused",
+            msg.contains("n8p") and: { msg.contains("readsBus") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
             ( n9: ( group: \source, def: \dc1, id: 9313, to: \mainOut,
                     render: ( def: \renderLin, to: \mainOut, pos: 45 ) ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("a leftover render: throws, naming from: as the replacement",
+        ~ok.("a leftover render: throws, naming to: as the replacement",
             msg.contains("n9") and: { msg.contains("render:") } and: { msg.contains("gone") }
-                and: { msg.contains("from:") }, msg);
+                and: { msg.contains("to:") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( c1: ( group: \source, def: \renderLinF2, id: 9314, from: \c2 ),
-              c2: ( group: \source, def: \renderLinF2, id: 9315, from: \c1 ) ),
+            ( c1: ( group: \source, def: \renderLinF2, id: 9314, to: \c2 ),
+              c2: ( group: \source, def: \renderLinF2, id: 9315, to: \c1 ) ),
             ~sends, ~groupIDs, 300) });
-        ~ok.("a cycle of from: links throws", msg.contains("cycle"), msg);
-        // across groups, the source's group must come first in ~groups
+        ~ok.("a cycle of to: links throws", msg.contains("cycle"), msg);
+        // across groups, the writer's group must come first in ~groups
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( g1: ( group: \fx, def: \dc1, id: 9316 ),
-              g1r: ( group: \source, def: \renderLin, id: 9317, from: \g1, to: \mainOut ) ),
+            ( g1: ( group: \fx, def: \dc1, id: 9316, to: \g1r ),
+              g1r: ( group: \source, def: \renderLin, id: 9317, to: \mainOut ) ),
             ~sends, ~groupIDs, 300, [ \source, \fx ]) });
-        ~ok.("a reader in an EARLIER group than its source is refused, naming both groups",
+        ~ok.("a reader in an EARLIER group than its writer is refused, naming both groups",
             msg.contains("g1r") and: { msg.contains("source") } and: { msg.contains("fx") }
                 and: { msg.contains("silence") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( g2: ( group: \source, def: \dc1, id: 9318 ),
-              g2r: ( group: \fx, def: \renderLin, id: 9319, from: \g2, to: \mainOut ) ),
+            ( g2: ( group: \source, def: \dc1, id: 9318, to: \g2r ),
+              g2r: ( group: \fx, def: \renderLin, id: 9319, to: \mainOut ) ),
             ~sends, ~groupIDs, 300, [ \fx ]) });
         ~ok.("...and so is a cross-group link whose groups ~groups does not both list",
             msg.contains("g2r") and: { msg.contains("cannot be") }, msg);
         // start order: pure, no server
         {
             var plan = ~serverFramework.planLinks(
-                ( a_pan: ( group: \source, def: \renderLin, from: \z_src, to: \mainOut ),
-                  b_pan: ( group: \fx,     def: \renderLin, from: \z_src, to: \mainOut ),
-                  z_src: ( group: \source, def: \dc1 ),
+                ( a_pan: ( group: \source, def: \renderLin, to: \mainOut ),
+                  b_pan: ( group: \fx,     def: \renderLin, to: \mainOut ),
+                  z_src: ( group: \source, def: \dc1, to: [ \a_pan, \b_pan ] ),
                   m_free: ( group: \source, def: \dc1, to: \mainOut ) ),
                 ~sends, [ \source, \fx ]);
-            ~ok.("planLinks: the source starts before BOTH of its readers (fan-out is fine),"
+            ~ok.("planLinks: the writer starts before BOTH of its readers (fan-out is fine),"
                 ++ " otherwise name order",
                 plan[\order] == [ \m_free, \z_src, \a_pan, \b_pan ], plan[\order].asString);
         }.value;
 
         // ------------------------------------------------------------------
-        // 4. FUNCTIONAL: a running source, panned by a from: node, onto a bus
+        // 3b. PATCH CABLES, pure: planLinks + planBuses, no server. docs/nodes-to-plan.md 3a
+        // ------------------------------------------------------------------
+        {
+            var pn = { |to| ( group: \fx, def: \renderLin, to: to ) };
+            var plan = { |nodeCfgs|
+                var p = ~serverFramework.planLinks(nodeCfgs, ~sends, [ \source, \fx ]);
+                ( plan: p, buses: ~serverFramework.planBuses(nodeCfgs, ~sends, p, 300) ) };
+            var r;
+
+            // one writer, two pans: the writer's own bus, both read it, no copy
+            r = plan.(( r: ( group: \source, def: \dc1, to: [ \p1, \p2 ] ),
+                p1: pn.(\mainOut), p2: pn.(\mainOut) ));
+            ~ok.("fan-out writer: one private bus, both pans read it directly, no copy",
+                r[\buses][\copies].isEmpty
+                    and: { r[\buses][\outBus][\r] == r[\buses][\inBus][\p1] }
+                    and: { r[\buses][\inBus][\p1] == r[\buses][\inBus][\p2] }
+                    and: { r[\buses][\nextBus] == 301 },
+                r[\buses].asString);
+
+            // two writers, one pan: both write the pan's bus, no copy
+            r = plan.(( a: ( group: \source, def: \dc1, to: \p ),
+                b: ( group: \source, def: \dc1, to: \p ), p: pn.(\mainOut) ));
+            ~ok.("two writers into one node: both write its bus, it hears the sum, no copy",
+                r[\buses][\copies].isEmpty
+                    and: { r[\buses][\outBus][\a] == r[\buses][\inBus][\p] }
+                    and: { r[\buses][\outBus][\b] == r[\buses][\inBus][\p] },
+                r[\buses].asString);
+
+            // the plan's example: a -> [pan, eq], b -> pan needs exactly one copy
+            r = plan.(( a: ( group: \source, def: \dc1, to: [ \pan, \eq ] ),
+                b: ( group: \source, def: \dc1, to: \pan ),
+                pan: pn.(\mainOut), eq: pn.(\mainOut) ));
+            ~ok.("a -> [pan, eq], b -> pan: exactly one copy, from a's bus onto pan's",
+                r[\buses][\copies].size == 1
+                    and: { r[\buses][\copies][0][\writer] == \a }
+                    and: { r[\buses][\copies][0][\target] == \pan }
+                    and: { r[\buses][\copies][0][\width] == 1 }
+                    and: { r[\buses][\copies][0][\src] == r[\buses][\outBus][\a] }
+                    and: { r[\buses][\copies][0][\dst] == r[\buses][\inBus][\pan] },
+                r[\buses][\copies].asString);
+            ~ok.("...b writes pan's bus, eq reads a's bus directly, two distinct buses",
+                r[\buses][\outBus][\b] == r[\buses][\inBus][\pan]
+                    and: { r[\buses][\inBus][\eq] == r[\buses][\outBus][\a] }
+                    and: { [ r[\buses][\inBus][\pan], r[\buses][\inBus][\eq] ].asSet.size == 2 },
+                r[\buses].asString);
+
+            // writers with the SAME target set share one bus: no copies
+            r = plan.(( a: ( group: \source, def: \dc1, to: [ \pan, \eq ] ),
+                b: ( group: \source, def: \dc1, to: [ \eq, \pan ] ),
+                pan: pn.(\mainOut), eq: pn.(\mainOut) ));
+            ~ok.("two writers both to [pan, eq]: ONE shared bus, both read it, zero copies",
+                r[\buses][\copies].isEmpty
+                    and: { r[\buses][\outBus][\a] == r[\buses][\outBus][\b] }
+                    and: { r[\buses][\inBus][\pan] == r[\buses][\outBus][\a] }
+                    and: { r[\buses][\inBus][\eq] == r[\buses][\outBus][\a] }
+                    and: { r[\buses][\nextBus] == 301 },
+                r[\buses].asString);
+
+            // a node and a ~sends bus in one fan-out: the send always gets a copy
+            r = plan.(( a: ( group: \source, def: \dc1, to: [ \pan, \frontOut ] ),
+                pan: pn.(\mainOut) ));
+            ~ok.("a -> [pan, a ~sends bus]: pan reads a's bus, the send gets one copy",
+                r[\buses][\copies].size == 1
+                    and: { r[\buses][\copies][0][\kind] == \send }
+                    and: { r[\buses][\copies][0][\dst] == ~sendNamed.(\frontOut)[\bus] }
+                    and: { r[\buses][\inBus][\pan] == r[\buses][\outBus][\a] },
+                r[\buses][\copies].asString);
+
+            // a single send target is written straight, no private bus at all
+            r = plan.(( a: ( group: \source, def: \dc1, to: \frontOut ) ));
+            ~ok.("a -> one ~sends bus: written straight onto it, no private bus, no copy",
+                r[\buses][\copies].isEmpty
+                    and: { r[\buses][\outBus][\a] == ~sendNamed.(\frontOut)[\bus] }
+                    and: { r[\buses][\nextBus] == 300 },
+                r[\buses].asString);
+        }.value;
+
+        // ------------------------------------------------------------------
+        // 4. FUNCTIONAL: a running source, panned by a to: node, onto a bus
         // ------------------------------------------------------------------
         {
             var level = { |bus, w| ~ppMeter.(bus, w, 0.4) };
@@ -261,13 +364,14 @@ s.waitForBoot({
                 0.6.wait;     // startPersistentSynth schedules its /s_new 0.2 s ahead
                 res = level.(bus, w);
                 started.do(_.free);
+                ~serverFramework.nodeCopies.do { |c| c[\synth].free };
                 s.sync;
                 res
             };
-            // a source node `r` with no to:, and the pan node `rp` reading it
+            // a source node `r` whose to: names the pan node `rp`
             var pan = { |src, panDef, to, pos|
-                ( r: ( group: \source, def: src, id: 9400 ),
-                  rp: ( group: \source, def: panDef, id: 9401, from: \r, to: to,
+                ( r: ( group: \source, def: src, id: 9400, to: \rp ),
+                  rp: ( group: \source, def: panDef, id: 9401, to: to,
                         // one `pos`, `pos2`, ... control per channel read: a flat
                         // list, NOT [ \pos, [ a, b ] ] -- an array value sets only
                         // `pos` (measured: both halves land at the first position)
@@ -275,7 +379,7 @@ s.waitForBoot({
                             [ if(i == 0) { \pos } { ("pos" ++ (i + 1)).asSymbol }, deg ] }.flatten ) ) };
 
             got = run.(pan.(\dc1, \renderLin, \mainOut, 45), 8, 64);
-            near.("~nodes from: panLinear pos 45: 0.5 (the DC body) on channel 1 only",
+            near.("~nodes to: panLinear pos 45: 0.5 (the DC body) on channel 1 only",
                 got, [0, 0.5, 0, 0, 0, 0, 0, 0]);
             got = run.(pan.(\dc1, \renderLin, \mainOut, 22.5), 8, 64);
             near.("...pos 22.5: 0.25 on channels 0 and 1 (linear gains 0.5 / 0.5)",
@@ -297,16 +401,73 @@ s.waitForBoot({
             near.("a plain `to:` writes the body straight to the destination (0.5 on"
                 ++ " channel 0, nothing placed)", got, [0.5, 0, 0, 0, 0, 0, 0, 0]);
             // fan-out: one source, two pans on the one private bus; they sum on the destination
-            got = run.(( r: ( group: \source, def: \dc1, id: 9400 ),
-                p1: ( group: \source, def: \renderLin, id: 9401, from: \r, to: \mainOut,
+            got = run.(( r: ( group: \source, def: \dc1, id: 9400, to: [ \p1, \p2 ] ),
+                p1: ( group: \source, def: \renderLin, id: 9401, to: \mainOut,
                       args: [ \pos, 0 ] ),
-                p2: ( group: \source, def: \renderLin, id: 9402, from: \r, to: \mainOut,
+                p2: ( group: \source, def: \renderLin, id: 9402, to: \mainOut,
                       args: [ \pos, 45 ] ) ), 8, 64);
-            near.("fan-out: two pans reading one source sum on the destination"
+            near.("fan-out: one source to [p1, p2] -- two pans sum on the destination"
                 ++ " (0.5 on channel 0 and on channel 1)", got, [0.5, 0.5, 0, 0, 0, 0, 0, 0]);
+            ~ok.("...and the fan-out needed no copy node", ~serverFramework.nodeCopies.isEmpty);
+            // two writers into one pan: it hears the sum (0.5 + 0.5 = 1.0 on channel 0)
+            got = run.(( a: ( group: \source, def: \dc1, id: 9400, to: \p ),
+                b: ( group: \source, def: \dc1, id: 9403, to: \p ),
+                p: ( group: \source, def: \renderLin, id: 9401, to: \mainOut,
+                     args: [ \pos, 0 ] ) ), 8, 64);
+            near.("two writers into one pan: it hears the SUM (1.0 on channel 0)",
+                got, [1.0, 0, 0, 0, 0, 0, 0, 0]);
+            // the plan's example: a -> [pan, eq], b -> pan. pan hears a+b, eq hears a.
+            got = run.(( a: ( group: \source, def: \dc1, id: 9400, to: [ \pan, \eq ] ),
+                b: ( group: \source, def: \dc1, id: 9403, to: \pan ),
+                pan: ( group: \source, def: \renderLin, id: 9401, to: \mainOut,
+                       args: [ \pos, 0 ] ),
+                eq: ( group: \source, def: \renderLin, id: 9402, to: \mainOut,
+                      args: [ \pos, 45 ] ) ), 8, 64);
+            near.("a -> [pan, eq], b -> pan: pan (ch 0) hears a+b = 1.0, eq (ch 1) hears a = 0.5",
+                got, [1.0, 0.5, 0, 0, 0, 0, 0, 0]);
+            ~ok.("...through exactly one linkCopy1 node, after a and before pan",
+                ~serverFramework.nodeCopies.size == 1
+                    and: { ~serverFramework.nodeCopies[0][\def] == \linkCopy1 }
+                    and: { ~serverFramework.nodeCopies[0][\writer] == \a },
+                ~serverFramework.nodeCopies.asString);
+            // two writers sharing one target set: one bus, no copy, both heard by both
+            got = run.(( a: ( group: \source, def: \dc1, id: 9400, to: [ \pan, \eq ] ),
+                b: ( group: \source, def: \dc1, id: 9403, to: [ \pan, \eq ] ),
+                pan: ( group: \source, def: \renderLin, id: 9401, to: \mainOut,
+                       args: [ \pos, 0 ] ),
+                eq: ( group: \source, def: \renderLin, id: 9402, to: \mainOut,
+                      args: [ \pos, 45 ] ) ), 8, 64);
+            near.("two writers both to [pan, eq]: one shared bus, each pan hears a+b = 1.0",
+                got, [1.0, 1.0, 0, 0, 0, 0, 0, 0]);
+            ~ok.("...with no copy node", ~serverFramework.nodeCopies.isEmpty);
+            // a node and a ~sends bus in one fan-out
+            got = run.(( a: ( group: \source, def: \dc1, id: 9400, to: [ \pan, \frontOut ] ),
+                pan: ( group: \source, def: \renderLin, id: 9401, to: \mainOut,
+                       args: [ \pos, 0 ] ) ), 2, ~sendNamed.(\frontOut)[\bus]);
+            near.("a -> [pan, a ~sends bus]: the send hears a through a copy (0.5 on its"
+                ++ " channel 0)", got, [0.5, 0]);
+            // linkCopy: -1 is "not connected", it must not touch hardware bus 0
+            ~ok.("linkCopy1's in and out default to -1 (not connected), like every bus control",
+                SynthDescLib.global[\linkCopy1].controls.collect { |c| [ c.name, c.defaultValue ] }
+                    .asArray.sort { |a, b| a[0] <= b[0] } == [ [ \in, -1 ], [ \out, -1 ] ]);
+            // what a boot builds: 1..the chain pool's slot width, plus every width a link carries
+            ~serverFramework.buildLinkCopies(s, ~serverFramework.linkCopyWidthsFor(
+                ( x: ( def: \dc2, group: \source, to: \y ) ), 3));
+            ~ok.("buildLinkCopies(linkCopyWidthsFor(nodes, 3)) builds linkCopy1..3"
+                ++ " (and linkCopyWidths, which the Lua send map exports, lists them)",
+                ~serverFramework.linkCopyWidths.includesAll([1, 2, 3])
+                    and: { SynthDescLib.global[\linkCopy3].notNil });
+            {
+                var syn = Synth(\linkCopy1, [ \out, 70 ], s);   // `in` left at -1
+                var lvl;
+                s.sync; 0.3.wait;
+                lvl = ~ppMeter.(70, 1, 0.3);
+                syn.free; s.sync;
+                ~ok.("an unwired linkCopy (in = -1) writes silence", lvl.abs.maxItem < 1e-6, lvl.asString);
+            }.value;
         }.value;
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
-        ~report.("renders (pan bodies + ~nodes from:)", 39);
+        ~report.("renders (pan bodies + ~nodes to:)", 59);
     };
 });

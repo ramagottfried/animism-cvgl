@@ -1078,8 +1078,10 @@ check("`d` and `d.in` are one target: both writers share a bus",
 check("...which the reader reads", arg_of(mixSnew[3], "in"), arg_of(mixSnew[1], "out"))
 check("...and it is one bus", sc.chain_next, 1)
 
--- Identical sets in a different order are still identical.
+-- Two writers that BOTH fan out to the same two slots, and nobody else writes
+-- them: one shared bus, no copies.
 sc = chainPool()
+sc.chain_limit = 10
 local outO = newOut()
 sc_lib.chain(outO, {
     stages = {
@@ -1089,7 +1091,12 @@ sc_lib.chain(outO, {
         { name = "b", def = "distortStage" },
     },
 })
-check("identical to-lists in another order share one bus", sc.chain_next, 1)
+local oSnew = msgs_of(outO, "/s_new$")
+check("two writers with the same {a,b} target set share ONE bus", sc.chain_next, 1)
+check("...no copies", #oSnew, 4)
+check("...both write it and both slots read it", arg_of(oSnew[1], "out") == 200
+    and arg_of(oSnew[2], "out") == 200 and arg_of(oSnew[3], "in") == 200
+    and arg_of(oSnew[4], "in") == 200, true)
 
 -- A stage with no `to` writes nothing, and a stage nothing writes reads
 -- nothing: there is no implicit "previous stage".
@@ -1436,30 +1443,6 @@ bus_refused("a writer after a reader of its bus is refused", {
     { name = "w", def = "a", to = "harm" },
     { bus = "harm", to = "x.in2" },
 }, "List order is execution order")
-bus_refused("a list mixing a named bus with a stage is refused", {
-    { name = "w", def = "a", to = { "harm", "x" } },
-    { bus = "harm", to = "x.in2" },
-    { name = "x", def = "a" },
-}, "mixes a named bus")
-bus_refused("two writers into one slot with different lists are refused", {
-    { name = "w1", def = "a", to = "x" },
-    { name = "w2", def = "a", to = { "x", "y" } },
-    { name = "x", def = "a" },
-    { name = "y", def = "a" },
-}, "{ bus =")
-bus_refused("a named bus and a plain writer into one slot are refused", {
-    { name = "w1", def = "a", to = "harm" },
-    { name = "w2", def = "a", to = "x" },
-    { bus = "harm", to = "x" },
-    { name = "x", def = "a" },
-}, "{ bus =")
-bus_refused("two writers onto one control are refused", {
-    { name = "w1", def = "a", to = "x.freq" },
-    { name = "w2", def = "a", to = { "x.freq", "y" } },
-    { name = "x", def = "a" },
-    { name = "y", def = "a" },
-}, "{ bus =")
-
 -- An undeclared name ("hamr") lists the stages, buses and ~sends names.
 bus_refused("a typo'd bus name is refused", {
     { name = "w", def = "a", to = "hamr" },
@@ -1471,6 +1454,126 @@ check("...the buses", bus_msgs[#bus_msgs]:find("Buses ({ bus = }): harm", 1, tru
 check("...and what ~sends says about the send map", bus_msgs[#bus_msgs]:find("~sends buses:", 1, true) ~= nil, true)
 
 printc = real_printc_refuse
+end
+
+-- ---------------------------------------------------------------------------
+print("\n=== patch cables: a slot hears the sum of its cables, a copy appears only when needed ===")
+-- ---------------------------------------------------------------------------
+-- Widths here are unknown to the send map (no entry for "a"/"pan"/...), so a
+-- copy takes the pool's slot width (FakePool: 2) -> linkCopy2.
+local function cable_chain(stages)
+    sc = chainPool()
+    sc.chain_limit = 10
+    local out = newOut()
+    local g, ids = sc_lib.chain(out, { stages = stages })
+    local seq, copies = {}, {}
+    for i, m in ipairs(msgs_of(out, "/s_new$")) do
+        seq[i] = m.args[1]
+        if m.args[1]:match("^linkCopy") then copies[#copies + 1] = m end
+    end
+    return g, out, seq, copies, ids
+end
+local function snew_n(out, n) return msgs_of(out, "/s_new$")[n] end
+
+do
+-- a -> { pan, eq }, b -> pan: pan hears a+b, eq hears only a. ONE copy.
+local g, out, seq, copies = cable_chain({
+    { name = "a", def = "A", to = { "pan", "eq" } },
+    { name = "b", def = "B", to = "pan" },
+    { name = "pan", def = "P" },
+    { name = "eq", def = "E" },
+})
+check("a->{pan,eq} + b->pan builds", g ~= nil, true)
+check("...needs exactly one copy", #copies, 1)
+check("...placed after both writers and immediately before pan",
+    table.concat(seq, ","), "A,B,linkCopy2,P,E")
+check("...a writes its own bus", arg_of(snew_n(out, 1), "out"), 200)
+check("...pan's slot has its own bus", arg_of(snew_n(out, 3), "out"), 202)
+check("...b writes straight onto pan's bus", arg_of(snew_n(out, 2), "out"), 202)
+check("...the copy adds a's bus onto pan's", arg_of(copies[1], "in") == 200
+    and arg_of(copies[1], "out") == 202, true)
+check("...pan reads its own bus", arg_of(snew_n(out, 4), "in"), 202)
+check("...eq reads a's bus directly (hears only a)", arg_of(snew_n(out, 5), "in"), 200)
+check("...two pooled buses", sc.chain_next, 2)
+
+-- plain fan-out: no copies. plain fan-in: no copies.
+local _, _, seqF, copF = cable_chain({
+    { name = "s", def = "S", to = { "a", "b", "c" } },
+    { name = "a", def = "A" }, { name = "b", def = "A" }, { name = "c", def = "A" },
+})
+check("plain fan-out needs no copy", #copF, 0)
+local gI, outI, _, copI = cable_chain({
+    { def = "W", to = "x" }, { def = "W", to = "x" }, { name = "x", def = "X" },
+})
+check("plain fan-in needs no copy", #copI, 0)
+check("...the writers share the reader's bus", arg_of(snew_n(outI, 1), "out") == arg_of(snew_n(outI, 3), "in")
+    and arg_of(snew_n(outI, 2), "out") == arg_of(snew_n(outI, 3), "in"), true)
+check("...one bus", sc.chain_next, 1)
+
+-- a writer with several targets, ONE of them shared with another writer: only
+-- that target needs the copy; mixed with a map: a control with two writers.
+local _, outM2, seqM, copM = cable_chain({
+    { def = "D", to = "s.freq" },
+    { def = "D", to = "s.freq" },
+    { name = "s", def = "sine" },
+})
+check("two writers onto one control need no copy", #copM, 0)
+local mapaM = msgs_of(outM2, "/n_mapa$")
+check("...and one /n_mapa, onto the shared bus", #mapaM == 1 and mapaM[1].args[3] == arg_of(snew_n(outM2, 1), "out"), true)
+check("...both writers write it", arg_of(snew_n(outM2, 2), "out"), mapaM[1].args[3])
+local _, outM3, _, copM3 = cable_chain({
+    { name = "w", def = "D", to = { "s.freq", "t" } },
+    { name = "v", def = "D", to = "s.freq" },
+    { name = "s", def = "sine" },
+    { name = "t", def = "T" },
+})
+local mapaM3 = msgs_of(outM3, "/n_mapa$")
+check("a multi-target writer plus another into a control: one copy", #copM3, 1)
+check("...the control maps to the slot's bus (the copy's out)", mapaM3[1].args[3], arg_of(copM3[1], "out"))
+check("...t reads w's own bus", arg_of(snew_n(outM3, 5), "in"), arg_of(snew_n(outM3, 1), "out"))
+check("...the other writer writes the slot's bus", arg_of(snew_n(outM3, 2), "out"), arg_of(copM3[1], "out"))
+
+-- named bus whose single target has another writer: the bus's writers write the
+-- slot's bus directly (no copy).
+local _, outN1, _, copN1 = cable_chain({
+    { name = "w1", def = "W", to = "harm" },
+    { name = "w2", def = "W", to = "x.in2" },
+    { bus = "harm", to = "x.in2" },
+    { name = "x", def = "X" },
+})
+check("a named bus whose target has another writer: no copy (single target)", #copN1, 0)
+check("...both writers write the slot's bus, x reads it", arg_of(snew_n(outN1, 1), "out") == arg_of(snew_n(outN1, 2), "out")
+    and arg_of(snew_n(outN1, 1), "out") == arg_of(snew_n(outN1, 3), "in2"), true)
+check("...one bus", sc.chain_next, 1)
+
+-- named bus with two targets, one of which has another writer: one copy.
+local _, outN2, seqN2, copN2 = cable_chain({
+    { name = "w1", def = "W", to = "harm" },
+    { name = "w2", def = "W", to = "x.in2" },
+    { bus = "harm", to = { "x.in2", "y.in2" } },
+    { name = "x", def = "X" },
+    { name = "y", def = "X" },
+})
+check("a named bus with two targets, one shared with another writer: one copy", #copN2, 1)
+check("...ordered before the shared receiver", table.concat(seqN2, ","), "W,W,linkCopy2,X,X")
+check("...harm's bus is the copy's source and y reads it directly",
+    arg_of(copN2[1], "in") == arg_of(snew_n(outN2, 1), "out")
+        and arg_of(snew_n(outN2, 5), "in2") == arg_of(copN2[1], "in"), true)
+check("...x reads the summed slot bus", arg_of(snew_n(outN2, 4), "in2"), arg_of(copN2[1], "out"))
+check("...w2 writes it directly", arg_of(snew_n(outN2, 2), "out"), arg_of(copN2[1], "out"))
+
+-- a stage into a named bus AND elsewhere: copy into the bus, before its readers.
+local _, outN3, seqN3, copN3 = cable_chain({
+    { name = "w1", def = "W", to = { "harm", "z" } },
+    { name = "w2", def = "W", to = "harm" },
+    { bus = "harm", to = "x.in2" },
+    { name = "x", def = "X" },
+    { name = "z", def = "Z" },
+})
+check("a stage into a named bus and elsewhere: one copy into the bus", #copN3, 1)
+check("...before the bus's reader", table.concat(seqN3, ","), "W,W,linkCopy2,X,Z")
+check("...w2 and the copy write the same bus, x reads it", arg_of(snew_n(outN3, 2), "out") == arg_of(copN3[1], "out")
+    and arg_of(snew_n(outN3, 4), "in2") == arg_of(copN3[1], "out"), true)
 end
 
 -- spawnGroup on its own, since a cue may want a group without a chain.
@@ -1585,16 +1688,12 @@ send_refused("to together with args.out is refused",
 send_refused("to together with args.out is refused for a stage target too",
     { { def = "mono", to = "x", args = { out = 5 } }, { name = "x", def = "send2" } },
     "both to = 'x' and args.out")
-send_refused("a list mixing a ~sends bus with a stage is refused",
-    { { name = "src", def = "stereo", to = { "reverb", "snd" } },
-      { name = "snd", def = "send2", to = "reverb" } },
-    "mixes a ~sends bus")
 send_refused("a list of two ~sends buses is refused",
     { { def = "stereo", to = { "reverb", "reverb" } } },
     "twice")
-send_refused("...and two different ones",
+send_refused("a mixed ~sends list still checks width per target (copy into a 2-wide send)",
     { { def = "mono", to = { "solo", "reverb" } } },
-    "mixes a ~sends bus")
+    "writes 1 channels but 'reverb' is 2 wide")
 send_refused("a stage and a ~sends bus sharing a name are refused",
     { { name = "reverb", def = "mono" } },
     "both a ~sends bus and a stage")
@@ -1607,6 +1706,61 @@ send_refused("a bad `to` in a LATER stage still builds nothing (no group, no cla
       { name = "a", def = "sendDup2", to = "reverb" },
       { name = "b", def = "sendDup4", to = "main" } },
     "stage 3")
+
+-- --- patch cables onto a ~sends bus ------------------------------------------
+-- A multi-target writer reaching a ~sends bus always goes through a copy (the
+-- send's bus is fixed, not pooled), placed right after the writer.
+do
+sc = chainPool()
+sc.chain_limit = 10
+local outS = newOut()
+local gS = sc_lib.chain(outS, { stages = {
+    { name = "src", def = "stereo", to = { "snd", "reverb" } },
+    { name = "snd", def = "send2", to = "reverb" },
+} })
+check("a mixed { stage, ~sends } list builds", gS ~= nil, true)
+local snS = msgs_of(outS, "/s_new$")
+local seqS = {}
+for i, m in ipairs(snS) do seqS[i] = m.args[1] end
+check("...one copy, right after the writer", table.concat(seqS, ","), "stereo,linkCopy2,send2")
+check("...src writes its own pooled bus", arg_of(snS[1], "out"), 200)
+check("...the copy adds it onto the send's fixed bus", arg_of(snS[2], "in") == 200
+    and arg_of(snS[2], "out") == 100, true)
+check("...the stage target reads the pooled bus directly", arg_of(snS[3], "in"), 200)
+check("...one pooled bus", sc.chain_next, 1)
+
+-- Two writers into one ~sends bus: both write it directly, no copy.
+sc = chainPool()
+local outS2 = newOut()
+sc_lib.chain(outS2, { stages = {
+    { def = "stereo", to = "reverb" }, { def = "stereo", to = "reverb" } } })
+check("two writers into one ~sends bus: no copy, both write it",
+    #msgs_of(outS2, "/s_new$") == 2 and arg_of(msgs_of(outS2, "/s_new$")[1], "out") == 100
+        and arg_of(msgs_of(outS2, "/s_new$")[2], "out") == 100, true)
+
+-- link_copy_widths, when the send map lists it, bounds the copy widths.
+local mapNow = require("lib.sc.sends").load_send_map()
+if mapNow then
+    mapNow.link_copy_widths = { 1, 4 }
+    sc = chainPool()
+    local outW = newOut()
+    local seen = {}
+    local pc = printc
+    printc = function(_, msg) seen[#seen + 1] = msg end
+    local gW = sc_lib.chain(outW, { stages = {
+        { def = "stereo", to = { "x", "reverb" } }, { name = "x", def = "send2" } } })
+    printc = pc
+    check("a copy width not in link_copy_widths is refused", gW == nil and #outW.msgs == 0, true)
+    check("...naming the def", (seen[#seen] or ""):find("linkCopy2", 1, true) ~= nil, true)
+    mapNow.link_copy_widths = { 2 }
+    sc = chainPool()
+    check("...and a listed width builds", sc_lib.chain(newOut(), { stages = {
+        { def = "stereo", to = { "x", "reverb" } }, { name = "x", def = "send2" } } }) ~= nil, true)
+    mapNow.link_copy_widths = nil
+else
+    print("(skipped link_copy_widths: no sc_lib.load_send_map)")
+end
+end
 
 -- Input width: a reader wider than its writer (map.in_widths vs out_widths).
 send_refused("in: send2 reading a mono source is refused",

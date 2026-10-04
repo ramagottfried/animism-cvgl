@@ -81,17 +81,20 @@ output. Nothing is positional.
 Copy the real `args` from the current file. Don't retype them from this sketch; `quant`'s are
 long.
 
-## 3. Bus assignment: one writer, one bus
+## 3. Bus assignment: patch cables
 
-1. **Each writer's targets must share one bus.**
-   - A list that mixes a `~sends` bus with anything else is refused.
-   - So is a list that mixes a named bus with anything else.
-   - A list of stage slots gets one fresh link bus, keyed as now (`"link" .. i`).
-2. **Two writers into the same input slot** (without a named bus) are allowed only if their whole
-   `to` lists are identical as sets; then they share one bus and add together. Otherwise refuse,
-   with a message suggesting a `{ bus = }` entry.
-   - Implementation: group writers by their sorted target set. Each group gets one bus. Then
-     check that every receiver slot is fed by at most one group.
+**Superseded 2026-10-04 for rules 1 and 2** (the old "one writer, one bus" rules). They are replaced
+by patch cables, specified in the SC repo's `docs/nodes-to-plan.md` sections 3a and 3b. In short:
+every `to` target is a cable, and a receiver slot (stage input, mapped control, named bus or
+`~sends` bus) hears the sum of every cable into it and nothing else. A writer with one target
+writes straight onto that target's bus. A writer with several targets gets its own bus; a target
+slot that has no other writer reads it directly (plain fan-out, no extra stage), and a slot with
+other writers, or a `~sends` target, is fed by a `linkCopy<W>` stage that adds the writer's bus
+onto the slot's bus, spawned just before the receiving stage. A slot with several writers gets its
+own pooled bus. So `a -> { pan, eq }` with `b -> pan` gives pan a+b and eq only a, with one copy.
+Writers with an identical target set whose slots have no other writers share one bus with no copies (a lone fan-out is the one-member case). Mixed lists (`{ "pan", "ambi" }`) are allowed. `{ bus = }` stays as optional sugar for a named
+summing point. Rules 3 to 7 below stand unchanged.
+
 3. **A map target (`stage.control`) must come from a 1-wide writer.** `/n_mapa` maps one channel.
 4. **Writing to a slot that doesn't exist is refused.** Use the receiver's input count from the
    send map's `in_widths` (`sc_send_map.lua`): `in<k>` with k greater than that count fails, and so

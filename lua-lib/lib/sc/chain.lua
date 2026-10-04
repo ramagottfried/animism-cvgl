@@ -46,11 +46,13 @@ end
 --- can be malformed is refused in one place, before a node ID or a bus has been
 --- claimed.
 ---
---- Every connection is a BUS, and the WRITER declares it with `to`. A stage-to-
---- stage `to` is a bus that belongs to the writer; a `{ bus = "name", to = ... }`
---- entry is the same kind of bus with a name, so several writers can share it.
---- `to` is a string or a list; a list is always fan-out (every entry gets the
---- whole output), and an empty list is the same as no `to`. A target is one of:
+--- Every `to` target is a PATCH CABLE, and the WRITER declares it. A receiver
+--- slot (a stage input, a mapped control, a named bus or a ~sends bus) hears the
+--- sum of every cable into it and nothing else. `to` is a string or a list; a
+--- list is fan-out (every entry gets the whole output), and an empty list is the
+--- same as no `to`. A `{ bus = "name", to = ... }` entry is a named summing
+--- point: a writer whose output is the sum of its writers, with its own `to`.
+--- A target is one of:
 ---     "stage"          that stage's `in`
 ---     "stage.in<k>"    that stage's `in<k>` (`in` is the first)
 ---     "stage.control"  any other slot: /n_mapa of that control (1-wide writer)
@@ -61,19 +63,35 @@ end
 --- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
 --- exist and are refused, naming `to` on the writer.
 ---
---- One writer, one bus: a list may not mix a ~sends bus or a named bus with
---- anything else, and all of a writer's stage-slot targets share one fresh bus.
---- Two writers into one slot are allowed only when their whole `to` lists are
---- identical as sets (they then share a bus and `Out` sums them); otherwise use
---- a `{ bus = }` entry. Every writer (and every writer into a named bus) must
---- come BEFORE each stage it reaches, so list order is execution order and a
---- feedback loop cannot be written down.
+--- Writers with the same target set share one bus when no other writer reaches
+--- any of those slots (every writer writes it, every slot reads it, no copy);
+--- a lone fan-out writer is the one-member case. Otherwise:
+--- Which bus, and when a copy appears (nodes-to-plan.md 3a in the SC repo):
+---   * A writer with ONE target writes straight onto that target's bus.
+---   * A writer with several targets gets its own bus. A target slot that has no
+---     other writer reads that bus directly (plain fan-out, no extra stage).
+---     A slot with other writers, and any ~sends target, gets a COPY stage
+---     ("linkCopy<W>", In.ar -> Out.ar, unity) that adds the writer's bus onto
+---     the slot's bus, run immediately before the receiving stage.
+---   * A slot with more than one writer has its own bus ("slot:<canon>"); the
+---     single-target writers write it directly. A mapped control is a slot too,
+---     so it maps to that bus.
+---   * a -> { pan, eq } with b -> pan: a writes its own bus, eq reads it, b
+---     writes pan's bus and one copy adds a's bus onto it. pan hears a+b, eq a.
+--- Every writer (and every writer into a named bus) must come BEFORE each stage
+--- it reaches, so list order is execution order and a feedback loop cannot be
+--- written down.
 --- @return table|nil plan -- nil after warning. plan.out[i] = bus key stage i
 ---         writes (nil if it writes none or writes a ~sends bus), plan.send_to[i]
----         = the ~sends name stage i writes, plan.ins[i] = { {arg, key}, ... }
----         (arg is `in` or `in<k>`, sorted), plan.maps[i] = { {control, key}, ... }
----         sorted by control, plan.keys = every bus key to allocate, links
----         ("link<first writer>") in list order then named buses ("bus:<name>").
+---         = the ~sends name stage i writes when that is its only target,
+---         plan.ins[i] = { {arg, key}, ... } (arg is `in` or `in<k>`, sorted),
+---         plan.maps[i] = { {control, key}, ... } sorted by control, plan.keys =
+---         every bus key to allocate: "link<writer>" in list order, then
+---         "slot:<target>" and "bus:<name>". plan.copies = { {src = key, dst =
+---         key | send = ~sends name, width = W, writer = stage, before = stage |
+---         after = stage}, ... } sorted for execution (copies into a named bus
+---         first, then by writer); plan.before[i] / plan.after[i] = the copies
+---         spawned just before / just after stage i.
 local function resolve_stage_links(stages)
     local function refuse(msg)
         printc("red", "[sc.lua] chain: " .. msg)
@@ -222,14 +240,15 @@ local function resolve_stage_links(stages)
         return nil
     end
 
-    -- Every entry's targets, and what each writer's list is allowed to hold.
-    local targets, send_to = {}, {}
-    local groups, group_list = {}, {}       -- set key -> conn; conns in first-writer order
-    local named = {}                        -- bus name -> conn
+    -- Every entry's targets. An ENTITY is a stage with a `to`, or a named bus
+    -- (a virtual writer whose output is the sum of its writers). A SLOT is one
+    -- receiver, keyed by canon ("pan.in", "s.freq", "send:ambi", "bus:harm"),
+    -- with the entities that write into it, in list order.
+    local ents, ent_of, slots, slot_list, named = {}, {}, {}, {}, {}
     for _, name in ipairs(bus_list) do
-        named[name] = { key = "bus:" .. name, label = "bus '" .. name .. "'",
-                        writers = {}, name = name }
+        named[name] = { bus = name, label = "bus '" .. name .. "'", stage = nil }
     end
+    local send_to = {}
 
     for i, entry in ipairs(stages) do
         local to = entry.to
@@ -268,76 +287,60 @@ local function resolve_stage_links(stages)
                 seen[t.canon] = true
                 res[#res + 1] = t
             end
-            targets[i] = res
 
             local desc = (type(to) == "string") and to or table.concat(list, ", ")
-            local n_send, n_bus, n_slot = 0, 0, 0
-            for _, t in ipairs(res) do
-                if t.kind == "send" then n_send = n_send + 1
-                elseif t.kind == "bus" then n_bus = n_bus + 1
-                else n_slot = n_slot + 1 end
-            end
-
+            local ent
             if entry.bus ~= nil then
-                if n_send > 0 or n_bus > 0 then
-                    refuse("bus '" .. entry.bus .. "' has to = " .. desc .. ". A bus "
-                        .. "reaches stage inputs or controls only; route a mix to a "
-                        .. "send or another bus through a stage (send<W>).")
-                    return nil
+                for _, t in ipairs(res) do
+                    if t.kind == "send" or t.kind == "bus" then
+                        refuse("bus '" .. entry.bus .. "' has to = " .. desc .. ". A bus "
+                            .. "reaches stage inputs or controls only; route a mix to a "
+                            .. "send or another bus through a stage (send<W>).")
+                        return nil
+                    end
                 end
-                named[entry.bus].targets = res
+                ent = named[entry.bus]
             else
                 if entry.args and entry.args.out ~= nil then
                     refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
                         .. "to = '" .. desc .. "' and args.out -- pick one.")
                     return nil
                 end
-                if n_send > 0 or n_bus > 0 then
-                    if #res > 1 then
-                        refuse("stage " .. i .. " has to = { " .. desc .. " }, which "
-                            .. "mixes a " .. (n_send > 0 and "~sends bus" or "named bus")
-                            .. " with other targets. A stage has one `out`, so a "
-                            .. "~sends or named bus must be its only target.")
-                        return nil
-                    end
-                    if n_send > 0 then
-                        send_to[i] = res[1].name
-                    else
-                        table.insert(named[res[1].name].writers, i)
-                    end
-                else
-                    local canons = {}
-                    for _, t in ipairs(res) do canons[#canons + 1] = t.canon end
-                    table.sort(canons)
-                    local setkey = table.concat(canons, "|")
-                    local g = groups[setkey]
-                    if not g then
-                        g = { key = "link" .. i, label = "stage " .. i, writers = {},
-                              targets = res }
-                        groups[setkey] = g
-                        group_list[#group_list + 1] = g
-                    end
-                    table.insert(g.writers, i)
+                ent = { stage = i, label = "stage " .. i }
+                ent_of[i] = ent
+            end
+            ent.targets = res
+            ents[#ents + 1] = ent
+            for _, t in ipairs(res) do
+                local s = slots[t.canon]
+                if not s then
+                    s = { canon = t.canon, t = t, writers = {} }
+                    slots[t.canon] = s
+                    slot_list[#slot_list + 1] = s
                 end
+                table.insert(s.writers, ent)
+            end
+            if entry.bus == nil and #res == 1 and res[1].kind == "send" then
+                send_to[i] = res[1].name
             end
         end
         ::continue::
     end
 
-    local conns = {}
-    for _, g in ipairs(group_list) do conns[#conns + 1] = g end
     for _, name in ipairs(bus_list) do
-        local c = named[name]
-        if not c.targets then
+        local n = named[name]
+        if not n.targets then
             refuse("bus '" .. name .. "' has no `to`, so nothing reads it.")
             return nil
         end
-        if #c.writers < 1 then
+        local s = slots["bus:" .. name]
+        if not s then
             refuse("bus '" .. name .. "' is written by no stage. Check the spelling "
                 .. "of the `to` that should name it.")
             return nil
         end
-        conns[#conns + 1] = c
+        n.swriters = {}                     -- stage indices that write the bus
+        for _, e in ipairs(s.writers) do table.insert(n.swriters, e.stage) end
     end
 
     local out_w = send_map and send_map.out_widths or {}
@@ -348,71 +351,73 @@ local function resolve_stage_links(stages)
         return rws
     end
 
-    local fed = {}                          -- receiver slot -> conn
-    for _, c in ipairs(conns) do
-        -- One bus per receiver slot.
-        for _, t in ipairs(c.targets) do
-            local other = fed[t.canon]
-            if other and other ~= c then
-                refuse(other.label .. " and " .. c.label .. " both write into '"
-                    .. t.canon .. "' but not with identical `to` lists, so one "
-                    .. "would silently add onto the other. Give them a shared "
-                    .. "`{ bus = \"name\", to = { ... } }` entry and `to` it from "
-                    .. "each.")
+    -- The stages whose signal an entity carries, and its width (nil: unknown).
+    local function swriters_of(e) return e.bus and e.swriters or { e.stage } end
+    local function width_of(e)
+        for _, w in ipairs(swriters_of(e)) do
+            local ww = out_w[stages[w].def]
+            if ww then return ww end
+        end
+    end
+
+    for _, s in ipairs(slot_list) do
+        local t = s.t
+        -- A bus carries one width: every writer into one slot must agree.
+        local slot_w
+        for _, e in ipairs(s.writers) do
+            for _, w in ipairs(swriters_of(e)) do
+                local ww = out_w[stages[w].def]
+                if ww then
+                    if slot_w and slot_w ~= ww then
+                        refuse("'" .. t.canon .. "' is written by stages of different "
+                            .. "widths (" .. slot_w .. " and " .. ww .. " channels). "
+                            .. "Every writer into one slot must write the same width.")
+                        return nil
+                    end
+                    slot_w = ww
+                end
+            end
+        end
+
+        if t.kind == "map" then
+            local a = stages[t.stage].args
+            if a and a[t.control] ~= nil then
+                refuse("'" .. t.canon .. "' is mapped, and '" .. t.control
+                    .. "' is also a key in that stage's own args. That is "
+                    .. "ambiguous -- the map would silently override the "
+                    .. "value -- so pick one.")
                 return nil
             end
-            fed[t.canon] = c
-            if t.kind == "map" then
-                local a = stages[t.stage].args
-                if a and a[t.control] ~= nil then
-                    refuse("'" .. t.canon .. "' is mapped, and '" .. t.control
-                        .. "' is also a key in that stage's own args. That is "
-                        .. "ambiguous -- the map would silently override the "
-                        .. "value -- so pick one.")
-                    return nil
-                end
-            end
         end
 
-        -- A bus carries one width: its writers must agree.
-        local bus_w
-        for _, w in ipairs(c.writers) do
-            local ww = out_w[stages[w].def]
-            if ww then
-                if bus_w and bus_w ~= ww then
-                    refuse(c.label .. " is written by stages of different widths ("
-                        .. bus_w .. " and " .. ww .. " channels). Every writer onto "
-                        .. "one bus must write the same width.")
-                    return nil
-                end
-                bus_w = ww
-            end
-        end
-
-        for _, t in ipairs(c.targets) do
+        if t.kind == "in" or t.kind == "map" then
             local r = t.stage
             -- Ordering: list order is execution order.
-            for _, w in ipairs(c.writers) do
-                if w >= r then
-                    refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
-                        .. "stage " .. r .. " comes BEFORE it (or is it) and would "
-                        .. "miss it. List order is execution order, so a feedback "
-                        .. "loop cannot be written down: move stage " .. w
-                        .. " above stage " .. r .. ".")
-                    return nil
+            for _, e in ipairs(s.writers) do
+                for _, w in ipairs(swriters_of(e)) do
+                    if w >= r then
+                        refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
+                            .. "stage " .. r .. " comes BEFORE it (or is it) and would "
+                            .. "miss it. List order is execution order, so a feedback "
+                            .. "loop cannot be written down: move stage " .. w
+                            .. " above stage " .. r .. ".")
+                        return nil
+                    end
                 end
             end
 
             if t.kind == "map" then
                 -- /n_mapa maps one channel.
-                for _, w in ipairs(c.writers) do
-                    local ww = out_w[stages[w].def]
-                    if ww and ww ~= 1 then
-                        refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
-                            .. "') writes " .. ww .. " channels, but '" .. t.canon
-                            .. "' is a control map, which takes one. Map from a "
-                            .. "1-wide stage.")
-                        return nil
+                for _, e in ipairs(s.writers) do
+                    for _, w in ipairs(swriters_of(e)) do
+                        local ww = out_w[stages[w].def]
+                        if ww and ww ~= 1 then
+                            refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
+                                .. "') writes " .. ww .. " channels, but '" .. t.canon
+                                .. "' is a control map, which takes one. Map from a "
+                                .. "1-wide stage.")
+                            return nil
+                        end
                     end
                 end
             elseif in_w then
@@ -427,39 +432,177 @@ local function resolve_stage_links(stages)
                 -- A reader WIDER than its writer reads channels nothing writes;
                 -- narrower is fine (send4 takes the first 4 of a 16ch source).
                 local rw = rws[t.k]
-                for _, w in ipairs(c.writers) do
-                    local sw = out_w[stages[w].def]
-                    if rw and sw and rw > sw then
-                        local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
-                        local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
-                            .. "')" .. inname .. " reads " .. rw .. " channels but stage "
-                            .. w .. " ('" .. tostring(stages[w].def) .. "') writes " .. sw .. "."
-                        local sw_w = type(stages[r].def) == "string"
-                            and stages[r].def:match("^send%a*(%d+)$")
-                        if sw_w then
-                            msg = msg .. " Use sendDup" .. sw_w .. " for a mono source, send"
-                                .. sw_w .. " for a " .. sw_w .. "-wide one."
+                for _, e in ipairs(s.writers) do
+                    for _, w in ipairs(swriters_of(e)) do
+                        local sw = out_w[stages[w].def]
+                        if rw and sw and rw > sw then
+                            local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
+                            local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
+                                .. "')" .. inname .. " reads " .. rw .. " channels but stage "
+                                .. w .. " ('" .. tostring(stages[w].def) .. "') writes " .. sw .. "."
+                            local sw_w = type(stages[r].def) == "string"
+                                and stages[r].def:match("^send%a*(%d+)$")
+                            if sw_w then
+                                msg = msg .. " Use sendDup" .. sw_w .. " for a mono source, send"
+                                    .. sw_w .. " for a " .. sw_w .. "-wide one."
+                            end
+                            refuse(msg)
+                            return nil
                         end
-                        refuse(msg)
-                        return nil
                     end
                 end
             end
         end
     end
 
-    local plan = { out = {}, send_to = send_to, ins = {}, maps = {}, keys = {} }
-    for _, c in ipairs(conns) do
-        plan.keys[#plan.keys + 1] = c.key
-        for _, w in ipairs(c.writers) do plan.out[w] = c.key end
-        for _, t in ipairs(c.targets) do
-            if t.kind == "in" then
-                plan.ins[t.stage] = plan.ins[t.stage] or {}
-                table.insert(plan.ins[t.stage], { t.arg, c.key })
-            else
-                plan.maps[t.stage] = plan.maps[t.stage] or {}
-                table.insert(plan.maps[t.stage], { t.control, c.key })
+    -- --- Patch cables: which bus each writer writes and each slot reads ------
+    -- Stages with the same target SET form a group. If every slot they reach is
+    -- written by that whole group and nobody else (and none is a send or a named
+    -- bus), the group shares one bus: every writer writes it, every slot reads it.
+    do
+        local gr, order = {}, {}
+        for _, e in ipairs(ents) do
+            if not e.bus then
+                local canons, ok = {}, true
+                for _, t in ipairs(e.targets) do
+                    canons[#canons + 1] = t.canon
+                    if t.kind ~= "in" and t.kind ~= "map" then ok = false end
+                end
+                table.sort(canons)
+                local k = table.concat(canons, "|")
+                if not gr[k] then gr[k] = { ok = ok, writers = {} }; order[#order + 1] = k end
+                table.insert(gr[k].writers, e)
             end
+        end
+        for _, k in ipairs(order) do
+            local g = gr[k]
+            local shared = g.ok
+            for _, t in ipairs(g.writers[1].targets) do
+                if #slots[t.canon].writers ~= #g.writers then shared = false end
+            end
+            if shared then
+                for _, e in ipairs(g.writers) do e.gkey = "link" .. g.writers[1].stage end
+            end
+        end
+    end
+    local function kb(e)                    -- an entity's own bus
+        return e.gkey or (e.bus and ("bus:" .. e.bus)) or ("link" .. e.stage)
+    end
+    local slotbus, outkey
+    function slotbus(s)                     -- the bus a receiver slot reads (nil: a send)
+        if s.t.kind == "send" then return nil end
+        if s.t.kind == "bus" then return outkey(named[s.t.name]) end
+        local g = s.writers[1].gkey
+        local same = g ~= nil
+        for _, e in ipairs(s.writers) do if e.gkey ~= g then same = false end end
+        if same or #s.writers == 1 then return kb(s.writers[1]) end
+        return "slot:" .. s.canon
+    end
+    function outkey(e)                      -- the bus an entity (or its writers) writes
+        if e.gkey then return e.gkey end
+        if #e.targets == 1 then
+            local s = slots[e.targets[1].canon]
+            if s.t.kind == "send" then return nil end
+            return slotbus(s)
+        end
+        return kb(e)
+    end
+
+    local plan = { out = {}, send_to = send_to, ins = {}, maps = {}, keys = {},
+                   copies = {}, before = {}, after = {} }
+    local used = {}
+    local function use(key)
+        if key and not used[key] then
+            used[key] = true
+            plan.keys[#plan.keys + 1] = key
+        end
+        return key
+    end
+    for i = 1, #stages do
+        local e = ent_of[i]
+        if e then plan.out[i] = use(outkey(e)) end
+    end
+    for _, s in ipairs(slot_list) do
+        use(slotbus(s))
+        local t = s.t
+        if t.kind == "in" then
+            plan.ins[t.stage] = plan.ins[t.stage] or {}
+            table.insert(plan.ins[t.stage], { t.arg, slotbus(s) })
+        elseif t.kind == "map" then
+            plan.maps[t.stage] = plan.maps[t.stage] or {}
+            table.insert(plan.maps[t.stage], { t.control, slotbus(s) })
+        end
+    end
+    for _, name in ipairs(bus_list) do use(outkey(named[name])) end
+    -- A writer with one target writes `out` there; a writer with several writes
+    -- its own bus and the copies below move it where a slot has other writers.
+    for _, e in ipairs(ents) do
+        if #e.targets > 1 and not e.gkey then
+            use(kb(e))
+            local width = width_of(e)
+            for _, t in ipairs(e.targets) do
+                local s = slots[t.canon]
+                local copy
+                if t.kind == "send" then
+                    copy = { src = kb(e), send = t.name, writer = e.stage, after = e.stage,
+                             phase = 2 }
+                elseif t.kind == "bus" then
+                    -- A named bus is a summing point: always fed by a copy here.
+                    local n = named[t.name]
+                    local first
+                    for _, nt in ipairs(n.targets) do
+                        if not first or nt.stage < first then first = nt.stage end
+                    end
+                    copy = { src = kb(e), dst = slotbus(s), before = first, phase = 1 }
+                elseif #s.writers > 1 then
+                    copy = { src = kb(e), dst = slotbus(s), before = t.stage, phase = 2 }
+                end
+                if copy then
+                    copy.canon, copy.order = t.canon, e.stage or (#stages + 1)
+                    copy.width = width
+                    if not copy.width then
+                        local cw = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
+                        if cw and cw > 0 then copy.width = cw end
+                    end
+                    if not copy.width then
+                        refuse(e.label .. " needs a copy stage into '" .. t.canon
+                            .. "' but its width is unknown (no send map entry for its "
+                            .. "def and no chain bus pool width).")
+                        return nil
+                    end
+                    local lw = send_map and send_map.link_copy_widths
+                    if lw then
+                        local ok = false
+                        for _, w in ipairs(lw) do if w == copy.width then ok = true end end
+                        if not ok then
+                            refuse("a copy stage for " .. e.label .. " into '" .. t.canon
+                                .. "' would be linkCopy" .. copy.width .. ", which the "
+                                .. "SC server did not build (link_copy_widths: "
+                                .. table.concat(lw, ", ") .. ").")
+                            return nil
+                        end
+                    end
+                    use(copy.src); use(copy.dst)
+                    plan.copies[#plan.copies + 1] = copy
+                end
+            end
+        end
+    end
+    -- A copy runs immediately before its receiver (after its writer, which the
+    -- ordering check put earlier), or right after its writer for a send. Copies
+    -- INTO a named bus (phase 1) precede copies out of it (phase 2).
+    table.sort(plan.copies, function(a, b)
+        if a.phase ~= b.phase then return a.phase < b.phase end
+        if a.order ~= b.order then return a.order < b.order end
+        return a.canon < b.canon
+    end)
+    for _, c in ipairs(plan.copies) do
+        if c.before then
+            plan.before[c.before] = plan.before[c.before] or {}
+            table.insert(plan.before[c.before], c)
+        else
+            plan.after[c.after] = plan.after[c.after] or {}
+            table.insert(plan.after[c.after], c)
         end
     end
     -- Sorted so the messages come out in a deterministic order regardless of
@@ -485,13 +628,12 @@ end
 --- the pool the boot script declared (~chainBusPool, sent as /sc/chainBusPool);
 --- every stage's `\link chans:` must match its width.
 ---
---- EVERY CONNECTION IS A BUS, AND THE WRITER DECLARES IT. A stage's `to` says
+--- EVERY `to` IS A PATCH CABLE, AND THE WRITER DECLARES IT. A stage's `to` says
 --- where its output goes; the stage it names reads that bus through its `in`
---- control. A stage-to-stage `to` uses an unnamed bus that belongs to the writer.
---- A named bus (`{ bus = "harm", to = { ... } }`) is the very same kind of bus
---- with a name, so several writers can share it -- it is not a special
---- mechanism, just a shared one. One writer feeding several readers costs ONE
---- bus, not one per reader, because `In.ar` does not consume a bus:
+--- control. A receiver hears the sum of every cable into it and nothing else.
+--- A named bus (`{ bus = "harm", to = { ... } }`) is an optional summing point
+--- with a name. One writer feeding several readers costs ONE bus and no extra
+--- stage, because `In.ar` does not consume a bus:
 ---
 ---     stages = {
 ---         { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
@@ -499,7 +641,10 @@ end
 ---         { name = "d2",  def = "distortStage" },                      -- ...one bus
 ---     }
 ---
---- A `to` list is always fan-out; nothing in it is positional. A stage with no
+--- A `to` list is fan-out; nothing in it is positional. When a writer fans out
+--- AND one of its targets also has another writer (or the target is a ~sends
+--- bus), the framework spawns a `linkCopy<W>` stage that adds the writer's bus
+--- onto that slot's bus; it is in the group like any stage and is freed with it. A stage with no
 --- `to` leaves its `out` at -1 (silence), and a stage nothing writes to reads
 --- silence: there is no "previous stage" default.
 ---
@@ -564,10 +709,14 @@ end
 --         name that is two of those is refused, and so is a name that is none
 --         (the error lists the stages, buses and ~sends names).
 --         A stage with no `to` writes nothing (`out` stays -1).
---         One writer, one bus: a ~sends bus or a named bus must be the only
---         entry in a list; the rest of a list share one fresh bus. Two writers
---         into the same slot are refused unless their `to` lists are identical
---         as sets (they then share a bus and sum); use a named bus otherwise:
+--         Patch cables: any number of writers may `to` one slot (it hears
+--         their sum), and a list may mix stages, named buses and ~sends buses.
+--         Buses are assigned so a copy stage appears only where needed (see
+--         resolve_stage_links): a one-target writer writes its target's bus; a
+--         fan-out writer owns a bus its sole-writer targets read directly; a
+--         slot with other writers, or a ~sends target, is fed by a `linkCopy<W>`
+--         stage (W = the writer's width; refused if the send map's
+--         link_copy_widths lacks it). A named bus is a summing point:
 --             { name = "v1", def = "sine", to = "harm" }
 --             { name = "v2", def = "sine", to = "harm" }
 --             { bus = "harm", to = { "vocoder.in2" } }   -- a bus has `to` too
@@ -635,6 +784,15 @@ function M.chain(output, cfg)
             to_out[i] = bus
         end
     end
+    -- A copy into a ~sends bus checks the writer's width against it the same way.
+    for _, c in ipairs(plan.copies) do
+        if c.send then
+            local ok, bus = resolve_to("chain: stage " .. c.writer, stages[c.writer].def,
+                c.send, nil)
+            if not ok then return nil end
+            c.dst_bus = bus
+        end
+    end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and
     -- still before /g_new is written, because a pool that cannot serve this
@@ -659,8 +817,8 @@ function M.chain(output, cfg)
         if cfg.key then sc:clearPersistentID(cfg.key) end
     end
 
-    -- ONE BUS PER WRITER GROUP, not one per adjacent pair: writers whose `to`
-    -- lists are identical share one, and so does every writer onto a named bus.
+    -- One pooled bus per plan key (a fan-out writer's own bus, a slot with
+    -- several writers, a named bus), not one per adjacent pair.
     -- A stage nothing reads (the end of a line, or a parallel leaf) needs none
     -- and gets no `out` from here -- a stage's `out` is its destination bus
     -- when it has a `to`.
@@ -694,8 +852,28 @@ function M.chain(output, cfg)
     end
 
     local ids = {}
+    -- A copy stage adds one bus onto another: In.ar(in) -> Out.ar(out), unity.
+    local function spawn_copy(c)
+        local id = sc_nodes.spawn(output, {
+            def    = "linkCopy" .. c.width,
+            args   = { ["in"] = bus_of[c.src], out = c.dst_bus or bus_of[c.dst] },
+            group  = group_id,
+            action = 1,
+        })
+        if not id then
+            printc("red", "[sc.lua] chain: copy stage linkCopy" .. c.width
+                .. " could not spawn -- freeing the chain.")
+            output:add(prefix("/n_free"), group_id)
+            release()
+        end
+        return id
+    end
     for i, stage in ipairs(stages) do
         if stage.bus ~= nil then goto continue end   -- a named bus is not a node
+
+        for _, c in ipairs(plan.before[i] or {}) do
+            if not spawn_copy(c) then return nil end
+        end
 
         -- A shallow copy: `chain` adds controls and the caller's table is
         -- theirs, not ours -- a cue that reuses one stage table per frame would
@@ -733,6 +911,10 @@ function M.chain(output, cfg)
         end
 
         if stage.name then ids[stage.name] = ids[i] end
+
+        for _, c in ipairs(plan.after[i] or {}) do
+            if not spawn_copy(c) then return nil end
+        end
         ::continue::
     end
 

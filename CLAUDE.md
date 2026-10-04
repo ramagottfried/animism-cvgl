@@ -591,7 +591,7 @@ Rules when writing cue code:
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
   `~sends` `auxBus: true` flag. An effect send is a plain chain stage
   `{ name =, def = "send<W>"|"sendDup<W>", to =, args = { amp= } }` (the stage feeding it lists its `name` in its own `to`) (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, from: <node>, to:, args: [ \pos, deg, \pos2, deg ] )` (`render:` is gone; the source has no `to:`), and a Lua chain
+  the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, to:, args: [ \pos, deg, \pos2, deg ] )` that its source names with `to:` (`to:` is a name or an Array of names, each a node or a `~sends` bus; a node hears the sum of the cables into it, with a framework `linkCopy<W>` node where one bus cannot serve; `from:` and `render:` are gone and throw), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
   against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
@@ -601,7 +601,7 @@ Rules when writing cue code:
   fails to compile. A def that mixes internally — `granubuf`/`granScrub` — does not place itself: it reads its
   per-grain gains on its input bus (so its `inChans` is also its output width), written by a pan body
   built with `gains: true` (`( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true )`;
-  a source, no `from:`, `pos` in degrees) that the granulator's node/stage reads. That is how granubuf reaches the B-format
+  a source that reads nothing, `pos` in degrees) that the granulator's node/stage reads. That is how granubuf reaches the B-format
   reverb: harmonics 0..3 of its order-3 per-grain encode *are* that source at order 1, so the `bRev`
   tap is a 4-wide send reading the prefix of the 16-wide bus, costing no second granulator.
   **`link`** is `( sig:, chans: )` — one direct write to a private bus (no body offers it today;
@@ -658,7 +658,7 @@ Rules when writing cue code:
 - **A def says HOW MANY inputs it reads, never WHICH.** `~synthInputWrapper.value(( in: 1,
   chans: 2 ))` — `chans:` required, because nothing here names a destination to derive a width from.
   The bus becomes an `in` control (`in2`, … for N), filled by whoever STARTS the node: a `~nodes`
-  entry's `reads: [ \reverbSend ]`, or `sc_lib.chain` for a chain link. That is what lets one compiled def
+  entry's `readsBus: [ \reverbSend ]`, or `sc_lib.chain` for a chain link. That is what lets one compiled def
   be two independent effects on two buses. Every bus defaults to **-1**, "not connected", read
   through `linkRead` so an unpointed reader is silent rather than hearing hardware out 0. **NOTHING
   IS SUMMED** and no flag asks for it: one input returns the bare signal, N return an array of N held
@@ -669,10 +669,10 @@ Rules when writing cue code:
   `~nodes` `in:` key all throw. A level lives on the `send`/`sendDup` node's `amp`; a reader wanting
   an input level adds an `amp` control to its body. `order:` on a read is gone; write `chans:
   ~hoaChans.(1)`. There is no `reader:` on a `~sends` entry and no `pulled` record:
-  `validateReaders` reads the `~nodes` `reads:` lists, config like its `~hardware`
+  `validateReaders` reads the `~nodes` `readsBus:` lists, config like its `~hardware`
   route (a decoder is a `~nodes` entry, so it counts). **The def and the bus still meet, in `startNodes`**: `routeInput` records each def's input
   widths as it compiles (`inWidths`, def -> [width of `in`, `in2`, …]; `in_widths` in the send map is
-  the width of `in`), and starting a node throws if a `reads:` destination is NARROWER than the def
+  the width of `in`), and starting a node throws if a `readsBus:` destination is NARROWER than the def
   reads there, or if the list length is not the number of inputs the def reads. A SHORT read stays
   legal — a prefix of a wider bus is how a lower-order effect works.
   `tests/sc/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
@@ -701,7 +701,7 @@ Rules when writing cue code:
 - **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
-  whoever writes it (a pan body or `send` stage in a chain, a `~hardware` wrapper) and whoever reads it (a `~nodes` entry's `reads:`, a
+  whoever writes it (a pan body or `send` stage in a chain, a `~hardware` wrapper) and whoever reads it (a `~nodes` entry's `readsBus:`, a
   decoder included) — so nothing in `~sends` can disagree with anything
   elsewhere, because nothing in `~sends` restates it. Any destination can be sent to (there is
   no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
@@ -741,7 +741,7 @@ Rules when writing cue code:
 - **Ambisonics: encode per source, decode per venue.** Encoding is per-instrument like any other
   method — a `hoaEncode` pan body, degrees, same sense as `vbap`; decoding is
   *not* — it is one persistent `~nodes`
-  entry per decoder (`mainDec: ( reads: [ \ambi ], to: \mainPre, group: \decode )`) running an
+  entry per decoder (`mainDec: ( readsBus: [ \ambi ], to: \mainPre, group: \decode )`) running an
   ordinary `~synthDefs` entry (`body: \hoaDecode`, `speakers:`, `method:`, `inChans:` = the bus width),
   whose matrix is resolved when the def compiles. `~hoaLib.checkDecoders` is the boot step that
   refuses an entry no node runs and a `to:` narrower than the array. `~decoders` is gone and throws.
@@ -820,7 +820,7 @@ Rules when writing cue code:
   `lib/` reads without a row in the table.
 - **A destination nothing reads is warned about at boot.** `validateSends` checks a `~sends`
   entry is writable; `validateReaders` checks the signal is picked back up — by the hardware (it
-  carries feeds for a `~speakers` array), or by a persistent node (a `~nodes` entry names it in `reads:` — a decoder is one). Both are CONFIG, read at boot —
+  carries feeds for a `~speakers` array), or by a persistent node (a `~nodes` entry names it in `readsBus:` — a decoder is one). Both are CONFIG, read at boot —
   it no longer observes compiled defs, because a def names no destination. It
   warns rather than throws, because declaring the send before writing the fx is normal while
   building; `\delay`, `\example_fx1` and `\example_fx2`

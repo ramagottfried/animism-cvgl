@@ -48,10 +48,10 @@ s.waitForBoot({
         ~sends = [ ( name: \mainOut, bus: 64,  chans: 8 ),
                    ( name: \ambi,    bus: 100, chans: 16 ),
                    ( name: \monOut,            chans: 2 ) ];
-        ~hardware = ( out: [ ( from: \mainOut, startCh: 0 ) ] );
+        ~hardware = ( out: [ ( readsBus: \mainOut, startCh: 0 ) ] );
         ~nodes = (
-            mainDec: ( reads: [ \ambi ], to: \mainOut, group: \decode ),
-            monDec:  ( reads: [ \ambi ], to: \monOut,  group: \decode ) );
+            mainDec: ( readsBus: [ \ambi ], to: \mainOut, group: \decode ),
+            monDec:  ( readsBus: [ \ambi ], to: \monOut,  group: \decode ) );
         ~serverFramework.packSends(~sends);
         ~serverFramework.validateSends(s, ~sends);
         ~serverFramework.packNodes(~nodes);
@@ -137,11 +137,11 @@ s.waitForBoot({
         ~ok.("checkDecoders: a hoaDecode entry no node runs is refused as silent",
             msg.contains("mainDec") and: { msg.contains("silent") }, msg);
         msg = ~ppErr.({ ~hoaLib.checkDecoders(~synthDefs,
-            ( mainDec: ( reads: [ \ambi ], group: \decode ), monDec: ~nodes[\monDec] ), ~sends) });
+            ( mainDec: ( readsBus: [ \ambi ], group: \decode ), monDec: ~nodes[\monDec] ), ~sends) });
         ~ok.("checkDecoders: a decoder node with no to: is refused",
             msg.contains("mainDec") and: { msg.contains("`to:`") }, msg);
         msg = ~ppErr.({ ~hoaLib.checkDecoders(~synthDefs,
-            ( mainDec: ( reads: [ \ambi ], to: \monOut, group: \decode ),
+            ( mainDec: ( readsBus: [ \ambi ], to: \monOut, group: \decode ),
               monDec: ~nodes[\monDec] ), ~sends) });
         ~ok.("checkDecoders: a to: narrower than the array is refused, naming both widths",
             msg.contains("8 channels") and: { msg.contains("monOut") }
