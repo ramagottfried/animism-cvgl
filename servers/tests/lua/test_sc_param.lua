@@ -1773,9 +1773,9 @@ send_refused("in: a reader of a named bus is width-checked too",
     { { name = "w", def = "mono", to = "h" }, { bus = "h", to = "snd" },
       { name = "snd", def = "send2", to = "reverb" } },
     "reads 2 channels but stage 1 ('mono') writes 1")
-send_refused("in: writing a slot of a def with no in_widths entry is refused",
+send_refused("in: writing a def the send map does not know is refused as not built",
     { { name = "src", def = "mono", to = "m" }, { name = "m", def = "mystery" } },
-    "stage 2 ('mystery') has no input, so 'm.in' does not exist")
+    "stage 2 ('mystery') is not a built def")
 send_refused("in: writing .in on a source is refused",
     { { name = "src", def = "mono", to = "x.in" }, { name = "x", def = "mono" } },
     "does not exist")

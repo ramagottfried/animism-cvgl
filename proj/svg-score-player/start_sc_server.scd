@@ -192,6 +192,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     // inChans is the OUTPUT width). There is no send1: no destination is 1 wide.
     // A new destination width needs its pair added here -- a stage naming a
     // missing one is a red error when it is spawned.
+    ( name: \send1, body: \send, inChans: 1 ),
     ( name: \send2, body: \send, inChans: 2 ),
     ( name: \send4, body: \send, inChans: 4 ),
     ( name: \send8, body: \send, inChans: 8 ),

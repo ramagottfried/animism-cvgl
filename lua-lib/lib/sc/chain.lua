@@ -423,6 +423,12 @@ local function resolve_stage_links(stages)
             elseif in_w then
                 -- A slot the receiver does not have would read nothing, forever.
                 local rws = in_widths_of(r)
+                if not rws and out_w[stages[r].def] == nil then
+                    refuse("stage " .. r .. " ('" .. tostring(stages[r].def) .. "') is not a "
+                        .. "built def: the send map lists no inputs or outputs for it. Add a "
+                        .. "~synthDefs entry for it in the boot script and reboot.")
+                    return nil
+                end
                 if not rws or t.k > #rws then
                     refuse("stage " .. r .. " ('" .. tostring(stages[r].def) .. "') "
                         .. (rws and ("has " .. #rws .. " input(s)") or "has no input")
