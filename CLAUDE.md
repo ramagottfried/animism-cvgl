@@ -590,7 +590,7 @@ Rules when writing cue code:
   Removed, and each now throws naming its replacement: the def-side `render:` offer, the `~renders`
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
   `~sends` `auxBus: true` flag. An effect send is a plain chain stage
-  `{ def = "send<W>"|"sendDup<W>", from=, to=, args = { amp= } }` (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
+  `{ def = "send<W>"|"sendDup<W>", inputs=, to=, args = { amp= } }` (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
   the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, from: <node>, to:, args: [ \pos, deg, \pos2, deg ] )` (`render:` is gone; the source has no `to:`), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
@@ -611,11 +611,15 @@ Rules when writing cue code:
 - **A chain is one group, and nothing frees it for you.** `sc_lib.chain(output, { stages = {...} })`
   spawns each stage to the tail of one fresh group (list order = execution order) and wires them
   with pooled private buses: the writer's `out`, the reader's generated `in`. A stage's
-  `from` names the EARLIER stage it reads (by `name` or index), so one source can feed several
+  `inputs` names the EARLIER stage it reads (by `name` or index; was `from`, which now throws), so one source can feed several
   effects in parallel for **one** bus — `In.ar` does not consume a bus, and buses are allocated per
   writer-that-is-read, not per pair. Absent means the previous stage; `false` means no input.
   Earlier-only is what makes list order a topological order, so a feedback loop cannot be written
-  down. `chain` never touches a level, so a source whose own rendering still has one gives parallel
+  down. `to` always names a BUS: a `~sends` name, or any other name, which is a **chain bus** — made
+  implicitly, one pooled bus per name, summed onto by every stage with that `to` and read by naming it in
+  another stage's `inputs`/`map` (`{ def = "saw", inputs = false, to = "harm" }` x3, then
+  `{ def = "vocoder", inputs = { "voice", "harm" } }`). Writers must precede readers; a chain-bus name may
+  not be a stage name; a `to` nothing reads is refused as a typo. `chain` never touches a level, so a source whose own rendering still has one gives parallel
   dry/wet rather than a series insert — zero it for an insert. `proj/sc-dev/chain-test.lua` has both
   shapes. Both link controls default to bus **-1**, "not connected", which reads and writes as
   silence — bus 0 is hardware output 0, so an unwired stage would otherwise arrive at a speaker

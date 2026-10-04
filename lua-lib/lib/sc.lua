@@ -205,14 +205,14 @@ return M
         },
     })
 
-    --    `from` names the earlier stage a stage reads, so one source can feed
+    --    `inputs` names the earlier stage a stage reads, so one source can feed
     --    several effects in parallel -- off ONE bus, since In.ar does not
     --    consume one. Absent means the previous stage; `false` means none.
     sc_lib.chain(output, {
         stages = {
             { name = "src", def = "noiseSynth" },
-            { def = "distortStage", from = "src", args = { ... } },
-            { def = "distortStage", from = "src", args = { ... } },
+            { def = "distortStage", inputs = "src", args = { ... } },
+            { def = "distortStage", inputs = "src", args = { ... } },
         },
     })
 

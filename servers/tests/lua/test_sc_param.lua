@@ -1044,9 +1044,9 @@ local outF = newOut()
 local fanG, fanIds = sc_lib.chain(outF, {
     stages = {
         { name = "src", def = "noiseSynth" },
-        { def = "distortStage", from = "src" },
-        { def = "distortStage", from = "src" },
-        { def = "distortStage", from = "src" },
+        { def = "distortStage", inputs = "src" },
+        { def = "distortStage", inputs = "src" },
+        { def = "distortStage", inputs = "src" },
     },
 })
 local fanSnew = msgs_of(outF, "/s_new$")
@@ -1067,28 +1067,28 @@ sc_lib.chain(outM, {
     stages = {
         { name = "src", def = "noiseSynth" },
         { def = "distortStage" },                   -- implicit: reads src
-        { def = "distortStage", from = "src" },     -- explicit: also reads src
+        { def = "distortStage", inputs = "src" },     -- explicit: also reads src
     },
 })
 local mixSnew = msgs_of(outM, "/s_new$")
-check("an absent from= still means `the previous stage`",
+check("an absent inputs= still means `the previous stage`",
     arg_of(mixSnew[2], "in"), 200)
 check("...and mixes with an explicit one on the same bus",
     arg_of(mixSnew[3], "in"), 200)
 check("which is still one bus", sc.chain_next, 1)
 
--- `from = false` is a second source in the same group: it reads nothing, so a
+-- `inputs = false` is a second source in the same group: it reads nothing, so a
 -- group can hold two independent voices sharing one lifetime.
 sc = chainPool()
 local outR = newOut()
 sc_lib.chain(outR, {
     stages = {
         { def = "noiseSynth" },
-        { def = "noiseSynth", from = false },
+        { def = "noiseSynth", inputs = false },
     },
 })
 local rootSnew = msgs_of(outR, "/s_new$")
-check("from=false reads nothing", arg_of(rootSnew[2], "in"), nil)
+check("inputs=false reads nothing", arg_of(rootSnew[2], "in"), nil)
 check("...and nothing writes, so no bus is claimed", sc.chain_next, 0)
 
 -- Every malformed stage list is refused BEFORE anything is claimed, so a typo
@@ -1100,15 +1100,15 @@ local function refused(name, stages)
     check(name, g == nil and #out.msgs == 0 and #sc.released == 0, true)
 end
 refused("a forward reference is refused", {
-    { def = "a", from = 2 },
+    { def = "a", inputs = 2 },
     { name = "b", def = "b" },
 })
 refused("a stage reading itself is refused", {
-    { name = "a", def = "a", from = "a" },
+    { name = "a", def = "a", inputs = "a" },
 })
 refused("an unknown stage name is refused", {
     { def = "a" },
-    { def = "b", from = "nope" },
+    { def = "b", inputs = "nope" },
 })
 refused("two stages with one name are refused", {
     { name = "x", def = "a" },
@@ -1188,9 +1188,9 @@ local outMap = newOut()
 local mapG, mapIds = sc_lib.chain(outMap, {
     stages = {
         { name = "drv", def = "phraseDriver", args = { dur = 2 } },
-        { name = "freqP", def = "phrase", from = "drv" },
-        { name = "ampP", def = "phrase", from = "drv" },
-        { def = "sine", from = false, map = { freq = "freqP", amp = "ampP" } },
+        { name = "freqP", def = "phrase", inputs = "drv" },
+        { name = "ampP", def = "phrase", inputs = "drv" },
+        { def = "sine", inputs = false, map = { freq = "freqP", amp = "ampP" } },
     },
 })
 check("a chain with map builds", mapG ~= nil, true)
@@ -1221,7 +1221,7 @@ local outIdx = newOut()
 local idxG, idxIds = sc_lib.chain(outIdx, {
     stages = {
         { def = "phraseDriver" },
-        { def = "sine", from = false, map = { freq = 1 } },
+        { def = "sine", inputs = false, map = { freq = 1 } },
     },
 })
 check("map by index builds too", idxG ~= nil, true)
@@ -1241,8 +1241,8 @@ local outBoth = newOut()
 sc_lib.chain(outBoth, {
     stages = {
         { name = "src", def = "noiseSynth" },
-        { def = "distortStage", from = "src" },
-        { def = "sine", from = false, map = { freq = "src" } },
+        { def = "distortStage", inputs = "src" },
+        { def = "sine", inputs = false, map = { freq = "src" } },
     },
 })
 check("a stage read by both from and map claims one bus", sc.chain_next, 1)
@@ -1254,23 +1254,23 @@ check("...shared with the `from` reader", bothMapa[1].args[3],
 -- Every malformed map is refused before anything is claimed, same as a
 -- malformed `from`.
 refused("map to a later stage is refused", {
-    { def = "a", from = false, map = { freq = 2 } },
+    { def = "a", inputs = false, map = { freq = 2 } },
     { name = "b", def = "b" },
 })
 refused("map to an unknown name is refused", {
     { def = "a" },
-    { def = "b", from = false, map = { freq = "nope" } },
+    { def = "b", inputs = false, map = { freq = "nope" } },
 })
 refused("map to itself is refused", {
-    { name = "a", def = "a", from = false, map = { freq = "a" } },
+    { name = "a", def = "a", inputs = false, map = { freq = "a" } },
 })
 refused("a control in both args and map is refused", {
     { name = "src", def = "noiseSynth" },
-    { def = "sine", from = false, args = { freq = 440 }, map = { freq = "src" } },
+    { def = "sine", inputs = false, args = { freq = 440 }, map = { freq = "src" } },
 })
 refused("a non-table map is refused", {
     { def = "a" },
-    { def = "b", from = false, map = "oops" },
+    { def = "b", inputs = false, map = "oops" },
 })
 
 -- ---------------------------------------------------------------------------
@@ -1307,7 +1307,7 @@ end
 
 local g1, o1 = send_chain({
     { name = "src", def = "mono" },
-    { def = "sendDup2", from = "src", to = "reverb", args = { amp = 0.25 } },
+    { def = "sendDup2", inputs = "src", to = "reverb", args = { amp = 0.25 } },
 })
 local d1, m1 = last_snew(o1)
 check("to: a sendDup2 stage is built", g1 ~= nil and d1, "sendDup2")
@@ -1316,20 +1316,20 @@ check("...amp is the level", arg_of(m1, "amp"), 0.25)
 check("...in is the source's link bus", arg_of(m1, "in"), 200)
 
 local _, o2 = send_chain({ { name = "src", def = "stereo" },
-    { def = "send2", from = "src", to = "reverb", args = { amp = 1 } } })
+    { def = "send2", inputs = "src", to = "reverb", args = { amp = 1 } } })
 check("to: send2 reads stereo, out is the bus", arg_of(select(2, last_snew(o2)), "out"), 100)
 
 local _, o3 = send_chain({ { name = "src", def = "wide" },
-    { def = "send4", from = "src", to = "bRev", args = { amp = 1 } } })
+    { def = "send4", inputs = "src", to = "bRev", args = { amp = 1 } } })
 check("to: send4 reads the first 4 of a 16ch source", arg_of(select(2, last_snew(o3)), "out"), 110)
 
 local _, o4 = send_chain({ { name = "src", def = "mono" },
-    { def = "pan8", from = "src", to = "main", args = { pos = 0.25 } } })
+    { def = "pan8", inputs = "src", to = "main", args = { pos = 0.25 } } })
 local _, m4 = last_snew(o4)
 check("to: a pan body writes its destination bus", arg_of(m4, "out"), 120)
 check("...and keeps its own args", arg_of(m4, "pos"), 0.25)
 
-local keep_stage = { def = "send2", from = "src", to = "reverb", args = { amp = 0.5 } }
+local keep_stage = { def = "send2", inputs = "src", to = "reverb", args = { amp = 0.5 } }
 send_chain({ { name = "src", def = "stereo" }, keep_stage })
 check("chain does not write `out` into the caller's stage args", keep_stage.args.out, nil)
 
@@ -1344,63 +1344,63 @@ local function send_refused(name, stages, pattern)
     check("...and says why", (send_warnings[#send_warnings] or ""):find(pattern, 1, true) ~= nil, true)
 end
 send_refused("to: width mismatch is refused (send2 -> 4ch dest)",
-    { { name = "src", def = "stereo" }, { def = "send2", from = "src", to = "bRev" } },
+    { { name = "src", def = "stereo" }, { def = "send2", inputs = "src", to = "bRev" } },
     "writes 2 channels but 'bRev' is 4 wide")
 send_refused("...with the send hint",
-    { { name = "src", def = "stereo" }, { def = "send2", from = "src", to = "bRev" } },
+    { { name = "src", def = "stereo" }, { def = "send2", inputs = "src", to = "bRev" } },
     "Use send4 for a 4-wide source, sendDup4 for a mono one")
 send_refused("to: sendDup2 -> 8ch dest is refused",
-    { { name = "src", def = "mono" }, { def = "sendDup2", from = "src", to = "main" } },
+    { { name = "src", def = "mono" }, { def = "sendDup2", inputs = "src", to = "main" } },
     "sendDup8")
 send_refused("to: a non-send def of the wrong width is refused, no send hint",
-    { { name = "src", def = "mono" }, { def = "stereo", from = "src", to = "main" } },
+    { { name = "src", def = "mono" }, { def = "stereo", inputs = "src", to = "main" } },
     "writes 2 channels but 'main' is 8 wide")
 send_refused("to: a def with no `out:` is refused",
-    { { name = "src", def = "mono" }, { def = "mystery", from = "src", to = "reverb" } },
+    { { name = "src", def = "mono" }, { def = "mystery", inputs = "src", to = "reverb" } },
     "offers no `out:`, so `to` cannot place it")
 send_refused("to: an unknown destination is refused, listing the known names",
-    { { name = "src", def = "mono" }, { def = "sendDup2", from = "src", to = "nowhere" } },
+    { { name = "src", def = "mono" }, { def = "sendDup2", inputs = "src", to = "nowhere" } },
     "reverb, bRev, main, solo")
 send_refused("to together with args.out is refused",
     { { name = "src", def = "mono" },
-      { def = "sendDup2", from = "src", to = "reverb", args = { out = 5 } } },
+      { def = "sendDup2", inputs = "src", to = "reverb", args = { out = 5 } } },
     "both to = 'reverb' and args.out")
 send_refused("to on a stage a later stage reads is refused (its out is the link bus)",
     { { name = "src", def = "mono", to = "solo" },
-      { def = "sendDup2", from = "src", to = "reverb" } },
+      { def = "sendDup2", inputs = "src", to = "reverb" } },
     "Drop the `to` and add a send")
 send_refused("...also when the reader maps it rather than reading `from`",
     { { name = "src", def = "mono", to = "solo" },
-      { def = "sendDup2", from = false, to = "reverb", map = { amp = "src" } } },
+      { def = "sendDup2", inputs = false, to = "reverb", map = { amp = "src" } } },
     "Drop the `to` and add a send")
 send_refused("a bad `to` in a LATER stage still builds nothing (no group, no claims)",
     { { name = "src", def = "mono" },
-      { def = "sendDup2", from = "src", to = "reverb" },
-      { def = "sendDup4", from = "src", to = "main" } },
+      { def = "sendDup2", inputs = "src", to = "reverb" },
+      { def = "sendDup4", inputs = "src", to = "main" } },
     "stage 3")
 
 -- Input width: a reader wider than its source (map.in_widths vs out_widths).
 send_refused("in: send2 reading a mono source is refused",
-    { { name = "src", def = "mono" }, { def = "send2", from = "src", to = "reverb" } },
+    { { name = "src", def = "mono" }, { def = "send2", inputs = "src", to = "reverb" } },
     "stage 2 ('send2') reads 2 channels but stage 1 ('mono') writes 1")
 send_refused("...with the send hint",
-    { { name = "src", def = "mono" }, { def = "send2", from = "src", to = "reverb" } },
+    { { name = "src", def = "mono" }, { def = "send2", inputs = "src", to = "reverb" } },
     "Use sendDup2 for a mono source, send2 for a 2-wide one")
 send_refused("in: the implicit read of the previous stage is checked too",
     { { def = "stereo" }, { def = "send4", to = "bRev" } },
     "reads 4 channels but stage 1 ('stereo') writes 2")
 local gw = send_chain({ { name = "src", def = "mono" },
-    { def = "mystery", from = "src" } })
+    { def = "mystery", inputs = "src" } })
 check("in: a def missing from in_widths is not checked", gw ~= nil, true)
 local gn = send_chain({ { name = "src", def = "unlisted" },
-    { def = "send2", from = "src", to = "reverb" } })
+    { def = "send2", inputs = "src", to = "reverb" } })
 check("in: a source missing from out_widths is not checked", gn ~= nil, true)
 
--- Multi-input: from = { a, b } fills in, in2 (xs has in_widths { 1, 2 }).
+-- Multi-input: inputs = { a, b } fills in, in2 (xs has in_widths { 1, 2 }).
 local gm, om = send_chain({
     { name = "a", def = "mono" },
     { name = "b", def = "stereo" },
-    { name = "x", def = "xs", from = { "a", "b" } },
+    { name = "x", def = "xs", inputs = { "a", "b" } },
 })
 local snew_m = msgs_of(om, "/s_new$")
 local bus_a, bus_b = arg_of(snew_m[1], "out"), arg_of(snew_m[2], "out")
@@ -1411,42 +1411,42 @@ check("...and the two buses differ", bus_a ~= nil and bus_a ~= bus_b, true)
 
 local _, oi = send_chain({
     { name = "a", def = "mono" }, { name = "b", def = "stereo" },
-    { def = "xs", from = { 1, "b" } } })
+    { def = "xs", inputs = { 1, "b" } } })
 local snew_i = msgs_of(oi, "/s_new$")
 check("multi: indices and names mix in one list",
     arg_of(snew_i[3], "in") == arg_of(snew_i[1], "out")
         and arg_of(snew_i[3], "in2") == arg_of(snew_i[2], "out"), true)
 
-local _, os1 = send_chain({ { name = "a", def = "mono" }, { def = "sendDup2", from = "a", to = "reverb" } })
+local _, os1 = send_chain({ { name = "a", def = "mono" }, { def = "sendDup2", inputs = "a", to = "reverb" } })
 check("multi: a single-name from still sets only in",
     arg_of(msgs_of(os1, "/s_new$")[2], "in") ~= nil
         and arg_of(msgs_of(os1, "/s_new$")[2], "in2"), nil)
 
 send_refused("multi: a source that is not earlier is refused",
-    { { name = "a", def = "mono" }, { def = "xs", from = { "a", 3 } },
+    { { name = "a", def = "mono" }, { def = "xs", inputs = { "a", 3 } },
       { name = "c", def = "stereo" } },
     "may only read one BEFORE it")
 send_refused("multi: an unknown name in the list is refused",
-    { { name = "a", def = "mono" }, { def = "xs", from = { "a", "nope" } } },
+    { { name = "a", def = "mono" }, { def = "xs", inputs = { "a", "nope" } } },
     "'nope'")
 send_refused("multi: an empty list is refused",
-    { { name = "a", def = "mono" }, { def = "xs", from = {} } },
-    "empty `from` list")
+    { { name = "a", def = "mono" }, { def = "xs", inputs = {} } },
+    "empty `inputs` list")
 send_refused("multi: too few sources for a 2-input def is refused",
-    { { name = "a", def = "mono" }, { def = "xs", from = "a" } },
+    { { name = "a", def = "mono" }, { def = "xs", inputs = "a" } },
     "has 2 input(s) but was given 1 source(s)")
 send_refused("multi: too many sources is refused",
     { { name = "a", def = "mono" }, { name = "b", def = "stereo" },
-      { def = "send2", from = { "a", "b" }, to = "reverb" } },
+      { def = "send2", inputs = { "a", "b" }, to = "reverb" } },
     "has 1 input(s) but was given 2 source(s)")
 send_refused("multi: a width mismatch on the second input is refused",
     { { name = "a", def = "mono" }, { name = "b", def = "mono" },
-      { def = "xs", from = { "a", "b" } } },
+      { def = "xs", inputs = { "a", "b" } } },
     "(input in2) reads 2 channels but stage 2 ('mono') writes 1")
 local gf = send_chain({ { def = "xs" } })
 check("multi: a stage reading nothing is not count-checked", gf ~= nil, true)
-local gf2 = send_chain({ { def = "mono" }, { def = "xs", from = false } })
-check("...nor with from = false", gf2 ~= nil, true)
+local gf2 = send_chain({ { def = "mono" }, { def = "xs", inputs = false } })
+check("...nor with inputs = false", gf2 ~= nil, true)
 
 -- spawn
 sc = chainPool()

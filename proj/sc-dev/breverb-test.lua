@@ -57,13 +57,13 @@ local function burst(output, azim, dry, wet)
         { name = "drv", def = "phraseDriver", args = { dur = 2.5 } },
         -- short attack, long decay: the tail is the thing being
         -- listened to, so the source must get out of its way
-        { name = "ampP", def = "phrase", from = "drv",
+        { name = "ampP", def = "phrase", inputs = "drv",
           args = { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } } },
-        { name = "henonP", def = "phrase", from = "drv",
+        { name = "henonP", def = "phrase", inputs = "drv",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } } },
-        { name = "lpP", def = "phrase", from = "drv",
+        { name = "lpP", def = "phrase", inputs = "drv",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } } },
-        { name = "src", def = "noiseSynth", from = false,
+        { name = "src", def = "noiseSynth", inputs = false,
           map = { amp = "ampP", henonFreq = "henonP", lpFreq = "lpP" },
           args = {
             downSamp = 12000,
@@ -73,12 +73,12 @@ local function burst(output, azim, dry, wet)
     }
     -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
     if dry > 0 then
-        stages[#stages + 1] = { def = "renderHoa3", to = "ambi", from = "src", args = { pos = azim } }
+        stages[#stages + 1] = { def = "renderHoa3", to = "ambi", inputs = "src", args = { pos = azim } }
     end
     if wet > 0 then
-        stages[#stages + 1] = { def = "renderHoa1", name = "enc1", from = "src", args = { pos = azim } }
+        stages[#stages + 1] = { def = "renderHoa1", name = "enc1", inputs = "src", args = { pos = azim } }
         -- wet / scale: the send reads a source already multiplied by dry
-        stages[#stages + 1] = { def = "send4", from = "enc1", to = "bRev", args = { amp = wet / scale } }
+        stages[#stages + 1] = { def = "send4", inputs = "enc1", to = "bRev", args = { amp = wet / scale } }
     end
     local ev = { stages = stages }
     sc_lib.chain(output, ev)
@@ -121,13 +121,13 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- wet only, so no ambi render and the source amp is left alone.
         local ev = { stages = {
             { name = "drv",  def = "phraseDriver", args = { dur = 8.0 } },
-            { name = "panP", def = "phrase", from = "drv", args = {
+            { name = "panP", def = "phrase", inputs = "drv", args = {
                 val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 360.0} },
             } },
-            { name = "ampP", def = "phrase", from = "drv", args = {
+            { name = "ampP", def = "phrase", inputs = "drv", args = {
                 val = sc_lib.param{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} },
             } },
-            { name = "src", def = "noiseSynth", from = false,
+            { name = "src", def = "noiseSynth", inputs = false,
               map = { amp = "ampP" },
               args = {
                 henonFreq = 80.0,
@@ -136,8 +136,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 henon_freq_mode = 1,
                 doneAction = sc_lib.done.freeGroup,
             } },
-            { def = "renderHoa1", name = "enc1", from = "src", map = { pos = "panP" } },
-            { def = "send4", from = "enc1", to = "bRev", args = { amp = WET } },
+            { def = "renderHoa1", name = "enc1", inputs = "src", map = { pos = "panP" } },
+            { def = "send4", inputs = "enc1", to = "bRev", args = { amp = WET } },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
@@ -150,11 +150,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- prefix) straight off "src"; no dry render, so wet only.
         local ev = { stages = {
             { name = "drv", def = "phraseDriver", args = { dur = 4.0 } },
-            { name = "posP", def = "phrase", from = "drv",
+            { name = "posP", def = "phrase", inputs = "drv",
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } } },
-            { name = "panP", def = "phrase", from = "drv",
+            { name = "panP", def = "phrase", inputs = "drv",
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } } },
-            { name = "pan", def = "gainsHoa3", from = false, map = { pos = "panP" } },
+            { name = "pan", def = "gainsHoa3", inputs = false, map = { pos = "panP" } },
             { name = "src", def = "granubuf",
               map = { pos = "posP" },
               args = {
@@ -163,7 +163,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 rate     = 1.0,
                 amp      = 0.5,
             } },
-            { def = "send4", from = "src", to = "bRev", args = { amp = WET } },
+            { def = "send4", inputs = "src", to = "bRev", args = { amp = WET } },
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "granubuf, wet only -- needs a buf/envBuf set to be audible")

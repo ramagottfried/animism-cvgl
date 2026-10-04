@@ -24,13 +24,13 @@ return {
         if lp then
             stages[#stages + 1] = {
                 name = "lpFreqP", def = "phrase",
-                from = "drv",
+                inputs = "drv",
                 args = { val = lp },
             }
         end
         stages[#stages + 1] = {
             name = "src", def = "noiseSynth",
-            from = false,
+            inputs = false,
             map = lp and { lpFreq = "lpFreqP" } or nil,
             -- henonFreq/downSamp have no default of their own (0 = a
             -- frozen generator); downSamp 0 is "bypass".
@@ -43,7 +43,7 @@ return {
         }
         stages[#stages + 1] = {
             def = "renderHoa3",
-            from = "src",
+            inputs = "src",
             to = "ambi",
             args = { pos = 0 },
         }

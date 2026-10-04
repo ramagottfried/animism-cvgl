@@ -51,7 +51,7 @@ return {
         v.data.node = sc_lib.chain(tick.output, { key = r.key, stages = {
             {
                 name = "src", def = "noiseSynth",
-                from = false,
+                inputs = false,
                 args = {
                     lpFreq = 40 + 60 * (r.score:curve(r.inst, "env", tick.scoreTime) or 0.5),
                     amp = r.score:expression(r.inst, tick.scoreTime),
@@ -62,7 +62,7 @@ return {
             },
             {
                 def = "renderHoa3",
-                from = "src",
+                inputs = "src",
                 to = "ambi",
                 args = { pos = 0 },
             },

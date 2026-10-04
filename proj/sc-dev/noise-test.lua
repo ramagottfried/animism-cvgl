@@ -32,21 +32,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- its render stage); doneAction freeGroup does the same on a release.
                 local noise_event = { stages = {
                     { name = "drv", def = "phraseDriver", args = { dur = 1 } },
-                    { name = "ampP", def = "phrase", from = "drv",
+                    { name = "ampP", def = "phrase", inputs = "drv",
                       args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } } },
-                    { name = "henonP", def = "phrase", from = "drv",
+                    { name = "henonP", def = "phrase", inputs = "drv",
                       args = { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } } },
-                    { name = "lpP", def = "phrase", from = "drv",
+                    { name = "lpP", def = "phrase", inputs = "drv",
                       args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } } },
-                    { name = "src", def = "noiseSynth", from = false,
+                    { name = "src", def = "noiseSynth", inputs = false,
                       map = { amp = "ampP", henonFreq = "henonP", lpFreq = "lpP" },
                       args = {
                         downSamp = 10000,
                         henon_freq_mode = 1,
                         doneAction = sc_lib.done.freeGroup,
                     } },
-                    { def = "renderHoa3", to = "ambi", from = "src", args = { pos = 0 } },
-                    { def = "sendDup2", from = "src", to = "reverbSend", args = { amp = 0.2 } },
+                    { def = "renderHoa3", to = "ambi", inputs = "src", args = { pos = 0 } },
+                    { def = "sendDup2", inputs = "src", to = "reverbSend", args = { amp = 0.2 } },
                 } }
                 sc_lib.chain(outputBundle, noise_event)
             end

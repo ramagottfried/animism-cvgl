@@ -20,17 +20,17 @@ return {
             { name = "drv", def = "phraseDriver", args = { dur = r.dur } },
             {
                 name = "freqP", def = "phrase",
-                from = "drv",
+                inputs = "drv",
                 args = { val = sc_lib.param(r.pitch) },   -- flat midi, or the drawn gliss
             },
             {
                 name = "ampP", def = "phrase",
-                from = "drv",
+                inputs = "drv",
                 args = { val = sc_lib.param(r.curves.breath or r.expr) },
             },
             {
                 name = "src", def = "sine",
-                from = false,
+                inputs = false,
                 map = { freq = "freqP", amp = "ampP" },
                 args = {
                     freq_mode = 1,   -- sine reads freq as MIDI
@@ -39,13 +39,13 @@ return {
             },
             {
                 def = "renderHoa3",
-                from = "src",
+                inputs = "src",
                 to = "ambi",
                 args = { pos = 0 },
             },
             {
                 def = "sendDup2",
-                from = "src",
+                inputs = "src",
                 to = "reverbSend",
                 args = { amp = 0.1 },
             },
