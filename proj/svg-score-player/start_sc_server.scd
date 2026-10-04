@@ -157,7 +157,10 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \autoTune, inChans: 1 ),
     ( name: \pitchTrack, inChans: 1 ),
     ( name: \pitchQuantize, inChans: 6 ),       // pitchTrack's analysis width
+    ( name: \pitchQuantizeBuf, inChans: 6 ),    // same, offering its scale buffer's number
+    ( name: \bufTap, inChans: 1 ),              // one frame of the buffer whose number it reads
     ( name: \sawChord ),
+    ( name: \sawtooth ),
     ( name: \weightedCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
     ( name: \moogVocoder, inChans: 1 ),
 

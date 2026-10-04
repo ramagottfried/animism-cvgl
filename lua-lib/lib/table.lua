@@ -138,6 +138,17 @@ function M.zipMap(fn, ...)
     end
 end
 
+--- Joins two arrays into a new one: a's elements, then b's.
+---@param a any[]
+---@param b any[]
+---@return any[]
+function M.concat(a, b)
+    local out = {}
+    for i = 1, #a do out[i] = a[i] end
+    for i = 1, #b do out[#a + i] = b[i] end
+    return out
+end
+
 --- Creates an arithmetic sequence.
 ---@param from number The starting number of the sequence.
 ---@param to number The ending number of the sequence.
