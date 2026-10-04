@@ -30,7 +30,9 @@ end
 -- phrase stage per curve, and noiseSynth with the phrases mapped on (each phrase's
 -- `to = "<name>.<control>"`). `srcTo` is where the source's output goes; `drvTo` are
 -- extra stages the source's driver also clocks. noiseSynth writes
--- raw mono and nothing else, so with no render stage after it the chain is a true
+-- raw mono and distortStage reads stereo, so a sendDup2 stage ("<name>Up") copies
+-- it onto both channels and is what actually writes to `srcTo`. Nothing else is
+-- written, so with no render stage after it the chain is a true
 -- series insert: you hear the distortion, not the dry source alongside it. Add a
 -- render stage (`to = "ambi"`) that "src" writes to and you get parallel dry/wet for free -- `chain`
 -- never touches a level, because those belong to the cue.
@@ -51,13 +53,14 @@ local function noise_source(name, srcTo, drvTo)
         {
             name = name,
             def  = "noiseSynth",
-            to   = srcTo,
+            to   = name .. "Up",
             args = {
                 downSamp = 8000,
                 henon_freq_mode = 1,
                 doneAction = sc_lib.done.freeGroup,
             },
         },
+        { name = name .. "Up", def = "sendDup2", to = srcTo, args = { amp = 1.0 } },
     }
 end
 
@@ -114,7 +117,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })
-        printc("yellow", "attempting to chain: group " .. group)
+        printc("yellow", "attempting to chain: group " .. tostring(group))
 
         if group then
             playing = group
