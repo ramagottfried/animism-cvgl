@@ -47,9 +47,9 @@ s.waitForBoot({
         1.0.wait; // let the freshly booted audio device settle -- a probe run
                   // showed a one-off silent dropout in the server's first
                   // second that did not reproduce on any later run.
-        (sclib ++ "synths/phraseDriver.scd").load;
-        (sclib ++ "synths/phrase.scd").load;
-        (sclib ++ "synths/sine.scd").load;
+        ~serverFramework.loadBody(sclib ++ "synths/phraseDriver.scd");
+        ~serverFramework.loadBody(sclib ++ "synths/phrase.scd");
+        ~serverFramework.loadBody(sclib ++ "synths/sine.scd");
 
         sr = s.sampleRate;
 
