@@ -1592,7 +1592,8 @@ check("...and returns the id", plainG, outG:find("/g_new$").args[1])
 -- ---------------------------------------------------------------------------
 print("")
 print("=== `to`: destination resolved on stages and spawns ===")
-sc_lib.set_send_map({
+local send_map_tbl
+send_map_tbl = {
     sends = {
         { name = "reverb", bus = 100, chans = 2 },
         { name = "bRev",   bus = 110, chans = 4 },
@@ -1603,7 +1604,8 @@ sc_lib.set_send_map({
         send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
     in_widths = { pan8 = { 1 }, send2 = { 2 }, send4 = { 4 }, sendDup2 = { 1 }, sendDup4 = { 1 },
         xs = { 1, 2 } },
-})
+}
+sc_lib.set_send_map(send_map_tbl)
 
 local function send_chain(stages)
     sc = chainPool()
@@ -1840,6 +1842,106 @@ send_refused("map: a named bus of 2-wide writers onto a control is refused",
     { { name = "a", def = "stereo", to = "h" }, { bus = "h", to = "x.freq" },
       { name = "x", def = "mystery" } },
     "control map")
+
+-- A map onto a control the def lacks is refused when the send map lists the def's
+-- controls (def_controls); a def it does not list is not checked.
+do
+    local sm = send_map_tbl
+    sm.out_widths.ctldef = 1
+    sm.def_controls = { ctldef = { "freq", "amp" } }
+    send_refused("map: a control the def lacks is refused, listing the def's controls",
+        { { name = "a", def = "mono", to = "x.frq" }, { name = "x", def = "ctldef" } },
+        "'ctldef' has no such control. It has: freq, amp")
+    local gk = send_chain({ { name = "a", def = "mono", to = "x.freq" },
+        { name = "x", def = "ctldef" } })
+    check("map: a control the def has builds", gk ~= nil, true)
+    check("map: a def missing from def_controls is not checked", gmap ~= nil, true)
+    local gk2 = send_chain({ { name = "a", def = "mono", to = "x.whatever" },
+        { name = "x", def = "mystery" } })
+    check("...(an unlisted def, any control)", gk2 ~= nil, true)
+    sm.def_controls = nil
+end
+
+-- Channel select: "<k>->target" sends channel k (0-based) down one cable as a
+-- 1-wide signal, at (writer bus + k).
+local gch, och = send_chain({ { name = "a", def = "stereo", to = "1->x.freq" },
+    { name = "x", def = "mystery" } })
+local snch = msgs_of(och, "/s_new$")
+check("k->: a 2-wide writer onto a control builds", gch ~= nil, true)
+check("...mapped from the writer's bus + 1", msgs_of(och, "/n_mapa$")[1].args[3],
+    arg_of(snch[1], "out") + 1)
+local gch0, och0 = send_chain({ { name = "a", def = "stereo", to = "0->x.freq" },
+    { name = "x", def = "mystery" } })
+check("...and channel 0 is the bus itself", msgs_of(och0, "/n_mapa$")[1].args[3],
+    arg_of(msgs_of(och0, "/s_new$")[1], "out"))
+send_refused("k->: an unprefixed map from a 2-wide writer suggests it",
+    { { name = "a", def = "stereo", to = "x.freq" }, { name = "x", def = "mystery" } },
+    "\"0->x.freq\"")
+send_refused("k->: a channel past the writer's width is refused",
+    { { name = "a", def = "stereo", to = "2->x.freq" }, { name = "x", def = "mystery" } },
+    "numbered 0 to 1")
+send_refused("k->: a malformed prefix is refused (letter)",
+    { { name = "a", def = "stereo", to = "a->x.freq" }, { name = "x", def = "mystery" } },
+    "malformed channel select")
+send_refused("k->: a malformed prefix is refused (negative)",
+    { { name = "a", def = "stereo", to = "-1->x.freq" }, { name = "x", def = "mystery" } },
+    "malformed channel select")
+send_refused("k->: a prefix with no target is refused",
+    { { name = "a", def = "stereo", to = "1->" }, { name = "x", def = "mystery" } },
+    "malformed channel select")
+send_refused("k->: the same cable twice is refused",
+    { { name = "a", def = "stereo", to = { "0->x.freq", "0->x.freq" } },
+      { name = "x", def = "mystery" } },
+    "twice")
+send_refused("k->: a cable into a reader wider than 1 is refused",
+    { { name = "a", def = "stereo", to = "0->snd" }, { name = "snd", def = "send2", to = "reverb" } },
+    "channel-selected cable, which is 1 wide")
+
+-- Into a 1-wide `in`: read in place at bus + 1, no copy stage.
+local gci, oci = send_chain({ { name = "a", def = "stereo", to = "1->snd" },
+    { name = "snd", def = "sendDup2", to = "reverb" } })
+local snci = msgs_of(oci, "/s_new$")
+check("k->: into a 1-wide in builds, with no copy", gci ~= nil and #snci, 2)
+check("...in is writer bus + 1", arg_of(snci[2], "in"), arg_of(snci[1], "out") + 1)
+
+-- Into a named bus another writer feeds: linkCopy1, its `in` at bus + 1.
+local gcb, ocb = send_chain({
+    { name = "a", def = "mono", to = "h" },
+    { name = "b", def = "stereo", to = "1->h" },
+    { bus = "h", to = "snd" },
+    { name = "snd", def = "sendDup2", to = "reverb" },
+})
+local sncb = msgs_of(ocb, "/s_new$")
+local seqcb = {}
+for i, m in ipairs(sncb) do seqcb[i] = m.args[1] end
+check("k->: into a shared named bus builds a linkCopy1",
+    gcb ~= nil and table.concat(seqcb, ","), "mono,stereo,linkCopy1,sendDup2")
+check("...copy reads the writer's bus + 1", arg_of(sncb[3], "in"), arg_of(sncb[2], "out") + 1)
+check("...and adds onto the bus the other writer writes", arg_of(sncb[3], "out"), arg_of(sncb[1], "out"))
+check("...which the reader reads", arg_of(sncb[4], "in"), arg_of(sncb[1], "out"))
+
+-- Unprefixed and prefixed cables from one writer coexist: the writer's own
+-- bus is untouched for the plain one.
+local gco, oco = send_chain({
+    { name = "src", def = "stereo", to = { "snd", "1->x.freq" } },
+    { name = "snd", def = "sendDup2", to = "reverb" },
+    { name = "x", def = "mystery" },
+})
+local snco = msgs_of(oco, "/s_new$")
+check("k->: plain and prefixed cables from one writer build", gco ~= nil, true)
+check("...the plain one reads the whole bus", arg_of(snco[2], "in"), arg_of(snco[1], "out"))
+check("...the prefixed one maps bus + 1", msgs_of(oco, "/n_mapa$")[1].args[3],
+    arg_of(snco[1], "out") + 1)
+
+-- A writer with only a cable still gets its own bus; into a 1-wide ~sends bus.
+local gcs, ocs = send_chain({ { name = "a", def = "stereo", to = "1->solo" } })
+local sncs = msgs_of(ocs, "/s_new$")
+check("k->: onto a 1-wide ~sends bus via linkCopy1", gcs ~= nil and sncs[2].args[1], "linkCopy1")
+check("...in is writer bus + 1, out the send's bus", arg_of(sncs[2], "in") == arg_of(sncs[1], "out") + 1
+    and arg_of(sncs[2], "out") == 130, true)
+send_refused("k->: onto a wider ~sends bus is refused",
+    { { name = "a", def = "stereo", to = "1->reverb" } },
+    "sendDup2")
 end
 
 -- spawn

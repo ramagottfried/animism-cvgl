@@ -233,7 +233,7 @@ s.waitForBoot({
             var text, res;
             // out_widths is OBSERVED -- routeOffers records what each def offered
             // as it compiled, so a def has to be BUILT before the map says so.
-            SynthDef(\voice, {
+            SynthDef(\voice, { |freq = 200, amp = 0.5|
                 res = ~serverFramework.routeOffers(( out: DC.ar(0.1) ! 4 ), \voice);
             }).add;
             ~serverFramework.writeSendMap(path, sends,
@@ -247,6 +247,9 @@ s.waitForBoot({
                 text);
             ~ok.("...the def's observed output width",
                 text.contains("[\"voice\"] = 4"), text);
+            ~ok.("...and the def's control names (def_controls), for the chain's map check",
+                text.contains("def_controls = {") and: { text.contains("\"amp\"") }
+                    and: { text.contains("[\"voice\"] = { ") }, text);
             ~ok.("...and the group map, so Lua need not mirror those IDs",
                 text.contains("[\"source\"] = 1500"), text);
             ~ok.("...and node IDs, decoders included (they are ordinary nodes)",
@@ -261,6 +264,6 @@ s.waitForBoot({
             File.delete(path);
         }.value;
 
-        ~report.("bus map", 26);
+        ~report.("bus map", 27);
     };
 });

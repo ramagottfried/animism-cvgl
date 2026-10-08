@@ -55,9 +55,20 @@ end
 --- A target is one of:
 ---     "stage"          that stage's `in`
 ---     "stage.in<k>"    that stage's `in<k>` (`in` is the first)
----     "stage.control"  any other slot: /n_mapa of that control (1-wide writer)
+---     "stage.control"  any other slot: /n_mapa of that control (1-wide writer,
+---                      or a channel select, below)
 ---     "name"           a named bus, from a `{ bus = }` entry
 ---     "name"           a ~sends bus (the `resolve_to` path)
+--- Any of them may be prefixed "<k>->" (k 0-based): "1->voice.slide", "0->quant".
+--- Only channel k of the writer goes down THAT cable, as a 1-wide signal; the
+--- writer's other targets still get the whole output. Such a cable behaves as a
+--- 1-wide writer whose signal sits at (the writer's bus + k): a lone one is read
+--- in place (an `in` is set to bus + k, a map is /n_mapa'd from bus + k); where
+--- the slot has other writers, or the target is a named or ~sends bus, a
+--- `linkCopy1` stage whose `in` is bus + k adds it on. A writer with channel
+--- cables always writes its own bus (never one shared with another writer).
+--- Refused: k >= the writer's width (when known), a malformed prefix, a cable
+--- into a reader slot wider than 1, one slot named twice by one writer.
 --- A name resolves as a stage, a named bus or a ~sends bus; one name that is
 --- more than one of those is refused rather than given a priority. Stage names
 --- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
@@ -195,7 +206,19 @@ local function resolve_stage_links(stages)
 
     -- One `to` entry -> { kind = "in"|"map"|"bus"|"send", canon = ... }, or nil
     -- after a warning.
-    local function resolve_target(i, raw)
+    local function resolve_target(i, raw0)
+        -- An optional "<k>->" prefix picks channel k (0-based) of the writer.
+        local raw, ch = raw0, nil
+        if raw0:find("->", 1, true) then
+            local k, rest = raw0:match("^(%d+)%->(.+)$")
+            if not k or rest:find("->", 1, true) then
+                refuse("entry " .. i .. " has to = '" .. raw0 .. "', a malformed channel "
+                    .. "select. Write \"<k>->target\" with k a non-negative whole "
+                    .. "number, 0-based: \"0->saw1.freq\", \"2->harm\".")
+                return nil
+            end
+            ch, raw = tonumber(k), rest
+        end
         local sname, slot = raw, nil
         if raw:find(".", 1, true) then
             sname, slot = raw:match("^([^.]+)%.([^.]+)$")
@@ -215,10 +238,10 @@ local function resolve_stage_links(stages)
                         .. "input is `in`; later ones are `in2`, `in3`, ...")
                     return nil
                 end
-                return { kind = "in", stage = j, k = k, arg = slot,
+                return { kind = "in", stage = j, k = k, arg = slot, ch = ch, raw = raw0,
                          canon = sname .. "." .. slot }
             end
-            return { kind = "map", stage = j, control = slot,
+            return { kind = "map", stage = j, control = slot, ch = ch, raw = raw0,
                      canon = sname .. "." .. slot }
         end
         if slot then
@@ -231,10 +254,10 @@ local function resolve_stage_links(stages)
             return nil
         end
         if by_bus[sname] then
-            return { kind = "bus", name = sname, canon = "bus:" .. sname }
+            return { kind = "bus", name = sname, ch = ch, raw = raw0, canon = "bus:" .. sname }
         end
         if send_names[sname] then
-            return { kind = "send", name = sname, canon = "send:" .. sname }
+            return { kind = "send", name = sname, ch = ch, raw = raw0, canon = "send:" .. sname }
         end
         undeclared(i, raw)
         return nil
@@ -281,10 +304,13 @@ local function resolve_stage_links(stages)
                 local t = resolve_target(i, raw)
                 if not t then return nil end
                 if seen[t.canon] then
-                    refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`.")
+                    refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`"
+                        .. ((t.ch or seen[t.canon].ch) and (" (one slot takes one cable "
+                            .. "from a writer; to mix channels, give each its own "
+                            .. "stage or a { bus = })") or "") .. ".")
                     return nil
                 end
-                seen[t.canon] = true
+                seen[t.canon] = t
                 res[#res + 1] = t
             end
 
@@ -309,7 +335,9 @@ local function resolve_stage_links(stages)
                 ent = { stage = i, label = "stage " .. i }
                 ent_of[i] = ent
             end
-            ent.targets = res
+            -- A channel-selected entry is a CABLE: a 1-wide virtual writer whose
+            -- signal sits at (source bus + k). `targets` holds the plain cables only.
+            ent.targets, ent.cables = {}, {}
             ents[#ents + 1] = ent
             for _, t in ipairs(res) do
                 local s = slots[t.canon]
@@ -318,10 +346,19 @@ local function resolve_stage_links(stages)
                     slots[t.canon] = s
                     slot_list[#slot_list + 1] = s
                 end
-                table.insert(s.writers, ent)
+                if t.ch then
+                    local c = { cable = true, src = ent, stage = ent.stage, ch = t.ch,
+                                raw = t.raw, targets = { t }, label = ent.label }
+                    ent.cables[#ent.cables + 1] = c
+                    table.insert(s.writers, c)
+                else
+                    ent.targets[#ent.targets + 1] = t
+                    table.insert(s.writers, ent)
+                end
             end
-            if entry.bus == nil and #res == 1 and res[1].kind == "send" then
-                send_to[i] = res[1].name
+            if entry.bus == nil and #ent.targets == 1 and #ent.cables == 0
+                and ent.targets[1].kind == "send" then
+                send_to[i] = ent.targets[1].name
             end
         end
         ::continue::
@@ -339,8 +376,6 @@ local function resolve_stage_links(stages)
                 .. "of the `to` that should name it.")
             return nil
         end
-        n.swriters = {}                     -- stage indices that write the bus
-        for _, e in ipairs(s.writers) do table.insert(n.swriters, e.stage) end
     end
 
     local out_w = send_map and send_map.out_widths or {}
@@ -351,12 +386,41 @@ local function resolve_stage_links(stages)
         return rws
     end
 
-    -- The stages whose signal an entity carries, and its width (nil: unknown).
-    local function swriters_of(e) return e.bus and e.swriters or { e.stage } end
+    -- The stages whose signal an entity carries, each with the width it
+    -- contributes (nil: unknown). A cable contributes ONE channel, whatever its
+    -- source writes; a named bus carries its writers' signals.
+    local writers_of
+    function writers_of(e)
+        local out = {}
+        if e.cable then
+            for _, p in ipairs(writers_of(e.src)) do
+                out[#out + 1] = { w = p.w, width = 1, cable = e }
+            end
+        elseif e.bus then
+            for _, we in ipairs(slots["bus:" .. e.bus].writers) do
+                for _, p in ipairs(writers_of(we)) do out[#out + 1] = p end
+            end
+        else
+            out[1] = { w = e.stage, width = out_w[stages[e.stage].def] }
+        end
+        return out
+    end
     local function width_of(e)
-        for _, w in ipairs(swriters_of(e)) do
-            local ww = out_w[stages[w].def]
-            if ww then return ww end
+        for _, p in ipairs(writers_of(e)) do
+            if p.width then return p.width end
+        end
+    end
+
+    -- A channel the writer does not have would read another signal's channel.
+    for _, e in ipairs(ents) do
+        for _, c in ipairs(e.cables) do
+            local sw = width_of(e)
+            if sw and c.ch >= sw then
+                refuse(e.label .. " has to = '" .. c.raw .. "', but it writes " .. sw
+                    .. " channel(s), numbered 0 to " .. (sw - 1) .. ". Write \""
+                    .. (sw - 1) .. "->...\" for the last one.")
+                return nil
+            end
         end
     end
 
@@ -365,8 +429,8 @@ local function resolve_stage_links(stages)
         -- A bus carries one width: every writer into one slot must agree.
         local slot_w
         for _, e in ipairs(s.writers) do
-            for _, w in ipairs(swriters_of(e)) do
-                local ww = out_w[stages[w].def]
+            for _, p in ipairs(writers_of(e)) do
+                local ww = p.width
                 if ww then
                     if slot_w and slot_w ~= ww then
                         refuse("'" .. t.canon .. "' is written by stages of different "
@@ -388,13 +452,27 @@ local function resolve_stage_links(stages)
                     .. "value -- so pick one.")
                 return nil
             end
+            -- A control the def lacks would be a server-side FAILURE and nothing else.
+            local dc = send_map and send_map.def_controls
+            local names = dc and dc[stages[t.stage].def]
+            if names then
+                local have = false
+                for _, c in ipairs(names) do if c == t.control then have = true end end
+                if not have then
+                    refuse("'" .. t.canon .. "' maps control '" .. t.control .. "', but '"
+                        .. tostring(stages[t.stage].def) .. "' has no such control. It has: "
+                        .. table.concat(names, ", ") .. ".")
+                    return nil
+                end
+            end
         end
 
         if t.kind == "in" or t.kind == "map" then
             local r = t.stage
             -- Ordering: list order is execution order.
             for _, e in ipairs(s.writers) do
-                for _, w in ipairs(swriters_of(e)) do
+                for _, p in ipairs(writers_of(e)) do
+                    local w = p.w
                     if w >= r then
                         refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
                             .. "stage " .. r .. " comes BEFORE it (or is it) and would "
@@ -409,13 +487,15 @@ local function resolve_stage_links(stages)
             if t.kind == "map" then
                 -- /n_mapa maps one channel.
                 for _, e in ipairs(s.writers) do
-                    for _, w in ipairs(swriters_of(e)) do
-                        local ww = out_w[stages[w].def]
+                    for _, p in ipairs(writers_of(e)) do
+                        local w, ww = p.w, p.width
                         if ww and ww ~= 1 then
                             refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
                                 .. "') writes " .. ww .. " channels, but '" .. t.canon
-                                .. "' is a control map, which takes one. Map from a "
-                                .. "1-wide stage.")
+                                .. "' is a control map, which takes one. Pick the "
+                                .. "channel with a prefix on the writer's `to`: \"0->"
+                                .. t.canon .. "\" (channels are 0-based), or map from "
+                                .. "a 1-wide stage.")
                             return nil
                         end
                     end
@@ -439,13 +519,19 @@ local function resolve_stage_links(stages)
                 -- narrower is fine (send4 takes the first 4 of a 16ch source).
                 local rw = rws[t.k]
                 for _, e in ipairs(s.writers) do
-                    for _, w in ipairs(swriters_of(e)) do
-                        local sw = out_w[stages[w].def]
+                    for _, p in ipairs(writers_of(e)) do
+                        local w, sw = p.w, p.width
                         if rw and sw and rw > sw then
                             local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
                             local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
                                 .. "')" .. inname .. " reads " .. rw .. " channels but stage "
                                 .. w .. " ('" .. tostring(stages[w].def) .. "') writes " .. sw .. "."
+                            if p.cable then
+                                msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
+                                    .. "')" .. inname .. " reads " .. rw .. " channels but '"
+                                    .. p.cable.raw .. "' (from stage " .. w .. ") is a "
+                                    .. "channel-selected cable, which is 1 wide."
+                            end
                             local sw_w = type(stages[r].def) == "string"
                                 and stages[r].def:match("^send%a*(%d+)$")
                             if sw_w then
@@ -468,7 +554,9 @@ local function resolve_stage_links(stages)
     do
         local gr, order = {}, {}
         for _, e in ipairs(ents) do
-            if not e.bus then
+            -- A writer with channel cables keeps its own bus: the cable reads
+            -- (bus + k), so the bus may not be summed with another writer's.
+            if not e.bus and #e.targets > 0 and #e.cables == 0 then
                 local canons, ok = {}, true
                 for _, t in ipairs(e.targets) do
                     canons[#canons + 1] = t.canon
@@ -495,9 +583,13 @@ local function resolve_stage_links(stages)
         return e.gkey or (e.bus and ("bus:" .. e.bus)) or ("link" .. e.stage)
     end
     local slotbus, outkey
-    function slotbus(s)                     -- the bus a receiver slot reads (nil: a send)
+    function slotbus(s)                     -- the bus a receiver slot reads (nil: a send), and its channel offset
         if s.t.kind == "send" then return nil end
         if s.t.kind == "bus" then return outkey(named[s.t.name]) end
+        -- A lone cable is read in place, at (its source's bus + k).
+        if #s.writers == 1 and s.writers[1].cable then
+            return kb(s.writers[1].src), s.writers[1].ch
+        end
         local g = s.writers[1].gkey
         local same = g ~= nil
         for _, e in ipairs(s.writers) do if e.gkey ~= g then same = false end end
@@ -506,7 +598,7 @@ local function resolve_stage_links(stages)
     end
     function outkey(e)                      -- the bus an entity (or its writers) writes
         if e.gkey then return e.gkey end
-        if #e.targets == 1 then
+        if #e.targets == 1 and #e.cables == 0 then
             local s = slots[e.targets[1].canon]
             if s.t.kind == "send" then return nil end
             return slotbus(s)
@@ -529,22 +621,24 @@ local function resolve_stage_links(stages)
         if e then plan.out[i] = use(outkey(e)) end
     end
     for _, s in ipairs(slot_list) do
-        use(slotbus(s))
+        local key, off = slotbus(s)
+        use(key)
         local t = s.t
         if t.kind == "in" then
             plan.ins[t.stage] = plan.ins[t.stage] or {}
-            table.insert(plan.ins[t.stage], { t.arg, slotbus(s) })
+            table.insert(plan.ins[t.stage], { t.arg, key, off })
         elseif t.kind == "map" then
             plan.maps[t.stage] = plan.maps[t.stage] or {}
-            table.insert(plan.maps[t.stage], { t.control, slotbus(s) })
+            table.insert(plan.maps[t.stage], { t.control, key, off })
         end
     end
     for _, name in ipairs(bus_list) do use(outkey(named[name])) end
     -- A writer with one target writes `out` there; a writer with several writes
     -- its own bus and the copies below move it where a slot has other writers.
     for _, e in ipairs(ents) do
-        if #e.targets > 1 and not e.gkey then
+        if (#e.targets > 1 or #e.cables > 0) and not e.gkey then
             use(kb(e))
+            local cands = {}                -- { copy =, t =, width = }
             local width = width_of(e)
             for _, t in ipairs(e.targets) do
                 local s = slots[t.canon]
@@ -554,43 +648,71 @@ local function resolve_stage_links(stages)
                              phase = 2 }
                 elseif t.kind == "bus" then
                     -- A named bus is a summing point: always fed by a copy here.
-                    local n = named[t.name]
-                    local first
-                    for _, nt in ipairs(n.targets) do
-                        if not first or nt.stage < first then first = nt.stage end
-                    end
-                    copy = { src = kb(e), dst = slotbus(s), before = first, phase = 1 }
+                    copy = { src = kb(e), dst = slotbus(s), phase = 1 }
                 elseif #s.writers > 1 then
                     copy = { src = kb(e), dst = slotbus(s), before = t.stage, phase = 2 }
                 end
                 if copy then
-                    copy.canon, copy.order = t.canon, e.stage or (#stages + 1)
-                    copy.width = width
-                    if not copy.width then
-                        local cw = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
-                        if cw and cw > 0 then copy.width = cw end
+                    cands[#cands + 1] = { copy = copy, t = t, width = width }
+                end
+            end
+            -- A channel cable is a 1-wide copy read at (writer bus + k), except
+            -- into a slot it alone writes, which reads it in place (slotbus).
+            for _, c in ipairs(e.cables) do
+                local t = c.targets[1]
+                local s = slots[t.canon]
+                local copy
+                if t.kind == "send" then
+                    copy = { send = t.name, writer = e.stage, after = e.stage, phase = 2 }
+                elseif t.kind == "bus" then
+                    copy = { dst = slotbus(s), phase = 1 }
+                elseif #s.writers > 1 then
+                    copy = { dst = slotbus(s), before = t.stage, phase = 2 }
+                end
+                if copy then
+                    copy.src, copy.src_off, copy.cable = kb(e), c.ch, true
+                    cands[#cands + 1] = { copy = copy, t = t, width = 1 }
+                end
+            end
+            for _, cd in ipairs(cands) do
+                local copy, t = cd.copy, cd.t
+                if t.kind == "bus" then
+                    -- Before the first stage that reads the bus, by any cable.
+                    local n = named[t.name]
+                    local first
+                    local function consider(tt)
+                        if not first or tt.stage < first then first = tt.stage end
                     end
-                    if not copy.width then
-                        refuse(e.label .. " needs a copy stage into '" .. t.canon
-                            .. "' but its width is unknown (no send map entry for its "
-                            .. "def and no chain bus pool width).")
+                    for _, nt in ipairs(n.targets) do consider(nt) end
+                    for _, nc in ipairs(n.cables) do consider(nc.targets[1]) end
+                    copy.before = first
+                end
+                copy.canon, copy.order = t.canon, e.stage or (#stages + 1)
+                copy.width = cd.width
+                if not copy.width then
+                    local cw = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
+                    if cw and cw > 0 then copy.width = cw end
+                end
+                if not copy.width then
+                    refuse(e.label .. " needs a copy stage into '" .. t.canon
+                        .. "' but its width is unknown (no send map entry for its "
+                        .. "def and no chain bus pool width).")
+                    return nil
+                end
+                local lw = send_map and send_map.link_copy_widths
+                if lw then
+                    local ok = false
+                    for _, w in ipairs(lw) do if w == copy.width then ok = true end end
+                    if not ok then
+                        refuse("a copy stage for " .. e.label .. " into '" .. t.canon
+                            .. "' would be linkCopy" .. copy.width .. ", which the "
+                            .. "SC server did not build (link_copy_widths: "
+                            .. table.concat(lw, ", ") .. ").")
                         return nil
                     end
-                    local lw = send_map and send_map.link_copy_widths
-                    if lw then
-                        local ok = false
-                        for _, w in ipairs(lw) do if w == copy.width then ok = true end end
-                        if not ok then
-                            refuse("a copy stage for " .. e.label .. " into '" .. t.canon
-                                .. "' would be linkCopy" .. copy.width .. ", which the "
-                                .. "SC server did not build (link_copy_widths: "
-                                .. table.concat(lw, ", ") .. ").")
-                            return nil
-                        end
-                    end
-                    use(copy.src); use(copy.dst)
-                    plan.copies[#plan.copies + 1] = copy
                 end
+                use(copy.src); use(copy.dst)
+                plan.copies[#plan.copies + 1] = copy
             end
         end
     end
@@ -693,7 +815,10 @@ end
 --- A map target, `to = "saw1.freq"`, connects the writer's bus to a plain
 --- control via `/n_mapa` (audio-rate; the bus's channel 0), instead of that
 --- control reading a constant or its own buffer -- for a control a def was not
---- written to read through `in`. The writer must be 1 wide. A later `/n_set` of
+--- written to read through `in`. The writer must be 1 wide, or the `to` picks one
+--- channel of a wider one with "k->" (0-based): pitchTrack writes 6 analysis
+--- channels, so `{ name = "track", def = "pitchTrack", to = { "0->saw1.freq" } }`
+--- maps its channel 0 onto saw1's freq. A later `/n_set` of
 --- that control UNMAPS it (scsynth resets the mapping when a control is set
 --- directly): a feature, since a cue can always take a param back with a plain
 --- set, and a trap, since it silently disconnects a phrase that was supposed to
@@ -708,6 +833,12 @@ end
 --             "quant"        that stage's `in`
 --             "xsynth.in2"   that stage's `in2` (any `in<k>`; the first is `in`)
 --             "saw1.freq"    /n_mapa onto that control (writer must be 1 wide)
+--             "0->saw1.freq" any target may start "<k>->" (k 0-based): only channel
+--                            k of the writer goes down that cable, as 1 channel.
+--                            Lets a wide writer (pitchTrack's 6 channels) drive a
+--                            control, or feed a 1-wide `in`; "1->a.x" and "a" can
+--                            sit in one list. Refused: k past the writer's width,
+--                            a bad prefix, a cable into a reader wider than 1.
 --             "harm"         a named bus, declared by a `{ bus = "harm" }` entry
 --             "ambi"         a ~sends bus: the stage's `out` is written there,
 --                            checked against the def's `out:` width
@@ -792,7 +923,22 @@ function M.chain(output, cfg)
     end
     -- A copy into a ~sends bus checks the writer's width against it the same way.
     for _, c in ipairs(plan.copies) do
-        if c.send then
+        if c.send and c.cable then
+            -- 1 channel: resolve_to would check the writer's own width instead.
+            local dest
+            for _, d in ipairs(sc_sends.load_send_map().sends) do
+                if d.name == c.send then dest = d end
+            end
+            if dest.chans ~= 1 then
+                printc("red", "[sc.lua] chain: stage " .. c.writer .. " ('"
+                    .. tostring(stages[c.writer].def) .. "') sends one channel to '"
+                    .. dest.name .. "', which is " .. tostring(dest.chans) .. " wide. "
+                    .. "Route the channel through a sendDup" .. tostring(dest.chans)
+                    .. " stage instead.")
+                return nil
+            end
+            c.dst_bus = dest.bus
+        elseif c.send then
             local ok, bus = resolve_to("chain: stage " .. c.writer, stages[c.writer].def,
                 c.send, nil)
             if not ok then return nil end
@@ -862,7 +1008,7 @@ function M.chain(output, cfg)
     local function spawn_copy(c)
         local id = sc_nodes.spawn(output, {
             def    = "linkCopy" .. c.width,
-            args   = { ["in"] = bus_of[c.src], out = c.dst_bus or bus_of[c.dst] },
+            args   = { ["in"] = bus_of[c.src] + (c.src_off or 0), out = c.dst_bus or bus_of[c.dst] },
             group  = group_id,
             action = 1,
         })
@@ -891,7 +1037,7 @@ function M.chain(output, cfg)
         if to_out[i] then args.out = to_out[i] end
         if plan.out[i] then args.out = bus_of[plan.out[i]] end
         for _, pair in ipairs(plan.ins[i] or {}) do
-            args[pair[1]] = bus_of[pair[2]]
+            args[pair[1]] = bus_of[pair[2]] + (pair[3] or 0)
         end
 
         ids[i] = sc_nodes.spawn(output, {
@@ -913,7 +1059,7 @@ function M.chain(output, cfg)
         -- One /n_mapa per mapped control, right after this stage's /s_new so
         -- the mapping lands in the same block the synth is created in.
         for _, pair in ipairs(plan.maps[i] or {}) do
-            output:add(prefix("/n_mapa"), ids[i], pair[1], bus_of[pair[2]])
+            output:add(prefix("/n_mapa"), ids[i], pair[1], bus_of[pair[2]] + (pair[3] or 0))
         end
 
         if stage.name then ids[stage.name] = ids[i] end
