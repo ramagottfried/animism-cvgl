@@ -48,6 +48,20 @@ public:
   // eaten -- on release as well as press, so a cue never sees a half event pair.
   bool isReservedKey(int glfwKey) const;
 
+  // Evaluate a line of Lua in the live state (REPL). Tries "return <code>" first and falls back
+  // to <code> as a statement; results are printed via tostring, errors with a traceback. The
+  // globals `output` and `state` are set for the duration of the call, and whatever the call
+  // wrote to `output` is sent afterwards. Returns false on a compile or runtime error.
+  bool evalLua(const std::string &code);
+
+  int currentCue() const
+  {
+    return m_currentCueNumber.load();
+  }
+
+  // Reload the current cue from disk (what the keyboard map's reload_cue does).
+  void reloadCue();
+
   // Deliver a key press/release to the cue as a "key" event. Callers must have
   // ruled out reserved keys (isReservedKey) and auto-repeat first.
   void keyToLua(int glfwKey, int action, int mods);
@@ -138,6 +152,7 @@ private:
   timepoint_t m_pieceStartTime;
   timepoint_t m_cueStartTime;
   MapOSC m_stateCache;
+  MapOSC m_evalOutput; // `output` global during evalLua
 
   // Pending CV settings from init, applied before next frame analysis
   MapOSC m_pendingCVSettings;

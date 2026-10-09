@@ -9,12 +9,16 @@ PROJECT_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
 PROJ_DIR="$PROJECT_ROOT/proj/$PROJECT_NAME"
 
+# Binary to run: lua_core (default) or lua_cli (windowless, see docs/lua-cli-plan.md),
+# e.g. CVGL_BIN=lua_cli rlwrap ./launch_animism.sh sc-dev
+BIN="${CVGL_BIN:-lua_core}"
+
 # Possible locations for the executable
 PATHS=(
-    "$PROJECT_ROOT/build/lua_core"
-    "$PROJECT_ROOT/build/Release/lua_core"
-    "$PROJECT_ROOT/build/servers/lua_core/lua_core"
-    "$PROJECT_ROOT/build/bin/lua_core"
+    "$PROJECT_ROOT/build/$BIN"
+    "$PROJECT_ROOT/build/Release/$BIN"
+    "$PROJECT_ROOT/build/servers/lua_core/$BIN"
+    "$PROJECT_ROOT/build/bin/$BIN"
 )
 
 EXECUTABLE=""
@@ -27,7 +31,7 @@ for p in "${PATHS[@]}"; do
 done
 
 if [ -z "$EXECUTABLE" ]; then
-    echo "Error: Could not find 'lua_core' executable."
+    echo "Error: Could not find '$BIN' executable."
     echo "Please ensure you have built the project."
     exit 1
 fi
@@ -79,7 +83,7 @@ echo "Launching from:    $EXEC_DIR"
 
 cd "$EXEC_DIR"
 
-# exec, not a plain call: the script's shell is replaced by lua_core, so Ctrl-C
+# exec, not a plain call: the script's shell is replaced by the app, so Ctrl-C
 # reaches the app's SIGINT handler directly with no wrapper left waiting behind
 # it, and the app's exit status is the script's.
-exec ./lua_core "$CONFIG_FILE"
+exec "./$BIN" "$CONFIG_FILE"

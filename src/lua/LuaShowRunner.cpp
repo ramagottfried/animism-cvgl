@@ -229,12 +229,82 @@ bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
   else if (act.action == "reload_cue")
   {
     std::cout << "Keyboard: Reloading current cue" << std::endl;
-    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-    loadCue(m_currentCueNumber.load());
+    reloadCue();
     return true;
   }
 
   return false;
+}
+
+void LuaShowRunner::reloadCue()
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  loadCue(m_currentCueNumber.load());
+}
+
+bool LuaShowRunner::evalLua(const std::string &code)
+{
+  bool ok = false;
+  MapOSC toSend;
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    lua_State *L = m_luaWrapper->ptr();
+    const int top = lua_gettop(L);
+
+    // The `lua` REPL's rule: an expression first, so results print; else a statement.
+    const std::string asExpr = "return " + code;
+    bool compiled = luaL_loadbuffer(L, asExpr.data(), asExpr.size(), "=repl") == 0;
+    if (!compiled)
+    {
+      lua_pop(L, 1);
+      compiled = luaL_loadbuffer(L, code.data(), code.size(), "=repl") == 0;
+      if (!compiled)
+      {
+        std::cerr << lua_tostring(L, -1) << std::endl;
+        lua_settop(L, top);
+        return false;
+      }
+    }
+
+    m_evalOutput.clear();
+    pushObjectToLua(m_evalOutput, "cvgl.MapOSC");
+    lua_setglobal(L, "output");
+    pushObjectToLua(m_stateCache, "cvgl.MapOSC");
+    lua_setglobal(L, "state");
+
+    // pcall installs the traceback handler and prints the error itself.
+    ok = m_luaWrapper->pcall(0, LUA_MULTRET);
+    if (ok)
+    {
+      const int n = lua_gettop(L) - top;
+      std::string line;
+      for (int i = 1; i <= n; ++i)
+      {
+        lua_getglobal(L, "tostring");
+        lua_pushvalue(L, top + i);
+        const char *s = lua_pcall(L, 1, 1, 0) == 0 ? lua_tostring(L, -1) : nullptr;
+        if (i > 1)
+          line += '\t';
+        line += s ? s : "<tostring failed>";
+        lua_pop(L, 1);
+      }
+      if (n > 0)
+        std::cout << line << std::endl;
+    }
+
+    lua_pushnil(L);
+    lua_setglobal(L, "output");
+    lua_pushnil(L);
+    lua_setglobal(L, "state");
+    lua_settop(L, top);
+
+    if (!m_evalOutput.getMap().empty())
+      toSend = m_evalOutput;
+    m_evalOutput.clear();
+  }
+
+  sendOutput(toSend);
+  return ok;
 }
 
 bool LuaShowRunner::isReservedKey(int glfwKey) const

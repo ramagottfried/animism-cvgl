@@ -8,6 +8,26 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-09 — `lua_cli`: a windowless cue runner with a REPL
+
+New CMake target `lua_cli` (`servers/lua_cli/`): runs cues, MIDI, OSC in/out, the timer and cue
+hot-reload without opening a window or camera, for SuperCollider work. `lua_core` is unchanged.
+The terminal takes `<int>` (go to cue), `n`/`p` (next/previous, previous clamps at 1), `r`
+(reload), `.<key> ...` (press and release each named key, delivered to the cue as `"key"` events
+as the window would: `.a`, `.g space`, `.A` adds shift), `q` or EOF (quit); any other line is evaluated as Lua with `output` and `state` set, so
+`sc_lib.spawn(output, {...})` works from the prompt. New `LuaShowRunner::evalLua`, `currentCue`
+and `reloadCue` (the keyboard `reload_cue` now calls it); `KeyboardParser::luaKeyToGlfw` is public.
+Install `rlwrap` (`brew install rlwrap`) for history and line editing; it is optional. `launch_animism.sh` reads `CVGL_BIN`
+(default `lua_core`):
+
+```bash
+CVGL_BIN=lua_cli rlwrap ./launch_animism.sh sc-dev
+```
+
+Plan and rationale: `docs/lua-cli-plan.md`.
+
+---
+
 ## 2026-09-28 — `sc_lib.chain`: a `map` key wires a stage's bus straight onto a control
 
 A chain stage can now carry `map = { freq = "freqP", amp = "ampP" }` alongside (or instead of)

@@ -301,6 +301,16 @@ add_custom_target(update_config_json ALL
 )
 add_dependencies(lua_core update_config_json)
 
+# --- Build 'lua_cli' (windowless cue runner with a stdin REPL) ---
+# See docs/lua-cli-plan.md. ConfigLoader lives in servers/lua_core, not libcvgl.
+add_executable(lua_cli
+        "servers/lua_cli/lua_cli_main.cpp"
+        "servers/lua_cli/LuaCliProcess.cpp"
+        "servers/lua_core/ConfigLoader.cpp"
+)
+target_include_directories(lua_cli PRIVATE "servers/lua_cli" "servers/lua_core")
+target_link_libraries(lua_cli PRIVATE libcvgl)
+
 # --- Build Test Suite ---
 # This creates a separate executable for running tests on our library components.
 add_executable(cvgl_tests

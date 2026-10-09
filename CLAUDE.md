@@ -73,6 +73,7 @@ mkdir -p build-release && cd build-release && cmake -DCMAKE_BUILD_TYPE=Release .
 Key CMake targets:
 - `lua_core` — the actual product: the Lua-driven server (`servers/lua_core/`). This is what gets built/run day to day.
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
+- `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`n`/`p`/`r`/`q`, `.<key>` for a cue's key bindings, else Lua). `docs/lua-cli-plan.md`.
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
 - `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). Treat as reference/archive, not active development targets.
 
@@ -93,6 +94,7 @@ New `.cpp` files under `src/` are picked up by `GLOB_RECURSE` but CMake must be 
 ./launch_animism.sh [project-name]   # defaults to "sc-dev"; finds build/lua_core (or build/Release, etc.)
                                        # and proj/<project-name>/config.json (or a *_config.json), then execs it
 ```
+`CVGL_BIN=lua_cli rlwrap ./launch_animism.sh [project-name]` runs the windowless REPL build instead.
 Or run the binary directly with an explicit config: `./build/lua_core path/to/config.json`.
 
 Hardware discovery (device IDs/names change across machines/reboots — always re-probe rather than guessing):

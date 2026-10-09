@@ -44,10 +44,10 @@ public:
   // Empty for keys the mapping vocabulary has no name for.
   static std::string glfwKeyToName(int glfwKey);
 
+  // keyboard_map.lua identifier ("space", "r", "A") -> GLFW key code, -1 if unknown.
+  static int luaKeyToGlfw(const std::string &key);
+
 private:
   // GLFW key code -> action config
   std::unordered_map<int, KeyAction> m_keyMap;
-
-  // Convert Lua key identifier to GLFW key code
-  static int luaKeyToGlfw(const std::string &key);
 };
