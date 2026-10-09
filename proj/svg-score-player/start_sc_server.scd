@@ -30,10 +30,13 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 // ==========================================================================
 
 
-var udpPort = 9999;    // << make sure this matches the config.json for send to from lua
-var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
-
 ~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
+
+// First, so every ~helper used below is defined above its use: ~chansOf,
+// ~hoaChans, ~irArgs ... (~help.() lists them). The framework reads the
+// settings below when it is CALLED, so loading it first changes nothing else.
+(~libPath +/+ "ServerFramework.scd").load;
+
 ~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
 
 ~samplePath = ["/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav", 
@@ -47,33 +50,22 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
 
-~projDir = thisProcess.nowExecutingPath !? { |p| p.dirname } ?? { "/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev" };
-
-// Reloads this whole file from disk -- not just ~bootServer.() -- so an edit
-// to ~sends/~speakers/~synthDefs/~hardware/etc. (anything outside ~bootServer's
-// own body) is picked up without restarting sclang. Safe to call repeatedly:
-// re-running the file re-defines everything and ends by calling ~bootServer.()
-// itself, and every one-time registration it makes along the way already frees
-// its own prior instance first (registerBootOSC, setupCmdPeriod). Captured now,
-// not looked up when called, because nested loads later in this same file
-// (ServerFramework.scd, synth bodies) change what nowExecutingPath reports.
-~bootScriptPath = thisProcess.nowExecutingPath ?? { ~projDir +/+ "start_sc_server.scd" };
-~reload = { ~bootScriptPath.load };
+// Where the generated Lua files are written: this file's directory. Throws if
+// the script is evaluated as a selection rather than run as a whole.
+~projDir = ~serverFramework.scriptDir;
 
 // Where designed decoder matrices live, and where ~writeVenue exports the room.
 ~venueDir = ~libPath +/+ "../venue";
 
-~autoWatchSynths = true;
-
-~nOuts = 8;
-
+// The converter patch. The server opens exactly the channels this uses
+// (highest startCh + width); serverOptions: ( numOutputBusChannels: n ) for more.
 ~hardware = (
     out: [ ( readsBus: \mainOut, startCh: 0 ) ],       // -> outs 0..7
     in:  [ ( to:   \liveIn,  startCh: 0 ) ]        // ins 0..1 ->
 );
 
 ~speakers = (
-    main:    ( chans: ~nOuts,
+    main:    ( chans: 8,
                azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
 
     monitor: ( chans: 2, azim: [-30, 30] )
@@ -409,149 +401,36 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 
 // ==========================================================================
-// MECHANICS
+// BOOT
 // ==========================================================================
 
-(~libPath +/+ "ServerFramework.scd").load;
+// Boot-only settings. Every key, its default and what it does:
+// lib/FrameworkBootDefaults.scd -- an unknown key throws.
+~serverFramework.boot((
+    udpPort: 9999,       // << must match the cvgl app's config.json
+    sendToPort: 8888,    // the cvgl app's port
 
-// Generic live-Synth GUI inspector -- ~openInspector.(aSynth) opens a browser
-// panel once tools/synth-inspector's relay is running. See its README.md.
-(~libPath +/+ "../tools/synth-inspector/sc/SynthInspector.scd").load;
-~setupInspector.();
-
-s.options.maxLogins = 2; // Allow multiple CVGL restarts (ephemeral ports consume logins)
-
-m = ~serverFramework.makeOrReuseServer(\myServer, udpPort);
-Server.default = m; // <--- This ensures Synth(...) and .add go to 'm'
-
-// Debugging
-m.dumpOSC(0);
-//m.plotTree;
-
-
-// tweak freely, same as today:
-m.options.memSize = 8192 * 32;        // Increase real-time memory from 8MB to 256MB
-m.options.maxNodes = 1024 * 16;       // Increase max active synths/groups from 1024 to 16384
-m.options.numWireBufs = 1024;         // Increase wire buffers (needed if synths have complex routing)
-m.options.numBuffers = 2048;
-m.options.numAudioBusChannels = 4096; // ~sends + a 16 x 128 chain bus pool + ~nodes' private buses
-
-m.options.numOutputBusChannels = ~nOuts;
-m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
-
-~serverFramework.setupCmdPeriod(\myServer); // stop server completely with cmd-.
-
-~bootServer = {
-
-    ~serverFramework.checkRequirements;
-    ~serverFramework.checkPortFree(m);
-
-    m.waitForBoot({
-        m.freeAll;
-        m.sync;
-
-        // Recreate the app's voice group 
-        ~groupIDs = ~serverFramework.buildGroups(m, ~groups);
-        ~serverFramework.packNodes(~nodes, 2000);
-
-        ~serverFramework.freeTrackedBuffers;
-        m.sync;
-
-        ~serverFramework.loadIfExists(~libPath +/+ "PhraseLib.scd");
-        m.sync;
-
-        // Fill in every ~sends entry that left `bus` out
-        ~serverFramework.packSends(~sends);
-        ~serverFramework.validateSends(m, ~sends);
-
-        // private buses for runtime synth chains, above everything ~sends took
-        ~chainBusPool = ~serverFramework.packChainBusPool(~sends, 16, 128, m);
-
-        // debug checks
-        ~serverFramework.checkOutputChannels(m);
-
-        ~nullBuffer = ~serverFramework.allocNullBuffer(m);
-        
-        ~envBufs = ~serverFramework.makeEnvBufPool(m, sendToPort);
-
-        // load sample library and create lookup table
-        ~sampManager = SampleManager(~samplePath, m);
-        ~sampManager.sendOSCMap("127.0.0.1", sendToPort, "/sampleMap");
-        m.sync;
-        ~sampManager.print();
+    // After the buffer pools exist, BEFORE synths compile and ~nodes start.
+    beforeNodes: { |server, cfg|
+        // the sample library, and its map to the app (re-sent on /getBuffers)
+        ~samps = SampleManager(~samplePath, server);
+        ~serverFramework.shareSamples(~samps, "/sampleMap");
+        server.sync;
+        ~samps.print;
 
         // only used locally so not sent to lua. preparePartConv builds the
         // frequency-domain buffers PartConv actually reads; ~nodes[\convBFormat]
         // hands them over as creation args, in ~irACN order.
-        ~irManager = SampleManager(~irPath, m).preparePartConv(2048);   // = the convBFormat entry's fftSize:
-        m.sync;
-        ~irManager.print();
+        ~irManager = SampleManager(~irPath, server).preparePartConv(2048);   // = the convBFormat entry's fftSize:
+        server.sync;
+        ~irManager.print;
+    },
 
-
-        ~vbapLib.buildSpeakerBuffers(m, ~speakers);
-        m.sync;
-
-
-        // Every decoder (a hoaDecode ~synthDefs entry) is run by a ~nodes entry, is
-        // not silent, and writes the full width of its `to:`.
-        ~hoaLib.checkDecoders(~synthDefs, ~nodes, ~sends);
-
-        ~generatedDefs = ~serverFramework.buildHardware(m, ~hardware, ~sends);
-        
-        m.sync;
-
-        // Load the body files ~synthDefs names, then compile one SynthDef per
-        // entry. Two steps because they are two different questions -- which
-        // FILES back this piece, and which DEFS it runs -- and \mainComp /
-        // \monComp are the case where the answers differ.
-        // ~rebuildSynths.() is loadBodies + loadOrBuildSynths over ~allSynthDefs:
-        // ~synthDefs plus, unless ~preloadAllSynthDefs = false, a default entry for
-        // every other synths/ body.
-        ~rebuildSynths.();
-        // linkCopy1 .. linkCopyN for the chain's slot width and every width a ~nodes
-        // `to:` link carries -- the copy nodes a fan-out needs (the Lua chain spawns them too).
-        ~serverFramework.buildLinkCopies(m,
-            ~serverFramework.linkCopyWidthsFor(~nodes, ~chainBusPool[\width]));
-        m.sync;
-
-        ~serverFramework.validateReaders(~sends,
-            ~synthDefs.collect { |e| e[\name] }, ~hardware, ~nodes);
-
-        ~writeControls.();
-        ~writeSendMap.();
-        ~writeVenue.();
-        ~writeRoutingGraph.();
-
-        // persistent instances (decoders included), converter patch
-        ~nodeSynths    = ~serverFramework.startNodes(m, ~nodes, ~sends, ~groupIDs,
-            ~chainBusPool[\base] + (~chainBusPool[\width] * ~chainBusPool[\count]));
-        ~hardwareNodes = ~serverFramework.startHardware(m, ~hardware, ~groupIDs);
-        
-        ~reverb = ~nodeSynths[\reverb]; // << why is this needed? it is already in ~nodes, and the synth is in ~nodeSynths
-        // i think previously we set some parameters here?
-        // this might be the way we need to set the IRs for the bformat? or maybe that could be in the nodes structure which gets evaluated?
-
-
-        // Tell the app to resync: the clearable group, every ~groups name
-        // (sc:groupID), and the chain bus pool. The last two are re-sent in
-        // answer to /getBuffers too, so either boot order works.
-        NetAddr("127.0.0.1", sendToPort).sendBundle(0,
-            ["/sc/reset", m.addr.port] ++ [ ~groupIDs[\source] ],
-            ["/sc/groups"] ++ ~groupIDs.asAssociations.collect { |a| [a.key.asString, a.value] }.flatten,
-            ["/sc/chainBusPool", ~chainBusPool[\base], ~chainBusPool[\width], ~chainBusPool[\count]]);
-        m.sync;
-
-        // Watcher 
-        if (~autoWatchSynths) { ~watchSynths.() };
-
-        ("Ready -- sclang port: " + NetAddr.langPort + " and scsynth port: " + sendToPort).postln;
-        ~help.();
-    });
-};
-
-~serverFramework.registerBootOSC(sendToPort, ~bootServer);
-
-~bootServer.();
+    // Frees what beforeNodes allocated, before the next boot and on cmd-.
+    onFree: { |server, cfg|
+        ~samps.freeAll;
+        ~irManager.freeAll;
+    }
+));
 
 )
-

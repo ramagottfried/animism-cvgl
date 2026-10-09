@@ -4,21 +4,19 @@
 -- LuaLS types for cue scripts; see lua-lib/lib/sc/defs.lua.
 
 -- Every loaded def, sorted.
----@alias SynthDefName "allPassTanh"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"bufPlayer"|"bufTap"|"combTanh"|"compressor"|"convBFormat"|"convolve"|"delay"|"distSoftClip"|"distStage"|"downsampFilter"|"fftClamp"|"fftCrossSynth"|"granScrub"|"granubuf"|"hoaDecode"|"hoaEncode"|"hwOut_mainOut"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"moogVocoder"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panStereo"|"panVbap"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchAutoTune"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchTrack"|"reverb"|"reverbStereo"|"sawChord"|"sawtooth"|"scaleOffset"|"send"|"send2"|"sendDup"|"sendDup2"|"shotPhasor"|"sine"|"sineSlider"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"
+---@alias SynthDefName "allPassTanh"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"biquadRBJ"|"bufPlayer"|"bufTap"|"combTanh"|"compressor"|"convBFormat"|"convolve"|"delay"|"distSoftClip"|"distStage"|"downsampFilter"|"fftClamp"|"fftCrossSynth"|"granScrub"|"granubuf"|"hoaDecode"|"hoaEncode"|"hwOut_mainOut"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"moogVocoder"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panStereo"|"panVbap"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchAutoTune"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchTrack"|"reverb"|"reverbStereo"|"sawChord"|"sawtooth"|"scaleOffset"|"send"|"send2"|"sendDup"|"sendDup2"|"shotPhasor"|"sine"|"sineSlider"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"
 -- Every ~sends destination.
 ---@alias SynthBusName "mainOut"|"mainPre"
 -- Every ~nodes entry.
 ---@alias SynthNodeName "mainComp"
 
 ---@class (exact) SynthArgs.allPassTanh
----@field delaytime? number|number[]|table  default 0.20000000298023, audio
+---@field delaytime? number|number[]|table  default 0.2, audio
 ---@field delaytimeLag? number|number[]|table  default 0.0, control
 ---@field fb? number|number[]|table  default 0.5, audio
 ---@field fbLag? number|number[]|table  default 0.0, control
 ---@field drive? number|number[]|table  default 1.0, audio
 ---@field driveLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
----@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.bezierEnv
 ---@field buf? number|number[]|table  default 0.0, control
@@ -36,7 +34,6 @@
 ---@field b2? number|number[]|table  default 0.0, control
 ---@field a1? number|number[]|table  default 0.0, control
 ---@field a2? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 1.0, control
 
 ---@class (exact) SynthArgs.biquadCascade
 ---@field b0_0? number|number[]|table  default 1.0, control
@@ -79,7 +76,12 @@
 ---@field b2_7? number|number[]|table  default 0.0, control
 ---@field a1_7? number|number[]|table  default 0.0, control
 ---@field a2_7? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 1.0, control
+
+---@class (exact) SynthArgs.biquadRBJ
+---@field freq? number|number[]|table  default 1000.0, audio
+---@field q? number|number[]|table  default 0.707, audio
+---@field gainDb? number|number[]|table  default 0.0, audio
+---@field type? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.bufPlayer
 ---@field reTrigHz? number|number[]|table  default 0.0, control
@@ -94,14 +96,12 @@
 ---@field index? number|number[]|table  default 0.0, audio
 
 ---@class (exact) SynthArgs.combTanh
----@field delaytime? number|number[]|table  default 0.20000000298023, audio
+---@field delaytime? number|number[]|table  default 0.2, audio
 ---@field delaytimeLag? number|number[]|table  default 0.0, control
----@field fb? number|number[]|table  default 0.89999997615814, audio
+---@field fb? number|number[]|table  default 0.9, audio
 ---@field fbLag? number|number[]|table  default 0.0, control
 ---@field drive? number|number[]|table  default 1.0, audio
 ---@field driveLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
----@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.compressor
 ---@field thresh? number|number[]|table  default -20.0, control
@@ -128,13 +128,13 @@
 ---@field ir0? number|number[]|table  default -1.0, control
 
 ---@class (exact) SynthArgs.delay
----@field delayTime? number|number[]|table  default 0.30000001192093, audio
+---@field delayTime? number|number[]|table  default 0.3, audio
 ---@field delayTimeLag? number|number[]|table  default 0.0, control
----@field feedback? number|number[]|table  default 0.30000001192093, audio
+---@field feedback? number|number[]|table  default 0.3, audio
 ---@field feedbackLag? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.distSoftClip
@@ -152,7 +152,7 @@
 ---@field upperSkewLag? number|number[]|table  default 0.0, control
 ---@field lowerSkew? number|number[]|table  default 1.0, audio
 ---@field lowerSkewLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.distStage
@@ -162,7 +162,7 @@
 ---@field lpFreqLag? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.downsampFilter
@@ -178,7 +178,7 @@
 ---@field typeLag? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.fftClamp
@@ -186,17 +186,17 @@
 ---@field dbThreshLag? number|number[]|table  default 0.0, control
 ---@field dbClamp? number|number[]|table  default 0.0, control
 ---@field dbClampLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.fftCrossSynth
----@field x_weight? number|number[]|table  default 0.11999999731779, control
----@field db_thresh? number|number[]|table  default -3.5999999046326, control
+---@field x_weight? number|number[]|table  default 0.12, control
+---@field db_thresh? number|number[]|table  default -3.6, control
 ---@field db_clamp? number|number[]|table  default -11.0, control
 ---@field amp? number|number[]|table  default 1.0, control
 
 ---@class (exact) SynthArgs.granScrub
----@field trigRate? number|number[]|table  default 0.10000000149012, audio
+---@field trigRate? number|number[]|table  default 0.1, audio
 ---@field trigRateLag? number|number[]|table  default 0.0, control
 ---@field overlap? number|number[]|table  default 0.0, audio
 ---@field overlapLag? number|number[]|table  default 0.0, control
@@ -211,8 +211,8 @@
 ---@field scrubJitter? number|number[]|table  default 0.0, control
 ---@field scrubChangeProb? number|number[]|table  default 0.0, control
 ---@field scrubRateVariation? number|number[]|table  default 0.0, control
----@field scrubChangeThresh? number|number[]|table  default 0.20000000298023, control
----@field dur? number|number[]|table  default 0.10000000149012, audio
+---@field scrubChangeThresh? number|number[]|table  default 0.2, control
+---@field dur? number|number[]|table  default 0.1, audio
 ---@field durLag? number|number[]|table  default 0.0, control
 ---@field rate? number|number[]|table  default 1.0, audio
 ---@field rateLag? number|number[]|table  default 0.0, control
@@ -228,11 +228,11 @@
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.granubuf
----@field trigRate? number|number[]|table  default 0.10000000149012, audio
+---@field trigRate? number|number[]|table  default 0.1, audio
 ---@field trigRateLag? number|number[]|table  default 0.0, control
 ---@field overlap? number|number[]|table  default 0.0, audio
 ---@field overlapLag? number|number[]|table  default 0.0, control
----@field dur? number|number[]|table  default 0.10000000149012, audio
+---@field dur? number|number[]|table  default 0.1, audio
 ---@field durLag? number|number[]|table  default 0.0, control
 ---@field buf? number|number[]|table  default 0.0, audio
 ---@field rate? number|number[]|table  default 1.0, audio
@@ -271,8 +271,6 @@
 ---@field fbhp? number|number[]|table  default 0.0, audio
 ---@field stages? number|number[]|table  default 0.0, audio
 ---@field asym? number|number[]|table  default 0.0, audio
----@field amp? number|number[]|table  default 0.10000000149012, audio
----@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.lpK35
 ---@field freq? number|number[]|table  default 1000.0, audio
@@ -281,18 +279,14 @@
 ---@field resLag? number|number[]|table  default 0.0, control
 ---@field drive? number|number[]|table  default 1.0, audio
 ---@field driveLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
----@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.lpMoog
 ---@field midi? number|number[]|table  default 100.0, audio
 ---@field midiLag? number|number[]|table  default 0.0, control
----@field gain? number|number[]|table  default 0.5, audio
----@field gainLag? number|number[]|table  default 0.0, control
+---@field res? number|number[]|table  default 0.5, audio
+---@field resLag? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
----@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.mainComp
 ---@field thresh? number|number[]|table  default 0.0, control
@@ -308,11 +302,11 @@
 ---@field eqGain? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.moogVocoder
----@field srcQ? number|number[]|table  default 0.050000000745058, control
----@field modQ? number|number[]|table  default 0.050000000745058, control
+---@field srcQ? number|number[]|table  default 0.05, control
+---@field modQ? number|number[]|table  default 0.05, control
 ---@field avglen? number|number[]|table  default 100.0, control
----@field attack? number|number[]|table  default 0.0099999997764826, control
----@field release? number|number[]|table  default 0.0099999997764826, control
+---@field attack? number|number[]|table  default 0.01, control
+---@field release? number|number[]|table  default 0.01, control
 ---@field amp? number|number[]|table  default 1.0, control
 
 ---@class (exact) SynthArgs.noiseSynth
@@ -325,7 +319,7 @@
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
 ---@field henon_freq_mode? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.outputStage
@@ -361,7 +355,7 @@
 ---@field val_offset? number|number[]|table  default 0.0, control
 ---@field val_offsetLag? number|number[]|table  default 0.0, control
 ---@field val_scale? number|number[]|table  default 1.0, control
----@field val_scaleLag? number|number[]|table  default 0.10000000149012, control
+---@field val_scaleLag? number|number[]|table  default 0.1, control
 ---@field mod? number|number[]|table  default 0.0, audio
 ---@field modDepth? number|number[]|table  default 0.0, control
 ---@field val_xBuf? number|number[]|table  default 0.0, control
@@ -383,7 +377,7 @@
 ---@field jitter? number|number[]|table  default 0.0, control
 ---@field changeProb? number|number[]|table  default 0.0, control
 ---@field rateVariation? number|number[]|table  default 0.0, control
----@field changeThresh? number|number[]|table  default 0.10000000149012, control
+---@field changeThresh? number|number[]|table  default 0.1, control
 ---@field scale? number|number[]|table  default 1.0, control
 ---@field offset? number|number[]|table  default 0.0, control
 
@@ -399,16 +393,16 @@
 ---@field freqLag? number|number[]|table  default 0.0, control
 ---@field intervals? number|number[]|table  default {0.0, 4.0, 7.0, 12.0}, control, 4 channels
 ---@field chordLag? number|number[]|table  default 0.0, control
----@field harmAmp? number|number[]|table  default 0.30000001192093, control
----@field x_weight? number|number[]|table  default 0.11999999731779, control
----@field db_thresh? number|number[]|table  default -3.5999999046326, control
+---@field harmAmp? number|number[]|table  default 0.3, control
+---@field x_weight? number|number[]|table  default 0.12, control
+---@field db_thresh? number|number[]|table  default -3.6, control
 ---@field db_clamp? number|number[]|table  default -11.0, control
 ---@field xsynthAmp? number|number[]|table  default 1.0, control
----@field srcQ? number|number[]|table  default 0.050000000745058, control
----@field modQ? number|number[]|table  default 0.050000000745058, control
+---@field srcQ? number|number[]|table  default 0.05, control
+---@field modQ? number|number[]|table  default 0.05, control
 ---@field avglen? number|number[]|table  default 100.0, control
----@field attack? number|number[]|table  default 0.0099999997764826, control
----@field release? number|number[]|table  default 0.0099999997764826, control
+---@field attack? number|number[]|table  default 0.01, control
+---@field release? number|number[]|table  default 0.01, control
 ---@field vocoderAmp? number|number[]|table  default 1.0, control
 ---@field amp? number|number[]|table  default 1.0, control
 
@@ -432,14 +426,14 @@
 
 ---@class (exact) SynthArgs.reverb
 ---@field mix? number|number[]|table  default 1.0, control
----@field roomSize? number|number[]|table  default 0.85000002384186, control
----@field damping? number|number[]|table  default 0.20000000298023, control
+---@field roomSize? number|number[]|table  default 0.85, control
+---@field damping? number|number[]|table  default 0.2, control
 ---@field gain? number|number[]|table  default 2.0, control
 
 ---@class (exact) SynthArgs.reverbStereo
 ---@field mix? number|number[]|table  default 1.0, control
----@field roomSize? number|number[]|table  default 0.85000002384186, control
----@field damping? number|number[]|table  default 0.20000000298023, control
+---@field roomSize? number|number[]|table  default 0.85, control
+---@field damping? number|number[]|table  default 0.2, control
 ---@field gain? number|number[]|table  default 2.0, control
 
 ---@class (exact) SynthArgs.sawChord
@@ -449,7 +443,7 @@
 ---@field freqLag? number|number[]|table  default 0.0, control
 ---@field intervals? number|number[]|table  default {0.0, 4.0, 7.0, 12.0}, control, 4 channels
 ---@field chordLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.sawtooth
@@ -457,14 +451,14 @@
 ---@field doneAction? number|number[]|table  default 2.0, control
 ---@field freq? number|number[]|table  default 440.0, audio
 ---@field freqLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.scaleOffset
 ---@field offset? number|number[]|table  default 0.0, audio
 ---@field offsetLag? number|number[]|table  default 0.0, control
 ---@field scale? number|number[]|table  default 1.0, audio
----@field scaleLag? number|number[]|table  default 0.10000000149012, control
+---@field scaleLag? number|number[]|table  default 0.1, control
 ---@field invert? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.send
@@ -492,7 +486,7 @@
 ---@field freq_mode? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.sineSlider
@@ -500,7 +494,7 @@
 ---@field freqLag? number|number[]|table  default 0.0, control
 ---@field gate? number|number[]|table  default 1.0, control
 ---@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.10000000149012, audio
+---@field amp? number|number[]|table  default 0.1, audio
 ---@field ampLag? number|number[]|table  default 0.0, control
 
 ---@class (exact) SynthArgs.tb303
@@ -513,7 +507,7 @@
 ---@field envMod? number|number[]|table  default 0.25, control
 ---@field decay? number|number[]|table  default 1.0, control
 ---@field accentAmt? number|number[]|table  default 0.5, control
----@field slideTime? number|number[]|table  default 0.059999998658895, control
+---@field slideTime? number|number[]|table  default 0.06, control
 ---@field wave? number|number[]|table  default 0.0, control
 ---@field sweep? number|number[]|table  default -1.0, control
 ---@field amp? number|number[]|table  default 0.5, control
@@ -523,7 +517,7 @@
 ---@field accent? number|number[]|table  default 0.0, audio
 ---@field envMod? number|number[]|table  default 0.25, control
 ---@field decay? number|number[]|table  default 1.0, control
----@field accentDecay? number|number[]|table  default 0.20000000298023, control
+---@field accentDecay? number|number[]|table  default 0.2, control
 ---@field accentAmt? number|number[]|table  default 0.5, control
 ---@field sweep? number|number[]|table  default 0.5, audio
 
@@ -541,7 +535,7 @@
 ---@class (exact) SynthArgs.tb303Glide
 ---@field freq? number|number[]|table  default 110.0, audio
 ---@field slide? number|number[]|table  default 0.0, audio
----@field slideTime? number|number[]|table  default 0.059999998658895, control
+---@field slideTime? number|number[]|table  default 0.06, control
 
 ---@class (exact) SynthArgs.tb303Osc
 ---@field freq? number|number[]|table  default 110.0, audio
@@ -553,6 +547,7 @@
 ---@field bezierXY fun(args?: SynthArgs.bezierXY, stage?: SynthStageOpts): SynthStage
 ---@field biquad fun(args?: SynthArgs.biquad, stage?: SynthStageOpts): SynthStage
 ---@field biquadCascade fun(args?: SynthArgs.biquadCascade, stage?: SynthStageOpts): SynthStage
+---@field biquadRBJ fun(args?: SynthArgs.biquadRBJ, stage?: SynthStageOpts): SynthStage
 ---@field bufPlayer fun(args?: SynthArgs.bufPlayer, stage?: SynthStageOpts): SynthStage
 ---@field bufTap fun(args?: SynthArgs.bufTap, stage?: SynthStageOpts): SynthStage
 ---@field combTanh fun(args?: SynthArgs.combTanh, stage?: SynthStageOpts): SynthStage

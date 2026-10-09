@@ -35,8 +35,6 @@ return {
         ["fbLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["drive"] = { rate = "audio", default = 1.0, channels = 1 },
         ["driveLag"] = { rate = "control", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "audio", default = 0.10000000149012, channels = 1 },
-        ["ampLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["bezierEnv"] = {
@@ -60,7 +58,6 @@ return {
         ["b2"] = { rate = "control", default = 0.0, channels = 1 },
         ["a1"] = { rate = "control", default = 0.0, channels = 1 },
         ["a2"] = { rate = "control", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "control", default = 1.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["biquadCascade"] = {
@@ -105,7 +102,14 @@ return {
         ["b2_7"] = { rate = "control", default = 0.0, channels = 1 },
         ["a1_7"] = { rate = "control", default = 0.0, channels = 1 },
         ["a2_7"] = { rate = "control", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
+    ["biquadRBJ"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["freq"] = { rate = "audio", default = 1000.0, channels = 1 },
+        ["q"] = { rate = "audio", default = 0.70700001716614, channels = 1 },
+        ["gainDb"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["type"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["bufPlayer"] = {
@@ -131,8 +135,6 @@ return {
         ["fbLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["drive"] = { rate = "audio", default = 1.0, channels = 1 },
         ["driveLag"] = { rate = "control", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "audio", default = 0.10000000149012, channels = 1 },
-        ["ampLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["compressor"] = {
@@ -327,8 +329,6 @@ return {
         ["fbhp"] = { rate = "audio", default = 0.0, channels = 1 },
         ["stages"] = { rate = "audio", default = 0.0, channels = 1 },
         ["asym"] = { rate = "audio", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "audio", default = 0.10000000149012, channels = 1 },
-        ["ampLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["lpK35"] = {
@@ -339,20 +339,16 @@ return {
         ["resLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["drive"] = { rate = "audio", default = 1.0, channels = 1 },
         ["driveLag"] = { rate = "control", default = 0.0, channels = 1 },
-        ["amp"] = { rate = "audio", default = 0.10000000149012, channels = 1 },
-        ["ampLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["lpMoog"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["midi"] = { rate = "audio", default = 100.0, channels = 1 },
         ["midiLag"] = { rate = "control", default = 0.0, channels = 1 },
-        ["gain"] = { rate = "audio", default = 0.5, channels = 1 },
-        ["gainLag"] = { rate = "control", default = 0.0, channels = 1 },
+        ["res"] = { rate = "audio", default = 0.5, channels = 1 },
+        ["resLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["gate"] = { rate = "control", default = 1.0, channels = 1 },
         ["doneAction"] = { rate = "control", default = 2.0, channels = 1 },
-        ["amp"] = { rate = "audio", default = 0.10000000149012, channels = 1 },
-        ["ampLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["moogVocoder"] = {
