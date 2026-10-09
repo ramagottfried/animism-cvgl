@@ -61,17 +61,16 @@ s.waitForBoot({
         };
 
         ~ppInit.(( main:  ( chans: 8, azim: azims ),
-                   front: ( chans: 2, azim: [30, -30] ) ));
+                   front: ( chans: 2, azim: [-30, 30] ) ));
         // A test-local source body: a constant on its own `out` bus, 1 or 2 wide.
         ~synthBodies[\dcSrc] = { |inChans|
             ~synthOutputWrapper.value(( out: DC.ar(0.5) ! inChans )) };
         ~ppBuild.([
             ( name: \dc1,       body: \dcSrc,     inChans: 1 ),
             ( name: \dc2,       body: \dcSrc,     inChans: 2 ),
+            ( name: \passMono, body: \reverb, inChans: 1 ),   // width in = width out, for the cycle test
             ( name: \renderLin, body: \panLinear, inChans: 1, speakers: \main ),
-            ( name: \renderLin2, body: \panLinear, inChans: 2, speakers: \main ),
             ( name: \renderLinF, body: \panLinear, inChans: 1, speakers: \front ),
-            ( name: \renderLinF2, body: \panLinear, inChans: 2, speakers: \front ),
             ( name: \renderVbap, body: \panVbap,  inChans: 1, speakers: \main ),
             ( name: \renderRing, body: \panRing,  inChans: 1, speakers: \main ),
             ( name: \renderHoa3, body: \hoaEncode, inChans: 1, order: 3 ),
@@ -95,7 +94,7 @@ s.waitForBoot({
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x1, body: \panLinear, inChans: 1, speakers: \main,
                renders: [( name: \a, method: \hoa, to: \ambi )] )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("a `renders:` KEY on a ~synthDefs entry throws, pointing at a pan body entry"
             ++ " and the source's ~nodes to:",
             msg.contains("renders:") and: { msg.contains("gone") }
@@ -108,13 +107,13 @@ s.waitForBoot({
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x2, body: \panLinear, inChans: 1, speakers: \main,
                stage: \send, to: [\mainOut] )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("a `stage: \\send` entry (the old ~stages form) is rejected by name",
             msg.contains("x2") and: { msg.contains("stage") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x3, body: \panRing, inChans: 1, speakers: \main, sepakers: \main )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("an UNKNOWN ~synthDefs entry key is rejected by ~synthBuildKeys, naming it and the"
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
+        ~ok.("an UNKNOWN ~synthDefs entry key is rejected by checkEntryParams, naming it and the"
             ++ " accepted ones",
             msg.contains("sepakers") and: { msg.contains("speakers") }
                 and: { msg.contains("panRing") }, msg);
@@ -126,7 +125,7 @@ s.waitForBoot({
         ~ok.("an `auxBus:` ~sends entry throws, naming send<W>",
             msg.contains("auxBus") and: { msg.contains("send<W>") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \x4, body: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            [( name: \x4, body: \noSuchBody, inChans: 1 )], ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("an entry naming a body nothing registered lists the known ones",
             msg.contains("noSuchBody") and: { msg.contains("panLinear") }, msg);
 
@@ -139,29 +138,30 @@ s.waitForBoot({
             ~serverFramework.outWidths[\renderLin].asString);
         ~ok.("...the SAME body on a stereo array announces 2 (one file, two geometries)",
             ~serverFramework.outWidths[\renderLinF] == 2);
-        ~ok.("...with two inputs it reads 2 and still writes 8",
-            ~serverFramework.inWidths[\renderLin2] == [2]
-                and: { ~serverFramework.outWidths[\renderLin2] == 8 });
+        ~ok.("...a pan body is mono in whatever the geometry (fixedInChans)",
+            ~serverFramework.inWidths[\renderLinF] == [1]);
         ~ok.("hoaEncode order 3 announces 16, order 1 announces 4",
             ~serverFramework.outWidths[\renderHoa3] == 16
                 and: { ~serverFramework.outWidths[\renderHoa1] == 4 });
         ~ok.("a body that offers out: announces its own width (the 2-wide source says 2)",
             ~serverFramework.outWidths[\dc2] == 2 and: { ~serverFramework.outWidths[\dc1] == 1 });
-        ~ok.("...and the pan def's controls are in/out and one pos per input",
-            SynthDescLib.global[\renderLin2].controls.collect { |c| c.name }.asArray
-                .includesAll([\in, \out, \pos, \pos2]));
+        ~ok.("...and the pan def's controls are in/out/pos, no pos2",
+            SynthDescLib.global[\renderLin].controls.collect { |c| c.name }.asArray
+                .includesAll([\in, \out, \pos, \gainsMode])
+                and: { SynthDescLib.global[\renderLin].controls.collect { |c| c.name }
+                    .includes(\pos2).not });
         ~ok.("...with no gain slot or gain buffer (placement is not levelled any more)",
             [\gainSlot, \outAmpBuf, \inAmpBuf].every { |k|
                 SynthDescLib.global[\renderLin].controls.collect { |c| c.name }
                     .includes(k).not });
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x5, body: \panVbap, inChans: 1, speakers: \nowhere )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("a pan entry naming an array ~speakers does not have lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = errOf.({ ~serverFramework.loadOrBuildSynths(
             [( name: \x6, body: \hoaEncode, inChans: 1, speakers: \main )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("geometry keys are per BODY: speakers: on hoaEncode is refused",
             msg.contains("speakers") and: { msg.contains("order") }, msg);
 
@@ -244,8 +244,8 @@ s.waitForBoot({
             msg.contains("n9") and: { msg.contains("render:") } and: { msg.contains("gone") }
                 and: { msg.contains("to:") }, msg);
         msg = errOf.({ ~serverFramework.startNodes(s,
-            ( c1: ( group: \source, def: \renderLinF2, id: 9314, to: \c2 ),
-              c2: ( group: \source, def: \renderLinF2, id: 9315, to: \c1 ) ),
+            ( c1: ( group: \source, def: \passMono, id: 9314, to: \c2 ),
+              c2: ( group: \source, def: \passMono, id: 9315, to: \c1 ) ),
             ~sends, ~groupIDs, 300) });
         ~ok.("a cycle of to: links throws", msg.contains("cycle"), msg);
         // across groups, the writer's group must come first in ~groups
@@ -372,11 +372,8 @@ s.waitForBoot({
             var pan = { |src, panDef, to, pos|
                 ( r: ( group: \source, def: src, id: 9400, to: \rp ),
                   rp: ( group: \source, def: panDef, id: 9401, to: to,
-                        // one `pos`, `pos2`, ... control per channel read: a flat
-                        // list, NOT [ \pos, [ a, b ] ] -- an array value sets only
-                        // `pos` (measured: both halves land at the first position)
-                        args: pos.asArray.collect { |deg, i|
-                            [ if(i == 0) { \pos } { ("pos" ++ (i + 1)).asSymbol }, deg ] }.flatten ) ) };
+                        // a pan is mono: one `pos`
+                        args: [ \pos, pos ] ) ) };
 
             got = run.(pan.(\dc1, \renderLin, \mainOut, 45), 8, 64);
             near.("~nodes to: panLinear pos 45: 0.5 (the DC body) on channel 1 only",
@@ -390,13 +387,15 @@ s.waitForBoot({
             got = run.(pan.(\dc1, \renderVbap, \mainOut, 135), 8, 64);
             near.("...panVbap pos 135: 0.5 on speaker 3 alone",
                 got, [0, 0, 0, 0.5, 0, 0, 0, 0]);
-            got = run.(pan.(\dc2, \renderLin2, \mainOut, [0, 180]), 8, 64);
-            near.("...a 2-wide source with pos [0, 180]: each half at its own place"
-                ++ " (0.5 on channels 0 and 4)", got, [0.5, 0, 0, 0, 0.5, 0, 0, 0]);
+            got = run.(( r: ( group: \source, def: \dc2, id: 9400, to: [ '0->rpL', '1->rpR' ] ),
+                         rpL: ( group: \source, def: \renderLin, id: 9401, to: \mainOut, args: [ \pos, 0 ] ),
+                         rpR: ( group: \source, def: \renderLin, id: 9402, to: \mainOut, args: [ \pos, 180 ] ) ), 8, 64);
+            near.("...a 2-wide source through two mono pans ('0->'/'1->' cables) at 0 and 180:"
+                ++ " each half at its own place (0.5 on channels 0 and 4)", got, [0.5, 0, 0, 0, 0.5, 0, 0, 0]);
             got = run.(pan.(\dc1, \renderHoa3, \ambi, 90), 16,
                 ~sendNamed.(\ambi)[\bus]);
-            near.("...hoaEncode order 3 onto \\ambi at pos 90: W = 0.5, Y = 0.5 sqrt(3)",
-                got[0..3], [0.5, 0.5 * 3.sqrt, 0, 0]);
+            near.("...hoaEncode order 3 onto \\ambi at pos 90: W = 0.5, Y = -0.5 sqrt(3)",
+                got[0..3], [0.5, -0.5 * 3.sqrt, 0, 0]);
             got = run.(( r: ( group: \source, def: \dc1, id: 9400, to: \mainOut ) ), 8, 64);
             near.("a plain `to:` writes the body straight to the destination (0.5 on"
                 ++ " channel 0, nothing placed)", got, [0.5, 0, 0, 0, 0, 0, 0, 0]);

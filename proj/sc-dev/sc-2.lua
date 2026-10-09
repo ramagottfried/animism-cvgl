@@ -67,7 +67,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- writes straight to ambi (`to`). No send fits a 16-channel source, so
                 -- the old reverb send is dropped (see the sustain block).
                 local node_id = sc_lib.chain(outputBundle, { key = "granu_" .. id, stages = {
-                    { name = "pan", def = "gainsHoa3", to = "src", args = { pos = 0 } },
+                    { name = "pan", def = "renderHoa3", to = "src", args = { pos = 0, gainsMode = 1 } },
                     { name = "src", def = "granubuf", to = "ambi", args = {
                         -- no driver: the plain controls never end, so the node lives until killed
                         -- (loop = 1 was what kept the old in-def phrase from auto-killing it).
@@ -129,9 +129,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
                  { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
                  { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                 { name = "src", def = "sineSlider", to = { "rend", "wet" },
+                 { name = "src", def = "sineSlider", to = { "0->rendL", "1->rendR", "wet" },
                    args = { doneAction = sc_lib.done.freeGroup } },
-                 { name = "rend", def = "renderHoa3x2", to = "ambi", args = { pos = -22.5, pos2 = 22.5 } },
+                 { name = "rendL", def = "renderHoa3", to = "ambi", args = { pos = -22.5 } },
+                 { name = "rendR", def = "renderHoa3", to = "ambi", args = { pos = 22.5 } },
                  { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
              } })
 

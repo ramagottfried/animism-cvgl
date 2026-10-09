@@ -259,6 +259,8 @@ The rest of the system (`MainProcess`, `Renderer`, OSC handling) will automatica
 
 ---
 
+> **Spatial convention (user's, Spat style):** azimuth 0 = front, positive = RIGHT; elevation +90 = top; cartesian x = right, y = front. Applies to `~speakers` and every pan body's `pos`; see `CLAUDE.md`.
+
 ## 6. Project Configuration & Cue System
 
 ### a. Project Structure
@@ -593,8 +595,8 @@ envelope buffer pool `makeEnvBufPool`, sample loading, CmdPeriod), `lib/Speakers
 server's, since `Buffer.read` does not resample and an impulse response is filter coefficients that
 nothing corrects), `lib/BodyWatcher.scd` (the synth edit loop, below), and `synths/`
 (`granubuf`, `granScrub`, `sineSlider`, `bufPlayer`, `reverb`, `noiseSynth`, `lpMoog`,
-`distortStage`, `bformatReverb`, `compressor`, `downsampFilter`, `outputStage`, `delay`,
-`autoTune`, `pitchTrack`, `pitchQuantize`, `sawChord`, the pan bodies `panLinear`/`panRing`/`panVbap`/`hoaEncode`/`hoaDecode`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
+`distStage`, `convBFormat`, `compressor`, `downsampFilter`, `outputStage`, `delay`,
+`pitchAutoTune`, `pitchTrack`, `pitchQuantize`, `sawChord`, the pan bodies `panLinear`/`panRing`/`panVbap`/`hoaEncode`/`hoaDecode`, plus the never-loaded tutorial `_exampleBody.scd`). Since 2026-08-23 none of those
 files calls `SynthDef(...).add`: each registers a width-taking BODY
 (`~synthBodies[\name] = { |inChans, entry| ... }`) and the boot script's `~synthDefs` array compiles one
 SynthDef per entry, which is what lets one file be two effects at two widths.
@@ -720,17 +722,19 @@ read, and is left alone. Details and the deliberate non-warnings are in `CHANGEL
 **Panning method is a per-synth decision; the venue is a project setting.** There is no panning
 library: each method is a body in `~/Documents/SuperCollider/synths/` — `panLinear` (a line of
 channels), `panRing` (equidistant speakers, wrapping `PanAz`), `panVbap` (explicit speaker angles in
-degrees, the sc3-plugins Pulkki UGen) with `~synthBuildKeys[\name] = [\speakers]`, and `hoaEncode` (ambisonics over the
-atk-sc3 quark) with `[\order]`. Each reads `in: 1`, writes `out:`, and has one
-`pos`/`pos2`/... `.ar` control per input channel, in **degrees** for every method; N channels are each
-placed and the results summed. A pan body is built per geometry as an ordinary `~synthDefs` entry —
+degrees, the sc3-plugins Pulkki UGen) with `~synthDefaults[\name] = ( speakers: \main, ... )`, and `hoaEncode` (ambisonics over the
+atk-sc3 quark) with `order: 1`. Each reads `in: 1`, writes `out:`, and has
+one `pos` `.ar` control, in **degrees** for every method; a pan is MONO in (`fixedInChans`), so a
+stereo source is two pan nodes fed `'0->'`/`'1->'` cables. A pan body is built per geometry as an ordinary `~synthDefs` entry —
 `( name: \renderVbapMain, body: \panVbap, inChans: 1, speakers: \main )` — so one voice can be VBAP'd
 over a house ring while another plays a stereo pair and a third feeds differently-ordered subs. What
 the boot script's venue blocks own is the *geometry*: the named `~speakers` configs (`channels`, plus
 Spat-style positions -- `azim`/`ad`/`aed`/`xy`/`xyz` -- for VBAP), turned into speaker buffers by
 `~vbapLib.buildSpeakerBuffers` (`lib/Vbap.scd`, loaded by `ServerFramework.scd`) before the defs
-compile. A body's build keys sit flat on the `~synthDefs` entry and must be listed in
-`~synthBuildKeys[\name]`; an unknown key throws.
+compile. A body's build keys sit flat on the `~synthDefs` entry and must be keys of the body's
+`~synthDefaults[\name]` (which also gives each its default, so an entry may omit it); an unknown key
+throws. Unless `~preloadAllSynthDefs = false`, every `synths/` body not named in `~synthDefs` is also
+compiled from its defaults (an Event there overrides keys, e.g. `( order: 3 )`).
 
 **Ambisonic decoding is the exception, and it proves the rule.** Encoding is per source, but a
 decoder is one node reading one shared B-format bus and rendering it to one speaker array — venue
@@ -751,7 +755,7 @@ for balance and mono-compatibility, not a spatial render.
 **Spatialisation is chain stages, not part of a SynthDef.** A def offers its raw signal —
 `( out: sig )` — onto its own `\out` bus, and names no speaker array, no ambisonic format, no panning
 method and no bus. Placing is its own `~nodes` entry that names its source with `from:`,
-`( def: \renderVbapMain, from: \vox, to: \mainPre, args: [ \pos, -30, \pos2, 30 ] )`,
+`( def: \renderVbapMain, from: \vox, to: \mainPre, args: [ \pos, -30 ] )`,
 or a plain chain stage `{ def = "renderVbapMain", to = "main", args = { pos = } }` (its source lists it in its own `to`), which names a pan body built as above, so the
 same def can be VBAP'd across a house rig in one piece and encoded to B-format in another with no
 edit. Effect sends are likewise chain stages: `{ name =, def = "send<W>"/"sendDup<W>", to =, args = { amp = } }` is a
@@ -763,7 +767,7 @@ writes a **prefix** of the bus — harmonics 0..(order+1)²−1 and no further, 
 genuinely zero for that source — which is the mirror of the prefix *read* below, and how the
 B-format reverb returns an order-1 tail onto the order-3 bus. A def that mixes internally
 (`granubuf`, `granScrub`) reads per-grain gains on its input bus instead (its `inChans` is also its output width), written by
-a pan body built with `gains: true` (a source that pans a unit signal) and named by `from:`. Positions are **degrees** throughout, because the config picks the method and a
+a pan body spawned with `gainsMode = 1` (a source that pans a unit signal) and named by `from:`. Positions are **degrees** throughout, because the config picks the method and a
 channel-index position would change meaning when a piece re-routes an instrument. Gains fold in
 ahead of the panner: one multiply per sub-source rather than per output channel.
 

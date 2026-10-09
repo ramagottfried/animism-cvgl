@@ -365,7 +365,7 @@ s.waitForBoot({
             ~ok.("...and a chain stage can ask for 14",
                 doneOf.({ ( dur: \dur, doneAction: 14 ) }) == 14,
                 "Done.freeGroup -- the phrase ending takes the chain with it");
-            // What distortStage relies on. Baking 14 into a def would make
+            // What distStage relies on. Baking 14 into a def would make
             // EVERY instance end its chain, so a three-stage chain would live
             // only as long as its shortest phrase and a fan-out would be killed
             // by whichever leaf finished first. EnvGen reads doneAction when the

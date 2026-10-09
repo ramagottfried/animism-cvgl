@@ -146,7 +146,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
     elseif key == "g" then
         -- granubuf reads its per-grain order-3 gains from the "pan" stage (a
-        -- gains: true hoaEncode), and its \bRevSend is harmonics 0..3 of that
+        -- renderHoa3 with gainsMode = 1), and its \bRevSend is harmonics 0..3 of that
         -- same order-3 encode -- no second granulator.
         -- a send4 stage (to = "bRev") reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src" (src.to = "wet"); no dry render, so wet only.
@@ -156,7 +156,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } } },
             { name = "panP", def = "phrase", to = "pan.pos",
               args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } } },
-            { name = "pan", def = "gainsHoa3", to = "src" },
+            { name = "pan", def = "renderHoa3", to = "src", args = { gainsMode = 1 } },
             { name = "src", def = "granubuf", to = "wet",
               args = {
                 trigRate = 0.02,
@@ -176,7 +176,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- cue selection and would never arrive here.
         revMuted = not revMuted
         sc_lib.set_persistent(outputBundle, {
-            node_id = sc_lib.node("bformatReverb").id,
+            node_id = sc_lib.node("convBFormat").id,
             args = { amp = revMuted and 0.0 or 1.0 },
         })
         printc("yellow", revMuted and "reverb MUTED (amp 0)" or "reverb on (amp 1)")

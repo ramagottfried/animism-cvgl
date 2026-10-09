@@ -21,8 +21,8 @@ Sections:
   2. a SWEPT position: panLinear's `pos` mapped (/n_mapa) onto an audio-rate
      ramp 0 -> 45 degrees; channel 0 must be source * (1 - ramp/45) and channel
      1 source * ramp/45 sample by sample -- placement follows a modulation bus.
-  3. width 2: a 2-channel source through a 2-input panLinear at pos / pos2 equals
-     the two mono placements summed.
+  3. width 2: a 2-channel source through two mono panLinear nodes (one per
+     channel) at their own pos equals the two mono placements summed.
   4. silent by default: a pan stage fed a live `in` but with `out` left at its
      default -1 writes nothing to hardware buses 0..1; and one with `in` unset
      is silent on its (wired) output.
@@ -47,7 +47,6 @@ s.waitForBoot({
         ~ppBuild.([
             ( name: \sine,    body: \sine,      inChans: 1 ),
             ( name: \lin8,    body: \panLinear, inChans: 1, speakers: \main ),
-            ( name: \lin8x2,  body: \panLinear, inChans: 2, speakers: \main ),
             ( name: \vb8,     body: \panVbap,   inChans: 1, speakers: \main ),
             ( name: \hoa3,    body: \hoaEncode, inChans: 1, order: 3 ) ]);
         sr = s.sampleRate;
@@ -141,14 +140,14 @@ s.waitForBoot({
             ~ok.("...and the output is not silent", peak.(a[1]) > 0.1, "peak " ++ peak.(a[1]));
         };
         {
-            // hoaEncode order 3 at 90 deg: W = 1, Y = sqrt(3), Z = 0, X = 0 (ATK, N3D)
+            // hoaEncode order 3 at 90 deg: W = 1, Y = -sqrt(3) (pos is Spat style, ATK is counter-clockwise), Z = 0, X = 0 (ATK, N3D)
             var a = rec.([[srcBus.index, 1], [outBus.index, 16]], { |g|
                 Synth(\sine, [\out, srcBus.index, \freq, 300, \amp, 0.5], g, \addToTail);
                 Synth(\hoa3, [\in, srcBus.index, \out, outBus.index, \pos, 90], g, \addToTail) });
-            ~ok.("hoaEncode order 3 pos 90: W = source and Y = sqrt(3) * source (nulls <= 1e-4)",
+            ~ok.("hoaEncode order 3 pos 90: W = source and Y = -sqrt(3) * source (nulls <= 1e-4)",
                 residual.([a[1][0], a[1][1]],
-                    [a[0][0], a[0][0] * 3.sqrt]) <= 1e-4,
-                "residual " ++ residual.([a[1][0], a[1][1]], [a[0][0], a[0][0] * 3.sqrt]));
+                    [a[0][0], a[0][0] * 3.sqrt.neg]) <= 1e-4,
+                "residual " ++ residual.([a[1][0], a[1][1]], [a[0][0], a[0][0] * 3.sqrt.neg]));
             ~ok.("...and X (channel 3) and Z (channel 2) are silent",
                 peak.([a[1][2], a[1][3]]) <= 1e-4, "peak " ++ peak.([a[1][2], a[1][3]]));
         }.value;
@@ -183,7 +182,7 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 3. Width 2: one 2-channel source, a 2-input pan, pos and pos2
+        // 3. Width 2: one 2-channel source, two mono pans, one per channel
         // ------------------------------------------------------------------
         {
             var priv2 = Bus.audio(s, 2), a, want;
@@ -192,12 +191,14 @@ s.waitForBoot({
             s.sync;
             a = rec.([[priv2.index, 2], [outBus.index, 8]], { |g|
                 Synth(\t_two, [\out, priv2.index], g, \addToTail);
-                Synth(\lin8x2, [\in, priv2.index, \out, outBus.index,
-                    \pos, 45, \pos2, 225], g, \addToTail) });
+                Synth(\lin8, [\in, priv2.index, \out, outBus.index,
+                    \pos, 45], g, \addToTail);
+                Synth(\lin8, [\in, priv2.index + 1, \out, outBus.index,
+                    \pos, 225], g, \addToTail) });
             // input 0 on channel 1 (45 deg), input 1 on channel 5 (225 deg)
             want = 8.collect { |ch| case { ch == 1 } { a[0][0] } { ch == 5 } { a[0][1] }
                 { 0 ! frames } };
-            ~ok.("width 2: pos puts input 0 on channel 1 and pos2 input 1 on channel 5,"
+            ~ok.("width 2: one pan puts channel 0 on speaker 1 and another channel 1 on speaker 5,"
                 ++ " everything else silent (residual <= 1e-4)",
                 residual.(a[1], want) <= 1e-4, "residual " ++ residual.(a[1], want));
             ~ok.("...and neither is silent", peak.([a[1][1], a[1][5]]) > 0.1);

@@ -430,7 +430,7 @@ function M.spawnGroup(output, params)
 end
 
 --- A persistent node declared in the boot script's ~nodes, by name:
---- `sc_lib.node("bformatReverb").id`. Also carries `def` and `reads`.
+--- `sc_lib.node("convBFormat").id`. Also carries `def` and `reads`.
 ---
 --- Throws on an unknown name, listing the known ones -- same guard as the boot
 --- script's ~speakerArray/~sendNamed, and for the same reason: a nil `.id` here

@@ -48,10 +48,18 @@ TAIL, and the decode group (1601) between them.
     s.sync;
 };
 
+// ~hoaLib.decodeMatrix takes a RESOLVED entry (the body's ~synthDefaults row under
+// the entry's own keys), which is what the hoaDecode body is handed; a hand-written
+// bare entry gets the same treatment here. Needs the hoaDecode body loaded.
+~ppDecode = { |entry, speakers, chans|
+    ~hoaLib.decodeMatrix(~serverFramework.resolveEntry(entry ++ ( body: \hoaDecode ),
+        ~synthDefaults), speakers, chans)
+};
+
 ~ppBuild = { |entries|
     ~synthDefs = entries;
     ~serverFramework.loadBodies(~synthPath, entries);
-    ~serverFramework.loadOrBuildSynths(entries, ~synthBodies, ~synthBuildKeys, ~synthMetadata);
+    ~serverFramework.loadOrBuildSynths(entries, ~synthBodies, ~synthMetadata, ~synthDefaults);
     s.sync;
 };
 
@@ -116,7 +124,7 @@ TAIL, and the decode group (1601) between them.
 };
 
 ~ppSpeakers8 = ( main: ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
-                 monitor: ( chans: 2, azim: [30, -30] ) );
+                 monitor: ( chans: 2, azim: [-30, 30] ) );
 
 // source (DC per input channel) -> encoder body -> B-format bus -> decoder def
 // -> speaker bus, with a meter on each. Returns [bformatLevels, speakerLevels].

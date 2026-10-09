@@ -35,7 +35,7 @@ s.waitForBoot({
         feeds = { |m, bf| m.matrix.asArray.collect { |row| (row * bf).sum } };
 
         ~ppInit.(( main:    ( chans: 8, azim: [0,45,90,135,180,225,270,315] ),
-                   monitor: ( chans: 2, azim: [30, -30] ) ));
+                   monitor: ( chans: 2, azim: [-30, 30] ) ));
         ~ppBuild.([ ( name: \enc3, body: \hoaEncode, inChans: 1, order: 3 ),
             ( name: \mainDec, body: \hoaDecode, inChans: 16, speakers: \main,
                 method: \modeMatch ),
@@ -84,8 +84,8 @@ s.waitForBoot({
         0.5.wait;
 
         b = level.(~sendNamed.(\ambi)[\bus], 16);
-        mainDecWant = feeds.(~hoaLib.decodeMatrix(mainEntry, ~speakers, 16), b);
-        monDecWant  = feeds.(~hoaLib.decodeMatrix(monEntry, ~speakers, 16), b);
+        mainDecWant = feeds.(~ppDecode.(mainEntry, ~speakers, 16), b);
+        monDecWant  = feeds.(~ppDecode.(monEntry, ~speakers, 16), b);
         ~ok.("the instrument: the B-format is the order-3 encode of pos 0 (W = 1)",
             (b[0] - 1).abs < 1e-3, "got " ++ b.round(1e-3));
 

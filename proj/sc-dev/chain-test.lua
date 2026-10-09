@@ -1,7 +1,7 @@
 -- Runtime synth chains, both shapes.
 --
---   c   a SERIES chain: noiseSynth -> distortStage -> distortStage
---   v   a FAN-OUT:      noiseSynth -> two distortStages in parallel
+--   c   a SERIES chain: noiseSynth -> distStage -> distStage
+--   v   a FAN-OUT:      noiseSynth -> two distStages in parallel
 --   b   kill whatever is playing, without waiting for it to end itself
 --
 -- What a chain buys over three separate spawns is that it is ONE thing: one
@@ -30,7 +30,7 @@ end
 -- phrase stage per curve, and noiseSynth with the phrases mapped on (each phrase's
 -- `to = "<name>.<control>"`). `srcTo` is where the source's output goes; `drvTo` are
 -- extra stages the source's driver also clocks. noiseSynth writes
--- raw mono and distortStage reads stereo, so a sendDup2 stage ("<name>Up") copies
+-- raw mono and distStage reads stereo, so a sendDup2 stage ("<name>Up") copies
 -- it onto both channels and is what actually writes to `srcTo`. Nothing else is
 -- written, so with no render stage after it the chain is a true
 -- series insert: you hear the distortion, not the dry source alongside it. Add a
@@ -78,7 +78,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         local stages = { { name = "drv", def = "phraseDriver", to = { "panP", "d2LpP", "d2AmpP" }, args = { dur = 2.2 } } }
         for _, st in ipairs(noise_source("src", "d1", { "d1DriveP" })) do stages[#stages + 1] = st end
         local rest = {
-                { name = "panP", def = "phrase", to = { "rend.pos", "rend.pos2" }, args = {
+                { name = "panP", def = "phrase", to = { "rendL.pos", "rendR.pos" }, args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {-40.0, 40.0} },
                 } },
                 { name = "d1DriveP", def = "phrase", to = "d1.drive", args = {
@@ -86,7 +86,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = "d1",
-                    def  = "distortStage",
+                    def  = "distStage",
                     to   = "d2",
                     args = {
                         lpFreq = 110,
@@ -102,17 +102,18 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = "d2",
-                    def  = "distortStage",
-                    to   = { "rend", "wet" },
+                    def  = "distStage",
+                    to   = { "0->rendL", "1->rendR", "wet" },
                     args = {
                         drive = 3.0,
                         doneAction = sc_lib.done.freeGroup,
                     },
                 },
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
-                -- render's pos/pos2 (distortStage is stereo, both at the same spot).
+                -- two renders' pos (rendL/rendR; distStage is stereo, one pan per channel).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
-                { name = "rend", def = "renderHoa3x2", to = "ambi" },
+                { name = "rendL", def = "renderHoa3", to = "ambi" },
+                { name = "rendR", def = "renderHoa3", to = "ambi" },
                 { name = "wet", def = "send2", to = "reverbSend", args = { amp = 0.25 } },
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
@@ -145,14 +146,15 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = name,
-                    def  = "distortStage",
-                    to   = { name .. "Rend", name .. "Wet" },
+                    def  = "distStage",
+                    to   = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" },
                     args = {
                         lpFreq = tone,
                         doneAction = sc_lib.done.freeGroup,
                     },
                 },
-                { name = name .. "Rend", def = "renderHoa3x2", to = "ambi", args = { pos = deg, pos2 = deg } },
+                { name = name .. "RendL", def = "renderHoa3", to = "ambi", args = { pos = deg } },
+                { name = name .. "RendR", def = "renderHoa3", to = "ambi", args = { pos = deg } },
                 { name = name .. "Wet", def = "send2", to = "reverbSend", args = { amp = 0.2 / level } },
             }
         end

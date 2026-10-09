@@ -25,7 +25,7 @@ What is measured, with the numbers derived from the MATH, not from a run:
     the tangent law) normalised to unit power. At the pair's centre that is
     1/sqrt(2) each;
   * the +/-30 stereo pair, the usual monitor layout;
-  * a 2-input build places each input at its own pos/pos2;
+  * two mono pans place two sources at their own pos, summed;
   * `pos` follows an audio-rate map (/n_mapa), which is how cues drive it.
 
 Section 0 validates the measurement before anything is measured with it.
@@ -40,7 +40,7 @@ s.options.memSize = 8192 * 32;
 
 s.waitForBoot({
     fork {
-        var r, msg, near, tangent, ab, writer, spk;
+        var r, msg, near, tangent, ab, writer, spk, lv2;
         var dirs = [0, 45, 90, 135, 180, 225, 270, 315];
 
         near = { |name, got, want, tol = 2e-3|
@@ -57,11 +57,10 @@ s.waitForBoot({
         };
 
         ~ppInit.(( main: ( chans: 8, azim: dirs ),
-                   mon:  ( chans: 2, azim: [30, -30] ),
+                   mon:  ( chans: 2, azim: [-30, 30] ),
                    flat: ( chans: 2 ) ));
         ~ppBuild.([
             ( name: \vb8,    body: \panVbap, inChans: 1, speakers: \main ),
-            ( name: \vb8x2,  body: \panVbap, inChans: 2, speakers: \main ),
             ( name: \vbMon,  body: \panVbap, inChans: 1, speakers: \mon ) ]);
 
         // ------------------------------------------------------------------
@@ -94,7 +93,7 @@ s.waitForBoot({
             msg.contains("no VBAP buffer") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \vbFlat, body: \panVbap, inChans: 1, speakers: \flat )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("so a panVbap entry on that array fails the BUILD with that message",
             msg.contains("no VBAP buffer"), msg);
 
@@ -139,25 +138,26 @@ s.waitForBoot({
         // 3. The +/-30 stereo pair
         // ------------------------------------------------------------------
         r = ~ppLevels.(\vbMon, [1], [\pos, 30], 2);
-        near.("monitor pair: pos 30 is the first speaker alone", r, [1, 0]);
+        near.("monitor pair: pos 30 is the second (right) speaker alone", r, [0, 1]);
         r = ~ppLevels.(\vbMon, [1], [\pos, -30], 2);
-        near.("...pos -30 is the second alone", r, [0, 1]);
+        near.("...pos -30 is the first (left) alone", r, [1, 0]);
         r = ~ppLevels.(\vbMon, [1], [\pos, 0], 2);
         near.("...pos 0 is the centre, 0.7071 each", r, [0.5.sqrt, 0.5.sqrt]);
         r = ~ppLevels.(\vbMon, [1], [\pos, 15], 2);
         near.("...pos 15 is the tangent law, tan(15)/tan(30) off-centre",
-            r, tangent.(15, 30));
+            r, tangent.(15, 30).reverse);
 
         // ------------------------------------------------------------------
-        // 4. Two inputs, each at its own place
+        // 4. Two sources, each at its own place: one panner per source, summed
         // ------------------------------------------------------------------
-        r = ~ppLevels.(\vb8x2, [1, 0.25], [\pos, 0, \pos2, 180], 8);
-        near.("inChans 2: input 0 at pos (speaker 0, level 1), input 1 at pos2"
+        lv2 = { |l0, p0, l1, p1| ~ppLevels.(\vb8, [l0], [\pos, p0], 8) + ~ppLevels.(\vb8, [l1], [\pos, p1], 8) };
+        r = lv2.(1, 0, 0.25, 180);
+        near.("two mono pans: source 0 at pos 0 (speaker 0, level 1), source 1 at 180"
             ++ " (speaker 4, level 0.25)", r, [1, 0, 0, 0, 0.25, 0, 0, 0]);
-        r = ~ppLevels.(\vb8x2, [1, 0.25], [\pos, 180, \pos2, 0], 8);
+        r = lv2.(1, 180, 0.25, 0);
         near.("...swapped positions swap channels", r, [0.25, 0, 0, 0, 1, 0, 0, 0]);
-        r = ~ppLevels.(\vb8x2, [1, 1], [\pos, 22.5, \pos2, 202.5], 8);
-        near.("...each input between ITS OWN pair of speakers at once",
+        r = lv2.(1, 22.5, 1, 202.5);
+        near.("...each source between ITS OWN pair of speakers at once",
             r, [0.5.sqrt, 0.5.sqrt, 0, 0, 0.5.sqrt, 0.5.sqrt, 0, 0]);
 
         // ------------------------------------------------------------------

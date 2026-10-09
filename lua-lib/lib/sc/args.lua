@@ -76,14 +76,6 @@ local function load_synth_controls()
     if not synth_controls then
         printc("yellow", "[sc.lua] no synth_controls.lua on the package path -- "
             .. "SynthDef argument names are NOT being checked. Boot the SC server to generate it.")
-    else
-        -- Say so positively too. Otherwise "I see no warnings" is ambiguous
-        -- between "nothing is wrong" and "checking never ran".
-        local n, names = 0, {}
-        for name in pairs(synth_controls) do n = n + 1; names[#names + 1] = name end
-        table.sort(names)
-        printc("green", "[sc.lua] checking SynthDef args against synth_controls.lua ("
-            .. n .. " defs: " .. table.concat(names, ", ") .. ")")
     end
     return synth_controls or nil
 end

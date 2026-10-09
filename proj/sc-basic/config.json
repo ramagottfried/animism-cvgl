@@ -1,0 +1,32 @@
+{
+  "osc": {
+    "receive_port": 8888,
+    "send_ip": "127.0.0.1",
+    "send_port": 57200, 
+    "scsynth_ip": "127.0.0.1",
+    "scsynth_port": 9999
+  },
+  "lua": {
+    "package_paths": [
+      "lua-lib/?.lua",
+      "lua-lib/lib/?.lua",
+      "lua-lib/engine/?.lua"
+    ],
+    "default_cue": 1,
+    "cue_directory": "./",
+    "cue_order_file": "set-cue-order",
+    "clock_rate": 1000
+  },
+  "ui": {
+    "keyboard": "lua-lib/keyboard/keyboard_map.lua",
+    "midi": {
+      "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
+    }
+  },
+  "paths": {
+    "shader_directory": "./shaders/"
+  },
+  "cameras": [
+       
+  ]
+}

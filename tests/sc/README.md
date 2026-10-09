@@ -166,8 +166,8 @@ for the reason in `ARCHITECTURE.md` §9 dev notes.
 entry like `( name: \lin8, body: \panLinear, inChans: 1, speakers: \main )`), measured on a real
 server: a constant source through each body, per-channel levels read off the output bus and compared
 with values derived from the maths (linear's triangular window, which does not wrap; ring's `PanAz`
-equal-power law with orientation 0 so position 0 is *on* channel 0, which wraps). Also a 2-input
-build placing each input at `pos`/`pos2`, `pos` following an audio-rate `/n_mapa`, and that every
+equal-power law with orientation 0 so position 0 is *on* channel 0, which wraps). Also that a 2-wide pan
+build throws (mono in, `fixedInChans`), `pos` following an audio-rate `/n_mapa`, and that every
 removed form of the old render design throws naming its replacement. The shared helper is
 `lib/panprobe.scd`.
 

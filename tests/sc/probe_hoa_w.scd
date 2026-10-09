@@ -16,7 +16,7 @@ s.waitForBoot({
     fork {
         var root = "/Users/rgottfri/Documents/SuperCollider", enc, sum0, sum90;
         // The gains come from the hoaEncode body's own core run on a unit
-        // signal -- the same thing a `gains: true` hoaEncode node does for granubuf.
+        // signal -- the same thing a hoaEncode node with gainsMode 1 does for granubuf.
         ~libPath = root +/+ "lib";
         ~synthPath = root +/+ "synths";
         (~libPath +/+ "ServerFramework.scd").load;

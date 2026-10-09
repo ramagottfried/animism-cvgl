@@ -578,9 +578,9 @@ Rules when writing cue code:
 - **A SynthDef offers a raw signal; a pan body places it.** A def names no speaker array, no
   ambisonic format, no panning method and no bus — it ends with `~synthOutputWrapper.value(( out: sig ))`,
   its raw signal on its own `\out` bus (width-N `out:` is N channels held apart). Placing is a
-  PAN BODY — `panLinear`/`panRing`/`panVbap` (`~synthBuildKeys` `[\speakers]`), `hoaEncode` (`[\order]`),
-  in the SC repo's `synths/` — each `in: 1` in, `out:` out, one `pos`/`pos2`/... `.ar` control per
-  input channel in DEGREES, built per geometry as an ordinary `~synthDefs` entry and named by a `~nodes`
+  PAN BODY — `panLinear`/`panRing`/`panVbap` (`~synthDefaults` keys `speakers:`), `hoaEncode` (`order:`),
+  in the SC repo's `synths/` — each MONO `in: 1` in (`fixedInChans`; a stereo source is two pan nodes fed `'0->'`/`'1->'` cables), `out:` out, one `pos` `.ar` control per
+  source in DEGREES, built per geometry as an ordinary `~synthDefs` entry and named by a `~nodes`
   `render:` or a chain, per piece, so the same def follows the piece rather than the piece following the def:
   ```supercollider
   // boot script
@@ -591,7 +591,7 @@ Rules when writing cue code:
   table and `renders:` entry key, `~stages`, output gain slots / `outAmpBuf`, the `aux:` offer and the
   `~sends` `auxBus: true` flag. An effect send is a plain chain stage
   `{ name =, def = "send<W>"|"sendDup<W>", to =, args = { amp= } }` (the stage feeding it lists its `name` in its own `to`) (the bodies, `synths/send.scd`/`sendDup.scd` in the SC repo, named in
-  the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, to:, args: [ \pos, deg, \pos2, deg ] )` that its source names with `to:` (`to:` is a name or an Array of names, each a node or a `~sends` bus; a node hears the sum of the cables into it, with a framework `linkCopy<W>` node where one bus cannot serve; `from:` and `render:` are gone and throw), and a Lua chain
+  the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, to:, args: [ \pos, deg ] )` that its source names with `to:` (`to:` is a name or an Array of names, each a node or a `~sends` bus; a node hears the sum of the cables into it, with a framework `linkCopy<W>` node where one bus cannot serve; `from:` and `render:` are gone and throw), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
   against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
@@ -600,7 +600,7 @@ Rules when writing cue code:
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
   fails to compile. A def that mixes internally — `granubuf`/`granScrub` — does not place itself: it reads its
   per-grain gains on its input bus (so its `inChans` is also its output width), written by a pan body
-  built with `gains: true` (`( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true )`;
+  spawned with `args: [\gainsMode, 1]` (an ordinary `renderHoa3`-style entry, `( name: \renderHoa3, body: \hoaEncode, inChans: 1, order: 3 )`;
   a source that reads nothing, `pos` in degrees) that the granulator's node/stage reads. That is how granubuf reaches the B-format
   reverb: harmonics 0..3 of its order-3 per-grain encode *are* that source at order 1, so the `bRev`
   tap is a 4-wide send reading the prefix of the 16-wide bus, costing no second granulator.
@@ -648,8 +648,8 @@ Rules when writing cue code:
   for a source, whose body ignores the argument. Why config and not a literal in the def: `In.ar`'s
   channel count must be a build-time constant, so a width can never be a control. **One shape, no
   exceptions** — including sources that read nothing — because a two-shape split makes "this now
-  needs a second width" a structural rewrite. Build keys (`speakers:`, `order:`, ...) sit flat on the entry and a body lists them in
-  `~synthBuildKeys[\name]`; any other key throws, and a body must never branch on `entry[\name]`.
+  needs a second width" a structural rewrite. Build keys (`speakers:`, `order:`, ...) sit flat on the entry and a body declares them, with
+  defaults, in `~synthDefaults[\name]`; any other key throws, and unless `~preloadAllSynthDefs = false` every other `synths/` body is compiled from its defaults too (an Event overrides keys, e.g. `( order: 3 )`), and a body must never branch on `entry[\name]`.
   **`~nodes` still names the bus.** `~rebuildSynths.()` (or `.([\body])`) reloads the files
   and re-sends the defs; `~bodyWatcher` does both on save, keyed by BODY so one save rebuilds every
   def built from that file. A body under development is tried in its own file: DSP in `~synthCores[\name]`, played from below a
@@ -677,7 +677,7 @@ Rules when writing cue code:
   legal — a prefix of a wider bus is how a lower-order effect works.
   `tests/sc/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
 - **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
-  RIGHT) — the same convention `~speakers` is written in, and method-independent because the config
+  RIGHT; Spat style, the user's convention) — the same convention `~speakers` is written in, and method-independent because the config
   picks the method. `panLinear` and `panRing` convert internally.
 - **The pan bodies hold the methods; `lib/Speakers.scd` holds the geometry (`Hoa.scd`, `Vbap.scd` the ambisonic and VBAP helpers).** `panLinear`, `panRing`
   (`PanAz`), `panVbap`, `hoaEncode` in the SC repo's `synths/` (there is no `PanLib`, no dispatcher, no
@@ -690,7 +690,7 @@ Rules when writing cue code:
   channel 0 instead of splitting both, because `panRing` assumes the pair sits opposite each other.
   `panVbap` reads the real positions and gets this right; reach for it whenever an array's speakers
   are not genuinely evenly spread around a full circle, stereo pairs included. A per-grain placer
-  (`granubuf`) gets its gains from a pan body built with `gains: true`, which pans a unit signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
+  (`granubuf`) gets its gains from a pan body spawned with `\gainsMode 1`, which pans a unit signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
   `tests/sc/probe_hoa_w.scd`.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
@@ -714,7 +714,7 @@ Rules when writing cue code:
 - **`sc_lib.mix{}` and gain slots are gone** (with `slot_map`/`def_slots` in the send map): a level is
   a source's own amp or a send stage's `amp`, never a render's. Input gains went too
   (2026-10-01). `sc_id_bus_defs.lua` was deleted 2026-08-25;
-  `sc_lib.node("bformatReverb").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
+  `sc_lib.node("convBFormat").id` replaces `id_bus_defs.<name>.id` and throws on an unknown name.
 - **An ambisonic bus is a `~sends` destination, not a separate container.** It declares a width
   like any other bus (`chans: { ~hoaChans.(3) }`); its ORDER is derived from that width by
   `~hoaLib.orderFromChans`, and a width that is not `(order+1)²` was never B-format. There is no `~ambi`: order fully determines an
@@ -782,15 +782,16 @@ Rules when writing cue code:
   block has commented-out arrays that a regex would return as real ones.
 - **Speaker positions use IRCAM Spat's naming** in `~speakers`, in `venue.json` and in the
   generated matrix files: `chans` plus exactly one of `azim` / `ad` / `aed` / `xy` / `xyz`, flat and
-  interleaved, degrees and metres. **Azimuth is positive CLOCKWISE** — 90 is RIGHT — as in Spat,
-  ICST and IEM. Cartesian is x front, y left, z up.
-  ATK and spaudiopy are the opposite (positive counter-clockwise), and **nothing flips for that**:
-  speaker positions and source positions both pass through the same library, so the sense cancels
-  and a source at azimuth A lands on the speaker declared at azimuth A. The one place it does not
-  cancel is cartesian input, where `atan2` has a handedness of its own — `positionsOf` negates
-  there and nowhere else (`tests/sc/test_pan_methods.scd`). One caveat: a `\panto` decoder derives
-  its own even ring in ATK's sense and never reads your positions, so on a clockwise-ordered rig it
-  mirrors; use `\modeMatch` or `\projection`, which read the positions. **Everything is 3D** — elevation and z are zero
+  interleaved, degrees and metres. **The user works in Spat style, everywhere a position is typed:
+  azimuth 0 = front, positive = RIGHT (clockwise); elevation +90 = top; cartesian x positive = RIGHT,
+  y positive = FRONT, z up** (so a stereo pair is `azim: [-30, 30]`, ch0 left). Same for every pan
+  body's `pos`. ATK and spaudiopy are the opposite (azimuth counter-clockwise, x front, y left), and
+  the flip is made at exactly the ATK boundary — `hoaEncode` negates `pos`, `~hoaLib.directionsOf`/
+  `loadMatrix` negate speaker azimuths, the `\panto` decoder runs its ring clockwise from +pi/n, and
+  `python/spatial/positions.py to_azi_zen` negates on the way into spaudiopy — so a source at azimuth
+  A lands on the speaker declared at A and the field is not mirrored against ATK material. A matrix
+  file designed before 2026-10-09 assumed the old (cancelling) convention and is mirrored: regenerate
+  it. `tests/sc/test_convention.scd` pins all of it. **Everything is 3D** — elevation and z are zero
   unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~speakerLib.dimOf`)
   so it cannot contradict the positions. Read a layout with `~speakerLib.positionsOf(cfg, name)`,
   which returns `[azimuth, elevation, distance]` triples whichever key was written, so nothing

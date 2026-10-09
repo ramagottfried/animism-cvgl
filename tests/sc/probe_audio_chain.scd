@@ -150,12 +150,12 @@ fork {
     };
 
     // granubuf reads its per-grain gains on its input bus, 16 wide (order 3),
-    // from a gains: true hoaEncode node (\gainsHoa3, a source; \pos in degrees).
+    // from a hoaEncode node run with gainsMode 1 (\renderHoa3; \pos in degrees).
     // The boot script must name both. W is channel 0.
-    "  gainsHoa3 -> granubuf (16 ch HOA3; W, then the rest summed)".postln;
+    "  renderHoa3 (gainsMode 1) -> granubuf (16 ch HOA3; W, then the rest summed)".postln;
     [0, 90, 180].do { |p|
         var gBus = Bus.audio(m, 16), oBus = Bus.audio(m, 16), g, src, res;
-        g = Synth(\gainsHoa3, [\out, gBus.index, \pos, p], 1, \addToTail);
+        g = Synth(\renderHoa3, [\out, gBus.index, \pos, p, \gainsMode, 1], 1, \addToTail);
         src = Synth(\granubuf, [\in, gBus.index, \out, oBus.index,
             \envMode, 1, \envBuf, -1,
             \trigRate, 0.02,

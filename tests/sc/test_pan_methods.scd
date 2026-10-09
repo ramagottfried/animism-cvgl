@@ -22,7 +22,7 @@ are DERIVED here from the math of each law, not copied from a run:
                 over the two nearest channels -- cos/sin of the fractional
                 position * 90 degrees -- and it DOES wrap.
 
-Also: a 2-channel build places each input at its own pos/pos2; `pos` follows an
+Also: a pan body is mono in (a 2-wide build throws); `pos` follows an
 audio-rate map (/n_mapa from an audio bus) because that is how cues map phrases
 onto it; and the removed forms of the old render design throw with their
 replacement. VBAP lives in test_vbap.scd (its own process -- it can take
@@ -64,8 +64,6 @@ s.waitForBoot({
         ~ppBuild.([
             ( name: \lin8,  body: \panLinear, inChans: 1, speakers: \main ),
             ( name: \ring8, body: \panRing,   inChans: 1, speakers: \main ),
-            ( name: \lin8x2,  body: \panLinear, inChans: 2, speakers: \main ),
-            ( name: \ring8x2, body: \panRing,   inChans: 2, speakers: \main ),
             ( name: \linSt,  body: \panLinear, inChans: 1, speakers: \stereo ),
             ( name: \ringSt, body: \panRing,   inChans: 1, speakers: \stereo ) ]);
 
@@ -140,25 +138,13 @@ s.waitForBoot({
             r, [0.5.sqrt, 0.5.sqrt]);
 
         // ------------------------------------------------------------------
-        // 4. two input channels: each at its OWN position, summed
+        // 4. one panner per source: a pan body is mono in, always
         // ------------------------------------------------------------------
-        r = ~ppLevels.(\lin8x2, [1, 0.25], [\pos, 90, \pos2, 270], 8);
-        near.("panLinear inChans 2: input 0 lands at pos (channel 2), input 1 at"
-            ++ " pos2 (channel 6), each at its own level",
-            r, [0, 0, 1, 0, 0, 0, 0.25, 0]);
-        r = ~ppLevels.(\lin8x2, [1, 0.25], [\pos, 270, \pos2, 90], 8);
-        near.("...swapping the positions swaps the channels, so input 0 follows"
-            ++ " `pos` and input 1 follows `pos2`", r, [0, 0, 0.25, 0, 0, 0, 1, 0]);
-        r = ~ppLevels.(\lin8x2, [1, 0.5], [\pos, 45, \pos2, 45], 8);
-        near.("...two inputs at ONE place add (1 + 0.5 on channel 1)",
-            r, [0, 1.5, 0, 0, 0, 0, 0, 0]);
-        r = ~ppLevels.(\ring8x2, [1, 0.25], [\pos, 90, \pos2, 270], 8);
-        near.("panRing inChans 2: same independence",
-            r, [0, 0, 1, 0, 0, 0, 0.25, 0]);
-        r = ~ppLevels.(\ring8x2, [1, 0.5], [\pos, 22.5, \pos2, 202.5], 8);
-        near.("panRing inChans 2 between speakers: 0.7071 pairs at 0/1 and 4/5,"
-            ++ " scaled by each input",
-            r, [0.5.sqrt, 0.5.sqrt, 0, 0, 0.5.sqrt * 0.5, 0.5.sqrt * 0.5, 0, 0]);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad2in, body: \panLinear, inChans: 2, speakers: \main )],
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
+        ~ok.("a pan body with inChans 2 throws (fixedInChans: one panner per source)",
+            msg.size > 0, msg);
 
         // ------------------------------------------------------------------
         // 5. `pos` follows an audio-rate map. Cues map phrases onto it with
@@ -195,28 +181,30 @@ s.waitForBoot({
         // 6. Removed forms and bad entries THROW, naming what to do instead
         // ------------------------------------------------------------------
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
-            [( name: \bad1, body: \panLinear, inChans: 1 )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("a pan entry with no `speakers:` throws and says so",
-            msg.contains("no `speakers:`"), msg);
+            [( name: \bad1, body: \panLinear, inChans: 1 )], ~synthBodies, ~synthMetadata, ~synthDefaults) });
+        // CHANGED (~synthDefaults): `speakers:` defaults to \main, so an entry that
+        // leaves it out builds onto that array instead of throwing.
+        ~ok.("a pan entry with no `speakers:` builds onto the default array (\\main)",
+            msg == "" and: { SynthDescLib.global[\bad1].notNil }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad2, body: \panLinear, inChans: 1, speakers: \nowhere )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("a `speakers:` that names no ~speakers array lists the known ones",
             msg.contains("nowhere") and: { msg.contains("main") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad3, body: \panLinear, inChans: 1, speakers: \main, speker: \main )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
-        ~ok.("a typo'd entry key is rejected by ~synthBuildKeys, naming entry, body and key",
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
+        ~ok.("a typo'd entry key is rejected by checkEntryParams, naming entry, body and key",
             msg.contains("bad3") and: { msg.contains("panLinear") }
                 and: { msg.contains("speker") } and: { msg.contains("speakers") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad4, body: \panRing, inChans: 1, speakers: \main, order: 3 )],
-            ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("a key another pan body owns (order:) is rejected on panRing too",
             msg.contains("order") and: { msg.contains("panRing") }, msg);
         msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
             [( name: \bad5, body: \panLinear, inChans: 1, speakers: \main,
-               renders: [( to: \mainOut )] )], ~synthBodies, ~synthBuildKeys, ~synthMetadata) });
+               renders: [( to: \mainOut )] )], ~synthBodies, ~synthMetadata, ~synthDefaults) });
         ~ok.("`renders:` on a ~synthDefs entry throws and says what replaces it",
             msg.contains("renders:") and: { msg.contains("gone") }
                 and: { msg.contains("panVbap") }, msg);
@@ -231,6 +219,16 @@ s.waitForBoot({
             msg.contains("aux") and: { msg.contains("send<W>") }, msg);
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
-        ~report.("pan methods (bodies)", 37);
+        msg = ~ppErr.({ ~serverFramework.loadOrBuildSynths(
+            [( name: \bad6, body: \panLinear, inChans: 1, speakers: \main, gains: true )],
+            ~synthBodies, ~synthMetadata, ~synthDefaults) });
+        ~ok.("a leftover `gains:` entry key throws and names gainsMode",
+            msg.contains("gains:") and: { msg.contains("gainsMode") }, msg);
+        ~ok.("a pan def has a creation-time `gainsMode` control",
+            SynthDescLib.global.at(\lin8).controlNames.includes(\gainsMode));
+        r = ~ppLevels.(\lin8, [0.3], [\pos, 45, \gainsMode, 1], 8);
+        near.("gainsMode 1 outputs the gains themselves: a 0.3 input is ignored",
+            r, expectLin.(45, n8));
+        ~report.("pan methods (bodies)", 36);
     };
 });

@@ -765,8 +765,8 @@ end
 ---
 ---     stages = {
 ---         { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
----         { name = "d1",  def = "distortStage" },                      -- both read
----         { name = "d2",  def = "distortStage" },                      -- ...one bus
+---         { name = "d1",  def = "distStage" },                      -- both read
+---         { name = "d2",  def = "distStage" },                      -- ...one bus
 ---     }
 ---
 --- A `to` list is fan-out; nothing in it is positional. When a writer fans out
@@ -793,7 +793,7 @@ end
 ---         { name = "saw2",  def = "sawtooth", to = "harm" },
 ---         { name = "saw3",  def = "sawtooth", to = "harm" },
 ---         { bus  = "harm",  to = { "xsynth.in2", "vocoder.in2" } },
----         { name = "xsynth",  def = "weightedCrossSynth", to = "xpan" },
+---         { name = "xsynth",  def = "fftCrossSynth", to = "xpan" },
 ---         { name = "vocoder", def = "moogVocoder",        to = "vpan" },
 ---         { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
 ---         { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },

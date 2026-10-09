@@ -100,7 +100,7 @@ s.waitForBoot({
             SynthDescLib.global[\imported].controls
                     .collect { |c| c.name }.asArray.sort == [\gain, \in, \out]);
         ~ok.("decodeMatrix returns the file's matrix and writes nothing into the entry",
-            ~hoaLib.decodeMatrix(imported, ~speakers, 16).numChannels == 8
+            ~ppDecode.(imported, ~speakers, 16).numChannels == 8
                 and: { imported[\matrix].isNil } and: { imported[\matrixPath].isNil });
 
         // ------------------------------------------------------------------
@@ -112,7 +112,7 @@ s.waitForBoot({
                 res = ~ppHoa.(\enc3, [1], [\pos, deg], pair[1], 16, 8);
                 near.(pair[0] ++ " decoder, source at " ++ deg
                     ++ ": speaker feeds equal matrix . B-format",
-                    res[1], feeds.(~hoaLib.decodeMatrix(~synthDefs.detect { |e| e[\name] == pair[0] }, ~speakers, 16), res[0]), 2e-3);
+                    res[1], feeds.(~ppDecode.(~synthDefs.detect { |e| e[\name] == pair[0] }, ~speakers, 16), res[0]), 2e-3);
                 ~eq.("...and the loudest speaker is " ++ ~ppNearest.(deg, azims)
                     ++ ", the nearest", res[1].squared.maxIndex, ~ppNearest.(deg, azims));
             };
@@ -154,7 +154,7 @@ s.waitForBoot({
             oldKey = ~ppErr.({ ~hoaLib.loadMatrix("bad_old_directions.scd", nil) });
             ~ok.("the pre-Spat `directions` key names what replaced it",
                 oldKey.contains("azim") and: { oldKey.contains("replaced") }, oldKey);
-            wrongOrder = ~ppErr.({ ~hoaLib.decodeMatrix(
+            wrongOrder = ~ppErr.({ ~ppDecode.(
                 ( name: \first, speakers: \ring, matrixFile: "ring8_o3_allrad.scd" ),
                 ~speakers, 4) });
             ~ok.("a matrix built for another order says which to regenerate at",
@@ -162,7 +162,7 @@ s.waitForBoot({
             ~ok.("...and names the entry, not a stale key (\\nil)",
                 wrongOrder.contains("first") and: { wrongOrder.contains("nil").not },
                 wrongOrder);
-            bothWays = ~ppErr.({ ~hoaLib.decodeMatrix(
+            bothWays = ~ppErr.({ ~ppDecode.(
                 ( name: \both, speakers: \ring,
                   matrixFile: "ring8_o3_allrad.scd", method: \modeMatch ),
                 ~speakers, 16) });
@@ -183,7 +183,7 @@ s.waitForBoot({
         bankCfg = ( name: \bank, speakers: \ring,
                     matrixFile: "ring8_bank.scd", matrixKey: \allrad );
         ~ok.("a hoaDecode entry can name a key out of a bank",
-            (~hoaLib.decodeMatrix(bankCfg, ~speakers, 16).matrix.asArray.flat
+            (~ppDecode.(bankCfg, ~speakers, 16).matrix.asArray.flat
                 - bankA.matrix.asArray.flat).abs.maxItem < 1e-9);
         bankInfo = ();
         ~hoaLib.loadMatrix("ring8_bank.scd", bankInfo, \allrad);

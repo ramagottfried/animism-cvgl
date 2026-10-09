@@ -43,7 +43,6 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // no, it does not resample -- it warns. Resample offline; for an IR nothing
 // corrects the rate the way BufRateScale corrects a played sample.
 
-~irFFTSize = 2048;   // read by preparePartConv AND by the def; must match
 
 // IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
@@ -77,7 +76,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     main:    ( chans: ~nOuts,
                azim: [0, 45, 90, 135, 180, 225, 270, 315] ),
 
-    monitor: ( chans: 2, azim: [30, -30] )
+    monitor: ( chans: 2, azim: [-30, 30] )
 
     );
 
@@ -103,7 +102,7 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
     ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
     ( name: \monPre,           chans: { ~chansOf.(\monitor) } ),
-    ( name: \reverbSend,          chans: 2 ),
+    ( name: \reverbSend,       chans: 2 ),
     ( name: \delaySend1,       chans: 2 ),
     ( name: \delaySend2,       chans: 2 ),
     ( name: \example_fx1,      chans: 2 ),
@@ -129,7 +128,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //            Absent for a source, whose body ignores it.
 //   (other)  the keys the body lists in its `~synthBuildKeys`: a pan body takes
 //            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
-//            and any pan body takes `gains: true`. Anything else throws.
+//            Anything else throws. (A pan body also takes the creation-time
+//            arg `\gainsMode`, 1 = output the gains themselves; not an entry key.)
 ~synthDefs = [
     // phrase-chain stages: a clock and one curve per param, mapped onto a
     // later stage's control (sc_lib.chain to = "stage.control")
@@ -144,38 +144,37 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
     // granubuf does not place itself: it READS its per-grain gains on its input
     // bus, so its inChans is also its output width (16, order 3). The gains
-    // come from \gainsHoa3, a hoaEncode built with `gains: true` (it encodes a
+    // come from \renderHoa3 spawned with `\gainsMode, 1` (it encodes a
     // unit signal, so it reads nothing and is a source; `pos` is degrees). A cue
     // chains pan -> granubuf, writes it with `to: \ambi` and taps harmonics 0..3
     // for the B-format reverb.
-    ( name: \gainsHoa3, body: \hoaEncode, inChans: 1, order: 3, gains: true ),
     ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
 
-        // autoTune reads one voice (mono in, mono out). Its body is composed from the
+        // pitchAutoTune reads one voice (mono in, mono out). Its body is composed from the
     // cores of the five below, and loadBodies loads only what ~synthDefs names,
     // so they are listed too -- each is also usable as a node of its own.
-    ( name: \autoTune, inChans: 1 ),
+    ( name: \pitchAutoTune, inChans: 1 ),
     ( name: \pitchTrack, inChans: 1 ),
     ( name: \pitchQuantize, inChans: 6 ),       // pitchTrack's analysis width
     ( name: \pitchQuantizeBuf, inChans: 6 ),    // same, offering its scale buffer's number
     ( name: \bufTap, inChans: 1 ),              // one frame of the buffer whose number it reads
     ( name: \sawChord ),
     ( name: \sawtooth ),
-    ( name: \weightedCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
+    ( name: \fftCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
     ( name: \moogVocoder, inChans: 1 ),
 
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
-    ( name: \distortStage, inChans: 2 ),
+    ( name: \distStage, inChans: 2 ),
 
-    ( name: \reverb, inChans: 2 ),
+    ( name: \reverb, body: \reverbStereo, inChans: 2 ),
     ( name: \lpMoog, inChans: 2 ),
     ( name: \biquad, inChans: 2 ),
     // generic N-band cascade (synth-inspector's \graphicEQ view)
     ( name: \graphicEQ, body: \biquadCascade, inChans: 2 ),
 
     // already B-format: written straight onto the prefix of \ambi (~nodes `to:`)
-    ( name: \bformatReverb, inChans: { ~hoaChans.(1) } ),
+    ( name: \convBFormat, inChans: { ~hoaChans.(1) }, fftSize: 2048 ),   // IRs are prepared at 2048 below
 
     // ONE def, TWO ~nodes entries on two delay sends -- see \delay1 / \delay2
     ( name: \delay, inChans: 2 ),
@@ -214,8 +213,8 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 
 // Pan renders, built per geometry from the pan bodies in synths/ -- one
 // ~synthDefs entry each. Every body writes its raw signal to its own `out`; a pan
-// def reads it on a private bus and places it on a destination (`pos`, `pos2`,
-// ... one per channel read, in degrees). Cues reach them as chain stages
+// def reads it on a private bus and places it on a destination (one mono input, one `pos` in
+// degrees; a stereo source is two pan nodes, fed by `'0->'`/`'1->'` cables). Cues reach them as chain stages
 // with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below, named by their source's `to:`. Sends are named above, the
 // same way (send<W>, sendDup<W>).
 //
@@ -224,16 +223,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 // bus pool is 16 wide so granubuf's order-3 out fits one slot.
 ~synthDefs = ~synthDefs ++ [
     ( name: \renderHoa3,    body: \hoaEncode, inChans: 1, order: 3 ),
-    ( name: \renderHoa3x2,  body: \hoaEncode, inChans: 2, order: 3 ),
     ( name: \renderHoa1,    body: \hoaEncode, inChans: 1, order: 1 ),
-    ( name: \renderHoa1x2,  body: \hoaEncode, inChans: 2, order: 1 ),
     // \panVbap, not \panRing, for the monitor pair: ring assumes equidistant
     // speakers around the full 360 and ignores azim, so on a +/-30 pair pos 0
     // lands on channel 0. VBAP reads the real positions.
     ( name: \renderVbapMon,   body: \panVbap, inChans: 1, speakers: \monitor ),
     ( name: \renderVbapMain,  body: \panVbap, inChans: 1, speakers: \main ),
-    ( name: \renderVbapMain2, body: \panVbap, inChans: 2, speakers: \main ),
-    ( name: \renderRingMain2, body: \panRing, inChans: 2, speakers: \main )
+    ( name: \renderRingMain, body: \panRing, inChans: 1, speakers: \main )
 ];
 
 // persistent synths
@@ -246,13 +242,13 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
 //   to      where `out` goes: a name or an ARRAY of names (fan-out), each a ~sends
 //           destination or another ~nodes entry. How a body is PLACED: the pan is
 //           its own node -- ( def: <a pan ~synthDefs entry>, to: <dest>,
-//           args: [ \pos, deg, \pos2, deg, ... ] ) -- and its source says
+//           args: [ \pos, deg ] ) -- and its source says
 //           `to: \thePan`. The writer starts first (same group: node order; across
 //           groups the writer's group must come first in ~groups). Every `to:` is
 //           a patch cable: a node hears the SUM of the cables into it, and the
 //           framework adds a copy node (linkCopy<W>) where one bus can't serve.
-//           One pan control per channel: `pos`, `pos2`, ... -- NOT [ \pos, [ a, b ] ],
-//           which sets only `pos`.
+//           A pan is mono (fixedInChans): a stereo source says
+//           `to: [ '0->panL', '1->panR' ]`, one pan node per channel.
 //
 // A node whose body writes `out` with no `to:` is refused as silent.
 ~nodes = (
@@ -270,56 +266,81 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
     reverb: (
         group: \fx,
         readsBus: [ \reverbSend ],
-        to: \reverbPan
+        to: [ '0->reverbPanL', '1->reverbPanR' ]
     ),
-    reverbPan: (
+    reverbPanL: (
         group: \fx,
-        def: \renderRingMain2,
+        def: \renderRingMain,
         to: \mainPre,
         // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
-        args: [ \pos, 0, \pos2, 90 ]
+        args: [ \pos, -90 ]
+    ),
+    reverbPanR: (
+        group: \fx,
+        def: \renderRingMain,
+        to: \mainPre,
+        // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
+        args: [ \pos, 90 ]
     ),
     lpMoog: (
         group: \fx,
         readsBus: [ \lpMoogSend ],
-        to: \lpMoogPan
+        to: [ '0->lpMoogPanL', '1->lpMoogPanR' ]
     ),
-    lpMoogPan: (
+    lpMoogPanL: (
         group: \fx,
-        def: \renderHoa3x2,
+        def: \renderHoa3,
         to: \ambi,
-        args: [ \pos, -30, \pos2, 30 ]
+        args: [ \pos, -30 ]
+    ),
+    lpMoogPanR: (
+        group: \fx,
+        def: \renderHoa3,
+        to: \ambi,
+        args: [ \pos, 30 ]
     ),
     biquad: (
         group: \fx,
         readsBus: [ \biquadSend ],
-        to: \biquadPan
+        to: [ '0->biquadPanL', '1->biquadPanR' ]
     ),
-    biquadPan: (
+    biquadPanL: (
         group: \fx,
-        def: \renderHoa3x2,
+        def: \renderHoa3,
         to: \ambi,
-        args: [ \pos, -30, \pos2, 30 ]
+        args: [ \pos, -30 ]
+    ),
+    biquadPanR: (
+        group: \fx,
+        def: \renderHoa3,
+        to: \ambi,
+        args: [ \pos, 30 ]
     ),
     graphicEQ: (
         group: \fx,
         readsBus: [ \graphicEQSend ],
-        to: \graphicEQPan
+        to: [ '0->graphicEQPanL', '1->graphicEQPanR' ]
     ),
-    graphicEQPan: (
+    graphicEQPanL: (
         group: \fx,
-        def: \renderHoa3x2,
+        def: \renderHoa3,
         to: \ambi,
-        args: [ \pos, -30, \pos2, 30 ]
+        args: [ \pos, -30 ]
+    ),
+    graphicEQPanR: (
+        group: \fx,
+        def: \renderHoa3,
+        to: \ambi,
+        args: [ \pos, 30 ]
     ),
     // already B-format: harmonics 0..3 of the order-3 bus
-    bformatReverb: (
+    convBFormat: (
         group: \fx,
         readsBus: [ \bRev ],
         to: \ambi,
-        // creation args: PartConv caches its IR bufnum, so /n_set is too late
-        args: { ~irACN.collect { |name, i|
-            [ ("ir" ++ i).asSymbol, ~irManager.specAt(name).bufnum ] }.flatten }
+        // creation args: PartConv caches its IR bufnum, so /n_set is too late.
+        // ~irArgs also checks each IR's prepared fftsize against the def's fftSize:.
+        args: { ~irArgs.(~irManager, \convBFormat, ~irACN) }
     ),
 
     // TWO DELAYS FROM ONE DEF. `def:` is what makes these two instances of
@@ -331,27 +352,39 @@ var sendToPort = 8888; // Port to send OSC messages to i.e. cvgl server
         group: \fx,
         def: \delay,
         readsBus: [ \delaySend1 ],
-        to: \delay1Pan,
+        to: [ '0->delay1PanL', '1->delay1PanR' ],
         args: { [ \doneAction, 0 ] }
     ),
-    delay1Pan: (
+    delay1PanL: (
         group: \fx,
-        def: \renderVbapMain2,
+        def: \renderVbapMain,
         to: \mainPre,
-        args: [ \pos, -30, \pos2, 30 ]
+        args: [ \pos, -30 ]
+    ),
+    delay1PanR: (
+        group: \fx,
+        def: \renderVbapMain,
+        to: \mainPre,
+        args: [ \pos, 30 ]
     ),
     delay2: (
         group: \fx,
         def: \delay,
         readsBus: [ \delaySend2 ],
-        to: \delay2Pan,
+        to: [ '0->delay2PanL', '1->delay2PanR' ],
         args: { [ \doneAction, 0 ] }
     ),
-    delay2Pan: (
+    delay2PanL: (
         group: \fx,
-        def: \renderVbapMain2,
+        def: \renderVbapMain,
         to: \mainPre,
-        args: [ \pos, -30, \pos2, 30 ]
+        args: [ \pos, -30 ]
+    ),
+    delay2PanR: (
+        group: \fx,
+        def: \renderVbapMain,
+        to: \mainPre,
+        args: [ \pos, 30 ]
     ),
 
     // THE OUTPUT STAGES, in \master: after \fx and \decode have written the
@@ -449,9 +482,9 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         ~sampManager.print();
 
         // only used locally so not sent to lua. preparePartConv builds the
-        // frequency-domain buffers PartConv actually reads; ~nodes[\bformatReverb]
+        // frequency-domain buffers PartConv actually reads; ~nodes[\convBFormat]
         // hands them over as creation args, in ~irACN order.
-        ~irManager = SampleManager(~irPath, m).preparePartConv(~irFFTSize);
+        ~irManager = SampleManager(~irPath, m).preparePartConv(2048);   // = the convBFormat entry's fftSize:
         m.sync;
         ~irManager.print();
 
@@ -472,9 +505,10 @@ m.options.sampleRate = 48000;         // the sample + IR libraries are 48k
         // entry. Two steps because they are two different questions -- which
         // FILES back this piece, and which DEFS it runs -- and \mainComp /
         // \monComp are the case where the answers differ.
-        ~serverFramework.loadBodies(~synthPath, ~synthDefs);
-        ~serverFramework.loadOrBuildSynths(~synthDefs, ~synthBodies, ~synthBuildKeys,
-            ~synthMetadata);
+        // ~rebuildSynths.() is loadBodies + loadOrBuildSynths over ~allSynthDefs:
+        // ~synthDefs plus, unless ~preloadAllSynthDefs = false, a default entry for
+        // every other synths/ body.
+        ~rebuildSynths.();
         // linkCopy1 .. linkCopyN for the chain's slot width and every width a ~nodes
         // `to:` link carries -- the copy nodes a fan-out needs (the Lua chain spawns them too).
         ~serverFramework.buildLinkCopies(m,

@@ -4,7 +4,7 @@
 -- KEYED, so a second press frees its group (both stages at once).
 --
 --   g  granubuf. granubuf does not place itself: it reads per-grain gains on
---      its input, written by a `gainsHoa3` stage (an order-3 encode of a unit
+--      its input, written by a `renderHoa3` stage (gainsMode = 1) (an order-3 encode of a unit
 --      signal, `pos` in degrees). Its output is the 16 harmonics, so it writes
 --      straight onto `ambi` with no render stage.
 --
@@ -29,9 +29,9 @@ local cue = {}
 local function granubuf(output)
     return sc_lib.chain(output, { key = "granuEx", stages = {
         {
-            name = "pan", def = "gainsHoa3",
+            name = "pan", def = "renderHoa3",
             to = "src",
-            args = { pos = 45 },
+            args = { pos = 45, gainsMode = 1 },
         },
         {
             name = "src", def = "granubuf",
@@ -92,7 +92,7 @@ local function autoTune(output)
         { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 1 } },
         { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
         { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },
-        { name = "xsynth", def = "weightedCrossSynth", to = "xpan", args = { amp = 1 } },
+        { name = "xsynth", def = "fftCrossSynth", to = "xpan", args = { amp = 1 } },
         { name = "vocoder", def = "moogVocoder", to = "vpan", args = { amp = 0.5 } },
         { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
         { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
