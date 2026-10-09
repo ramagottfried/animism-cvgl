@@ -54,6 +54,8 @@ local function add_array_sets(output, node_id, arrays)
     end
 end
 
+---@param output userdata
+---@param params SynthSpawnParams
 function M.spawn(output, params)
     local synth_name = params.def
     if not synth_name then
@@ -169,6 +171,8 @@ end
 --    - to (string, optional): a ~sends destination; sets args.out to its bus
 --         (the def must offer `out:` at the destination's width).
 -- @return node_id (int), is_new (bool)
+---@param output userdata
+---@param params SynthSpawnParams
 function M.spawn_persistent(output, params)
     local key = params.key
     local synth_def = params.def

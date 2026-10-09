@@ -33,6 +33,10 @@
   "workspace.library": [
     "lua-lib/cvgl_annotations.lua"
   ],
+  "diagnostics.disable": [
+    "duplicate-doc-field",
+    "duplicate-doc-alias"
+  ],
   "diagnostics.globals": [
     "printc",
     "mouseX",

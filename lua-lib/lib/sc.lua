@@ -15,7 +15,7 @@ local M = {}
 -- edits. Clearing every submodule too keeps that working for an edit to any of
 -- them, and keeps the "fresh state on reload" semantics (warn-once tables, the
 -- manifest, the send map) the single file had.
-for _, name in ipairs({ "core", "param", "args", "sends", "nodes", "chain" }) do
+for _, name in ipairs({ "core", "param", "args", "sends", "nodes", "chain", "defs", "rbj" }) do
     package.loaded["lib.sc." .. name] = nil
 end
 

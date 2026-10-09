@@ -12,6 +12,10 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+-- d.<def>(args, { name, to }) builds the same { def = ..., args = ... } stage
+-- table as a literal, with autocompletion for def names and args (the "wet"
+-- stage below is written this way; the rest stay literals).
+local d = require("lib.sc.defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -114,7 +118,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
                 { name = "rendL", def = "renderHoa3", to = "ambi" },
                 { name = "rendR", def = "renderHoa3", to = "ambi" },
-                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 0.25 } },
+                d.send2({ amp = 0.25 }, { name = "wet", to = "reverbSend" }),
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })

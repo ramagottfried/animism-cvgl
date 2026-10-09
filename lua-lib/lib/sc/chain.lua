@@ -883,6 +883,8 @@ end
 ---        pool, an unresolvable placement, a stage whose buffers could not be
 ---        served); nothing is left half-spawned in any of those cases.
 
+---@param output userdata
+---@param cfg SynthChainCfg
 function M.chain(output, cfg)
     cfg = cfg or {}
     local stages = cfg.stages
