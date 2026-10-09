@@ -12,8 +12,8 @@ Sections:
      `dur`, not `dur * (end - start)`)
   2. driver: one-shot ramp, hold after done, node-end timing; sign of
      offset/scale
-  3. driver: t_jump at spawn (Phasor_Ctor zeroes its own trigger state)
-  4. driver: scrub hold + release-is-a-jump, one-shot suppressed while held
+  3. driver: t_jump at spawn (ScrubPhasor must see a spawn-time t_jump)
+  4. driver: pin hold + release-is-a-jump, one-shot suppressed while held
   5. phrase follows the driver sample-for-sample: forward, backward
      (negative scale), and across a t_jump backwards mid-run -- the open
      question in the plan doc ("does PhraseLookup handle a phase that moves
@@ -21,7 +21,7 @@ Sections:
   6. (removed 2026-09-30: null test against the in-def sinewave, which was
      deleted; the numbering of 7 is kept)
   7. driver: pos is AUDIO rate -- a pos MAPPED to a fast-varying source bus
-     via /n_mapa follows it sample-exact while scrub is held, not stepped
+     via /n_mapa follows it sample-exact while pin is held, not stepped
      once per control block.
 
 A CPU comparison lives separately in bench_phrase_chain.scd -- it is a
@@ -266,7 +266,7 @@ s.waitForBoot({
         }.value;
 
         // ==================================================================
-        // 4. Scrub: hold, one-shot suppressed, release is a jump
+        // 4. Pin: hold, one-shot suppressed, release is a jump
         // ==================================================================
         {
             var bus = bus1.(), dur = 2.3, rec, recSynth, driverSynth, arr, t0;
@@ -284,22 +284,22 @@ s.waitForBoot({
             });
 
             0.2.wait;
-            driverSynth.set(\scrub, 1, \pos, 1);
-            ~ok.("4. scrub: driver alive during hold (not ended by the one-shot check)",
+            driverSynth.set(\pin, 1, \pos, 1);
+            ~ok.("4. pin: driver alive during hold (not ended by the one-shot check)",
                 waitEnd.(driverSynth.nodeID, 0.05).isNil, "ended early");
 
             1.1.wait; // now ~1.3s since spawn, still held
-            ~ok.("4. scrub: still alive at t=1.3s, well past dur=1s",
-                nodeEndTimes[driverSynth.nodeID].isNil, "ended while scrubbing");
+            ~ok.("4. pin: still alive at t=1.3s, well past dur=1s",
+                nodeEndTimes[driverSynth.nodeID].isNil, "ended while pinned");
 
             releaseSentAt = Main.elapsedTime;
-            driverSynth.set(\pos, 0.4, \scrub, 0); // release is a jump to pos
+            driverSynth.set(\pos, 0.4, \pin, 0); // release is a jump to pos
             waitEnd.(driverSynth.nodeID, 1.0);
 
             1.0.wait;
             arr = fetchRec.(rec, recSynth);
 
-            ~near.("4. scrub: holds at offset+scale (1.0) while held",
+            ~near.("4. pin: holds at offset+scale (1.0) while held",
                 arr[idxAt.(1.0)], 1.0, 0.01);
 
             // Find the actual release sample empirically (OSC/routine timing
@@ -307,11 +307,11 @@ s.waitForBoot({
             // directly) -- scan forward from just before the nominal release
             // time for the first sample that has left the 1.0 hold.
             dropIdx = ((idxAt.(1.25))..(idxAt.(1.5))).detect { |i| arr[i] < 0.99 };
-            ~ok.("4. scrub: resumes from pos (0.4) right after release",
+            ~ok.("4. pin: resumes from pos (0.4) right after release",
                 dropIdx.notNil and: { (arr[dropIdx] - 0.4).abs < 0.02 },
                 "drop idx " ++ dropIdx ++ " value "
                     ++ (if(dropIdx.notNil) { arr[dropIdx] } { "n/a" }));
-            ~ok.("4. scrub: node ends ~0.6s after release",
+            ~ok.("4. pin: node ends ~0.6s after release",
                 nodeEndTimes[driverSynth.nodeID].notNil and: {
                     (nodeEndTimes[driverSynth.nodeID] - releaseSentAt - 0.6).abs < 0.05
                 },
@@ -364,7 +364,9 @@ s.waitForBoot({
                         [i, drv[i].round(1e-4), val[i].round(1e-4), expected[i].round(1e-4)] }));
                 ~ok.("5. phrase follows driver (" ++ label ++ "): max abs error " ++ maxErr,
                     true, "reported, not gated -- see the note above ~report");
-                ( all: maxErr, rest: err.drop(1).maxItem )
+                ( all: maxErr,
+                    rest: err.select { |e, i| drv[i] != 1.0 }.maxItem,
+                    nAtOne: drv.count { |p| p == 1.0 } )
             };
 
             var eFwd, eBack, eJump;
@@ -375,12 +377,18 @@ s.waitForBoot({
 
             eBack = runCase.("backward", [\dur, 0.4, \loop, 1, \offset, 1, \scale, -1],
                 nil, 0.8);
-            // The first sample is phase exactly 1.0, which a LOOPING lookup reads
-            // as 0 (1 == 0 on a loop), i.e. y(0) = 0 rather than y(1) = 0.5 --
-            // loop semantics on a curve whose ends differ, not a reverse-motion
-            // defect. Every other sample is exact, so gate on those.
+            // With scale -1 every cycle starts at r = 0, i.e. phase exactly 1.0,
+            // which a LOOPING lookup reads as 0 (1 == 0 on a loop), i.e. y(0) = 0
+            // rather than y(1) = 0.5 -- loop semantics on a curve whose ends
+            // differ, not a reverse-motion defect. The old Phasor only dodged
+            // this past the first cycle because accumulated drift left r slightly
+            // above 0 at the wrap; ScrubPhasor's wrap is exact, so every cycle
+            // starts identically to the first. Gate on every sample that is not
+            // exactly 1.0, and assert there is one such sample per cycle.
             ~near.("5. backward: matches the curve after the phase-1.0 sample",
                 eBack[\rest], 0, 0.01);
+            ~ok.("5. backward: exactly one phase-1.0 sample per cycle (2 over 0.8s at 0.4s)",
+                eBack[\nAtOne] == 2, "phase-1.0 samples: " ++ eBack[\nAtOne]);
 
             eJump = runCase.("t_jump backwards mid-run",
                 [\dur, 0.4, \loop, 1, \offset, 0, \scale, 1],
@@ -410,7 +418,7 @@ s.waitForBoot({
                 g = Group.new(s, \addToTail);
                 srcSynth = Synth.new(\t_fastSrc, [\out, srcBus.index], g, \addToTail);
                 driverSynth = Synth.new(\t_driver,
-                    [\dur, 1, \loop, 1, \offset, 0, \scale, 1, \scrub, 1,
+                    [\dur, 1, \loop, 1, \offset, 0, \scale, 1, \pin, 1,
                         \out, linkBus.index],
                     g, \addToTail);
                 // Node has no `mapa` method -- `map` inspects the bus's own rate
@@ -457,6 +465,6 @@ s.waitForBoot({
         }.value;
 
         endWatcher.free;
-        ~report.("phrase_chain", 22);
+        ~report.("phrase_chain", 23);
     };
 });
