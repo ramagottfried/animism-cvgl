@@ -5,6 +5,13 @@
 		},
 		{
 			"path": "../../SuperCollider"
+		},
+		{
+			// The project whose cues you are writing. LuaLS scopes per folder and the
+			// root .luarc.json ignores proj/, so completion offers only THIS project's
+			// defs and buses. Point it at another proj/<name> to switch.
+			"name": "cues: sc-basic",
+			"path": "proj/sc-basic"
 		}
 	],
 	"settings": {

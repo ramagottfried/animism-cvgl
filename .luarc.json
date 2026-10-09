@@ -25,6 +25,7 @@
     "servers/zhdk",
     "servers/lua_core",
     "proj/*/backup",
+    "proj",
     "test_cv_graphseg",
     "test_cv_graphseg.cpp",
     "test_graphseg",
