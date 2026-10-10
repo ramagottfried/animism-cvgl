@@ -8,11 +8,25 @@ local lib = require("lib.utils")
 -------------------------------------------------------------------------------
 -- This "class" will manage speaker layouts and calculate WFS parameters.
 
+---@class WFSPoint
+---@field x number
+---@field y number
+---@class WFSConfig
+---@field speed_of_sound? number  m/s (default 343.0)
+---@class WFSSpeakerConfig
+---@field xy? number[]|WFSPoint[]  interleaved {x1,y1,x2,y2,..} or a list of {x=,y=} points
+---@field x? number[]  speaker x coordinates, used with `y` when `xy` is absent
+---@field y? number[]  speaker y coordinates
+---@class WFS
+---@field speed_of_sound number
+---@field speaker_positions WFSPoint[]
 local WFS = {}
 WFS.__index = WFS
 
 --- Creates a new WFS system instance.
 -- @param config Table with configuration, e.g., { speed_of_sound = 343.0 }
+---@param config? WFSConfig
+---@return WFS
 function WFS:new(config)
     config = config or {}
     local self = setmetatable({}, WFS)
@@ -26,6 +40,7 @@ end
 --   { xy = { {x=0, y=-2}, {x=0, y=2} } } -- Nested tables
 --   or { xy = {-2, 1.5, 0, 1.5} }      -- Interleaved list
 --   or { x = {0, 0}, y = {-2, 2} }      -- Separate x/y tables
+---@param config WFSSpeakerConfig
 function WFS:set_speakers(config)
     self.speaker_positions = {}
     print("\n--- Setting up speaker array from coordinates ---")
@@ -134,6 +149,9 @@ end
 -- @param source_pos table The source position {x, y}.
 -- @return table A list of delays (in seconds).
 -- @return table A list of normalized gains.
+---@param source_pos WFSPoint
+---@return number[] delays  seconds, relative to the earliest speaker
+---@return number[] gains  normalized to a peak of 1
 function WFS:set_source(source_pos)
     local min_x, _ = get_min_max(lib.mapFn(self.speaker_positions, function(p) return p.x end))
 

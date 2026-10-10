@@ -596,7 +596,7 @@ Rules when writing cue code:
   the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, to:, args: [ \pos, deg ] )` that its source names with `to:` (`to:` is a name or an Array of names, each a node or a `~sends` bus; a node hears the sum of the cables into it, with a framework `linkCopy<W>` node where one bus cannot serve; `from:` and `render:` are gone and throw), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
-  against the destination's width; `to` plus `args.out`, an unknown destination or a width mismatch refuses the spawn/chain. A pan body at width N places N sub-sources
+  against the destination's width -- a NARROWER writer is allowed (it fills the destination's first channels, a dim note once per def/destination; a chain reader wider than its writer is likewise allowed inside the writer's own pool slot, never past it or on a `k->` cable; a `readsBus:` read wider than its bus still throws), a WIDER one refuses; `to` plus `args.out` or an unknown destination refuses the spawn/chain. A pan body at width N places N sub-sources
   (`sineSlider`'s two detuned oscillators, `pos: { a, b }`) and sums the results, which is just
   addition because every method is linear; a one-channel body fed a wider `out:` must fold it itself
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef

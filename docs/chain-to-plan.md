@@ -100,7 +100,7 @@ summing point. Rules 3 to 7 below stand unchanged.
    send map's `in_widths` (`sc_send_map.lua`): `in<k>` with k greater than that count fails, and so
    does `.in` on a def with no `in_widths` entry, i.e. a source like `sawtooth`. With no send map,
    skip this check, as the current width check does.
-5. **Width checks.** The writer's `out_widths` must match the receiver slot's `in_widths[k]`, as now.
+5. **Width checks.** A receiver slot wider than its writer is allowed inside the pool slot (the rest reads silence; dim note), refused past it or on a `k->` cable (2026-10-10, see CHANGELOG); narrower is fine.
    - For a named bus, all its writers must have equal widths, matching every receiver slot.
    - Skip the check where either width is unknown.
 6. **Ordering.** Every writer, and every writer into a named bus, must come before each stage it
@@ -108,7 +108,7 @@ summing point. Rules 3 to 7 below stand unchanged.
    message.
 7. **Keep these existing rules unchanged:**
    - `to` together with `args.out` is refused.
-   - `to` names a `~sends` bus whose width doesn't fit (`resolve_to`).
+   - `to` names a `~sends` bus the writer is WIDER than (`resolve_to`); a narrower writer fills its first channels.
    - The bus pool is exhausted (`warn_no_chain_pool`, then `release()`).
    - The caller's stage `args` table is not mutated (it is shallow-copied).
 

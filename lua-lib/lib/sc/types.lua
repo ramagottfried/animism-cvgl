@@ -6,6 +6,37 @@
 
 ---@alias SynthTarget SynthBusName|SynthNodeName|string  -- `|string` keeps "stage.control", "stage.in2" and "k->name" legal
 
+--- What sc_lib.param{...} returns (lib/sc/param.lua). Under the args key `<p>`
+--- it expands into the def's <p>_offset/_scale/_xBuf/_yBuf controls; the
+--- generated SynthArgs.<def> has a `<p>` field wherever that pair exists.
+---@class SynthParam
+---@field offset number
+---@field scale number
+---@field interp? number|boolean
+---@field env? { x: number[], y: number[] }
+---@field resample fun(self: SynthParam, n: integer, ease?: EasingFn): SynthParam
+---@field reverse fun(self: SynthParam): SynthParam
+
+--- The table form of sc_lib.param{...}: an envelope as x/y (or time/val)
+--- arrays, or as {phase, value} pairs in the array part; offset/scale alone
+--- is a plain base value with no envelope.
+---@class SynthParamSpec
+---@field x? number[]                 -- phase of each point, 0..1, never decreasing
+---@field y? number[]                 -- value at each point
+---@field time? number[]              -- alias for x
+---@field val? number[]               -- alias for y
+---@field offset? number              -- added after scale; default 0
+---@field scale? number               -- multiplies the envelope; default 1 (0 pins the param at offset)
+---@field interp? 0|1|boolean         -- 0 stepped, 1 linear
+---@field [integer] { [1]: number, [2]: number }  -- {phase, value} pair form
+
+--- Second argument of sc_lib.param, for a synth that does not use the
+--- <name>_xBuf / <name>_yBuf names, or to set interp on a spec that has none.
+---@class SynthParamOpts
+---@field time_key? string
+---@field val_key? string
+---@field interp? 0|1|boolean
+
 --- One entry of a chain's `stages` list (see lib/sc/chain.lua).
 ---@class SynthStage
 ---@field name? string                 -- lets other stages say `to = "name"`, and indexes the returned ids
@@ -43,3 +74,44 @@
 ---@field args? table
 ---@field to? SynthBusName|string
 ---@field buffers? table
+--
+--- The params table of set_persistent: a node by ID, or by persistent key / name.
+---@class SynthSetParams
+---@field key? string                  -- persistent key
+---@field name? string                 -- alias for key
+---@field node_id? integer
+---@field args? table
+--
+--- The params table of spawnGroup (placement as for spawn).
+---@class SynthGroupParams
+---@field node_id? integer             -- use this ID instead of allocating one
+---@field group? string|integer
+---@field before? integer|string
+---@field after? integer|string
+---@field action? integer
+--
+--- The opts of sc_lib.order: exactly one of before / after / group.
+---@class SynthOrderOpts
+---@field before? integer|string       -- move to just before this node ID or persistent key
+---@field after? integer|string        -- move to just after this node ID or persistent key
+---@field group? string|integer        -- move into this group ("fx", "source", ...)
+---@field tail? boolean                -- with `group`: the tail instead of the head
+--
+--- sc_lib.done: SuperCollider's Done actions by name; an unknown name throws.
+---@class SynthDone
+---@field none 0
+---@field pauseSelf 1
+---@field freeSelf 2
+---@field freeSelfAndPrev 3
+---@field freeSelfAndNext 4
+---@field freeSelfAndFreeAllInPrev 5
+---@field freeSelfAndFreeAllInNext 6
+---@field freeSelfToHead 7
+---@field freeSelfToTail 8
+---@field freeSelfPausePrev 9
+---@field freeSelfPauseNext 10
+---@field freeSelfAndDeepFreePrev 11
+---@field freeSelfAndDeepFreeNext 12
+---@field freeAllInGroup 13
+---@field freeGroup 14
+---@field freeSelfResumeNext 15

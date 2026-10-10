@@ -3,6 +3,18 @@
 local table_utils = require("lib.table")
 
 local ScalePlayer = {}
+---@class ScalePlayerSetOpts
+---@field scale? number[]  semitone offsets of one octave, ascending; default keeps the current scale
+---@class ScalePlayerStepOpts
+---@field step integer|integer[]  1-based scale degree(s); beyond the scale wraps into other octaves
+---@field scale? number[]  semitone offsets; default keeps the current scale (default {0,2,4,5,7,9,11})
+---@field baseMIDI? number  MIDI note of degree 1; default keeps the current base (default 48)
+---@class ScalePlayerShiftOpts
+---@field scale? number[]  semitone offsets; default keeps the current scale
+---@field baseMIDI? number  MIDI note of degree 1; default keeps the current base
+---@field shift? number  semitones added to the input note first (default 0)
+---@class ScalePlayerStepResult
+---@field midi number|number[]  MIDI note(s), same shape as `step`
 
 -- note: these should be per instance vars not global to the module.
 local scale = {0,2,4,5,7,9,11}
@@ -12,6 +24,7 @@ local baseMIDI = 48
 Sets the global scale used by other functions in this module.
 @param args (table): a table with `{ scale }`, where scale is a table of semitone offsets
 --]]
+---@param args ScalePlayerSetOpts
 function ScalePlayer.setScale(args)
     scale = args.scale or scale
 end
@@ -64,6 +77,8 @@ Maps a scale degree `step` to a MIDI note based on a given `scale` and `baseMIDI
 @param args (table): a tabel with `{ step, scale, baseMIDI }`, where step is an integer or table of integers
 @return (number): a table with `{ midi = <number or table of numbers> }`
 --]]
+---@param args ScalePlayerStepOpts
+---@return ScalePlayerStepResult
 function ScalePlayer.scaleStep(args)
 
     local step = args.step
@@ -105,6 +120,10 @@ This version is corrected to handle octave boundaries and uses the
 @param offset (number, optional): An integer to shift the mapped scale degree.
 @return (number): The new, scale-corrected MIDI note.
 --]]
+---@param m number  input MIDI note
+---@param params ScalePlayerShiftOpts
+---@param offset? integer  scale degrees to shift the mapped note by (default 0)
+---@return number
 function ScalePlayer.midiScaleShift(m, params, offset)
     local _offset = offset or 0
     scale = params.scale or scale

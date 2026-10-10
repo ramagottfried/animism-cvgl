@@ -29,7 +29,7 @@ end
 --- Recursively converts table keys into slash-separated strings (like OSC addresses).
 ---@param t table The table to convert.
 ---@param sep2slash string The separator in the keys to be replaced with a slash.
----@return table A new table with keys converted to OSC-like address paths.
+---@return table out  a new table with keys converted to OSC-like address paths.
 function M.slashify(t, sep2slash)
     local out = {}
     for k, v in pairs(t) do

@@ -1666,18 +1666,21 @@ local function send_refused(name, stages, pattern)
     check("...and says why", (send_warnings[#send_warnings] or ""):find(pattern, 1, true) ~= nil, true)
 end
 do
-send_refused("to: width mismatch is refused (send2 -> 4ch dest)",
-    { { def = "send2", to = "bRev" } },
-    "writes 2 channels but 'bRev' is 4 wide")
-send_refused("...with the send hint",
-    { { def = "send2", to = "bRev" } },
-    "Use send4 for a 4-wide source, sendDup4 for a mono one")
-send_refused("to: sendDup2 -> 8ch dest is refused",
-    { { def = "sendDup2", to = "main" } },
-    "sendDup8")
-send_refused("to: a non-send def of the wrong width is refused, no send hint",
-    { { def = "stereo", to = "main" } },
-    "writes 2 channels but 'main' is 8 wide")
+send_warnings = {}
+local gnar, onar = send_chain({ { def = "send2", to = "bRev" } })
+check("to: a NARROWER writer builds (send2 -> 4ch dest)", gnar ~= nil, true)
+check("...writing the destination's bus", arg_of(select(2, last_snew(onar)), "out"), 110)
+check("...with a note", (send_warnings[#send_warnings] or ""):find(
+    "'send2' writes 2 of 4 channels of 'bRev' (from channel 0)", 1, true) ~= nil, true)
+send_warnings = {}
+send_chain({ { def = "send2", to = "bRev" } })
+check("...said once per (def, destination)", #send_warnings, 0)
+check("to: sendDup2 -> 8ch dest builds", (send_chain({ { def = "sendDup2", to = "main" } })) ~= nil, true)
+check("to: a non-send def narrower than its dest builds",
+    (send_chain({ { def = "stereo", to = "main" } })) ~= nil, true)
+send_refused("to: a WIDER writer is refused (wide -> 8ch dest)",
+    { { def = "wide", to = "main" } },
+    "writes 16 channels but 'main' is 8 wide")
 send_refused("to: a def with no `out:` is refused",
     { { def = "mystery", to = "reverb" } },
     "offers no `out:`, so `to` cannot place it")
@@ -1693,9 +1696,11 @@ send_refused("to together with args.out is refused for a stage target too",
 send_refused("a list of two ~sends buses is refused",
     { { def = "stereo", to = { "reverb", "reverb" } } },
     "twice")
-send_refused("a mixed ~sends list still checks width per target (copy into a 2-wide send)",
-    { { def = "mono", to = { "solo", "reverb" } } },
-    "writes 1 channels but 'reverb' is 2 wide")
+send_refused("a mixed ~sends list still checks width per target (a wider copy into a send)",
+    { { def = "wide", to = { "solo", "main" } } },
+    "writes 16 channels but '")
+check("a mixed ~sends list with a narrower copy builds",
+    (send_chain({ { def = "mono", to = { "solo", "reverb" } } })) ~= nil, true)
 send_refused("a stage and a ~sends bus sharing a name are refused",
     { { name = "reverb", def = "mono" } },
     "both a ~sends bus and a stage")
@@ -1706,7 +1711,7 @@ send_refused("a ~sends target on a { bus = } entry is refused",
 send_refused("a bad `to` in a LATER stage still builds nothing (no group, no claims)",
     { { name = "src", def = "mono", to = { "a", "b" } },
       { name = "a", def = "sendDup2", to = "reverb" },
-      { name = "b", def = "sendDup4", to = "main" } },
+      { name = "b", def = "wide", to = "main" } },
     "stage 3")
 
 -- --- patch cables onto a ~sends bus ------------------------------------------
@@ -1765,16 +1770,28 @@ end
 end
 
 -- Input width: a reader wider than its writer (map.in_widths vs out_widths).
-send_refused("in: send2 reading a mono source is refused",
-    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send2", to = "reverb" } },
-    "stage 2 ('send2') reads 2 channels but stage 1 ('mono') writes 1")
+-- Allowed inside the writer's own pool slot (width 2 here: the rest reads silence),
+-- refused past it or on a cable.
+send_warnings = {}
+check("in: send2 reading a mono source builds (inside the pool slot)",
+    (send_chain({ { name = "src", def = "mono", to = "snd" },
+        { name = "snd", def = "send2", to = "reverb" } })) ~= nil, true)
+check("...with a note", (send_warnings[#send_warnings] or ""):find(
+    "'mono' writes 1 of 2 channels", 1, true) ~= nil, true)
+send_refused("in: send4 reading a mono source is refused (past the 2-wide pool slot)",
+    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send4", to = "bRev" } },
+    "stage 2 ('send4') reads 4 channels but stage 1 ('mono') writes 1")
 send_refused("...with the send hint",
-    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send2", to = "reverb" } },
-    "Use sendDup2 for a mono source, send2 for a 2-wide one")
-send_refused("in: a reader of a named bus is width-checked too",
+    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send4", to = "bRev" } },
+    "Use sendDup4 for a mono source, send4 for a 4-wide one")
+send_refused("in: a reader of a named bus past the slot is refused too",
     { { name = "w", def = "mono", to = "h" }, { bus = "h", to = "snd" },
+      { name = "snd", def = "send4", to = "bRev" } },
+    "reads 4 channels but stage 1 ('mono') writes 1")
+send_refused("in: a channel cable into a wider reader is refused (read in place)",
+    { { name = "w", def = "stereo", to = "1->snd" },
       { name = "snd", def = "send2", to = "reverb" } },
-    "reads 2 channels but stage 1 ('mono') writes 1")
+    "channel-selected cable, which is 1 wide")
 send_refused("in: writing a def the send map does not know is refused as not built",
     { { name = "src", def = "mono", to = "m" }, { name = "m", def = "mystery" } },
     "stage 2 ('mystery') is not a built def")
@@ -1817,10 +1834,9 @@ send_refused("multi: an unequal-width pair of writers onto one bus is refused",
     { { name = "a", def = "mono", to = "h" }, { name = "b", def = "stereo", to = "h" },
       { bus = "h", to = "x.in2" }, { name = "x", def = "xs" } },
     "different widths")
-send_refused("multi: a width mismatch on the second input is refused",
-    { { name = "a", def = "mono", to = "x" }, { name = "b", def = "mono", to = "x.in2" },
-      { name = "x", def = "xs" } },
-    "(input in2) reads 2 channels but stage 2 ('mono') writes 1")
+check("multi: a narrower writer on the second input builds (inside the slot)",
+    (send_chain({ { name = "a", def = "mono", to = "x" }, { name = "b", def = "mono", to = "x.in2" },
+      { name = "x", def = "xs" } })) ~= nil, true)
 send_refused("multi: a reader before its writer is refused",
     { { name = "x", def = "xs" }, { name = "a", def = "mono", to = "x" } },
     "List order is execution order")
@@ -1939,9 +1955,11 @@ local sncs = msgs_of(ocs, "/s_new$")
 check("k->: onto a 1-wide ~sends bus via linkCopy1", gcs ~= nil and sncs[2].args[1], "linkCopy1")
 check("...in is writer bus + 1, out the send's bus", arg_of(sncs[2], "in") == arg_of(sncs[1], "out") + 1
     and arg_of(sncs[2], "out") == 130, true)
-send_refused("k->: onto a wider ~sends bus is refused",
-    { { name = "a", def = "stereo", to = "1->reverb" } },
-    "sendDup2")
+send_warnings = {}
+check("k->: onto a wider ~sends bus builds (first channel)",
+    (send_chain({ { name = "a", def = "stereo", to = "1->reverb" } })) ~= nil, true)
+check("...with a note", (send_warnings[#send_warnings] or ""):find(
+    "writes 1 of 2 channels of 'reverb'", 1, true) ~= nil, true)
 end
 
 -- spawn
@@ -1957,9 +1975,10 @@ check("spawn does not write `out` into the caller's args", spawn_args.out, nil)
 
 send_warnings = {}
 local so2 = newOut()
-check("spawn: width mismatch is refused", sc_lib.spawn(so2, { def = "stereo", to = "main" }), nil)
+check("spawn: a wider writer is refused", sc_lib.spawn(so2, { def = "wide", to = "main" }), nil)
 check("...and emits nothing", #so2.msgs, 0)
 check("...saying so", (send_warnings[1] or ""):find("'main' is 8 wide", 1, true) ~= nil, true)
+check("spawn: a narrower writer spawns", sc_lib.spawn(newOut(), { def = "stereo", to = "main" }) ~= nil, true)
 check("spawn: unknown destination is refused",
     sc_lib.spawn(newOut(), { def = "mono", to = "nowhere" }), nil)
 

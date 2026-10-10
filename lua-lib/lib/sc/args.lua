@@ -29,6 +29,7 @@ local pool_size = 512
 --- Must match `makeEnvBufPool`'s size on the sclang side, and must fit within
 --- the server's numBuffers. Nothing cross-checks those three, so keep them
 --- in sync by hand.
+---@param count integer  pooled envelope-buffer slots
 function M.configure_pool(count)
     pool_size = count
     sc:configurePool(count)
@@ -63,6 +64,7 @@ local warned_collisions = {}   -- see "Array-part splicing" below
 -- mislabel a later node -- spawn() therefore clears any entry for an ID it is
 -- handed. Lost on module reload, which just means checking resumes when the
 -- next voice spawns.
+---@type table<integer, string>
 local node_defs = {}
 M.node_defs = node_defs
 
@@ -82,6 +84,7 @@ end
 
 --- Overrides the generated manifest. For tests, and for anything that wants to
 --- supply the table from somewhere other than the package path.
+---@param tbl table<string, table>|nil  def -> control spec (the synth_controls.lua shape); nil marks it unavailable
 function M.set_synth_controls(tbl)
     synth_controls = tbl or false
     warned_args = {}
@@ -94,6 +97,8 @@ end
 --- Warns once per (def, arg) about arguments the SynthDef does not have.
 --- Cheap enough to leave on: ~4ns per spawn, against an FFI call and a /b_setn
 --- per buffer arg in the same function.
+---@param def SynthDefName|string
+---@param arg_map table  the flat args about to be sent
 local function check_args(def, arg_map)
     local all = load_synth_controls()
     if not all then return end
@@ -253,6 +258,8 @@ end
 ---                       which is what you want when you call it deliberately.
 ---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
+---@param def SynthDefName|string
+---@param arg_map table  the flat args about to be sent
 local function check_silent_defaults(def, arg_map)
     local all = load_synth_controls()
     local spec = all and all[def]
@@ -309,6 +316,8 @@ M.check_silent_defaults = check_silent_defaults
 -- M.set_synth_controls's reset covers it too), not here.
 -- ---------------------------------------------------------------------------
 
+---@param args table|nil  scalar/buffer keys plus phrase tables in the array part
+---@return table flat  string-keyed map
 local function flatten_args(args)
     if not args then return {} end
 
@@ -361,6 +370,8 @@ M.flatten_args = flatten_args
 --- (it touches neither the buffer pool nor an output bundle), so it is safe to
 --- call from `init` before a bundle exists -- but it therefore describes the
 --- SynthDefs from the last `~writeControls.()`, not the running server.
+---@param def SynthDefName|string|table  a def name, or the table you hand to spawn (then `args` is read from it)
+---@param args? table
 function M.describe(def, args)
     -- The spawn-params shape: describe(params) where params is what spawn takes.
     if type(def) == "table" then
@@ -561,7 +572,15 @@ end
 --- needs `def` (the fifth argument) to be recognised. It is not a buffer; the
 --- caller sends it as `/n_setn node name count v1 ... vN`. Shorter than the
 --- control's width sets the first N; longer is refused and dropped.
---- @return table target_map, boolean has_args, boolean buffers_ok, table arrays
+---@param output cvgl.MapOSC
+---@param node_id integer  the node that owns any pooled buffers
+---@param args table|nil
+---@param target_map? table  filled and returned (default a new table)
+---@param def? SynthDefName|string  needed to recognise array controls
+---@return table target_map
+---@return boolean has_args
+---@return boolean buffers_ok
+---@return table arrays  { [name] = number[] } for /n_setn
 function M.resolve_args(output, node_id, args, target_map, def)
     target_map = target_map or {}
     local arrays = {}
@@ -637,6 +656,11 @@ function M.resolve_args(output, node_id, args, target_map, def)
 end
 
 --- Back-compat shim for the old signature. Prefer M.resolve_args.
+---@param osc_bundle cvgl.MapOSC
+---@param args table|nil
+---@param target_map? table
+---@param node_id integer
+---@return boolean has_args
 function M.process_args(osc_bundle, args, target_map, node_id)
     local _, has_args = M.resolve_args(osc_bundle, node_id, args, target_map)
     return has_args

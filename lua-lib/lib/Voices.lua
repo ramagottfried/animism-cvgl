@@ -162,6 +162,48 @@
 --                      clip, oneshot, ... Time handling is the Cursor's job
 --                      and is not restated here.
 
+---@class VoicesOpts
+---@field members? string  key holding the member array on an event (default "events")
+---@field duration? string  key holding a member's own length (default "duration")
+---@field endTime? string  key holding a member's absolute end (default "endTime")
+---@field span? fun(member: table, t0: number, event: table): number?, number?  full lifetime override; return nil to drop the member
+---@field filter? fun(member: table, event: table): boolean  false drops the member
+---@field onSeek? boolean  resume mid-note after a backward seek (default true)
+---@field catchUp? boolean  fire spans the playhead has already passed (default true)
+---@field cursor? table  passed to seq:cursor{} (loop, rate, offset, clip, oneshot, ...)
+--- One sounding member, as returned by :at / :live / :allOff.
+---@class VoiceRecord
+---@field key string  "<evIdx>:<memIdx>"
+---@field member table  live reference into the sequence
+---@field event table  the simultaneity it came from
+---@field t0 number  absolute span start, sequence units
+---@field t1 number  absolute span end
+---@field dur number  t1 - t0; 0 for a point member
+---@field evIdx integer
+---@field memIdx integer
+---@field state 1|0|-1  new | sustaining | ended
+---@field phase number  0..1 within this voice's own span
+---@field age number  t - t0, unclamped
+---@field data table  caller's stash, kept until the voice's -1
+---@class Voices
+---@field seq Sequencer
+---@field cursor table  the underlying Cursor
+---@field spans table[]  span index, sorted by onset
+---@field result VoiceRecord[]  reused array returned by :at
+---@field keys {members: string, duration: string, endTime: string}
+---@field spanFn? function
+---@field filter? function
+---@field onSeek boolean
+---@field catchUp boolean
+---@field liveResult VoiceRecord[]  scratch for :live(pred)
+---@field scan integer  index of the next span to consider
+---@field prevT number?
+---@field parked boolean  the last reading was outside the sequence
+---@field t number  local time of the last tick
+---@field wrapped boolean  the last tick crossed a loop wrap
+---@field NEW 1
+---@field SUSTAIN 0
+---@field END -1
 local Voices = {}
 Voices.__index = Voices
 
@@ -191,9 +233,9 @@ local function firstAfter(spans, t)
 end
 
 --- Builds the span index over a sequence.
----@param seq table A Sequencer.
----@param opts? table See OPTIONS above.
----@return table Voices
+---@param seq Sequencer
+---@param opts? VoicesOpts
+---@return Voices
 function Voices:new(seq, opts)
     opts = opts or {}
     local v = setmetatable({
@@ -231,7 +273,7 @@ end
 --- (Re)builds the span index from the sequence's current contents. Call it
 --- after editing the sequence; :new does it for you. Resets the playhead
 --- without reporting the voices it drops -- :allOff first if that matters.
----@return table self, for chaining.
+---@return Voices self, for chaining.
 function Voices:build()
     local seq, keys = self.seq, self.keys
     local spans = {}
@@ -275,7 +317,7 @@ function Voices:build()
 end
 
 --- Clears playhead state. Does NOT report the voices it drops.
----@return table self, for chaining.
+---@return Voices self, for chaining.
 function Voices:reset()
     self.cursor:reset()
     self._live = {}
@@ -292,7 +334,7 @@ function Voices:count() return #self._live end
 --- Ends every sounding voice and returns them, each already marked -1, so a
 --- cue can note-off on teardown without waiting for a tick:
 ---   for _, v in ipairs(voices:allOff()) do release(v.data.node) end
----@return table array of voice records
+---@return VoiceRecord[]
 function Voices:allOff()
     local out = {}
     for i = 1, #self._live do
@@ -348,7 +390,7 @@ end
 --- someOtherT" -- typically another voice's own `t0`, since a voice's 1
 --- fires on the tick at time `t` while the voice itself may have begun at or
 --- before it. See REACHING OTHER VOICES in the module header.
----@param v table a voice record (from :at, :live, or :allOff)
+---@param v VoiceRecord (from :at, :live, or :allOff)
 ---@param t number an absolute time in the sequence's own units
 ---@return number phase, 0..1, clamped
 function Voices.phaseAt(v, t)
@@ -386,7 +428,7 @@ end
 --- `:live(pred)` below; to read that voice's phase at a time other than this
 --- tick's, see `Voices.phaseAt(v, t)` just above.
 ---@param t number
----@return table array of voice records
+---@return VoiceRecord[]
 function Voices:at(t)
     local out = self.result
     for i = #out, 1, -1 do out[i] = nil end
@@ -505,8 +547,8 @@ end
 ---
 --- No `liveFor(instrument, type)` convenience is offered: field names belong
 --- to the exporter, not this module -- write the predicate at the call site.
----@param pred? function (voiceRecord) -> boolean
----@return table array of voice records
+---@param pred? fun(v: VoiceRecord): boolean
+---@return VoiceRecord[]
 function Voices:live(pred)
     if pred == nil then return self._live end
     local out = self.liveResult

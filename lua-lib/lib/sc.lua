@@ -57,6 +57,7 @@ M.message_counter = core.message_counter   -- a snapshot at load: the live count
 M.pad_to = core.pad_to
 M.set_buffer = core.set_buffer
 M.alloc_buffer = core.alloc_buffer
+M.sampleIds = core.sampleIds
 
 -- param
 M.is_param = param.is_param

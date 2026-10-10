@@ -3,6 +3,8 @@
 -- resolution with their warn-once state, and the buffer helpers (pad_to,
 -- set_buffer, alloc_buffer). Loaded through the lib.sc facade; see lua-lib/lib/sc.lua.
 
+--- A buffer to allocate: samples, channel arrays (interleaved for you), or the wrapped form.
+---@alias SynthBufferDef number[]|number[][]|{ data: number[]|number[][], channels?: integer }
 local M = {}
 
 -- Lua 5.1 / LuaJIT compatibility
@@ -14,6 +16,8 @@ M.message_counter = 0
 -- Helper to prefix OSC addresses with a strictly ordered sequence number.
 -- Format: /sc/<00000>/<suffix>
 -- This guarantees that MapOSC sorts them in the order they were created.
+---@param addr string
+---@return string  "/sc/<00000>/<addr>"
 local function prefix(addr)
     M.message_counter = M.message_counter + 1
     if M.message_counter > 99999 then M.message_counter = 0 end
@@ -52,6 +56,8 @@ end
 --- always a safe, sounding choice, unlike an unresolvable before=/after=
 --- target, which has no safe default (see resolve_key).
 local warned_groups = {}
+---@param name number|string|nil  group ID, a ~groups name, or nil for the voice group
+---@return integer
 local function resolve_group(name)
     if name == nil then return voice_group() end
     if type(name) == "number" then return name end
@@ -98,6 +104,9 @@ M.warn_unknown_key = warn_unknown_key
 --- Resolves a node ID or persistent key to a node ID, or nil (already
 --- warned via warn_unknown_key) if a string key has no node behind it.
 --- Shared by kill, order, and spawn/spawn_persistent's before=/after=.
+---@param fn_name string  caller's name, for the warning
+---@param id integer|string|nil  node ID (passed through) or persistent key
+---@return integer|nil
 local function resolve_key(fn_name, id)
     if type(id) ~= "string" then return id end
     local node_id = sc:persistentID(id, false)
@@ -115,6 +124,9 @@ local function is_multichannel(t)
 end
 
 -- Helper to pad a table to a specific length with zeros
+---@param t number[]
+---@param len integer
+---@return number[]
 function M.pad_to(t, len)
     local padded = {}
     for i = 1, len do
@@ -147,6 +159,9 @@ end
 --        Supports {{ch1...}, {ch2...}} for automatic interleaving.
 -- @return buf_id (int) The allocated buffer number, or nil if failed.
 -- Public set buffer function
+---@param output cvgl.MapOSC
+---@param buf_id integer
+---@param data number[]
 function M.set_buffer(output, buf_id, data)
     -- /b_setn: bufNum, startFrame, count, val1...
     local set_msg = {prefix("/b_setn"), buf_id, 0, #data}
@@ -157,6 +172,12 @@ function M.set_buffer(output, buf_id, data)
     output:add(unpack(set_msg))
 end
 
+---@param output cvgl.MapOSC
+---@param node_id integer
+---@param buf_def SynthBufferDef
+---@param skip_set? boolean  allocate only; the caller sends /b_setn
+---@return integer? buf_id  -1 if allocation failed, nil if the definition is empty
+---@return number[]? data
 function M.alloc_buffer(output, node_id, buf_def, skip_set)
     local data = nil
     local channels = 1
@@ -203,6 +224,19 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
         printc("red", "[sc.lua] Error allocating buffer")
         return -1, nil
     end
+end
+
+--- Every sample buffer number, in the app's index order (feeds a samplePick `idsBuf`).
+---@return integer[]
+function M.sampleIds()
+    local n = sc:getSampleBufferCount()
+    if n > 128 then
+        printc("red", "[sc.lua] sampleIds: " .. n .. " samples, a pooled buffer holds 128 -- truncating")
+        n = 128
+    end
+    local ids = {}
+    for i = 0, n - 1 do ids[#ids + 1] = sc:getSampleBufferIdByIndex(i) end
+    return ids
 end
 
 return M

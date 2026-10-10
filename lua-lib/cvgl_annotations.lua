@@ -196,9 +196,9 @@ function SuperColliderManager:releaseNode(node_id) end
 ---Call this when SC server restarts to resync state.
 function SuperColliderManager:clearAllNodes() end
 
----Clear a persistent ID
----@param nodeID integer
-function SuperColliderManager:clearPersistentID(nodeID) end
+---Forget a persistent key (spawn_persistent key)
+---@param key string
+function SuperColliderManager:clearPersistentID(key) end
 
 ---Get the buffer ID for a given name.
 ---@param name string

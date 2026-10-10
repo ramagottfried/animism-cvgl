@@ -515,13 +515,21 @@ local function resolve_stage_links(stages)
                         .. ", so '" .. t.canon .. "' does not exist.")
                     return nil
                 end
-                -- A reader WIDER than its writer reads channels nothing writes;
-                -- narrower is fine (send4 takes the first 4 of a 16ch source).
+                -- A reader WIDER than its writer is fine while it stays inside
+                -- the writer's own pool slot (fixed width, nobody else writes
+                -- the rest: silence). Past the slot, or on a cable (read in
+                -- place at the writer's bus + k, so the extra channels are the
+                -- writer's own), it would read another signal: refused.
+                -- Narrower readers are fine (send4 takes the first 4 of 16).
                 local rw = rws[t.k]
+                local pool_w = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
                 for _, e in ipairs(s.writers) do
                     for _, p in ipairs(writers_of(e)) do
                         local w, sw = p.w, p.width
-                        if rw and sw and rw > sw then
+                        if rw and sw and rw > sw and not p.cable and rw <= pool_w then
+                            sc_sends.note_narrow("chain: stage " .. w, stages[w].def,
+                                "stage " .. r .. (t.k >= 2 and (".in" .. t.k) or ".in"), sw, rw)
+                        elseif rw and sw and rw > sw then
                             local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
                             local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
                                 .. "')" .. inname .. " reads " .. rw .. " channels but stage "
@@ -864,7 +872,8 @@ end
 --         execution order, so feedback cannot be written down). Writing a slot
 --         the receiver does not have (send map in_widths: `in3` on a two-input
 --         def, `.in` on a source) is refused, and so is a reader wider than its
---         writer (narrower is fine).
+--         writer past the pool slot or on a `k->` cable (a reader wider than
+--         its writer inside the slot is allowed, with a note; narrower is fine).
 --         `inputs`, `from` and `map` no longer exist; each is refused, naming
 --         the `to` that replaces it on the writer.
 --         `to` together with args.out, or a bad ~sends `to`, refuses the whole
@@ -883,7 +892,7 @@ end
 ---        pool, an unresolvable placement, a stage whose buffers could not be
 ---        served); nothing is left half-spawned in any of those cases.
 
----@param output userdata
+---@param output cvgl.MapOSC
 ---@param cfg SynthChainCfg
 function M.chain(output, cfg)
     cfg = cfg or {}
@@ -931,13 +940,9 @@ function M.chain(output, cfg)
             for _, d in ipairs(sc_sends.load_send_map().sends) do
                 if d.name == c.send then dest = d end
             end
-            if dest.chans ~= 1 then
-                printc("red", "[sc.lua] chain: stage " .. c.writer .. " ('"
-                    .. tostring(stages[c.writer].def) .. "') sends one channel to '"
-                    .. dest.name .. "', which is " .. tostring(dest.chans) .. " wide. "
-                    .. "Route the channel through a sendDup" .. tostring(dest.chans)
-                    .. " stage instead.")
-                return nil
+            if dest.chans > 1 then
+                sc_sends.note_narrow("chain: stage " .. c.writer, stages[c.writer].def,
+                    dest.name, 1, dest.chans)
             end
             c.dst_bus = dest.bus
         elseif c.send then

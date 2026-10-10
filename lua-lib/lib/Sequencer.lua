@@ -86,6 +86,8 @@ local Lookup = require("lib.Lookup")
 local Voices = require("lib.Voices")
 
 ---@class Sequencer
+---@field times table<number, table>  event at each onset time
+---@field sortedTimes number[]
 local Sequencer = {}
 Sequencer.__index = Sequencer
 
@@ -462,7 +464,7 @@ end
 --- For repeated reads use a cursor, which is O(1) amortized instead of
 --- O(log n) and additionally tracks `changed`/`wrapped`.
 ---@param t number
----@param opts? {interp?: boolean, ease?: function, resolve?: boolean, resolveArgs?: any, copy?: boolean}
+---@param opts? {interp?: boolean, ease?: EasingFn, resolve?: boolean, resolveArgs?: any, copy?: boolean}
 ---@return {idx: number, event: any, phase: number, t: number}|nil
 function Sequencer:at(t, opts)
     local idx = findIndex(self.sortedTimes, t)
@@ -634,7 +636,7 @@ end
 -- Options, all optional and independent:
 --   interp   bool|0|1  interpolate between keyframes (0/1 accepted so the
 --                      same value works for Lookup, whose interp is numeric)
---   ease     function  fallback easing; per-event `_ease` takes precedence
+--   ease     EasingFn  fallback easing; per-event `_ease` takes precedence
 --   curve    number    fallback Env-style curve, converted via
 --                      Lookup.curveEase; per-event `_curve` takes
 --                      precedence, and `_ease` beats `_curve` on one event
@@ -857,8 +859,8 @@ end
 --- The field names it reads (`events`, `duration`, `endTime`) belong to one
 --- exporter, not to this container, so they stay options there rather than
 --- becoming Sequencer vocabulary.
----@param opts? table See the OPTIONS block in lib/Voices.lua.
----@return table Voices
+---@param opts? VoicesOpts
+---@return Voices
 function Sequencer:voices(opts)
     return Voices:new(self, opts)
 end
@@ -902,7 +904,7 @@ local POOL_SLOT_FRAMES = 128
 ---@param n? number  Breakpoint count, >= 2, overriding the default of one
 ---       per event. Kept under the pool buffer's 128-frame ceiling
 ---       (Param:expand adds one terminator point).
----@param opts? {ease?: function}
+---@param opts? {ease?: EasingFn}
 ---@return {x: number[], y: number[]}
 function Sequencer:toXY(key, n, opts)
     assert(type(key) == 'string', "Sequencer:toXY needs a key, got " .. tostring(key))

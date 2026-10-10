@@ -29,6 +29,8 @@ local resolve_to = sc_sends.resolve_to
 --- safe fallback, so it fails the whole spawn rather than guessing a
 --- placement -- same shape as resolve_args' buffers_ok.
 --- @return integer|nil add_action, integer|nil target_id
+--- @param fn_name string
+--- @param params SynthSpawnParams|SynthGroupParams
 local function resolve_order(fn_name, params)
     if params.before ~= nil or params.after ~= nil then
         if params.group ~= nil then
@@ -54,8 +56,9 @@ local function add_array_sets(output, node_id, arrays)
     end
 end
 
----@param output userdata
+---@param output cvgl.MapOSC
 ---@param params SynthSpawnParams
+---@return integer|nil node_id  nil if the spawn was refused
 function M.spawn(output, params)
     local synth_name = params.def
     if not synth_name then
@@ -171,8 +174,10 @@ end
 --    - to (string, optional): a ~sends destination; sets args.out to its bus
 --         (the def must offer `out:` at the destination's width).
 -- @return node_id (int), is_new (bool)
----@param output userdata
+---@param output cvgl.MapOSC
 ---@param params SynthSpawnParams
+---@return integer|nil node_id
+---@return boolean is_new
 function M.spawn_persistent(output, params)
     local key = params.key
     local synth_def = params.def
@@ -254,6 +259,9 @@ end
 -- Can use explicit node_id or resolve by key/name (if C++ mapping exists).
 -- @param output (userdata) MapOSC bundle
 -- @param params (table) { key="blob_3", node_id=2000, args={...} }
+---@param output cvgl.MapOSC
+---@param params SynthSetParams
+---@return integer|nil node_id
 function M.set_persistent(output, params)
     local node_id = params.node_id
     local is_new = false
@@ -298,6 +306,8 @@ end
 --- Terminates a synth immediately (n_free).
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
+---@param output cvgl.MapOSC
+---@param id integer|string  node ID or persistent key
 function M.kill(output, id)
     if not id then
         printc("red", "[sc.lua] Error: M.kill requires 'id'")
@@ -319,6 +329,9 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
 -- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
+---@param output cvgl.MapOSC
+---@param id integer|string  node ID or persistent key
+---@param fadeTime? number  seconds, if the synth has a fadeTime arg
 function M.release(output, id, fadeTime)
     if not id then return end
     local node_id = id
@@ -344,6 +357,9 @@ end
 --    - after  (int|string): move to just after this node ID or persistent key
 --    - group  (string|int): move into this group ("fx", "source", ...) -- the
 --         HEAD of it by default, or the TAIL if `tail = true` is also given
+---@param output cvgl.MapOSC
+---@param id integer|string  node ID or persistent key
+---@param opts SynthOrderOpts
 function M.order(output, id, opts)
     opts = opts or {}
     local node_id = resolve_key("order", id)
@@ -384,6 +400,7 @@ end
 --- An unknown name THROWS rather than returning nil, because nil is the one
 --- wrong answer that stays quiet: `doneAction = nil` drops the argument, the
 --- synth keeps its own default of 2, and the chain simply never ends.
+---@type SynthDone
 M.done = setmetatable({
     none                     = 0,
     pauseSelf                = 1,
@@ -423,6 +440,9 @@ M.done = setmetatable({
 -- @param params (table) group/before/after/action, same as spawn, plus:
 --    - node_id (int, optional): use this ID instead of allocating one
 -- @return group_id (int) or nil if before=/after= could not be resolved
+---@param output cvgl.MapOSC
+---@param params? SynthGroupParams
+---@return integer|nil group_id  nil if before=/after= could not be resolved
 function M.spawnGroup(output, params)
     params = params or {}
     local add_action, target_id = resolve_order("spawnGroup", params)
@@ -439,6 +459,8 @@ end
 --- Throws on an unknown name, listing the known ones -- same guard as the boot
 --- script's ~speakerArray/~sendNamed, and for the same reason: a nil `.id` here
 --- surfaces much later as a /n_set that silently reaches nothing.
+---@param name string  a ~nodes name
+---@return SynthSendMapNode
 function M.node(name)
     local map = sc_sends.load_send_map()
     if not map then

@@ -8,6 +8,57 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-10 — Narrower writes are allowed
+
+A writer narrower than its destination now fills the destination's first channels, as
+SuperCollider's own `Out.ar(bus, mono)` does, instead of refusing. A dim note
+(`'<def>' writes w of d channels of '<dest>' (from channel 0)`) prints once per
+(def, destination) per Lua session. Wider writers still refuse (they would run into the next bus).
+
+- `sc_lib.spawn`/`chain` `to = "<~sends>"` (`resolve_to`), a `k->` cable into a wider `~sends` bus, `~nodes` `to: 'k->send'`, and `adaptWidth` (`link`).
+- A chain stage reading wider than its writer is allowed inside the writer's pool slot (the rest is its own, silent); refused past the slot or on a `k->` cable.
+- Unchanged: a `~nodes` `readsBus:` read wider than its bus still throws (the extra channels are the neighbouring bus), and `~nodes` node-to-node `to:` links still need equal widths.
+
+Before: `biquadRBJ` (mono) with `to = "mainPre"` (2 wide) refused the whole chain. Now it writes channel 0, with the note.
+
+---
+
+## 2026-10-10 — `samplePick`: a buffer number from a list, for mapping
+
+New SC body `synths/samplePick.scd` (SC repo): a source that outputs one audio channel carrying a
+buffer NUMBER chosen from a list, so a phrase or LFO can drive `granubuf`'s `buf`. Controls:
+`idsBuf` (mono buffer of bufnums; a Lua table becomes a pooled 128-frame buffer), `count` (valid
+entries; below 1 outputs 0), `index` (ar, mappable), `normalized` (1: `index` is 0..1, entry =
+`floor(index * count)`; 0: entry = `round(index)`), `wrap` (1: modulo `count`; 0: clamp). The read
+is not interpolated. `sc_lib.sampleIds()` returns every sample buffer number in the app's index
+order (truncated, with a warning, past 128).
+
+```lua
+d.phrase({ val = sc_lib.param{ x = {0, 1}, y = {0, 1} } }, { name = "sweep", to = "pick.index" }),
+d.samplePick({ idsBuf = ids, count = #ids }, { name = "pick", to = "src.buf" }),   -- ids = sc_lib.sampleIds()
+d.granubuf({ ... }, { name = "src", to = "lowpass" }),
+```
+
+Test: `tests/sc/test_sample_pick.scd`.
+
+## 2026-10-10 — `d.<def>` completes phrase-param keys
+
+The generated `synth_types.lua` now gives every def with a `<p>_xBuf`/`<p>_yBuf` control pair a
+`<p>` field typed `SynthParam`, the key an `sc_lib.param{...}` is written under, so
+`d.phrase({ val = sc_lib.param{ x = {0, 1}, y = {200, 2000} } })` completes `val`. `SynthParam`
+is a new hand-written class in `lua-lib/lib/sc/types.lua`, and `sc_lib.param`, `:resample` and
+`:reverse` are annotated to return it. `sc_lib.param`'s own argument is typed too
+(`SynthParamSpec`, `SynthParamOpts`), so `x`/`y`/`offset`/`scale`/`interp` complete inside
+`sc_lib.param{ }` and a wrong type there is flagged. Generator: `writeSynthTypes` in the SC repo's
+`lib/FrameworkSynths.scd`; regenerate with `~writeControls.()`.
+
+LuaLS annotations across `lua-lib/lib/` (comments only, no runtime change): option tables, return
+types and instance classes for `easing` (`EasingFn`, now the type of every `ease` argument),
+`ScalePlayer`, `WFS`, `KeyboardTracker`, `RandomWalk`, `Voices`, `random`, `osc`, `utils` and
+`lib.sc`'s `core`/`sends`/`nodes`/`args`; `types.lua` gains `SynthSetParams`, `SynthGroupParams`,
+`SynthOrderOpts` and `SynthDone`. The `sc:clearPersistentID` stub in `cvgl_annotations.lua` now
+takes the string key the C++ takes, not a node ID.
+
 ## 2026-10-09 — `lua_cli`: a windowless cue runner with a REPL
 
 New CMake target `lua_cli` (`servers/lua_cli/`): runs cues, MIDI, OSC in/out, the timer and cue

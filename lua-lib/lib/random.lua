@@ -19,6 +19,8 @@ end
 --- Selects a random index from a list based on weights.
 -- @param weights table A list of numbers representing weights.
 -- @return number The 1-based index of the selected item.
+---@param weights number[]  non-negative weights
+---@return integer  1-based index of the selected item
 function M.weighted(weights)
     local sum = 0;
 

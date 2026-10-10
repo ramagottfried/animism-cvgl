@@ -64,13 +64,14 @@ end
 ---   M.param(existingParam)                       -- passthrough
 --- An envelope shape defaults offset to 0 and scale to 1 (modulation around a
 --- base), overridable by giving offset/scale alongside x/y in the same table.
---- @param spec number|table
---- @param opts table|nil { time_key = "envX", val_key = "envY" } for synths
+--- @param spec number|SynthParamSpec|SynthParam
+--- @param opts? SynthParamOpts { time_key = "envX", val_key = "envY" } for synths
 ---        that do not follow the <name>_xBuf / <name>_yBuf convention;
 ---        { interp = 0|1|boolean } to set PhraseLib's stepped/linear flag
 ---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
 ---        Sequencer:toXY, which has no opinion on playback interpolation) --
 ---        `spec.interp` always wins if both are given.
+--- @return SynthParam
 function M.param(spec, opts)
     if M.is_param(spec) then return spec end
 
@@ -131,7 +132,9 @@ end
 --- supported: PhraseLib only interpolates linearly, so a curve is baked into
 --- extra points here rather than needing anything server-side.
 --- Errors -- deliberately not a silent no-op -- if this Param has no envelope.
---- @return table a new Param
+--- @return SynthParam
+--- @param n integer  point count
+--- @param ease? EasingFn
 function Param:resample(n, ease)
     if not self.env then
         error("[sc.lua] Param:resample called on a Param with no envelope "
@@ -168,6 +171,7 @@ end
 
 --- Mirrors the envelope in phase. Returns a new Param. Errors -- deliberately
 --- not a silent no-op -- if this Param has no envelope.
+--- @return SynthParam
 function Param:reverse()
     if not self.env then
         error("[sc.lua] Param:reverse called on a Param with no envelope "

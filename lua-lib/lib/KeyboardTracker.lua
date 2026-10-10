@@ -1,11 +1,33 @@
 -- File: lib/KeyboardTracker.lua
 -- A class for tracking the state of pressed keys, like from a MIDI keyboard.
 
+---@class KeyboardTrackerInput  note event; each key may be given nested or as the flat OSC address
+---@field key? number  also `["/key"]`
+---@field vel? number  also `["/vel"]`; 0 is note off
+---@field voice? any  also `["/voice"]`
+---@field time? number  also `["/time"]` (default 0)
+---@field dx? {ms?: number}  also `["/dx/ms"]`
+---@field num? {down?: number}  also `["/num/down"]`
+---@class KeyboardTrackerHeld  parallel lists, one entry per held note
+---@field time number[]
+---@field key number[]
+---@field vel number[]
+---@field elapsed number[]  seconds since note on
+---@field voice any[]
+---@field dx_ms number[]
+---@class KeyboardTrackerEvent : KeyboardTrackerHeld
+---@field ["/event/noteOn"]? {key: number, vel: number, voice: any, dx_ms: number?}
+---@field ["/event/noteOff"]? {key: number, vel: number, elapsed: number, voice: any, dx_ms: number?}
+---@field ["/num/down"]? number
+---@class KeyboardTracker
+---@field log table<string, {key: number, vel: number, time: number?, elapsed: number, voice: any, dx_ms: number?}>  held notes by "/voice"
+---@field startTime number  time of the first event seen
 local KeyboardTracker = {}
 KeyboardTracker.__index = KeyboardTracker
 
 --- Creates a new KeyboardTracker instance.
 -- @return KeyboardTracker
+---@return KeyboardTracker
 function KeyboardTracker:new()
     local self = setmetatable({}, KeyboardTracker)
     self.log = {} -- Holds the state of currently pressed keys
@@ -16,6 +38,8 @@ end
 --- Processes incoming note events and updates the tracker's state.
 -- @param input table A table containing note data, e.g., {["/key"]=60, ["/vel"]=100, ["/voice"]=1, ["/time"]=12.3}
 -- @return table An output table containing event info and a list of currently held notes.
+---@param input KeyboardTrackerInput
+---@return KeyboardTrackerEvent
 function KeyboardTracker:track(input)
     -- Sanitize input: Gracefully handle both nested (`input.key`) and flat (`input["/key"]`) formats.
     -- This makes the class robust and reusable in any context.
@@ -83,6 +107,8 @@ end
 --- Returns a list of currently held notes with their elapsed times.
 -- @param now number The current time to calculate elapsed time against.
 -- @return table A table containing lists of note properties.
+---@param now number
+---@return KeyboardTrackerHeld
 function KeyboardTracker:getElapsed(now)
     local out = {
         time = {},

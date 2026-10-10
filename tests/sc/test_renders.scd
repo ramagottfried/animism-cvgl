@@ -219,6 +219,12 @@ s.waitForBoot({
             msg.isEmpty or: { msg.contains("channels, but").not }, msg);
         0.4.wait; s.sendMsg("/n_free", 9311); s.sync;
         msg = errOf.({ ~serverFramework.startNodes(s,
+            ( n7c: ( group: \source, def: \dc2, id: 9389, to: '1->frontOut' ) ),
+            ~sends, ~groupIDs, 300) });
+        ~ok.("a one-channel cable into a wider ~sends bus fills its first channel (no throw)",
+            msg.isEmpty or: { msg.contains("one channel, but").not }, msg);
+        0.4.wait; s.sendMsg("/n_free", 9389); s.sync;
+        msg = errOf.({ ~serverFramework.startNodes(s,
             ( n8r: ( group: \source, def: \renderLin, id: 9312, from: \ghost, to: \mainOut ) ),
             ~sends, ~groupIDs, 300) });
         ~ok.("an old from: throws, naming it, the node and to:",
@@ -467,6 +473,6 @@ s.waitForBoot({
         }.value;
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
-        ~report.("renders (pan bodies + ~nodes to:)", 59);
+        ~report.("renders (pan bodies + ~nodes to:)", 60);
     };
 });

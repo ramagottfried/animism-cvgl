@@ -31,6 +31,8 @@ for k, v in pairs(random_utils) do
 end
 
 -- 3. Define a global print function that depends on obj2string
+--- Prints through the Max host (`oluajit`); not available in cvgl.
+---@param msg any  stringified with obj2string
 lib.print = function(msg)
     oluajit.max_print(lib.obj2string(msg)) -- in max only
 end
