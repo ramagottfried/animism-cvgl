@@ -1,7 +1,10 @@
 -- lib.sc.defs: a stage constructor per SynthDef, for editor autocompletion.
 --
 --     local d = require("lib.sc.defs")
---     d.tb303Filter({ cutoff = 800 }, { name = "flt", to = "mainPre" })
+--     d.tb303Filter("flt", { cutoff = 800 }, { to = "mainPre" })
+--
+-- name first (what other stages' `to` points at), then the def's args, then
+-- the rest of the stage (`to`, ...).
 --
 -- returns the ordinary stage table { def = "tb303Filter", name = "flt",
 -- to = "mainPre", args = { cutoff = 800 } } that sc_lib.chain takes unchanged.
@@ -15,10 +18,19 @@
 ---@type SynthDefs
 local defs = setmetatable({}, {
     __index = function(_, name)
-        return function(args, stage)
+        return function(stageName, args, stage)
+            if type(stageName) ~= "string" then
+                error(("d.%s: first argument is the stage name, got %s")
+                    :format(name, type(stageName)), 2)
+            end
+            if stage and stage.name ~= nil then
+                error(("d.%s(\"%s\", ...): name goes first, not in the options table")
+                    :format(name, stageName), 2)
+            end
             local t = {}
             for k, v in pairs(stage or {}) do t[k] = v end
             t.def = name
+            t.name = stageName
             t.args = args or {}
             return t
         end

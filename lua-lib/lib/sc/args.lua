@@ -260,7 +260,10 @@ end
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
 ---@param def SynthDefName|string
 ---@param arg_map table  the flat args about to be sent
-local function check_silent_defaults(def, arg_map)
+---@param mapped? table<string, true>  controls the caller /n_mapa's right after
+---                spawning (a chain's `to = "stage.control"`): set, not unsent
+local function check_silent_defaults(def, arg_map, mapped)
+    mapped = mapped or {}
     local all = load_synth_controls()
     local spec = all and all[def]
     if not spec then return end
@@ -279,7 +282,7 @@ local function check_silent_defaults(def, arg_map)
         local offset = arg_map[base .. "_offset"] or fam.offset
         local env = arg_map[base .. "_yBuf"]
 
-        if scale ~= 0 and not env and offset == 0 then
+        if scale ~= 0 and not env and offset == 0 and not mapped[base .. "_offset"] then
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
                 .. "_scale is " .. tostring(scale) .. " but no " .. base
                 .. "Env was sent, so it reads the null buffer, and " .. base
@@ -289,7 +292,7 @@ local function check_silent_defaults(def, arg_map)
     end
 
     for _, name in ipairs(buffer_args(spec)) do
-        if arg_map[name] == nil and spec[name].default == 0 then
+        if arg_map[name] == nil and not mapped[name] and spec[name].default == 0 then
             once(name, "'" .. name .. "' was not sent, so it reads buffer 0, the "
                 .. "null buffer (all zeros). Send " .. name .. " = <bufnum>.")
         end

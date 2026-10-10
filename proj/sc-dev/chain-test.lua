@@ -118,7 +118,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
                 { name = "rendL", def = "renderHoa3", to = "ambi" },
                 { name = "rendR", def = "renderHoa3", to = "ambi" },
-                d.send2({ amp = 0.25 }, { name = "wet", to = "reverbSend" }),
+                d.send2("wet", { amp = 0.25 }, { to = "reverbSend" }),
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
         local group = sc_lib.chain(outputBundle, { group = "source", stages = stages })

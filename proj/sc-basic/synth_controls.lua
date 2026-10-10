@@ -519,6 +519,14 @@ return {
         ["gain"] = { rate = "control", default = 2.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
+    ["samplePick"] = {
+        ["idsBuf"] = { rate = "control", default = 0.0, channels = 1 },
+        ["count"] = { rate = "control", default = 0.0, channels = 1 },
+        ["index"] = { rate = "audio", default = 0.0, channels = 1 },
+        ["normalized"] = { rate = "control", default = 1.0, channels = 1 },
+        ["wrap"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
     ["sawChord"] = {
         ["gate"] = { rate = "control", default = 1.0, channels = 1 },
         ["doneAction"] = { rate = "control", default = 2.0, channels = 1 },

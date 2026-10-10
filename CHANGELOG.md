@@ -8,6 +8,46 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-10 — `granubuf`/`granScrub` play with nothing on their input
+
+Both read their per-grain gains on `in`. Unconnected (`in` = -1), those gains are now 1
+instead of 0, so a bare mono `granubuf` plays and is panned downstream like any other
+source. Feeding gains from a `gainsMode = 1` pan body still places each grain.
+
+```lua
+d.granubuf("src", { buf = b, trigRate = 0.05 }, { to = "pan" }),
+d.panStereo("pan", { pos = 0 }, { to = "mainPre" }),
+```
+
+This differs from the framework's "unconnected reads silence" only for an input that carries
+gains, not audio. Before: the bare voice was silent. Test: `tests/sc/test_gran_gains.scd`.
+
+Also: a chain control mapped with `to = "stage.control"` no longer triggers the
+"'buf' was not sent" warning on the stage it feeds.
+
+---
+
+## 2026-10-10 — `d.<def>(name, args, opts)`: the stage name comes first
+
+`lib.sc.defs` constructors take the stage name as their first argument, so a chain reads
+top to bottom by the names its `to`s point at. The old form put the name at the end, often
+several lines below the args, after the args table. The name is now required. Passing a table
+first, or a `name` in the options table, throws. `to` stays in the trailing options table.
+
+```lua
+-- before
+d.granubuf({ rate = 0.5, amp = 0.5 }, { name = "src", to = "lowpass" }),
+-- after
+d.granubuf("src", { rate = 0.5, amp = 0.5 }, { to = "lowpass" }),
+```
+
+`SynthStageOpts` loses `name`. The generated `synth_types.lua` signatures are now
+`fun(name: string, args?, stage?)` (`writeSynthTypes` in the SC repo's `lib/FrameworkSynths.scd`).
+The checked-in copies were edited to match, and `~writeControls.()` regenerates them.
+Examples in older entries below use the old form.
+
+---
+
 ## 2026-10-10 — Narrower writes are allowed
 
 A writer narrower than its destination now fills the destination's first channels, as
@@ -16,6 +56,9 @@ SuperCollider's own `Out.ar(bus, mono)` does, instead of refusing. A dim note
 (def, destination) per Lua session. Wider writers still refuse (they would run into the next bus).
 
 - `sc_lib.spawn`/`chain` `to = "<~sends>"` (`resolve_to`), a `k->` cable into a wider `~sends` bus, `~nodes` `to: 'k->send'`, and `adaptWidth` (`link`).
+- Several chain stages of different widths may write one `~sends` bus (`panStereo` and a mono
+  filter both `to = "mainPre"`); each is checked against the destination on its own. Writers into
+  one chain-internal bus must still agree.
 - A chain stage reading wider than its writer is allowed inside the writer's pool slot (the rest is its own, silent); refused past the slot or on a `k->` cable.
 - Unchanged: a `~nodes` `readsBus:` read wider than its bus still throws (the extra channels are the neighbouring bus), and `~nodes` node-to-node `to:` links still need equal widths.
 
@@ -65,7 +108,7 @@ New CMake target `lua_cli` (`servers/lua_cli/`): runs cues, MIDI, OSC in/out, th
 hot-reload without opening a window or camera, for SuperCollider work. `lua_core` is unchanged.
 The terminal takes `<int>` (go to cue), `n`/`p` (next/previous, previous clamps at 1), `r`
 (reload), `.<key> ...` (press and release each named key, delivered to the cue as `"key"` events
-as the window would: `.a`, `.g space`, `.A` adds shift), `q` or EOF (quit); any other line is evaluated as Lua with `output` and `state` set, so
+as the window would: `.a`, `.g space`, `.A` adds shift), `h` (help), `q` or EOF (quit); any other line is evaluated as Lua with `output` and `state` set, so
 `sc_lib.spawn(output, {...})` works from the prompt. New `LuaShowRunner::evalLua`, `currentCue`
 and `reloadCue` (the keyboard `reload_cue` now calls it); `KeyboardParser::luaKeyToGlfw` is public.
 Install `rlwrap` (`brew install rlwrap`) for history and line editing; it is optional. `launch_animism.sh` reads `CVGL_BIN`
@@ -75,7 +118,7 @@ Install `rlwrap` (`brew install rlwrap`) for history and line editing; it is opt
 CVGL_BIN=lua_cli rlwrap ./launch_animism.sh sc-dev
 ```
 
-Plan and rationale: `docs/lua-cli-plan.md`.
+Usage: `docs/lua-cli.md`. Plan and rationale: `docs/lua-cli-plan.md`.
 
 ---
 

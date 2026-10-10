@@ -427,6 +427,7 @@
 ---@field loop? number|number[]|table  default 0.0, control
 ---@field t_reload? number|number[]|table  default 0.0, control
 ---@field val_stepQueue? number|number[]|table  default 0.0, control
+---@field val? SynthParam  sc_lib.param{...} -> val_offset/_scale/_xBuf/_yBuf
 
 ---@class (exact) SynthArgs.phraseDriver
 ---@field dur? number|number[]|table  default 1.0, control
@@ -644,80 +645,80 @@
 ---@field wave? number|number[]|table  default 0.0, control
 
 ---@class SynthDefs
----@field allPassTanh fun(args?: SynthArgs.allPassTanh, stage?: SynthStageOpts): SynthStage
----@field bezierEnv fun(args?: SynthArgs.bezierEnv, stage?: SynthStageOpts): SynthStage
----@field bezierXY fun(args?: SynthArgs.bezierXY, stage?: SynthStageOpts): SynthStage
----@field biquad fun(args?: SynthArgs.biquad, stage?: SynthStageOpts): SynthStage
----@field biquadCascade fun(args?: SynthArgs.biquadCascade, stage?: SynthStageOpts): SynthStage
----@field biquadRBJ fun(args?: SynthArgs.biquadRBJ, stage?: SynthStageOpts): SynthStage
----@field bufPlayer fun(args?: SynthArgs.bufPlayer, stage?: SynthStageOpts): SynthStage
----@field bufTap fun(args?: SynthArgs.bufTap, stage?: SynthStageOpts): SynthStage
----@field combTanh fun(args?: SynthArgs.combTanh, stage?: SynthStageOpts): SynthStage
----@field compressor fun(args?: SynthArgs.compressor, stage?: SynthStageOpts): SynthStage
----@field convBFormat fun(args?: SynthArgs.convBFormat, stage?: SynthStageOpts): SynthStage
----@field convolve fun(args?: SynthArgs.convolve, stage?: SynthStageOpts): SynthStage
----@field delay fun(args?: SynthArgs.delay, stage?: SynthStageOpts): SynthStage
----@field distSoftClip fun(args?: SynthArgs.distSoftClip, stage?: SynthStageOpts): SynthStage
----@field distStage fun(args?: SynthArgs.distStage, stage?: SynthStageOpts): SynthStage
----@field downsampFilter fun(args?: SynthArgs.downsampFilter, stage?: SynthStageOpts): SynthStage
----@field fftClamp fun(args?: SynthArgs.fftClamp, stage?: SynthStageOpts): SynthStage
----@field fftCrossSynth fun(args?: SynthArgs.fftCrossSynth, stage?: SynthStageOpts): SynthStage
----@field granScrub fun(args?: SynthArgs.granScrub, stage?: SynthStageOpts): SynthStage
----@field granubuf fun(args?: SynthArgs.granubuf, stage?: SynthStageOpts): SynthStage
----@field graphicEQ fun(args?: SynthArgs.graphicEQ, stage?: SynthStageOpts): SynthStage
----@field hoaDecode fun(args?: SynthArgs.hoaDecode, stage?: SynthStageOpts): SynthStage
----@field hoaEncode fun(args?: SynthArgs.hoaEncode, stage?: SynthStageOpts): SynthStage
----@field hwIn_liveIn fun(args?: SynthArgs.hwIn_liveIn, stage?: SynthStageOpts): SynthStage
----@field hwOut_mainOut fun(args?: SynthArgs.hwOut_mainOut, stage?: SynthStageOpts): SynthStage
----@field lpDiodeLadder fun(args?: SynthArgs.lpDiodeLadder, stage?: SynthStageOpts): SynthStage
----@field lpK35 fun(args?: SynthArgs.lpK35, stage?: SynthStageOpts): SynthStage
----@field lpMoog fun(args?: SynthArgs.lpMoog, stage?: SynthStageOpts): SynthStage
----@field mainComp fun(args?: SynthArgs.mainComp, stage?: SynthStageOpts): SynthStage
----@field mainDec fun(args?: SynthArgs.mainDec, stage?: SynthStageOpts): SynthStage
----@field monComp fun(args?: SynthArgs.monComp, stage?: SynthStageOpts): SynthStage
----@field monDec fun(args?: SynthArgs.monDec, stage?: SynthStageOpts): SynthStage
----@field moogVocoder fun(args?: SynthArgs.moogVocoder, stage?: SynthStageOpts): SynthStage
----@field noiseSynth fun(args?: SynthArgs.noiseSynth, stage?: SynthStageOpts): SynthStage
----@field outputStage fun(args?: SynthArgs.outputStage, stage?: SynthStageOpts): SynthStage
----@field panLinear fun(args?: SynthArgs.panLinear, stage?: SynthStageOpts): SynthStage
----@field panRing fun(args?: SynthArgs.panRing, stage?: SynthStageOpts): SynthStage
----@field panVbap fun(args?: SynthArgs.panVbap, stage?: SynthStageOpts): SynthStage
----@field phrase fun(args?: SynthArgs.phrase, stage?: SynthStageOpts): SynthStage
----@field phraseDriver fun(args?: SynthArgs.phraseDriver, stage?: SynthStageOpts): SynthStage
----@field pinkNoise fun(args?: SynthArgs.pinkNoise, stage?: SynthStageOpts): SynthStage
----@field pitchAutoTune fun(args?: SynthArgs.pitchAutoTune, stage?: SynthStageOpts): SynthStage
----@field pitchQuantize fun(args?: SynthArgs.pitchQuantize, stage?: SynthStageOpts): SynthStage
----@field pitchQuantizeBuf fun(args?: SynthArgs.pitchQuantizeBuf, stage?: SynthStageOpts): SynthStage
----@field pitchTrack fun(args?: SynthArgs.pitchTrack, stage?: SynthStageOpts): SynthStage
----@field renderHoa1 fun(args?: SynthArgs.renderHoa1, stage?: SynthStageOpts): SynthStage
----@field renderHoa3 fun(args?: SynthArgs.renderHoa3, stage?: SynthStageOpts): SynthStage
----@field renderRingMain fun(args?: SynthArgs.renderRingMain, stage?: SynthStageOpts): SynthStage
----@field renderVbapMain fun(args?: SynthArgs.renderVbapMain, stage?: SynthStageOpts): SynthStage
----@field renderVbapMon fun(args?: SynthArgs.renderVbapMon, stage?: SynthStageOpts): SynthStage
----@field reverb fun(args?: SynthArgs.reverb, stage?: SynthStageOpts): SynthStage
----@field reverbStereo fun(args?: SynthArgs.reverbStereo, stage?: SynthStageOpts): SynthStage
----@field sawChord fun(args?: SynthArgs.sawChord, stage?: SynthStageOpts): SynthStage
----@field sawtooth fun(args?: SynthArgs.sawtooth, stage?: SynthStageOpts): SynthStage
----@field scaleOffset fun(args?: SynthArgs.scaleOffset, stage?: SynthStageOpts): SynthStage
----@field send fun(args?: SynthArgs.send, stage?: SynthStageOpts): SynthStage
----@field send1 fun(args?: SynthArgs.send1, stage?: SynthStageOpts): SynthStage
----@field send16 fun(args?: SynthArgs.send16, stage?: SynthStageOpts): SynthStage
----@field send2 fun(args?: SynthArgs.send2, stage?: SynthStageOpts): SynthStage
----@field send4 fun(args?: SynthArgs.send4, stage?: SynthStageOpts): SynthStage
----@field send8 fun(args?: SynthArgs.send8, stage?: SynthStageOpts): SynthStage
----@field sendDup fun(args?: SynthArgs.sendDup, stage?: SynthStageOpts): SynthStage
----@field sendDup16 fun(args?: SynthArgs.sendDup16, stage?: SynthStageOpts): SynthStage
----@field sendDup2 fun(args?: SynthArgs.sendDup2, stage?: SynthStageOpts): SynthStage
----@field sendDup4 fun(args?: SynthArgs.sendDup4, stage?: SynthStageOpts): SynthStage
----@field sendDup8 fun(args?: SynthArgs.sendDup8, stage?: SynthStageOpts): SynthStage
----@field shotPhasor fun(args?: SynthArgs.shotPhasor, stage?: SynthStageOpts): SynthStage
----@field sine fun(args?: SynthArgs.sine, stage?: SynthStageOpts): SynthStage
----@field sineSlider fun(args?: SynthArgs.sineSlider, stage?: SynthStageOpts): SynthStage
----@field tb303 fun(args?: SynthArgs.tb303, stage?: SynthStageOpts): SynthStage
----@field tb303Env fun(args?: SynthArgs.tb303Env, stage?: SynthStageOpts): SynthStage
----@field tb303Filter fun(args?: SynthArgs.tb303Filter, stage?: SynthStageOpts): SynthStage
----@field tb303Gate fun(args?: SynthArgs.tb303Gate, stage?: SynthStageOpts): SynthStage
----@field tb303Glide fun(args?: SynthArgs.tb303Glide, stage?: SynthStageOpts): SynthStage
----@field tb303Osc fun(args?: SynthArgs.tb303Osc, stage?: SynthStageOpts): SynthStage
+---@field allPassTanh fun(name: string, args?: SynthArgs.allPassTanh, stage?: SynthStageOpts): SynthStage
+---@field bezierEnv fun(name: string, args?: SynthArgs.bezierEnv, stage?: SynthStageOpts): SynthStage
+---@field bezierXY fun(name: string, args?: SynthArgs.bezierXY, stage?: SynthStageOpts): SynthStage
+---@field biquad fun(name: string, args?: SynthArgs.biquad, stage?: SynthStageOpts): SynthStage
+---@field biquadCascade fun(name: string, args?: SynthArgs.biquadCascade, stage?: SynthStageOpts): SynthStage
+---@field biquadRBJ fun(name: string, args?: SynthArgs.biquadRBJ, stage?: SynthStageOpts): SynthStage
+---@field bufPlayer fun(name: string, args?: SynthArgs.bufPlayer, stage?: SynthStageOpts): SynthStage
+---@field bufTap fun(name: string, args?: SynthArgs.bufTap, stage?: SynthStageOpts): SynthStage
+---@field combTanh fun(name: string, args?: SynthArgs.combTanh, stage?: SynthStageOpts): SynthStage
+---@field compressor fun(name: string, args?: SynthArgs.compressor, stage?: SynthStageOpts): SynthStage
+---@field convBFormat fun(name: string, args?: SynthArgs.convBFormat, stage?: SynthStageOpts): SynthStage
+---@field convolve fun(name: string, args?: SynthArgs.convolve, stage?: SynthStageOpts): SynthStage
+---@field delay fun(name: string, args?: SynthArgs.delay, stage?: SynthStageOpts): SynthStage
+---@field distSoftClip fun(name: string, args?: SynthArgs.distSoftClip, stage?: SynthStageOpts): SynthStage
+---@field distStage fun(name: string, args?: SynthArgs.distStage, stage?: SynthStageOpts): SynthStage
+---@field downsampFilter fun(name: string, args?: SynthArgs.downsampFilter, stage?: SynthStageOpts): SynthStage
+---@field fftClamp fun(name: string, args?: SynthArgs.fftClamp, stage?: SynthStageOpts): SynthStage
+---@field fftCrossSynth fun(name: string, args?: SynthArgs.fftCrossSynth, stage?: SynthStageOpts): SynthStage
+---@field granScrub fun(name: string, args?: SynthArgs.granScrub, stage?: SynthStageOpts): SynthStage
+---@field granubuf fun(name: string, args?: SynthArgs.granubuf, stage?: SynthStageOpts): SynthStage
+---@field graphicEQ fun(name: string, args?: SynthArgs.graphicEQ, stage?: SynthStageOpts): SynthStage
+---@field hoaDecode fun(name: string, args?: SynthArgs.hoaDecode, stage?: SynthStageOpts): SynthStage
+---@field hoaEncode fun(name: string, args?: SynthArgs.hoaEncode, stage?: SynthStageOpts): SynthStage
+---@field hwIn_liveIn fun(name: string, args?: SynthArgs.hwIn_liveIn, stage?: SynthStageOpts): SynthStage
+---@field hwOut_mainOut fun(name: string, args?: SynthArgs.hwOut_mainOut, stage?: SynthStageOpts): SynthStage
+---@field lpDiodeLadder fun(name: string, args?: SynthArgs.lpDiodeLadder, stage?: SynthStageOpts): SynthStage
+---@field lpK35 fun(name: string, args?: SynthArgs.lpK35, stage?: SynthStageOpts): SynthStage
+---@field lpMoog fun(name: string, args?: SynthArgs.lpMoog, stage?: SynthStageOpts): SynthStage
+---@field mainComp fun(name: string, args?: SynthArgs.mainComp, stage?: SynthStageOpts): SynthStage
+---@field mainDec fun(name: string, args?: SynthArgs.mainDec, stage?: SynthStageOpts): SynthStage
+---@field monComp fun(name: string, args?: SynthArgs.monComp, stage?: SynthStageOpts): SynthStage
+---@field monDec fun(name: string, args?: SynthArgs.monDec, stage?: SynthStageOpts): SynthStage
+---@field moogVocoder fun(name: string, args?: SynthArgs.moogVocoder, stage?: SynthStageOpts): SynthStage
+---@field noiseSynth fun(name: string, args?: SynthArgs.noiseSynth, stage?: SynthStageOpts): SynthStage
+---@field outputStage fun(name: string, args?: SynthArgs.outputStage, stage?: SynthStageOpts): SynthStage
+---@field panLinear fun(name: string, args?: SynthArgs.panLinear, stage?: SynthStageOpts): SynthStage
+---@field panRing fun(name: string, args?: SynthArgs.panRing, stage?: SynthStageOpts): SynthStage
+---@field panVbap fun(name: string, args?: SynthArgs.panVbap, stage?: SynthStageOpts): SynthStage
+---@field phrase fun(name: string, args?: SynthArgs.phrase, stage?: SynthStageOpts): SynthStage
+---@field phraseDriver fun(name: string, args?: SynthArgs.phraseDriver, stage?: SynthStageOpts): SynthStage
+---@field pinkNoise fun(name: string, args?: SynthArgs.pinkNoise, stage?: SynthStageOpts): SynthStage
+---@field pitchAutoTune fun(name: string, args?: SynthArgs.pitchAutoTune, stage?: SynthStageOpts): SynthStage
+---@field pitchQuantize fun(name: string, args?: SynthArgs.pitchQuantize, stage?: SynthStageOpts): SynthStage
+---@field pitchQuantizeBuf fun(name: string, args?: SynthArgs.pitchQuantizeBuf, stage?: SynthStageOpts): SynthStage
+---@field pitchTrack fun(name: string, args?: SynthArgs.pitchTrack, stage?: SynthStageOpts): SynthStage
+---@field renderHoa1 fun(name: string, args?: SynthArgs.renderHoa1, stage?: SynthStageOpts): SynthStage
+---@field renderHoa3 fun(name: string, args?: SynthArgs.renderHoa3, stage?: SynthStageOpts): SynthStage
+---@field renderRingMain fun(name: string, args?: SynthArgs.renderRingMain, stage?: SynthStageOpts): SynthStage
+---@field renderVbapMain fun(name: string, args?: SynthArgs.renderVbapMain, stage?: SynthStageOpts): SynthStage
+---@field renderVbapMon fun(name: string, args?: SynthArgs.renderVbapMon, stage?: SynthStageOpts): SynthStage
+---@field reverb fun(name: string, args?: SynthArgs.reverb, stage?: SynthStageOpts): SynthStage
+---@field reverbStereo fun(name: string, args?: SynthArgs.reverbStereo, stage?: SynthStageOpts): SynthStage
+---@field sawChord fun(name: string, args?: SynthArgs.sawChord, stage?: SynthStageOpts): SynthStage
+---@field sawtooth fun(name: string, args?: SynthArgs.sawtooth, stage?: SynthStageOpts): SynthStage
+---@field scaleOffset fun(name: string, args?: SynthArgs.scaleOffset, stage?: SynthStageOpts): SynthStage
+---@field send fun(name: string, args?: SynthArgs.send, stage?: SynthStageOpts): SynthStage
+---@field send1 fun(name: string, args?: SynthArgs.send1, stage?: SynthStageOpts): SynthStage
+---@field send16 fun(name: string, args?: SynthArgs.send16, stage?: SynthStageOpts): SynthStage
+---@field send2 fun(name: string, args?: SynthArgs.send2, stage?: SynthStageOpts): SynthStage
+---@field send4 fun(name: string, args?: SynthArgs.send4, stage?: SynthStageOpts): SynthStage
+---@field send8 fun(name: string, args?: SynthArgs.send8, stage?: SynthStageOpts): SynthStage
+---@field sendDup fun(name: string, args?: SynthArgs.sendDup, stage?: SynthStageOpts): SynthStage
+---@field sendDup16 fun(name: string, args?: SynthArgs.sendDup16, stage?: SynthStageOpts): SynthStage
+---@field sendDup2 fun(name: string, args?: SynthArgs.sendDup2, stage?: SynthStageOpts): SynthStage
+---@field sendDup4 fun(name: string, args?: SynthArgs.sendDup4, stage?: SynthStageOpts): SynthStage
+---@field sendDup8 fun(name: string, args?: SynthArgs.sendDup8, stage?: SynthStageOpts): SynthStage
+---@field shotPhasor fun(name: string, args?: SynthArgs.shotPhasor, stage?: SynthStageOpts): SynthStage
+---@field sine fun(name: string, args?: SynthArgs.sine, stage?: SynthStageOpts): SynthStage
+---@field sineSlider fun(name: string, args?: SynthArgs.sineSlider, stage?: SynthStageOpts): SynthStage
+---@field tb303 fun(name: string, args?: SynthArgs.tb303, stage?: SynthStageOpts): SynthStage
+---@field tb303Env fun(name: string, args?: SynthArgs.tb303Env, stage?: SynthStageOpts): SynthStage
+---@field tb303Filter fun(name: string, args?: SynthArgs.tb303Filter, stage?: SynthStageOpts): SynthStage
+---@field tb303Gate fun(name: string, args?: SynthArgs.tb303Gate, stage?: SynthStageOpts): SynthStage
+---@field tb303Glide fun(name: string, args?: SynthArgs.tb303Glide, stage?: SynthStageOpts): SynthStage
+---@field tb303Osc fun(name: string, args?: SynthArgs.tb303Osc, stage?: SynthStageOpts): SynthStage
 
 return {}

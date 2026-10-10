@@ -42,11 +42,10 @@
 ---@field name? string                 -- lets other stages say `to = "name"`, and indexes the returned ids
 ---@field def SynthDefName
 ---@field to? SynthTarget|SynthTarget[]
----@field args? table                  -- the def's controls; d.<def>(args) types them per def
+---@field args? table                  -- the def's controls; d.<def>(name, args) types them per def
 
---- A stage minus its def and args: the second parameter of d.<def>(args, opts).
+--- A stage minus its name, def and args: the third parameter of d.<def>(name, args, opts).
 ---@class SynthStageOpts
----@field name? string
 ---@field to? SynthTarget|SynthTarget[]
 
 --- A named summing point inside a chain: `{ bus = "harm", to = "vocoder.in2" }`.
@@ -74,6 +73,7 @@
 ---@field args? table
 ---@field to? SynthBusName|string
 ---@field buffers? table
+---@field mapped? table<string, true>  -- controls the caller maps after spawning (sc_lib.chain); not warned as unsent
 --
 --- The params table of set_persistent: a node by ID, or by persistent key / name.
 ---@class SynthSetParams

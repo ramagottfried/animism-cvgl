@@ -125,7 +125,7 @@ function M.spawn(output, params)
     -- After expansion, so this sees the real names (freqTimeBuf/freqValBuf,
     -- not freqEnv) -- which is the level scsynth actually checks against.
     check_args(synth_name, final_args)
-    check_silent_defaults(synth_name, final_args)
+    check_silent_defaults(synth_name, final_args, params.mapped)
 
     -- Support separate .buffers table for backward compatibility / explicit separation
     if params.buffers then

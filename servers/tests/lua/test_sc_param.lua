@@ -1699,6 +1699,11 @@ send_refused("a list of two ~sends buses is refused",
 send_refused("a mixed ~sends list still checks width per target (a wider copy into a send)",
     { { def = "wide", to = { "solo", "main" } } },
     "writes 16 channels but '")
+check("writers of different widths into one ~sends bus build (each checked on its own)",
+    (send_chain({ { def = "mono", to = "main" }, { def = "stereo", to = "main" } })) ~= nil, true)
+send_refused("...but a wider one among them is still refused",
+    { { def = "mono", to = "main" }, { def = "wide", to = "main" } },
+    "writes 16 channels but 'main' is 8 wide")
 check("a mixed ~sends list with a narrower copy builds",
     (send_chain({ { def = "mono", to = { "solo", "reverb" } } })) ~= nil, true)
 send_refused("a stage and a ~sends bus sharing a name are refused",

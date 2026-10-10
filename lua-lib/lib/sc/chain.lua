@@ -426,9 +426,11 @@ local function resolve_stage_links(stages)
 
     for _, s in ipairs(slot_list) do
         local t = s.t
-        -- A bus carries one width: every writer into one slot must agree.
+        -- A chain bus carries one width: every writer into one slot must agree.
+        -- Not a ~sends destination: each writer there is checked against the
+        -- destination's own width on its own (narrower fills its first channels).
         local slot_w
-        for _, e in ipairs(s.writers) do
+        for _, e in ipairs(t.kind == "send" and {} or s.writers) do
             for _, p in ipairs(writers_of(e)) do
                 local ww = p.width
                 if ww then
@@ -1047,9 +1049,13 @@ function M.chain(output, cfg)
             args[pair[1]] = bus_of[pair[2]] + (pair[3] or 0)
         end
 
+        local mapped = {}
+        for _, pair in ipairs(plan.maps[i] or {}) do mapped[pair[1]] = true end
+
         ids[i] = sc_nodes.spawn(output, {
             def      = stage.def,
             args     = args,
+            mapped   = mapped,   -- the /n_mapa below sets these; not "unsent"
             group    = group_id,
             action   = 1,   -- tail, so a reader always lands after what it reads
         })
