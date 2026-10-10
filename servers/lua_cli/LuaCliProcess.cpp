@@ -183,6 +183,20 @@ static void pressKeys(LuaShowRunner &runner, const std::string &names)
   }
 }
 
+static void printHelp()
+{
+  std::cout
+      << "lua_cli commands (docs/lua-cli.md):\n"
+         "  <int>          go to cue\n"
+         "  n / p          next / previous cue\n"
+         "  r              reload the current cue\n"
+         "  .<key> ...     press keys for the cue: .a  .g space  .A (shift)\n"
+         "  h              this help\n"
+         "  q, Ctrl-D      quit\n"
+         "  anything else  Lua, with `output` and `state` set: 1+2, sc_lib.spawn(output, {...})"
+      << std::endl;
+}
+
 // Returns false to quit.
 bool LuaCliProcess::handleCommand(const std::string &raw)
 {
@@ -194,7 +208,9 @@ bool LuaCliProcess::handleCommand(const std::string &raw)
 
   if (line == "q")
     return false;
-  if (line == "n")
+  if (line == "h")
+    printHelp();
+  else if (line == "n")
     goToCue(*m_show_runner, m_show_runner->currentCue() + 1);
   else if (line == "p")
     goToCue(*m_show_runner, std::max(1, m_show_runner->currentCue() - 1));
@@ -220,9 +236,7 @@ bool LuaCliProcess::handleCommand(const std::string &raw)
 
 void LuaCliProcess::repl()
 {
-  std::cout
-      << "lua_cli: <int> go to cue | n next | p prev | r reload | .<key> press | q quit | else: Lua"
-      << std::endl;
+  printHelp();
   std::string line;
   while (!shutdownRequested())
   {

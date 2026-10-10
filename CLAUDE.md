@@ -73,7 +73,7 @@ mkdir -p build-release && cd build-release && cmake -DCMAKE_BUILD_TYPE=Release .
 Key CMake targets:
 - `lua_core` — the actual product: the Lua-driven server (`servers/lua_core/`). This is what gets built/run day to day.
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
-- `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`n`/`p`/`r`/`q`, `.<key>` for a cue's key bindings, else Lua). `docs/lua-cli-plan.md`.
+- `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`n`/`p`/`r`/`q`, `.<key>` for a cue's key bindings, `h`, else Lua). Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
 - `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). Treat as reference/archive, not active development targets.
 

@@ -2,6 +2,8 @@
 
 Status: landed 2026-10-09. Verified against a UDP listener standing in for scsynth (/notify, /g_deepFree, /s_new from the prompt); not yet heard on a booted server.
 
+How to use it: `lua-cli.md`.
+
 ## Goal
 
 Run Lua cues against SuperCollider without the OpenCV/GL window, which is blank noise
@@ -52,6 +54,7 @@ warning: no timer means nothing ticks except OSC/MIDI input.
 | `n` / `p`    | next / previous cue (previous clamps at 1)                     |
 | `r`          | reload the current cue (same as the keyboard map's `reload_cue`) |
 | `.<key> ...` | press and release each named key (keyboard_map.lua names; `.A` adds shift), as `"key"` events |
+| `h`          | print the command list                                         |
 | `q`, EOF     | quit                                                           |
 | empty        | nothing                                                        |
 | anything else| evaluated as Lua                                               |
