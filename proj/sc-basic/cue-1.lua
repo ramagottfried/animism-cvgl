@@ -9,10 +9,9 @@ local d = require("lib.sc.defs")
 local cue = {}
 
 local function granubuf(output)
-	print("hi")
     local ids = sc_lib.sampleIds()   -- the real buffer numbers, in sample-index order
     return sc_lib.chain(output, { key = "granuEx", stages = {
-	d.phraseDriver("driver", { dur = 10, loop = 1 }, { to = "env" }),
+	d.phraseDriver("driver", { dur = 3, loop = 1 }, { to = {"env", "filterHz"} }),
 	d.phrase("env", { val = sc_lib.param{
 			x = {0, 1},
 			y = {0, #ids - 1}   -- sample index, 0..count-1
@@ -25,10 +24,13 @@ local function granubuf(output)
             rate = 0.5,
             pos = 0.1,         -- 0..1 into the buffer
             amp = 0.5,
-        }, { to = "mainPre" }),
+        }, { to = "lowpass" }),
+	d.phrase("filterHz", {
+		val = sc_lib.param{ x = {0, 1}, y = {20, 100} }
+	}, { to = "mtof" }),
+	d.mtof("mtof", {  }, { to = "lowpass.freq" }),
+	d.biquadRBJ("lowpass", { q = 10.707, type = 0}, { to = "pan"}),
         d.panStereo("pan", { pos = 0 }, { to = "mainPre" }),
---	d.sawtooth("saw", {  freq = 440, amp = 0.25  }, { to = "mainPre" }),
-	d.biquadRBJ("lowpass", { freq = 400, q = 0.707, type = 0}, { to = "mainPre"})
     } })
 end
 
@@ -37,7 +39,7 @@ local function autoTune(output)
     local scale = { 0, 2.04, 3.86, 4.98, 7.02, 9, 10.88 }   -- semitones above baseMIDI
     local chord = { 0, 2, 4 }       -- scale degrees from the sung note, one per tap
     return sc_lib.chain(output, { key = "autoTuneEx", stages = {
-        d.bufPlayer("voice", { 
+        d.bufPlayer("voice", {
 		bufNum = sc:getSampleBufferIdByName("GazzillionEar"), --bsn_tele_44, GazzillionEar
         	loop = 1,
 	}, { to = { "track", "xsynth", "vocoder", "directOut"} }),
@@ -92,7 +94,7 @@ end
 
 function cue.init(output)
     printc("green", "chains: g = granubuf, a = autoTune (each key toggles)")
-    toggle(output, "autoTuneEx", autoTune)
+    toggle(output, "granuEx", granubuf)
 end
 
 function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
