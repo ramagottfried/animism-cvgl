@@ -8,6 +8,31 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-10 — unit-conversion stages: `mtof`, `ftom`, `dbtoa`, `atodb`
+
+Four new bodies (`synths/mtof.scd` etc.), each a pure per-channel conversion, N in and N out.
+They're meant for shaping a control between a source and a mapped control (`"stage.freq"`).
+A phrase interpolates linearly, so a sweep written in Hz spends most of its time at the top
+of the range. Written in MIDI and converted afterwards, it moves evenly in pitch:
+
+```lua
+d.phrase("note", { val = sc_lib.param{ x = {0, 1}, y = {36, 84} } }, { to = "hz" }),
+d.mtof("hz", {}, { to = "lowpass.freq" }),
+d.biquadRBJ("lowpass", { q = 4, type = 0 }, { to = "pan" }),
+```
+
+These are separate stages, not modes of `scaleOffset`. Whether scale/offset should happen
+before or after the conversion depends on the case, so you put a `scaleOffset` stage on
+whichever side you need: before `mtof` to transpose in semitones, after `ftom` to transpose a
+tracked pitch.
+
+Guards: `atodb` is floored at -120 dB, so silence, an unconnected input and negative values
+come out as -120. `ftom` floors its input at 1e-6 Hz only to keep the output finite (about
+-275) instead of -inf/NaN. `mtof` and `dbtoa` are not clamped. Test:
+`tests/sc/test_unit_convert.scd`.
+
+---
+
 ## 2026-10-10 — `granubuf`/`granScrub` play with nothing on their input
 
 Both read their per-grain gains on `in`. Unconnected (`in` = -1), those gains are now 1

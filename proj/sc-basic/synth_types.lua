@@ -4,7 +4,7 @@
 -- LuaLS types for cue scripts; see lua-lib/lib/sc/defs.lua.
 
 -- Every loaded def, sorted.
----@alias SynthDefName "allPassTanh"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"biquadRBJ"|"bufPlayer"|"bufTap"|"combTanh"|"compressor"|"convBFormat"|"convolve"|"delay"|"distSoftClip"|"distStage"|"downsampFilter"|"fftClamp"|"fftCrossSynth"|"granScrub"|"granubuf"|"hoaDecode"|"hoaEncode"|"hwOut_mainOut"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"moogVocoder"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panStereo"|"panVbap"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchAutoTune"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchTrack"|"reverb"|"reverbStereo"|"samplePick"|"sawChord"|"sawtooth"|"scaleOffset"|"send"|"send2"|"sendDup"|"sendDup2"|"shotPhasor"|"sine"|"sineSlider"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"
+---@alias SynthDefName "allPassTanh"|"atodb"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"biquadRBJ"|"bufPlayer"|"bufTap"|"combTanh"|"compressor"|"convBFormat"|"convolve"|"dbtoa"|"delay"|"distSoftClip"|"distStage"|"downsampFilter"|"fftClamp"|"fftCrossSynth"|"ftom"|"granScrub"|"granubuf"|"hoaDecode"|"hoaEncode"|"hwOut_mainOut"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"moogVocoder"|"mtof"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panStereo"|"panVbap"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchAutoTune"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchTrack"|"reverb"|"reverbStereo"|"samplePick"|"sawChord"|"sawtooth"|"scaleOffset"|"send"|"send2"|"sendDup"|"sendDup2"|"shotPhasor"|"sine"|"sineSlider"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"
 -- Every ~sends destination.
 ---@alias SynthBusName "mainOut"|"mainPre"
 -- Every ~nodes entry.
@@ -17,6 +17,8 @@
 ---@field fbLag? number|number[]|table  default 0.0, control
 ---@field drive? number|number[]|table  default 1.0, audio
 ---@field driveLag? number|number[]|table  default 0.0, control
+
+---@class (exact) SynthArgs.atodb
 
 ---@class (exact) SynthArgs.bezierEnv
 ---@field buf? number|number[]|table  default 0.0, control
@@ -127,6 +129,8 @@
 ---@field amp? number|number[]|table  default 1.0, control
 ---@field ir0? number|number[]|table  default -1.0, control
 
+---@class (exact) SynthArgs.dbtoa
+
 ---@class (exact) SynthArgs.delay
 ---@field delayTime? number|number[]|table  default 0.3, audio
 ---@field delayTimeLag? number|number[]|table  default 0.0, control
@@ -194,6 +198,8 @@
 ---@field db_thresh? number|number[]|table  default -3.6, control
 ---@field db_clamp? number|number[]|table  default -11.0, control
 ---@field amp? number|number[]|table  default 1.0, control
+
+---@class (exact) SynthArgs.ftom
 
 ---@class (exact) SynthArgs.granScrub
 ---@field trigRate? number|number[]|table  default 0.1, audio
@@ -308,6 +314,8 @@
 ---@field attack? number|number[]|table  default 0.01, control
 ---@field release? number|number[]|table  default 0.01, control
 ---@field amp? number|number[]|table  default 1.0, control
+
+---@class (exact) SynthArgs.mtof
 
 ---@class (exact) SynthArgs.noiseSynth
 ---@field henonFreq? number|number[]|table  default 0.0, audio
@@ -551,6 +559,7 @@
 
 ---@class SynthDefs
 ---@field allPassTanh fun(name: string, args?: SynthArgs.allPassTanh, stage?: SynthStageOpts): SynthStage
+---@field atodb fun(name: string, args?: SynthArgs.atodb, stage?: SynthStageOpts): SynthStage
 ---@field bezierEnv fun(name: string, args?: SynthArgs.bezierEnv, stage?: SynthStageOpts): SynthStage
 ---@field bezierXY fun(name: string, args?: SynthArgs.bezierXY, stage?: SynthStageOpts): SynthStage
 ---@field biquad fun(name: string, args?: SynthArgs.biquad, stage?: SynthStageOpts): SynthStage
@@ -562,12 +571,14 @@
 ---@field compressor fun(name: string, args?: SynthArgs.compressor, stage?: SynthStageOpts): SynthStage
 ---@field convBFormat fun(name: string, args?: SynthArgs.convBFormat, stage?: SynthStageOpts): SynthStage
 ---@field convolve fun(name: string, args?: SynthArgs.convolve, stage?: SynthStageOpts): SynthStage
+---@field dbtoa fun(name: string, args?: SynthArgs.dbtoa, stage?: SynthStageOpts): SynthStage
 ---@field delay fun(name: string, args?: SynthArgs.delay, stage?: SynthStageOpts): SynthStage
 ---@field distSoftClip fun(name: string, args?: SynthArgs.distSoftClip, stage?: SynthStageOpts): SynthStage
 ---@field distStage fun(name: string, args?: SynthArgs.distStage, stage?: SynthStageOpts): SynthStage
 ---@field downsampFilter fun(name: string, args?: SynthArgs.downsampFilter, stage?: SynthStageOpts): SynthStage
 ---@field fftClamp fun(name: string, args?: SynthArgs.fftClamp, stage?: SynthStageOpts): SynthStage
 ---@field fftCrossSynth fun(name: string, args?: SynthArgs.fftCrossSynth, stage?: SynthStageOpts): SynthStage
+---@field ftom fun(name: string, args?: SynthArgs.ftom, stage?: SynthStageOpts): SynthStage
 ---@field granScrub fun(name: string, args?: SynthArgs.granScrub, stage?: SynthStageOpts): SynthStage
 ---@field granubuf fun(name: string, args?: SynthArgs.granubuf, stage?: SynthStageOpts): SynthStage
 ---@field hoaDecode fun(name: string, args?: SynthArgs.hoaDecode, stage?: SynthStageOpts): SynthStage
@@ -578,6 +589,7 @@
 ---@field lpMoog fun(name: string, args?: SynthArgs.lpMoog, stage?: SynthStageOpts): SynthStage
 ---@field mainComp fun(name: string, args?: SynthArgs.mainComp, stage?: SynthStageOpts): SynthStage
 ---@field moogVocoder fun(name: string, args?: SynthArgs.moogVocoder, stage?: SynthStageOpts): SynthStage
+---@field mtof fun(name: string, args?: SynthArgs.mtof, stage?: SynthStageOpts): SynthStage
 ---@field noiseSynth fun(name: string, args?: SynthArgs.noiseSynth, stage?: SynthStageOpts): SynthStage
 ---@field outputStage fun(name: string, args?: SynthArgs.outputStage, stage?: SynthStageOpts): SynthStage
 ---@field panLinear fun(name: string, args?: SynthArgs.panLinear, stage?: SynthStageOpts): SynthStage

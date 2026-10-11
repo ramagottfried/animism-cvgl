@@ -37,6 +37,10 @@ return {
         ["driveLag"] = { rate = "control", default = 0.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
+    ["atodb"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
     ["bezierEnv"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["buf"] = { rate = "control", default = 0.0, channels = 1 },
@@ -167,6 +171,10 @@ return {
         ["ir0"] = { rate = "control", default = -1.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
+    ["dbtoa"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
     ["delay"] = {
         ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["delayTime"] = { rate = "audio", default = 0.30000001192093, channels = 1 },
@@ -246,6 +254,10 @@ return {
         ["db_thresh"] = { rate = "control", default = -3.5999999046326, channels = 1 },
         ["db_clamp"] = { rate = "control", default = -11.0, channels = 1 },
         ["amp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
+    ["ftom"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["granScrub"] = {
@@ -360,6 +372,10 @@ return {
         ["attack"] = { rate = "control", default = 0.0099999997764826, channels = 1 },
         ["release"] = { rate = "control", default = 0.0099999997764826, channels = 1 },
         ["amp"] = { rate = "control", default = 1.0, channels = 1 },
+        ["out"] = { rate = "control", default = -1.0, channels = 1 },
+    },
+    ["mtof"] = {
+        ["in"] = { rate = "control", default = -1.0, channels = 1 },
         ["out"] = { rate = "control", default = -1.0, channels = 1 },
     },
     ["noiseSynth"] = {
