@@ -1,14 +1,15 @@
 /*
 ============================================================================
 synths/samplePick.scd: maps an index onto a buffer NUMBER read from a list
-buffer. Each case spawns the body with an `index` and reads its audio output
-back through A2K onto a control bus.
+buffer. Each case feeds an index into the body's inlet (DC on a bus) and reads
+its audio output back through A2K onto a control bus.
 
 Sections:
   0. known answer: the reader returns a constant 0.25 sent to it.
   1. normalized: 0.0 -> 101, 0.3 -> 102, 0.99 -> 104, 1.0 wrap -> 101, clamp -> 104.
   2. entry number: 2 -> 103, 2.6 -> 104, 5 wrap -> 102, 5 clamp -> 104, -1 wrap -> 104.
   3. count 0 -> 0.
+  4. nothing on the inlet: index 0, the first entry.
 ============================================================================
 */
 
@@ -17,7 +18,7 @@ Sections:
 
 s.waitForBoot({
     fork {
-        var ids, idsBuf, cb, ab, g, read, check;
+        var ids, idsBuf, cb, ab, ib, g, read, check;
 
         ~ppInit.(( main: ( chans: 2, azim: [30, -30] ) ));
         ~ppBuild.([ ( name: \samplePick, body: \samplePick, inChans: 1 ) ]);
@@ -29,23 +30,29 @@ s.waitForBoot({
         idsBuf = Buffer.sendCollection(s, ids);
         cb = Bus.control(s, 1);
         ab = Bus.audio(s, 1);
+        ib = Bus.audio(s, 1);
         s.sync;
         g = Group(1700, \addToTail);
         s.sync;
 
-        // spawns `def` with args, returns the value read off ab (via cb)
-        read = { |def, args|
-            var v = nil, src, m;
+        // spawns `def` with args, returns the value read off ab (via cb). A
+        // non-nil `feed` is written as DC onto ib, which `def` reads as its `in`
+        // (the feeder is added to the head after it, so it runs first).
+        read = { |def, args, feed|
+            var v = nil, src, m, dc;
             src = Synth(def, [\out, ab.index] ++ args, g, \addToHead);
+            if (feed.notNil) { dc = Synth(\t_dc, [\out, ib.index, \val, feed], g, \addToHead) };
             m = Synth(\t_rd, [\bus, ab.index, \c, cb.index], g, \addToTail);
             0.15.wait;
             cb.getn(1, { |r| v = r[0] });
             while { v.isNil } { 0.02.wait };
-            src.free; m.free;
+            src.free; m.free; if (dc.notNil) { dc.free };
             v
         };
+        // `index` is samplePick's INLET, not a control: it is fed through ib
         check = { |name, args, want|
-            var got = read.(\samplePick, [\idsBuf, idsBuf.bufnum] ++ args);
+            var a = args.asEvent, index = a.removeAt(\index), got;
+            got = read.(\samplePick, [\idsBuf, idsBuf.bufnum, \in, ib.index] ++ a.asKeyValuePairs, index);
             ~ok.(name ++ " (got " ++ got ++ ")", (got - want).abs < 1e-4);
         };
 
@@ -65,7 +72,10 @@ s.waitForBoot({
 
         check.("count 0 -> 0", [\count, 0, \index, 0.5], 0);
 
+        ~eq.("unconnected inlet reads 0 -> first entry",
+            read.(\samplePick, [\idsBuf, idsBuf.bufnum, \count, 4]), 101, 1e-4);
+
         ~ok.("scsynth survived", s.serverRunning);
-        ~report.("sample_pick", 13);
+        ~report.("sample_pick", 14);
     };
 });

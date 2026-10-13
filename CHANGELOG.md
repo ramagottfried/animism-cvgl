@@ -8,6 +8,29 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-13 — inlet vs. control; `samplePick` takes an inlet; `phraseDriver` `latchDur`
+
+**The rule for `to`:** a bare `"stage"` feeds the signal the stage processes (its inlet);
+`"stage.control"` maps onto one of its parameters. Sources have no inlet. `samplePick` was the
+exception: it transforms an index into a buffer number, like `mtof` transforms a note, but took
+the index as a mapped control. It now reads it from its inlet:
+
+```lua
+d.phrase("env", { ... }, { to = "pick" }),        -- was { to = "pick.index" }
+```
+
+The `index` control is gone; unconnected, the inlet reads 0 (the first entry). A bare name into a
+stage with no inlet was already refused; the message now lists the controls that can be mapped
+(`driver.dur, driver.incr, driver.pos, ...`).
+
+**`phraseDriver`:** `dur` is audio-rate, and new controls `incr` (audio-rate rate multiplier,
+default 1) and `latchDur`. With `latchDur = 1`, `dur` is sampled at spawn, at each wrap and on
+`t_jump`/`pin`, then held, so a noise source mapped onto `driver.dur` gives one held length
+per cycle (gen~ ShotPhasor without `@phasecycle`). Default 0 keeps the speed following `dur`
+mid-cycle. Implemented as ScrubPhasor's new last input, `latchDur`.
+
+---
+
 ## 2026-10-11 — launcher runs projects from any folder
 
 `./launch_animism.sh /path/to/project` now works for a project outside `proj/` (a bare name

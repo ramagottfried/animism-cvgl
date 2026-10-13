@@ -52,6 +52,11 @@ end
 --- list is fan-out (every entry gets the whole output), and an empty list is the
 --- same as no `to`. A `{ bus = "name", to = ... }` entry is a named summing
 --- point: a writer whose output is the sum of its writers, with its own `to`.
+--- Inlet or control: a bare "stage" feeds the signal the stage PROCESSES (its
+--- `in`; mtof, phrase, samplePick, a filter's audio). A source (phraseDriver,
+--- granubuf, sawtooth) has no inlet; "stage.control" drives one of its
+--- PARAMETERS, on any stage. A bare name into a stage with no inlet is refused,
+--- listing the controls that can be mapped instead.
 --- A target is one of:
 ---     "stage"          that stage's `in`
 ---     "stage.in<k>"    that stage's `in<k>` (`in` is the first)
@@ -512,9 +517,24 @@ local function resolve_stage_links(stages)
                     return nil
                 end
                 if not rws or t.k > #rws then
-                    refuse("stage " .. r .. " ('" .. tostring(stages[r].def) .. "') "
+                    local msg = "stage " .. r .. " ('" .. tostring(stages[r].def) .. "') "
                         .. (rws and ("has " .. #rws .. " input(s)") or "has no input")
-                        .. ", so '" .. t.canon .. "' does not exist.")
+                        .. ", so '" .. t.canon .. "' does not exist."
+                    -- No inlet at all: a bare name was meant as a control map.
+                    -- List what can be mapped (bus controls are not params).
+                    local dc = send_map and send_map.def_controls
+                    local names = dc and dc[stages[r].def]
+                    if t.k == 1 and (not rws or #rws == 0) and names then
+                        local ctl = {}
+                        for _, c in ipairs(names) do
+                            if c ~= "out" and not c:match("^in%d*$") then
+                                ctl[#ctl + 1] = stages[r].name .. "." .. c
+                            end
+                        end
+                        msg = msg .. " A bare name feeds a stage's inlet; to drive one of "
+                            .. "its controls, map it: " .. table.concat(ctl, ", ") .. "."
+                    end
+                    refuse(msg)
                     return nil
                 end
                 -- A reader WIDER than its writer is fine while it stays inside
