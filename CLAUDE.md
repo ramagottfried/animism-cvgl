@@ -91,11 +91,20 @@ New `.cpp` files under `src/` are picked up by `GLOB_RECURSE` but CMake must be 
 ## Running
 
 ```bash
-./launch_animism.sh [project-name]   # defaults to "sc-dev"; finds build/lua_core (or build/Release, etc.)
+./launch_animism.sh [project-name|folder]   # defaults to "sc-dev"; finds build/lua_core (or build/Release, etc.)
                                        # and proj/<project-name>/config.json (or a *_config.json), then execs it
 ```
 `CVGL_BIN=lua_cli rlwrap ./launch_animism.sh [project-name]` runs the windowless REPL build instead.
 Or run the binary directly with an explicit config: `./build/lua_core path/to/config.json`.
+
+The launcher also accepts a project folder anywhere on disk (an argument containing `/` or naming an
+existing directory), e.g. `./launch_animism.sh ~/Documents/my-project`, and exports `ANIMISM_ROOT`
+(the repo root). `ConfigLoader::rebasePath` resolves relative config paths in this order: (1) project
+folder, (2) project folder's `../..` (repo root for `proj/<name>`), (3) `$ANIMISM_ROOT` (so
+`lua-lib/...` finds the repo's source lua-lib for external projects), (4) cwd (`build/`). Steps 3 and 4
+print a `[ConfigLoader]` line when they resolve a path.
+
+Not done: a compile-time default (target_compile_definitions ANIMISM_SOURCE_DIR="${PROJECT_SOURCE_DIR}" on lua_core and lua_cli) so rebasePath finds the repo even when the binary is run directly without the launcher. Skipped because the launcher is the entry point and sets ANIMISM_ROOT.
 
 Hardware discovery (device IDs/names change across machines/reboots — always re-probe rather than guessing):
 ```bash

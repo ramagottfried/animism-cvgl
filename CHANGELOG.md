@@ -8,6 +8,16 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-11 — launcher runs projects from any folder
+
+`./launch_animism.sh /path/to/project` now works for a project outside `proj/` (a bare name
+still means `proj/<name>`). The launcher exports `ANIMISM_ROOT` (the repo root), and
+`ConfigLoader::rebasePath` tries it after the project folder and `../..`, before the cwd, so
+`lua-lib/?.lua` and similar paths in an external config.json resolve to the repo's source
+`lua-lib`. Paths resolved via `ANIMISM_ROOT` or the cwd are logged at startup.
+
+---
+
 ## 2026-10-10 — unit-conversion stages: `mtof`, `ftom`, `dbtoa`, `atodb`
 
 Four new bodies (`synths/mtof.scd` etc.), each a pure per-channel conversion, N in and N out.

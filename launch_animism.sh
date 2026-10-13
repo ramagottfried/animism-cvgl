@@ -7,7 +7,19 @@ PROJECT_NAME=${1:-$DEFAULT_NAME}
 # Get the directory of this script (project root)
 PROJECT_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
-PROJ_DIR="$PROJECT_ROOT/proj/$PROJECT_NAME"
+# Usage: ./launch_animism.sh [project-name | path/to/project-folder]
+# A bare name resolves to proj/<name>; an argument containing '/' (or an existing
+# directory) is used as the project folder itself, wherever it lives on disk.
+if [[ "$PROJECT_NAME" == */* || -d "$PROJECT_NAME" ]]; then
+    if [ -d "$PROJECT_NAME" ]; then
+        # Must be absolute: the script cd's into build/ before launching.
+        PROJ_DIR="$(cd "$PROJECT_NAME" && pwd)"
+    else
+        PROJ_DIR="$PROJECT_NAME"
+    fi
+else
+    PROJ_DIR="$PROJECT_ROOT/proj/$PROJECT_NAME"
+fi
 
 # Binary to run: lua_core (default) or lua_cli (windowless, see docs/lua-cli-plan.md),
 # e.g. CVGL_BIN=lua_cli rlwrap ./launch_animism.sh sc-dev
@@ -44,6 +56,7 @@ if [ ! -d "$PROJ_DIR" ]; then
     echo "Error: Project directory not found: $PROJ_DIR"
     echo "Available projects in proj/:"
     ls "$PROJECT_ROOT/proj"
+    echo "(A path to a project folder anywhere on disk is also accepted.)"
     exit 1
 fi
 
@@ -82,6 +95,10 @@ EXEC_DIR="$(dirname "$EXECUTABLE")"
 echo "Launching from:    $EXEC_DIR"
 
 cd "$EXEC_DIR"
+
+# Lets the config loader resolve relative paths like "lua-lib/?.lua" against this
+# repo's source tree when the project lives outside it.
+export ANIMISM_ROOT="$PROJECT_ROOT"
 
 # exec, not a plain call: the script's shell is replaced by the app, so Ctrl-C
 # reaches the app's SIGINT handler directly with no wrapper left waiting behind

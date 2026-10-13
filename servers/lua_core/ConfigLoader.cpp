@@ -1,6 +1,7 @@
 #include "ConfigLoader.hpp"
 #include <fstream>
 #include <iostream>
+#include <cstdlib>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -85,6 +86,14 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
     return true;
 }
 
+std::string ConfigLoader::animismRoot() {
+    const char* env = std::getenv("ANIMISM_ROOT");
+    if (!env || !*env) return "";
+    std::error_code ec;
+    if (!fs::is_directory(fs::path(env), ec)) return "";
+    return env;
+}
+
 std::string ConfigLoader::rebasePath(const std::string& p, const std::string& projectRoot) {
     if (p.empty() || projectRoot.empty()) return p;
 
@@ -122,9 +131,22 @@ std::string ConfigLoader::rebasePath(const std::string& p, const std::string& pr
             if (fs::exists(global_check)) return global_path.string();
         }
 
-        // 3. Fallback to CWD
+        // 3. Try ANIMISM_ROOT (repo source tree, set by launch_animism.sh)
+        std::string animRoot = animismRoot();
+        if (!animRoot.empty()) {
+            fs::path anim_path = fs::path(animRoot) / path;
+            if (fs::exists(fs::path(animRoot) / check_fs_path)) {
+                std::cout << "[ConfigLoader] '" << p << "' resolved via ANIMISM_ROOT -> " << anim_path.string() << std::endl;
+                return anim_path.string();
+            }
+        }
+
+        // 4. Fallback to CWD
         fs::path cwd = fs::current_path();
-        if (fs::exists(cwd / check_fs_path)) return (cwd / path).string();
+        if (fs::exists(cwd / check_fs_path)) {
+            std::cout << "[ConfigLoader] '" << p << "' resolved via cwd -> " << (cwd / path).string() << std::endl;
+            return (cwd / path).string();
+        }
     }
     return p;
 }

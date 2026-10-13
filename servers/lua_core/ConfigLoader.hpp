@@ -20,5 +20,7 @@ public:
     static bool load(const std::string& configPath, const std::string& projectRoot, AppConfig& outConfig);
     
     // Helper to rebase paths relative to project root
+    // $ANIMISM_ROOT (set by launch_animism.sh) if it is an existing directory, else "".
+    static std::string animismRoot();
     static std::string rebasePath(const std::string& path, const std::string& projectRoot);
 };
