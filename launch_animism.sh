@@ -2,12 +2,15 @@
 
 DEFAULT_NAME="sc-dev" #"svg-score-player" # "sc-dev" # "apo-basic-send" #
 
+# --cli: windowless lua_cli REPL (wrapped in rlwrap at launch) instead of the OpenGL app
+if [[ "$1" == "--cli" ]]; then CVGL_BIN=lua_cli; shift; fi
+
 PROJECT_NAME=${1:-$DEFAULT_NAME}
 
 # Get the directory of this script (project root)
 PROJECT_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
-# Usage: ./launch_animism.sh [project-name | path/to/project-folder]
+# Usage: ./launch_animism.sh [--cli] [project-name | path/to/project-folder]
 # A bare name resolves to proj/<name>; an argument containing '/' (or an existing
 # directory) is used as the project folder itself, wherever it lives on disk.
 if [[ "$PROJECT_NAME" == */* || -d "$PROJECT_NAME" ]]; then
@@ -22,7 +25,7 @@ else
 fi
 
 # Binary to run: lua_core (default) or lua_cli (windowless, see docs/lua-cli-plan.md),
-# e.g. CVGL_BIN=lua_cli rlwrap ./launch_animism.sh sc-dev
+# e.g. ./launch_animism.sh --cli sc-dev  (same as CVGL_BIN=lua_cli, plus rlwrap)
 BIN="${CVGL_BIN:-lua_core}"
 
 # Possible locations for the executable
@@ -103,4 +106,8 @@ export ANIMISM_ROOT="$PROJECT_ROOT"
 # exec, not a plain call: the script's shell is replaced by the app, so Ctrl-C
 # reaches the app's SIGINT handler directly with no wrapper left waiting behind
 # it, and the app's exit status is the script's.
+# lua_cli is a line-based REPL: rlwrap adds history and line editing (it forwards Ctrl-C).
+if [[ "$BIN" == lua_cli ]] && command -v rlwrap >/dev/null; then
+    exec rlwrap "./$BIN" "$CONFIG_FILE"
+fi
 exec "./$BIN" "$CONFIG_FILE"
