@@ -618,6 +618,12 @@ function M.resolve_args(output, node_id, args, target_map, def)
     -- or longer envelope keeps playing at the old length.
     local reload = false
 
+    -- Plain tables pooled this call. A slot is reused and /b_setn overwrites
+    -- only #table frames, so the frames past it still hold an earlier owner's
+    -- values: a def that bounds its read with a `count` control (randomIndex,
+    -- lookupTable) gets `count = #table` below.
+    local pooled = {}
+
     for k, v in pairs(flat) do
         if sc_param.is_param(v) then
             -- offset/scale/interp are scalars; xBuf/yBuf (only present when
@@ -643,6 +649,7 @@ function M.resolve_args(output, node_id, args, target_map, def)
                 end
             else
                 pool(k, v)
+                pooled[#pooled + 1] = v
             end
         else
             target_map[k] = v
@@ -652,6 +659,14 @@ function M.resolve_args(output, node_id, args, target_map, def)
 
     if reload then
         target_map.t_reload = 1
+        has_args = true
+    end
+
+    -- Only with exactly one pooled table: with two, which length `count`
+    -- means is not knowable here. An explicit `count` always wins (to use
+    -- fewer entries than the table holds).
+    if spec and spec.count and flat.count == nil and #pooled == 1 then
+        target_map.count = #pooled[1]
         has_args = true
     end
 

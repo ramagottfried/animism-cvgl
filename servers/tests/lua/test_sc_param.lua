@@ -2076,6 +2076,29 @@ sc_lib.set_synth_controls(nil)
 end)()
 
 -- ---------------------------------------------------------------------------
+print("\n=== a pooled table sets the def's count ===")
+sc_lib.set_synth_controls({
+    randomIndex = { weightsBuf = { rate = "control", default = 0 },
+                    count = { rate = "control", default = 0 } },
+    twoTables   = { aBuf = { rate = "control", default = 0 }, bBuf = { rate = "control", default = 0 },
+                    count = { rate = "control", default = 0 } },
+})
+sc = newPool()
+local cnt1 = sc_lib.resolve_args(newOut(), 4101, { weightsBuf = { 1, 1, 8 } }, nil, "randomIndex")
+check("count: set from #table on spawn", cnt1.count, 3)
+local cnt2, cnt2_has = sc_lib.resolve_args(newOut(), 4101, { weightsBuf = { 1, 1, 8, 2, 2 } }, nil, "randomIndex")
+check("count: resent on an in-place rewrite", cnt2.count, 5)
+check("count: in-place rewrite still has args", cnt2_has, true)
+check("count: in-place rewrite sends no bufnum", cnt2.weightsBuf, nil)
+local cnt3 = sc_lib.resolve_args(newOut(), 4102, { weightsBuf = { 1, 1, 8 }, count = 2 }, nil, "randomIndex")
+check("count: explicit count wins", cnt3.count, 2)
+local cnt4 = sc_lib.resolve_args(newOut(), 4103, { aBuf = { 1, 2 }, bBuf = { 1, 2, 3 } }, nil, "twoTables")
+check("count: two tables leave count alone", cnt4.count, nil)
+local cnt5 = sc_lib.resolve_args(newOut(), 4104, { outAmpBuf = { 1, 0 } }, nil, "nothingKnown")
+check("count: def without a count control", cnt5.count, nil)
+sc_lib.set_synth_controls(nil)
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

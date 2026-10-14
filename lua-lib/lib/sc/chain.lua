@@ -938,6 +938,9 @@ end
 --- - `stages` (required): stage tables -- `{ name=, def=, args=, to= }`, or `d.<def>(name, args, opts)` --
 ---   and named buses `{ bus = "harm", to = { ... } }`. List order is execution order: a writer must
 ---   come before every stage it reaches.
+---   A Lua table in a stage's `args` (`weightsBuf = { 1, 1, 8 }`, up to 128 values) is written into a
+---   pooled buffer that stage owns and frees with it; a def with a `count` control gets `#table`
+---   unless you pass one.
 --- - `key`: register the chain under a persistent key, so `set_persistent` / `kill` address the
 ---   whole chain. A key already running is refused.
 --- - `group` / `before` / `after` / `action`: where the chain's group lands, as for `spawn`.
