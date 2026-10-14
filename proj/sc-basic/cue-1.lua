@@ -17,7 +17,7 @@ local function granubuf(output)
 			y = {0, #ids - 1}   -- sample index, 0..count-1
 		 }
 	}, { to = "pick" }),
-	d.samplePick("pick", { idsBuf = ids, count = #ids, normalized = 0 }, { to = "src.buf" }),
+	d.lookupTable("pick", { tableBuf = ids, count = #ids }, { to = "src.buf" }),
         d.granubuf("src", {
             trigRate = 0.05,   -- seconds between grains
             overlap = 4,       -- grain length = overlap * trigRate

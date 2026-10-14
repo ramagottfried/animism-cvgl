@@ -53,7 +53,7 @@ end
 --- same as no `to`. A `{ bus = "name", to = ... }` entry is a named summing
 --- point: a writer whose output is the sum of its writers, with its own `to`.
 --- Inlet or control: a bare "stage" feeds the signal the stage PROCESSES (its
---- `in`; mtof, phrase, samplePick, a filter's audio). A source (phraseDriver,
+--- `in`; mtof, phrase, lookupTable, a filter's audio). A source (phraseDriver,
 --- granubuf, sawtooth) has no inlet; "stage.control" drives one of its
 --- PARAMETERS, on any stage. A bare name into a stage with no inlet is refused,
 --- listing the controls that can be mapped instead.

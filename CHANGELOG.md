@@ -8,6 +8,28 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-14 — `samplePick` is now `lookupTable`
+
+Nothing in it was specific to samples: it maps an index onto a value from a table, and buffer
+numbers are one kind of table. Renamed so any index source (`randomIndex`, a phrase) can feed
+it, rather than each growing its own lookup.
+
+```lua
+d.lookupTable("pick", { tableBuf = ids, count = #ids }, { to = "src.buf" }),
+-- was d.samplePick("pick", { idsBuf = ids, count = #ids, normalized = 0 }, ...)
+```
+
+- `samplePick` → `lookupTable`, `idsBuf` → `tableBuf`.
+- **`normalized` now defaults to 0**: the inlet is an entry number (rounded). A cue that relied
+  on the old default of 1 (a 0..1 position across the list) must now pass `normalized = 1`.
+- Still not interpolated. `randomIndex`'s -1 ("no pick") is looked up like any index: the last
+  entry with `wrap = 1`, the first with `wrap = 0`.
+
+The generated `sc_send_map.lua`/`synth_controls.lua`/`synth_types.lua` pick up the new name on
+the next boot. Test: `tests/sc/test_lookup_table.scd` (was `test_sample_pick.scd`).
+
+---
+
 ## 2026-10-13 — inlet vs. control; `samplePick` takes an inlet; `phraseDriver` `latchDur`
 
 **The rule for `to`:** a bare `"stage"` feeds the signal the stage processes (its inlet);

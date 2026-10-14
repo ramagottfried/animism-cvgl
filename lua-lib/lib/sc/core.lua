@@ -226,7 +226,7 @@ function M.alloc_buffer(output, node_id, buf_def, skip_set)
     end
 end
 
---- Every sample buffer number, in the app's index order (feeds a samplePick `idsBuf`).
+--- Every sample buffer number, in the app's index order (feeds a lookupTable `tableBuf`).
 ---@return integer[]
 function M.sampleIds()
     local n = sc:getSampleBufferCount()
