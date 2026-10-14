@@ -55,7 +55,7 @@ function MapOSC:exists(address) end
 ---Get values for an address.
 ---@param address string
 ---@param default? any Optional default value if address doesn't exist
----@return any|table If one value, returns it; if multiple, returns table.
+---@return any|table # If one value, returns it; if multiple, returns table.
 function MapOSC:get(address, default) end
 
 ---Set the timetag for the bundle.
@@ -67,7 +67,7 @@ function MapOSC:setTimetag(tag) end
 function MapOSC:getTimetag() end
 
 ---Compute a timetag with an offset from now.
----@param offset number Seconds to add to current time
+---@param offset? number Seconds to add to current time (default 0)
 ---@return number
 function MapOSC:computeTimetag(offset) end
 
@@ -89,7 +89,7 @@ function SuperColliderManager:verify() end
 function SuperColliderManager:nextID(type) end
 
 ---Get a timestamp with offset.
----@param offset number Seconds
+---@param offset? number Seconds (default 0)
 ---@return number
 function SuperColliderManager:timestamp(offset) end
 
@@ -99,33 +99,33 @@ function SuperColliderManager:immediate() end
 
 
 ---Get or create a persistent ID for a named key.
----@param key string
----@param createIfMissing boolean
+---@param key string  persistent node key
+---@param createIfMissing? boolean default false: an unknown key is not reserved
 ---@return integer id, boolean is_new
 function SuperColliderManager:persistentID(key, createIfMissing) end
 
 ---Get a persistent value.
----@param key string
----@param default number
+---@param key string  name of a persistent value (stored as a float)
+---@param default? number (default 0)
 ---@return number
 function SuperColliderManager:get(key, default) end
 
 ---Set a persistent value.
----@param key string
----@param value number
+---@param key string  name of a persistent value (stored as a float)
+---@param value number  stored as a 32-bit float
 function SuperColliderManager:set(key, value) end
 
 ---Get the next ID in a ring definition.
 ---@param key string Ring key
----@param minVal number
----@param maxVal number
+---@param minVal number  first ID of the ring; also the starting value
+---@param maxVal number  exclusive upper bound; the ring wraps back to `minVal` on reaching it
 ---@return number
 function SuperColliderManager:nextRingID(key, minVal, maxVal) end
 
 ---Allocates a buffer for a node.
 ---Requires the caller to send /b_alloc, which is asynchronous. For control data
 ---that fits the pre-allocated pool, prefer poolBufferFor -- no alloc race.
----@param nodeID integer
+---@param nodeID integer  node that owns the buffer/pool slot
 ---@return integer bufID
 function SuperColliderManager:allocBuffer(nodeID) end
 
@@ -135,14 +135,14 @@ function SuperColliderManager:allocBuffer(nodeID) end
 ---`isNew` is true only on the call that claimed the slot; callers use it to
 ---decide whether the synth still needs pointing at the bufnum.
 ---Returns bufID -1 if the pool is exhausted or /envBufMap has not arrived.
----@param nodeID integer
+---@param nodeID integer  node that owns the buffer/pool slot
 ---@param argName string Synth argument name, e.g. "ampTimeBuf"
 ---@return integer bufID, boolean isNew
 function SuperColliderManager:poolBufferFor(nodeID, argName) end
 
 ---Set the pool slot count. Must match makeEnvBufPool's size on the sclang side
 ---and fit within the server's numBuffers. Drops existing claims.
----@param size integer
+---@param size integer  number of pool slots
 function SuperColliderManager:configurePool(size) end
 
 ---Number of pool slots currently claimed. For diagnostics.
@@ -178,10 +178,10 @@ function SuperColliderManager:chainBusesInUse() end
 function SuperColliderManager:voiceGroup() end
 
 ---Node ID of a named group ("fx", "source", "decode", ...) declared in the
----boot script's ~groups (proj/sc-dev/start_sc_server.scd), sent over
+---boot script's `~groups` (proj/sc-dev/start_sc_server.scd), sent over
 ---/sc/groups on every SC boot. Returns -1 if that name hasn't been sent yet.
 ---lib.sc resolves spawn/order's `group` param through this.
----@param name string
+---@param name string  group name from `~groups`
 ---@return integer
 function SuperColliderManager:groupID(name) end
 
@@ -189,7 +189,7 @@ function SuperColliderManager:groupID(name) end
 ---/n_end had arrived for it. For nodes that will never exist server-side, where
 ---no /n_end is coming: an abandoned spawn, or a persistent node (which never
 ---sends /n_end, so nothing else would ever reclaim it).
----@param node_id integer
+---@param node_id integer  node whose ID, pool slots and owned buffers are released
 function SuperColliderManager:releaseNode(node_id) end
 
 ---Clear all node tracking state (IDs, persistent nodes, buffers).
@@ -197,16 +197,16 @@ function SuperColliderManager:releaseNode(node_id) end
 function SuperColliderManager:clearAllNodes() end
 
 ---Forget a persistent key (spawn_persistent key)
----@param key string
+---@param key string  persistent key, as given to `spawn_persistent`
 function SuperColliderManager:clearPersistentID(key) end
 
 ---Get the buffer ID for a given name.
----@param name string
+---@param name string  sample buffer name; unknown names return 0 (the silent null buffer)
 ---@return integer
 function SuperColliderManager:getSampleBufferIdByName(name) end
 
 ---Get the buffer ID for a given index.
----@param index integer
+---@param index integer  0-based position in the sample buffer list; out of range returns 0 (the silent null buffer)
 ---@return integer
 function SuperColliderManager:getSampleBufferIdByIndex(index) end
 
@@ -217,7 +217,7 @@ function SuperColliderManager:getSampleBufferCount() end
 ---Resolve a logical envelope-buffer pool slot to the real server bufnum,
 ---as reported by an incoming "/envBufMap" message. Returns 0 (null buffer)
 ---if this slot hasn't been reported yet.
----@param index integer
+---@param index integer  environment buffer pool slot as reported in `/envBufMap`; 0 (the null buffer) if not reported yet
 ---@return integer
 function SuperColliderManager:getEnvBufId(index) end
 
@@ -236,7 +236,7 @@ local AnalysisData = {}
 -- Methods
 
 ---Populate a MapOSC bundle with the current analysis data (legacy full dump).
----@param bundle cvgl.MapOSC
+---@param bundle cvgl.MapOSC  the bundle to fill
 function AnalysisData:populate_bundle(bundle) end
 
 ---Get normalized contour points for a specific contour.
@@ -273,107 +273,107 @@ function AnalysisData:prev_id() end
 ---@return number
 function AnalysisData:contour_area(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:hull_area(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return integer
 function AnalysisData:hull_count(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:center_x(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:center_y(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:centroid_x(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:centroid_y(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:size_x(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:size_y(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:parent(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:parimeter(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:angle(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:eccentricity(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:rotrect_minor(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:rotrect_major(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:focus(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:defect_dist_sum(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return integer
 function AnalysisData:defect_count(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return integer
 function AnalysisData:convex(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:elongation(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:verticality(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:centroid_dist(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:centroid_angle(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:defect_rel_depthweight(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:defect_rel_mean_angle(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:elapsed_contour(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:start_centroid_x(i) end
 
@@ -381,7 +381,7 @@ function AnalysisData:start_centroid_x(i) end
 -- CUE SYSTEM (cvgl.Cue)
 -- ============================================================================
 
----@alias cvgl.CueSource "midi"|"osc"|"frame"|"timer"
+---@alias cvgl.CueSource "frame"|"timer"|"midi"|"osc"|"key"|"mouse"
 
 ---Main cue function. Called every frame, on incoming events (MIDI/OSC), and on timer ticks (if timer is running).
 ---
@@ -398,32 +398,33 @@ function AnalysisData:start_centroid_x(i) end
 ---@class cvgl.Cue
 ---@field init? fun(outputBundle:cvgl.MapOSC, stateBundle:cvgl.MapOSC, pieceTime:number) @Called once when cue loads. 'outputBundle' can set initial state.
 ---@field update? cvgl.CueUpdate
+---@field close? fun(outputBundle:cvgl.MapOSC, stateBundle:cvgl.MapOSC, pieceTime:number) @Called on the outgoing cue just before the next one loads; its output is sent.
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:start_centroid_y(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:delta_centroid_x(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:delta_centroid_y(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:delta_centroid_dist(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:fill_ratio(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:solidity(i) end
 
----@param i integer
+---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:extent(i) end
 
@@ -447,12 +448,12 @@ function AnalysisData:layer_name(idx) end
 ---@return number
 function AnalysisData:layer_stat_mean(layer_idx, contour_idx) end
 
----@param layer_idx integer
----@param contour_idx integer
+---@param layer_idx integer  layer index, 1-based
+---@param contour_idx integer  contour index, 1-based; out of range returns 0
 ---@return number
 function AnalysisData:layer_stat_var(layer_idx, contour_idx) end
 
----@param layer_idx integer
----@param contour_idx integer
+---@param layer_idx integer  layer index, 1-based
+---@param contour_idx integer  contour index, 1-based; out of range returns 0
 ---@return number
 function AnalysisData:layer_stat_max(layer_idx, contour_idx) end

@@ -16,7 +16,7 @@ M.message_counter = 0
 -- Helper to prefix OSC addresses with a strictly ordered sequence number.
 -- Format: /sc/<00000>/<suffix>
 -- This guarantees that MapOSC sorts them in the order they were created.
----@param addr string
+---@param addr string  address suffix; the result is `/sc/<counter>/<addr>`
 ---@return string  "/sc/<00000>/<addr>"
 local function prefix(addr)
     M.message_counter = M.message_counter + 1
@@ -50,13 +50,13 @@ end
 
 --- Resolves spawn/spawn_persistent/order's `group` param to a group ID.
 --- A raw number passes through unchanged; a name ("fx", "source", "decode",
---- ...) is looked up against the boot script's ~groups via sc:groupID(),
+--- ...) is looked up against the boot script's `~groups` via sc:groupID(),
 --- filled from the /sc/groups message on every SC boot; nil means the voice
 --- group. An unknown name warns once and falls back to the voice group --
 --- always a safe, sounding choice, unlike an unresolvable before=/after=
 --- target, which has no safe default (see resolve_key).
 local warned_groups = {}
----@param name number|string|nil  group ID, a ~groups name, or nil for the voice group
+---@param name number|string|nil  group ID, a `~groups` name, or nil for the voice group
 ---@return integer
 local function resolve_group(name)
     if name == nil then return voice_group() end
@@ -125,7 +125,7 @@ end
 
 -- Helper to pad a table to a specific length with zeros
 ---@param t number[]
----@param len integer
+---@param len integer  length to pad to, with zeros
 ---@return number[]
 function M.pad_to(t, len)
     local padded = {}
@@ -152,18 +152,15 @@ local function interleave(source)
 end
 
 
---- Allocates and populates a buffer linked to a specific node ID.
--- @param output (userdata) The MapOSC bundle.
--- @param node_id (int) The owner node ID (for auto-cleanup).
--- @param buf_def (table|array) Data array OR {data={}, channels=1}.
---        Supports {{ch1...}, {ch2...}} for automatic interleaving.
--- @return buf_id (int) The allocated buffer number, or nil if failed.
--- Public set buffer function
----@param output cvgl.MapOSC
----@param buf_id integer
----@param data number[]
+--- Writes `data` into an existing buffer from frame 0 (/b_setn). Allocates
+--- nothing: `buf_id` must already exist -- get one from alloc_buffer, or from
+--- sc:poolBufferFor for pooled control data.
+---@param output cvgl.MapOSC  the bundle the /b_setn message is added to
+---@param buf_id integer  an already-allocated buffer number
+---@param data number[]  flat samples written from frame 0; a multichannel buffer wants them already interleaved (alloc_buffer does that for you)
 function M.set_buffer(output, buf_id, data)
     -- /b_setn: bufNum, startFrame, count, val1...
+    ---@type any[]
     local set_msg = {prefix("/b_setn"), buf_id, 0, #data}
     -- Append data
     for _, val in ipairs(data) do
@@ -172,8 +169,11 @@ function M.set_buffer(output, buf_id, data)
     output:add(unpack(set_msg))
 end
 
----@param output cvgl.MapOSC
----@param node_id integer
+--- Allocates a buffer owned by `node_id` (freed with it) and fills it from
+--- `buf_def`: a data array, `{ data = {...}, channels = 1 }`, or an array of
+--- per-channel arrays `{ {ch1...}, {ch2...} }`, which is interleaved.
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
+---@param node_id integer  owner node, for auto-cleanup
 ---@param buf_def SynthBufferDef
 ---@param skip_set? boolean  allocate only; the caller sends /b_setn
 ---@return integer? buf_id  -1 if allocation failed, nil if the definition is empty

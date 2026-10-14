@@ -1,3 +1,6 @@
+-- The fixtures spawn made-up SynthDef names, which the generated SynthDefName
+-- alias (loaded by the root .luarc.json) rightly does not list.
+---@diagnostic disable: assign-type-mismatch
 -- File: servers/tests/lua/test_sc_param.lua
 --
 -- Standalone regression tests for lib.sc's Param (offset/scale + optional

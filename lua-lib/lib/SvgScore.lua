@@ -445,10 +445,10 @@ end
 --- seconds), `samples` intervals across the overlap with the curve's stave.
 --- Returns nil when they do not overlap at all.
 ---@param inst string
----@param name string
+---@param name string  the curve's exported name
 ---@param t0 number score seconds
 ---@param t1 number score seconds
----@param samples number|nil
+---@param samples number|nil  intervals sampled across the overlap (default 16)
 ---@return table|nil sc_lib.param, string|nil trace
 function SvgScore:sliceCurve(inst, name, t0, t1, samples)
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
@@ -494,7 +494,7 @@ end
 --- ladder to semitones from `midi`. A gliss on an unpitched note (no
 --- ladder) is a duration only and reads flat.
 ---@param m table note member
----@param samples number|nil
+---@param samples number|nil  intervals sampled (default 16)
 ---@return table sc_lib.param, string trace
 function SvgScore.pitchOf(m, samples)
     local g = m.gliss
@@ -714,12 +714,12 @@ end
 --- One tick: mirrors cue.update argument for argument. Builds the `tick`
 --- table once, converts scoreTime to a beat, asks Voices, resolves each
 --- onset, dispatches on/hold/off through the member's instrument.
----@param event any
----@param analysis any
+---@param event any  the cue's `event` argument, passed through to handlers in `tick`
+---@param analysis any  the cue's `analysis` argument, passed through to handlers in `tick`
 ---@param output userdata|nil the MapOSC bundle
----@param state any
+---@param state any  the cue's `state` argument, passed through to handlers in `tick`
 ---@param scoreTime number seconds -- whatever the cue passes; not necessarily cueTime
----@param pieceTime number
+---@param pieceTime number  seconds since app start, as the cue passes it
 ---@param source string
 function Player:tick(event, analysis, output, state, scoreTime, pieceTime, source)
     local tick = { event = event, analysis = analysis, output = output, state = state,
@@ -745,7 +745,7 @@ end
 
 --- Ends every sounding voice through the same off dispatch, with
 --- `tick = { output = output, source = "stop" }`.
----@param output userdata|nil
+---@param output userdata|nil  the MapOSC bundle the off messages are added to
 function Player:stop(output)
     local tick = { output = output, source = "stop" }
     for _, v in ipairs(self.voices:allOff()) do

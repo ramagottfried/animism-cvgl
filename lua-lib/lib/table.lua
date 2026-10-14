@@ -4,9 +4,9 @@
 local M = {}
 
 --- Recursively merges the 'source' table into the 'target' table.
--- Used by the sanitizer to merge live data into the default schema.
--- @param target The table to merge into (e.g., default_state).
--- @param source The table to merge from (e.g., live_state).
+--- Used by the sanitizer to merge live data into the default schema.
+---@param target table  merged into, in place (e.g. default_state)
+---@param source? table  merged from (e.g. live_state); a non-table is a no-op
 function M.deep_merge(target, source)
     if type(source) ~= "table" then return end
 
@@ -22,9 +22,9 @@ function M.deep_merge(target, source)
 end
 
 --- Merges t2 into t1 (non-recursive).
--- Used by the ProcessManager to merge init/update tables.
--- @param t1 The target table.
--- @param t2 The source table.
+--- Used by the ProcessManager to merge init/update tables.
+---@param t1 table  the target, modified in place
+---@param t2? table  the source; nil is a no-op
 function M.simple_merge(t1, t2)
     if not t2 then return end
     for k, v in pairs(t2) do
@@ -34,7 +34,7 @@ end
 
 --- Checks if a table is empty.
 ---@param t table The table to check.
----@return boolean true if the table is empty, false otherwise.
+---@return boolean # true if the table is empty, false otherwise.
 function M.isEmpty(t)
     return next(t) == nil
 end
@@ -67,9 +67,9 @@ end
 
 --- Creates a new table by *deeply* merging table `b` into a deep copy of table `a`.
 -- This is a non-destructive version of deep_merge.
----@param a table The base table.
----@param b table The table with values to overwrite/add.
----@return table A new, deeply merged table.
+---@param a? table The base table.
+---@param b? table The table with values to overwrite/add.
+---@return table # A new, deeply merged table.
 function M.union(a, b)
     if not a then
         return M.deepCopy(b)
@@ -193,7 +193,7 @@ end
 --- Returns the length of a table, or 1 for a scalar value.
 -- Note: Returning 1 for a scalar is unconventional but supports vector-style operations.
 ---@param v any|table The value or table.
----@return number The length of the table, or 1 if it's not a table.
+---@return number # The length of the table, or 1 if it's not a table.
 function M.length(v)
     if type(v) == 'table' then
         return #v
@@ -246,7 +246,7 @@ end
 
 --- Returns a new, sorted copy of a table.
 ---@param t table The table to sort.
----@return table A new, sorted copy of the table.
+---@return table # A new, sorted copy of the table.
 function M.sort(t)
     if type(t) == 'table' and #t ~= 0 then
         local sorted = {}
@@ -263,7 +263,7 @@ end
 --- Finds the first occurrence of a value in a list and returns its 1-based index.
 ---@param k any The value to find.
 ---@param l table The list to search in.
----@return number|nil The 1-based index of the value if found, otherwise nil.
+---@return number|nil # The 1-based index of the value if found, otherwise nil.
 function M.find(k, l)
     for i, v in ipairs(l) do
         if v == k then

@@ -107,7 +107,7 @@ end
 --- Returns a list of currently held notes with their elapsed times.
 -- @param now number The current time to calculate elapsed time against.
 -- @return table A table containing lists of note properties.
----@param now number
+---@param now number  current time, in the same units as the `time` given to `track`
 ---@return KeyboardTrackerHeld
 function KeyboardTracker:getElapsed(now)
     local out = {

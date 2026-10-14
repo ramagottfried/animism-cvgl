@@ -32,7 +32,8 @@
     "test_graphseg.cpp"
   ],
   "workspace.library": [
-    "lua-lib/cvgl_annotations.lua"
+    "lua-lib/cvgl_annotations.lua",
+    "proj/sc-basic/synth_types.lua"
   ],
   "diagnostics.disable": [
     "duplicate-doc-field",

@@ -15,6 +15,10 @@
 -- No state, so there is nothing to reset when a cue reloads (lib/sc.lua clears
 -- "lib.sc.defs" along with the other submodules, so an edit here is picked up).
 
+--- Stage constructors, one per loaded SynthDef: `d.<def>(name, args?, opts?)`
+--- returns `{ def = "<def>", name = name, args = args, to = opts.to, ... }`,
+--- the stage table `sc_lib.chain` takes. Throws if `name` is not a string, or
+--- if `opts` also has a `name`.
 ---@type SynthDefs
 local defs = setmetatable({}, {
     __index = function(_, name)

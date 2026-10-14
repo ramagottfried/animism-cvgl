@@ -24,7 +24,7 @@ local baseMIDI = 48
 Sets the global scale used by other functions in this module.
 @param args (table): a table with `{ scale }`, where scale is a table of semitone offsets
 --]]
----@param args ScalePlayerSetOpts
+---@param args ScalePlayerSetOpts  `{ scale = ... }` semitone offsets; the current scale is kept when `scale` is nil
 function ScalePlayer.setScale(args)
     scale = args.scale or scale
 end
@@ -77,7 +77,7 @@ Maps a scale degree `step` to a MIDI note based on a given `scale` and `baseMIDI
 @param args (table): a tabel with `{ step, scale, baseMIDI }`, where step is an integer or table of integers
 @return (number): a table with `{ midi = <number or table of numbers> }`
 --]]
----@param args ScalePlayerStepOpts
+---@param args ScalePlayerStepOpts  `step` is an integer or a table of integers
 ---@return ScalePlayerStepResult
 function ScalePlayer.scaleStep(args)
 

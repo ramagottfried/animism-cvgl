@@ -73,7 +73,7 @@ end
 ---        `spec.interp` always wins if both are given.
 --- @return SynthParam
 function M.param(spec, opts)
-    if M.is_param(spec) then return spec end
+    if M.is_param(spec) then return spec --[[@as SynthParam]] end
 
     if type(spec) == "number" then
         return setmetatable({ offset = spec, scale = 0 }, Param)
@@ -92,7 +92,7 @@ function M.param(spec, opts)
         if is_pair_list then
             for i, pair in ipairs(spec) do x[i], y[i] = pair[1], pair[2] end
         else
-            for i, v in ipairs(xs) do x[i] = v end
+            for i, v in ipairs(xs --[[@as number[] ]]) do x[i] = v end
             for i, v in ipairs(ys or {}) do y[i] = v end
         end
 
@@ -133,8 +133,8 @@ end
 --- extra points here rather than needing anything server-side.
 --- Errors -- deliberately not a silent no-op -- if this Param has no envelope.
 --- @return SynthParam
---- @param n integer  point count
---- @param ease? EasingFn
+--- @param n? integer  point count (default 32, at least 2)
+--- @param ease? EasingFn  applied to each point's phase (0..1) before sampling; nil is linear
 function Param:resample(n, ease)
     if not self.env then
         error("[sc.lua] Param:resample called on a Param with no envelope "
@@ -203,7 +203,8 @@ end
 --- that decreases anywhere is an error, not a warning: PhraseLookup would
 --- read the decrease as the end of the table and play the truncated
 --- envelope with no report anywhere a cue author can see.
---- @return table map of { [argName] = value }
+--- @param base string  the args key, e.g. "ampEnv" or "amp"
+--- @return table<string, any> map of { [argName] = value }
 function Param:expand(base)
     local prefix = tostring(base):gsub("Env$", "")
 

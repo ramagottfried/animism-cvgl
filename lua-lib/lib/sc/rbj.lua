@@ -43,10 +43,10 @@ rbj.DEFAULT_SR = 48000
 ---@field a2 number
 
 ---@param t integer  rbj.LOWPASS .. rbj.HIGHSHELF
----@param freq number
----@param q number
----@param gainDb number
----@param sr number
+---@param freq number  Hz; absolute value, clipped to [1, sr/2]
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param gainDb number  gain in dB
+---@param sr number  sample rate in Hz
 ---@return RbjCoeffs
 local function coeffs(t, freq, q, gainDb, sr)
     local hz = math.min(math.max(math.abs(freq), 1), sr / 2)
@@ -106,66 +106,66 @@ local function coeffs(t, freq, q, gainDb, sr)
 end
 
 ---@param freq number Hz
----@param q number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
 ---@param sr? number default rbj.DEFAULT_SR
 ---@return RbjCoeffs
 function rbj.lowpass(freq, q, sr) return coeffs(rbj.LOWPASS, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
----@param sr? number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.highpass(freq, q, sr) return coeffs(rbj.HIGHPASS, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
----@param sr? number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.bandpassSkirt(freq, q, sr) return coeffs(rbj.BANDPASS_SKIRT, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
----@param sr? number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.bandpassPeak(freq, q, sr) return coeffs(rbj.BANDPASS_PEAK, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
----@param sr? number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.notch(freq, q, sr) return coeffs(rbj.NOTCH, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
----@param sr? number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.allpass(freq, q, sr) return coeffs(rbj.ALLPASS, freq, q, 0, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
 ---@param gainDb number gain
----@param sr? number
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.peak(freq, q, gainDb, sr) return coeffs(rbj.PEAK, freq, q, gainDb, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
 ---@param gainDb number gain
----@param sr? number
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.lowshelf(freq, q, gainDb, sr) return coeffs(rbj.LOWSHELF, freq, q, gainDb, sr or rbj.DEFAULT_SR) end
 
 ---@param freq number Hz
----@param q number
+---@param q number  Q; absolute value used, 0 becomes 1e-7
 ---@param gainDb number gain
----@param sr? number
+---@param sr? number  sample rate in Hz (default `rbj.DEFAULT_SR`)
 ---@return RbjCoeffs
 function rbj.highshelf(freq, q, gainDb, sr) return coeffs(rbj.HIGHSHELF, freq, q, gainDb, sr or rbj.DEFAULT_SR) end
 
 --- Flattens a list of coefficient tables into biquadCascade's args
 --- (b0_0, b1_0, b2_0, a1_0, a2_0, b0_1, ...). Band 0 is the first entry; the
 --- def has 8 bands, unlisted ones stay identity.
----@param list RbjCoeffs[]
+---@param list RbjCoeffs[]  band 0 first; at most 8 entries
 ---@return table<string, number>
 function rbj.cascade(list)
     assert(#list <= 8, "rbj.cascade: biquadCascade has 8 bands, got " .. #list)

@@ -4,17 +4,17 @@
 
 local M = {}
 ---@class SynthSendDest
----@field name string  ~sends destination name
+---@field name string  `~sends` destination name
 ---@field bus integer  first bus of the destination
 ---@field chans integer  width
 ---@class SynthSendMapNode
 ---@field id integer  node ID
 ---@field def string
----@field readsBus? string[]  ~sends destinations the node reads
+---@field readsBus? string[]  `~sends` destinations the node reads
 --- The generated sc_send_map.lua (written by the SC boot into the project dir).
 ---@class SynthSendMap
 ---@field sends SynthSendDest[]
----@field groups? table<string, integer>  ~groups name -> group ID
+---@field groups? table<string, integer>  `~groups` name -> group ID
 ---@field nodes? table<string, SynthSendMapNode>  persistent nodes by name
 ---@field out_widths? table<string, integer>  def -> width of its `out`
 ---@field in_widths? table<string, integer[]>  def -> widths of its inputs (in, in2, ...)
@@ -75,7 +75,7 @@ local narrow_seen = {}
 --- (def, destination) pair per Lua session, so a spawn loop does not repeat it.
 ---@param context string  caller's name, for the message
 ---@param def SynthDefName|string  the writer
----@param dest string  destination name (a ~sends name, or a chain slot)
+---@param dest string  destination name (a `~sends` name, or a chain slot)
 ---@param w integer  channels written
 ---@param d integer  channels the destination has
 function M.note_narrow(context, def, dest, w, d)
@@ -98,7 +98,7 @@ end
 --- ambiguous and refused.
 ---@param fn string  caller's name, for error messages
 ---@param def SynthDefName|string  the SynthDef being placed
----@param to SynthBusName|string|nil  a ~sends destination name
+---@param to SynthBusName|string|nil  a `~sends` destination name
 ---@param args table|nil  the def's args; refused if it already has `out`
 ---@return boolean ok
 ---@return integer|nil bus  the bus to write as `out`

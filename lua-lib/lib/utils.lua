@@ -34,12 +34,13 @@ end
 --- Prints through the Max host (`oluajit`); not available in cvgl.
 ---@param msg any  stringified with obj2string
 lib.print = function(msg)
+    ---@diagnostic disable-next-line: undefined-global
     oluajit.max_print(lib.obj2string(msg)) -- in max only
 end
 
 --- Checks if a value is not nil. Important for odot compatibility.
 ---@param v any The value to check.
----@return boolean true if the value is not nil, false otherwise.
+---@return boolean # true if the value is not nil, false otherwise.
 lib.bound = function(v)
     return v ~= nil
 end

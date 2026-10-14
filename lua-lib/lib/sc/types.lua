@@ -14,8 +14,9 @@
 ---@field scale number
 ---@field interp? number|boolean
 ---@field env? { x: number[], y: number[] }
----@field resample fun(self: SynthParam, n: integer, ease?: EasingFn): SynthParam
+---@field resample fun(self: SynthParam, n?: integer, ease?: EasingFn): SynthParam
 ---@field reverse fun(self: SynthParam): SynthParam
+---@field expand fun(self: SynthParam, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
 
 --- The table form of sc_lib.param{...}: an envelope as x/y (or time/val)
 --- arrays, or as {phase, value} pairs in the array part; offset/scale alone

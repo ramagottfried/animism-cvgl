@@ -344,7 +344,7 @@ end
 ---
 ---@param event_array table[] Each entry is an event containing a time value.
 ---@param time_key_name? string Key holding the time. Defaults to "time".
----@return Sequencer self, for chaining.
+---@return Sequencer self # for chaining.
 function Sequencer:from_array(event_array, time_key_name)
     time_key_name = time_key_name or "time"
 
@@ -380,7 +380,7 @@ end
 ---
 --- For events at explicit absolute times, use :from_array instead.
 ---@param step number Default duration for entries without their own `_dur`.
----@param events table[] Event tables, rest lengths, or `false` for a rest.
+---@param events (table|number|false)[] Event tables, rest lengths, or `false` for a rest.
 ---@return Sequencer
 function Sequencer.fromSteps(step, events)
     assert(type(step) == 'number' and step > 0,
@@ -412,14 +412,14 @@ end
 -- ===========================================================================
 
 --- Sets (or replaces) the event at time `t` and re-indexes.
----@return Sequencer self, for chaining.
+---@return Sequencer self # for chaining.
 function Sequencer:setEvent(t, event)
     self.times[snapTime(t)] = event
     return self:init()
 end
 
 --- Removes the event at time `t` and re-indexes.
----@return Sequencer self, for chaining.
+---@return Sequencer self # for chaining.
 function Sequencer:removeEvent(t)
     self.times[snapTime(t)] = nil
     return self:init()
@@ -463,7 +463,7 @@ end
 --- Stateless lookup at time `t` -- a one-off query with no playhead.
 --- For repeated reads use a cursor, which is O(1) amortized instead of
 --- O(log n) and additionally tracks `changed`/`wrapped`.
----@param t number
+---@param t number  time on the sequence's timeline, in the units of the event times
 ---@param opts? {interp?: boolean, ease?: EasingFn, resolve?: boolean, resolveArgs?: any, copy?: boolean}
 ---@return {idx: number, event: any, phase: number, t: number}|nil
 function Sequencer:at(t, opts)
@@ -591,7 +591,7 @@ end
 --- pattern built with `fromSteps` concatenates seamlessly. Without `_dur` a
 --- sequence ends *on* its last event, so the next one's first event lands on
 --- top of it -- those collide and are shallow-merged.
----@param ... Sequencer
+---@param ... Sequencer  sequences joined in order; each starts where the previous one's `duration()` ends
 ---@return Sequencer A new sequence.
 function Sequencer.concat(...)
     local out = {}
@@ -608,7 +608,7 @@ end
 --- Layers sequences on a shared timeline. Events at identical times are
 --- shallow-merged, later arguments winning per key.
 --- Usable as `a:merge(b, c)` or `Sequencer.merge(a, b, c)`.
----@param ... Sequencer
+---@param ... Sequencer  sequences to layer; later arguments win per key at identical times
 ---@return Sequencer A new sequence.
 function Sequencer.merge(...)
     local out = {}
@@ -687,7 +687,7 @@ function Sequencer:cursor(opts)
 end
 
 --- Clears playhead state (index, loop counter, one-shot arming).
----@return table self, for chaining.
+---@return table self # for chaining.
 function Cursor:reset()
     self.last_idx = 1
     self.emitted_idx = nil
@@ -704,8 +704,8 @@ function Cursor:reset()
 end
 
 --- Updates options in place (e.g. to change `rate` or `loop` live).
----@param opts table
----@return table self, for chaining.
+---@param opts table  fields to overwrite on the cursor (e.g. `rate`, `loop`); `interp` is normalised to a boolean and setting `stepQueue` resets crossing tracking
+---@return table self # for chaining.
 function Cursor:set(opts)
     for k, v in pairs(opts) do self[k] = v end
     if opts.interp ~= nil then self.interp = normInterp(opts.interp) end
@@ -717,7 +717,7 @@ end
 --- then returns nil until re-triggered.
 ---@param t number Current time, taken as the start of the playthrough.
 ---@param opts? {scalar?: number, callback?: fun(seq: Sequencer, opts: table)}
----@return table self, for chaining.
+---@return table self # for chaining.
 function Cursor:trigger(t, opts)
     self:reset()
     self.armed = true
@@ -759,7 +759,7 @@ end
 --- options `event` is a live reference into the sequence's own data. Read it
 --- before the next :at(), and pass `copy = true` (or `interp`/`resolve`, which
 --- build fresh tables anyway) if you need to hold onto or mutate it.
----@param t number
+---@param t number  wall time; converted to sequence time as `(t - offset) * rate`
 ---@return table|nil
 function Cursor:at(t)
     local seq = self.seq
@@ -837,7 +837,7 @@ end
 --- which is the whole point of `Lookup` being a standalone module. Burst
 --- rather than stream because a cursor tick is a frame: a script wants every
 --- skipped note now, not trickled out over later frames.
----@param idx number
+---@param idx number  index of the event the cursor has landed on
 ---@return table|nil
 function Cursor:_crossings(idx)
     local sq = tonumber(self.stepQueue) or 0
@@ -952,7 +952,7 @@ end
 -- ===========================================================================
 
 --- Looks up a character in a phrase by phase (0-1).
----@param phase number
+---@param phase number  position along `phrase`, 0..1
 ---@param phrase string
 ---@param langDef table Map of character -> fun(args): event. `default` catches misses.
 ---@param args any Passed to the generating function.
@@ -976,10 +976,10 @@ function Sequencer.phraseLangLookup(phase, phrase, langDef, args)
 end
 
 --- Looks up a character in a phrase by index (1-based, wraps around).
----@param idx number
+---@param idx number  character index, 1-based, wrapping around the length of `phrase`
 ---@param phrase string
----@param langDef table
----@param args any
+---@param langDef table  map of character to `fun(args): event`; `default` handles characters with no entry
+---@param args any  passed to the generating function
 ---@return {event: any, char: string, idx: number} | {err: string}
 function Sequencer.phraseLangLookupIDX(idx, phrase, langDef, args)
     local len = string.len(phrase)

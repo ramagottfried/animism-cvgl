@@ -13,7 +13,7 @@ RandomWalk.__index = RandomWalk
 
 --- Advances the walk one step and returns the new state, folded into min..max.
 ---@param prob_change number  0..1 chance of reversing direction first
----@param step_size number
+---@param step_size number  distance moved per call (times the current direction), before folding into `min`..`max`
 ---@param min? number  (default 0.0)
 ---@param max? number  (default 1.0)
 ---@return number
@@ -35,7 +35,7 @@ end
 --- Creates a new RandomWalk instance.
 -- @param config? table An optional table with an `initial_value`.
 -- @return RandomWalk
----@param config? RandomWalkConfig
+---@param config? RandomWalkConfig  optional; `initial_value` is the starting state (default `math.random()`)
 ---@return RandomWalk
 function RandomWalk:new(config)
     config = config or {}

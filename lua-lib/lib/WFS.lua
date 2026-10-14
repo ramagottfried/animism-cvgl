@@ -25,7 +25,7 @@ WFS.__index = WFS
 
 --- Creates a new WFS system instance.
 -- @param config Table with configuration, e.g., { speed_of_sound = 343.0 }
----@param config? WFSConfig
+---@param config? WFSConfig  optional; `speed_of_sound` defaults to 343.0
 ---@return WFS
 function WFS:new(config)
     config = config or {}
@@ -149,7 +149,7 @@ end
 -- @param source_pos table The source position {x, y}.
 -- @return table A list of delays (in seconds).
 -- @return table A list of normalized gains.
----@param source_pos WFSPoint
+---@param source_pos WFSPoint  `{x=, y=}`; `x` below the speakers' minimum x selects standard WFS, otherwise focus WFS
 ---@return number[] delays  seconds, relative to the earliest speaker
 ---@return number[] gains  normalized to a peak of 1
 function WFS:set_source(source_pos)

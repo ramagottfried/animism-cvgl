@@ -234,7 +234,7 @@ end
 
 --- Builds the span index over a sequence.
 ---@param seq Sequencer
----@param opts? VoicesOpts
+---@param opts? VoicesOpts  field names to read from the sequence (`members` defaults to "events", `duration` to "duration")
 ---@return Voices
 function Voices:new(seq, opts)
     opts = opts or {}
@@ -273,7 +273,7 @@ end
 --- (Re)builds the span index from the sequence's current contents. Call it
 --- after editing the sequence; :new does it for you. Resets the playhead
 --- without reporting the voices it drops -- :allOff first if that matters.
----@return Voices self, for chaining.
+---@return Voices self # for chaining.
 function Voices:build()
     local seq, keys = self.seq, self.keys
     local spans = {}
@@ -317,7 +317,7 @@ function Voices:build()
 end
 
 --- Clears playhead state. Does NOT report the voices it drops.
----@return Voices self, for chaining.
+---@return Voices self # for chaining.
 function Voices:reset()
     self.cursor:reset()
     self._live = {}
@@ -392,7 +392,7 @@ end
 --- before it. See REACHING OTHER VOICES in the module header.
 ---@param v VoiceRecord (from :at, :live, or :allOff)
 ---@param t number an absolute time in the sequence's own units
----@return number phase, 0..1, clamped
+---@return number phase # 0..1, clamped
 function Voices.phaseAt(v, t)
     if v.dur <= 0 then return 0 end
     local p = (t - v.t0) / v.dur
@@ -415,7 +415,7 @@ end
 ---   phase   0..1 within this voice's OWN span -- not the Cursor's segment.
 ---           NOT forced to 0 on the 1: a voice resumed mid-note by a seek
 ---           reports where it actually is, which is the whole point of
----           resuming there. An ordinary onset reports ~0 by itself.
+---           resuming there. An ordinary onset reports \~0 by itself.
 ---   age     t - t0, unclamped
 ---   evIdx   1-based index of the event; memIdx, its index within that event
 ---   data    an empty table made at 1, handed back untouched every tick, and
@@ -427,7 +427,7 @@ end
 --- To read a voice OTHER than the one a handler is currently processing, see
 --- `:live(pred)` below; to read that voice's phase at a time other than this
 --- tick's, see `Voices.phaseAt(v, t)` just above.
----@param t number
+---@param t number  time on the sequence's timeline (SvgScore passes beats)
 ---@return VoiceRecord[]
 function Voices:at(t)
     local out = self.result

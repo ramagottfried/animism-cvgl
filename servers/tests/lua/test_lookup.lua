@@ -264,6 +264,7 @@ do
     check("x/y breakpoint table ignores path_mode",
         Lookup:new{ x = { 0, 1 }, y = { 0, 1 }, path_mode = "xy" }:at(0.5).mode, "xy")
     check("invalid path_mode is refused",
+        ---@diagnostic disable-next-line: assign-type-mismatch
         (pcall(function() Lookup:new{ bezier = two, path_mode = "trajectory" } end)), false)
 end
 

@@ -95,9 +95,9 @@ function M.set_synth_controls(tbl)
 end
 
 --- Warns once per (def, arg) about arguments the SynthDef does not have.
---- Cheap enough to leave on: ~4ns per spawn, against an FFI call and a /b_setn
+--- Cheap enough to leave on: \~4ns per spawn, against an FFI call and a /b_setn
 --- per buffer arg in the same function.
----@param def SynthDefName|string
+---@param def SynthDefName|string  def name, checked against the manifest from the last `~writeControls.()`
 ---@param arg_map table  the flat args about to be sent
 local function check_args(def, arg_map)
     local all = load_synth_controls()
@@ -258,7 +258,7 @@ end
 ---                       which is what you want when you call it deliberately.
 ---   a non-zero default  a sentinel, not a null-buffer read -- `granubuf`'s
 ---                       `envBuf` is -1 and means "no envelope", which is valid.
----@param def SynthDefName|string
+---@param def SynthDefName|string  def name, checked against the manifest from the last `~writeControls.()`
 ---@param arg_map table  the flat args about to be sent
 ---@param mapped? table<string, true>  controls the caller /n_mapa's right after
 ---                spawning (a chain's `to = "stage.control"`): set, not unsent
@@ -374,7 +374,7 @@ M.flatten_args = flatten_args
 --- call from `init` before a bundle exists -- but it therefore describes the
 --- SynthDefs from the last `~writeControls.()`, not the running server.
 ---@param def SynthDefName|string|table  a def name, or the table you hand to spawn (then `args` is read from it)
----@param args? table
+---@param args? table  control args; ignored when `def` is a table (its `args` field is used)
 function M.describe(def, args)
     -- The spawn-params shape: describe(params) where params is what spawn takes.
     if type(def) == "table" then
@@ -575,7 +575,7 @@ end
 --- needs `def` (the fifth argument) to be recognised. It is not a buffer; the
 --- caller sends it as `/n_setn node name count v1 ... vN`. Shorter than the
 --- control's width sets the first N; longer is refused and dropped.
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param node_id integer  the node that owns any pooled buffers
 ---@param args table|nil
 ---@param target_map? table  filled and returned (default a new table)
@@ -659,7 +659,7 @@ function M.resolve_args(output, node_id, args, target_map, def)
 end
 
 --- Back-compat shim for the old signature. Prefer M.resolve_args.
----@param osc_bundle cvgl.MapOSC
+---@param osc_bundle cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param args table|nil
 ---@param target_map? table
 ---@param node_id integer

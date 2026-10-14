@@ -66,7 +66,44 @@
 --     whole table backwards on every wrap. Use 2 for scrubbing, 1 for a
 --     forward sequence that loops.
 
----@class Lookup
+--- Options for Lookup:new / Lookup:set. Every key is optional; see `Lookup:set`.
+---@class LookupOpts
+---@field x? number[]  breakpoint positions, 1-based (#x may differ from #y -- the shorter wins)
+---@field y? number[]  breakpoint values
+---@field c? number|number[]  curve, per SEGMENT; a one-element array broadcasts
+---@field bezier? number[]  flat 9-per-segment array; wins over x/y when present
+---@field path_mode? "env"|"xy"  "env" solves y from x (BezierEnv), "xy" evaluates x(t), y(t) (BezierXY); default "env"
+---@field interp? number  0 = stepped, non-zero = interpolating; default 1
+---@field loop? boolean|number  falsy/0 = clamp-and-hold, truthy/non-zero = wrap; default 0
+---@field stepQueue? -1|0|1|2  0 off, 1 forward, -1 reverse, 2 both (stepped mode only); default 0
+---@field queueMode? "stream"|"burst"  default "stream"
+---@field maxSegments? integer  ring capacity and Bezier segment clamp; default 256
+
+---@class Lookup : LookupOpts
+---@field x number[]  breakpoints; nil when built from `bezier`
+---@field y number[]
+---@field c number|number[]
+---@field bezier number[]  nil when built from x/y
+---@field path_mode "env"|"xy"  filled in by _validate, like the rest below
+---@field interp number
+---@field loop boolean|number
+---@field stepQueue -1|0|1|2
+---@field queueMode "stream"|"burst"
+---@field maxSegments integer
+---@field _warned table<string, boolean>
+---@field _xyIdx integer?
+---@field _bezierSeg integer?
+---@field _bezierFirst boolean
+---@field _bezierLastT number
+---@field _cum number[]  Bezier prefix sum; nil unless built from `bezier`
+---@field _numSegments integer
+---@field _result table
+---@field _crossed table
+---@field _q integer[]
+---@field _qHead integer
+---@field _qCount integer
+---@field _qPrimed boolean
+---@field _qPrevIdx integer?
 local Lookup = {}
 Lookup.__index = Lookup
 
@@ -100,7 +137,7 @@ end
 --- lk = Lookup:new{ x=, y=, c=, bezier=, interp=1, loop=0, maxSegments=256 }
 --- See the module header for what each option means; `Lookup:set` documents
 --- the full option list and defaults.
----@param opts table|nil
+---@param opts? LookupOpts  options; see `Lookup:set` for the full list and defaults
 ---@return Lookup
 function Lookup:new(opts)
     local self = setmetatable({}, Lookup)
@@ -135,7 +172,7 @@ end
 --- landing segment live and list the skipped ones in `crossed`; default
 --- "stream"), `maxSegments` (ring capacity and the Bezier segment clamp;
 --- default 256).
----@param opts table
+---@param opts LookupOpts  option fields copied onto the object, which is then validated and its tables rebuilt
 ---@return Lookup self
 function Lookup:set(opts)
     for k, v in pairs(opts or {}) do
@@ -208,8 +245,8 @@ end
 --- separate fields): with one shared flag the first warning to fire would
 --- silence every other condition for the life of the object, so a ring
 --- overflow could go unreported because a non-monotonic `x` spoke first.
----@param key string
----@param msg string
+---@param key string  warning condition; each key prints at most once
+---@param msg string  printed the first time `key` fires
 function Lookup:_warn(key, msg)
     if not self._warned[key] then
         print(msg)
@@ -240,7 +277,7 @@ end
 --- Push segment index `k`. A full ring drops the OLDEST entry: the entries
 --- nearest the playhead are the ones still worth hearing, the ones furthest
 --- behind it are already late.
----@param k number
+---@param k number  segment index (1-based, as `stepIndex`)
 function Lookup:_qPush(k)
     local cap = math.floor(self.maxSegments or 256)
     if cap < 1 then return end
@@ -274,7 +311,7 @@ end
 --- Stepped mode only: in the interpolating modes the intervening values are
 --- already traversed call by call, so nothing went unheard.
 ---@param i number the segment just selected, 1-based
----@return number|nil popped a queued index owning this call, "stream" only
+---@return number|nil popped # a queued index owning this call, "stream" only
 function Lookup:_qStep(i)
     local crossed = self._crossed
     for n = #crossed, 1, -1 do crossed[n] = nil end
@@ -409,7 +446,7 @@ end
 --- deterministic and never stalls but is no promise of continuity across
 --- the fold. Seeded from the previous call's t when still in the same
 --- segment (else from u), as before. Lua is double where the UGen is
---- float32, so the two agree to ~1e-6, not bit-exactly.
+--- float32, so the two agree to \~1e-6, not bit-exactly.
 local SOLVE_MAX_ITER = 24
 local SOLVE_TOL_T = 1e-6
 ---@return number y
@@ -471,7 +508,7 @@ end
 --- Returns val, relPhase (u), stepIndex (1-based segment), delta (a
 --- duration RATIO -- see the module header), and x -- the evaluated x
 --- coordinate in "xy" mode, nil in "env" mode.
----@param phaseVal number
+---@param phaseVal number  playhead; wrapped into [0, 1) when `loop` is on, otherwise clamped to 0..1
 ---@return number val, number relPhase, number stepIndex, number delta, number|nil x
 function Lookup:_bezierStep(phaseVal)
     local numSeg = self._numSegments or 0
@@ -549,7 +586,7 @@ end
 --- Port of XYStep. Returns val, relPhase (u), stepIndex (1-based segment,
 --- 0 when there is no valid segment), delta for the current x/y/c/interp/
 --- loop settings. `len = min(#x, #y)`.
----@param phaseVal number
+---@param phaseVal number  playhead in `x` units; wrapped by floored modulo when `loop` is on
 ---@return number val, number relPhase, number stepIndex, number delta
 function Lookup:_xyStep(phaseVal)
     local x, y = self.x, self.y
@@ -652,14 +689,15 @@ function Lookup:_xyStep(phaseVal)
         val = y0 + u * (y1 - y0) -- linear
     else
         local cv
-        if type(self.c) == "number" then
-            cv = self.c
+        local c = self.c
+        if type(c) == "number" then
+            cv = c
         else
-            local nc = #self.c
+            local nc = #c
             if nc == 0 then
                 cv = nil
             else
-                cv = self.c[math.min(i, nc)]
+                cv = c[math.min(i, nc)]
             end
         end
         if cv == nil or cv == 0 then
@@ -692,7 +730,7 @@ end
 --- reported live as `stepIndex`); `nil` in "stream" mode and outside XY.
 --- `x` is the evaluated x coordinate when a `bezier` table is read in
 --- `path_mode = "xy"` (then `mode` is "bezierxy"); nil in every other mode.
----@param phase number
+---@param phase number  playhead; a `bezier` table reads it as 0..1 (wrapped when `loop` is on), an `x`/`y` table in `x` units
 ---@return table result
 function Lookup:at(phase)
     local r = self._result
@@ -736,7 +774,7 @@ end
 --- into a plain `function(u)` shaping function usable anywhere easing.lua's
 --- `f(t)` convention is accepted. `c == nil` or `c == 0` is the identity
 --- (linear).
----@param c number|nil
+---@param c number|nil  Env-style curve value; nil or 0 gives the identity (linear)
 ---@return fun(u: number): number
 function Lookup.curveEase(c)
     if c == nil or c == 0 then

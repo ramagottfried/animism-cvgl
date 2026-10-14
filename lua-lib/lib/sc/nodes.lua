@@ -29,7 +29,7 @@ local resolve_to = sc_sends.resolve_to
 --- safe fallback, so it fails the whole spawn rather than guessing a
 --- placement -- same shape as resolve_args' buffers_ok.
 --- @return integer|nil add_action, integer|nil target_id
---- @param fn_name string
+--- @param fn_name string  calling function's name, used as the prefix of warnings
 --- @param params SynthSpawnParams|SynthGroupParams
 local function resolve_order(fn_name, params)
     if params.before ~= nil or params.after ~= nil then
@@ -56,18 +56,20 @@ local function add_array_sets(output, node_id, arrays)
     end
 end
 
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params SynthSpawnParams
 ---@return integer|nil node_id  nil if the spawn was refused
 function M.spawn(output, params)
+    ---@type string
     local synth_name = params.def
+    local misnamed = rawget(params, "name")   -- not a spawn key: read only to catch the typo
     if not synth_name then
         -- Falling back to "default" silently is how `name =` typos survive:
         -- the cue looks fine and the wrong synth plays. Say so instead.
-        if params.name then
+        if misnamed then
             printc("red", "[sc.lua] spawn: use 'def', not 'name' -- got name='"
-                .. tostring(params.name) .. "'. Spawning it as the SynthDef.")
-            synth_name = params.name
+                .. tostring(misnamed) .. "'. Spawning it as the SynthDef.")
+            synth_name = misnamed
         else
             printc("red", "[sc.lua] spawn: missing 'def' (SynthDef name); using \"default\"")
             synth_name = "default"
@@ -139,6 +141,7 @@ function M.spawn(output, params)
 
     -- 4. Construct /s_new
     -- /s_new, name, id, action, target, [args...]
+    ---@type any[]
     local s_new_msg = { prefix("/s_new"), synth_name, node_id, add_action, target_id }
 
     -- adding s_new synth args
@@ -174,7 +177,7 @@ end
 --    - to (string, optional): a ~sends destination; sets args.out to its bus
 --         (the def must offer `out:` at the destination's width).
 -- @return node_id (int), is_new (bool)
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params SynthSpawnParams
 ---@return integer|nil node_id
 ---@return boolean is_new
@@ -245,6 +248,7 @@ function M.spawn_persistent(output, params)
     -- can be checked against the same SynthDef.
     node_defs[node_id] = synth_def
 
+    ---@type any[]
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, add_action, target_id }
     for k, v in pairs(final_args) do
         table.insert(s_new_msg, k)
@@ -259,7 +263,7 @@ end
 -- Can use explicit node_id or resolve by key/name (if C++ mapping exists).
 -- @param output (userdata) MapOSC bundle
 -- @param params (table) { key="blob_3", node_id=2000, args={...} }
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params SynthSetParams
 ---@return integer|nil node_id
 function M.set_persistent(output, params)
@@ -291,6 +295,7 @@ function M.set_persistent(output, params)
     if def then check_args(def, set_args) end
 
     if has_args then
+        ---@type any[]
         local set_msg = { prefix("/n_set"), node_id }
         for k, v in pairs(set_args) do
             table.insert(set_msg, k)
@@ -306,7 +311,7 @@ end
 --- Terminates a synth immediately (n_free).
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 function M.kill(output, id)
     if not id then
@@ -329,7 +334,7 @@ end
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
 -- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param fadeTime? number  seconds, if the synth has a fadeTime arg
 function M.release(output, id, fadeTime)
@@ -338,6 +343,7 @@ function M.release(output, id, fadeTime)
     if type(id) == "string" then
         node_id = sc:persistentID(id, false)
     end
+    ---@type any[]
     local msg = {prefix("/n_set"), node_id, "gate", 0}
     if fadeTime then
         table.insert(msg, "fadeTime")
@@ -357,7 +363,7 @@ end
 --    - after  (int|string): move to just after this node ID or persistent key
 --    - group  (string|int): move into this group ("fx", "source", ...) -- the
 --         HEAD of it by default, or the TAIL if `tail = true` is also given
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param opts SynthOrderOpts
 function M.order(output, id, opts)
@@ -440,7 +446,7 @@ M.done = setmetatable({
 -- @param params (table) group/before/after/action, same as spawn, plus:
 --    - node_id (int, optional): use this ID instead of allocating one
 -- @return group_id (int) or nil if before=/after= could not be resolved
----@param output cvgl.MapOSC
+---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params? SynthGroupParams
 ---@return integer|nil group_id  nil if before=/after= could not be resolved
 function M.spawnGroup(output, params)
@@ -453,13 +459,13 @@ function M.spawnGroup(output, params)
     return group_id
 end
 
---- A persistent node declared in the boot script's ~nodes, by name:
+--- A persistent node declared in the boot script's `~nodes`, by name:
 --- `sc_lib.node("convBFormat").id`. Also carries `def` and `reads`.
 ---
 --- Throws on an unknown name, listing the known ones -- same guard as the boot
---- script's ~speakerArray/~sendNamed, and for the same reason: a nil `.id` here
+--- script's `~speakerArray`/`~sendNamed`, and for the same reason: a nil `.id` here
 --- surfaces much later as a /n_set that silently reaches nothing.
----@param name string  a ~nodes name
+---@param name string  a `~nodes` name
 ---@return SynthSendMapNode
 function M.node(name)
     local map = sc_sends.load_send_map()
