@@ -102,6 +102,9 @@ end
 local function check_args(def, arg_map)
     local all = load_synth_controls()
     if not all then return end
+    -- The framework's own copy defs are not in the manifest; the chain checks
+    -- their width against the send map's link_copy_widths before spawning one.
+    if tostring(def):match("^linkCopy%d+$") then return end
 
     local spec = all[def]
     if not spec then
