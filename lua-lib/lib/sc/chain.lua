@@ -1155,4 +1155,24 @@ function M.chain(output, cfg)
     return group_id, ids
 end
 
+
+--- A named summing point for a chain's `stages`, not a stage: `sc_lib.bus(name, opts?)`
+--- returns `{ bus = name, to = opts.to }`. Stages reach it with `to = name`; it makes no
+--- node. Sits beside the `d.<def>` constructors in a stage list.
+---@param name string
+---@param opts? SynthStageOpts
+---@return SynthChainBus
+function M.bus(name, opts)
+    if type(name) ~= "string" then
+        error(("sc_lib.bus: first argument is the bus name, got %s"):format(type(name)), 2)
+    end
+    if opts and (opts.name ~= nil or opts.bus ~= nil) then
+        error(("sc_lib.bus(\"%s\", ...): name goes first, not in the options table"):format(name), 2)
+    end
+    local t = {}
+    for k, v in pairs(opts or {}) do t[k] = v end
+    t.bus = name
+    return t
+end
+
 return M

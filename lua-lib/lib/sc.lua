@@ -87,6 +87,7 @@ M.node = nodes.node
 
 -- chain
 M.chain = chain.chain
+M.bus = chain.bus
 
 return M
 

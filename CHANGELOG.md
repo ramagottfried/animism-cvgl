@@ -8,6 +8,20 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-15 — `sc_lib.bus` for a chain's named buses
+
+A chain's `{ bus = }` entry had no constructor beside the `d.<def>` ones, so a stage list mixed
+calls with a bare table literal. `sc_lib.bus(name, opts?)` returns the same entry. It lives on
+`sc_lib`, next to `sc_lib.param`, rather than on `d.`, because a bus is not a SynthDef.
+
+```lua
+d.sawtooth("saw1", { amp = 1 }, { to = "harm" }),
+sc_lib.bus("harm", { to = { "xsynth.in2", "vocoder.in2" } }),
+-- was { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },
+```
+
+---
+
 ## 2026-10-14 — `samplePick` is now `lookupTable`
 
 Nothing in it was specific to samples: it maps an index onto a value from a table, and buffer
