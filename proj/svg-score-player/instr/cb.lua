@@ -20,9 +20,10 @@ return {
             { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = r.dur } },
             {
                 name = "freqP", def = "phrase",
-                to = "src.freq",
+                to = "freqMtof",
                 args = { val = sc_lib.param(r.pitch) },   -- flat midi, or the drawn gliss
             },
+            { name = "freqMtof", def = "mtof", to = "src.freq" },   -- sine's freq is Hz
             {
                 name = "ampP", def = "phrase",
                 to = "src.amp",
@@ -31,10 +32,6 @@ return {
             {
                 name = "src", def = "sine",
                 to = { "rend", "wet" },
-                args = {
-                    freq_mode = 1,   -- sine reads freq as MIDI
-                    doneAction = sc_lib.done.freeGroup,
-                },
             },
             {
                 name = "rend", def = "renderHoa3",

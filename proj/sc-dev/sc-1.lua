@@ -59,8 +59,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                   args = { val = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 500} } } },
                 { name = "ampP", def = "phrase", to = "src.amp",
                   args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} } } },
-                { name = "src", def = "sineSlider", to = { "0->enc1L", "1->enc1R" },
-                  args = { doneAction = sc_lib.done.freeGroup } },   -- a released gate frees its render/send stages too
+                { name = "src", def = "sineSlider", to = { "0->enc1L", "1->enc1R" } },
                 { def = "renderHoa1", name = "enc1L", to = "wet", args = { pos = -22.5 } },
                 { def = "renderHoa1", name = "enc1R", to = "wet", args = { pos = 22.5 } },
                 { name = "wet", def = "send4", to = "bRev", args = { amp = 0.4 } },
@@ -85,7 +84,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         freq = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
                         amp  = 0.5 * lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                         freqLag = 0.1, ampLag = 0.01,
-                        doneAction = sc_lib.done.freeGroup,
                     } },
                     { name = "rendL", def = "renderHoa3", to = "ambi", args = { pos = -22.5 } },
                     { name = "rendR", def = "renderHoa3", to = "ambi", args = { pos = 22.5 } },
@@ -137,8 +135,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                  { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
                  { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
                  { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                 { name = "src", def = "sineSlider", to = { "0->rendL", "1->rendR", "wet" },
-                   args = { doneAction = sc_lib.done.freeGroup } },
+                 { name = "src", def = "sineSlider", to = { "0->rendL", "1->rendR", "wet" } },
                  { name = "rendL", def = "renderHoa3", to = "ambi", args = { pos = -22.5 } },
                  { name = "rendR", def = "renderHoa3", to = "ambi", args = { pos = 22.5 } },
                  { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
@@ -148,8 +145,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.5 } },
                 { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
                 { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
-                { name = "src", def = "sineSlider", to = "wet",
-                  args = { doneAction = sc_lib.done.freeGroup } },
+                { name = "src", def = "sineSlider", to = "wet" },
                 { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1.0 } },
             } })
         end

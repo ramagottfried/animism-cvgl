@@ -2099,6 +2099,38 @@ check("count: def without a count control", cnt5.count, nil)
 sc_lib.set_synth_controls(nil)
 
 -- ---------------------------------------------------------------------------
+print("\n=== chain leak warning ===")
+-- ---------------------------------------------------------------------------
+local leak_msgs = {}
+local real_printc_leak = printc
+printc = function(_, msg) leak_msgs[#leak_msgs + 1] = msg end
+sc_lib.set_synth_controls({
+    sine = { freq = { default = 440 } },
+    sendDup2 = { amp = { default = 1 } },
+    phraseDriver = { loop = { default = 0 }, doneAction = { default = 14 } },
+})
+local function leak_count(cfg)
+    leak_msgs = {}
+    sc = chainPool()
+    sc_lib.chain(newOut(), cfg)
+    local n = 0
+    for _, m in ipairs(leak_msgs) do if m:find("no stage can free") then n = n + 1 end end
+    return n
+end
+check("leak: unkeyed sine -> sendDup2 warns", leak_count({ stages = {
+    { name = "a", def = "sine", to = "b" }, { name = "b", def = "sendDup2" } } }), 1)
+check("leak: ...with a phraseDriver (loop 0) it does not", leak_count({ stages = {
+    { def = "phraseDriver" }, { name = "a", def = "sine", to = "b" }, { name = "b", def = "sendDup2" } } }), 0)
+check("leak: phraseDriver loop = 1 warns", leak_count({ stages = {
+    { def = "phraseDriver", args = { loop = 1 } }, { name = "a", def = "sine", to = "b" }, { name = "b", def = "sendDup2" } } }), 1)
+check("leak: a keyed chain does not", leak_count({ key = "leakKeyed", stages = {
+    { name = "a", def = "sine", to = "b" }, { name = "b", def = "sendDup2" } } }), 0)
+check("leak: the same signature again does not warn twice", leak_count({ stages = {
+    { name = "a", def = "sine", to = "b" }, { name = "b", def = "sendDup2" } } }), 0)
+sc_lib.set_synth_controls(nil)
+printc = real_printc_leak
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

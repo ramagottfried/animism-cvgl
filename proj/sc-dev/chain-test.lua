@@ -50,8 +50,10 @@ local function noise_source(name, srcTo, drvTo)
           args = { dur = 2.0, doneAction = sc_lib.done.none } },
         { name = "srcAmpP", def = "phrase", to = name .. ".amp",
           args = { val = sc_lib.param{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} } } },
-        { name = "srcHenonP", def = "phrase", to = name .. ".henonFreq",
+        -- the phrase is MIDI notes; henonFreq is Hz, so an mtof stage sits between
+        { name = "srcHenonP", def = "phrase", to = name .. "Mtof",
           args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} } } },
+        { name = name .. "Mtof", def = "mtof", to = name .. ".henonFreq" },
         { name = "srcLpP", def = "phrase", to = name .. ".lpFreq",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {120.0, 60.0} } } },
         {
@@ -60,8 +62,6 @@ local function noise_source(name, srcTo, drvTo)
             to   = name .. "Up",
             args = {
                 downSamp = 8000,
-                henon_freq_mode = 1,
-                doneAction = sc_lib.done.freeGroup,
             },
         },
         { name = name .. "Up", def = "sendDup2", to = srcTo, args = { amp = 1.0 } },
@@ -77,8 +77,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- Two buses: source->grit, grit->body.
         --
         -- `drv` (2.2 s) is the chain's clock and, being the longest, the one that
-        -- ends it: d2 outlives the 2.0 s source and rings on. Every body carries
-        -- done.freeGroup, so a released gate would end the chain too.
+        -- ends it: d2 outlives the 2.0 s source and rings on.
         local stages = { { name = "drv", def = "phraseDriver", to = { "panP", "d2LpP", "d2AmpP" }, args = { dur = 2.2 } } }
         for _, st in ipairs(noise_source("src", "d1", { "d1DriveP" })) do stages[#stages + 1] = st end
         local rest = {
@@ -95,7 +94,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     args = {
                         lpFreq = 110,
                         amp    = 1.0,
-                        doneAction = sc_lib.done.freeGroup,
                     },
                 },
                 { name = "d2LpP", def = "phrase", to = "d2.lpFreq", args = {
@@ -110,7 +108,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     to   = { "0->rendL", "1->rendR", "wet" },
                     args = {
                         drive = 3.0,
-                        doneAction = sc_lib.done.freeGroup,
                     },
                 },
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
@@ -154,7 +151,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     to   = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" },
                     args = {
                         lpFreq = tone,
-                        doneAction = sc_lib.done.freeGroup,
                     },
                 },
                 { name = name .. "RendL", def = "renderHoa3", to = "ambi", args = { pos = deg } },

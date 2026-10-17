@@ -37,7 +37,6 @@ return {
                 amp = 0.6,
                 henonFreq = 8000,
                 downSamp = 0,
-                doneAction = sc_lib.done.freeGroup,
             },
         }
         stages[#stages + 1] = {

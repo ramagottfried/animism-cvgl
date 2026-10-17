@@ -224,13 +224,21 @@ return M
     })
 
     --    NOTHING FREES A CHAIN AUTOMATICALLY, exactly as with a persistent
-    --    voice. Either kill the group -- which frees every stage in it -- or
-    --    let one stage end it from the server: `sc_lib.done.freeGroup` on a
-    --    stage whose def takes `doneAction` as a control takes the whole chain
-    --    with it when that phrase finishes, which is how a chain's length can
-    --    be a musical property rather than a timer on this side. `sc_lib.done`
-    --    mirrors SuperCollider's Done class and throws on an unknown name,
-    --    because `doneAction = nil` would quietly leave the chain running.
+    --    voice. An unkeyed chain no stage can end warns once. The endings:
+    --      timed        a phraseDriver with loop 0, or envAR, carrying
+    --                   `sc_lib.done.freeGroup`: the chain's length is a
+    --                   musical property, not a timer on this side.
+    --      released     envADSR with gate = 1 and doneAction = freeGroup; then
+    --                   `sc_lib.release(output, key)` sends gate 0 to the
+    --                   group: release, then free (needs a `key`).
+    --      sample end   bufPlayer with doneAction = freeGroup.
+    --      silence      a freeWhenSilent stage: frees the group once its inlet
+    --                   has been quiet for `time`, so delay/reverb tails ring
+    --                   out (envelopes then keep doneAction 0).
+    --      hard         `sc_lib.kill(output, key)` frees every stage.
+    --    `sc_lib.done` mirrors SuperCollider's Done class and throws on an
+    --    unknown name, because `doneAction = nil` would quietly leave the
+    --    chain running.
     sc_lib.kill(output, chain_id)
 
     --    A chain that could not be built returns nil and emits nothing --

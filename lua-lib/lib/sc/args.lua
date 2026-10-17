@@ -82,6 +82,11 @@ local function load_synth_controls()
     return synth_controls or nil
 end
 
+--- The manifest, or nil when it is unavailable. For callers that read
+--- defaults (lib.sc.chain's leak check).
+---@return table<string, table>|nil
+M.get_synth_controls = load_synth_controls
+
 --- Overrides the generated manifest. For tests, and for anything that wants to
 --- supply the table from somewhere other than the package path.
 ---@param tbl table<string, table>|nil  def -> control spec (the synth_controls.lua shape); nil marks it unavailable

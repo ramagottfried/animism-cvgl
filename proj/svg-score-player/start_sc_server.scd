@@ -336,15 +336,14 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 
     // TWO DELAYS FROM ONE DEF. `def:` is what makes these two instances of
     // \delay rather than two files, and each reads its own send at its own
-    // level. doneAction 0 is the override that keeps this instance running
-    // until it is freed rather than ending with its gate -- see synths/delay.scd; a
-    // cue spawning \delay gets the default 2 and the voice frees itself.
+    // level. A persistent node here simply runs until it is freed (a delay has
+    // no gate or envelope, see synths/delay.scd); a cue spawning \delay gets one
+    // that is freed with its chain's group.
     delay1: (
         group: \fx,
         def: \delay,
         readsBus: [ \delaySend1 ],
-        to: [ '0->delay1PanL', '1->delay1PanR' ],
-        args: { [ \doneAction, 0 ] }
+        to: [ '0->delay1PanL', '1->delay1PanR' ]
     ),
     delay1PanL: (
         group: \fx,
@@ -362,8 +361,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         group: \fx,
         def: \delay,
         readsBus: [ \delaySend2 ],
-        to: [ '0->delay2PanL', '1->delay2PanR' ],
-        args: { [ \doneAction, 0 ] }
+        to: [ '0->delay2PanL', '1->delay2PanR' ]
     ),
     delay2PanL: (
         group: \fx,

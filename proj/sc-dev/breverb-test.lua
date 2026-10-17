@@ -63,15 +63,15 @@ local function burst(output, azim, dry, wet)
         -- listened to, so the source must get out of its way
         { name = "ampP", def = "phrase", to = "src.amp",
           args = { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } } },
-        { name = "henonP", def = "phrase", to = "src.henonFreq",
+        -- MIDI notes; henonFreq is Hz, hence the mtof stage
+        { name = "henonP", def = "phrase", to = "henonMtof",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } } },
+        { name = "henonMtof", def = "mtof", to = "src.henonFreq" },
         { name = "lpP", def = "phrase", to = "src.lpFreq",
           args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } } },
         { name = "src", def = "noiseSynth", to = srcTo,
           args = {
             downSamp = 12000,
-            henon_freq_mode = 1,
-            doneAction = sc_lib.done.freeGroup,
         } },
     }
     -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
@@ -132,11 +132,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             } },
             { name = "src", def = "noiseSynth", to = "enc1",
               args = {
-                henonFreq = 80.0,
+                henonFreq = 830.61,  -- was MIDI 80
                 lpFreq = 100.0,
                 downSamp = 12000,
-                henon_freq_mode = 1,
-                doneAction = sc_lib.done.freeGroup,
             } },
             { def = "renderHoa1", name = "enc1", to = "wet" },
             { name = "wet", def = "send4", to = "bRev", args = { amp = WET } },

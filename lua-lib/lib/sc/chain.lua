@@ -5,6 +5,7 @@
 local M = {}
 
 local sc_core = require("lib.sc.core")
+local sc_args = require("lib.sc.args")
 local sc_nodes = require("lib.sc.nodes")
 local sc_sends = require("lib.sc.sends")
 
@@ -38,6 +39,67 @@ local function warn_no_chain_pool()
             .. "whichever started first. If it persists, check that the boot "
             .. "script sets ~chainBusPool from ~serverFramework.packChainBusPool.")
     end
+end
+
+--- Warns about a chain that nothing can ever end. An unkeyed chain cannot be
+--- killed from the cue, so unless a stage frees the group it plays forever and
+--- holds its pooled buses -- which otherwise surfaces only much later as
+--- "chain bus pool exhausted".
+---
+--- "Can end the chain", read from the generated synth_controls manifest so no
+--- def is special-cased: the stage's effective doneAction (its arg, else the
+--- manifest default) is 14 (sc_lib.done.freeGroup) -- the ONLY done action that
+--- frees the enclosing group (13 freeAllInGroup frees the siblings and leaves
+--- the group standing; 3-12 reach only neighbouring nodes) -- and, if the def
+--- has a `loop` control, the effective loop is 0. Anything not a plain number
+--- (a mapped control, a table) counts as "can end", as does a missing manifest
+--- or a def missing from it: never warn on missing information.
+---
+--- Once per distinct def-list signature per process, so a cue that spawns the
+--- same chain 100 times says it once.
+local FREES_GROUP = { [14] = true }
+local warned_leaks = {}
+
+local function stage_can_end(stage, manifest)
+    local spec = manifest[stage.def]
+    if type(spec) ~= "table" then return true end
+    local args = stage.args or {}
+    local function eff(name)
+        if args[name] ~= nil then return args[name] end
+        local c = spec[name]
+        return type(c) == "table" and c.default or nil
+    end
+    if spec.doneAction == nil then return false end
+    local da = eff("doneAction")
+    if type(da) ~= "number" then return true end
+    if not FREES_GROUP[da] then return false end
+    if spec.loop ~= nil then
+        local lp = eff("loop")
+        if type(lp) ~= "number" then return true end
+        if lp ~= 0 then return false end
+    end
+    return true
+end
+
+local function warn_chain_leak(cfg, stages)
+    if cfg.key then return end
+    local manifest = sc_args.get_synth_controls()
+    if not manifest then return end
+    local defs = {}
+    for _, st in ipairs(stages) do
+        if st.def then
+            if stage_can_end(st, manifest) then return end
+            defs[#defs + 1] = tostring(st.def)
+        end
+    end
+    local sig = table.concat(defs, ",")
+    if warned_leaks[sig] then return end
+    warned_leaks[sig] = true
+    printc("yellow", "[sc.lua] chain (" .. sig .. "): no `key` and no stage can free the "
+        .. "group, so this chain plays forever and holds its pooled buses. Give it a "
+        .. "`key` (then sc_lib.kill / sc_lib.release it), or add a stage that frees "
+        .. "the group: a phraseDriver with loop 0, envAR / envADSR / bufPlayer with "
+        .. "doneAction = sc_lib.done.freeGroup, or a freeWhenSilent stage.")
 end
 
 --- Works out every connection in a stage list: which bus each stage writes,
@@ -942,7 +1004,16 @@ end
 ---   pooled buffer that stage owns and frees with it; a def with a `count` control gets `#table`
 ---   unless you pass one.
 --- - `key`: register the chain under a persistent key, so `set_persistent` / `kill` address the
----   whole chain. A key already running is refused.
+---   whole chain. A key already running is refused. An unkeyed chain with no stage able to free
+---   the group warns once (it would play forever and hold its buses).
+---
+--- **Ending a chain** -- nothing frees one automatically; pick an ending:
+--- - timed: a `phraseDriver` with loop 0 (default), or `envAR`, with `doneAction = sc_lib.done.freeGroup`
+--- - released: `envADSR` with gate = 1 and doneAction = freeGroup, then `sc_lib.release(output, key)`
+---   sends gate 0 to the group: it releases, then frees (needs a `key`)
+--- - sample end: `bufPlayer` with doneAction = freeGroup
+--- - silence: a `freeWhenSilent` stage (frees the group once its inlet is quiet for `time`; lets tails ring out)
+--- - hard: `sc_lib.kill(output, key)` (needs a `key`)
 --- - `group` / `before` / `after` / `action`: where the chain's group lands, as for `spawn`.
 ---   Default: the voice group.
 ---
@@ -991,6 +1062,7 @@ function M.chain(output, cfg)
     -- Wiring, ordering and width checks all live there.
     local plan = resolve_stage_links(stages)
     if not plan then return nil end
+    warn_chain_leak(cfg, stages)
 
     -- A ~sends `to` resolved for every writer before anything is claimed: one
     -- bad destination refuses the whole chain.

@@ -21,8 +21,8 @@ local Sequencer = require("lib.Sequencer")
 ---@type cvgl.Cue
 local cue = {}
 
--- A short phrase, as MIDI note numbers (henon_freq_mode = 1 below reads
--- henonFreq through .midicps) with a hand-shaped amp envelope per note.
+-- A short phrase, as MIDI note numbers (an mtof stage below turns them into
+-- the Hz henonFreq takes) with a hand-shaped amp envelope per note.
 local baseSeq = Sequencer.fromSteps(0.15, {
     { henonFreq = 48, amp = 0.9 },
     { henonFreq = 55, amp = 0.5 },
@@ -85,8 +85,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 { name = "drv", def = "phraseDriver", to = { "henonP", "ampP", "lpP" }, args = { dur = seq:duration() } },
                 -- sc_lib.param takes toXY's {x=, y=} table directly --
                 -- this IS the bridge, not a call into a converter.
-                { name = "henonP", def = "phrase", to = "src.henonFreq",
+                { name = "henonP", def = "phrase", to = "henonMtof",
                   args = { val = sc_lib.param(seq:toXY("henonFreq")) } },
+                { name = "henonMtof", def = "mtof", to = "src.henonFreq" },
                 { name = "ampP", def = "phrase", to = "src.amp",
                   args = { val = sc_lib.param(seq:toXY("amp")) } },
                 -- MIDI-note range, not Hz -- the body runs this through
@@ -98,8 +99,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                   args = {
                     -- Constant off: downSamp = 0 bypasses the downsampler.
                     downSamp = 0,
-                    henon_freq_mode = 1, -- henonFreq read as MIDI notes (.midicps)
-                    doneAction = sc_lib.done.freeGroup,
                 } },
                 { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
                 { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },
@@ -119,13 +118,12 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- reverb send are chain stages.
             local phrase_event = { stages = {
                 { name = "drv", def = "phraseDriver", to = "freqP", args = { dur = 1 } },
-                { name = "freqP", def = "phrase", to = "src.freq",
+                { name = "freqP", def = "phrase", to = "freqMtof",
                   args = { val = sc_lib.param(seq:toXY("midi"), {interp = 0}) } },
+                { name = "freqMtof", def = "mtof", to = "src.freq" },   -- sine's freq is Hz
                 { name = "src", def = "sine", to = { "rend", "wet" },
                   args = {
-                    freq_mode = 1, -- midi
                     amp = 0.5,
-                    doneAction = sc_lib.done.freeGroup,   -- a released gate frees its render/send stages too
                 } },
                 { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
                 { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },

@@ -57,7 +57,6 @@ return {
                     amp = r.score:expression(r.inst, tick.scoreTime),
                     henonFreq = 8000,
                     downSamp = 0,
-                    doneAction = sc_lib.done.freeGroup,
                 },
             },
             {
