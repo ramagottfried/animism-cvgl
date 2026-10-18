@@ -156,7 +156,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
     ( name: \moogVocoder, inChans: 1 ),
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
-    ( name: \distStage, inChans: 2 ),
+    ( name: \distSaturate, inChans: 2 ),
 
     ( name: \reverb, body: \reverbStereo, inChans: 2 ),
     ( name: \lpMoog, inChans: 2 ),

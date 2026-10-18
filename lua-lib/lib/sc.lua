@@ -203,7 +203,7 @@ return M
         group  = "source",
         stages = {
             { name = "src", def = "noiseSynth",   to = "dist", args = { sc_lib.phrase{ dur = 2.0, ... } } },
-            { name = "dist", def = "distStage", args = { sc_lib.phrase{ dur = 0.4, ... } } },
+            { name = "dist", def = "distSaturate", args = { sc_lib.phrase{ dur = 0.4, ... } } },
         },
     })
 
@@ -218,8 +218,8 @@ return M
     sc_lib.chain(output, {
         stages = {
             { name = "src", def = "noiseSynth", to = { "d1", "d2" } },
-            { name = "d1", def = "distStage", args = { ... } },
-            { name = "d2", def = "distStage", args = { ... } },
+            { name = "d1", def = "distSaturate", args = { ... } },
+            { name = "d2", def = "distSaturate", args = { ... } },
         },
     })
 

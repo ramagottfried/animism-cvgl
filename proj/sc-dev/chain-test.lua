@@ -1,7 +1,7 @@
 -- Runtime synth chains, both shapes.
 --
---   c   a SERIES chain: noiseSynth -> distStage -> distStage
---   v   a FAN-OUT:      noiseSynth -> two distStages in parallel
+--   c   a SERIES chain: noiseSynth -> distSaturate -> lpMoog -> distSaturate -> lpMoog
+--   v   a FAN-OUT:      noiseSynth -> two distSaturate -> lpMoog branches in parallel
 --   b   kill whatever is playing, without waiting for it to end itself
 --
 -- What a chain buys over three separate spawns is that it is ONE thing: one
@@ -34,7 +34,7 @@ end
 -- phrase stage per curve, and noiseSynth with the phrases mapped on (each phrase's
 -- `to = "<name>.<control>"`). `srcTo` is where the source's output goes; `drvTo` are
 -- extra stages the source's driver also clocks. noiseSynth writes
--- raw mono and distStage reads stereo, so a sendDup2 stage ("<name>Up") copies
+-- raw mono and distSaturate reads stereo, so a sendDup2 stage ("<name>Up") copies
 -- it onto both channels and is what actually writes to `srcTo`. Nothing else is
 -- written, so with no render stage after it the chain is a true
 -- series insert: you hear the distortion, not the dry source alongside it. Add a
@@ -89,14 +89,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = "d1",
-                    def  = "distStage",
-                    to   = "d2",
+                    def  = "distSaturate",
+                    to   = "d1Lp",
                     args = {
-                        lpFreq = 110,
                         amp    = 1.0,
                     },
                 },
-                { name = "d2LpP", def = "phrase", to = "d2.lpFreq", args = {
+                { name = "d1Lp", def = "lpMoog", to = "d2", args = { midi = 110 } },
+                { name = "d2LpP", def = "phrase", to = "d2Lp.midi", args = {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {130.0, 45.0} },
                 } },
                 { name = "d2AmpP", def = "phrase", to = "d2.amp", args = {
@@ -104,14 +104,15 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = "d2",
-                    def  = "distStage",
-                    to   = { "0->rendL", "1->rendR", "wet" },
+                    def  = "distSaturate",
+                    to   = "d2Lp",
                     args = {
                         drive = 3.0,
                     },
                 },
+                { name = "d2Lp", def = "lpMoog", to = { "0->rendL", "1->rendR", "wet" } },
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
-                -- two renders' pos (rendL/rendR; distStage is stereo, one pan per channel).
+                -- two renders' pos (rendL/rendR; the chain is stereo, one pan per channel).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
                 { name = "rendL", def = "renderHoa3", to = "ambi" },
                 { name = "rendR", def = "renderHoa3", to = "ambi" },
@@ -147,12 +148,12 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 } },
                 {
                     name = name,
-                    def  = "distStage",
-                    to   = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" },
-                    args = {
-                        lpFreq = tone,
-                    },
+                    def  = "distSaturate",
+                    to   = name .. "Lp",
                 },
+                { name = name .. "Lp", def = "lpMoog",
+                  to = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" },
+                  args = { midi = tone } },
                 { name = name .. "RendL", def = "renderHoa3", to = "ambi", args = { pos = deg } },
                 { name = name .. "RendR", def = "renderHoa3", to = "ambi", args = { pos = deg } },
                 { name = name .. "Wet", def = "send2", to = "reverbSend", args = { amp = 0.2 / level } },

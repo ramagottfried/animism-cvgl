@@ -862,8 +862,8 @@ end
 --
 --     stages = {
 --         { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
---         { name = "d1",  def = "distStage" },                      -- both read
---         { name = "d2",  def = "distStage" },                      -- ...one bus
+--         { name = "d1",  def = "distSaturate" },                      -- both read
+--         { name = "d2",  def = "distSaturate" },                      -- ...one bus
 --     }
 --
 -- A `to` list is fan-out; nothing in it is positional. When a writer fans out
@@ -990,8 +990,8 @@ end
 --- ```lua
 --- sc_lib.chain(output, { key = "noise", stages = {
 ---     d.noiseSynth("src", {}, { to = { "d1", "d2" } }),      -- fan-out: one bus, two readers
----     d.distStage("d1", { drive = 4 }, { to = "snd" }),
----     d.distStage("d2", {}, { to = "snd" }),                 -- "snd" hears d1 + d2
+---     d.distSaturate("d1", { drive = 4 }, { to = "snd" }),
+---     d.distSaturate("d2", {}, { to = "snd" }),                 -- "snd" hears d1 + d2
 ---     d.sendDup2("snd", { amp = 0.5 }, { to = "mainPre" }),  -- mono onto the stereo bus
 --- } })
 --- ```

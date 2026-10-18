@@ -999,8 +999,8 @@ local gid, sids = sc_lib.chain(outC, {
     group = "fx",
     stages = {
         { name = "src", def = "noiseSynth", to = "d1" },
-        { name = "d1", def = "distStage", to = "d2" },
-        { name = "d2", def = "distStage" },
+        { name = "d1", def = "distSaturate", to = "d2" },
+        { name = "d2", def = "distSaturate" },
     },
 })
 
@@ -1049,9 +1049,9 @@ local outF = newOut()
 local fanG, fanIds = sc_lib.chain(outF, {
     stages = {
         { name = "src", def = "noiseSynth", to = { "a", "b", "c" } },
-        { name = "a", def = "distStage" },
-        { name = "b", def = "distStage" },
-        { name = "c", def = "distStage" },
+        { name = "a", def = "distSaturate" },
+        { name = "b", def = "distSaturate" },
+        { name = "c", def = "distSaturate" },
     },
 })
 local fanSnew = msgs_of(outF, "/s_new$")
@@ -1072,7 +1072,7 @@ sc_lib.chain(outM, {
     stages = {
         { def = "noiseSynth", to = "d" },
         { def = "noiseSynth", to = "d.in" },
-        { name = "d", def = "distStage" },
+        { name = "d", def = "distSaturate" },
     },
 })
 local mixSnew = msgs_of(outM, "/s_new$")
@@ -1090,8 +1090,8 @@ sc_lib.chain(outO, {
     stages = {
         { def = "noiseSynth", to = { "a", "b" } },
         { def = "noiseSynth", to = { "b", "a" } },
-        { name = "a", def = "distStage" },
-        { name = "b", def = "distStage" },
+        { name = "a", def = "distSaturate" },
+        { name = "b", def = "distSaturate" },
     },
 })
 local oSnew = msgs_of(outO, "/s_new$")
@@ -1127,7 +1127,7 @@ check("...and claims no bus", sc.chain_next, 0)
 -- A stage called "wet" is just a name: checked against ~sends names by exact match.
 sc = chainPool()
 check("a stage named like nothing in ~sends builds", sc_lib.chain(newOut(), {
-    stages = { { def = "noiseSynth", to = "wet" }, { name = "wet", def = "distStage" } } }) ~= nil, true)
+    stages = { { def = "noiseSynth", to = "wet" }, { name = "wet", def = "distSaturate" } } }) ~= nil, true)
 
 -- `in<k>`: a specific input.
 sc = chainPool()
@@ -1232,13 +1232,13 @@ refused("a bus entry with a def is refused", {
 
 -- The caller's stage tables are theirs. A cue that reuses one per frame would
 -- otherwise carry a stale `in` from the previous chain into the next.
-local reused = { name = "r", def = "distStage", args = { dur = 0.5 } }
+local reused = { name = "r", def = "distSaturate", args = { dur = 0.5 } }
 sc = chainPool()
 sc_lib.chain(newOut(), { stages = { { def = "noiseSynth", to = "r" }, reused } })
 check("chain does not write into the caller's args", reused.args["in"], nil)
 local reusedW = { def = "noiseSynth", to = "r2", args = { dur = 0.5 } }
 sc = chainPool()
-sc_lib.chain(newOut(), { stages = { reusedW, { name = "r2", def = "distStage" } } })
+sc_lib.chain(newOut(), { stages = { reusedW, { name = "r2", def = "distSaturate" } } })
 check("...nor `out` into a writer's args", reusedW.args["out"], nil)
 
 -- An exhausted pool must cost nothing at all: no group, no stages, and the
@@ -1264,7 +1264,7 @@ local outY = newOut()
 local halfGid = sc_lib.chain(outY, {
     stages = {
         { def = "noiseSynth", to = "dist" },
-        { name = "dist", def = "distStage",
+        { name = "dist", def = "distSaturate",
           args = { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 1, 0 } }) } },
     },
 })
@@ -1344,7 +1344,7 @@ local outBoth = newOut()
 sc_lib.chain(outBoth, {
     stages = {
         { def = "noiseSynth", to = { "d", "s.freq" } },
-        { name = "d", def = "distStage" },
+        { name = "d", def = "distSaturate" },
         { name = "s", def = "sine" },
     },
 })
