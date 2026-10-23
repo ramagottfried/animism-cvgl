@@ -104,6 +104,10 @@ folder, (2) project folder's `../..` (repo root for `proj/<name>`), (3) `$ANIMIS
 `lua-lib/...` finds the repo's source lua-lib for external projects), (4) cwd (`build/`). Steps 3 and 4
 print a `[ConfigLoader]` line when they resolve a path.
 
+`bin/animism-dev <project-name|folder>` opens the tmux workspace (nvim + claude in the project
+folder, an app strip in the repo) for a project, resolved the same way; `bin/` is for typed
+commands and is meant to be on `PATH`.
+
 Not done: a compile-time default (target_compile_definitions ANIMISM_SOURCE_DIR="${PROJECT_SOURCE_DIR}" on lua_core and lua_cli) so rebasePath finds the repo even when the binary is run directly without the launcher. Skipped because the launcher is the entry point and sets ANIMISM_ROOT.
 
 Hardware discovery (device IDs/names change across machines/reboots — always re-probe rather than guessing):

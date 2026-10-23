@@ -8,6 +8,18 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-23 — `bin/animism-dev`: the tmux workspace for any project
+
+`bin/animism-dev <project-name|folder>` opens (or reattaches to) the nvim / claude / app-strip
+tmux layout for a project, resolving the argument like `launch_animism.sh` (a bare name is
+`proj/<name>`, a path is a project folder anywhere on disk). The session is named after the
+project folder. It generalizes the per-project `dev.sh` that lived in one external project.
+
+`bin/` holds only commands meant to be typed, so it can go on `PATH`
+(`export PATH="$HOME/Documents/dev/animism-cvgl/bin:$PATH"`); `scripts/` stays build internals.
+
+---
+
 ## 2026-10-15 — `sc_lib.bus` for a chain's named buses
 
 A chain's `{ bus = }` entry had no constructor beside the `d.<def>` ones, so a stage list mixed

@@ -1,0 +1,88 @@
+#!/bin/bash
+# Open (or reattach to) the tmux workspace for an animism project.
+#
+#   animism-dev svg-score-player                # proj/<name> in this repo
+#   animism-dev ~/Documents/tzara-spaces-falling # a project folder anywhere on disk
+#   animism-dev .                                # the current folder
+#
+# The argument resolves like launch_animism.sh's: a bare name is proj/<name>, an
+# argument containing '/' (or naming an existing folder) is a path. One session per
+# project, named after its folder, so several can be open at once.
+#
+#   ┌───────────────────────┬───────────────────────┐
+#   │                       │                       │
+#   │  nvim (project)       │  claude               │
+#   │                       │  (project)            │
+#   ├───────────────────────┤                       │
+#   │ app (animism)         │                       │
+#   └───────────────────────┴───────────────────────┘
+#
+# Panes only open in the right folders; nothing is started except nvim.
+# SC runs inside nvim (scnvim, Space s b boots the project); Space a b launches the app
+# from nvim's cwd, which is the project folder.
+# Ctrl+b a minimizes/expands the app strip, Ctrl+b t hides/shows the claude pane (~/.config/tmux/toggle-*.sh;
+# nvim's Space a m / Space t m run the same scripts).
+
+ANIMISM_DIR="$( cd "$( dirname "$(readlink -f "${BASH_SOURCE[0]}")" )/.." && pwd )"
+
+if [ $# -ne 1 ]; then
+    echo "Usage: $(basename "$0") <project-name|folder>"
+    echo "Projects in proj/:"
+    ls "$ANIMISM_DIR/proj"
+    exit 1
+fi
+
+if [[ "$1" == */* || -d "$1" ]]; then
+    PROJ_DIR="$1"
+else
+    PROJ_DIR="$ANIMISM_DIR/proj/$1"
+fi
+if [ ! -d "$PROJ_DIR" ]; then
+    echo "Error: Project directory not found: $PROJ_DIR"
+    echo "Projects in proj/:"
+    ls "$ANIMISM_DIR/proj"
+    exit 1
+fi
+PROJ_DIR="$(cd "$PROJ_DIR" && pwd)"
+
+# tmux reads '.' and ':' in a target as window/pane separators
+SESSION="$(basename "$PROJ_DIR" | tr '.:' '__')"
+
+if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+    # Create at the real terminal size; a detached session defaults to 80x24 and the
+    # percentage splits below would be computed against that, then stretched unevenly.
+    NVIM_PANE=$(tmux new-session -d -s "$SESSION" -c "$PROJ_DIR" -n main \
+        -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}')
+    tmux send-keys -t "$NVIM_PANE" "nvim -c 'Neotree show'" C-m
+
+    # Right ~third: claude, full height (85 of 239 cols on the usual terminal)
+    SIDE_PANE=$(tmux split-window -h -t "$NVIM_PANE" -c "$PROJ_DIR" -l 36% -P -F '#{pane_id}')
+
+    # Under nvim: app launcher
+    APP_PANE=$(tmux split-window -v -t "$NVIM_PANE" -c "$ANIMISM_DIR" -l 15% -P -F '#{pane_id}')
+
+    # Tell the Ctrl+b a / Ctrl+b t toggles which panes are the strip and the side pane
+    tmux set-option -w -t "=$SESSION:main" @strip "$APP_PANE"
+    tmux set-option -w -t "=$SESSION:main" @side "$SIDE_PANE"
+
+    # Start with the cursor in nvim
+    tmux select-pane -t "$NVIM_PANE"
+fi
+
+# Status bar for this session only: per-pane CPU instead of the clock (~/.tmux.conf keeps the global one)
+tmux set-option -t "=$SESSION" status-interval 2
+tmux set-option -t "=$SESSION" status-right-length 120
+tmux set-option -t "=$SESSION" status-right "#($HOME/.config/tmux/tmux-cpu.sh $SESSION)"  # prefix chip is on the left
+# Two-line status: a rule on top that joins the pane borders (tmux-rule.sh), the usual bar below;
+# the command prompt and messages go on the bar (line 1), not over the rule
+tmux set-option -t "=$SESSION" status 2
+tmux set-option -t "=$SESSION" 'status-format[1]' "$(tmux show -gv 'status-format[0]')"
+tmux set-option -t "=$SESSION" 'status-format[0]' "#($HOME/.config/tmux/tmux-rule.sh $SESSION)"
+tmux set-option -t "=$SESSION" message-line 1
+
+# Attach, or switch if we're already inside tmux
+if [ -n "$TMUX" ]; then
+    tmux switch-client -t "=$SESSION"
+else
+    tmux attach-session -t "=$SESSION"
+fi
