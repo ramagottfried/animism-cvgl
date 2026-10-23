@@ -109,31 +109,21 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 ~groups      = [ \hwIn, \source -> 1500, \fx, \decode, \master, \hwOut ]; //1500 is default group ID
 
 
-// EVERY SYNTHDEF THIS PIECE RUNS -- one entry per INSTANCE, not per file.
+// SYNTHDEFS THAT DIFFER FROM A BODY'S DEFAULTS -- one entry per INSTANCE.
+// Every other body in synths/ is preloaded under its own name from its
+// ~synthDefaults (~preloadAllSynthDefs), so a cue can spawn it without an entry.
 //
 //   name     what the compiled SynthDef is called: what a cue spawns, what a
 //            ~nodes entry starts.
-//   def      which body in synths/ to compile, when it differs from `name`.
+//   body     which body in synths/ to compile, when it differs from `name`.
 //            \mainComp and \monComp are one file at two widths.
 //   inChans  how wide this instance reads. A number, or a function when the
 //            width comes from a helper that does not exist yet up here.
-//            Absent for a source, whose body ignores it.
-//   (other)  the keys the body lists in its `~synthBuildKeys`: a pan body takes
-//            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode),
+//   (other)  the build keys the body lists in its ~synthDefaults: a pan body takes
+//            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode).
 //            Anything else throws. (A pan body also takes the creation-time
 //            arg `\gainsMode`, 1 = output the gains themselves; not an entry key.)
 ~synthDefs = [
-    // phrase-chain stages: a clock and one curve per param, mapped onto a
-    // later stage's control (sc_lib.chain to = "stage.control")
-    ( name: \phraseDriver ),
-    ( name: \phrase ),
-
-    ( name: \noiseSynth ),
-    ( name: \pinkNoise ),
-    ( name: \sineSlider ),
-    ( name: \sine ),
-    ( name: \bufPlayer ),
-
     // granubuf does not place itself: it READS its per-grain gains on its input
     // bus, so its inChans is also its output width (16, order 3). The gains
     // come from \renderHoa3 spawned with `\gainsMode, 1` (it encodes a
@@ -141,19 +131,6 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
     // chains pan -> granubuf, writes it with `to: \ambi` and taps harmonics 0..3
     // for the B-format reverb.
     ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
-
-        // pitchAutoTune reads one voice (mono in, mono out). Its body is composed from the
-    // cores of the five below, and loadBodies loads only what ~synthDefs names,
-    // so they are listed too -- each is also usable as a node of its own.
-    ( name: \pitchAutoTune, inChans: 1 ),
-    ( name: \pitchTrack, inChans: 1 ),
-    ( name: \pitchQuantize, inChans: 6 ),       // pitchTrack's analysis width
-    ( name: \pitchQuantizeBuf, inChans: 6 ),    // same, offering its scale buffer's number
-    ( name: \bufTap, inChans: 1 ),              // one frame of the buffer whose number it reads
-    ( name: \sawChord ),
-    ( name: \sawtooth ),
-    ( name: \fftCrossSynth, inChans: 1 ),  // two 1-wide inputs: voice, harm
-    ( name: \moogVocoder, inChans: 1 ),
 
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width

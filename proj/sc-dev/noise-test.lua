@@ -1,6 +1,7 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -31,21 +32,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- reverb send are chain stages. The driver's dur ends the chain (and
                 -- its render stage).
                 local noise_event = { stages = {
-                    { name = "drv", def = "phraseDriver", to = { "ampP", "henonP", "lpP" }, args = { dur = 1 } },
-                    { name = "ampP", def = "phrase", to = "src.amp",
-                      args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } } },
+                    d.phraseDriver("drv", { dur = 1 }, { to = { "ampP", "henonP", "lpP" } }),
+                    d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } }, { to = "src.amp" }),
                     -- MIDI notes; henonFreq is Hz, hence the mtof stage
-                    { name = "henonP", def = "phrase", to = "henonMtof",
-                      args = { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } } },
-                    { name = "henonMtof", def = "mtof", to = "src.henonFreq" },
-                    { name = "lpP", def = "phrase", to = "src.lpFreq",
-                      args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } } },
-                    { name = "src", def = "noiseSynth", to = { "rend", "wet" },
-                      args = {
+                    d.phrase("henonP", { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } }, { to = "henonMtof" }),
+                    d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
+                    d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } }, { to = "src.lpFreq" }),
+                    d.noiseSynth("src", {
                         downSamp = 10000,
-                    } },
-                    { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
-                    { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },
+                    }, { to = { "rend", "wet" } }),
+                    d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
+                    d.sendDup2("wet", { amp = 0.2 }, { to = "reverbSend" }),
                 } }
                 sc_lib.chain(outputBundle, noise_event)
             end

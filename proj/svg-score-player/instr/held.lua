@@ -34,6 +34,7 @@
 --   left alone rather than a stale id being freed under a new synth.
 
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 return {
     dyn = { niente = 0, ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0, sfz = 1.0 },
@@ -49,21 +50,13 @@ return {
         -- Both controls are plain, so there is no phrase stage and no driver: a held
         -- voice ends only when `off` frees the group.
         v.data.node = sc_lib.chain(tick.output, { key = r.key, stages = {
-            {
-                name = "src", def = "noiseSynth",
-                to = "rend",
-                args = {
-                    lpFreq = 40 + 60 * (r.score:curve(r.inst, "env", tick.scoreTime) or 0.5),
-                    amp = r.score:expression(r.inst, tick.scoreTime),
-                    henonFreq = 8000,
-                    downSamp = 0,
-                },
-            },
-            {
-                name = "rend", def = "renderHoa3",
-                to = "ambi",
-                args = { pos = 0 },
-            },
+            d.noiseSynth("src", {
+                lpFreq = 40 + 60 * (r.score:curve(r.inst, "env", tick.scoreTime) or 0.5),
+                amp = r.score:expression(r.inst, tick.scoreTime),
+                henonFreq = 8000,
+                downSamp = 0,
+            }, { to = "rend" }),
+            d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
         } })
     end,
 

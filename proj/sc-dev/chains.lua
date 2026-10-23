@@ -1,4 +1,4 @@
--- File: proj/svg-score-player/chains.lua
+-- File: proj/sc-dev/chains.lua
 --
 -- Two chain setups to copy from, one per key. Each key toggles: the chain is
 -- KEYED, so a second press frees its group (both stages at once).
@@ -21,6 +21,7 @@
 -- Both are plain controls with no driver, so the chains live until killed.
 package.loaded["lib.sc"] = nil -- dev: reload with the cue
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 local tbl = require("lib.table")
 
 ---@type cvgl.Cue
@@ -28,23 +29,15 @@ local cue = {}
 
 local function granubuf(output)
     return sc_lib.chain(output, { key = "granuEx", stages = {
-        {
-            name = "pan", def = "renderHoa3",
-            to = "src",
-            args = { pos = 45, gainsMode = 1 },
-        },
-        {
-            name = "src", def = "granubuf",
-            to = "ambi",
-            args = {
+        d.renderHoa3("pan", { pos = 45, gainsMode = 1 }, { to = "src" }),
+        d.granubuf("src", {
                 buf = sc:getSampleBufferIdByName("cowbell"),
                 trigRate = 0.05,   -- seconds between grains
                 overlap = 4,       -- grain length = overlap * trigRate
                 rate = 0.5,
                 pos = 0.1,         -- 0..1 into the buffer
                 amp = 0.5,
-            },
-        },
+            }, { to = "ambi" }),
     } })
 end
 
@@ -52,21 +45,14 @@ local function autoTune(output)
     local scale = { 0, 2.04, 3.86, 4.98, 7.02, 9, 10.88 }   -- semitones above baseMIDI
     local chord = { 0, 2, 4 }       -- scale degrees from the sung note, one per tap
     return sc_lib.chain(output, { key = "autoTuneEx", stages = {
-        {
-            name = "voice", def = "bufPlayer",
-            to = { "track", "xsynth", "vocoder", "directOut"},
-            args = {
+        d.bufPlayer("voice", {
                 bufNum = sc:getSampleBufferIdByName("GazzillionEar"), --bsn_tele_44, GazzillionEar
                 loop = 1,
 --                reTrigHz = 2,
-            },
-        },
-        { name = "directOut", def = "send1", to = "xpan", args = { amp = 0.0 } },
-        { name = "track", def = "pitchTrack", to = "quant" },
-        {
-            name = "quant", def = "pitchQuantizeBuf",
-            to = { "tap1", "tap2", "tap3" },
-            args = {
+            }, { to = { "track", "xsynth", "vocoder", "directOut"} }),
+        d.send1("directOut", { amp = 0.0 }, { to = "xpan" }),
+        d.pitchTrack("track", {}, { to = "quant" }),
+        d.pitchQuantizeBuf("quant", {
                 baseMIDI = 45,
                 shift = 0,       -- semitones added to the sung pitch before it is quantized to the scale
                 inBuf = tbl.concat(scale, chord),
@@ -75,27 +61,26 @@ local function autoTune(output)
                 -- where the chord's notes are written, in Hz, every block. A table
                 -- claims a pooled buffer, like envBuf; its contents are filler.
                 notesBuf = { 0 },
-            },
-        },
+            }, { to = { "tap1", "tap2", "tap3" } }),
         -- Three taps, each reading ONE note of quant's notesBuf: quant's output is
         -- that buffer's number, so quant's `to` listing the tap is all a tap needs. `index` is
         -- which chord note (0 = the first degree); fractional glides between them.
-        { name = "tap1", def = "bufTap", to = "saw1.freq", args = { index = 0 } },
-        { name = "tap2", def = "bufTap", to = "saw2.freq", args = { index = 1 } },
-        { name = "tap3", def = "bufTap", to = "saw3.freq", args = { index = 2 } },
+        d.bufTap("tap1", { index = 0 }, { to = "saw1.freq" }),
+        d.bufTap("tap2", { index = 1 }, { to = "saw2.freq" }),
+        d.bufTap("tap3", { index = 2 }, { to = "saw3.freq" }),
         -- Three voices, one note each, `freq` MAPPED onto its tap (the tap's
         -- `to = "sawN.freq"`). Any def with a `freq` will do. All three have
         -- `to = "harm"`, a named chain bus: they sum onto it, and no stage owns it.
         -- Its own `to` (the `{ bus = "harm" }` entry below) feeds the second input
         -- of the cross synth and the vocoder.
-        { name = "saw1", def = "sawtooth", to = "harm", args = { amp = 1, freqLag = 0.01 },},
-        { name = "saw2", def = "sawtooth", to = "harm", args = { amp = 1 } },
-        { name = "saw3", def = "sawtooth", to = "harm", args = { amp = 0.5 } },
-        { bus = "harm", to = { "xsynth.in2", "vocoder.in2" } },
-        { name = "xsynth", def = "fftCrossSynth", to = "xpan", args = { amp = 1 } },
-        { name = "vocoder", def = "moogVocoder", to = "vpan", args = { amp = 0.5 } },
-        { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
-        { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
+        d.sawtooth("saw1", { amp = 1, freqLag = 0.01 }, { to = "harm" }),
+        d.sawtooth("saw2", { amp = 1 }, { to = "harm" }),
+        d.sawtooth("saw3", { amp = 0.5 }, { to = "harm" }),
+        sc_lib.bus("harm", { to = { "xsynth.in2", "vocoder.in2" } }),
+        d.fftCrossSynth("xsynth", { amp = 1 }, { to = "xpan" }),
+        d.moogVocoder("vocoder", { amp = 0.5 }, { to = "vpan" }),
+        d.renderHoa3("xpan", { pos = -45 }, { to = "ambi" }),
+        d.renderHoa3("vpan", { pos = 45 }, { to = "ambi" }),
     } })
 end
 

@@ -3,6 +3,7 @@
 -- Noise-synth instrument for a curve-only stave: r.curves.env is the drawn
 -- filter shape, ranged into noiseSynth's lpFreq (MIDI) before spawning.
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 return {
     dyn = { niente = 0, ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0, sfz = 1.0 },
@@ -18,31 +19,16 @@ return {
         -- The clock, then (where a curve is drawn) one phrase stage for lpFreq, then the
         -- source and its render onto the 3rd-order bus. freeGroup: when the driver's
         -- dur runs out it takes the render with it; it is also what a released gate does.
-        local stages = { 
-            { name = "drv", def = "phraseDriver", to = lp and "lpFreqP" or nil, args = { dur = r.dur } } 
+        local stages = {
+            d.phraseDriver("drv", { dur = r.dur }, { to = lp and "lpFreqP" or nil }),
         }
-        if lp then 
-            stages[#stages + 1] = { 
-                name = "lpFreqP", def = "phrase", to = "src.lpFreq", args = { val = lp } 
-            } 
+        if lp then
+            stages[#stages + 1] = d.phrase("lpFreqP", { val = lp }, { to = "src.lpFreq" })
         end
-
-        stages[#stages + 1] = { 
-            name = "src", def = "noiseSynth", 
-            to = "rend",
-            -- henonFreq/downSamp have no default of their own (0 = a
-            -- frozen generator); downSamp 0 is "bypass".
-            args = { 
-                amp = 0.6, 
-                henonFreq = 8000, 
-                downSamp = 0,
-            }
-        }
-        stages[#stages + 1] = { 
-            name = "rend", def = "renderHoa3", 
-            to = "ambi", 
-            args = { pos = 0 } 
-        }
+        -- henonFreq/downSamp have no default of their own (0 = a
+        -- frozen generator); downSamp 0 is "bypass".
+        stages[#stages + 1] = d.noiseSynth("src", { amp = 0.6, henonFreq = 8000, downSamp = 0 }, { to = "rend" })
+        stages[#stages + 1] = d.renderHoa3("rend", { pos = 0 }, { to = "ambi" })
         v.data.node = sc_lib.chain(tick.output, { stages = stages })
     end,
     -- off: the default releases a persistent voice by r.key; a one-shot ends itself.

@@ -4,6 +4,7 @@
 -- §1.6 -- a real body is SC-repo work). freq is the note's pitch function (flat, or the
 -- drawn gliss); amp is the drawn dynamics/hairpin level (cb carries no breath curve).
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 return {
     dyn = { niente = 0, ppp = 0.05, pp = 0.1, p = 0.2, subp = 0.25, mp = 0.35, mf = 0.5, f = 0.7, ff = 0.85, fff = 1.0, sfz = 1.0 },
@@ -17,32 +18,13 @@ return {
         -- The driver is one-shot, so at the end of dur it frees the whole group
         -- (doneAction 14 by default), render and send stages included.
         v.data.node = sc_lib.chain(tick.output, { stages = {
-            { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = r.dur } },
-            {
-                name = "freqP", def = "phrase",
-                to = "freqMtof",
-                args = { val = sc_lib.param(r.pitch) },   -- flat midi, or the drawn gliss
-            },
-            { name = "freqMtof", def = "mtof", to = "src.freq" },   -- sine's freq is Hz
-            {
-                name = "ampP", def = "phrase",
-                to = "src.amp",
-                args = { val = sc_lib.param(r.curves.breath or r.expr) },
-            },
-            {
-                name = "src", def = "sine",
-                to = { "rend", "wet" },
-            },
-            {
-                name = "rend", def = "renderHoa3",
-                to = "ambi",
-                args = { pos = 0 },
-            },
-            {
-                name = "wet", def = "sendDup2",
-                to = "reverbSend",
-                args = { amp = 0.1 },
-            },
+            d.phraseDriver("drv", { dur = r.dur }, { to = { "freqP", "ampP" } }),
+            d.phrase("freqP", { val = sc_lib.param(r.pitch) }, { to = "freqMtof" }),   -- flat midi, or the drawn gliss
+            d.mtof("freqMtof", {}, { to = "src.freq" }),   -- sine's freq is Hz
+            d.phrase("ampP", { val = sc_lib.param(r.curves.breath or r.expr) }, { to = "src.amp" }),
+            d.sine("src", {}, { to = { "rend", "wet" } }),
+            d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
+            d.sendDup2("wet", { amp = 0.1 }, { to = "reverbSend" }),
         } })
     end,
     -- off: the default releases a persistent voice by r.key; a one-shot ends itself.

@@ -35,6 +35,7 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 ---@type cvgl.Cue
 local cue = {}
@@ -58,30 +59,26 @@ local function burst(output, azim, dry, wet)
     if dry > 0 then srcTo[#srcTo + 1] = "rend" end
     if wet > 0 then srcTo[#srcTo + 1] = "enc1" end
     local stages = {
-        { name = "drv", def = "phraseDriver", to = { "ampP", "henonP", "lpP" }, args = { dur = 2.5 } },
+        d.phraseDriver("drv", { dur = 2.5 }, { to = { "ampP", "henonP", "lpP" } }),
         -- short attack, long decay: the tail is the thing being
         -- listened to, so the source must get out of its way
-        { name = "ampP", def = "phrase", to = "src.amp",
-          args = { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } } },
+        d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } }, { to = "src.amp" }),
         -- MIDI notes; henonFreq is Hz, hence the mtof stage
-        { name = "henonP", def = "phrase", to = "henonMtof",
-          args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } } },
-        { name = "henonMtof", def = "mtof", to = "src.henonFreq" },
-        { name = "lpP", def = "phrase", to = "src.lpFreq",
-          args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } } },
-        { name = "src", def = "noiseSynth", to = srcTo,
-          args = {
+        d.phrase("henonP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } }, { to = "henonMtof" }),
+        d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
+        d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } }, { to = "src.lpFreq" }),
+        d.noiseSynth("src", {
             downSamp = 12000,
-        } },
+        }, { to = srcTo }),
     }
     -- DEGREES, 0 ahead, positive clockwise (90 is RIGHT)
     if dry > 0 then
-        stages[#stages + 1] = { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = azim } }
+        stages[#stages + 1] = d.renderHoa3("rend", { pos = azim }, { to = "ambi" })
     end
     if wet > 0 then
-        stages[#stages + 1] = { def = "renderHoa1", name = "enc1", to = "wet", args = { pos = azim } }
+        stages[#stages + 1] = d.renderHoa1("enc1", { pos = azim }, { to = "wet" })
         -- wet / scale: the send reads a source already multiplied by dry
-        stages[#stages + 1] = { name = "wet", def = "send4", to = "bRev", args = { amp = wet / scale } }
+        stages[#stages + 1] = d.send4("wet", { amp = wet / scale }, { to = "bRev" })
     end
     local ev = { stages = stages }
     sc_lib.chain(output, ev)
@@ -123,21 +120,20 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- The swept position is a phrase stage mapped onto renderHoa1's pos;
         -- wet only, so no ambi render and the source amp is left alone.
         local ev = { stages = {
-            { name = "drv",  def = "phraseDriver", to = { "panP", "ampP" }, args = { dur = 8.0 } },
-            { name = "panP", def = "phrase", to = "enc1.pos", args = {
+            d.phraseDriver("drv", { dur = 8.0 }, { to = { "panP", "ampP" } }),
+            d.phrase("panP", {
                 val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 360.0} },
-            } },
-            { name = "ampP", def = "phrase", to = "src.amp", args = {
+            }, { to = "enc1.pos" }),
+            d.phrase("ampP", {
                 val = sc_lib.param{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} },
-            } },
-            { name = "src", def = "noiseSynth", to = "enc1",
-              args = {
+            }, { to = "src.amp" }),
+            d.noiseSynth("src", {
                 henonFreq = 830.61,  -- was MIDI 80
                 lpFreq = 100.0,
                 downSamp = 12000,
-            } },
-            { def = "renderHoa1", name = "enc1", to = "wet" },
-            { name = "wet", def = "send4", to = "bRev", args = { amp = WET } },
+            }, { to = "enc1" }),
+            d.renderHoa1("enc1", {}, { to = "wet" }),
+            d.send4("wet", { amp = WET }, { to = "bRev" }),
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "sweep 0 -> 360, wet only, 8s")
@@ -149,20 +145,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- a send4 stage (to = "bRev") reads the first four channels of granubuf's 16 (the order-1
         -- prefix) straight off "src" (src.to = "wet"); no dry render, so wet only.
         local ev = { stages = {
-            { name = "drv", def = "phraseDriver", to = { "posP", "panP" }, args = { dur = 4.0 } },
-            { name = "posP", def = "phrase", to = "src.pos",
-              args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } } },
-            { name = "panP", def = "phrase", to = "pan.pos",
-              args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } } },
-            { name = "pan", def = "renderHoa3", to = "src", args = { gainsMode = 1 } },
-            { name = "src", def = "granubuf", to = "wet",
-              args = {
+            d.phraseDriver("drv", { dur = 4.0 }, { to = { "posP", "panP" } }),
+            d.phrase("posP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } }, { to = "src.pos" }),
+            d.phrase("panP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } }, { to = "pan.pos" }),
+            d.renderHoa3("pan", { gainsMode = 1 }, { to = "src" }),
+            d.granubuf("src", {
                 trigRate = 0.02,
                 dur      = 0.12,
                 rate     = 1.0,
                 amp      = 0.5,
-            } },
-            { name = "wet", def = "send4", to = "bRev", args = { amp = WET } },
+            }, { to = "wet" }),
+            d.send4("wet", { amp = WET }, { to = "bRev" }),
         } }
         sc_lib.chain(outputBundle, ev)
         printc("cyan", "granubuf, wet only -- needs a buf/envBuf set to be audible")

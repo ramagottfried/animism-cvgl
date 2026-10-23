@@ -14,6 +14,7 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 package.loaded["lib.Sequencer"] = nil 
 local Sequencer = require("lib.Sequencer")
@@ -82,26 +83,22 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- chain stages. The driver's dur ends the phrase and, with it, the group;
             -- freeGroup on the source does the same for a released gate.
             local phrase_event = { stages = {
-                { name = "drv", def = "phraseDriver", to = { "henonP", "ampP", "lpP" }, args = { dur = seq:duration() } },
+                d.phraseDriver("drv", { dur = seq:duration() }, { to = { "henonP", "ampP", "lpP" } }),
                 -- sc_lib.param takes toXY's {x=, y=} table directly --
                 -- this IS the bridge, not a call into a converter.
-                { name = "henonP", def = "phrase", to = "henonMtof",
-                  args = { val = sc_lib.param(seq:toXY("henonFreq")) } },
-                { name = "henonMtof", def = "mtof", to = "src.henonFreq" },
-                { name = "ampP", def = "phrase", to = "src.amp",
-                  args = { val = sc_lib.param(seq:toXY("amp")) } },
+                d.phrase("henonP", { val = sc_lib.param(seq:toXY("henonFreq")) }, { to = "henonMtof" }),
+                d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
+                d.phrase("ampP", { val = sc_lib.param(seq:toXY("amp")) }, { to = "src.amp" }),
                 -- MIDI-note range, not Hz -- the body runs this through
                 -- .midicps unconditionally (noiseSynth.scd), same units
                 -- noise-test.lua's own lpFreq envelope uses.
-                { name = "lpP", def = "phrase", to = "src.lpFreq",
-                  args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {96, 55} } } },
-                { name = "src", def = "noiseSynth", to = { "rend", "wet" },
-                  args = {
+                d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {96, 55} } }, { to = "src.lpFreq" }),
+                d.noiseSynth("src", {
                     -- Constant off: downSamp = 0 bypasses the downsampler.
                     downSamp = 0,
-                } },
-                { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
-                { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },
+                }, { to = { "rend", "wet" } }),
+                d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
+                d.sendDup2("wet", { amp = 0.2 }, { to = "reverbSend" }),
             } }
             sc_lib.chain(outputBundle, phrase_event)
         end
@@ -117,16 +114,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- sine is raw mono: placement (pos 0, the old pan) and the
             -- reverb send are chain stages.
             local phrase_event = { stages = {
-                { name = "drv", def = "phraseDriver", to = "freqP", args = { dur = 1 } },
-                { name = "freqP", def = "phrase", to = "freqMtof",
-                  args = { val = sc_lib.param(seq:toXY("midi"), {interp = 0}) } },
-                { name = "freqMtof", def = "mtof", to = "src.freq" },   -- sine's freq is Hz
-                { name = "src", def = "sine", to = { "rend", "wet" },
-                  args = {
+                d.phraseDriver("drv", { dur = 1 }, { to = "freqP" }),
+                d.phrase("freqP", { val = sc_lib.param(seq:toXY("midi"), {interp = 0}) }, { to = "freqMtof" }),
+                d.mtof("freqMtof", {}, { to = "src.freq" }),   -- sine's freq is Hz
+                d.sine("src", {
                     amp = 0.5,
-                } },
-                { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
-                { name = "wet", def = "sendDup2", to = "reverbSend", args = { amp = 0.2 } },
+                }, { to = { "rend", "wet" } }),
+                d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
+                d.sendDup2("wet", { amp = 0.2 }, { to = "reverbSend" }),
             } }
             sc_lib.chain(outputBundle, phrase_event)
             --sc_lib.describe(phrase_event)

@@ -12,9 +12,8 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
--- d.<def>(args, { name, to }) builds the same { def = ..., args = ... } stage
--- table as a literal, with autocompletion for def names and args (the "wet"
--- stage below is written this way; the rest stay literals).
+-- d.<def>(name, args, { to }) builds the same { def = ..., name = ..., args = ... }
+-- stage table as a literal, with autocompletion for def names and args.
 local d = require("lib.sc.defs")
 
 ---@type cvgl.Cue
@@ -46,25 +45,16 @@ local function noise_source(name, srcTo, drvTo)
     local drvTargets = { "srcAmpP", "srcHenonP", "srcLpP" }
     for _, t in ipairs(drvTo) do drvTargets[#drvTargets + 1] = t end
     return {
-        { name = "srcDrv", def = "phraseDriver", to = drvTargets,
-          args = { dur = 2.0, doneAction = sc_lib.done.none } },
-        { name = "srcAmpP", def = "phrase", to = name .. ".amp",
-          args = { val = sc_lib.param{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} } } },
+        d.phraseDriver("srcDrv", { dur = 2.0, doneAction = sc_lib.done.none }, { to = drvTargets }),
+        d.phrase("srcAmpP", { val = sc_lib.param{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} } }, { to = name .. ".amp" }),
         -- the phrase is MIDI notes; henonFreq is Hz, so an mtof stage sits between
-        { name = "srcHenonP", def = "phrase", to = name .. "Mtof",
-          args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} } } },
-        { name = name .. "Mtof", def = "mtof", to = name .. ".henonFreq" },
-        { name = "srcLpP", def = "phrase", to = name .. ".lpFreq",
-          args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {120.0, 60.0} } } },
-        {
-            name = name,
-            def  = "noiseSynth",
-            to   = name .. "Up",
-            args = {
+        d.phrase("srcHenonP", { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} } }, { to = name .. "Mtof" }),
+        d.mtof(name .. "Mtof", {}, { to = name .. ".henonFreq" }),
+        d.phrase("srcLpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {120.0, 60.0} } }, { to = name .. ".lpFreq" }),
+        d.noiseSynth(name, {
                 downSamp = 8000,
-            },
-        },
-        { name = name .. "Up", def = "sendDup2", to = srcTo, args = { amp = 1.0 } },
+            }, { to = name .. "Up" }),
+        d.sendDup2(name .. "Up", { amp = 1.0 }, { to = srcTo }),
     }
 end
 
@@ -78,44 +68,30 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         --
         -- `drv` (2.2 s) is the chain's clock and, being the longest, the one that
         -- ends it: d2 outlives the 2.0 s source and rings on.
-        local stages = { { name = "drv", def = "phraseDriver", to = { "panP", "d2LpP", "d2AmpP" }, args = { dur = 2.2 } } }
+        local stages = { d.phraseDriver("drv", { dur = 2.2 }, { to = { "panP", "d2LpP", "d2AmpP" } }) }
         for _, st in ipairs(noise_source("src", "d1", { "d1DriveP" })) do stages[#stages + 1] = st end
         local rest = {
-                { name = "panP", def = "phrase", to = { "rendL.pos", "rendR.pos" }, args = {
+                d.phrase("panP", {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {-40.0, 40.0} },
-                } },
-                { name = "d1DriveP", def = "phrase", to = "d1.drive", args = {
+                }, { to = { "rendL.pos", "rendR.pos" } }),
+                d.phrase("d1DriveP", {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 40.0} },
-                } },
-                {
-                    name = "d1",
-                    def  = "distSaturate",
-                    to   = "d1Lp",
-                    args = {
-                        amp    = 1.0,
-                    },
-                },
-                { name = "d1Lp", def = "lpMoog", to = "d2", args = { midi = 110 } },
-                { name = "d2LpP", def = "phrase", to = "d2Lp.midi", args = {
+                }, { to = "d1.drive" }),
+                d.distSaturate("d1", { amp = 1.0 }, { to = "d1Lp" }),
+                d.lpMoog("d1Lp", { midi = 110 }, { to = "d2" }),
+                d.phrase("d2LpP", {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {130.0, 45.0} },
-                } },
-                { name = "d2AmpP", def = "phrase", to = "d2.amp", args = {
+                }, { to = "d2Lp.midi" }),
+                d.phrase("d2AmpP", {
                     val = sc_lib.param{ x = {0.0, 0.8, 1.0}, y = {1.0, 0.8, 0.0} },
-                } },
-                {
-                    name = "d2",
-                    def  = "distSaturate",
-                    to   = "d2Lp",
-                    args = {
-                        drive = 3.0,
-                    },
-                },
-                { name = "d2Lp", def = "lpMoog", to = { "0->rendL", "1->rendR", "wet" } },
+                }, { to = "d2.amp" }),
+                d.distSaturate("d2", { drive = 3.0 }, { to = "d2Lp" }),
+                d.lpMoog("d2Lp", {}, { to = { "0->rendL", "1->rendR", "wet" } }),
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
                 -- two renders' pos (rendL/rendR; the chain is stereo, one pan per channel).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
-                { name = "rendL", def = "renderHoa3", to = "ambi" },
-                { name = "rendR", def = "renderHoa3", to = "ambi" },
+                d.renderHoa3("rendL", {}, { to = "ambi" }),
+                d.renderHoa3("rendR", {}, { to = "ambi" }),
                 d.send2("wet", { amp = 0.25 }, { to = "reverbSend" }),
         }
         for _, st in ipairs(rest) do stages[#stages + 1] = st end
@@ -140,28 +116,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- keep the wet level at 0.2.
         local function branch(name, deg, tone, level)
             return {
-                { name = name .. "DriveP", def = "phrase", to = name .. ".drive", args = {
+                d.phrase(name .. "DriveP", {
                     val = sc_lib.param{ x = {0.0, 1.0}, y = {2.0, 25.0} },
-                } },
-                { name = name .. "AmpP", def = "phrase", to = name .. ".amp", args = {
+                }, { to = name .. ".drive" }),
+                d.phrase(name .. "AmpP", {
                     val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, level, 0.0} },
-                } },
-                {
-                    name = name,
-                    def  = "distSaturate",
-                    to   = name .. "Lp",
-                },
-                { name = name .. "Lp", def = "lpMoog",
-                  to = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" },
-                  args = { midi = tone } },
-                { name = name .. "RendL", def = "renderHoa3", to = "ambi", args = { pos = deg } },
-                { name = name .. "RendR", def = "renderHoa3", to = "ambi", args = { pos = deg } },
-                { name = name .. "Wet", def = "send2", to = "reverbSend", args = { amp = 0.2 / level } },
+                }, { to = name .. ".amp" }),
+                d.distSaturate(name, {}, { to = name .. "Lp" }),
+                d.lpMoog(name .. "Lp", { midi = tone }, { to = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" } }),
+                d.renderHoa3(name .. "RendL", { pos = deg }, { to = "ambi" }),
+                d.renderHoa3(name .. "RendR", { pos = deg }, { to = "ambi" }),
+                d.send2(name .. "Wet", { amp = 0.2 / level }, { to = "reverbSend" }),
             }
         end
 
-        local stages = { { name = "drv", def = "phraseDriver",
-                          to = { "b1DriveP", "b1AmpP", "b2DriveP", "b2AmpP" }, args = { dur = 2.4 } } }
+        local stages = { d.phraseDriver("drv", { dur = 2.4 }, { to = { "b1DriveP", "b1AmpP", "b2DriveP", "b2AmpP" } }) }
         for _, st in ipairs(noise_source("src", { "b1", "b2" }, {})) do stages[#stages + 1] = st end
         for _, b in ipairs({ branch("b1", -60, 100, 0.9),
                              branch("b2",  60, 135, 0.7) }) do

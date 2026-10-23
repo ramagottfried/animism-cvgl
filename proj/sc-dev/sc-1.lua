@@ -1,6 +1,7 @@
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
+local d = require("lib.sc.defs")
 
 local seq = require("Sequencer")
 
@@ -42,27 +43,25 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if trigger == 1 then
             -- bufPlayer is raw mono: dry render to ambi plus a B-format reverb send
             sc_lib.chain(outputBundle, { stages = {
-                { name = "src", def = "bufPlayer", to = { "rend", "enc1" }, args = {
+                d.bufPlayer("src", {
                     bufNum = sc:getSampleBufferIdByName("crashcym"),
                     doneAction = sc_lib.done.freeGroup,
-                } },
-                { name = "rend", def = "renderHoa3", to = "ambi", args = { pos = 0 } },
-                { def = "renderHoa1", name = "enc1", to = "wet", args = { pos = 0 } },
-                { name = "wet", def = "send4", to = "bRev", args = { amp = 0.5 } },
+                }, { to = { "rend", "enc1" } }),
+                d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
+                d.renderHoa1("enc1", { pos = 0 }, { to = "wet" }),
+                d.send4("wet", { amp = 0.5 }, { to = "bRev" }),
             } })
 
             -- sineSlider is stereo (its old width 45 is the pos spread); wet only, so no ambi render.
             -- The driver's dur ends the voice and frees the whole group.
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.3 } },
-                { name = "freqP", def = "phrase", to = "src.freq",
-                  args = { val = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 500} } } },
-                { name = "ampP", def = "phrase", to = "src.amp",
-                  args = { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} } } },
-                { name = "src", def = "sineSlider", to = { "0->enc1L", "1->enc1R" } },
-                { def = "renderHoa1", name = "enc1L", to = "wet", args = { pos = -22.5 } },
-                { def = "renderHoa1", name = "enc1R", to = "wet", args = { pos = 22.5 } },
-                { name = "wet", def = "send4", to = "bRev", args = { amp = 0.4 } },
+                d.phraseDriver("drv", { dur = 0.3 }, { to = { "freqP", "ampP" } }),
+                d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 500} } }, { to = "src.freq" }),
+                d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {0.7, 0.5, 0.0} } }, { to = "src.amp" }),
+                d.sineSlider("src", {}, { to = { "0->enc1L", "1->enc1R" } }),
+                d.renderHoa1("enc1L", { pos = -22.5 }, { to = "wet" }),
+                d.renderHoa1("enc1R", { pos = 22.5 }, { to = "wet" }),
+                d.send4("wet", { amp = 0.4 }, { to = "bRev" }),
             } })
             --outputBundle:print()
         end
@@ -80,14 +79,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 local node_id = sc_lib.chain(outputBundle, { key = "sine_" .. id, stages = {
                     -- no driver: every control is plain, and the voice lives until killed.
                     -- freqLag/ampLag smooth the per-frame sets below.
-                    { name = "src", def = "sineSlider", to = { "0->rendL", "1->rendR", "wet" }, args = {
+                    d.sineSlider("src", {
                         freq = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
                         amp  = 0.5 * lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
                         freqLag = 0.1, ampLag = 0.01,
-                    } },
-                    { name = "rendL", def = "renderHoa3", to = "ambi", args = { pos = -22.5 } },
-                    { name = "rendR", def = "renderHoa3", to = "ambi", args = { pos = 22.5 } },
-                    { name = "wet", def = "send2", to = "reverbSend", args = { amp = 2 } },
+                    }, { to = { "0->rendL", "1->rendR", "wet" } }),
+                    d.renderHoa3("rendL", { pos = -22.5 }, { to = "ambi" }),
+                    d.renderHoa3("rendR", { pos = 22.5 }, { to = "ambi" }),
+                    d.send2("wet", { amp = 2 }, { to = "reverbSend" }),
                 } })
                 local is_new = node_id ~= nil
                 printc("blue", "note on id " .. tostring(node_id) .. " new " .. tostring(is_new))
@@ -132,21 +131,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if count % 60 == 0 then -- Wait 2s for pool alloc to settle
 
              sc_lib.chain(outputBundle, { stages = {
-                 { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.1 } },
-                 { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } } },
-                 { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } } },
-                 { name = "src", def = "sineSlider", to = { "0->rendL", "1->rendR", "wet" } },
-                 { name = "rendL", def = "renderHoa3", to = "ambi", args = { pos = -22.5 } },
-                 { name = "rendR", def = "renderHoa3", to = "ambi", args = { pos = 22.5 } },
-                 { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1 } },
+                 d.phraseDriver("drv", { dur = 0.1 }, { to = { "freqP", "ampP" } }),
+                 d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } }, { to = "src.freq" }),
+                 d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } }, { to = "src.amp" }),
+                 d.sineSlider("src", {}, { to = { "0->rendL", "1->rendR", "wet" } }),
+                 d.renderHoa3("rendL", { pos = -22.5 }, { to = "ambi" }),
+                 d.renderHoa3("rendR", { pos = 22.5 }, { to = "ambi" }),
+                 d.send2("wet", { amp = 1 }, { to = "reverbSend" }),
              } })
 
             sc_lib.chain(outputBundle, { stages = {
-                { name = "drv", def = "phraseDriver", to = { "freqP", "ampP" }, args = { dur = 0.5 } },
-                { name = "freqP", def = "phrase", to = "src.freq", args = { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } } },
-                { name = "ampP", def = "phrase", to = "src.amp", args = { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } } },
-                { name = "src", def = "sineSlider", to = "wet" },
-                { name = "wet", def = "send2", to = "reverbSend", args = { amp = 1.0 } },
+                d.phraseDriver("drv", { dur = 0.5 }, { to = { "freqP", "ampP" } }),
+                d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } }, { to = "src.freq" }),
+                d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } }, { to = "src.amp" }),
+                d.sineSlider("src", {}, { to = "wet" }),
+                d.send2("wet", { amp = 1.0 }, { to = "reverbSend" }),
             } })
         end
         count = count + 1
