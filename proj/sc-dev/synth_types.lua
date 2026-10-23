@@ -4,721 +4,2477 @@
 -- LuaLS types for cue scripts; see lua-lib/lib/sc/defs.lua.
 
 -- Every loaded def, sorted.
----@alias SynthDefName "allPassTanh"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"biquadRBJ"|"bufPlayer"|"bufTap"|"combTanh"|"compressor"|"convBFormat"|"convolve"|"delay"|"distSoftClip"|"distStage"|"downsampFilter"|"fftClamp"|"fftCrossSynth"|"granScrub"|"granubuf"|"graphicEQ"|"hoaDecode"|"hoaEncode"|"hwIn_liveIn"|"hwOut_mainOut"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"mainDec"|"monComp"|"monDec"|"moogVocoder"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panVbap"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchAutoTune"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchTrack"|"renderHoa1"|"renderHoa3"|"renderRingMain"|"renderVbapMain"|"renderVbapMon"|"reverb"|"reverbStereo"|"sawChord"|"sawtooth"|"scaleOffset"|"send"|"send1"|"send16"|"send2"|"send4"|"send8"|"sendDup"|"sendDup16"|"sendDup2"|"sendDup4"|"sendDup8"|"shotPhasor"|"sine"|"sineSlider"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"
+---@alias SynthDefName "allPassTanh"|"atodb"|"bezierEnv"|"bezierXY"|"biquad"|"biquadCascade"|"biquadRBJ"|"bitCrush"|"blip"|"brownNoise"|"bufPlayer"|"bufTap"|"chorus"|"combTanh"|"compare"|"compressor"|"convBFormat"|"convolve"|"counter"|"dbtoa"|"dcBlock"|"degrade"|"delay"|"disintegrator"|"distSaturate"|"distSoftClip"|"distTube"|"downsampFilter"|"dust"|"dynGate"|"dynLimiter"|"envADSR"|"envAR"|"envFollow"|"fbSine"|"fftClamp"|"fftCrossSynth"|"flanger"|"fm7"|"fold"|"formant"|"freeWhenSilent"|"freqShift"|"ftom"|"fuzz"|"gateTrig"|"granScrub"|"granubuf"|"granudelay"|"graphicEQ"|"harmonicsShape"|"henon"|"hoaDecode"|"hoaEncode"|"hwIn_liveIn"|"hwOut_mainOut"|"impulse"|"insideOut"|"lfo"|"lookupTable"|"lorenz"|"lpDiodeLadder"|"lpK35"|"lpMoog"|"mainComp"|"mainDec"|"mix"|"modal"|"monComp"|"monDec"|"moogVocoder"|"mtof"|"mul"|"noiseSynth"|"outputStage"|"panLinear"|"panRing"|"panVbap"|"partialEngine"|"phaseDivider"|"phaseTrig"|"phaser"|"phasor"|"phrase"|"phraseDriver"|"pinkNoise"|"pitchQuantize"|"pitchQuantizeBuf"|"pitchShift"|"pitchTrack"|"pluck"|"pulse"|"pulseDiv"|"pwm"|"random"|"randomIndex"|"renderHoa1"|"renderHoa3"|"renderRingMain"|"renderVbapMain"|"renderVbapMon"|"reverb"|"reverbStereo"|"reverbYaffr"|"ringz"|"sah"|"sawChord"|"sawtooth"|"scaleOffset"|"scaleStep"|"select"|"send"|"send1"|"send16"|"send2"|"send4"|"send8"|"sendDup"|"sendDup16"|"sendDup2"|"sendDup4"|"sendDup8"|"shotPhasor"|"sine"|"sineBank"|"sineShaper"|"sineSlider"|"slew"|"specBlur"|"specDelay"|"specGate"|"specRead"|"specRec"|"specShift"|"squiz"|"svf"|"svfTanh"|"syncSaw"|"tb303"|"tb303Env"|"tb303Filter"|"tb303Gate"|"tb303Glide"|"tb303Osc"|"toggle"|"tremolo"|"tri"|"trigDelay"|"trigGate"|"waveCube"|"waveLoss"|"waveShape"|"wavetable"|"whiteNoise"|"xfade"
 -- Every ~sends destination.
 ---@alias SynthBusName "ambi"|"bRev"|"biquadSend"|"delaySend1"|"delaySend2"|"example_fx1"|"example_fx2"|"graphicEQSend"|"liveIn"|"lpMoogSend"|"mainOut"|"mainPre"|"monOut"|"monPre"|"reverbSend"
 -- Every ~nodes entry.
 ---@alias SynthNodeName "biquad"|"biquadPanL"|"biquadPanR"|"convBFormat"|"delay1"|"delay1PanL"|"delay1PanR"|"delay2"|"delay2PanL"|"delay2PanR"|"graphicEQ"|"graphicEQPanL"|"graphicEQPanR"|"lpMoog"|"lpMoogPanL"|"lpMoogPanR"|"mainComp"|"mainDec"|"monComp"|"monDec"|"pinkNoise"|"pinkNoisePan"|"reverb"|"reverbPanL"|"reverbPanR"
 
 ---@class (exact) SynthArgs.allPassTanh
----@field delaytime? number|number[]|table  default 0.2, audio
----@field delaytimeLag? number|number[]|table  default 0.0, control
----@field fb? number|number[]|table  default 0.5, audio
----@field fbLag? number|number[]|table  default 0.0, control
----@field drive? number|number[]|table  default 1.0, audio
----@field driveLag? number|number[]|table  default 0.0, control
+---@field delaytime? number|number[]|table  loop length in seconds, default 0.2; at least 2 samples, at most `maxDelay`; mappable · audio-rate
+---@field delaytimeLag? number|number[]|table  lag time in seconds on delaytime, default 0 (no lag) · control-rate
+---@field fb? number|number[]|table  feedback coefficient, default 0.5; > 1 is linearly unstable, tanh bounds it; mappable · audio-rate
+---@field fbLag? number|number[]|table  lag time in seconds on fb, default 0 (no lag) · control-rate
+---@field drive? number|number[]|table  where the loop bends (about 1/drive), default 1; unity small-signal gain, so |fb| = 1 is the resonance point at every drive. Past it, drive sets the ringing's level (about 1/drive), not its shape; mappable · audio-rate
+---@field driveLag? number|number[]|table  lag time in seconds on drive, default 0 (no lag) · control-rate
+
+---@class (exact) SynthArgs.atodb
 
 ---@class (exact) SynthArgs.bezierEnv
----@field buf? number|number[]|table  default 0.0, control
----@field t_reload? number|number[]|table  default 0.0, control
----@field loop? number|number[]|table  default 0.0, control
+---@field buf? number|number[]|table  bufnum of the curve buffer, default 0 · control-rate
+---@field t_reload? number|number[]|table  trigger, default 0: rebuild the segment table. Needed after the buffer's CONTENTS change in place (the plugin cannot see a /b_setn); a different bufnum or sample count rebuilds on its own. · control-rate
+---@field loop? number|number[]|table  default 0. 0: the phase is clamped to 0..1, so the output holds the curve's end (an envelope does not retrigger). Nonzero: the phase wraps. · control-rate
 
 ---@class (exact) SynthArgs.bezierXY
----@field buf? number|number[]|table  default 0.0, control
----@field t_reload? number|number[]|table  default 0.0, control
----@field loop? number|number[]|table  default 1.0, control
+---@field buf? number|number[]|table  the path's bufnum, default 0. · control-rate
+---@field t_reload? number|number[]|table  a TRIGGER: rebuild the segment table after the buffer's CONTENTS change in place; a new bufnum or sample count rebuilds itself. · default 0.0, control-rate
+---@field loop? number|number[]|table  default 1 (BezierEnv's is 0): the phase wraps and the path retraces. 0 clamps it to 0..1 and holds the end. · control-rate
 
 ---@class (exact) SynthArgs.biquad
----@field b0? number|number[]|table  default 0.0, control
----@field b1? number|number[]|table  default 0.0, control
----@field b2? number|number[]|table  default 0.0, control
----@field a1? number|number[]|table  default 0.0, control
----@field a2? number|number[]|table  default 0.0, control
+---@field b0? number|number[]|table  feedforward coefficient b0, default 0 · control-rate
+---@field b1? number|number[]|table  feedforward coefficient b1, default 0 · control-rate
+---@field b2? number|number[]|table  feedforward coefficient b2, default 0 · control-rate
+---@field a1? number|number[]|table  feedback coefficient a1, default 0 · control-rate
+---@field a2? number|number[]|table  feedback coefficient a2, default 0 · control-rate
 
 ---@class (exact) SynthArgs.biquadCascade
----@field b0_0? number|number[]|table  default 1.0, control
----@field b1_0? number|number[]|table  default 0.0, control
----@field b2_0? number|number[]|table  default 0.0, control
----@field a1_0? number|number[]|table  default 0.0, control
----@field a2_0? number|number[]|table  default 0.0, control
----@field b0_1? number|number[]|table  default 1.0, control
----@field b1_1? number|number[]|table  default 0.0, control
----@field b2_1? number|number[]|table  default 0.0, control
----@field a1_1? number|number[]|table  default 0.0, control
----@field a2_1? number|number[]|table  default 0.0, control
----@field b0_2? number|number[]|table  default 1.0, control
----@field b1_2? number|number[]|table  default 0.0, control
----@field b2_2? number|number[]|table  default 0.0, control
----@field a1_2? number|number[]|table  default 0.0, control
----@field a2_2? number|number[]|table  default 0.0, control
----@field b0_3? number|number[]|table  default 1.0, control
----@field b1_3? number|number[]|table  default 0.0, control
----@field b2_3? number|number[]|table  default 0.0, control
----@field a1_3? number|number[]|table  default 0.0, control
----@field a2_3? number|number[]|table  default 0.0, control
----@field b0_4? number|number[]|table  default 1.0, control
----@field b1_4? number|number[]|table  default 0.0, control
----@field b2_4? number|number[]|table  default 0.0, control
----@field a1_4? number|number[]|table  default 0.0, control
----@field a2_4? number|number[]|table  default 0.0, control
----@field b0_5? number|number[]|table  default 1.0, control
----@field b1_5? number|number[]|table  default 0.0, control
----@field b2_5? number|number[]|table  default 0.0, control
----@field a1_5? number|number[]|table  default 0.0, control
----@field a2_5? number|number[]|table  default 0.0, control
----@field b0_6? number|number[]|table  default 1.0, control
----@field b1_6? number|number[]|table  default 0.0, control
----@field b2_6? number|number[]|table  default 0.0, control
----@field a1_6? number|number[]|table  default 0.0, control
----@field a2_6? number|number[]|table  default 0.0, control
----@field b0_7? number|number[]|table  default 1.0, control
----@field b1_7? number|number[]|table  default 0.0, control
----@field b2_7? number|number[]|table  default 0.0, control
----@field a1_7? number|number[]|table  default 0.0, control
----@field a2_7? number|number[]|table  default 0.0, control
+---@field b0_0? number|number[]|table  band 0 coefficient b0, default 1 · control-rate
+---@field b1_0? number|number[]|table  band 0 coefficient b1, default 0 · control-rate
+---@field b2_0? number|number[]|table  band 0 coefficient b2, default 0 · control-rate
+---@field a1_0? number|number[]|table  band 0 coefficient a1, default 0 · control-rate
+---@field a2_0? number|number[]|table  band 0 coefficient a2, default 0 · control-rate
+---@field b0_1? number|number[]|table  band 1 coefficient b0, default 1 · control-rate
+---@field b1_1? number|number[]|table  band 1 coefficient b1, default 0 · control-rate
+---@field b2_1? number|number[]|table  band 1 coefficient b2, default 0 · control-rate
+---@field a1_1? number|number[]|table  band 1 coefficient a1, default 0 · control-rate
+---@field a2_1? number|number[]|table  band 1 coefficient a2, default 0 · control-rate
+---@field b0_2? number|number[]|table  band 2 coefficient b0, default 1 · control-rate
+---@field b1_2? number|number[]|table  band 2 coefficient b1, default 0 · control-rate
+---@field b2_2? number|number[]|table  band 2 coefficient b2, default 0 · control-rate
+---@field a1_2? number|number[]|table  band 2 coefficient a1, default 0 · control-rate
+---@field a2_2? number|number[]|table  band 2 coefficient a2, default 0 · control-rate
+---@field b0_3? number|number[]|table  band 3 coefficient b0, default 1 · control-rate
+---@field b1_3? number|number[]|table  band 3 coefficient b1, default 0 · control-rate
+---@field b2_3? number|number[]|table  band 3 coefficient b2, default 0 · control-rate
+---@field a1_3? number|number[]|table  band 3 coefficient a1, default 0 · control-rate
+---@field a2_3? number|number[]|table  band 3 coefficient a2, default 0 · control-rate
+---@field b0_4? number|number[]|table  band 4 coefficient b0, default 1 · control-rate
+---@field b1_4? number|number[]|table  band 4 coefficient b1, default 0 · control-rate
+---@field b2_4? number|number[]|table  band 4 coefficient b2, default 0 · control-rate
+---@field a1_4? number|number[]|table  band 4 coefficient a1, default 0 · control-rate
+---@field a2_4? number|number[]|table  band 4 coefficient a2, default 0 · control-rate
+---@field b0_5? number|number[]|table  band 5 coefficient b0, default 1 · control-rate
+---@field b1_5? number|number[]|table  band 5 coefficient b1, default 0 · control-rate
+---@field b2_5? number|number[]|table  band 5 coefficient b2, default 0 · control-rate
+---@field a1_5? number|number[]|table  band 5 coefficient a1, default 0 · control-rate
+---@field a2_5? number|number[]|table  band 5 coefficient a2, default 0 · control-rate
+---@field b0_6? number|number[]|table  band 6 coefficient b0, default 1 · control-rate
+---@field b1_6? number|number[]|table  band 6 coefficient b1, default 0 · control-rate
+---@field b2_6? number|number[]|table  band 6 coefficient b2, default 0 · control-rate
+---@field a1_6? number|number[]|table  band 6 coefficient a1, default 0 · control-rate
+---@field a2_6? number|number[]|table  band 6 coefficient a2, default 0 · control-rate
+---@field b0_7? number|number[]|table  band 7 coefficient b0, default 1 · control-rate
+---@field b1_7? number|number[]|table  band 7 coefficient b1, default 0 · control-rate
+---@field b2_7? number|number[]|table  band 7 coefficient b2, default 0 · control-rate
+---@field a1_7? number|number[]|table  band 7 coefficient a1, default 0 · control-rate
+---@field a2_7? number|number[]|table  band 7 coefficient a2, default 0 · control-rate
 
 ---@class (exact) SynthArgs.biquadRBJ
----@field freq? number|number[]|table  default 1000.0, audio
----@field q? number|number[]|table  default 0.707, audio
----@field gainDb? number|number[]|table  default 0.0, audio
----@field type? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  Hz, default 1000. Clipped to (10, SampleRate * 0.49). mappable · audio-rate
+---@field q? number|number[]|table  default 0.707. Clipped to >= 0.01. The shelves take q as BiquadCoefs does (beta = sqrt(A) / q), not the cookbook's S. mappable · audio-rate
+---@field gainDb? number|number[]|table  the cookbook's dBgain, default 0. Affects only peak, lowshelf and highshelf (BiquadCoefs' amp output, a sqrt of the dB gain for the other types, is deliberately not applied). mappable · audio-rate
+---@field type? number|number[]|table  integer 0..8, default 0, LIVE (.kr): change it on a running node. See the type table below. · control-rate
+
+---@class (exact) SynthArgs.bitCrush
+---@field bits? number|number[]|table  default 8, about 1..24; mappable (fractional allowed). The step is 2 / 2**bits and the signal is rounded to it. At 1 bit the step is 1, so the output is only -1, 0 or 1 · audio-rate
+---@field rate? number|number[]|table  Hz, default 0; sample-and-hold rate. 0 or below bypasses the decimation. Mappable. Order: decimate first, then quantise · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.blip
+---@field freq? number|number[]|table  Hz, default 220; .kr (Blip reads it once per block); mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field numHarm? number|number[]|table  number of harmonics, default 20; .kr · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.brownNoise
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.bufPlayer
----@field reTrigHz? number|number[]|table  default 0.0, control
----@field bufNum? number|number[]|table  default 0.0, control
----@field rate? number|number[]|table  default 1.0, control
----@field transpose? number|number[]|table  default 0.0, control
----@field loop? number|number[]|table  default 0.0, control
----@field startPos? number|number[]|table  default 0.0, control
----@field doneAction? number|number[]|table  default 2.0, control
+---@field reTrigHz? number|number[]|table  Hz, default 0: how often playback resets to startPos; 0 never · control-rate
+---@field bufNum? number|number[]|table  buffer number to play, default 0 · control-rate
+---@field rate? number|number[]|table  playback speed, 1 = normal, default 1 (scaled by the buffer's own sample rate) · control-rate
+---@field transpose? number|number[]|table  semitones, default 0; the rate is multiplied by 2^(-transpose/12), so positive values play lower · control-rate
+---@field loop? number|number[]|table  0: play once (default); 1: loop · default 0.0, control-rate
+---@field startPos? number|number[]|table  start frame, default 0; where playback begins and where a retrigger resets to · control-rate
+---@field doneAction? number|number[]|table  SC doneAction when playback ends, default 2 (free this node); a chain sets 14 (freeGroup) · control-rate
 
 ---@class (exact) SynthArgs.bufTap
----@field index? number|number[]|table  default 0.0, audio
+---@field index? number|number[]|table  frame number, default 0, FRACTIONAL: read with linear interpolation, so sweeping it glides between neighbouring frames. Clamped to the buffer's ends; mappable · audio-rate
+
+---@class (exact) SynthArgs.chorus
+---@field driveMode? number|number[]|table  default 0.0, control-rate
+---@field rate? number|number[]|table  centre LFO Hz, default 0.3; mappable · audio-rate
+---@field rateLag? number|number[]|table  default 0.0, control-rate
+---@field depth? number|number[]|table  peak sweep either side of `delay`, ms, default 3; mappable · audio-rate
+---@field depthLag? number|number[]|table  default 0.0, control-rate
+---@field delay? number|number[]|table  centre delay, ms, default 15; mappable · audio-rate
+---@field delayLag? number|number[]|table  default 0.0, control-rate
+---@field fb? number|number[]|table  feedback of each tap, default 0 (plain chorus); raising it gives the CombTanh resonance; may pass +-1; mappable. The threshold, per voice (each voice is its own loop): where the loop starts to SELF-OSCILLATE (ring on by itself, a tone at the loop's resonance, after the input stops): |fb| = 1 in every driveMode, at any drive. Past it the loop settles near 1/drive in driveMode 0 (high drive keeps it quiet), near 1 in driveModes 1 and 2 At fb 0 nothing oscillates in any mode (driveMode 2 still bends the voices on loud attacks) · audio-rate
+---@field fbLag? number|number[]|table  default 0.0, control-rate
+---@field drive? number|number[]|table  default 1; how it acts depends on driveMode. The input always passes clean (only the feedback saturates), so at fb 0 and low level the wet signal is the dry one delayed at unity gain; mappable · audio-rate
+---@field driveLag? number|number[]|table  default 0.0, control-rate
+---@field mix? number|number[]|table  dry/wet, 0 dry .. 1 wet, linear, default 0.5; mappable · audio-rate
+---@field mixLag? number|number[]|table  default 0.01, control-rate
+---@field detune? number|number[]|table  0..1, default 0.1: voice rates are spread over rate * (1 +- detune * 0.5), so the voices drift apart; .kr · control-rate
+---@field dcHz? number|number[]|table  default 10; DC blocker on the fed-back signal only (0 = off), .kr. Stops |fb| >= 1 latching onto DC. The loop is a few ms, so 10 Hz is far below its lowest resonance · control-rate
+---@field sagDepth? number|number[]|table  driveMode 2 only, default 0.1, 0..0.5, .kr: how far the delay shortens at full level (0.1 = 10%, about +1.7 semitones on the loop's pitch). Independent of drive. Above about 0.3 the resonance smears toward noise on dense input · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002 · control-rate
 
 ---@class (exact) SynthArgs.combTanh
----@field delaytime? number|number[]|table  default 0.2, audio
----@field delaytimeLag? number|number[]|table  default 0.0, control
----@field fb? number|number[]|table  default 0.9, audio
----@field fbLag? number|number[]|table  default 0.0, control
----@field drive? number|number[]|table  default 1.0, audio
----@field driveLag? number|number[]|table  default 0.0, control
+---@field delaytime? number|number[]|table  loop length in seconds, default 0.2; at least 2 samples, at most `maxDelay`; pitch is its reciprocal (delaytime = 1/freq); mappable · audio-rate
+---@field delaytimeLag? number|number[]|table  lag time in seconds on delaytime, default 0 (no lag) · control-rate
+---@field fb? number|number[]|table  feedback, default 0.9; negative = odd harmonics, an octave down; mappable · audio-rate
+---@field fbLag? number|number[]|table  lag time in seconds on fb, default 0 (no lag) · control-rate
+---@field drive? number|number[]|table  where the loop bends (about 1/drive), default 1; the UGen scales its output by drive / tanh(drive), so the level holds while drive rises; mappable · audio-rate
+---@field driveLag? number|number[]|table  lag time in seconds on drive, default 0 (no lag) · control-rate
+---@field driveMode? number|number[]|table  0..3, default 3, .kr, switchable live (the UGen reads it per block; same name and order as flanger/chorus, least to most saturated; the "drive" notes above are mode 3's): 0  clamp: feedback only, input clean at unity gain (no makeup); drive only sets the level a self-oscillating loop settles at, about 1/drive 1  knee: feedback only, unity small-signal gain and a ceiling of 1 at every drive; drive only hardens the bend (p = 1 + drive in y / (1 + |y|^p)^(1/p)) 2  sag: 1 with the delay shortening while the loop is loud, by up to sagDepth (the pitch glides down as it decays) In every mode |fb| = 1 is where the comb starts to drone. 3  input + feedback saturated together, with the drive / tanh(drive) makeup (until 2026-10-19 this was `mode` 0) · control-rate
+---@field dcHz? number|number[]|table  default 0 (.kr): DC blocker on the fed-back signal only, 0 = off. Stops |fb| >= 1 latching onto DC. It filters every echo again: at 1 Hz a 30 Hz component keeps 0.9994 per pass, at 10 Hz only 0.95 (-9 dB after 20 echoes), so keep it 0 or about 1 Hz on long delays · control-rate
+---@field sagDepth? number|number[]|table  driveMode 2 only, default 0.1, 0..0.5 (.kr): how far the delay shortens at full level, following the loop's envelope (30 Hz): 0.1 = about +1.7 semitones at the attack. Independent of drive; above about 0.3 dense input smears toward noise · control-rate
+
+---@class (exact) SynthArgs.compare
+---@field lo? number|number[]|table  default 0.4; falling threshold; mappable · audio-rate
+---@field hi? number|number[]|table  default 0.6; rising threshold; mappable · audio-rate
 
 ---@class (exact) SynthArgs.compressor
----@field thresh? number|number[]|table  default -20.0, control
----@field knee? number|number[]|table  default 6.0, control
----@field ratioParam? number|number[]|table  default 4.0, control
----@field slideUpMs? number|number[]|table  default 5.0, control
----@field slideDownMs? number|number[]|table  default 50.0, control
----@field rmsTimeMs? number|number[]|table  default 100.0, control
----@field pregain? number|number[]|table  default 1.0, control
----@field makeup? number|number[]|table  default 1.0, control
----@field bypass? number|number[]|table  default 0.0, control
+---@field thresh? number|number[]|table  dB, default -20: level above which gain reduction starts · control-rate
+---@field knee? number|number[]|table  dB, default 6: width of the soft knee around thresh · control-rate
+---@field ratioParam? number|number[]|table  compression ratio, default 4 (4 = 4:1) · control-rate
+---@field slideUpMs? number|number[]|table  ms, default 5: how fast the gain envelope rises · control-rate
+---@field slideDownMs? number|number[]|table  ms, default 50: how fast the gain envelope falls · control-rate
+---@field rmsTimeMs? number|number[]|table  ms, default 100: RMS window of the level detector · control-rate
+---@field pregain? number|number[]|table  linear, default 1: scales only what the level detector sees (sidechain sensitivity), not the output · control-rate
+---@field makeup? number|number[]|table  linear, default 1: scales the gain envelope after the reduction is decided · control-rate
+---@field bypass? number|number[]|table  0: compress (default); 1: pass the input through unchanged · default 0.0, control-rate
 
 ---@class (exact) SynthArgs.convBFormat
----@field pregain? number|number[]|table  default 1.0, control
----@field amp? number|number[]|table  default 1.0, control
----@field ir0? number|number[]|table  default -1.0, control
----@field ir1? number|number[]|table  default -1.0, control
----@field ir2? number|number[]|table  default -1.0, control
----@field ir3? number|number[]|table  default -1.0, control
+---@field pregain? number|number[]|table  linear gain on the input before convolving, default 1, lagged 0.01 s · control-rate
+---@field amp? number|number[]|table  linear gain on the convolved return, default 1 · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+---@field ir0? number|number[]|table  bufnum of the PartConv-prepared impulse response for harmonic 0 (ACN order), default -1 (invalid: silent with an error post). CREATION-TIME only: a later /n_set does nothing. · control-rate
+---@field ir1? number|number[]|table  same, harmonic 1 (ACN 1 is Y) · default -1.0, control-rate
+---@field ir2? number|number[]|table  same, harmonic 2 (ACN 2 is Z) · default -1.0, control-rate
+---@field ir3? number|number[]|table  same, harmonic 3 (ACN 3 is X); a higher order adds ir4 and up · default -1.0, control-rate
 
 ---@class (exact) SynthArgs.convolve
----@field pregain? number|number[]|table  default 1.0, control
----@field amp? number|number[]|table  default 1.0, control
----@field ir0? number|number[]|table  default -1.0, control
+---@field pregain? number|number[]|table  gain into the convolver, default 1 (smoothed over 0.01 s); scales the level the impulse response sees · control-rate
+---@field amp? number|number[]|table  output level, default 1 (ampLag, default 0.002 s) · audio-rate
+---@field ampLag? number|number[]|table  default 0.002, control-rate
+---@field ir0? number|number[]|table  default -1.0, control-rate
+
+---@class (exact) SynthArgs.counter
+---@field lo? number|number[]|table  lowest count and the value a reset returns to, default 0; .kr, truncated to an integer · control-rate
+---@field reset? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream (`to = "counter.reset"`). Summed with t_reset, so a reset held high masks t_reset until it falls. · audio-rate
+---@field t_reset? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets · default 0.0, control-rate
+---@field hi? number|number[]|table  highest count, default 7; .kr, truncated to an integer. The count WRAPS from hi back to lo (it does not clamp), so the default counts 0 1 2 .. 7 0 1 .. · control-rate
+---@field step? number|number[]|table  increment per trigger, default 1; .kr, truncated to an integer, may be negative (then it wraps from lo up to hi) · control-rate
+
+---@class (exact) SynthArgs.dbtoa
+
+---@class (exact) SynthArgs.dcBlock
+---@field coef? number|number[]|table  default 0.995 (.kr); the leak coefficient, nearer 1 = lower cutoff. About 5 Hz at 44.1 kHz for 0.995. · control-rate
+
+---@class (exact) SynthArgs.degrade
+---@field rate? number|number[]|table  Hz, default 0; sample-and-hold rate. 0 or below bypasses the decimation (as bitCrush), and so does a (jittered) rate at or above the server's sample rate, so a glide up to it ends in the dry signal · audio-rate
+---@field jitter? number|number[]|table  0..1, default 0; clock jitter. The hold clock's rate jumps at random, once per held sample, by up to +-jitter of rate · audio-rate
+---@field smooth? number|number[]|table  0..1, default 0; crossfade from the hard staircase of the hold (0) to the same hold through a 4-pole lowpass at half the clock rate (1): a reconstruction filter tracking the rate, so the steps round off and the images above the clock's Nyquist go, while what aliased stays · audio-rate
+---@field bits? number|number[]|table  1..24, default 24; quantise depth, fractional allowed. The step is 2 / 2**bits, so at 1 bit the output is only -1, 0 or 1 · audio-rate
+---@field quantShape? number|number[]|table  default 0.0, audio-rate
+---@field dither? number|number[]|table  LSBs, default 0, about 0..2; triangular noise added before quantising, in steps of the current bits. Trades the grit of low levels for hiss · audio-rate
+---@field mu? number|number[]|table  0..1, default 0; mu-law companding around the quantiser. mu-law constant is 256**mu - 1, so 0 is linear and 1 is the telephone standard 255: quiet signal keeps its resolution, loud signal is coarse · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet · audio-rate
+---@field preLp? number|number[]|table  Hz, default 20000; 4-pole lowpass before the decimator (anti-alias). Left open, the decimator aliases, which is the point · audio-rate
+---@field postLp? number|number[]|table  Hz, default 20000; 4-pole lowpass after (reconstruction) · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1 · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.delay
----@field delayTime? number|number[]|table  default 0.3, audio
----@field delayTimeLag? number|number[]|table  default 0.0, control
----@field feedback? number|number[]|table  default 0.3, audio
----@field feedbackLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field delayTime? number|number[]|table  seconds, default 0.3; clipped to 0.0001..4 (the delay line's length); mappable · audio-rate
+---@field delayTimeLag? number|number[]|table  seconds, default 0; lag time smoothing delayTime · control-rate
+---@field feedback? number|number[]|table  gain per repeat, default 0.3; may reach and pass +-1, where the tanh in the loop holds it as a saturated self-oscillation; negative = odd harmonics, an octave down; mappable · audio-rate
+---@field feedbackLag? number|number[]|table  seconds, default 0; lag time smoothing feedback · control-rate
+---@field drive? number|number[]|table  where the loop bends (about 1/drive), default 0.1: linear at ordinary levels, saturating only once the loop builds up. CombTanh scales its output by drive / tanh(drive), as distSaturate does, so a full-scale input peaks near 1 at any drive and raising it bends harder without turning the delay down. A runaway loop (feedback 1.05) settles near 0.38 / tanh(drive): about 3.8 at 0.1, about 0.4 from 1 up, so raise drive to 1 or more before driving feedback past 1; mappable · audio-rate
+---@field driveLag? number|number[]|table  seconds, default 0; lag time smoothing drive · control-rate
+---@field dcHz? number|number[]|table  default 0 (.kr): DC blocker on the fed-back signal only, 0 = off. Stops feedback >= 1 latching onto DC. It filters every echo again: at 1 Hz a 30 Hz component keeps 0.9994 per pass, at 10 Hz only 0.95 (-9 dB after 20 echoes), so keep it 0 or about 1 Hz here · control-rate
+---@field amp? number|number[]|table  linear gain on the output, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.disintegrator
+---@field probability? number|number[]|table  default 0.5, audio-rate
+---@field multiplier? number|number[]|table  default 0, about -4..4; mappable. Gain applied to the hit half-cycles. 0 silences them (vary probability for a weird fade); negative inverts their polarity (-1 with probability 0.5 turns pitched sounds into noise); positive amplifies them · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.distSaturate
+---@field drive? number|number[]|table  gain into the tanh, default 1; mappable. Near 0 it is linear at unity, around 1 it bends, at 10+ it is a square-ish clip · audio-rate
+---@field driveLag? number|number[]|table  seconds, default 0; lag time smoothing drive · control-rate
+---@field bias? number|number[]|table  offset added after drive, default 0; mappable. Non-zero makes the curve asymmetric: even harmonics, the "warm" colour · audio-rate
+---@field biasLag? number|number[]|table  seconds, default 0; lag time smoothing bias · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.distSoftClip
----@field pregain? number|number[]|table  default 1.0, audio
----@field pregainLag? number|number[]|table  default 0.0, control
----@field upperLim? number|number[]|table  default 1.0, audio
----@field upperLimLag? number|number[]|table  default 0.0, control
----@field lowerLim? number|number[]|table  default -1.0, audio
----@field lowerLimLag? number|number[]|table  default 0.0, control
----@field slope? number|number[]|table  default 1.0, audio
----@field slopeLag? number|number[]|table  default 0.0, control
----@field xOffFactor? number|number[]|table  default 1.0, audio
----@field xOffFactorLag? number|number[]|table  default 0.0, control
----@field upperSkew? number|number[]|table  default 1.0, audio
----@field upperSkewLag? number|number[]|table  default 0.0, control
----@field lowerSkew? number|number[]|table  default 1.0, audio
----@field lowerSkewLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field pregain? number|number[]|table  gain into the clipper, default 1 (the UGen has none; this is what drives it); mappable · audio-rate
+---@field pregainLag? number|number[]|table  lag time in seconds on pregain, default 0 · control-rate
+---@field upperLim? number|number[]|table  ceiling of the positive half, default 1; mappable · audio-rate
+---@field upperLimLag? number|number[]|table  lag time in seconds on upperLim, default 0 · control-rate
+---@field lowerLim? number|number[]|table  floor of the negative half, default -1; mappable · audio-rate
+---@field lowerLimLag? number|number[]|table  lag time in seconds on lowerLim, default 0 · control-rate
+---@field slope? number|number[]|table  steepness of the knee, default 1; mappable · audio-rate
+---@field slopeLag? number|number[]|table  lag time in seconds on slope, default 0 · control-rate
+---@field xOffFactor? number|number[]|table  shifts each half's knee away from zero, default 1; mappable · audio-rate
+---@field xOffFactorLag? number|number[]|table  lag time in seconds on xOffFactor, default 0 · control-rate
+---@field upperSkew? number|number[]|table  scales the positive half's input after the offset, default 1; mappable · audio-rate
+---@field upperSkewLag? number|number[]|table  lag time in seconds on upperSkew, default 0 · control-rate
+---@field lowerSkew? number|number[]|table  scales the negative half's input after the offset, default 1; mappable · audio-rate
+---@field lowerSkewLag? number|number[]|table  lag time in seconds on lowerSkew, default 0 · control-rate
+---@field amp? number|number[]|table  output level after the clipper, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  lag time in seconds on amp, default 0.002 · control-rate
 
----@class (exact) SynthArgs.distStage
----@field drive? number|number[]|table  default 1.0, audio
----@field driveLag? number|number[]|table  default 0.0, control
----@field lpFreq? number|number[]|table  default 120.0, audio
----@field lpFreqLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@class (exact) SynthArgs.distTube
+---@field drive? number|number[]|table  gain into the shaper, default 4; mappable · audio-rate
+---@field driveLag? number|number[]|table  seconds, default 0; lag time smoothing drive · control-rate
+---@field bias? number|number[]|table  operating-point offset, default 0.2; mappable. Sets how lopsided the clipping is: more bias, more even harmonics · audio-rate
+---@field hardness? number|number[]|table  how much harder the negative half clips, default 2 (1 = symmetric soft tanh); the negative side tops out at -1/hardness; mappable · audio-rate
+---@field emph? number|number[]|table  pre-emphasis in dB, default 6: a high shelf at emphFreq boosted before the shaper and cut by the same after, so the highs distort more without the result getting brighter; 0 = flat; mappable · control-rate
+---@field emphFreq? number|number[]|table  Hz, default 1500; the shelf frequency; mappable · control-rate
+---@field sag? number|number[]|table  0 = off (default); above 0 the input's envelope pulls the drive down: drive / (1 + sag * env). With a full-scale input, 1 is subtle, 4 is spongy; mappable · default 0.0, audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.downsampFilter
----@field downSamp? number|number[]|table  default 0.0, audio
----@field downSampLag? number|number[]|table  default 0.0, control
----@field hz? number|number[]|table  default 1000.0, audio
----@field hzLag? number|number[]|table  default 0.0, control
----@field dB? number|number[]|table  default 0.0, audio
----@field dBLag? number|number[]|table  default 0.0, control
----@field q? number|number[]|table  default 1.0, audio
----@field qLag? number|number[]|table  default 0.0, control
----@field type? number|number[]|table  default 0.0, audio
----@field typeLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field downSamp? number|number[]|table  Hz, default 0; sample-and-hold rate. 0 (or below) bypasses the decimation, above 0 holds the signal at that many Hz. mappable · audio-rate
+---@field downSampLag? number|number[]|table  seconds, default 0; lag time smoothing downSamp · control-rate
+---@field hz? number|number[]|table  Hz, default 1000; filter frequency. mappable · audio-rate
+---@field hzLag? number|number[]|table  seconds, default 0; lag time smoothing hz · control-rate
+---@field dB? number|number[]|table  default 0; filter gain in dB (affects peak and shelf types). mappable · audio-rate
+---@field dBLag? number|number[]|table  seconds, default 0; lag time smoothing dB · control-rate
+---@field q? number|number[]|table  default 1; filter Q. mappable · audio-rate
+---@field qLag? number|number[]|table  seconds, default 0; lag time smoothing q · control-rate
+---@field type? number|number[]|table  default 0; filter type, BiquadCoefs' own: 0 lowpass, 1 highpass, 2 bandpass (constant skirt), 3 bandpass (constant peak), 4 notch, 5 allpass, 6 peak, 7 lowshelf, 8 highshelf. mappable · audio-rate
+---@field typeLag? number|number[]|table  seconds, default 0; lag time smoothing type · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.dust
+---@field density? number|number[]|table  impulses per second, default 100; mappable · audio-rate
+---@field bipolar? number|number[]|table  default 0 (.kr); 0 Dust (impulses 0..1), 1 Dust2 (-1..1) · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.dynGate
+---@field attack? number|number[]|table  seconds, default 0.005; detector rise (.kr: read once per block) · control-rate
+---@field release? number|number[]|table  seconds, default 0.1; detector fall (.kr) · control-rate
+---@field thresh? number|number[]|table  dB, default -40; below it the gain falls. mappable · audio-rate
+---@field ratio? number|number[]|table  default 4; below thresh the gain is (thresh - level) * (ratio - 1) dB down. Large (100) is a hard gate; 1 does nothing. mappable · audio-rate
+---@field floor? number|number[]|table  dB, default -80; the gain never goes below this. mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.dynLimiter
+---@field level? number|number[]|table  linear, default 0.9; the ceiling. .kr (Limiter reads it once per block) · control-rate
+---@field lookahead? number|number[]|table  seconds, default 0.01; creation-time (.ir): Limiter reads dur only in its constructor, which sizes its buffer, so it is fixed when the synth is made -- set it with `args:` at spawn, not live · scalar-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable. Applied AFTER the limiter, so amp above 1 can exceed level · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.envADSR
+---@field gate? number|number[]|table  default 0 (.kr); added to the inlet, for a manual gate · control-rate
+---@field attack? number|number[]|table  seconds, default 0.01 (.kr) · control-rate
+---@field decay? number|number[]|table  seconds, default 0.1 (.kr) · control-rate
+---@field sustain? number|number[]|table  level 0..1, default 0.7 (.kr) · control-rate
+---@field release? number|number[]|table  seconds, default 0.3 (.kr) · control-rate
+---@field curve? number|number[]|table  default -4 (.kr); curvature of the segments, 0 is linear · control-rate
+---@field doneAction? number|number[]|table  default 0; 2 frees the node when the envelope ends · control-rate
+
+---@class (exact) SynthArgs.envAR
+---@field t_trig? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. Summed with the inlet. · default 0.0, control-rate
+---@field attack? number|number[]|table  seconds, default 0.01 (.kr) · control-rate
+---@field release? number|number[]|table  seconds, default 0.5 (.kr) · control-rate
+---@field curve? number|number[]|table  default -4 (.kr); curvature of the segments, 0 is linear · control-rate
+---@field doneAction? number|number[]|table  default 0; 2 frees the node when the envelope ends · control-rate
+
+---@class (exact) SynthArgs.envFollow
+---@field attack? number|number[]|table  seconds, default 0.01 (.kr); rise time of the follower · control-rate
+---@field release? number|number[]|table  seconds, default 0.1 (.kr); fall time · control-rate
+
+---@class (exact) SynthArgs.fbSine
+---@field freq? number|number[]|table  carrier Hz, default 220; mappable. The oscillator runs at freq * ratio · audio-rate
+---@field ratio? number|number[]|table  frequency multiplier, default 1; mappable · audio-rate
+---@field fbTaper? number|number[]|table  default 0 (off); mappable. fb is multiplied by (1 - 2 * f / sr) ** fbTaper, f the oscillator's freq * ratio: feedback thins out as the pitch rises, so high notes alias less. 4 is the gen\~ curve (fb halved by about 3.8 kHz at 48 kHz, 0 at Nyquist); the curve is 1 at 0 Hz, so fb keeps its meaning for low notes · audio-rate
+---@field fb? number|number[]|table  self-feedback in radians, default 0; mappable. About 1..1.5 is the DX7 saw-like tone, past about pi it turns to noise · audio-rate
+---@field fbLag? number|number[]|table  seconds, default 0; lag time smoothing fb · control-rate
+---@field index? number|number[]|table  radians of phase deviation per unit of inlet, default 1; mappable · audio-rate
+---@field fbDamp? number|number[]|table  0..0.999, default 0; mappable. A one-pole lowpass on the feedback signal (the plugin's fbDamp): more lag in the loop, a darker tone, and a different slide into noise. 0.5 is the loop of the gen\~ morphing oscillator this came from · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.fftClamp
----@field dbThresh? number|number[]|table  default 0.0, control
----@field dbThreshLag? number|number[]|table  default 0.0, control
----@field dbClamp? number|number[]|table  default 0.0, control
----@field dbClampLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field dbThresh? number|number[]|table  threshold in dB, default 0 · control-rate
+---@field dbThreshLag? number|number[]|table  lag time in seconds on dbThresh, default 0 (no lag) · control-rate
+---@field dbClamp? number|number[]|table  gain in dB (clipped to <= 0) applied to bins over the threshold, default 0 (no reduction) · control-rate
+---@field dbClampLag? number|number[]|table  lag time in seconds on dbClamp, default 0 (no lag) · control-rate
+---@field amp? number|number[]|table  output level, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  lag time in seconds on amp, default 0.002 · control-rate
 
 ---@class (exact) SynthArgs.fftCrossSynth
----@field x_weight? number|number[]|table  default 0.12, control
----@field db_thresh? number|number[]|table  default -3.6, control
----@field db_clamp? number|number[]|table  default -11.0, control
----@field amp? number|number[]|table  default 1.0, control
+---@field x_weight? number|number[]|table  0..1, default 0.12: how much of the modulator's magnitude is multiplied into the source's (0 = source magnitudes only) · control-rate
+---@field db_thresh? number|number[]|table  dB, default -3.6: bins whose blended magnitude (as dB) is above this are scaled by db_clamp · control-rate
+---@field db_clamp? number|number[]|table  dB, default -11: gain applied to bins above db_thresh (clipped to 0 dB or below) · control-rate
+---@field amp? number|number[]|table  output level, default 1 · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.flanger
+---@field driveMode? number|number[]|table  default 0.0, control-rate
+---@field rate? number|number[]|table  LFO Hz, default 0.2; mappable · audio-rate
+---@field rateLag? number|number[]|table  default 0.0, control-rate
+---@field depth? number|number[]|table  peak sweep either side of `delay`, ms, default 2; mappable · audio-rate
+---@field depthLag? number|number[]|table  default 0.0, control-rate
+---@field delay? number|number[]|table  centre delay, ms, default 3; mappable · audio-rate
+---@field delayLag? number|number[]|table  default 0.0, control-rate
+---@field fb? number|number[]|table  feedback, default 0.7; negative = odd harmonics; may pass +-1 (tanh bends the loop); mappable. The threshold below is where the loop starts to SELF-OSCILLATE (ring on by itself, a tone at the loop's resonance, after the input stops): |fb| = 1 in every driveMode, at any drive. Past it the loop settles near 1/drive in driveMode 0 (high drive keeps it quiet), near 1 in driveModes 1 and 2 Past it the flanger drones at 1/delay Hz (half that for negative fb) · audio-rate
+---@field fbLag? number|number[]|table  default 0.0, control-rate
+---@field drive? number|number[]|table  default 1; how it acts depends on driveMode. The input always passes clean (only the feedback saturates), so at fb 0 and low level the wet signal is the dry one delayed at unity gain; mappable · audio-rate
+---@field driveLag? number|number[]|table  default 0.0, control-rate
+---@field mix? number|number[]|table  dry/wet, 0 dry .. 1 wet, linear, default 0.5; mappable · audio-rate
+---@field mixLag? number|number[]|table  default 0.01, control-rate
+---@field spread? number|number[]|table  0..1, default 0: channel k's LFO phase is offset by k / inChans * spread cycles; .kr · control-rate
+---@field dcHz? number|number[]|table  default 10; DC blocker on the fed-back signal only (0 = off), .kr. Stops |fb| >= 1 latching onto DC. The loop is a few ms, so 10 Hz is far below its lowest resonance · control-rate
+---@field sagDepth? number|number[]|table  driveMode 2 only, default 0.1, 0..0.5, .kr: how far the delay shortens at full level (0.1 = 10%, about +1.7 semitones on the loop's pitch). Independent of drive. Above about 0.3 the resonance smears toward noise on dense input · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002 · control-rate
+
+---@class (exact) SynthArgs.fm7
+---@field freq? number|number[]|table  base Hz, default 220; .kr · control-rate
+---@field ratios? number|number[]|table  6-slot array, operator i runs at freq * ratios[i], default [1,1,1,1,1,1]; .kr · default {1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, control-rate, 6 channels
+---@field amps? number|number[]|table  6-slot array, operator output levels, default 1 each; .kr · default {1.0, 1.0, 1.0, 1.0, 1.0, 1.0}, control-rate, 6 channels
+---@field mods? number|number[]|table  36-slot array, row-major as FM7's modMatrix: mods[6*i + j] is how many radians operator j's output deviates operator i's phase. Default all 0 (six plain sines) · default {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, control-rate, 36 channels
+---@field outs? number|number[]|table  6-slot array, level of each operator in the mono mix, default [1,0,0,0,0,0] · default {1.0, 0.0, 0.0, 0.0, 0.0, 0.0}, control-rate, 6 channels
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.fold
+---@field lo? number|number[]|table  lower bound, default -1; mappable · audio-rate
+---@field hi? number|number[]|table  upper bound, default 1; mappable · audio-rate
+---@field drive? number|number[]|table  gain before the shaper, default 1; mappable · audio-rate
+---@field bias? number|number[]|table  offset added after drive, default 0; mappable · audio-rate
+---@field mode? number|number[]|table  default 0 (.kr): 0 fold   1 wrap   2 clip   3 sine-fold · control-rate
+
+---@class (exact) SynthArgs.formant
+---@field freq? number|number[]|table  fundamental Hz, default 220; .kr (Formant reads it once per block); mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field formFreq? number|number[]|table  formant centre Hz, default 1760; .kr · control-rate
+---@field bwFreq? number|number[]|table  formant bandwidth Hz, default 880; .kr · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.freeWhenSilent
+---@field threshDb? number|number[]|table  default -80 (.kr); level in dB (converted with .dbamp). · control-rate
+---@field time? number|number[]|table  default 0.1 (.kr); seconds the inlet must stay below threshDb before the done action fires. · control-rate
+---@field doneAction? number|number[]|table  default 14.0, control-rate
+
+---@class (exact) SynthArgs.freqShift
+---@field shift? number|number[]|table  Hz, default 0; negative shifts down; mappable · audio-rate
+---@field phase? number|number[]|table  phase offset in radians of the shifter's carrier, default 0; mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.ftom
+
+---@class (exact) SynthArgs.fuzz
+---@field drive? number|number[]|table  total gain into the clipping, default 20; mappable · audio-rate
+---@field driveLag? number|number[]|table  seconds, default 0; lag time smoothing drive · control-rate
+---@field octave? number|number[]|table  0..1, default 0; blend toward the full-wave-rectified input (octave up) before the clip; mappable · audio-rate
+---@field deadZone? number|number[]|table  input units, default 0; input below it is silent, signal near it chatters; mappable. (Not `gate`: Function.play and Synth.release own that name.) · audio-rate
+---@field stages? number|number[]|table  1..2, default 1; crossfade from one clip to two. At 2 a symmetric pre-stage runs first and each stage gets sqrt(drive); mappable · audio-rate
+---@field stageHp? number|number[]|table  Hz, default 20; highpass before each clip stage, at any stages: raise it to tighten the low end before it distorts (Muff 100) · control-rate
+---@field stageLp? number|number[]|table  Hz, default 20000; lowpass after each clip stage, at any stages: lower it to tame fizz (Muff 5000) · control-rate
+---@field bias? number|number[]|table  -2..2, default 0; operating point; mappable. Toward the ends the idle point sits in a flat part of the curve, so quiet signal barely moves the output (gated) and loud signal clips one-sided · audio-rate
+---@field drift? number|number[]|table  default 0.3; how far the input's level pulls the bias negative; mappable. The follower releases over \~0.5 s, so the bias is still pulled after a note drops off and the tail gates into sputter · audio-rate
+---@field ceilPos? number|number[]|table  0.001..1, default 1; positive clip ceiling; mappable · audio-rate
+---@field ceilNeg? number|number[]|table  0.001..1, default 0.333; negative clip ceiling; mappable · audio-rate
+---@field toneMix? number|number[]|table  0..1, default 0; 0 = flat, 1 = through the tone stack; mappable · audio-rate
+---@field tone? number|number[]|table  0..1, default 0.5; the stack's lowpass -> highpass crossfade, mid scoop at the centre; mappable · audio-rate
+---@field lpFreq? number|number[]|table  Hz, default 400; the stack's lowpass · control-rate
+---@field hpFreq? number|number[]|table  Hz, default 1600; the stack's highpass · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.gateTrig
+---@field dir? number|number[]|table  -1, 0 or 1, default 1; .kr. 1 fires on the rise, -1 on the fall, 0 on both. · control-rate
 
 ---@class (exact) SynthArgs.granScrub
----@field trigRate? number|number[]|table  default 0.1, audio
----@field trigRateLag? number|number[]|table  default 0.0, control
----@field overlap? number|number[]|table  default 0.0, audio
----@field overlapLag? number|number[]|table  default 0.0, control
----@field pos? number|number[]|table  default 0.0, audio
----@field posLag? number|number[]|table  default 0.0, control
----@field buf? number|number[]|table  default 0.0, audio
----@field scrubRate? number|number[]|table  default 1.0, audio
----@field scrubRateLag? number|number[]|table  default 0.0, control
----@field scrubPin? number|number[]|table  default 1.0, control
----@field t_scrubJump? number|number[]|table  default 0.0, control
----@field scrubWrapFold? number|number[]|table  default 1.0, control
----@field scrubJitter? number|number[]|table  default 0.0, control
----@field scrubChangeProb? number|number[]|table  default 0.0, control
----@field scrubRateVariation? number|number[]|table  default 0.0, control
----@field scrubChangeThresh? number|number[]|table  default 0.2, control
----@field dur? number|number[]|table  default 0.1, audio
----@field durLag? number|number[]|table  default 0.0, control
----@field rate? number|number[]|table  default 1.0, audio
----@field rateLag? number|number[]|table  default 0.0, control
----@field shapeX? number|number[]|table  default 1.0, audio
----@field shapeXLag? number|number[]|table  default 0.0, control
----@field shapeY? number|number[]|table  default 1.0, audio
----@field shapeYLag? number|number[]|table  default 0.0, control
----@field envBuf? number|number[]|table  default -1.0, audio
----@field envMode? number|number[]|table  default 1.0, control
----@field grainLoop? number|number[]|table  default 0.0, control
----@field maxGrains? number|number[]|table  default 64.0, control
----@field amp? number|number[]|table  default 1.0, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field trigRate? number|number[]|table  seconds between grain triggers, default 0.1 (Impulse at 1/trigRate); mappable · audio-rate
+---@field trigRateLag? number|number[]|table  lag time in seconds on trigRate, default 0 (no lag) · control-rate
+---@field overlap? number|number[]|table  default 0; when > 0, grain duration is overlap * trigRate instead of `dur`; mappable · audio-rate
+---@field overlapLag? number|number[]|table  lag time in seconds on overlap, default 0 (no lag) · control-rate
+---@field pos? number|number[]|table  grain start position in the buffer, 0..1, default 0; also the pin position of the scrub phasor; mappable · audio-rate
+---@field posLag? number|number[]|table  lag time in seconds on pos, default 0 (no lag) · control-rate
+---@field buf? number|number[]|table  bufnum of the sound read, default 0; mappable · audio-rate
+---@field scrubRate? number|number[]|table  scrub phasor speed (1 = normal rate), default 1; only heard once `scrubPin` is 0; mappable · audio-rate
+---@field scrubRateLag? number|number[]|table  lag time in seconds on scrubRate, default 0 (no lag) · control-rate
+---@field scrubPin? number|number[]|table  default 1: holds the scrub phase at `pos` every sample; 0 releases it to free-run from `pos` at `scrubRate` · control-rate
+---@field t_scrubJump? number|number[]|table  TRIGGER: jump the scrub phase to `pos` once, then free-run from there · default 0.0, control-rate
+---@field scrubWrapFold? number|number[]|table  0 wraps at the ends, 1 folds; default 1 · control-rate
+---@field scrubJitter? number|number[]|table  seconds, default 0; random walk on the scrub position, acts only while unpinned · control-rate
+---@field scrubChangeProb? number|number[]|table  default 0; probability of a rate-walk change, 0 means the walk never kicks in; acts only while unpinned · control-rate
+---@field scrubRateVariation? number|number[]|table  default 0; size of the rate walk, 0 means none; acts only while unpinned · control-rate
+---@field scrubChangeThresh? number|number[]|table  seconds between rate-walk reroll checks, default 0.2 · control-rate
+---@field dur? number|number[]|table  grain duration in seconds, default 0.1; ignored while `overlap` > 0; mappable · audio-rate
+---@field durLag? number|number[]|table  lag time in seconds on dur, default 0 (no lag) · control-rate
+---@field rate? number|number[]|table  grain playback rate, default 1; mappable · audio-rate
+---@field rateLag? number|number[]|table  lag time in seconds on rate, default 0 (no lag) · control-rate
+---@field shapeX? number|number[]|table  grain envelope shape parameter X, default 1; mappable · audio-rate
+---@field shapeXLag? number|number[]|table  lag time in seconds on shapeX, default 0 (no lag) · control-rate
+---@field shapeY? number|number[]|table  grain envelope shape parameter Y, default 1; mappable · audio-rate
+---@field shapeYLag? number|number[]|table  lag time in seconds on shapeY, default 0 (no lag) · control-rate
+---@field envBuf? number|number[]|table  bufnum of the grain-envelope buffer, default -1 (none); mappable · audio-rate
+---@field envMode? number|number[]|table  grain envelope: 0 buffer/hanning, 1 beta, 2 cos shaper; default 1 · control-rate
+---@field grainLoop? number|number[]|table  1 loops the grain read position inside the buffer, default 0 · control-rate
+---@field maxGrains? number|number[]|table  maximum simultaneous grains, default 64 · control-rate
+---@field amp? number|number[]|table  output level, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  lag time in seconds on amp, default 0 (no lag) · control-rate
 
 ---@class (exact) SynthArgs.granubuf
----@field trigRate? number|number[]|table  default 0.1, audio
----@field trigRateLag? number|number[]|table  default 0.0, control
----@field overlap? number|number[]|table  default 0.0, audio
----@field overlapLag? number|number[]|table  default 0.0, control
----@field dur? number|number[]|table  default 0.1, audio
----@field durLag? number|number[]|table  default 0.0, control
----@field buf? number|number[]|table  default 0.0, audio
----@field rate? number|number[]|table  default 1.0, audio
----@field rateLag? number|number[]|table  default 0.0, control
----@field pos? number|number[]|table  default 0.0, audio
----@field posLag? number|number[]|table  default 0.0, control
----@field shapeX? number|number[]|table  default 1.0, audio
----@field shapeXLag? number|number[]|table  default 0.0, control
----@field shapeY? number|number[]|table  default 1.0, audio
----@field shapeYLag? number|number[]|table  default 0.0, control
----@field envBuf? number|number[]|table  default -1.0, audio
----@field envMode? number|number[]|table  default 1.0, control
----@field grainLoop? number|number[]|table  default 0.0, control
----@field maxGrains? number|number[]|table  default 64.0, control
----@field amp? number|number[]|table  default 1.0, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field trigRate? number|number[]|table  seconds between grain onsets, default 0.1, mappable; lagged by trigRateLag · audio-rate
+---@field trigRateLag? number|number[]|table  seconds, default 0 · control-rate
+---@field overlap? number|number[]|table  default 0, mappable; when > 0 the grain duration is overlap * trigRate instead of dur; lagged by overlapLag · audio-rate
+---@field overlapLag? number|number[]|table  seconds, default 0 · control-rate
+---@field dur? number|number[]|table  grain duration in seconds, default 0.1, mappable; lagged by durLag. Ignored while overlap > 0 · audio-rate
+---@field durLag? number|number[]|table  seconds, default 0 · control-rate
+---@field buf? number|number[]|table  buffer number to granulate, default 0, mappable · audio-rate
+---@field rate? number|number[]|table  grain playback rate, 1 = normal, default 1, mappable; lagged by rateLag · audio-rate
+---@field rateLag? number|number[]|table  seconds, default 0 · control-rate
+---@field pos? number|number[]|table  read position in the buffer, 0..1, default 0, mappable; lagged by posLag · audio-rate
+---@field posLag? number|number[]|table  seconds, default 0 · control-rate
+---@field shapeX? number|number[]|table  grain envelope shape X, default 1, mappable; beta alpha (envMode 1) or attack-curve exponent (envMode 2); lagged by shapeXLag · audio-rate
+---@field shapeXLag? number|number[]|table  seconds, default 0 · control-rate
+---@field shapeY? number|number[]|table  grain envelope shape Y, default 1, mappable; beta beta (envMode 1) or decay-curve exponent (envMode 2); lagged by shapeYLag · audio-rate
+---@field shapeYLag? number|number[]|table  seconds, default 0 · control-rate
+---@field envBuf? number|number[]|table  grain envelope buffer number, default -1 (none), mappable; used when envMode is 0 · audio-rate
+---@field envMode? number|number[]|table  0: buffer (Hanning) envelope from envBuf; 1: beta shape (default); 2: cosine shaper · default 1.0, control-rate
+---@field grainLoop? number|number[]|table  0 (default); 1 loops the grain's read position inside the buffer · default 0.0, control-rate
+---@field maxGrains? number|number[]|table  most grains sounding at once, default 64 · control-rate
+---@field amp? number|number[]|table  output level, default 1, mappable; lagged by ampLag · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0 · control-rate
+
+---@class (exact) SynthArgs.granudelay
+---@field freeze? number|number[]|table  0 (default) records; 1 stops recording AND the write head, so grains keep reading the frozen ring. It keeps recording for dur * rate after the freeze, so grains already sounding finish cleanly. On unfreeze the head resumes where it stopped · default 0.0, control-rate
+---@field trigRate? number|number[]|table  seconds between grain onsets, default 0.1, mappable; lagged by trigRateLag · audio-rate
+---@field trigRateLag? number|number[]|table  seconds, default 0 · control-rate
+---@field overlap? number|number[]|table  default 0, mappable; when > 0 the grain duration is overlap * trigRate instead of dur; lagged by overlapLag · audio-rate
+---@field overlapLag? number|number[]|table  seconds, default 0 · control-rate
+---@field dur? number|number[]|table  grain duration in seconds, default 0.1, mappable; lagged by durLag. Ignored while overlap > 0 · audio-rate
+---@field durLag? number|number[]|table  seconds, default 0 · control-rate
+---@field rate? number|number[]|table  grain playback rate, 1 = normal, default 1, mappable; lagged by rateLag · audio-rate
+---@field rateLag? number|number[]|table  seconds, default 0 · control-rate
+---@field trigJitter? number|number[]|table  0..1, default 0: how irregular the grain onsets are. 0 is one every trigRate, 1 is random (exponential gaps, like Dust); between, a blend of the two. The mean gap stays trigRate. A periodic cloud modulates the sound at 1 / trigRate, and feedback compounds it pass by pass into a buzz; jitter spreads it into noise. A trigRate change takes effect at the next onset · control-rate
+---@field fbDrive? number|number[]|table  tanh saturation on the feedback path, default 1: unity at low level, bounded at 1/fbDrive, so feedback >= 1 builds into a held drone rather than running away. Lower is cleaner, higher grittier. While frozen nothing is recorded, so feedback does nothing; it reaches the ring one block late, which only matters for the shortest delays · control-rate
+---@field loopStart? number|number[]|table  the loop region while frozen, 0..1 of the ring: 0 the · default 0.0, control-rate
+---@field loopEnd? number|number[]|table  oldest sample, 1 the newest (the freeze point). Defaults 0 and 1, the whole ring; either order. Mappable · default 1.0, control-rate
+---@field loopRate? number|number[]|table  while frozen, how fast the read reference -- the point `delay` is measured back from -- travels through the frozen ring: 0 (default) holds it at the freeze point, 1 plays the loop in real time, negative backwards. Mappable · default 0.0, control-rate
+---@field delay? number|number[]|table  seconds behind the write head a grain starts, default 0.5, mappable; lagged by delayLag. Clamped per grain, see below · audio-rate
+---@field delayLag? number|number[]|table  seconds, default 0 · control-rate
+---@field delayJitter? number|number[]|table  seconds, default 0, mappable: each grain starts a random 0..delayJitter LATER than `delay` (never earlier, so delay 0 still means "as close to the head as the clamp allows") · audio-rate
+---@field shapeX? number|number[]|table  grain envelope shape X, default 1, mappable; as granubuf · audio-rate
+---@field shapeXLag? number|number[]|table  seconds, default 0 · control-rate
+---@field shapeY? number|number[]|table  grain envelope shape Y, default 1, mappable; as granubuf · audio-rate
+---@field shapeYLag? number|number[]|table  seconds, default 0 · control-rate
+---@field envBuf? number|number[]|table  grain envelope buffer number, default -1 (none), mappable; used when envMode is 0 · audio-rate
+---@field envMode? number|number[]|table  0: buffer (Hanning) envelope from envBuf; 1: beta shape (default); 2: cosine shaper · default 1.0, control-rate
+---@field maxGrains? number|number[]|table  most grains sounding at once, default 64 · control-rate
+---@field amp? number|number[]|table  output level, default 1, mappable; lagged by ampLag · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0 · control-rate
+---@field feedback? number|number[]|table  how much of the grains is recorded back into the ring, default 0, mappable; lagged by feedbackLag. It is the gain of an extra GranuBuf channel -- a bus beside the placing gains, not a mix of them -- so it is sampled per grain at onset and is independent of `amp` and of the output format. It is divided by the square root of the grain density (dur / trigRate, at least 1): overlapping grains read different samples unless rate is 1, so they sum by power, and 1 is then roughly unity loop gain at any density (less the envelope's loss). At rate 1 every grain reads the same samples and they sum by amplitude, so the loop gain is about sqrt(density) times higher -- fbDrive's tanh holds it, as a driven drone rather than a clean echo · audio-rate
+---@field feedbackLag? number|number[]|table  seconds, default 0 · control-rate
+---@field fbLowpass? number|number[]|table  Hz, default 20000; filters the feedback path every pass · control-rate
+---@field fbHighpass? number|number[]|table  Hz, default 10 · control-rate
 
 ---@class (exact) SynthArgs.graphicEQ
----@field b0_0? number|number[]|table  default 1.0, control
----@field b1_0? number|number[]|table  default 0.0, control
----@field b2_0? number|number[]|table  default 0.0, control
----@field a1_0? number|number[]|table  default 0.0, control
----@field a2_0? number|number[]|table  default 0.0, control
----@field b0_1? number|number[]|table  default 1.0, control
----@field b1_1? number|number[]|table  default 0.0, control
----@field b2_1? number|number[]|table  default 0.0, control
----@field a1_1? number|number[]|table  default 0.0, control
----@field a2_1? number|number[]|table  default 0.0, control
----@field b0_2? number|number[]|table  default 1.0, control
----@field b1_2? number|number[]|table  default 0.0, control
----@field b2_2? number|number[]|table  default 0.0, control
----@field a1_2? number|number[]|table  default 0.0, control
----@field a2_2? number|number[]|table  default 0.0, control
----@field b0_3? number|number[]|table  default 1.0, control
----@field b1_3? number|number[]|table  default 0.0, control
----@field b2_3? number|number[]|table  default 0.0, control
----@field a1_3? number|number[]|table  default 0.0, control
----@field a2_3? number|number[]|table  default 0.0, control
----@field b0_4? number|number[]|table  default 1.0, control
----@field b1_4? number|number[]|table  default 0.0, control
----@field b2_4? number|number[]|table  default 0.0, control
----@field a1_4? number|number[]|table  default 0.0, control
----@field a2_4? number|number[]|table  default 0.0, control
----@field b0_5? number|number[]|table  default 1.0, control
----@field b1_5? number|number[]|table  default 0.0, control
----@field b2_5? number|number[]|table  default 0.0, control
----@field a1_5? number|number[]|table  default 0.0, control
----@field a2_5? number|number[]|table  default 0.0, control
----@field b0_6? number|number[]|table  default 1.0, control
----@field b1_6? number|number[]|table  default 0.0, control
----@field b2_6? number|number[]|table  default 0.0, control
----@field a1_6? number|number[]|table  default 0.0, control
----@field a2_6? number|number[]|table  default 0.0, control
----@field b0_7? number|number[]|table  default 1.0, control
----@field b1_7? number|number[]|table  default 0.0, control
----@field b2_7? number|number[]|table  default 0.0, control
----@field a1_7? number|number[]|table  default 0.0, control
----@field a2_7? number|number[]|table  default 0.0, control
+---@field b0_0? number|number[]|table  band 0 coefficient b0, default 1 · control-rate
+---@field b1_0? number|number[]|table  band 0 coefficient b1, default 0 · control-rate
+---@field b2_0? number|number[]|table  band 0 coefficient b2, default 0 · control-rate
+---@field a1_0? number|number[]|table  band 0 coefficient a1, default 0 · control-rate
+---@field a2_0? number|number[]|table  band 0 coefficient a2, default 0 · control-rate
+---@field b0_1? number|number[]|table  band 1 coefficient b0, default 1 · control-rate
+---@field b1_1? number|number[]|table  band 1 coefficient b1, default 0 · control-rate
+---@field b2_1? number|number[]|table  band 1 coefficient b2, default 0 · control-rate
+---@field a1_1? number|number[]|table  band 1 coefficient a1, default 0 · control-rate
+---@field a2_1? number|number[]|table  band 1 coefficient a2, default 0 · control-rate
+---@field b0_2? number|number[]|table  band 2 coefficient b0, default 1 · control-rate
+---@field b1_2? number|number[]|table  band 2 coefficient b1, default 0 · control-rate
+---@field b2_2? number|number[]|table  band 2 coefficient b2, default 0 · control-rate
+---@field a1_2? number|number[]|table  band 2 coefficient a1, default 0 · control-rate
+---@field a2_2? number|number[]|table  band 2 coefficient a2, default 0 · control-rate
+---@field b0_3? number|number[]|table  band 3 coefficient b0, default 1 · control-rate
+---@field b1_3? number|number[]|table  band 3 coefficient b1, default 0 · control-rate
+---@field b2_3? number|number[]|table  band 3 coefficient b2, default 0 · control-rate
+---@field a1_3? number|number[]|table  band 3 coefficient a1, default 0 · control-rate
+---@field a2_3? number|number[]|table  band 3 coefficient a2, default 0 · control-rate
+---@field b0_4? number|number[]|table  band 4 coefficient b0, default 1 · control-rate
+---@field b1_4? number|number[]|table  band 4 coefficient b1, default 0 · control-rate
+---@field b2_4? number|number[]|table  band 4 coefficient b2, default 0 · control-rate
+---@field a1_4? number|number[]|table  band 4 coefficient a1, default 0 · control-rate
+---@field a2_4? number|number[]|table  band 4 coefficient a2, default 0 · control-rate
+---@field b0_5? number|number[]|table  band 5 coefficient b0, default 1 · control-rate
+---@field b1_5? number|number[]|table  band 5 coefficient b1, default 0 · control-rate
+---@field b2_5? number|number[]|table  band 5 coefficient b2, default 0 · control-rate
+---@field a1_5? number|number[]|table  band 5 coefficient a1, default 0 · control-rate
+---@field a2_5? number|number[]|table  band 5 coefficient a2, default 0 · control-rate
+---@field b0_6? number|number[]|table  band 6 coefficient b0, default 1 · control-rate
+---@field b1_6? number|number[]|table  band 6 coefficient b1, default 0 · control-rate
+---@field b2_6? number|number[]|table  band 6 coefficient b2, default 0 · control-rate
+---@field a1_6? number|number[]|table  band 6 coefficient a1, default 0 · control-rate
+---@field a2_6? number|number[]|table  band 6 coefficient a2, default 0 · control-rate
+---@field b0_7? number|number[]|table  band 7 coefficient b0, default 1 · control-rate
+---@field b1_7? number|number[]|table  band 7 coefficient b1, default 0 · control-rate
+---@field b2_7? number|number[]|table  band 7 coefficient b2, default 0 · control-rate
+---@field a1_7? number|number[]|table  band 7 coefficient a1, default 0 · control-rate
+---@field a2_7? number|number[]|table  band 7 coefficient a2, default 0 · control-rate
+
+---@class (exact) SynthArgs.harmonicsShape
+---@field freq? number|number[]|table  Hz, default 220; mappable (audio rate). Clipped to 0..sr/2 · audio-rate
+---@field numPartials? number|number[]|table  default 16.0, control-rate
+---@field ex? number|number[]|table  rolloff exponent, default 1; mappable (audio rate). Partial i has weight i ** -ex: 0 is flat (pulse-like), 1 is a saw (1/i), 2 a triangle-ish (1/i^2) · audio-rate
+---@field oddAmp? number|number[]|table  level of the odd partials (1, 3, 5, ...), default 1; mappable (audio rate). oddAmp 1 with evenAmp 0 is a square family · audio-rate
+---@field evenAmp? number|number[]|table  level of the even partials, default 1; mappable (audio rate) · audio-rate
+---@field ratioBuf? number|number[]|table  bufnum of a buffer of partial ratios (channel 0, one per frame), default -1 = harmonic mode, partials at 1, 2, 3, ... times freq. With a buffer, partial i sounds at ratio[i-1] * freq; the partial count is capped by the buffer's frames. Read every block, so it can be refilled live · control-rate
+---@field ampBuf? number|number[]|table  bufnum of a buffer of per-partial levels (channel 0), default -1 = all 1. A level <= 0 drops that partial from the sum. Only read with ratioBuf · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.henon
+---@field freq? number|number[]|table  iteration rate in Hz, default 22050; .kr (HenonN reads it once per block); mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field a? number|number[]|table  default 1.4; .kr · control-rate
+---@field b? number|number[]|table  default 0.3; .kr · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.hoaDecode
----@field gain? number|number[]|table  default 1.0, control
+---@field gain? number|number[]|table  linear output gain, default 1; lagged 0.05 s · control-rate
 
 ---@class (exact) SynthArgs.hoaEncode
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time (.ir), default 0; 1 encodes a unit signal instead of the input, so the output is the per-harmonic gains themselves (for granubuf and granScrub). Spawn with `args: [ \gainsMode, 1 ]`. · scalar-rate
+---@field pos? number|number[]|table  azimuth in degrees, default 0 (front), positive RIGHT; may be modulated; mappable · audio-rate
 
 ---@class (exact) SynthArgs.hwIn_liveIn
----@field gain? number|number[]|table  default 1.0, control
----@field mute? number|number[]|table  default 0.0, control
+---@field gain? number|number[]|table  default 1.0, control-rate
+---@field mute? number|number[]|table  default 0.0, control-rate
 
 ---@class (exact) SynthArgs.hwOut_mainOut
----@field gain? number|number[]|table  default 1.0, control
----@field mute? number|number[]|table  default 0.0, control
+---@field gain? number|number[]|table  default 1.0, control-rate
+---@field mute? number|number[]|table  default 0.0, control-rate
+
+---@class (exact) SynthArgs.impulse
+---@field freq? number|number[]|table  pulses per second, default 1 (on average, with dust 1); mappable, so another stage can drive it. · audio-rate
+---@field dust? number|number[]|table  default 0. 0: regular pulses of 1 (Impulse). freq 0 fires once at spawn and then stops. 1 (any value > 0): the same average rate at random times (Dust), each pulse a random height in 0..1 -- any height > 0 is a trigger, but scale it if you listen to it. freq 0 never fires. · control-rate
+
+---@class (exact) SynthArgs.insideOut
+---@field drive? number|number[]|table  pre-gain on the wet path, default 1, 0.01..100; mappable. Scales the input before the inversion: low drive gives the loud square, about 1 the hollowed-out middle, above that the flipped, noisy region (the dry path of `mix` is not driven) · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.lfo
+---@field freq? number|number[]|table  Hz, default 1; mappable (no freq_mode) · audio-rate
+---@field phase? number|number[]|table  offset in CYCLES, 0..1, default 0; mappable and LIVE. Two lfos with phase 0 and 0.25 are in quadrature. The random shapes ignore it. · audio-rate
+---@field lo? number|number[]|table  value at output -1, default -1; mappable · audio-rate
+---@field hi? number|number[]|table  value at output +1, default 1; mappable · audio-rate
+---@field shape? number|number[]|table  default 0, a mode control (.kr): 0 sine   1 triangle   2 ramp up   3 ramp down   4 square 5 stepped random (LFNoise0)   6 smooth random (LFNoise1) · control-rate
+
+---@class (exact) SynthArgs.lookupTable
+---@field tableBuf? number|number[]|table  default 0; a mono buffer whose frames are the values. From Lua, pass a table (up to 128 values): lib.sc writes it into a pooled buffer the stage owns, freed when the stage ends · control-rate
+---@field count? number|number[]|table  default 0; how many entries of tableBuf are valid. Below 1: outputs 0. Set to #table automatically when tableBuf is a Lua table · control-rate
+---@field normalized? number|number[]|table  default 0. 0: index is the entry number, entry = round(index). 1: index is 0..1 across the table, entry = floor(index * count) · control-rate
+---@field wrap? number|number[]|table  default 1. 1: the entry wraps modulo count (1.0 normalized is entry 0, -1 is the last). 0: clamped to 0..count-1 · control-rate
+
+---@class (exact) SynthArgs.lorenz
+---@field freq? number|number[]|table  iteration rate in Hz, default 22050; .kr (LorenzL reads it once per block); mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field s? number|number[]|table  sigma, default 10; .kr · control-rate
+---@field r? number|number[]|table  rho, default 28; .kr · control-rate
+---@field b? number|number[]|table  beta, default 2.667; .kr · control-rate
+---@field h? number|number[]|table  integration step, default 0.05; .kr · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.lpDiodeLadder
----@field freq? number|number[]|table  default 1000.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field res? number|number[]|table  default 0.0, audio
----@field resLag? number|number[]|table  default 0.0, control
----@field drive? number|number[]|table  default 0.5, audio
----@field comp? number|number[]|table  default 0.5, audio
----@field fbhp? number|number[]|table  default 0.0, audio
----@field stages? number|number[]|table  default 0.0, audio
----@field asym? number|number[]|table  default 0.0, audio
+---@field freq? number|number[]|table  resonant pitch in Hz, default 1000; mappable · audio-rate
+---@field freqLag? number|number[]|table  lag time in seconds on freq, default 0 (no lag) · control-rate
+---@field res? number|number[]|table  resonance, default 0; 1 is the self-oscillation threshold, up to 1.5; mappable · audio-rate
+---@field resLag? number|number[]|table  lag time in seconds on res, default 0 (no lag) · control-rate
+---@field drive? number|number[]|table  default 1; how hard the input hits the diodes, made up at the output by drive / tanh(drive): quiet material gets louder and dirtier as it rises, self-oscillation keeps its level; mappable · audio-rate
+---@field comp? number|number[]|table  0..1, default 0.5; makes up the passband loss resonance causes; mappable · audio-rate
+---@field fbhp? number|number[]|table  Hz, default 0; highpass in the feedback path (> 0 turns it on); mappable · audio-rate
+---@field stages? number|number[]|table  0..4, default 0; how much the four diode pairs saturate too (0 = linear ladder, cheapest; above 1 they are driven harder than the input, which rounds the resonance); mappable · audio-rate
+---@field asym? number|number[]|table  -2..2, default 0; skews those diodes: even harmonics and brightness (needs stages > 0); mappable · audio-rate
 
 ---@class (exact) SynthArgs.lpK35
----@field freq? number|number[]|table  default 1000.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field res? number|number[]|table  default 0.0, audio
----@field resLag? number|number[]|table  default 0.0, control
----@field drive? number|number[]|table  default 1.0, audio
----@field driveLag? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  cutoff in Hz, default 1000, mappable; lagged by freqLag · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0 · control-rate
+---@field res? number|number[]|table  resonance, default 0, mappable; 1 is the self-oscillation threshold, up to 1.5; lagged by resLag · audio-rate
+---@field resLag? number|number[]|table  seconds, default 0 · control-rate
+---@field drive? number|number[]|table  default 1, mappable; how hard the loop's tanh is hit, made up at the output by drive / tanh(drive): quiet material gets louder and dirtier as it rises, self-oscillation keeps its level; lagged by driveLag · audio-rate
+---@field driveLag? number|number[]|table  seconds, default 0 · control-rate
 
 ---@class (exact) SynthArgs.lpMoog
----@field midi? number|number[]|table  default 100.0, audio
----@field midiLag? number|number[]|table  default 0.0, control
----@field res? number|number[]|table  default 0.5, audio
----@field resLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
+---@field midi? number|number[]|table  MIDI note number of the cutoff, default 100 (converted with midicps); mappable · audio-rate
+---@field midiLag? number|number[]|table  seconds, default 0; lag time smoothing midi · control-rate
+---@field res? number|number[]|table  resonance 0..1, default 0.5 (scaled by 4 into MoogFF's 0..4 gain); mappable · audio-rate
+---@field resLag? number|number[]|table  seconds, default 0; lag time smoothing res · control-rate
 
 ---@class (exact) SynthArgs.mainComp
----@field thresh? number|number[]|table  default 0.0, control
----@field knee? number|number[]|table  default 0.0, control
----@field ratioParam? number|number[]|table  default 1.0, control
----@field slideUpMs? number|number[]|table  default 5.0, control
----@field slideDownMs? number|number[]|table  default 50.0, control
----@field rmsTimeMs? number|number[]|table  default 100.0, control
----@field pregain? number|number[]|table  default 1.0, control
----@field makeup? number|number[]|table  default 1.0, control
----@field eqFreq? number|number[]|table  default 1000.0, control
----@field eqRq? number|number[]|table  default 1.0, control
----@field eqGain? number|number[]|table  default 0.0, control
+---@field thresh? number|number[]|table  compressor threshold in dB, default 0 (the Compressor.ar argument of that name) · control-rate
+---@field knee? number|number[]|table  soft-knee width in dB, default 0 · control-rate
+---@field ratioParam? number|number[]|table  compression ratio (n:1), default 1 (no compression) · control-rate
+---@field slideUpMs? number|number[]|table  ms for the gain to recover (rise), default 5 · control-rate
+---@field slideDownMs? number|number[]|table  ms for the gain to fall once over threshold, default 50 · control-rate
+---@field rmsTimeMs? number|number[]|table  RMS detector window in ms, default 100 · control-rate
+---@field pregain? number|number[]|table  gain into the level detector only (sidechain sensitivity), default 1 · control-rate
+---@field makeup? number|number[]|table  gain applied to the returned compressor gain, default 1 · control-rate
+---@field eqFreq? number|number[]|table  Hz, centre of the single peaking EQ band, default 1000 · control-rate
+---@field eqRq? number|number[]|table  reciprocal Q (bandwidth) of the EQ band, default 1 · control-rate
+---@field eqGain? number|number[]|table  dB of the EQ band, default 0 (no effect) · control-rate
 
 ---@class (exact) SynthArgs.mainDec
----@field gain? number|number[]|table  default 1.0, control
+---@field gain? number|number[]|table  linear output gain, default 1; lagged 0.05 s · control-rate
+
+---@class (exact) SynthArgs.mix
+---@field amp1? number|number[]|table  default 1.0, audio-rate
+---@field amp2? number|number[]|table  default 1.0, audio-rate
+
+---@class (exact) SynthArgs.modal
+---@field freqs? number|number[]|table  Hz of each mode, `modes` values, default (1..modes) * 220; .kr · default {220.0, 440.0, 660.0, 880.0}, control-rate, 4 channels
+---@field amps? number|number[]|table  level of each mode, `modes` values, default 1 / (1..modes); .kr · default {1.0, 0.5, 0.33333334326744, 0.25}, control-rate, 4 channels
+---@field decays? number|number[]|table  ring-down seconds of each mode, `modes` values, default 1 each; .kr · default {1.0, 1.0, 1.0, 1.0}, control-rate, 4 channels
+---@field freqScale? number|number[]|table  multiplies every freq, default 1; .kr · control-rate
+---@field freqOffset? number|number[]|table  Hz added to every freq, default 0; .kr · control-rate
+---@field decayScale? number|number[]|table  multiplies every decay, default 1; .kr · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.monComp
----@field thresh? number|number[]|table  default 0.0, control
----@field knee? number|number[]|table  default 0.0, control
----@field ratioParam? number|number[]|table  default 1.0, control
----@field slideUpMs? number|number[]|table  default 5.0, control
----@field slideDownMs? number|number[]|table  default 50.0, control
----@field rmsTimeMs? number|number[]|table  default 100.0, control
----@field pregain? number|number[]|table  default 1.0, control
----@field makeup? number|number[]|table  default 1.0, control
----@field eqFreq? number|number[]|table  default 1000.0, control
----@field eqRq? number|number[]|table  default 1.0, control
----@field eqGain? number|number[]|table  default 0.0, control
+---@field thresh? number|number[]|table  compressor threshold in dB, default 0 (the Compressor.ar argument of that name) · control-rate
+---@field knee? number|number[]|table  soft-knee width in dB, default 0 · control-rate
+---@field ratioParam? number|number[]|table  compression ratio (n:1), default 1 (no compression) · control-rate
+---@field slideUpMs? number|number[]|table  ms for the gain to recover (rise), default 5 · control-rate
+---@field slideDownMs? number|number[]|table  ms for the gain to fall once over threshold, default 50 · control-rate
+---@field rmsTimeMs? number|number[]|table  RMS detector window in ms, default 100 · control-rate
+---@field pregain? number|number[]|table  gain into the level detector only (sidechain sensitivity), default 1 · control-rate
+---@field makeup? number|number[]|table  gain applied to the returned compressor gain, default 1 · control-rate
+---@field eqFreq? number|number[]|table  Hz, centre of the single peaking EQ band, default 1000 · control-rate
+---@field eqRq? number|number[]|table  reciprocal Q (bandwidth) of the EQ band, default 1 · control-rate
+---@field eqGain? number|number[]|table  dB of the EQ band, default 0 (no effect) · control-rate
 
 ---@class (exact) SynthArgs.monDec
----@field gain? number|number[]|table  default 1.0, control
+---@field gain? number|number[]|table  linear output gain, default 1; lagged 0.05 s · control-rate
 
 ---@class (exact) SynthArgs.moogVocoder
----@field srcQ? number|number[]|table  default 0.05, control
----@field modQ? number|number[]|table  default 0.05, control
----@field avglen? number|number[]|table  default 100.0, control
----@field attack? number|number[]|table  default 0.01, control
----@field release? number|number[]|table  default 0.01, control
----@field amp? number|number[]|table  default 1.0, control
+---@field srcQ? number|number[]|table  bandwidth (rq) of the src filterbank, default 0.05, lagged 0.01 s · control-rate
+---@field modQ? number|number[]|table  bandwidth (rq) of the mod filterbank, default 0.05, lagged 0.01 s · control-rate
+---@field avglen? number|number[]|table  RMS window in samples for each band's level follower, default 100 · control-rate
+---@field attack? number|number[]|table  seconds the band level takes to rise, default 0.01 · control-rate
+---@field release? number|number[]|table  seconds the band level takes to fall, default 0.01 · control-rate
+---@field amp? number|number[]|table  output level, default 1 · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.mtof
+
+---@class (exact) SynthArgs.mul
 
 ---@class (exact) SynthArgs.noiseSynth
----@field henonFreq? number|number[]|table  default 0.0, audio
----@field henonFreqLag? number|number[]|table  default 0.0, control
----@field downSamp? number|number[]|table  default 0.0, audio
----@field downSampLag? number|number[]|table  default 0.0, control
----@field lpFreq? number|number[]|table  default 1000.0, audio
----@field lpFreqLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field henon_freq_mode? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field henonFreq? number|number[]|table  default 0; the HenonC iteration frequency, Hz; mappable. For MIDI notes, put an mtof stage before it · audio-rate
+---@field henonFreqLag? number|number[]|table  seconds, default 0; lag time smoothing henonFreq · control-rate
+---@field downSamp? number|number[]|table  Hz, default 0; sample-and-hold rate. 0 (or below) bypasses, above 0 holds the signal at that many Hz; mappable · audio-rate
+---@field downSampLag? number|number[]|table  seconds, default 0; lag time smoothing downSamp · control-rate
+---@field lpFreq? number|number[]|table  default 120 (about 8.4 kHz); MoogFF cutoff as a MIDI note number (converted with midicps); mappable · audio-rate
+---@field lpFreqLag? number|number[]|table  seconds, default 0; lag time smoothing lpFreq · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.outputStage
----@field thresh? number|number[]|table  default 0.0, control
----@field knee? number|number[]|table  default 0.0, control
----@field ratioParam? number|number[]|table  default 1.0, control
----@field slideUpMs? number|number[]|table  default 5.0, control
----@field slideDownMs? number|number[]|table  default 50.0, control
----@field rmsTimeMs? number|number[]|table  default 100.0, control
----@field pregain? number|number[]|table  default 1.0, control
----@field makeup? number|number[]|table  default 1.0, control
----@field eqFreq? number|number[]|table  default 1000.0, control
----@field eqRq? number|number[]|table  default 1.0, control
----@field eqGain? number|number[]|table  default 0.0, control
+---@field thresh? number|number[]|table  compressor threshold in dB, default 0 (the Compressor.ar argument of that name) · control-rate
+---@field knee? number|number[]|table  soft-knee width in dB, default 0 · control-rate
+---@field ratioParam? number|number[]|table  compression ratio (n:1), default 1 (no compression) · control-rate
+---@field slideUpMs? number|number[]|table  ms for the gain to recover (rise), default 5 · control-rate
+---@field slideDownMs? number|number[]|table  ms for the gain to fall once over threshold, default 50 · control-rate
+---@field rmsTimeMs? number|number[]|table  RMS detector window in ms, default 100 · control-rate
+---@field pregain? number|number[]|table  gain into the level detector only (sidechain sensitivity), default 1 · control-rate
+---@field makeup? number|number[]|table  gain applied to the returned compressor gain, default 1 · control-rate
+---@field eqFreq? number|number[]|table  Hz, centre of the single peaking EQ band, default 1000 · control-rate
+---@field eqRq? number|number[]|table  reciprocal Q (bandwidth) of the EQ band, default 1 · control-rate
+---@field eqGain? number|number[]|table  dB of the EQ band, default 0 (no effect) · control-rate
 
 ---@class (exact) SynthArgs.panLinear
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time, default 0; 1 pans a unit signal instead of the input, so the output is the gains themselves (spawn with `args: [ \gainsMode, 1 ]`, for granubuf) · scalar-rate
+---@field pos? number|number[]|table  position in DEGREES, default 0, mappable; 0 is channel 0 and 360 is a full lap of the array's width · audio-rate
 
 ---@class (exact) SynthArgs.panRing
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  default 0, creation-time (spawn with `args: [ \gainsMode, 1 ]`); 1 pans a unit signal instead of the input, so the output is the per-speaker gains themselves, for granubuf and granScrub · scalar-rate
+---@field pos? number|number[]|table  degrees, default 0; position around the ring, wraps at 360; mappable · audio-rate
 
 ---@class (exact) SynthArgs.panVbap
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time, default 0; 1 pans a unit signal instead of the input, so the output is the gains themselves (spawn with `args: [ \gainsMode, 1 ]`, for granubuf) · scalar-rate
+---@field pos? number|number[]|table  azimuth in DEGREES, default 0, mappable; 0 straight ahead, positive clockwise · audio-rate
+
+---@class (exact) SynthArgs.partialEngine
+---@field freq? number|number[]|table  Hz, default 220 · audio-rate
+---@field numPartials? number|number[]|table  default 64.0, audio-rate
+---@field ex? number|number[]|table  rolloff, partial k has weight k ** -ex, default 1 · audio-rate
+---@field oddAmp? number|number[]|table  default 1.0, audio-rate
+---@field evenAmp? number|number[]|table  default 1.0, audio-rate
+---@field ratioBuf? number|number[]|table  (.kr) bufnum of partial ratios, default -1 = harmonic. Read live · control-rate
+---@field ampBuf? number|number[]|table  (.kr) bufnum of per-partial levels, default -1 = 1; <= 0 drops it · control-rate
+---@field maxFreq? number|number[]|table  Hz, partials fade out below it (16000; also Nyquist) · default 16000.0, audio-rate
+---@field dissMode? number|number[]|table  (.kr) 0 off, 1 stretch (dissAmt in semitones per octave of ratio: +12 odd partials only, -12 an octave down), 2 stiff string (B = dissAmt), 3 frequency shift (dissAmt Hz on every partial). Offset and centroid below are independent of the mode and stack on it; beating is unisono's job (uniAmt) · default 0.0, control-rate
+---@field dissAmt? number|number[]|table  default 0 · audio-rate
+---@field offsetHz? number|number[]|table  default 0.0, audio-rate
+---@field offsetEvery? number|number[]|table  default 2.0, audio-rate
+---@field centroidAmt? number|number[]|table  default 0.0, audio-rate
+---@field centroidFreq? number|number[]|table  default 1000.0, audio-rate
+---@field lpFreq? number|number[]|table  default 20000.0, audio-rate
+---@field lpSlope? number|number[]|table  default 0.0, audio-rate
+---@field lpBoost? number|number[]|table  default 0.0, audio-rate
+---@field lpWidth? number|number[]|table  default 3.0, audio-rate
+---@field hpFreq? number|number[]|table  default 20.0, audio-rate
+---@field hpSlope? number|number[]|table  default 0.0, audio-rate
+---@field combFreq? number|number[]|table  default 0.0, audio-rate
+---@field combSpacing? number|number[]|table  default 0.0, audio-rate
+---@field combStretch? number|number[]|table  default 0.0, audio-rate
+---@field combPhase? number|number[]|table  default 0.0, audio-rate
+---@field combDepth? number|number[]|table  default 1.0, audio-rate
+---@field combWidth? number|number[]|table  default 0.5, audio-rate
+---@field pbAmt? number|number[]|table  default 0.0, audio-rate
+---@field pbSemis? number|number[]|table  default 12.0, audio-rate
+---@field pbWidth? number|number[]|table  default 0.15, audio-rate
+---@field level? number|number[]|table  multiplies every partial's target before the smoother, default 1. A pulse into level (with att small, dec > 0) is a pluck whose per-partial decay is the smoother's · audio-rate
+---@field att? number|number[]|table  default 0.0, audio-rate
+---@field dec? number|number[]|table  default 0.0, audio-rate
+---@field damp? number|number[]|table  -1..1, decay shortened (>0) or lengthened (<0) for partials above dampFreq (200 Hz) by (f/dampFreq) ** -damp (0) · default 0.0, audio-rate
+---@field dampFreq? number|number[]|table  default 200.0, audio-rate
+---@field phaseMod? number|number[]|table  cycles added to every partial's phase, default 0 · audio-rate
+---@field phaseTrig? number|number[]|table  (.tr) a trigger resets every partial's phase to phaseRand (0..1) times a random number: identical onsets at 0, random ones above · default 0.0, control-rate
+---@field phaseRand? number|number[]|table  default 0.0, audio-rate
+---@field spreadAmt? number|number[]|table  0..1 how far partials separate into streams (1) · default 1.0, audio-rate
+---@field spreadCycles? number|number[]|table  stream steps per partial (1 = round-robin), spreadRate  Hz of the rotation (0), spreadBass  Hz below which partials are in every stream (150; <= 0 = none) · default 1.0, audio-rate
+---@field spreadRate? number|number[]|table  default 0.0, audio-rate
+---@field spreadBass? number|number[]|table  default 150.0, audio-rate
+---@field uniAmt? number|number[]|table  0..1 unisono noise: each partial gets the gain of two detuned copies drifting in and out of phase, applied after the smoother, mean power kept; 1 = full cancellations (0 = off) · default 0.0, audio-rate
+---@field uniSpeed? number|number[]|table  Hz, the mean beat rate (6); uniTrack 0..1 makes it follow the partial's frequency ratio, like real detune (0 = same rate for all) · default 6.0, audio-rate
+---@field uniTrack? number|number[]|table  default 0.0, audio-rate
+---@field uniRamp? number|number[]|table  -1..1 depth across the partials: + more on the highs, - more on the lows (0) · default 0.0, audio-rate
+---@field uniLink? number|number[]|table  0..1 how much the streams share one noise: 1 = the same shimmer in every stream (1), 0 = independent per stream (width) · default 1.0, audio-rate
+---@field maxPartials? number|number[]|table  default 512.0, scalar-rate
+---@field interval? number|number[]|table  default 8.0, scalar-rate
+---@field amp? number|number[]|table  linear gain, default 1; ampLag  seconds smoothing amp (0.002) · audio-rate
+---@field ampLag? number|number[]|table  default 0.002, control-rate
+
+---@class (exact) SynthArgs.phaseDivider
+---@field reset? number|number[]|table  the same, AUDIO rate, default 0, mappable. The two are summed. · audio-rate
+---@field t_reset? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets · default 0.0, control-rate
+---@field div? number|number[]|table  default 2 (.ar, mappable), twice as fast; 4 = four output cycles per input cycle, 0.25 = one per four input cycles, 1.5 = three per two. Negative runs the output backwards; 0 holds the output. · audio-rate
+---@field sync? number|number[]|table  default 1 (.kr); 0 cycle: a div change waits for the output to wrap; 1 lock: always in phase with the input; 2 off: free running, a div change only changes the speed; 3 hard: the output restarts at every input wrap · control-rate
+---@field oneshot? number|number[]|table  default 0 (.kr); nonzero: after one output cycle hold at the end value (1, or 0 going backward) until a reset · control-rate
+
+---@class (exact) SynthArgs.phaseTrig
+---@field dir? number|number[]|table  default 0 (.kr): 0 fires on wraps in both directions, 1 only on forward wraps (1 -> 0), -1 only on backward ones (0 -> 1) · control-rate
+
+---@class (exact) SynthArgs.phaser
+---@field spread? number|number[]|table  0..1, default 0; channel k's LFO starts k / inChans * spread cycles later, so a stereo pair sweeps apart · control-rate
+---@field rate? number|number[]|table  Hz, default 0.2; LFO rate, audio rate, so it may reach audio rates (FM of the notches); mappable · audio-rate
+---@field freq? number|number[]|table  Hz, default 800; the sweep's centre; mappable · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field depth? number|number[]|table  octaves, default 2; the sweep reaches freq * 2 ** +-depth; 0 = a static filter; mappable · audio-rate
+---@field mix? number|number[]|table  -1..1, default 0.5; out = dry * (1 - |mix|) + wet * mix. 0.5 gives the deepest notches; a negative mix inverts the wet signal, turning the notches into peaks and the peaks into notches; mappable · audio-rate
+---@field stages? number|number[]|table  second-order allpass stages, 1..16, default 4; a CREATION-TIME control (.ir): the plugin reads it once, so a running node ignores a change. N stages give N notches. · scalar-rate
+---@field q? number|number[]|table  default 0.5; every stage's Q, at least 0.01; higher = narrower notches; mappable · audio-rate
+---@field spacing? number|number[]|table  default 1; stage k sits at freq * spacing ** (k - (stages-1)/2), so 1 stacks them all on freq and larger spreads the notches apart; mappable · audio-rate
+---@field fb? number|number[]|table  feedback, default 0; negative moves the resonant peaks; mappable. The loop SELF-OSCILLATES (rings on by itself at one of the notches' resonances, after the input stops) from |fb| = 1, at every drive and sag setting; below that it rings out. Past it the level settles around 0.3..0.85 RMS · audio-rate
+---@field fbLag? number|number[]|table  seconds, default 0; lag time smoothing fb · control-rate
+---@field drive? number|number[]|table  default 1; the input passes clean. Hardness of the soft knee on the feedback, x / (1 + |x|^p)^(1/p), p = 1 + drive: unity gain and ceiling 1 at every drive, so drive is grit on a resonating loop, not resonance or level; mappable · audio-rate
+---@field sagDepth? number|number[]|table  0..0.9, default 0.25; how far loud passages pull every stage's cutoff down (1 - sagDepth at full scale), following an envelope of the chain's input; 0 = off; mappable · audio-rate
+---@field sagHz? number|number[]|table  default 30; how fast that envelope follows. Low = the notches glide with the level; high = the cutoffs wobble at audio rate, which is GRIT: 800 Hz sine 0.8, sagDepth 0.9, THD 0.7% at 30, 7% at 300, 30% at 3000, 35% at 24000. Neither knob makes the loop drone below |fb| = 1; mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.phasor
+---@field reset? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream. The two are summed (see sah). · audio-rate
+---@field t_reset? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; restarts the ramp at 0. Auto-resets. · default 0.0, control-rate
+---@field freq? number|number[]|table  cycles per second, default 1; mappable · audio-rate
+---@field lo? number|number[]|table  value at ramp 0, default 0; mappable · audio-rate
+---@field hi? number|number[]|table  value at ramp 1, default 1; mappable · audio-rate
 
 ---@class (exact) SynthArgs.phrase
----@field val_offset? number|number[]|table  default 0.0, control
----@field val_offsetLag? number|number[]|table  default 0.0, control
----@field val_scale? number|number[]|table  default 1.0, control
----@field val_scaleLag? number|number[]|table  default 0.1, control
----@field mod? number|number[]|table  default 0.0, audio
----@field modDepth? number|number[]|table  default 0.0, control
----@field val_xBuf? number|number[]|table  default 0.0, control
----@field val_yBuf? number|number[]|table  default 0.0, control
----@field val_cBuf? number|number[]|table  default 0.0, control
----@field val_bezierBuf? number|number[]|table  default 0.0, control
----@field val_interp? number|number[]|table  default 1.0, control
----@field loop? number|number[]|table  default 0.0, control
----@field t_reload? number|number[]|table  default 0.0, control
----@field val_stepQueue? number|number[]|table  default 0.0, control
+---@field val_offset? number|number[]|table  added to the scaled curve, default 0 · control-rate
+---@field val_offsetLag? number|number[]|table  seconds, default 0; lag time smoothing val_offset · control-rate
+---@field val_scale? number|number[]|table  multiplies the curve, default 1 · control-rate
+---@field val_scaleLag? number|number[]|table  seconds, default 0.1; lag time smoothing val_scale · control-rate
+---@field mod? number|number[]|table  bipolar -1..1, UNLAGGED, and the mappable input for an analysis or LFO bus. Smoothing and normalising belong to whatever writes that bus. · default 0.0, audio-rate
+---@field modDepth? number|number[]|table  in output units, default 0, lagged 0.1 s; scales mod. · control-rate
+---@field val_xBuf? number|number[]|table  bufnum of the curve's X breakpoints, default 0 (PhraseLookup xBuf) · control-rate
+---@field val_yBuf? number|number[]|table  bufnum of the curve's Y values, default 0 (PhraseLookup yBuf) · control-rate
+---@field val_cBuf? number|number[]|table  bufnum of per-segment curvature, default 0 (none); with interp nonzero, a valid cBuf makes the segments exponential · control-rate
+---@field val_bezierBuf? number|number[]|table  bufnum of a Bezier curve, default 0 (none); when valid it takes over from the breakpoint curve · control-rate
+---@field val_interp? number|number[]|table  default 1; 0 is stepped (Y of the current segment), nonzero interpolates between breakpoints · control-rate
+---@field loop? number|number[]|table  default 0; PhraseLookup's own loop flag. Set it to agree with the driver's; nothing connects the two. · control-rate
+---@field t_reload? number|number[]|table  trigger, default 0: re-read the breakpoint buffers after their contents change in place · control-rate
+---@field val_stepQueue? number|number[]|table  default 0; stepped mode (val_interp 0) only. 0 off, 1 queues forward step crossings, -1 reverse only, 2 both · control-rate
 ---@field val? SynthParam  sc_lib.param{...} -> val_offset/_scale/_xBuf/_yBuf
 
 ---@class (exact) SynthArgs.phraseDriver
----@field dur? number|number[]|table  default 1.0, control
----@field pos? number|number[]|table  default 0.0, audio
----@field pin? number|number[]|table  default 0.0, control
----@field t_jump? number|number[]|table  default 0.0, control
----@field loop? number|number[]|table  default 0.0, control
----@field doneAction? number|number[]|table  default 14.0, control
----@field jitter? number|number[]|table  default 0.0, control
----@field changeProb? number|number[]|table  default 0.0, control
----@field rateVariation? number|number[]|table  default 0.0, control
----@field changeThresh? number|number[]|table  default 0.1, control
----@field scale? number|number[]|table  default 1.0, control
----@field offset? number|number[]|table  default 0.0, control
+---@field dur? number|number[]|table  seconds per cycle, default 1 (floored at 0.0001); AUDIO rate, so it can be mapped from another stage's bus and read sample-exact; mappable · audio-rate
+---@field incr? number|number[]|table  rate multiplier on r, default 1; AUDIO rate, never latched; 0 holds; mappable · audio-rate
+---@field pos? number|number[]|table  0..1, default 0, in r's units (inside the window, not in phase units); AUDIO rate, and ScrubPhasor reads it and both edges every sample, so a mapped source (`/n_mapa`: another stage's output bus, an analysis bus) pins sample-exact and a jump lands on that sample's pos; mappable · audio-rate
+---@field pin? number|number[]|table  a GATE, default 0. While > 0, r = pos exactly, and the one-shot end is suppressed so holding at 1 does not free the voice. The release is a jump to pos, then the ramp runs on -- so `.set(\pos, 0.4, \pin, 0)` in one bundle resumes from 0.4. · control-rate
+---@field t_jump? number|number[]|table  a TRIGGER. Relocates r to pos once and keeps running; repeated triggers stutter. Works at spawn: `t_jump 1, pos 0.3` starts at 0.3. · default 0.0, control-rate
+---@field loop? number|number[]|table  default 0. 1: r wraps at 1, forever. 0: r stops at 1 and the node ends with `doneAction` -- the driver is what decides a phrased voice's length. A body under it owns its own gate and is simply cut. · control-rate
+---@field doneAction? number|number[]|table  done action run when a one-shot (loop 0) reaches 1, default 14 (free the chain's group) · control-rate
+---@field jitter? number|number[]|table  seconds, default 0 (off); a random WALK of r (it accumulates), not noise around it. Not active while pinned. · control-rate
+---@field changeProb? number|number[]|table  default 0 (off); every changeThresh seconds, the chance the speed is re-rolled. Not active while pinned. · control-rate
+---@field rateVariation? number|number[]|table  default 0 (off); the re-rolled speed is 1 - |noise * rateVariation| (always slower, 1 = up to a stop). Not active while pinned. · control-rate
+---@field changeThresh? number|number[]|table  seconds between re-roll checks, default 0.1 · control-rate
+---@field latchDur? number|number[]|table  default 0. 0: changing dur mid-run changes speed; r stays continuous. 1: dur is sampled at spawn, at each wrap and on t_jump/pin, and held until the next one -- one held length per cycle, e.g. from a noise source mapped onto dur. (gen\~ ShotPhasor's non-@phasecycle.) · control-rate
+---@field scale? number|number[]|table  multiplies r in the written phase, default 1; a negative value runs the window backwards · control-rate
+---@field offset? number|number[]|table  added to r * scale in the written phase, default 0 (the window's start) · control-rate
 
 ---@class (exact) SynthArgs.pinkNoise
----@field amp? number|number[]|table  default 1.0, control
-
----@class (exact) SynthArgs.pitchAutoTune
----@field scaleBuf? number|number[]|table  default -1.0, control
----@field baseMIDI? number|number[]|table  default 59.0, audio
----@field shift? number|number[]|table  default 0.0, audio
----@field degree? number|number[]|table  default 0.0, audio
----@field scaleLen? number|number[]|table  default 0.0, control
----@field freqLag? number|number[]|table  default 0.0, control
----@field intervals? number|number[]|table  default {0.0, 4.0, 7.0, 12.0}, control, 4 channels
----@field chordLag? number|number[]|table  default 0.0, control
----@field harmAmp? number|number[]|table  default 0.3, control
----@field x_weight? number|number[]|table  default 0.12, control
----@field db_thresh? number|number[]|table  default -3.6, control
----@field db_clamp? number|number[]|table  default -11.0, control
----@field xsynthAmp? number|number[]|table  default 1.0, control
----@field srcQ? number|number[]|table  default 0.05, control
----@field modQ? number|number[]|table  default 0.05, control
----@field avglen? number|number[]|table  default 100.0, control
----@field attack? number|number[]|table  default 0.01, control
----@field release? number|number[]|table  default 0.01, control
----@field vocoderAmp? number|number[]|table  default 1.0, control
----@field amp? number|number[]|table  default 1.0, control
+---@field amp? number|number[]|table  output level, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.pitchQuantize
----@field scaleBuf? number|number[]|table  default -1.0, control
----@field baseMIDI? number|number[]|table  default 59.0, audio
----@field shift? number|number[]|table  default 0.0, audio
----@field degree? number|number[]|table  default 0.0, audio
----@field scaleLen? number|number[]|table  default 0.0, control
+---@field scaleBuf? number|number[]|table  a Buffer of semitones above baseMIDI, one per frame: Buffer.sendCollection(s, [0, 2, 4, 11]). Read every block, so switching it changes the scale live. Default -1 uses the script's default scale. · default -1.0, control-rate
+---@field baseMIDI? number|number[]|table  the scale's root as a MIDI note, default 59; mappable · audio-rate
+---@field shift? number|number[]|table  semitones added to the pitch BEFORE it is quantized, default 0; mappable · audio-rate
+---@field degree? number|number[]|table  scale steps added AFTER, rounded to a whole step, default 0; mappable · audio-rate
+---@field scaleLen? number|number[]|table  how many frames of scaleBuf are the scale; default 0 = all of them. Needed when the buffer is bigger than the scale, as a pooled buffer from Lua always is (scaleBuf = { 0, 3, 7 } with scaleLen = 3). · control-rate
 
 ---@class (exact) SynthArgs.pitchQuantizeBuf
----@field notesBuf? number|number[]|table  default -1.0, control
----@field inBuf? number|number[]|table  default -1.0, control
----@field baseMIDI? number|number[]|table  default 59.0, audio
----@field shift? number|number[]|table  default 0.0, audio
----@field degree? number|number[]|table  default 0.0, audio
----@field scaleLen? number|number[]|table  default 0.0, control
----@field chordLen? number|number[]|table  default 0.0, control
+---@field notesBuf? number|number[]|table  the Buffer the notes are written into, frame i = chord degree i; at least chordLen frames. -1 (default): none, and the output is -1, which a bufTap reads as silence. · default -1.0, control-rate
+---@field inBuf? number|number[]|table  the scale, then the chord, in one Buffer, one value per frame: semitones above baseMIDI for the scale, scale degrees for the chord. { 0, 2, 4, 5, 7, 9, 11,  0, 2, 4 } is a major scale and a triad on the sung note. -1 (default): the script's default scale, chord { 0 }. (pitchQuantize's scaleBuf, with the chord after it: LuaJit takes one input buffer.) · default -1.0, control-rate
+---@field baseMIDI? number|number[]|table  the scale's root as a MIDI note, default 59; mappable · audio-rate
+---@field shift? number|number[]|table  semitones added to the pitch BEFORE it is quantized, default 0; mappable · audio-rate
+---@field degree? number|number[]|table  scale steps added to every chord note, rounded to a whole step, default 0; mappable · audio-rate
+---@field scaleLen? number|number[]|table  how many frames are the scale (7 above), default 0 · control-rate
+---@field chordLen? number|number[]|table  how many frames after it are the chord (3 above), default 0; 0: { 0 }. Both lengths are needed: a pooled buffer from Lua is 128 frames whatever was written into it. · control-rate
+
+---@class (exact) SynthArgs.pitchShift
+---@field windowSize? number|number[]|table  seconds, default 0.2; a CREATION arg (.ir): fixed when the synth starts, it cannot be changed or mapped afterwards · scalar-rate
+---@field ratio? number|number[]|table  pitch ratio, default 1 (2 = octave up, 0.5 = octave down); .kr (PitchShift reads it once per block) · control-rate
+---@field pitchDisp? number|number[]|table  random pitch ratio spread, default 0; .kr · control-rate
+---@field timeDisp? number|number[]|table  random grain time spread in seconds, default 0; .kr. Must be <= windowSize · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.pitchTrack
 
+---@class (exact) SynthArgs.pluck
+---@field freq? number|number[]|table  pitch Hz, default 220; .kr. delaytime = 1/freq, clipped to maxDelay · control-rate
+---@field noise? number|number[]|table  level of the internal white-noise exciter, default 1; mappable · audio-rate
+---@field trig? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream. The two are summed, so a trig held high masks t_fire until it falls. · audio-rate
+---@field t_fire? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. `t_fire 1` at spawn plucks at once. · default 0.0, control-rate
+---@field decay? number|number[]|table  seconds for the ring to fall 60 dB, default 2; .kr · control-rate
+---@field coef? number|number[]|table  loop lowpass coefficient -1..1, default 0.3; mappable (.ar). Positive darkens the tone faster; negative brightens it; near +-1 the loop is nearly lossless in one band · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.pulse
+---@field freq? number|number[]|table  Hz, default 440; mappable. For MIDI notes, put an mtof stage before it · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field width? number|number[]|table  pulse width 0..1, default 0.5 (square); mappable · audio-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.pulseDiv
+---@field div? number|number[]|table  divisor, default 2; .kr (PulseDivider reads it once per block, truncated to an integer) · control-rate
+---@field start? number|number[]|table  initial counter value, default 0; .kr. Shifts which input pulse of each group is the one that fires (not measured) · control-rate
+
+---@class (exact) SynthArgs.pwm
+---@field width? number|number[]|table  the delay in PERIODS, default 0.5; mappable. Negative is read as positive. Delay = width / freq, clipped to maxDelay · audio-rate
+---@field freq? number|number[]|table  Hz of the inlet's pitch, default 220; mappable. Turns width into seconds, so map it from what drives the oscillator's freq · audio-rate
+---@field widthLag? number|number[]|table  seconds, default 0.002; lag time smoothing the delay time (the gen\~ original slides it over 100 samples), so a jump in width or freq glides instead of clicking · control-rate
+---@field mix? number|number[]|table  0 = dry, 1 = in - delayed, default 1; mappable. Between is in - mix * delayed · audio-rate
+
+---@class (exact) SynthArgs.random
+---@field lo? number|number[]|table  bottom of the range, default 0. Applied after the hold, so a change rescales a held value at once. · control-rate
+---@field hi? number|number[]|table  top of the range, default 1. Applied after the hold, so a change rescales a held value at once. · control-rate
+---@field trig? number|number[]|table  the same, AUDIO rate, default 0, for a mapped pulse stream (`to = "rnd.trig"`); mappable. The two are summed, so a trig held high masks t_fire until it falls. · audio-rate
+---@field t_fire? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. · default 0.0, control-rate
+---@field hold? number|number[]|table  default 0. 0: a continuous stream, a new value every sample (white noise scaled to lo..hi). Above 0: a held value: one is rolled at spawn and held, and every trigger rolls a new one (the same noise, Latched). · control-rate
+
+---@class (exact) SynthArgs.randomIndex
+---@field trig? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream. With `impulse` mapped onto it (`to = "wp.trig"`) it picks on each pulse. The two are summed, so a trig held high masks t_fire until it falls. · audio-rate
+---@field t_fire? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. · default 0.0, control-rate
+---@field weightsBuf? number|number[]|table  the buffer of weights, one frame per index, default 0. From Lua, pass a table (`weightsBuf = {0.1, 0.1, 0.8}`, up to 128 values): lib.sc writes it into a pooled buffer the stage owns, freed when the stage ends, and sets `count` · control-rate
+---@field count? number|number[]|table  how many frames to use, default 0 = all of the buffer. Set to #table automatically when weightsBuf is a Lua table · control-rate
+---@field channel? number|number[]|table  which channel of an interleaved buffer holds the weights, default 0 · control-rate
+---@field hold? number|number[]|table  default 1. 1: a held index, one picked at spawn and a new one on each trigger (rising edge; a trig held high picks once) 0: a new pick every sample, trig ignored (O(count) per sample) · control-rate
+
 ---@class (exact) SynthArgs.renderHoa1
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time (.ir), default 0; 1 encodes a unit signal instead of the input, so the output is the per-harmonic gains themselves (for granubuf and granScrub). Spawn with `args: [ \gainsMode, 1 ]`. · scalar-rate
+---@field pos? number|number[]|table  azimuth in degrees, default 0 (front), positive RIGHT; may be modulated; mappable · audio-rate
 
 ---@class (exact) SynthArgs.renderHoa3
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time (.ir), default 0; 1 encodes a unit signal instead of the input, so the output is the per-harmonic gains themselves (for granubuf and granScrub). Spawn with `args: [ \gainsMode, 1 ]`. · scalar-rate
+---@field pos? number|number[]|table  azimuth in degrees, default 0 (front), positive RIGHT; may be modulated; mappable · audio-rate
 
 ---@class (exact) SynthArgs.renderRingMain
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  default 0, creation-time (spawn with `args: [ \gainsMode, 1 ]`); 1 pans a unit signal instead of the input, so the output is the per-speaker gains themselves, for granubuf and granScrub · scalar-rate
+---@field pos? number|number[]|table  degrees, default 0; position around the ring, wraps at 360; mappable · audio-rate
 
 ---@class (exact) SynthArgs.renderVbapMain
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time, default 0; 1 pans a unit signal instead of the input, so the output is the gains themselves (spawn with `args: [ \gainsMode, 1 ]`, for granubuf) · scalar-rate
+---@field pos? number|number[]|table  azimuth in DEGREES, default 0, mappable; 0 straight ahead, positive clockwise · audio-rate
 
 ---@class (exact) SynthArgs.renderVbapMon
----@field gainsMode? number|number[]|table  default 0.0, scalar
----@field pos? number|number[]|table  default 0.0, audio
+---@field gainsMode? number|number[]|table  creation-time, default 0; 1 pans a unit signal instead of the input, so the output is the gains themselves (spawn with `args: [ \gainsMode, 1 ]`, for granubuf) · scalar-rate
+---@field pos? number|number[]|table  azimuth in DEGREES, default 0, mappable; 0 straight ahead, positive clockwise · audio-rate
 
 ---@class (exact) SynthArgs.reverb
----@field mix? number|number[]|table  default 1.0, control
----@field roomSize? number|number[]|table  default 0.85, control
----@field damping? number|number[]|table  default 0.2, control
----@field gain? number|number[]|table  default 2.0, control
+---@field mix? number|number[]|table  dry/wet, 0..1, default 1 · control-rate
+---@field roomSize? number|number[]|table  room size, 0..1, default 0.85 · control-rate
+---@field damping? number|number[]|table  high-frequency damping, 0..1, default 0.2 · control-rate
+---@field gain? number|number[]|table  output multiplier after the reverb, default 2 · control-rate
 
 ---@class (exact) SynthArgs.reverbStereo
----@field mix? number|number[]|table  default 1.0, control
----@field roomSize? number|number[]|table  default 0.85, control
----@field damping? number|number[]|table  default 0.2, control
----@field gain? number|number[]|table  default 2.0, control
+---@field mix? number|number[]|table  dry/wet, 0..1, default 1 · control-rate
+---@field roomSize? number|number[]|table  room size, 0..1, default 0.85 · control-rate
+---@field damping? number|number[]|table  high-frequency damping, 0..1, default 0.2 · control-rate
+---@field gain? number|number[]|table  output multiplier after the reverb, default 2 · control-rate
+
+---@class (exact) SynthArgs.reverbYaffr
+---@field size? number|number[]|table  room scale, default 1, mappable; slid over 200 samples as in the patch; at most 4 · audio-rate
+---@field decay? number|number[]|table  gain into the second room allpass, default 1, mappable · audio-rate
+---@field fb? number|number[]|table  gain of the outer room loop, tanh'd, default 0.5, mappable · audio-rate
+---@field roomCombFB? number|number[]|table  feedback of the jittered room tap, tanh'd, default 0.25, mappable · audio-rate
+---@field jitterMs? number|number[]|table  depth of the slow (about 5 Hz) jitter on the room tap, in ms, default 100, mappable · audio-rate
+---@field dampHz? number|number[]|table  cutoff of both K35 lowpasses, default 2000, mappable · audio-rate
+---@field lpRes? number|number[]|table  input K35 resonance, 0..1, default 0.25, mappable · audio-rate
+---@field roomLpRes? number|number[]|table  room K35 resonance, 0..1, default 0.25, mappable · audio-rate
+---@field allpassFB? number|number[]|table  gain of the 4 input allpasses (the last two get 0.8 of it), default 0.75, mappable · audio-rate
+---@field allpassDelScale? number|number[]|table  scales their 4.76 / 3.58 / 12.73 / 9.3 ms, default 1, mappable · audio-rate
+---@field combFB? number|number[]|table  feedback of all 7, default 0, mappable · audio-rate
+---@field scaleDel? number|number[]|table  multiplies all 7 loop lengths, default 1, mappable · audio-rate
+---@field scaleHz? number|number[]|table  multiplies all 7 pitches, default 1, mappable; the same thing as 1 / scaleDel, so the two combine. Both act after the glide, so modulating them is immediate · audio-rate
+---@field combSlideMs? number|number[]|table  glide when a comb is retuned, default 10; slides the frequency, as the patch did · control-rate
+---@field comb1? number|number[]|table  loop length in ms, default 110, mappable; reads early · audio-rate
+---@field comb2? number|number[]|table  loop length in ms, default 160, mappable; reads room · audio-rate
+---@field comb3? number|number[]|table  loop length in ms, default 50, mappable; reads tail · audio-rate
+---@field comb4? number|number[]|table  loop length in ms, default 25, mappable; reads loop · audio-rate
+---@field comb5? number|number[]|table  loop length in ms, default 69, mappable; reads early · audio-rate
+---@field comb6? number|number[]|table  loop length in ms, default 80, mappable; reads room · audio-rate
+---@field comb7? number|number[]|table  loop length in ms, default 75, mappable; reads loop (each from 2 samples up to 2000 ms, echoes included) · audio-rate
+---@field diffLevel? number|number[]|table  level of diff (out1), default 0, mappable · audio-rate
+---@field earlyLevel? number|number[]|table  level of early (out2), default 0, mappable · audio-rate
+---@field roomLevel? number|number[]|table  level of room (out3), default 0, mappable · audio-rate
+---@field tailLevel? number|number[]|table  level of tail (out4), default 1, mappable · audio-rate
+---@field loopLevel? number|number[]|table  level of loop (out5), default 0, mappable · audio-rate
+---@field combLevel? number|number[]|table  level of combs (out6), default 1, mappable · audio-rate
+
+---@class (exact) SynthArgs.ringz
+---@field freq? number|number[]|table  Hz, default 440; .kr (Ringz reads it once per block); mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field decay? number|number[]|table  seconds to ring down 60 dB, default 1; .kr · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.sah
+---@field trig? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream (`to = "sah.trig"`). The two are summed, so a trig held high masks t_fire until it falls. · audio-rate
+---@field t_fire? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. `t_fire 1` at spawn samples the first value at once. · default 0.0, control-rate
 
 ---@class (exact) SynthArgs.sawChord
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field freq? number|number[]|table  default 440.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field intervals? number|number[]|table  default {0.0, 4.0, 7.0, 12.0}, control, 4 channels
----@field chordLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  root Hz, default 440; mappable · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field intervals? number|number[]|table  semitones above the root, one per voice, default [0, 4, 7, 12] for 4 voices (the first `voices` of 0 4 7 12 16 19 24 28) · default {0.0, 4.0, 7.0, 12.0}, control-rate, 4 channels
+---@field chordLag? number|number[]|table  seconds, default 0; lag time gliding the voices between chords · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.sawtooth
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field freq? number|number[]|table  default 440.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  Hz, default 440; folded at Nyquist, and 0 gives silence; mappable · audio-rate
+---@field freqLag? number|number[]|table  lag time in seconds on freq, default 0 (no lag) · control-rate
+---@field amp? number|number[]|table  output level, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  lag time in seconds on amp, default 0.002 · control-rate
 
 ---@class (exact) SynthArgs.scaleOffset
----@field offset? number|number[]|table  default 0.0, audio
----@field offsetLag? number|number[]|table  default 0.0, control
----@field scale? number|number[]|table  default 1.0, audio
----@field scaleLag? number|number[]|table  default 0.1, control
----@field invert? number|number[]|table  default 0.0, control
+---@field offset? number|number[]|table  default 0, mappable; lagged by offsetLag · audio-rate
+---@field offsetLag? number|number[]|table  seconds, default 0 · control-rate
+---@field scale? number|number[]|table  default 1, mappable; lagged by scaleLag · audio-rate
+---@field scaleLag? number|number[]|table  seconds, default 0.1 · control-rate
+---@field invert? number|number[]|table  default 0; nonzero flips the sign of the scaled input · control-rate
+
+---@class (exact) SynthArgs.scaleStep
+---@field scaleBuf? number|number[]|table  a Buffer of semitones above baseMIDI, one per frame, ascending and within one period: Buffer.sendCollection(s, [0, 3, 7, 10]). Read every sample, so switching it changes the scale live. Default -1: major, [0, 2, 4, 5, 7, 9, 11]. From Lua, a table (lib.sc writes it into a pooled buffer the stage owns) · default -1.0, control-rate
+---@field scaleLen? number|number[]|table  how many frames of scaleBuf are the scale; default 0 = all of them. Needed for a pooled buffer, which is bigger than the scale · control-rate
+---@field period? number|number[]|table  semitones per wrap, default 12; 19.02 is a tritave · control-rate
+---@field degree? number|number[]|table  scale steps added to the inlet, default 0; mappable. Not rounded: a fraction glides like the inlet's does · audio-rate
+---@field baseMIDI? number|number[]|table  the root as a MIDI note, default 60; mappable · audio-rate
+
+---@class (exact) SynthArgs.select
+---@field index? number|number[]|table  which input, 0 = the inlet, default 0; AUDIO rate, mappable, clipped to 0..ways-1 · audio-rate
+---@field fade? number|number[]|table  0 or 1, default 0; .kr. 0 is a hard switch: the input at floor(index). 1 is an equal-power crossfade between the two inputs either side of a fractional index (SelectX), so index 0.5 mixes the first two at -3 dB each. · control-rate
 
 ---@class (exact) SynthArgs.send
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.send1
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.send16
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.send2
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.send4
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.send8
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  linear level, default 0 (a send nobody set a level on is silent); mappable · control-rate
 
 ---@class (exact) SynthArgs.sendDup
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  send level, default 0 (silent) · control-rate
 
 ---@class (exact) SynthArgs.sendDup16
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  send level, default 0 (silent) · control-rate
 
 ---@class (exact) SynthArgs.sendDup2
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  send level, default 0 (silent) · control-rate
 
 ---@class (exact) SynthArgs.sendDup4
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  send level, default 0 (silent) · control-rate
 
 ---@class (exact) SynthArgs.sendDup8
----@field amp? number|number[]|table  default 0.0, control
+---@field amp? number|number[]|table  send level, default 0 (silent) · control-rate
 
 ---@class (exact) SynthArgs.shotPhasor
----@field dur? number|number[]|table  default 1000.0, control
----@field start? number|number[]|table  default 0.0, control
----@field t_reset? number|number[]|table  default 0.0, control
----@field phasecycle? number|number[]|table  default 0.0, control
----@field hzmode? number|number[]|table  default 0.0, control
+---@field dur? number|number[]|table  MILLISECONDS, default 1000; with hzmode 1, a frequency in Hz · control-rate
+---@field start? number|number[]|table  window start, 0..1, default 0 · control-rate
+---@field t_reset? number|number[]|table  a TRIGGER: restarts the ramp now, from start (or from end, running backwards), mid-ramp included · default 0.0, control-rate
+---@field phasecycle? number|number[]|table  default 0; 0: the ramp relaunches with a jump, 1: it wraps seamlessly (details below) · control-rate
+---@field hzmode? number|number[]|table  default 0; 0: dur is a period in ms, 1: dur is a FREQUENCY in Hz, and the period is 1000 / |dur| ms · control-rate
 
 ---@class (exact) SynthArgs.sine
----@field freq? number|number[]|table  default 440.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field freq_mode? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  Hz, default 440; mappable. For MIDI notes, put an mtof stage before it · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.sineBank
+---@field freqBuf? number|number[]|table  bufnum of frequencies in Hz (channel 0, one per frame), default -1 = no sines. Read every block, so it can be refilled (/b_setn) or swapped live · control-rate
+---@field ampBuf? number|number[]|table  bufnum of per-sine amplitudes (channel 0), default -1 = all 1 · control-rate
+---@field timeBuf? number|number[]|table  bufnum of per-sine ramp times in seconds, default -1 = none. Entry i, if present, replaces glissTime AND ampTime for sine i · control-rate
+---@field curveBuf? number|number[]|table  bufnum of per-sine freq curves 0..1, default -1 = none. Entry i replaces glissCurve for sine i · control-rate
+---@field numSines? number|number[]|table  cap on the number of sines, 0..512, default 512 (also capped by the buffers' frames). Sines past it fade out over ampTime · control-rate
+---@field freqScale? number|number[]|table  multiplier on every frequency, default 1; mappable (audio rate) · audio-rate
+---@field ampScale? number|number[]|table  gain inside the bank, default 1; mappable (audio rate) · audio-rate
+---@field phaseMod? number|number[]|table  phase offset of every sine, default 0; mappable (audio rate). Cycles when phaseModMode is 0, seconds (a time shift) when it is 1 · audio-rate
+---@field phaseModMode? number|number[]|table  default 0.0, control-rate
+---@field glissTime? number|number[]|table  seconds for a sine's freq to move to a changed buffer value, default 0 (instant) · control-rate
+---@field ampTime? number|number[]|table  seconds for a sine's amp to move to a changed buffer value, default 0 · control-rate
+---@field glissCurve? number|number[]|table  0..1, default 1: 1 glides linearly in pitch, 0 linearly in Hz · control-rate
+---@field rampMode? number|number[]|table  0 = timed ramps, 1 = progress follows rampPos (scrub), default 0 · control-rate
+---@field rampPos? number|number[]|table  scrub position 0..1, default 0; mappable (audio rate, evaluated per sample, so an audio-rate scrub modulates the bank). After writing a buffer in rampMode 1 the sound jumps to rampPos of the way to the new values: reset it to 0 when writing, then move it 0 -> 1 · audio-rate
+---@field xfadeTime? number|number[]|table  seconds, default 0 = no crossfades (a buffer change glides). Above 0 (and maxSets above 1) a trigger crossfades to a fresh set instead · control-rate
+---@field xfadeTrig? number|number[]|table  trigger control: .set(\xfadeTrig, 1) starts a crossfade. A change of the freqBuf or ampBuf bufnum also triggers one · default 0.0, control-rate
+---@field phaseRand? number|number[]|table  0..1, default 0: starting phase of each sine in a new set is phaseRand times a random value · control-rate
+---@field maxSets? number|number[]|table  1..4, default 4; creation-time (\ir): how many sets can sound at once · scalar-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.sineShaper
+---@field drive? number|number[]|table  pre-gain on the wet path, default 1, 0.01..100; mappable. Scales the input into the shaper, so it sets how far the waveform folds (the dry path of `mix` is not driven) · audio-rate
+---@field limit? number|number[]|table  default 1, about 0.01..100; mappable. The shaper's scale: both the output ceiling and the input scale the fold is measured in. An input within +-limit * pi/2 is shaped smoothly; beyond it the sine folds back down. Small limits fold a normal signal many times at a low output level (limit 0.1 fold-cycles ten times as fast, at a tenth the amplitude); large ones leave it nearly linear. Clipped to 0.001..1000, because the UGen divides by it · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.sineSlider
----@field freq? number|number[]|table  default 440.0, audio
----@field freqLag? number|number[]|table  default 0.0, control
----@field gate? number|number[]|table  default 1.0, control
----@field doneAction? number|number[]|table  default 2.0, control
----@field amp? number|number[]|table  default 0.1, audio
----@field ampLag? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  Hz of the first oscillator, default 440 (the second is freq + 1); mappable · audio-rate
+---@field freqLag? number|number[]|table  lag time in seconds on freq, default 0 (no lag) · control-rate
+---@field amp? number|number[]|table  output level, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  lag time in seconds on amp, default 0.002 · control-rate
+
+---@class (exact) SynthArgs.slew
+---@field up? number|number[]|table  seconds, default 0.01; time to settle (60 dB) on a rise; mappable · audio-rate
+---@field down? number|number[]|table  seconds, default 0.01; the same on a fall; mappable · audio-rate
+
+---@class (exact) SynthArgs.specBlur
+---@field timeBlur? number|number[]|table  0..0.999, default 0: one-pole smoothing of each bin's magnitude from frame to frame; near 1 a sound hangs on as a reverb-like tail · control-rate
+---@field freqBlur? number|number[]|table  bins each side to average, 0..64, default 0. CPU rises with it. At fftSize 2048 and 48 kHz one bin is 23 Hz Averaging spreads a pure tone thin: a sine drops \~11 dB at 4; broadband material much less · control-rate
+
+---@class (exact) SynthArgs.specDelay
+---@field freeze? number|number[]|table  0 (default) records; > 0 stops recording, keeps playing · default 0.0, control-rate
+---@field delay? number|number[]|table  seconds behind the write head, default 0.5, mappable · control-rate
+---@field delayLag? number|number[]|table  default 0.0, control-rate
+---@field bufB? number|number[]|table  default -1.0, control-rate
+---@field delayB? number|number[]|table  default 0.5, control-rate
+---@field headB? number|number[]|table  default 0.0, control-rate
+---@field cross? number|number[]|table  default 0.0, control-rate
+---@field whiteThresh? number|number[]|table  default -200.0, control-rate
+---@field whiteRange? number|number[]|table  default 200.0, control-rate
+---@field morph? number|number[]|table  default 0.0, control-rate
+---@field morphCurve? number|number[]|table  default 0.0, control-rate
+---@field morphPhase? number|number[]|table  default 0.0, control-rate
+---@field morphEnv? number|number[]|table  default 0.0, control-rate
+---@field morphPartials? number|number[]|table  default 0.0, control-rate
+---@field envWidth? number|number[]|table  default 800.0, control-rate
+---@field pairMode? number|number[]|table  default 0.0, control-rate
+---@field envDepth? number|number[]|table  default 1.0, control-rate
+---@field blurTime? number|number[]|table  default 0.25, control-rate
+---@field blur? number|number[]|table  default 0.0, control-rate
+---@field scatter? number|number[]|table  default 0.0, control-rate
+---@field scatterRate? number|number[]|table  default 1.0, control-rate
+---@field blurPhase? number|number[]|table  default 0.0, control-rate
+---@field scatterPhase? number|number[]|table  default 1.0, control-rate
+---@field phaseLock? number|number[]|table  default 0.0, control-rate
+
+---@class (exact) SynthArgs.specGate
+---@field thresh? number|number[]|table  dB, default -60, relative to the bin magnitude of a 0 dBFS sine centred on a bin (fftSize / pi with FFT's default sine window). An off-centre sine peaks up to \~4 dB lower · control-rate
+---@field invert? number|number[]|table  0 (default) keeps bins above thresh, 1 keeps those below · default 0.0, control-rate
+
+---@class (exact) SynthArgs.specRead
+---@field buf? number|number[]|table  the ring buffer(s), an array of inChans bufnums, default -1 (not connected: silent, no CPU). Several readers may share one recording. See specRec for allocating them · control-rate
+---@field head? number|number[]|table  the recorder's write head, 0..1; map specRec's output here. Unmapped it is 0, so `delay` counts back from the end of the ring -- fine for one recorded once and then frozen · default 0.0, control-rate
+---@field delay? number|number[]|table  seconds behind the head, default 0.5, mappable, lagged by delayLag. Clamped to 2 hops .. ring length - 2 hops. Hold it while the recorder is frozen to freeze; sweep it to scrub · control-rate
+---@field delayLag? number|number[]|table  default 0.0, control-rate
+---@field bufB? number|number[]|table  ring buffer(s) of the second recording, inChans bufnums, default -1 (no morph); same fftSize and hop as buf. One per channel, like buf: a mono recording morphing into a stereo reader is given twice (`ring ! 2`), or one side stays unmorphed · control-rate
+---@field delayB? number|number[]|table  seconds behind headB, default 0.5, lagged by delayLag · control-rate
+---@field headB? number|number[]|table  its recorder's write head, as head · default 0.0, control-rate
+---@field cross? number|number[]|table  -1..1, default 0: swap in one knob, added to the two above. +1 = B's partials under A's envelope, -1 = A's partials under B's envelope · control-rate
+---@field whiteThresh? number|number[]|table  default -200.0, control-rate
+---@field whiteRange? number|number[]|table  dB below the frame's strongest bin, default 200 (off): the whitening gate. Splitting off the envelope flattens a recording's noise floor to the level of its partials, so rumble or hiss under a voice comes up wherever B's envelope is strong. Bins below either threshold take no part in the structural morph (A's dropped, B's unpaired ones not faded in); the crossfade keeps them. The gate works on whole partials (each peak region takes its peak's gain) and is soft: a 12 dB knee below the threshold and a 60 ms release per bin, since a hard per-bin one toggled bins frame to frame and tore partials (an FFT garble). whiteThresh catches the pauses, whiteRange works at any input level. Measured on the dev demo's voice (a11wlk01, rumble below 60 Hz) under the chord's envelope: whiteThresh -27 took it 10 dB down, -21 removed it (-89 dB) at a cost of 6 dB overall; whiteRange 20 did nothing there, since the rumble's few bins are among the frame's loudest. Range suits broadband hiss, not a concentrated hum · control-rate
+---@field morph? number|number[]|table  0..1, default 0: 0 = buf alone, 1 = bufB alone · control-rate
+---@field morphCurve? number|number[]|table  0..1, default 0: magnitudes crossfade linearly (0, both spectra at once midway) -> geometrically (1, only what both share survives midway, a hybrid) · control-rate
+---@field morphPhase? number|number[]|table  0..1, default 0: each bin's frequency from whichever recording is louder there, weighted by morph (0, no gliding) -> interpolated (1, partials glide from A to B) · control-rate
+---@field morphEnv? number|number[]|table  default 0.0, control-rate
+---@field morphPartials? number|number[]|table  default 0.0, control-rate
+---@field envWidth? number|number[]|table  default 800.0, control-rate
+---@field pairMode? number|number[]|table  default 0.0, control-rate
+---@field envDepth? number|number[]|table  default 1.0, control-rate
+---@field blurTime? number|number[]|table  default 0.25, control-rate
+---@field blur? number|number[]|table  0..1, default 0: each bin's magnitude crossfades to its average over blurTaps frames spread across the window. Works on a freeze: the ring holds the neighbouring frames · control-rate
+---@field scatter? number|number[]|table  0..1, default 0: each bin reads at its own random place in the window (0 = all at the read point, 1 = anywhere in it). Every channel of the node scatters alike, so a mono source stays mono and a stereo image holds; another node differs · control-rate
+---@field scatterRate? number|number[]|table  Hz, default 1: how often a bin's place re-rolls; it glides there, and the bins are staggered. 0 holds them · control-rate
+---@field blurPhase? number|number[]|table  0..1, default 0: the phase advance for blurred bins, from the centre frame's (0, keeps pitch steady) to the window average (1, more washed and phasy) · control-rate
+---@field scatterPhase? number|number[]|table  default 1.0, control-rate
+---@field phaseLock? number|number[]|table  0..1, default 0: phase-locked vocoder (Puckette) -- each bin's phase is pulled toward its strongest neighbour's, so a partial's flanks stop drifting against its peak. Measured frozen at hop 0.25: speech wobble 2.4 -> 0.27 dB sd and +3.5 dB (the vocoder's level loss mostly recovered); a sine comes out at exactly the dry level; a 110 Hz saw got slightly less steady (1.3 -> 1.7 dB sd) · control-rate
+
+---@class (exact) SynthArgs.specRec
+---@field buf? number|number[]|table  the ring buffer(s), an array of inChans bufnums; default -1, not connected: records nothing, head 0. The project allocates them (in beforeNodes), one channel each, sized for the entry's fftSize: Buffer.alloc(s, SpecRec.calcBufSize(8, 2048))   // 8 s · control-rate
+---@field freeze? number|number[]|table  0 (default) records; > 0 stops recording and the head, so readers keep reading what is in the ring · default 0.0, control-rate
+
+---@class (exact) SynthArgs.specShift
+---@field shift? number|number[]|table  Hz, default 0: added to every partial's frequency. Exact at any value: each partial moves by whole bins, the phase rotation carries the rest. Negative shifts down · control-rate
+---@field stretch? number|number[]|table  ratio, default 1: scales every bin's frequency before the shift; 2 is roughly an octave up, harmonics kept harmonic · control-rate
+
+---@class (exact) SynthArgs.squiz
+---@field pitchRatio? number|number[]|table  default 2, 1..100; mappable. Ratio the pitch is raised by; below 1 has no effect (the UGen clamps to 1) · audio-rate
+---@field zcPerChunk? number|number[]|table  default 1, 1..20; mappable. Upward zero-crossings delimiting a chunk; only positive integers make sense · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.svf
+---@field freq? number|number[]|table  cutoff Hz, default 1000; mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field res? number|number[]|table  resonance 0..1, default 0.2; mappable · control-rate
+---@field low? number|number[]|table  lowpass level, default 1; mappable · control-rate
+---@field band? number|number[]|table  bandpass level, default 0; mappable · control-rate
+---@field high? number|number[]|table  highpass level, default 0; mappable · control-rate
+---@field notch? number|number[]|table  notch level, default 0; mappable · control-rate
+---@field peak? number|number[]|table  peak level, default 0; mappable · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.svfTanh
+---@field freq? number|number[]|table  cutoff Hz, default 1000; mappable · control-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+---@field res? number|number[]|table  resonance 0..1.5, default 0.2; mappable. 1 = undamped, past it negative damping (modes 0 and 1 self-oscillate; the level is set by drive in mode 0, by resKnee in mode 1) · control-rate
+---@field drive? number|number[]|table  nonlinearity amount, default 1; mappable. Small-signal response does not depend on it (at 0.1 and below modes 0 and 2 are linear); it sets how hard loud signal is limited · control-rate
+---@field driveMode? number|number[]|table  default 0.0, control-rate
+---@field resKnee? number|number[]|table  mode 1 only (ignored in 0 and 2), default 1, at least 0.05; mappable. The bandpass level where the resonance limiter bends, independent of drive: how loud the resonance, and the self-oscillation, may get. Output level rises roughly with it (trim with amp) · control-rate
+---@field low? number|number[]|table  lowpass level, default 1; mappable · control-rate
+---@field band? number|number[]|table  bandpass level, default 0; mappable · control-rate
+---@field high? number|number[]|table  highpass level, default 0; mappable · control-rate
+---@field notch? number|number[]|table  notch level, default 0; mappable · control-rate
+---@field peak? number|number[]|table  peak level, default 0; mappable · control-rate
+
+---@class (exact) SynthArgs.syncSaw
+---@field freq? number|number[]|table  sync (master) Hz, default 220; mappable · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field sawFreq? number|number[]|table  saw Hz, default 440; mappable. Sweep it above freq for the classic sync sound · audio-rate
+---@field sawFreqLag? number|number[]|table  seconds, default 0; lag time smoothing sawFreq · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.tb303
----@field freq? number|number[]|table  default 110.0, control
----@field gate? number|number[]|table  default 0.0, control
----@field accent? number|number[]|table  default 0.0, control
----@field slide? number|number[]|table  default 0.0, control
----@field cutoff? number|number[]|table  default 500.0, control
----@field res? number|number[]|table  default 0.5, control
----@field envMod? number|number[]|table  default 0.25, control
----@field decay? number|number[]|table  default 1.0, control
----@field accentAmt? number|number[]|table  default 0.5, control
----@field slideTime? number|number[]|table  default 0.06, control
----@field wave? number|number[]|table  default 0.0, control
----@field sweep? number|number[]|table  default -1.0, control
----@field amp? number|number[]|table  default 0.5, control
+---@field freq? number|number[]|table  pitch in Hz, default 110 · control-rate
+---@field gate? number|number[]|table  note on/off, default 0; slide means "this pitch is reached by gliding", so a caller holds the gate across a slid-into note (no retrigger) · control-rate
+---@field accent? number|number[]|table  accent flag, default 0, latched on each rising gate · control-rate
+---@field slide? number|number[]|table  default 0; > 0 glides to freq (slideTime, constant-time in pitch) · control-rate
+---@field cutoff? number|number[]|table  filter cutoff in Hz, default 500 (the envelope sweeps above it) · control-rate
+---@field res? number|number[]|table  filter resonance 0..1, default 0.5 · control-rate
+---@field envMod? number|number[]|table  filter envelope depth, default 0.25 · control-rate
+---@field decay? number|number[]|table  filter envelope decay time constant in seconds, default 1 · control-rate
+---@field accentAmt? number|number[]|table  how much an accented note boosts the filter sweep and level, default 0.5 · control-rate
+---@field slideTime? number|number[]|table  glide time constant in seconds, default 0.06 · control-rate
+---@field wave? number|number[]|table  oscillator blend, 0 = saw (default), 1 = square · default 0.0, control-rate
+---@field sweep? number|number[]|table  accent sweep amount, default -1; < 0 follows res, as on the hardware · control-rate
+---@field amp? number|number[]|table  output level, default 1 · control-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
 
 ---@class (exact) SynthArgs.tb303Env
----@field gate? number|number[]|table  default 0.0, audio
----@field accent? number|number[]|table  default 0.0, audio
----@field envMod? number|number[]|table  default 0.25, control
----@field decay? number|number[]|table  default 1.0, control
----@field accentDecay? number|number[]|table  default 0.2, control
----@field accentAmt? number|number[]|table  default 0.5, control
----@field sweep? number|number[]|table  default 0.5, audio
+---@field gate? number|number[]|table  default 0; the note gate, rising edge retriggers (tb303Gate's channel 0); read per block; mappable · audio-rate
+---@field accent? number|number[]|table  default 0; accent flag, latched on each rising gate; mappable · audio-rate
+---@field envMod? number|number[]|table  default 0.25; envelope depth for the filter sweep · control-rate
+---@field decay? number|number[]|table  seconds, default 1; main envelope decay time constant · control-rate
+---@field accentDecay? number|number[]|table  seconds, default 0.2; envelope decay time constant on an accented note · control-rate
+---@field accentAmt? number|number[]|table  default 0.5; how much an accent adds to the filter sweep and amp · control-rate
+---@field sweep? number|number[]|table  0..1, default 0.5; accent sweep shape, the 303 ties it to resonance; read per block; mappable · audio-rate
 
 ---@class (exact) SynthArgs.tb303Filter
----@field cutoff? number|number[]|table  default 500.0, audio
----@field res? number|number[]|table  default 0.5, audio
----@field oct? number|number[]|table  default 0.0, audio
----@field amp? number|number[]|table  default 1.0, audio
+---@field cutoff? number|number[]|table  Hz, default 500; mappable · audio-rate
+---@field res? number|number[]|table  resonance, default 0.5; mappable · audio-rate
+---@field oct? number|number[]|table  octaves added to the cutoff, default 0; mappable (tb303Env ch 0) · audio-rate
+---@field amp? number|number[]|table  output level, default 1; mappable (tb303Env ch 1) · audio-rate
 
 ---@class (exact) SynthArgs.tb303Gate
----@field gate? number|number[]|table  default 1.0, audio
----@field slide? number|number[]|table  default 0.0, audio
----@field steps? number|number[]|table  default 16.0, control
+---@field gate? number|number[]|table  per-step gate (nonzero = note), default 1, mappable, from a step table · audio-rate
+---@field slide? number|number[]|table  per-step slide flag, default 0, mappable, from a step table. Slide on step n glides INTO n+1 and holds n's gate to the step end. · audio-rate
+---@field steps? number|number[]|table  steps per phase cycle, default 16 · control-rate
 
 ---@class (exact) SynthArgs.tb303Glide
----@field freq? number|number[]|table  default 110.0, audio
----@field slide? number|number[]|table  default 0.0, audio
----@field slideTime? number|number[]|table  default 0.06, control
+---@field freq? number|number[]|table  Hz, default 110; the pitch to glide; mappable · audio-rate
+---@field slide? number|number[]|table  default 0; above 0 glides, else follows at once (tb303Gate's channel 1); mappable · audio-rate
+---@field slideTime? number|number[]|table  exponential time constant in seconds, default 0.06 · control-rate
 
 ---@class (exact) SynthArgs.tb303Osc
----@field freq? number|number[]|table  default 110.0, audio
----@field wave? number|number[]|table  default 0.0, control
+---@field freq? number|number[]|table  Hz, default 110; mappable · audio-rate
+---@field wave? number|number[]|table  saw/square blend, default 0: 0 = saw, 1 = square · control-rate
 
+---@class (exact) SynthArgs.toggle
+---@field reset? number|number[]|table  the same, AUDIO rate, default 0, mappable, for a mapped pulse stream (`to = "toggle.reset"`). Summed with t_reset, so a reset held high masks t_reset until it falls. · audio-rate
+---@field t_reset? number|number[]|table  a TRIGGER for a one-shot `.set` from the client; auto-resets. Returns the output to 0. · default 0.0, control-rate
+
+---@class (exact) SynthArgs.tremolo
+---@field rate? number|number[]|table  LFO Hz, default 4; mappable, audio rate so it can reach audio-rate AM (rateLag smooths it; default 0) · audio-rate
+---@field rateLag? number|number[]|table  default 0.0, control-rate
+---@field depth? number|number[]|table  0..1, default 0.5; mappable · audio-rate
+---@field spread? number|number[]|table  0..1, default 0: channel k's LFO phase is offset by k / inChans * spread cycles; .kr · control-rate
+---@field shape? number|number[]|table  0 sine, 1 triangle, 2 square, default 0; .kr (Select index) · control-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002 · control-rate
+
+---@class (exact) SynthArgs.tri
+---@field freq? number|number[]|table  Hz, default 440; mappable. For MIDI notes, put an mtof stage before it · audio-rate
+---@field freqLag? number|number[]|table  seconds, default 0; lag time smoothing freq · control-rate
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.trigDelay
+---@field time? number|number[]|table  delay in seconds, default 0.1; .kr (TDelay reads it once per block, when a trigger arrives). At least one sample. · control-rate
+
+---@class (exact) SynthArgs.trigGate
+---@field dur? number|number[]|table  gate length in seconds, default 0.1; .kr (Trig1 reads it once per block, when a trigger arrives) · control-rate
+
+---@class (exact) SynthArgs.waveCube
+---@field buf? number|number[]|table  default 0; ONE channel, ncols * nrows * nplanes cycles of wavelen samples, column fastest (frame wavelen * (col + ncols * (row + nrows * plane))) · control-rate
+---@field x? number|number[]|table  default 0.0, control-rate
+---@field y? number|number[]|table  default 0.0, control-rate
+---@field z? number|number[]|table  default 0.0, control-rate
+---@field wavelen? number|number[]|table  default 256; samples per cycle · control-rate
+---@field ncols? number|number[]|table  default 8.0, control-rate
+---@field nrows? number|number[]|table  default 8.0, control-rate
+---@field nplanes? number|number[]|table  default 8.0, control-rate
+---@field edgeX? number|number[]|table  default 0.0, control-rate
+---@field edgeY? number|number[]|table  default 0.0, control-rate
+---@field edgeZ? number|number[]|table  default 0.0, control-rate
+---@field stepX? number|number[]|table  default 0.0, control-rate
+---@field stepY? number|number[]|table  default 0.0, control-rate
+---@field stepZ? number|number[]|table  default 0.0, control-rate
+
+---@class (exact) SynthArgs.waveLoss
+---@field outof? number|number[]|table  default 40, about 1..200; mappable. Region size in segments. Live · audio-rate
+---@field drop? number|number[]|table  default 20, 0..outof; mappable. How many segments are silenced per region of `outof`. Clipped to 0..outof. Read every block (live) · audio-rate
+---@field mode? number|number[]|table  default 1; mappable (read every block, live). 1 = deterministic (the first `drop` of each `outof` segments go), 2 = random in the proportion drop/outof. Any other value behaves as one of the two, so keep it at 1 or 2 · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.waveShape
+---@field buf? number|number[]|table  bufnum, default 0 (.kr); the curve, 1 channel. Buffer 0 is not a curve: set it · control-rate
+---@field drive? number|number[]|table  gain before the curve, default 1; mappable · audio-rate
+---@field bias? number|number[]|table  offset added after drive, default 0; mappable · audio-rate
+---@field mix? number|number[]|table  0..1, default 1; linear dry/wet, mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1. mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.wavetable
+---@field freq? number|number[]|table  Hz, default 110; mappable · audio-rate
+---@field buf? number|number[]|table  bufnum of the first cycle, default 0; .kr · control-rate
+---@field buf2? number|number[]|table  bufnum of the second cycle, default 0; .kr · control-rate
+---@field morph? number|number[]|table  0..1, default 0; crossfade from buf (0) to buf2 (1); mappable · audio-rate
+---@field amp? number|number[]|table  linear output gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.whiteNoise
+---@field amp? number|number[]|table  linear gain, default 1; mappable · audio-rate
+---@field ampLag? number|number[]|table  seconds, default 0.002; lag time smoothing amp · control-rate
+
+---@class (exact) SynthArgs.xfade
+---@field pos? number|number[]|table  -1..1, default 0; -1 is the inlet only, 1 is in2 only, 0 an equal mix at -3 dB each; mappable · audio-rate
+
+--- One stage constructor per loaded SynthDef (`local d = require("lib.sc.defs")`):
+--- `d.<def>(name, args?, opts?)` returns the stage table `sc_lib.chain` takes,
+--- `{ def = "<def>", name = name, args = args, to = opts.to }`.
+--- - `name`: the stage's name, what other stages' `to` points at
+--- - `args`: the def's controls, completed and checked per def
+--- - `opts`: the rest of the stage, e.g. `{ to = "mainPre" }`
+---
+--- A control described as *mappable* can be driven by another stage:
+--- give that stage `to = "<this stage>.<control>"`.
+---
+--- A buffer control whose description says it takes a table (`weightsBuf`,
+--- `tableBuf`) accepts a Lua table of up to 128 values: lib.sc writes it into a
+--- pooled buffer the stage owns and frees with it, and sets the def's `count`
+--- to `#table` unless you pass one. `set_persistent` with `node_id =` the stage
+--- rewrites the same buffer in place.
 ---@class SynthDefs
+--- ALL-PASS WITH A TANH IN THE LOOP: a Schroeder allpass whose feedback path
+--- saturates, so `fb` may pass 1 and be modulated fast without the loop
+--- running away (past 1 it resonates, its level set by `drive`). Plugin:
+--- ugens/source/AllPassTanh/AllPassTanh.cpp.
+---
+--- in 1 ch · out 1 ch
 ---@field allPassTanh fun(name: string, args?: SynthArgs.allPassTanh, stage?: SynthStageOpts): SynthStage
+--- ATODB: converts linear amplitude to decibels (1 -> 0 dB), per channel. A
+--- chain stage for turning a level signal into dB before scaling or mapping it.
+---
+--- in 1 ch · out 1 ch
+---@field atodb fun(name: string, args?: SynthArgs.atodb, stage?: SynthStageOpts): SynthStage
+--- A DRAWN ENVELOPE as a chain stage: reads a phase (0..1) from its input bus,
+--- looks a cubic-Bezier curve up against it in a buffer, and writes the Y
+--- value. A BezierEnv (ugens/source/Bezier; see bezier-implementation.md).
+--- The phase is usually a phraseDriver's or shotPhasor's.
+---
+--- in 1 ch · out 1 ch
 ---@field bezierEnv fun(name: string, args?: SynthArgs.bezierEnv, stage?: SynthStageOpts): SynthStage
+--- A DRAWN PATH as a chain stage: reads a phase (0..1) from its input bus,
+--- looks a cubic-Bezier path up against it in a buffer, and writes X and Y. The
+--- phase is usually a phraseDriver's or shotPhasor's. Built on the BezierXY
+--- UGen (ugens/source/Bezier; see bezier-implementation.md).
+---
+--- in 1 ch · out 2 ch
 ---@field bezierXY fun(name: string, args?: SynthArgs.bezierXY, stage?: SynthStageOpts): SynthStage
+--- BIQUAD: a biquad filter (ClippingBiquad) driven directly by its five raw
+--- coefficients, as a chain stage: the input filtered, inChans wide out.
+---
+--- in 2 ch · out 2 ch
 ---@field biquad fun(name: string, args?: SynthArgs.biquad, stage?: SynthStageOpts): SynthStage
+--- A CASCADE of 8 raw-coefficient biquad stages in series (a graphic or
+--- parametric EQ): each band is five numbers b0 b1 b2 a1 a2, set by the caller
+--- (the browser inspector's graphicEQ view computes them per band). Unused bands
+--- are an exact pass-through.
+---
+--- in 1 ch · out 1 ch
 ---@field biquadCascade fun(name: string, args?: SynthArgs.biquadCascade, stage?: SynthStageOpts): SynthStage
+--- A biquad that computes its own coefficients: pick a filter TYPE and give
+--- freq / q / gainDb, and the RBJ Audio-EQ-Cookbook numbers come from the
+--- BiquadCoefs plugin (ugens/source/BiquadCoefs/) and run through
+--- ClippingBiquad; its sixth (amp) output is ignored. The
+--- raw-coefficient sibling is synths/biquad.scd (five numbers in).
+---
+--- in 1 ch · out 1 ch
 ---@field biquadRBJ fun(name: string, args?: SynthArgs.biquadRBJ, stage?: SynthStageOpts): SynthStage
+--- BITCRUSH: bit-depth reduction plus optional sample-and-hold decimation, with a
+--- linear dry/wet. The lo-fi half of downsampFilter without the filter: downsampFilter
+--- has the same decimation (same Latch/Impulse form, same `rate > 0` bypass) plus an
+--- RBJ biquad but NO bit reduction; this has the bit reduction and no filter.
+---
+--- in 1 ch · out 1 ch
+---@field bitCrush fun(name: string, args?: SynthArgs.bitCrush, stage?: SynthStageOpts): SynthStage
+--- BLIP oscillator source: a band-limited impulse train, `numHarm` equal-
+--- amplitude harmonics of `freq`. Reads no bus; ignores inChans. No gate or
+--- envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field blip fun(name: string, args?: SynthArgs.blip, stage?: SynthStageOpts): SynthStage
+--- BROWNNOISE source: one channel of brown noise (-6 dB/octave). Reads no bus; ignores inChans. No
+--- gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field brownNoise fun(name: string, args?: SynthArgs.brownNoise, stage?: SynthStageOpts): SynthStage
+--- BUFPLAYER: plays a mono buffer (PlayBuf) as a source, with rate, pitch
+--- transpose, looping and a retrigger rate. Frees itself (or its whole chain)
+--- when the buffer ends and loop is off.
+---
+--- no inlet · out 1 ch
 ---@field bufPlayer fun(name: string, args?: SynthArgs.bufPlayer, stage?: SynthStageOpts): SynthStage
+--- BUF TAP: reads ONE frame of a mono buffer and offers it as one audio-rate
+--- channel, for any control to be mapped onto (`to = "saw1.freq"` on this stage).
+---
+--- in 1 ch · out 1 ch
 ---@field bufTap fun(name: string, args?: SynthArgs.bufTap, stage?: SynthStageOpts): SynthStage
+--- CHORUS: `voices` CombTanh taps (feedback comb, wet only, cubic interpolation,
+--- tanh in the loop), each swept by its own sine LFO; the LFO phases are spread
+--- evenly over the voices. The wet signal is the voices summed / voices, then a
+--- linear dry/wet crossfade. The INLET is the signal to process, inChans wide;
+--- output is inChans wide, one independent chorus per channel.
+---
+--- in 1 ch · out 1 ch
+---@field chorus fun(name: string, args?: SynthArgs.chorus, stage?: SynthStageOpts): SynthStage
+--- COMB WITH A TANH IN THE LOOP: a feedback comb, wet output only (as
+--- CombN/L/C), whose feedback path saturates so `fb` may reach and pass +-1.
+--- Plugin: ugens/source/CombTanh/CombTanh.cpp.
+---
+--- in 1 ch · out 1 ch
 ---@field combTanh fun(name: string, args?: SynthArgs.combTanh, stage?: SynthStageOpts): SynthStage
+--- COMPARE: a Schmidt trigger (comparator with hysteresis). The output is 1
+--- once the input rises above `hi` and stays 1 until it falls below `lo`;
+--- otherwise 0. A 0/1 gate, usable as a trigger or gate for envADSR/envAR.
+---
+--- in 1 ch · out 1 ch
+---@field compare fun(name: string, args?: SynthArgs.compare, stage?: SynthStageOpts): SynthStage
+--- COMPRESSOR: a downward compressor as a chain stage: the input times the
+--- gain envelope from Compressor.ar, with a bypass. Reads inChans channels,
+--- writes as many.
+---
+--- in 1 ch · out 1 ch
 ---@field compressor fun(name: string, args?: SynthArgs.compressor, stage?: SynthStageOpts): SynthStage
+--- A convolution reverb that works IN B-FORMAT: voices send their ENCODED
+--- signal here, each harmonic is convolved with the matching channel of a
+--- B-format impulse response, and the return goes back onto the ambisonic bus.
+--- That is what a normal send cannot do -- a send is the UNPLACED source, so a
+--- send-fed reverb reverberates everything as if it were straight ahead. Here a
+--- source at 90 degrees reverberates at 90 degrees.
+---
+--- in 4 ch · out 4 ch
 ---@field convBFormat fun(name: string, args?: SynthArgs.convBFormat, stage?: SynthStageOpts): SynthStage
+--- A convolution reverb / cabinet / filter on any number of channels, strictly N
+--- in -> N out: output k is PartConv of input channel k with the impulse
+--- response in control `ir<k>`. WET ONLY -- mix it on a send or with `amp`.
+---
+--- in 1 ch · out 1 ch
 ---@field convolve fun(name: string, args?: SynthArgs.convolve, stage?: SynthStageOpts): SynthStage
+--- COUNTER: steps once per inlet trigger and outputs the count (Stepper).
+--- The INLET is the trigger stream, inChans channels, one independent
+--- counter per channel; the output is the count, same width. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field counter fun(name: string, args?: SynthArgs.counter, stage?: SynthStageOpts): SynthStage
+--- DBTOA: converts decibels to linear amplitude (0 dB -> 1, -6 dB -> \~0.501),
+--- per channel. A chain stage for turning a dB value into a gain to map onto an
+--- amp control.
+---
+--- in 1 ch · out 1 ch
+---@field dbtoa fun(name: string, args?: SynthArgs.dbtoa, stage?: SynthStageOpts): SynthStage
+--- DC BLOCK: a leaky-integrator high-pass (LeakDC) that removes DC offset.
+---
+--- in 1 ch · out 1 ch
+---@field dcBlock fun(name: string, args?: SynthArgs.dcBlock, stage?: SynthStageOpts): SynthStage
+--- DEGRADE: one digital degrader whose every stage is a continuous, mappable control,
+--- so a crushed sampler, an 8 kHz telephone, a 4-bit chip and a broken converter are
+--- presets in the dev section that can be morphed between (as in fuzz.scd). Stock UGens
+--- only. (SmoothDecimator, tried first for smooth, outputs
+--- values around 1e31 at some rates: measured 2026-10-21.)
+---
+--- in 1 ch · out 1 ch
+---@field degrade fun(name: string, args?: SynthArgs.degrade, stage?: SynthStageOpts): SynthStage
+--- A FEEDBACK DELAY, `inChans` wide in and out, as a chain stage or an fx node on a
+--- `~sends` bus; placing its output is a pan stage after it.
+---
+--- in 2 ch · out 2 ch
 ---@field delay fun(name: string, args?: SynthArgs.delay, stage?: SynthStageOpts): SynthStage
+--- DISINTEGRATOR: multiplies random half-cycles of the input by `multiplier`, with a
+--- linear dry/wet. Wraps Disintegrator (sc3-plugins DistortionUGens).
+---
+--- in 1 ch · out 1 ch
+---@field disintegrator fun(name: string, args?: SynthArgs.disintegrator, stage?: SynthStageOpts): SynthStage
+--- DIST SATURATE: tanh saturation, nothing else. Drives the input into tanh,
+--- optionally off-centre (bias) for even harmonics, and normalizes so the
+--- level holds steady while the drive changes. A filter, if wanted, is the
+--- next chain stage (lpMoog, svf).
+---
+--- in 2 ch · out 2 ch
+---@field distSaturate fun(name: string, args?: SynthArgs.distSaturate, stage?: SynthStageOpts): SynthStage
+--- DOUBLE SOFT CLIPPER: a cubic soft clipper with separate ceilings for the
+--- positive and negative halves, so the transfer curve can be asymmetric.
+--- Ported from a gen\~ patch. Plugin: ugens/source/DoubleSoftClipper/DoubleSoftClipper.cpp.
+---
+--- in 1 ch · out 1 ch
 ---@field distSoftClip fun(name: string, args?: SynthArgs.distSoftClip, stage?: SynthStageOpts): SynthStage
----@field distStage fun(name: string, args?: SynthArgs.distStage, stage?: SynthStageOpts): SynthStage
+--- DIST TUBE: an asymmetric, triode-like saturator. Emphasis around the shaper
+--- makes the highs break up first, and optional sag compresses on loud input.
+--- Built from stock UGens; heavier than distSaturate, lighter than an amp model.
+---
+--- in 1 ch · out 1 ch
+---@field distTube fun(name: string, args?: SynthArgs.distTube, stage?: SynthStageOpts): SynthStage
+--- DOWNSAMPLING FILTER as a chain stage: an RBJ biquad (lowpass, highpass, etc.,
+--- computed live from hz / q / dB / type), then an optional sample-and-hold
+--- decimation to a lower rate, a DC blocker, times amp (a level; no gate or envelope since 2026-10-16).
+---
+--- in 1 ch · out 1 ch
 ---@field downsampFilter fun(name: string, args?: SynthArgs.downsampFilter, stage?: SynthStageOpts): SynthStage
+--- DUST source: one channel of random impulses at random times, average rate
+--- `density`. Reads no bus; ignores inChans. No gate or envelope.
+---
+--- no inlet · out 1 ch
+---@field dust fun(name: string, args?: SynthArgs.dust, stage?: SynthStageOpts): SynthStage
+--- DYNGATE: a noise gate / downward expander. Each channel is detected on its own
+--- (Amplitude.ar, in dB): detection is per channel, NOT linked, so a stereo pair can
+--- gate its sides differently.
+---
+--- in 1 ch · out 1 ch
+---@field dynGate fun(name: string, args?: SynthArgs.dynGate, stage?: SynthStageOpts): SynthStage
+--- DYNLIMITER: a look-ahead peak limiter (Limiter.ar). The output is DELAYED by
+--- `lookahead` seconds.
+---
+--- in 1 ch · out 1 ch
+---@field dynLimiter fun(name: string, args?: SynthArgs.dynLimiter, stage?: SynthStageOpts): SynthStage
+--- ENV ADSR: an ADSR envelope generator. The INLET is the gate: nonzero holds
+--- (attack, decay, then sustain), zero releases. Output is 0..1, one envelope
+--- per inlet channel. Unconnected (bus -1 reads silence) it still works from
+--- the client with `/n_set gate 1`.
+---
+--- in 1 ch · out 1 ch
+---@field envADSR fun(name: string, args?: SynthArgs.envADSR, stage?: SynthStageOpts): SynthStage
+--- ENV AR: an attack/release (percussive) envelope fired by a trigger. The
+--- INLET is the trigger; each rising edge restarts the envelope, so it is
+--- retriggerable. Output is 0..1, one envelope per inlet channel.
+---
+--- in 1 ch · out 1 ch
+---@field envAR fun(name: string, args?: SynthArgs.envAR, stage?: SynthStageOpts): SynthStage
+--- ENV FOLLOW: an amplitude envelope follower (Amplitude). Output is the
+--- rectified level of the input, 0 and up, one channel per input channel.
+---
+--- in 1 ch · out 1 ch
+---@field envFollow fun(name: string, args?: SynthArgs.envFollow, stage?: SynthStageOpts): SynthStage
+--- FBSINE: a sine with self-feedback (sine -> saw -> noise as fb rises), and
+--- also a phase-modulation operator: its PHASE is driven by the inlet, built to
+--- be chained -- one fbSine's output is the next one's inlet. The INLET
+--- is the phase-modulation input, inChans wide; with nothing connected the bus
+--- reads silence, so the stage is then a plain sine. Output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field fbSine fun(name: string, args?: SynthArgs.fbSine, stage?: SynthStageOpts): SynthStage
+--- FFT CLAMP: a spectral limiter. Each channel goes through FFT -> FFTClamp ->
+--- IFFT; every bin whose magnitude is above the threshold is scaled down by a
+--- fixed gain, bins below it pass unchanged (phase is kept). Plugin:
+--- ugens/source/FFTClamp/FFTClamp.cpp.
+---
+--- in 1 ch · out 1 ch
 ---@field fftClamp fun(name: string, args?: SynthArgs.fftClamp, stage?: SynthStageOpts): SynthStage
+--- FFT CROSS SYNTH: spectral cross-synthesis of two inputs. Takes the source's
+--- FFT magnitudes, blends in the modulator's, clamps bins above a threshold,
+--- and resynthesizes with the modulator's phase. Reads two inputs (in, in2);
+--- the first is the source, the second the modulator.
+---
+--- in 1 ch, in2 1 ch · out 1 ch
 ---@field fftCrossSynth fun(name: string, args?: SynthArgs.fftCrossSynth, stage?: SynthStageOpts): SynthStage
+--- FLANGER: CombTanh (a feedback comb, wet only, cubic interpolation, tanh in the
+--- loop so `fb` may reach and pass +-1) with a sine LFO on its delaytime, then a
+--- linear dry/wet crossfade. The INLET is the signal to process, inChans wide;
+--- output is inChans wide, one independent flanger per channel.
+---
+--- in 1 ch · out 1 ch
+---@field flanger fun(name: string, args?: SynthArgs.flanger, stage?: SynthStageOpts): SynthStage
+--- FM7 six-operator phase-modulation matrix (sc3-plugins FM7), mixed to one
+--- channel. A source, no inlet; ignores inChans; output 1 channel. No gate or
+--- envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field fm7 fun(name: string, args?: SynthArgs.fm7, stage?: SynthStageOpts): SynthStage
+--- FOLD: a pong\~-style waveshaper. Drives and offsets the input, then keeps it
+--- inside lo..hi by folding, wrapping, clipping or sine-folding.
+---
+--- in 1 ch · out 1 ch
+---@field fold fun(name: string, args?: SynthArgs.fold, stage?: SynthStageOpts): SynthStage
+--- FORMANT oscillator source: a pulse train at `freq` with energy concentrated
+--- around `formFreq` (a vowel-like formant). Reads no bus; ignores inChans. No
+--- gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field formant fun(name: string, args?: SynthArgs.formant, stage?: SynthStageOpts): SynthStage
+--- FREE WHEN SILENT: watches its inlet and frees the enclosing GROUP (the
+--- whole chain) once the inlet has stayed below a threshold for `time`
+--- seconds. The signal passes through unchanged as out:, so the stage can sit
+--- inline before a send, or be a leaf with no `to` (which writes nothing).
+---
+--- in 1 ch · out 1 ch
+---@field freeWhenSilent fun(name: string, args?: SynthArgs.freeWhenSilent, stage?: SynthStageOpts): SynthStage
+--- FREQUENCY SHIFTER: shifts every partial of the inlet by a fixed number of Hz
+--- (single-sideband), which destroys harmonic ratios, unlike a pitch shift. The
+--- INLET is the signal, inChans wide; output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field freqShift fun(name: string, args?: SynthArgs.freqShift, stage?: SynthStageOpts): SynthStage
+--- FTOM: frequency in Hz -> MIDI note number (440 -> 69), as a chain stage.
+---
+--- in 1 ch · out 1 ch
+---@field ftom fun(name: string, args?: SynthArgs.ftom, stage?: SynthStageOpts): SynthStage
+--- FUZZ: one fuzz whose stages are all continuous controls, so the classic
+--- circuits are points in one space and you can morph between them. Built from
+--- stock UGens, behaviourally. The defaults are a Fuzz Face; the dev section
+--- has presets for Tone Bender, Big Muff, Octavia and a starved-supply fuzz.
+---
+--- in 1 ch · out 1 ch
+---@field fuzz fun(name: string, args?: SynthArgs.fuzz, stage?: SynthStageOpts): SynthStage
+--- GATE TO TRIGGER: turns a gate into one-sample triggers. A gate is "high"
+--- when the inlet is > 0. The INLET is the gate, inChans channels, one
+--- detector per channel; the output is 1 for one sample, else 0. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field gateTrig fun(name: string, args?: SynthArgs.gateTrig, stage?: SynthStageOpts): SynthStage
+--- GRANSCRUB: granubuf with its start position driven through the ScrubPhasor
+--- UGen instead of read directly -- see ScrubPhasor.cpp's header for the
+--- pin/jumpTrig split. Same IO as granubuf: it READS its per-grain gains,
+--- `inChans` wide, and that is also its output width; normally a pan body
+--- run with `\gainsMode 1` writes them (see granubuf.scd's header). With
+--- nothing on its input every gain is 1.
+---
+--- in 1 ch · out 1 ch
 ---@field granScrub fun(name: string, args?: SynthArgs.granScrub, stage?: SynthStageOpts): SynthStage
+--- GRANUBUF: a granular synth (GranuBuf) that plays grains from a buffer, each
+--- grain placed with its own per-channel gains read from the input bus. A source
+--- for textures and clouds; `inChans` is also its output width.
+---
+--- in 16 ch · out 16 ch
 ---@field granubuf fun(name: string, args?: SynthArgs.granubuf, stage?: SynthStageOpts): SynthStage
+--- GRANUDELAY: granubuf on a live input. The input is recorded, summed to mono,
+--- into a ring buffer inside the def, and GranuBuf plays grains out of it, each
+--- starting `delay` seconds behind the write head. Same grain controls as
+--- granubuf; `pos` becomes `delay`, `buf` and `grainLoop` are gone (the buffer
+--- is the def's own, and grains always wrap around it).
+---
+--- in 1 ch, in2 1 ch · out 1 ch
+---@field granudelay fun(name: string, args?: SynthArgs.granudelay, stage?: SynthStageOpts): SynthStage
+--- A CASCADE of 8 raw-coefficient biquad stages in series (a graphic or
+--- parametric EQ): each band is five numbers b0 b1 b2 a1 a2, set by the caller
+--- (the browser inspector's graphicEQ view computes them per band). Unused bands
+--- are an exact pass-through.
+---
+--- body `biquadCascade` · in 2 ch · out 2 ch
 ---@field graphicEQ fun(name: string, args?: SynthArgs.graphicEQ, stage?: SynthStageOpts): SynthStage
+--- HARMONICSSHAPE: an additive oscillator source, up to 512 sine partials in one
+--- channel, shaped by a power-law rolloff, separate odd and even levels and an
+--- optional buffer of partial ratios (inharmonic spectra). Reads no bus; ignores
+--- inChans. No gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field harmonicsShape fun(name: string, args?: SynthArgs.harmonicsShape, stage?: SynthStageOpts): SynthStage
+--- HENON chaotic source: HenonN, the non-interpolated Henon map
+--- x2 = 1 - a*x1^2 + b*x0. Reads no bus; ignores inChans. No gate or envelope
+--- -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field henon fun(name: string, args?: SynthArgs.henon, stage?: SynthStageOpts): SynthStage
+--- HOA DECODE: B-format in, speaker feeds out, for ONE decoder. Decodes an
+--- ambisonic bus to the speaker array with a matrix built at compile time.
+---
+--- in 4 ch · out 8 ch
 ---@field hoaDecode fun(name: string, args?: SynthArgs.hoaDecode, stage?: SynthStageOpts): SynthStage
+--- HOA ENCODE: places ONE source in a sound field -- encodes it to
+--- ambisonic B-format (ACN ordering, N3D normalisation; at first order
+--- [W, Y, Z, X]) with the Ambisonic Toolkit (atk-sc3 quark).
+---
+--- in 1 ch · out 4 ch
 ---@field hoaEncode fun(name: string, args?: SynthArgs.hoaEncode, stage?: SynthStageOpts): SynthStage
+--- no inlet · no out
 ---@field hwIn_liveIn fun(name: string, args?: SynthArgs.hwIn_liveIn, stage?: SynthStageOpts): SynthStage
+--- no inlet · no out
 ---@field hwOut_mainOut fun(name: string, args?: SynthArgs.hwOut_mainOut, stage?: SynthStageOpts): SynthStage
+--- IMPULSE: a pulse stream, one channel, as a source (no inlet), to be
+--- mapped onto any trigger control (`to = "rnd.trig"`, `to = "sah.trig"`).
+--- Each pulse is a single sample.
+---
+--- no inlet · out 1 ch
+---@field impulse fun(name: string, args?: SynthArgs.impulse, stage?: SynthStageOpts): SynthStage
+--- INSIDEOUT: distortion by subtracting magnitude from 1 (sc3-plugins MCLDUGens).
+--- A positive input x becomes 1 - x, a negative one -1 - x, and 0 stays 0: the sign is
+--- kept and the magnitude turns into 1 - |x|. So a QUIET signal comes out as a loud,
+--- near full-scale square wave at its own pitch (any nonzero input, however small), a
+--- signal reaching +-1 comes out silent, and beyond +-1 the polarity flips (|x| - 1,
+--- opposite sign), which is where it gets noisy. MIND YOUR EARS: it makes small
+--- signals huge. Wraps InsideOut, with a pre-gain and a linear dry/wet.
+---
+--- in 1 ch · out 1 ch
+---@field insideOut fun(name: string, args?: SynthArgs.insideOut, stage?: SynthStageOpts): SynthStage
+--- LFO source: one channel of a low-frequency oscillator, bipolar -1..1 and
+--- then mapped linearly onto lo..hi. Reads no bus; ignores inChans. Meant to
+--- be mapped onto another stage's controls (`to: 'node.control'`). No amp.
+---
+--- no inlet · out 1 ch
+---@field lfo fun(name: string, args?: SynthArgs.lfo, stage?: SynthStageOpts): SynthStage
+--- LOOKUP TABLE: maps an index onto a value taken from a table, as one
+--- audio-rate channel, for any control to be mapped onto (for example to pick
+--- a sample, or a pitch from a list).
+---
+--- in 1 ch · out 1 ch
+---@field lookupTable fun(name: string, args?: SynthArgs.lookupTable, stage?: SynthStageOpts): SynthStage
+--- LORENZ chaotic source: LorenzL, a linear-interpolated Lorenz attractor,
+--- output x. Reads no bus; ignores inChans. No gate or envelope -- it sounds
+--- until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field lorenz fun(name: string, args?: SynthArgs.lorenz, stage?: SynthStageOpts): SynthStage
+--- DIODE LADDER: the bare DiodeLadder UGen (4-pole diode ladder lowpass,
+--- TB-303 style, zero-delay feedback, tanh on the input). Plugin:
+--- ugens/source/DiodeLadder/DiodeLadder.cpp. For the 303 voice's filter stage
+--- (cutoff * 2^oct, subsonic highpass, amp) see tb303Filter.
+---
+--- in 1 ch · out 1 ch
 ---@field lpDiodeLadder fun(name: string, args?: SynthArgs.lpDiodeLadder, stage?: SynthStageOpts): SynthStage
+--- KORG35 LOWPASS: a chain-stage lowpass filter, a zero-delay-feedback two-pole
+--- with a tanh in the loop (the Korg35 sound). Reads inChans channels, writes as
+--- many. Plugin: ugens/source/K35LPF/K35LPF.cpp.
+---
+--- in 1 ch · out 1 ch
 ---@field lpK35 fun(name: string, args?: SynthArgs.lpK35, stage?: SynthStageOpts): SynthStage
+--- MOOG LOWPASS as a chain stage: a MoogFF ladder lowpass whose cutoff is a
+--- MIDI note number and whose resonance is 0..1.
+---
+--- in 2 ch · out 2 ch
 ---@field lpMoog fun(name: string, args?: SynthArgs.lpMoog, stage?: SynthStageOpts): SynthStage
+--- A MASTER/BUS OUTPUT STAGE: linked compression, then one band of EQ, at
+--- whatever width the `~synthDefs` entry asks for. For a persistent node on a
+--- `~sends` destination, e.g. the master bus.
+---
+--- body `outputStage` · in 8 ch · out 8 ch
 ---@field mainComp fun(name: string, args?: SynthArgs.mainComp, stage?: SynthStageOpts): SynthStage
+--- HOA DECODE: B-format in, speaker feeds out, for ONE decoder. Decodes an
+--- ambisonic bus to the speaker array with a matrix built at compile time.
+---
+--- body `hoaDecode` · in 16 ch · out 8 ch
 ---@field mainDec fun(name: string, args?: SynthArgs.mainDec, stage?: SynthStageOpts): SynthStage
+--- MIX: sums several inlets, each with its own level. Plain `to:` cables into
+--- one node already sum, so use this only when the inputs need separate levels.
+---
+--- in 1 ch, in2 1 ch · out 1 ch
+---@field mix fun(name: string, args?: SynthArgs.mix, stage?: SynthStageOpts): SynthStage
+--- MODAL bank: a DynKlank resonator bank excited by the inlet. The INLET is the
+--- excitation, inChans wide; each channel gets its OWN bank (same settings), so
+--- the output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field modal fun(name: string, args?: SynthArgs.modal, stage?: SynthStageOpts): SynthStage
+--- A MASTER/BUS OUTPUT STAGE: linked compression, then one band of EQ, at
+--- whatever width the `~synthDefs` entry asks for. For a persistent node on a
+--- `~sends` destination, e.g. the master bus.
+---
+--- body `outputStage` · in 2 ch · out 2 ch
 ---@field monComp fun(name: string, args?: SynthArgs.monComp, stage?: SynthStageOpts): SynthStage
+--- HOA DECODE: B-format in, speaker feeds out, for ONE decoder. Decodes an
+--- ambisonic bus to the speaker array with a matrix built at compile time.
+---
+--- body `hoaDecode` · in 16 ch · out 2 ch
 ---@field monDec fun(name: string, args?: SynthArgs.monDec, stage?: SynthStageOpts): SynthStage
+--- MOOG-STYLE VOCODER: a 16-band filterbank vocoder. The first input (src) is
+--- split into 16 bandpass bands (50 Hz to 5 kHz) whose RMS levels are followed
+--- with an attack/release smoother; those levels scale the same 16 bands of the
+--- second input (mod), and the bands are summed to one channel. Reads two
+--- inputs (`in` and `in2`), writes mono.
+---
+--- in 1 ch, in2 1 ch · out 1 ch
 ---@field moogVocoder fun(name: string, args?: SynthArgs.moogVocoder, stage?: SynthStageOpts): SynthStage
+--- MTOF: converts a MIDI note number to a frequency in Hz (69 -> 440), per
+--- channel. A chain stage for turning a note value into a pitch to map onto a
+--- freq control.
+---
+--- in 1 ch · out 1 ch
+---@field mtof fun(name: string, args?: SynthArgs.mtof, stage?: SynthStageOpts): SynthStage
+--- MUL: multiplies its two inlets, in * in2. No controls.
+---
+--- in 1 ch, in2 1 ch · out 1 ch
+---@field mul fun(name: string, args?: SynthArgs.mul, stage?: SynthStageOpts): SynthStage
+--- NOISE SYNTH: a chaotic noise SOURCE (HenonC map oscillator), optionally
+--- sample-and-held down to a lower rate, DC-blocked, through a Moog lowpass.
+--- One channel out; it reads no bus.
+---
+--- no inlet · out 1 ch
 ---@field noiseSynth fun(name: string, args?: SynthArgs.noiseSynth, stage?: SynthStageOpts): SynthStage
+--- A MASTER/BUS OUTPUT STAGE: linked compression, then one band of EQ, at
+--- whatever width the `~synthDefs` entry asks for. For a persistent node on a
+--- `~sends` destination, e.g. the master bus.
+---
+--- in 2 ch · out 2 ch
 ---@field outputStage fun(name: string, args?: SynthArgs.outputStage, stage?: SynthStageOpts): SynthStage
+--- PAN LINEAR: places ONE mono source on a LINE of speakers with a triangular
+--- window, amplitude-preserving (gains sum to 1, so the centre is \~3 dB down in
+--- power; panRing is equal-power). The first and last channel never crossfade.
+--- MONO in, always: a stereo source is two pan nodes, each fed one channel
+--- (`'k->'` on the `to:`).
+---
+--- in 1 ch · out 8 ch
 ---@field panLinear fun(name: string, args?: SynthArgs.panLinear, stage?: SynthStageOpts): SynthStage
+--- PAN RING: places ONE source on a RING of EQUIDISTANT speakers,
+--- equal-power, with PanAz (SC core: no plugin, no speaker buffer -- only a
+--- channel count). An UNEVEN layout needs panVbap; PanAz has no notion of where
+--- the speakers are.
+---
+--- in 1 ch · out 8 ch
 ---@field panRing fun(name: string, args?: SynthArgs.panRing, stage?: SynthStageOpts): SynthStage
+--- PAN VBAP: places ONE mono source with Vector Base Amplitude Panning over
+--- EXPLICIT speaker angles -- the one pan body that handles UNEVENLY spaced
+--- speakers. The Ville Pulkki VBAP UGen from sc3-plugins, not a reimplementation.
+---
+--- in 1 ch · out 8 ch
 ---@field panVbap fun(name: string, args?: SynthArgs.panVbap, stage?: SynthStageOpts): SynthStage
+--- PARTIALENGINE: a Razor-inspired additive source, up to 512 sine partials with
+--- their own phases, shaped by a rolloff, a dissonance map, a lowpass and a comb
+--- curve, per-partial attack/decay, and a spread of the partials over `outChans`
+--- output STREAMS (not speakers: place them with pan nodes fed `'k->'` cables).
+--- Reads no bus; ignores inChans. No gate: it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field partialEngine fun(name: string, args?: SynthArgs.partialEngine, stage?: SynthStageOpts): SynthStage
+--- PHASE DIVIDER: multiplies the frequency of a 0..1 phase ramp, an extension
+--- of Max's rate\~. The INLET is the input phase (a Phasor, a phraseDriver, ...);
+--- the output is a 0..1 ramp whose FREQUENCY is `div` times the input's. This is
+--- the INVERSE of rate\~'s multiplier: div 4 here is 4x FASTER, not slower. One
+--- divider per inlet channel (inChans wide).
+---
+--- in 1 ch · out 1 ch
+---@field phaseDivider fun(name: string, args?: SynthArgs.phaseDivider, stage?: SynthStageOpts): SynthStage
+--- PHASE TRIG: a one-sample trigger each time a 0..1 phase ramp wraps. Pair it
+--- with phasor/phaseDriver/phaseDivider to fire envAR/envADSR or step a
+--- sah on each (divided) cycle.
+---
+--- in 1 ch · out 1 ch
+---@field phaseTrig fun(name: string, args?: SynthArgs.phaseTrig, stage?: SynthStageOpts): SynthStage
+--- PHASER: a classic allpass phaser with an LFO sweep, whose feedback loop
+--- saturates so `fb` may reach and pass +-1. Plugin:
+--- ugens/source/PhaserTanh/PhaserTanh.cpp. The INLET is the signal, inChans
+--- wide; each channel gets its own phaser, so the output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field phaser fun(name: string, args?: SynthArgs.phaser, stage?: SynthStageOpts): SynthStage
+--- PHASOR source: a 0..1 ramp at `freq`, mapped linearly onto lo..hi. Reads no
+--- bus; ignores inChans.
+---
+--- no inlet · out 1 ch
+---@field phasor fun(name: string, args?: SynthArgs.phasor, stage?: SynthStageOpts): SynthStage
+--- ONE PHRASE as a chain stage: reads a phraseDriver's phase on its inlet,
+--- looks a breakpoint curve up against it, and writes the value on its `out`,
+--- which its `to` maps onto a plain control (`to = "saw1.freq"`). See
+--- docs/phrase-chain-plan.md.
+---
+--- in 1 ch · out 1 ch
 ---@field phrase fun(name: string, args?: SynthArgs.phrase, stage?: SynthStageOpts): SynthStage
+--- A PHRASE CLOCK as a chain stage: writes a phase on its `out`, which any
+--- number of `phrase` stages read (`to = { "env", "pitch" }`). See
+--- docs/phrase-chain-plan.md.
+---
+--- no inlet · out 1 ch
 ---@field phraseDriver fun(name: string, args?: SynthArgs.phraseDriver, stage?: SynthStageOpts): SynthStage
+--- PINK NOISE: a pink noise source (PinkNoise), one channel. Reads nothing; the
+--- raw signal only, placement and sends are stages after it.
+---
+--- no inlet · out 1 ch
 ---@field pinkNoise fun(name: string, args?: SynthArgs.pinkNoise, stage?: SynthStageOpts): SynthStage
----@field pitchAutoTune fun(name: string, args?: SynthArgs.pitchAutoTune, stage?: SynthStageOpts): SynthStage
+--- PITCH QUANTIZE: reads pitchTrack's analysis channels and runs the pitch
+--- through a Lua script (pitchQuantize.lua, ScalePlayer.midiScaleShift) that
+--- snaps it to a scale. Offers the note as ONE audio-rate channel in Hz, for
+--- a harm source's `freq` to be mapped onto (`to = "saw1.freq"` on this stage).
+---
+--- in 6 ch · out 1 ch
 ---@field pitchQuantize fun(name: string, args?: SynthArgs.pitchQuantize, stage?: SynthStageOpts): SynthStage
+--- PITCH QUANTIZE BUF: quantizes a tracked pitch (from pitchTrack) to a scale
+--- and writes a CHORD of notes, in Hz, into a buffer. It is pitchQuantize's
+--- quantizer (same Lua script) playing a chord. Every block it writes one note
+--- per chord degree into notesBuf, and its one audio-rate output channel is
+--- notesBuf's NUMBER. A bufTap reading this stage gets the buffer from it, so a
+--- this stage says `to = "<the tap>"` and the tap picks a note with its `index`.
+--- The input is pitchTrack's 6-channel analysis.
+---
+--- in 6 ch · out 1 ch
 ---@field pitchQuantizeBuf fun(name: string, args?: SynthArgs.pitchQuantizeBuf, stage?: SynthStageOpts): SynthStage
+--- PITCH SHIFTER: granular time-domain pitch shift (PitchShift). The INLET is
+--- the signal, inChans wide; output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field pitchShift fun(name: string, args?: SynthArgs.pitchShift, stage?: SynthStageOpts): SynthStage
+--- PITCH TRACK: analyses one input channel (pitch, spectral shape, level) and
+--- offers the analysis as six audio-rate channels, so any stage can read it or
+--- /n_mapa a control onto one of them. It has no controls of its own.
+---
+--- in 1 ch · out 6 ch
 ---@field pitchTrack fun(name: string, args?: SynthArgs.pitchTrack, stage?: SynthStageOpts): SynthStage
+--- PLUCK Karplus-Strong string (Pluck): a delay line with a lowpass in its
+--- feedback loop, filled with an exciter on each trigger and then left to ring
+--- and decay. The INLET is an extra exciter, inChans wide, ADDED to the internal
+--- white noise; output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field pluck fun(name: string, args?: SynthArgs.pluck, stage?: SynthStageOpts): SynthStage
+--- PULSE oscillator source: one channel of a band-unlimited pulse wave at
+--- `freq`, width `width`. Reads no bus; ignores inChans. No gate or envelope --
+--- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field pulse fun(name: string, args?: SynthArgs.pulse, stage?: SynthStageOpts): SynthStage
+--- PULSE DIVIDER: outputs every `div`-th trigger of the inlet (PulseDivider).
+--- The INLET is the trigger stream to divide, inChans channels (one divider
+--- per channel); the output is a trigger stream of the same width. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field pulseDiv fun(name: string, args?: SynthArgs.pulseDiv, stage?: SynthStageOpts): SynthStage
+--- PWM: the signal minus a copy of itself delayed by a fraction of its own
+--- period. On a saw-like input that is a pulse whose duty is `width` (0.5 =
+--- square-like, the even harmonics cancel), so it is pulse-width modulation
+--- for any saw -- an fbSine with fb around 1..1.5, sawtooth, syncSaw. On anything
+--- else it is a feedforward comb that tracks the pitch: on a sine the output is
+--- the sine at 2 * sin(pi * width), silent at width 1.
+---
+--- in 1 ch · out 1 ch
+---@field pwm fun(name: string, args?: SynthArgs.pwm, stage?: SynthStageOpts): SynthStage
+--- RANDOM: uniform random numbers in lo..hi, one channel, as a source (no
+--- inlet) for any control to be mapped onto (`to = "src.pos"`).
+---
+--- no inlet · out 1 ch
+---@field random fun(name: string, args?: SynthArgs.random, stage?: SynthStageOpts): SynthStage
+--- RANDOM INDEX: a weighted random index, one channel, as a source (no
+--- inlet) for any control to be mapped onto (`to = "src.pos"`). The weights
+--- are RAW numbers in a buffer, normalized by their sum on every pick:
+--- {0.1, 0.1, 0.8} and {1, 1, 8} are the same, and index 2 comes up 80%.
+---
+--- no inlet · out 1 ch
+---@field randomIndex fun(name: string, args?: SynthArgs.randomIndex, stage?: SynthStageOpts): SynthStage
+--- HOA ENCODE: places ONE source in a sound field -- encodes it to
+--- ambisonic B-format (ACN ordering, N3D normalisation; at first order
+--- [W, Y, Z, X]) with the Ambisonic Toolkit (atk-sc3 quark).
+---
+--- body `hoaEncode` · in 1 ch · out 4 ch
 ---@field renderHoa1 fun(name: string, args?: SynthArgs.renderHoa1, stage?: SynthStageOpts): SynthStage
+--- HOA ENCODE: places ONE source in a sound field -- encodes it to
+--- ambisonic B-format (ACN ordering, N3D normalisation; at first order
+--- [W, Y, Z, X]) with the Ambisonic Toolkit (atk-sc3 quark).
+---
+--- body `hoaEncode` · in 1 ch · out 16 ch
 ---@field renderHoa3 fun(name: string, args?: SynthArgs.renderHoa3, stage?: SynthStageOpts): SynthStage
+--- PAN RING: places ONE source on a RING of EQUIDISTANT speakers,
+--- equal-power, with PanAz (SC core: no plugin, no speaker buffer -- only a
+--- channel count). An UNEVEN layout needs panVbap; PanAz has no notion of where
+--- the speakers are.
+---
+--- body `panRing` · in 1 ch · out 8 ch
 ---@field renderRingMain fun(name: string, args?: SynthArgs.renderRingMain, stage?: SynthStageOpts): SynthStage
+--- PAN VBAP: places ONE mono source with Vector Base Amplitude Panning over
+--- EXPLICIT speaker angles -- the one pan body that handles UNEVENLY spaced
+--- speakers. The Ville Pulkki VBAP UGen from sc3-plugins, not a reimplementation.
+---
+--- body `panVbap` · in 1 ch · out 8 ch
 ---@field renderVbapMain fun(name: string, args?: SynthArgs.renderVbapMain, stage?: SynthStageOpts): SynthStage
+--- PAN VBAP: places ONE mono source with Vector Base Amplitude Panning over
+--- EXPLICIT speaker angles -- the one pan body that handles UNEVENLY spaced
+--- speakers. The Ville Pulkki VBAP UGen from sc3-plugins, not a reimplementation.
+---
+--- body `panVbap` · in 1 ch · out 2 ch
 ---@field renderVbapMon fun(name: string, args?: SynthArgs.renderVbapMon, stage?: SynthStageOpts): SynthStage
+--- Stereo FreeVerb2 reverb, exactly 2 channels in and out: the two channels are
+--- reverberated together, unlike `reverb`, which runs one mono FreeVerb per
+--- channel. Unfinished: not usable at other widths or with HOA.
+---
+--- body `reverbStereo` · in 2 ch · out 2 ch
 ---@field reverb fun(name: string, args?: SynthArgs.reverb, stage?: SynthStageOpts): SynthStage
+--- Stereo FreeVerb2 reverb, exactly 2 channels in and out: the two channels are
+--- reverberated together, unlike `reverb`, which runs one mono FreeVerb per
+--- channel. Unfinished: not usable at other widths or with HOA.
+---
+--- in 2 ch · out 2 ch
 ---@field reverbStereo fun(name: string, args?: SynthArgs.reverbStereo, stage?: SynthStageOpts): SynthStage
+--- YAFFR REVERB WITH TUNED COMBS: a port of the yaffr-based gen\~ reverb.
+--- Mono in; mono out, or its six stages as six channels (`split:`).
+---
+--- in 1 ch · out 1 ch
+---@field reverbYaffr fun(name: string, args?: SynthArgs.reverbYaffr, stage?: SynthStageOpts): SynthStage
+--- RINGZ resonator: a ringing filter excited by the inlet (an impulse or noise
+--- burst rings at `freq`). The INLET is the excitation, inChans wide; output is
+--- inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field ringz fun(name: string, args?: SynthArgs.ringz, stage?: SynthStageOpts): SynthStage
+--- SAH: sample-and-hold of its inlet. Each trigger captures the inlet's
+--- current value and holds it until the next (Latch). Outputs 0 until the
+--- first trigger.
+---
+--- in 1 ch · out 1 ch
+---@field sah fun(name: string, args?: SynthArgs.sah, stage?: SynthStageOpts): SynthStage
+--- SAW CHORD: a SOURCE playing a chord of saw oscillators on one root `freq`,
+--- for a harm source (such as under pitchQuantize). Reads no bus; one channel out.
+---
+--- no inlet · out 1 ch
 ---@field sawChord fun(name: string, args?: SynthArgs.sawChord, stage?: SynthStageOpts): SynthStage
+--- SAWTOOTH: a mono band-limited saw oscillator source for harmonic voices; freq 0 is silent. A source: it reads no bus.
+---
+--- no inlet · out 1 ch
 ---@field sawtooth fun(name: string, args?: SynthArgs.sawtooth, stage?: SynthStageOpts): SynthStage
+--- SCALE + OFFSET: a generic utility stage that multiplies its input by a scale
+--- (optionally sign-flipped) and adds an offset. Use it to rescale a signal
+--- before mapping it onto a control, or as a constant source.
+---
+--- in 1 ch · out 1 ch
 ---@field scaleOffset fun(name: string, args?: SynthArgs.scaleOffset, stage?: SynthStageOpts): SynthStage
+--- SCALE STEP: maps a scale step onto a pitch in Hz, as one audio-rate channel
+--- per inlet channel, for a freq control to be mapped onto. The SC side of Lua's
+--- ScalePlayer.scaleStep: steps past the end of the scale move up a period (an
+--- octave), steps below 0 move down.
+---
+--- in 1 ch · out 1 ch
+---@field scaleStep fun(name: string, args?: SynthArgs.scaleStep, stage?: SynthStageOpts): SynthStage
+--- SELECT: picks one of `ways` inlets. The inputs are the inlet plus
+--- in2 .. in<ways>, each inChans channels; the output is inChans channels.
+---
+--- in 1 ch, in2 1 ch · out 1 ch
+---@field select fun(name: string, args?: SynthArgs.select, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- in 1 ch · out 1 ch
 ---@field send fun(name: string, args?: SynthArgs.send, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- body `send` · in 1 ch · out 1 ch
 ---@field send1 fun(name: string, args?: SynthArgs.send1, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- body `send` · in 16 ch · out 16 ch
 ---@field send16 fun(name: string, args?: SynthArgs.send16, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- body `send` · in 2 ch · out 2 ch
 ---@field send2 fun(name: string, args?: SynthArgs.send2, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- body `send` · in 4 ch · out 4 ch
 ---@field send4 fun(name: string, args?: SynthArgs.send4, stage?: SynthStageOpts): SynthStage
+--- SEND: a chain stage that copies the stage it reads onto a `~sends`
+--- destination at a level, source and destination the same width.
+---
+--- body `send` · in 8 ch · out 8 ch
 ---@field send8 fun(name: string, args?: SynthArgs.send8, stage?: SynthStageOpts): SynthStage
+--- SENDDUP: a send chain stage for a MONO source going to a wider destination
+--- (a mono voice into the stereo reverb): reads one channel and writes it
+--- duplicated W times, times amp. Silent until amp is raised.
+---
+--- in 1 ch · out 1 ch
 ---@field sendDup fun(name: string, args?: SynthArgs.sendDup, stage?: SynthStageOpts): SynthStage
+--- SENDDUP: a send chain stage for a MONO source going to a wider destination
+--- (a mono voice into the stereo reverb): reads one channel and writes it
+--- duplicated W times, times amp. Silent until amp is raised.
+---
+--- body `sendDup` · in 1 ch · out 16 ch
 ---@field sendDup16 fun(name: string, args?: SynthArgs.sendDup16, stage?: SynthStageOpts): SynthStage
+--- SENDDUP: a send chain stage for a MONO source going to a wider destination
+--- (a mono voice into the stereo reverb): reads one channel and writes it
+--- duplicated W times, times amp. Silent until amp is raised.
+---
+--- body `sendDup` · in 1 ch · out 2 ch
 ---@field sendDup2 fun(name: string, args?: SynthArgs.sendDup2, stage?: SynthStageOpts): SynthStage
+--- SENDDUP: a send chain stage for a MONO source going to a wider destination
+--- (a mono voice into the stereo reverb): reads one channel and writes it
+--- duplicated W times, times amp. Silent until amp is raised.
+---
+--- body `sendDup` · in 1 ch · out 4 ch
 ---@field sendDup4 fun(name: string, args?: SynthArgs.sendDup4, stage?: SynthStageOpts): SynthStage
+--- SENDDUP: a send chain stage for a MONO source going to a wider destination
+--- (a mono voice into the stereo reverb): reads one channel and writes it
+--- duplicated W times, times amp. Silent until amp is raised.
+---
+--- body `sendDup` · in 1 ch · out 8 ch
 ---@field sendDup8 fun(name: string, args?: SynthArgs.sendDup8, stage?: SynthStageOpts): SynthStage
+--- SHOT PHASOR: a one-shot or cycling phase clock (a ShotPhasor ramp from start
+--- to end over dur) as a source, one channel. Use it to drive a phrase, a table
+--- read or anything else that wants a 0..1 phase, mapped onto a control.
+---
+--- no inlet · out 1 ch
 ---@field shotPhasor fun(name: string, args?: SynthArgs.shotPhasor, stage?: SynthStageOpts): SynthStage
+--- SINE oscillator source: one channel of sine wave at `freq` with an `amp`
+--- level, for a chain or a `~nodes` entry. Reads no bus.
+---
+--- no inlet · out 1 ch
 ---@field sine fun(name: string, args?: SynthArgs.sine, stage?: SynthStageOpts): SynthStage
+--- SINEBANK: a bank of up to 512 sines whose frequencies and amplitudes come from
+--- buffers, with per-sine glides when a buffer changes, a scrub mode, and equal-power
+--- crossfades between whole sets. Reads no bus; ignores inChans. No gate or envelope --
+--- it sounds until the node is freed. The output is a plain sum, NOT normalized.
+---
+--- no inlet · out 1 ch
+---@field sineBank fun(name: string, args?: SynthArgs.sineBank, stage?: SynthStageOpts): SynthStage
+--- SINESHAPER: a sine waveshaper. out = limit * sin(in / limit): near zero it is the
+--- identity, the output peaks at +-limit when |in| reaches limit * pi/2, and a larger
+--- input FOLDS back (the sine turns over) instead of clipping, so a hard-driven input
+--- grows ever more harmonics rather than flattening. Wraps SineShaper (sc3-plugins
+--- DistortionUGens), with a pre-gain and a linear dry/wet.
+---
+--- in 1 ch · out 1 ch
+---@field sineShaper fun(name: string, args?: SynthArgs.sineShaper, stage?: SynthStageOpts): SynthStage
+--- SINE SLIDER: a source of two sine oscillators 1 Hz apart (a 2-channel,
+--- slowly beating pair), driven by freq and amp. It reads
+--- no bus. Placing the two channels is a pan stage's job.
+---
+--- no inlet · out 2 ch
 ---@field sineSlider fun(name: string, args?: SynthArgs.sineSlider, stage?: SynthStageOpts): SynthStage
+--- SLEW: a slew limiter with separate rise and fall times (LagUD). Smooths
+--- steps and control signals; at audio rates it is a low-pass.
+---
+--- in 1 ch · out 1 ch
+---@field slew fun(name: string, args?: SynthArgs.slew, stage?: SynthStageOpts): SynthStage
+--- SPEC BLUR: spectral smear, per channel, any width. Each bin's magnitude is
+--- smoothed over time (PV_MagSmooth), then averaged with its neighbours
+--- (PV_MagSmear). Phases pass through untouched.
+--- timeBlur  0..0.999, default 0: one-pole smoothing of each bin's
+--- magnitude from frame to frame; near 1 a sound hangs on as a
+--- reverb-like tail
+--- freqBlur  bins each side to average, 0..64, default 0. CPU rises with it.
+--- At fftSize 2048 and 48 kHz one bin is 23 Hz
+--- Averaging spreads a pure tone thin: a sine drops \~11 dB at 4;
+--- broadband material much less
+--- Build key: fftSize (default 2048). Latency is fftSize - blockSize samples,
+--- so there is no dry/wet: blend with a parallel send.
+---
+--- in 1 ch · out 1 ch
+---@field specBlur fun(name: string, args?: SynthArgs.specBlur, stage?: SynthStageOpts): SynthStage
+--- SPEC DELAY: specRec and specRead in one def, the spectral counterpart of
+--- granudelay: the input's spectrum goes into a ring buffer inside the def
+--- and is played back `delay` seconds later as a phase vocoder. Freeze, then
+--- hold `delay` for a smooth spectral freeze or move it to scrub the frozen
+--- ring. To share one recording between several readers, use specRec and
+--- specRead as separate nodes instead.
+--- freeze   0 (default) records; > 0 stops recording, keeps playing
+--- delay    seconds behind the write head, default 0.5, mappable
+--- delayLag seconds, default 0
+--- blurTime, blur, scatter, scatterRate, blurPhase, scatterPhase: a
+--- spectral blur and per-bin scatter; phaseLock 0..1, a
+--- steadier freeze. See specRead
+--- specRec's and specRead's headers have the detail.
+--- Build keys: fftSize (default 2048); hop (default 0.25, see specRec); blurTaps (default 8);
+--- pv (default []), spectral stages after the read, see specRead; maxDelay (seconds, default 4), the
+--- ring's length, sized from the server's sample rate when the def is built
+--- (48 kHz if none is booted). One ring per channel; 4 s at 2048, hop 0.25 is 1.5 MB.
+---
+--- in 1 ch · out 1 ch
+---@field specDelay fun(name: string, args?: SynthArgs.specDelay, stage?: SynthStageOpts): SynthStage
+--- SPEC GATE: spectral gate, per channel, any width. Bins whose magnitude is
+--- below `thresh` are zeroed (PV_MagAbove): quiet partials and noise drop out
+--- and the loud ones pass, which at high thresholds leaves a sparse, whistly
+--- skeleton. `invert` keeps the other side instead (PV_MagBelow): the residue,
+--- breath and noise with the tones taken out.
+--- thresh  dB, default -60, relative to the bin magnitude of a 0 dBFS sine
+--- centred on a bin (fftSize / pi with FFT's default sine window).
+--- An off-centre sine peaks up to \~4 dB lower
+--- invert  0 (default) keeps bins above thresh, 1 keeps those below
+--- Build key: fftSize (default 2048). Latency is fftSize - blockSize samples,
+--- so there is no dry/wet: blend with a parallel send.
+---
+--- in 1 ch · out 1 ch
+---@field specGate fun(name: string, args?: SynthArgs.specGate, stage?: SynthStageOpts): SynthStage
+--- SPEC READ: plays a spectrum recorded by specRec back out of its ring
+--- buffer as a phase vocoder (the SpecRead UGen, r_ugens SpecRing): per-bin
+--- magnitude and phase advance are interpolated between recorded frames and
+--- the advance accumulated, so a held position sustains smoothly (a spectral
+--- freeze) and a moving one scrubs at any speed. A source: no inlet;
+--- inChans is the number of buffers and of output channels.
+--- buf      the ring buffer(s), an array of inChans bufnums, default -1
+--- (not connected: silent, no CPU). Several readers may share
+--- one recording. See specRec for allocating them
+--- head     the recorder's write head, 0..1; map specRec's output here.
+--- Unmapped it is 0, so `delay` counts back from the end of the
+--- ring -- fine for one recorded once and then frozen
+--- delay    seconds behind the head, default 0.5, mappable, lagged by
+--- delayLag. Clamped to 2 hops .. ring length - 2 hops. Hold it
+--- while the recorder is frozen to freeze; sweep it to scrub
+--- delayLag seconds, default 0
+--- blurTime seconds, default 0.25: the window blur and scatter work in,
+--- centred on the read point. Where its front half would pass
+--- the write head the whole window slides back (and forward
+--- near the ring's far end), so it stays full width
+--- blur     0..1, default 0: each bin's magnitude crossfades to its
+--- average over blurTaps frames spread across the window.
+--- Works on a freeze: the ring holds the neighbouring frames
+--- scatter  0..1, default 0: each bin reads at its own random place in
+--- the window (0 = all at the read point, 1 = anywhere in it).
+--- Every channel of the node scatters alike, so a mono source
+--- stays mono and a stereo image holds; another node differs
+--- scatterRate  Hz, default 1: how often a bin's place re-rolls; it
+--- glides there, and the bins are staggered. 0 holds them
+--- blurPhase    0..1, default 0: the phase advance for blurred bins,
+--- from the centre frame's (0, keeps pitch steady) to the
+--- window average (1, more washed and phasy)
+--- scatterPhase 0..1, default 1: likewise for scattered bins, from the
+--- centre frame's to the frame each bin actually reads (1,
+--- magnitude and phase from the same frame)
+--- phaseLock    0..1, default 0: phase-locked vocoder (Puckette) --
+--- each bin's phase is pulled toward its strongest neighbour's,
+--- so a partial's flanks stop drifting against its peak.
+--- Measured frozen at hop 0.25: speech wobble 2.4 -> 0.27 dB sd
+--- and +3.5 dB (the vocoder's level loss mostly recovered); a
+--- sine comes out at exactly the dry level; a 110 Hz saw got
+--- slightly less steady (1.3 -> 1.7 dB sd)
+--- Morph, a second recording read alongside and morphed in per bin (after
+--- its own blur and scatter, which use the same window length and the same
+--- scatter places as the first):
+--- bufB     ring buffer(s) of the second recording, inChans bufnums,
+--- default -1 (no morph); same fftSize and hop as buf. One per
+--- channel, like buf: a mono recording morphing into a stereo
+--- reader is given twice (`ring ! 2`), or one side stays unmorphed
+--- headB    its recorder's write head, as head
+--- delayB   seconds behind headB, default 0.5, lagged by delayLag
+--- morph    0..1, default 0: 0 = buf alone, 1 = bufB alone
+--- morphCurve   0..1, default 0: magnitudes crossfade linearly (0, both
+--- spectra at once midway) -> geometrically (1, only what both
+--- share survives midway, a hybrid)
+--- morphPhase   0..1, default 0: each bin's frequency from whichever
+--- recording is louder there, weighted by morph (0, no
+--- gliding) -> interpolated (1, partials glide from A to B)
+--- Structural morph, applied to the first recording BEFORE that crossfade
+--- (each spectrum split into an envelope, its log-magnitude smoothed over
+--- envWidth, and the fine structure under it):
+--- morphPartials -1..2, default 0: A's partials (peaks, each with its
+--- region) slide to the frequencies and levels of their partners
+--- in B (see pairMode), pitch interpolated; partials with no
+--- partner fade out (A) or in (B). 1 = B's partials under A's
+--- envelope. Past 1 they keep going (pitch and level overshoot
+--- B by the same ratio again), below 0 they move away from B
+--- pairMode 0 (default) or 1: how partials find partners. 0 = mutual
+--- nearest in pitch (each moves the least; between two pitches
+--- of a harmonic sound the middle is inharmonic). 1 = by rank,
+--- the i-th strong partial of A with the i-th of B (harmonic
+--- sounds glide by their fundamentals; noisy ones may scramble)
+--- morphEnv -1..2, default 0: A's envelope moves to B's (in dB). 1 =
+--- A's partials under B's envelope: B's timbre, A's pitch. Past
+--- 1 a caricature of B's timbre, below 0 of A's
+--- cross    -1..1, default 0: swap in one knob, added to the two above.
+--- +1 = B's partials under A's envelope, -1 = A's partials
+--- under B's envelope
+--- envDepth 0..3, default 1: the (morphed) envelope's contrast about its
+--- mean dB: 0 flat, 2 formants twice as deep. Works without
+--- bufB too, on the first recording alone
+--- envWidth Hz, default 800: the envelope's smoothing; wider than the
+--- partial spacing of the sources (300 Hz was \~2 harmonics of a
+--- low voice, blurring partials into the envelope). 0 = no split
+--- (morphEnv and envDepth off, morphPartials on raw magnitudes)
+--- whiteThresh dB, default -200 (off), relative to the bin magnitude of a
+--- 0 dBFS sine centred on a bin (as specGate), and
+--- whiteRange  dB below the frame's strongest bin, default 200 (off): the
+--- whitening gate. Splitting off the envelope flattens a
+--- recording's noise floor to the level of its partials, so
+--- rumble or hiss under a voice comes up wherever B's envelope
+--- is strong. Bins below either threshold take no part in the
+--- structural morph (A's dropped, B's unpaired ones not faded
+--- in); the crossfade keeps them. The gate works on whole
+--- partials (each peak region takes its peak's gain) and is
+--- soft: a 12 dB knee below the threshold and a 60 ms release
+--- per bin, since a hard per-bin one toggled bins frame to
+--- frame and tore partials (an FFT garble).
+--- whiteThresh catches the
+--- pauses, whiteRange works at any input level. Measured on
+--- the dev demo's voice (a11wlk01, rumble below 60 Hz) under
+--- the chord's envelope: whiteThresh -27 took it 10 dB down,
+--- -21 removed it (-89 dB) at a cost of 6 dB overall;
+--- whiteRange 20 did nothing there, since the rumble's few
+--- bins are among the frame's loudest. Range suits broadband
+--- hiss, not a concentrated hum
+--- All three at the same t is a full morph A -> B.
+--- Build keys: fftSize (default 2048) and hop (default 0.25), both the
+--- recorder's; pv (default []): spectral bodies to run on the chain between
+--- the read and the IFFT, in order, e.g. [\specShift, \specGate] -- any body
+--- with a `~synthCores`[\<name>PV] chain stage (specBlur, specShift, specGate);
+--- their controls join this def's, so a name may appear once; blurTaps (default 8,
+--- 1..64), CPU grows with it while blur > 0. Latency through
+--- rec -> read is fftSize - blockSize samples plus `delay`.
+--- The resynthesis comes out quieter than the input: measured -1.4 dB on a
+--- sine, -4.7 dB on pink noise (phase-vocoder phasiness); make it up downstream.
+---
+--- no inlet · out 1 ch
+---@field specRead fun(name: string, args?: SynthArgs.specRead, stage?: SynthStageOpts): SynthStage
+--- SPEC REC: records the spectrum of its input into a ring buffer, one buffer
+--- per channel, for specRead to scrub or freeze (the SpecRec UGen, r_ugens
+--- SpecRing). Its output is not audio: it is the ring's write head, 0..1, one
+--- channel. Map it onto every reader's `head` with `to: 'reader.head'`, so a
+--- reader's `delay` is measured back from where recording is. Several readers
+--- can share one recording -- that is what this body is for; specDelay is the
+--- one-node version, with its ring inside the def.
+--- buf     the ring buffer(s), an array of inChans bufnums; default -1,
+--- not connected: records nothing, head 0. The project allocates
+--- them (in beforeNodes), one channel each, sized for the
+--- entry's fftSize:
+--- Buffer.alloc(s, SpecRec.calcBufSize(8, 2048))   // 8 s
+--- freeze  0 (default) records; > 0 stops recording and the head, so
+--- readers keep reading what is in the ring
+--- Build key: fftSize (default 2048); a reader of this ring must use the
+--- same. hop (default 0.25, a fraction of fftSize), likewise. 0.5 halves
+--- the cost but beats rhythmically on a freeze: at that hop a bin's phase
+--- advance pins its frequency only to within about two bins, so the flanks
+--- of each partial alias (measured: a 26 Hz, 3 dB pulse on frozen speech,
+--- gone at 0.25). FFT's default sine window.
+---
+--- in 1 ch · out 1 ch
+---@field specRec fun(name: string, args?: SynthArgs.specRec, stage?: SynthStageOpts): SynthStage
+--- SPEC SHIFT: bin shift and stretch, per channel, any width (SpecShift, in
+--- the SpecRing plugin: PV_BinShift with phase correction).
+--- Moving bins by a fixed number of Hz breaks harmonic ratios, unlike a pitch
+--- shifter: a voice turns metallic or bell-like.
+--- shift    Hz, default 0: added to every partial's frequency. Exact at any
+--- value: each partial moves by whole bins, the phase rotation
+--- carries the rest. Negative shifts down
+--- stretch  ratio, default 1: scales every bin's frequency before the
+--- shift; 2 is roughly an octave up, harmonics kept harmonic
+--- Peak-region shifting: each spectral peak moves with its neighbouring bins,
+--- its phase rotated to match the new frequency, so shifted frames overlap-add
+--- instead of cancelling (PV_BinShift lost 9.5 dB on a sine at +500 Hz).
+--- Stretch estimates each peak's frequency from its phase advance.
+--- Build key: fftSize (default 2048). Latency is fftSize - blockSize samples,
+--- so there is no dry/wet: blend with a parallel send.
+---
+--- in 1 ch · out 1 ch
+---@field specShift fun(name: string, args?: SynthArgs.specShift, stage?: SynthStageOpts): SynthStage
+--- SQUIZ: a crude pitch-raising "wave squeezer". Cuts the signal into chunks at
+--- upward zero-crossings and plays each back faster, leaving silence between. Sounds
+--- like a mix of filter, ring modulator and pitch shifter. Wraps Squiz (sc3-plugins
+--- MCLDUGens), with a linear dry/wet.
+---
+--- in 1 ch · out 1 ch
+---@field squiz fun(name: string, args?: SynthArgs.squiz, stage?: SynthStageOpts): SynthStage
+--- SVF state-variable filter (sc3-plugins SVF): one filter whose lowpass,
+--- bandpass, highpass, notch and peak outputs are mixed by five levels, so the
+--- TYPE can be morphed live. The INLET is the signal to filter, inChans wide;
+--- output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field svf fun(name: string, args?: SynthArgs.svf, stage?: SynthStageOpts): SynthStage
+--- SVFTanh: a TPT state-variable filter with a tanh drive (r_ugens SVFTanh): one
+--- filter whose lowpass, bandpass, highpass, notch and peak outputs are mixed by
+--- five levels, so the TYPE can be morphed live. The INLET is the signal to
+--- filter, inChans wide; output is inChans wide.
+---
+--- in 1 ch · out 1 ch
+---@field svfTanh fun(name: string, args?: SynthArgs.svfTanh, stage?: SynthStageOpts): SynthStage
+--- SYNC SAW oscillator source: a saw at `sawFreq` hard-synced to a master at
+--- `freq`, so the saw restarts every master cycle. Reads no bus; ignores
+--- inChans. No gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field syncSaw fun(name: string, args?: SynthArgs.syncSaw, stage?: SynthStageOpts): SynthStage
+--- TB303: an acid bass voice (TB303.ar in lib/TB303.sc -- DiodeLadder, the 303's
+--- envelopes, accent sweep and slide), the whole voice in one def. A SOURCE,
+--- mono, driven by a held gate. Use it for 303-style basslines.
+---
+--- no inlet · out 1 ch
 ---@field tb303 fun(name: string, args?: SynthArgs.tb303, stage?: SynthStageOpts): SynthStage
+--- TB303 ENVELOPES as a chain stage (TB303Env.filterAmp in lib/TB303.sc): the
+--- main and accent-sweep envelope for the filter, and the amp envelope. A
+--- SOURCE of control signals driven by a gate.
+---
+--- no inlet · out 2 ch
 ---@field tb303Env fun(name: string, args?: SynthArgs.tb303Env, stage?: SynthStageOpts): SynthStage
+--- TB303 FILTER (diode ladder) as a chain stage (TB303Filter.ar in lib/TB303.sc): the 4-pole
+--- diode ladder lowpass at cutoff * 2^oct, then the 303's subsonic highpass
+--- and allpass, times amp. With oct 0 and amp 1 that is just the filter.
+---
+--- in 1 ch · out 1 ch
 ---@field tb303Filter fun(name: string, args?: SynthArgs.tb303Filter, stage?: SynthStageOpts): SynthStage
+--- TB303 GATE as a chain stage: reads a phraseDriver's phase from its input
+--- and turns per-step gate / slide values into a 303's gate and slide
+--- (TB303Gate.ar in lib/TB303.sc, which says exactly how).
+---
+--- in 1 ch · out 2 ch
 ---@field tb303Gate fun(name: string, args?: SynthArgs.tb303Gate, stage?: SynthStageOpts): SynthStage
+--- TB303 GLIDE: portamento on a pitch in Hz (TB303Glide.ar), lagged in the MIDI
+--- domain, and only while slide is nonzero -- otherwise the pitch follows at
+--- once. Reads no bus, so `inChans` goes unused.
+---
+--- no inlet · out 1 ch
 ---@field tb303Glide fun(name: string, args?: SynthArgs.tb303Glide, stage?: SynthStageOpts): SynthStage
+--- TB303 OSCILLATOR as a chain stage (TB303Osc.ar in lib/TB303.sc): an
+--- inverted saw / square blend through the 44.486 Hz pre-filter highpass.
+--- Reads no bus, so `inChans` goes unused.
+---
+--- no inlet · out 1 ch
 ---@field tb303Osc fun(name: string, args?: SynthArgs.tb303Osc, stage?: SynthStageOpts): SynthStage
+--- TOGGLE: a flip-flop. Outputs 0 or 1, starting at 0, and flips on each
+--- inlet trigger. Built as a Stepper counting 0..1 (ToggleFF has no reset).
+--- The INLET is the trigger stream, inChans channels, one independent
+--- flip-flop per channel; the output is 0/1, same width. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field toggle fun(name: string, args?: SynthArgs.toggle, stage?: SynthStageOpts): SynthStage
+--- TREMOLO: amplitude modulation by an LFO, gain = 1 - depth * (0.5 - 0.5 * lfo)
+--- with lfo in -1..1, so depth 1 reaches silence at the trough and unity at the
+--- peak. The INLET is the signal to modulate, inChans wide; output is inChans
+--- wide, one independent LFO per channel.
+---
+--- in 1 ch · out 1 ch
+---@field tremolo fun(name: string, args?: SynthArgs.tremolo, stage?: SynthStageOpts): SynthStage
+--- TRI oscillator source: one channel of a triangle wave at `freq`. Reads no
+--- bus; ignores inChans. No gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field tri fun(name: string, args?: SynthArgs.tri, stage?: SynthStageOpts): SynthStage
+--- TRIGGER DELAY: delays each inlet trigger by `time` seconds (TDelay).
+--- The INLET is the trigger stream, inChans channels, one delay per channel;
+--- the output is the delayed trigger stream, same width. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field trigDelay fun(name: string, args?: SynthArgs.trigDelay, stage?: SynthStageOpts): SynthStage
+--- TRIGGER TO GATE: turns each inlet trigger into a gate `dur` seconds long
+--- (Trig1). The INLET is the trigger stream, inChans channels, one per
+--- channel; the output is a 0/1 gate, same width. No amp.
+---
+--- in 1 ch · out 1 ch
+---@field trigGate fun(name: string, args?: SynthArgs.trigGate, stage?: SynthStageOpts): SynthStage
+--- WAVE CUBE: a 3D wavetable oscillator (Piston Honda style) -- the WaveCube UGen
+--- (ugens/source/WaveCube) as a body. One channel out.
+---
+--- in 1 ch · out 1 ch
+---@field waveCube fun(name: string, args?: SynthArgs.waveCube, stage?: SynthStageOpts): SynthStage
+--- WAVELOSS: cuts the signal into segments at its zero-crossings and replaces `drop`
+--- out of every `outof` of them with silence of the same length (Trevor Wishart's
+--- technique), with a linear dry/wet. Wraps WaveLoss (sc3-plugins MCLDUGens).
+---
+--- in 1 ch · out 1 ch
+---@field waveLoss fun(name: string, args?: SynthArgs.waveLoss, stage?: SynthStageOpts): SynthStage
+--- WAVESHAPE: a transfer curve read from a buffer. The buffer is a PLAIN buffer (any
+--- SampleManager buffer; NOT SC's Wavetable format). Frame 0 is the output for an
+--- input of -1, the last frame for +1, so an identity curve is a linear ramp -1..1.
+---
+--- in 1 ch · out 1 ch
+---@field waveShape fun(name: string, args?: SynthArgs.waveShape, stage?: SynthStageOpts): SynthStage
+--- WAVETABLE oscillator source: plays a single-cycle waveform from a PLAIN buffer
+--- (any audio file SampleManager loads; NOT SuperCollider's Wavetable format),
+--- with a linear crossfade to a second buffer. Reads no bus; ignores inChans;
+--- output 1 channel. No gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field wavetable fun(name: string, args?: SynthArgs.wavetable, stage?: SynthStageOpts): SynthStage
+--- WHITENOISE source: one channel of white noise. Reads no bus; ignores inChans. No
+--- gate or envelope -- it sounds until the node is freed.
+---
+--- no inlet · out 1 ch
+---@field whiteNoise fun(name: string, args?: SynthArgs.whiteNoise, stage?: SynthStageOpts): SynthStage
+--- XFADE: an equal-power crossfade between its two inlets (XFade2).
+---
+--- in 1 ch, in2 1 ch · out 1 ch
+---@field xfade fun(name: string, args?: SynthArgs.xfade, stage?: SynthStageOpts): SynthStage
 
 return {}
