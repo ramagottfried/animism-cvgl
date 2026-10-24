@@ -339,7 +339,23 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                         }
                     }
                 } else if (p.type == ParamType::STRING) {
-                    if (p.getter_string) {
+                    // Special Handling for Processor Selection: dropdown of names
+                    if (p.address == "/use/preprocess" && m_cv && p.getter_string) {
+                        std::string current = p.getter_string();
+                        if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
+                            std::vector<std::string> names{"none"};
+                            const auto& keys = m_cv->getProcessorKeys();
+                            names.insert(names.end(), keys.begin(), keys.end());
+                            for (const auto& name : names) {
+                                if (ImGui::Selectable(name.c_str(), name == current)) {
+                                    OSCAtomVector args;
+                                    args.appendValue(name);
+                                    p.setter(args);
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                    } else if (p.getter_string) {
                         std::string& buf = m_string_buffers[p.address];
                         
                         // Sync buffer from source if we are NOT currently editing it

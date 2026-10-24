@@ -18,7 +18,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     prevTime = pieceTime
     print("Test Fixture Cue 1 Initialized.")
     outputBundle:set({
-        ["/use/preprocess"] = 0,
+        ["/use/preprocess"] = "basic",
         ["/gauss/sigma"] = 5,
         ["/threshold"] = 100,
         ["/mask/enable"] = 1,

@@ -20,7 +20,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     prevTime = pieceTime
     print("Minimal Test Cue Initialized 2.")
     outputBundle:set({
-        ["/use/preprocess"] = 0,
+        ["/use/preprocess"] = "basic",
         ["/gauss/sigma"] = 5,  -- smaller blur to preserve edges
         ["/threshold"] = 100,
         ["/mask/enable"] = 1,

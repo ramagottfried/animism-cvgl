@@ -8,6 +8,24 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-24 — `/use/preprocess` selects a CV processor by name
+
+`/use/preprocess` now takes a processor's key rather than its index: `"basic"`, `"difference"`,
+`"canny"`, `"denseflow"`, `"texturesynthesis"`, `"graphseg"`, `"seeds"`, `"textureenergy"`, or
+`"none"` for passthrough (was `-1`). An index depended on the order `cvglCV`'s constructor added
+processors in, so inserting one silently changed what every later number meant. A number is now
+an unknown name, and it prints the valid keys and leaves the processor unchanged.
+
+```lua
+-- before                         -- after
+["/use/preprocess"] = 2,          ["/use/preprocess"] = "canny",
+```
+
+The GUI shows it as a dropdown of keys instead of an int slider. The `basic-test` cues and the
+test fixture are migrated. TextureSynthesis's default model path is now
+`models/mobilenet_v3_features.onnx` resolved against `$ANIMISM_ROOT` (set by `launch_animism.sh`),
+replacing an absolute path into one home directory.
+
 ## 2026-10-24 — `animism-dev --cpp`: the workspace for engine work
 
 `animism-dev --cpp <project-name|folder>` opens the same layout rooted in the repo instead of the

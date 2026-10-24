@@ -8,7 +8,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     awaiting_first_frame = true
     
     outputBundle:set({
-        ["/use/preprocess"] = 2,
+        ["/use/preprocess"] = "canny",
         ["/canny/min"] = 30,
         ["/canny/max"] = 100,
         ["/gauss/sigma"] = 1,

@@ -1,4 +1,5 @@
 #include "cv/processors/ProcessorTextureSynthesis.hpp"
+#include <cstdlib>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
 #include "cvglTheadPool.hpp"
@@ -8,6 +9,11 @@ using namespace cv::dnn;
 using namespace std;
 
 ProcessorTextureSynthesis::ProcessorTextureSynthesis() {
+    // The default model ships in the repo; resolve it against the repo root the launcher exports.
+    const char* root = std::getenv("ANIMISM_ROOT");
+    if (root && *root && !m_model_path.empty() && m_model_path[0] != '/') {
+        m_model_path = std::string(root) + "/" + m_model_path;
+    }
     if (!m_model_path.empty()) {
         loadModel(m_model_path);
     }

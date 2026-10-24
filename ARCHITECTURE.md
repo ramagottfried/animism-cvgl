@@ -160,6 +160,15 @@ To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) where
     `ProcessorDifference` requires the **Previous Frame** for its history. Moving the source buffer would invalidate this history.
     *   *Strategy:* We explicitly `clone()` for `ProcessorDifference`. It is slightly slower but algorithmically correct.
 
+### d. Processor Selection
+`cvglCV`'s constructor builds every processor at boot, each under a short key (`basic`, `difference`,
+`canny`, `denseflow`, `texturesynthesis`, `graphseg`, `seeds`, `textureenergy`). Building them all up
+front means switching mid-performance never stalls on construction, e.g. the ONNX model load.
+`/use/preprocess` selects one by key, or `"none"` for passthrough; an unknown key prints the known
+ones and leaves the active processor unchanged. The list order only sets the GUI dropdown, so a cue's
+choice survives reordering or adding processors. The TextureSynthesis model path is relative, resolved
+against `$ANIMISM_ROOT`.
+
 ---
 
 ## 4. Key Data Flows

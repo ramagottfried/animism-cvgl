@@ -23,7 +23,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
 
     outputBundle:set({
         ["/lua_bezier/enable"] = 0,
-        ["/use/preprocess"] = 0,
+        ["/use/preprocess"] = "basic",
         ["/gauss/sigma"] = 5,
         ["/threshold"] = 100,
         ["/mask/enable"] = 0,

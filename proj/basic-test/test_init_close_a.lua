@@ -10,7 +10,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     -- Set CV preprocessing mode - applied before next frame's analysis
     outputBundle:set({
         ["/lua_bezier/enable"] = 0,
-        ["/use/preprocess"] = 0,
+        ["/use/preprocess"] = "basic",
         ["/gauss/sigma"] = 5,  
         ["/threshold"] = 100,
         ["/mask/enable"] = 0,

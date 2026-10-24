@@ -38,15 +38,19 @@ cvglCV::cvglCV()
 
   printf("cv optimization %i\n", cv::useOptimized());
 
-  // Initialize Processors
-  m_processors.push_back(std::make_unique<ProcessorBasic>());
-  m_processors.push_back(std::make_unique<ProcessorDifference>());
-  m_processors.push_back(std::make_unique<ProcessorCanny>());
-  m_processors.push_back(std::make_unique<ProcessorDenseFlow>());
-  m_processors.push_back(std::make_unique<ProcessorTextureSynthesis>());
-  m_processors.push_back(std::make_unique<ProcessorGraphSeg>());
-  m_processors.push_back(std::make_unique<ProcessorSEEDS>());
-  m_processors.push_back(std::make_unique<ProcessorTextureEnergy>());
+  // Initialize Processors. The key is what /use/preprocess selects by; order only sets the GUI list.
+  auto add = [this](const char* key, std::unique_ptr<ICVProcessor> p) {
+    m_processor_keys.push_back(key);
+    m_processors.push_back(std::move(p));
+  };
+  add("basic", std::make_unique<ProcessorBasic>());
+  add("difference", std::make_unique<ProcessorDifference>());
+  add("canny", std::make_unique<ProcessorCanny>());
+  add("denseflow", std::make_unique<ProcessorDenseFlow>());
+  add("texturesynthesis", std::make_unique<ProcessorTextureSynthesis>());
+  add("graphseg", std::make_unique<ProcessorGraphSeg>());
+  add("seeds", std::make_unique<ProcessorSEEDS>());
+  add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
 
   // Inject Thread Pools
   for(auto& p : m_processors) {
@@ -62,29 +66,32 @@ std::vector<Parameter> cvglCV::getStrategyParams()
 {
   std::vector<Parameter> params;
   params.push_back(
-      {"/use/preprocess", "Set CV preprocessing mode (0-3).", 
-      [this](const auto &m) { 
-        int mode = m.getInt();
-        
-        // Dynamic bounds checking based on available processors
-        // Mode -1 is explicitly allowed for "Passthrough" (nullptr)
-        if (mode < -1) mode = -1;
-        if (mode >= (int)m_processors.size()) mode = (int)m_processors.size() - 1;
-        
-        m_use_preprocess = mode;
-
-        // Logic to switch active processor
-        if (mode >= 0 && mode < m_processors.size()) {
-             m_active_processor = m_processors[mode].get();
-        } else {
-             // Mode -1 or invalid
-             m_active_processor = nullptr; 
+      {"/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
+      [this](const auto &m) {
+        std::string key = m.template get<std::string>();
+        if (key == "none") {
+          m_use_preprocess = -1;
+          m_active_processor = nullptr;
+          return;
         }
+        for (size_t i = 0; i < m_processor_keys.size(); ++i) {
+          if (m_processor_keys[i] == key) {
+            m_use_preprocess = (int)i;
+            m_active_processor = m_processors[i].get();
+            return;
+          }
+        }
+        std::string known = "none";
+        for (const auto& k : m_processor_keys) known += ", " + k;
+        std::cerr << "\033[1;31m[cvglCV] /use/preprocess: no processor \"" << key
+                  << "\". Known: " << known << "\033[0m" << std::endl;
       },
-      ::ParamType::INT, // Type
-      nullptr,        // Getter Float
-      [this](){ return m_use_preprocess.load(); }, // Getter Int
-      -1.0f, 10.0f // Min/Max (Allowing range for future expansion)
+      ::ParamType::STRING,
+      nullptr,
+      [this]() -> std::string {
+        int i = m_use_preprocess.load();
+        return i < 0 ? "none" : m_processor_keys[i];
+      }
       });
   return params;
 }

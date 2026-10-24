@@ -48,6 +48,9 @@ public:
   // Allow GUI to inspect active processor
   ICVProcessor* getActiveProcessor() const { return m_active_processor; }
 
+  // Names /use/preprocess accepts, in m_processors order; "none" (passthrough) is not listed.
+  const std::vector<std::string>& getProcessorKeys() const { return m_processor_keys; }
+
 
 
   /**
@@ -81,6 +84,7 @@ protected:
   // Processor Integration
   // We hold all available strategies. (Moved up for safe destruction order: ThreadPool dies first)
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
+  std::vector<std::string> m_processor_keys; // parallel to m_processors
   ICVProcessor* m_active_processor = nullptr;
 
   std::unique_ptr<ThreadPool> m_thread_pool;
@@ -100,7 +104,7 @@ protected:
 
   // Mode Selection
   int m_color_mode = 2; 
-  std::atomic<int> m_use_preprocess{0};
+  std::atomic<int> m_use_preprocess{0}; // index into m_processors, -1 = "none" (passthrough)
   std::atomic<bool> m_reset_preprocess{false};
 
   std::atomic<bool> m_shutting_down{false};
