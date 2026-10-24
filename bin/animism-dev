@@ -4,6 +4,7 @@
 #   animism-dev svg-score-player                # proj/<name> in this repo
 #   animism-dev ~/Documents/tzara-spaces-falling # a project folder anywhere on disk
 #   animism-dev .                                # the current folder
+#   animism-dev --cpp svg-score-player          # engine (C++) work with that project at hand
 #
 # The argument resolves like launch_animism.sh's: a bare name is proj/<name>, an
 # argument containing '/' (or naming an existing folder) is a path. One session per
@@ -22,11 +23,22 @@
 # from nvim's cwd, which is the project folder.
 # Ctrl+b a minimizes/expands the app strip, Ctrl+b t hides/shows the claude pane (~/.config/tmux/toggle-*.sh;
 # nvim's Space a m / Space t m run the same scripts).
+#
+# --cpp roots nvim and claude in the repo instead (clangd's compile_commands.json, the repo's
+# CLAUDE.md), with the project in nvim's second tab (tcd'd there, own Neotree). The session is
+# <name>-cpp, so it can be open beside the project one. Every pane has $ANIMISM_PROJ set, so the
+# strip runs `cmake --build build -j && ./launch_animism.sh "$ANIMISM_PROJ"`.
 
 ANIMISM_DIR="$( cd "$( dirname "$(readlink -f "${BASH_SOURCE[0]}")" )/.." && pwd )"
 
+CPP=0
+if [ "$1" = "--cpp" ]; then
+    CPP=1
+    shift
+fi
+
 if [ $# -ne 1 ]; then
-    echo "Usage: $(basename "$0") <project-name|folder>"
+    echo "Usage: $(basename "$0") [--cpp] <project-name|folder>"
     echo "Projects in proj/:"
     ls "$ANIMISM_DIR/proj"
     exit 1
@@ -47,16 +59,26 @@ PROJ_DIR="$(cd "$PROJ_DIR" && pwd)"
 
 # tmux reads '.' and ':' in a target as window/pane separators
 SESSION="$(basename "$PROJ_DIR" | tr '.:' '__')"
+# gf on a require("lib.sc") opens lua-lib's file; tabs show their t:name (scripts/nvim/animism-dev.lua)
+NVIM_LUALIB="-c 'exe \"luafile\" fnameescape(\$ANIMISM_ROOT . \"/scripts/nvim/animism-dev.lua\")'"
+if [ $CPP = 1 ]; then
+    SESSION="$SESSION-cpp"
+    WORK_DIR="$ANIMISM_DIR"
+    NVIM_CMD="nvim $NVIM_LUALIB -c 'lua animism_cpp_tabs()'"
+else
+    WORK_DIR="$PROJ_DIR"
+    NVIM_CMD="nvim $NVIM_LUALIB -c 'Neotree show'"
+fi
 
 if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
     # Create at the real terminal size; a detached session defaults to 80x24 and the
     # percentage splits below would be computed against that, then stretched unevenly.
-    NVIM_PANE=$(tmux new-session -d -s "$SESSION" -c "$PROJ_DIR" -n main \
-        -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}')
-    tmux send-keys -t "$NVIM_PANE" "nvim -c 'Neotree show'" C-m
+    NVIM_PANE=$(tmux new-session -d -s "$SESSION" -c "$WORK_DIR" -n main \
+        -e ANIMISM_PROJ="$PROJ_DIR" -e ANIMISM_ROOT="$ANIMISM_DIR" -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}')
+    tmux send-keys -t "$NVIM_PANE" "$NVIM_CMD" C-m
 
     # Right ~third: claude, full height (85 of 239 cols on the usual terminal)
-    SIDE_PANE=$(tmux split-window -h -t "$NVIM_PANE" -c "$PROJ_DIR" -l 36% -P -F '#{pane_id}')
+    SIDE_PANE=$(tmux split-window -h -t "$NVIM_PANE" -c "$WORK_DIR" -l 36% -P -F '#{pane_id}')
 
     # Under nvim: app launcher
     APP_PANE=$(tmux split-window -v -t "$NVIM_PANE" -c "$ANIMISM_DIR" -l 15% -P -F '#{pane_id}')

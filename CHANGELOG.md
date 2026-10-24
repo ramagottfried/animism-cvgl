@@ -8,6 +8,26 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-24 — `animism-dev --cpp`: the workspace for engine work
+
+`animism-dev --cpp <project-name|folder>` opens the same layout rooted in the repo instead of the
+project folder: clangd finds `compile_commands.json` from there, and claude starts with the repo's
+`CLAUDE.md`. The project is nvim's second tab (`tcd`'d to the project folder, its own Neotree),
+so its cues and `config.json` are one `gt` away. Every pane has `$ANIMISM_PROJ` set to the project
+folder, so the strip's loop is `cmake --build build -j && ./launch_animism.sh "$ANIMISM_PROJ"`.
+The session is `<name>-cpp`, so it can be open beside the project's own session.
+
+In both modes `gf` on a `require("lib.sc")` in a cue opens the library file:
+`scripts/nvim/animism-dev.lua` sets a Lua `includeexpr` that resolves `<root>/<module>.lua` under
+`lua-lib/` and `lua-lib/lib/`, the roots every config's `package_paths` lists. Vim's own `'path'`
+search cannot do this, because it matches the `lua-lib/lib/sc/` folder before trying `sc.lua`.
+Panes also get `$ANIMISM_ROOT`, as `launch_animism.sh` exports it.
+The same file builds the `--cpp` tabs and sets a tabline that labels them `animism-cvgl` and the
+project folder's name, followed by the focused file, instead of `[No Name]`. Each tab's Neo-tree
+opens the first time the tab is entered, because two async Neo-tree opens issued at startup clash.
+
+---
+
 ## 2026-10-23 — `bin/animism-dev`: the tmux workspace for any project
 
 `bin/animism-dev <project-name|folder>` opens (or reattaches to) the nvim / claude / app-strip
