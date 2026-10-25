@@ -8,6 +8,15 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-24 — `lib.print` works outside Max
+
+`lib.print` (`lib/utils.lua`) used to call `oluajit.max_print` unconditionally, so in cvgl it
+threw on the first call. It now falls back to the standard `print` when `oluajit` is absent,
+still stringifying through `obj2string`. Note that a `cvgl.MapOSC` (a cue's `event`, `output`,
+`state`) is userdata, so `obj2string` prints only its address. Use `event:print()` for its contents.
+
+---
+
 ## 2026-10-24 — `/use/preprocess` selects a CV processor by name
 
 `/use/preprocess` now takes a processor's key rather than its index: `"basic"`, `"difference"`,

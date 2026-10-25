@@ -31,11 +31,16 @@ for k, v in pairs(random_utils) do
 end
 
 -- 3. Define a global print function that depends on obj2string
---- Prints through the Max host (`oluajit`); not available in cvgl.
+--- Prints through the Max host (`oluajit`) when running in Max, else to stdout.
 ---@param msg any  stringified with obj2string
 lib.print = function(msg)
     ---@diagnostic disable-next-line: undefined-global
-    oluajit.max_print(lib.obj2string(msg)) -- in max only
+    if oluajit then
+        ---@diagnostic disable-next-line: undefined-global
+        oluajit.max_print(lib.obj2string(msg))
+    else
+        print(lib.obj2string(msg))
+    end
 end
 
 --- Checks if a value is not nil. Important for odot compatibility.
