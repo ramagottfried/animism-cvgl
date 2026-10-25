@@ -1,5 +1,5 @@
--- nanoKONTROL2.lua
--- MIDI mapping for Korg nanoKONTROL2
+-- faderFoxEC4.lua
+-- MIDI mapping for faderFoxEC4
 
 return {
   -- Channel 1
