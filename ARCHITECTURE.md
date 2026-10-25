@@ -335,7 +335,7 @@ The main configuration file defines all runtime settings:
     - `cue_directory`: Path identifying the project roots.
     - `clock_rate`: Frequency of the internal high-precision timer (Hz).
 - **`ui`**: Input device mappings.
-    - `midi`: Array of device names (e.g., `["nanoKONTROL2"]`). These MUST match the names found by `midi_probe`.
+    - `midi`: Object `{ "<port-name substring>": "<map path>" }` (e.g., `{ "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua" }`). Each key MUST be a substring of a port name found by `midi_probe`; it is also the device name a cue sees in `/midi/device`.
 - **`cameras`**: Array of video sources.
     - `type: "cv"`: Standard webcam (OpenCV VideoCapture). Use `camera_probe` to find the correct `id`.
     - `type: "decklink"`: Blackmagic capture card.
@@ -349,7 +349,7 @@ Since hardware device IDs can change (especially webcams and MIDI ports), the pr
 Run this tool to list all connected MIDI input devices and their port names.
 * **Usage:** `./midi_probe`
 * **Output:** `[0] nanoKONTROL2 SLIDER/KNOB`
-* **Action:** Copy the exact name string into your `config.json` under `midi` array.
+* **Action:** Copy the exact name string into your `config.json` as a key of the `midi` object.
 
 ### b. `camera_probe`
 Run this tool to list all available video capture devices compatible with OpenCV/AVFoundation.
@@ -526,28 +526,31 @@ print read from, so the printed list cannot drift from the enforced one.
 
 ### b. MIDI Mappings (`MidiParser`)
 
-MIDI controllers are mapped via Lua configuration and handled by the C++ `MidiParser`. The parser converts raw MIDI bytes into structured OSC-like messages (`/midi/cc`, `/midi/note`) before passing them to the Lua engine.
+MIDI controllers are mapped via Lua configuration and handled by the C++ `MidiParser`. The parser converts raw MIDI bytes into structured OSC-like messages (`/midi/*`) before passing them to the Lua engine.
 
 ```lua
--- nanoKONTROL2.lua
+-- nanoKONTROL2.lua : top-level keys are MIDI channels (1-16)
 return {
-  channels = {
-    [1] = {
-      cc = {
-        [0] = { type = "fader", name = "fader_1" },
-        [16] = { type = "knob", name = "knob_1" },
-        [32] = { type = "button", name = "solo_1", action = "/cue +1" },
-      }
-    }
+  [1] = {
+    cc = {
+      [0] = { type = "fader", name = "fader_1" },
+      [16] = { type = "knob", name = "knob_1" },
+      [32] = { type = "button", name = "solo_1", action = "/cue +1" },
+      -- 14-bit: MSB on CC 1, LSB on CC 33 (CC n and n+32)
+      [1] = { type = "knob", name = "enc_1", bits = 14 },
+    },
+    note = {
+      [36] = { name = "pad_1" },
+    },
   }
 }
 ```
 
 **Key concepts:**
-- Multiple devices supported simultaneously
-- Each device maps to a Lua configuration file
-- CC values become `/midi/<name>` OSC messages
-- `action` field triggers OSC commands directly
+- One `MidiParser` per device: `LuaShowRunner` keeps a parser per config key, and every `MidiMessage` carries the key of the port it came from, so two controllers using the same channel/CC do not collide. A device with no map still delivers the raw fields.
+- Every event carries `/midi/device` (the config key). Other fields: `/midi/type` (`"cc"` or `"note"`), `/midi/channel`, `/midi/raw`, `/midi/normalized`, and for CC `/midi/cc`, `/midi/value`; for notes `/midi/note`, `/midi/velocity`, `/midi/on`. When the control is mapped: `/midi/name`, and for CC `/midi/control_type`.
+- `bits = 14` (default 7) pairs CC n (MSB, n must be 0..31) with CC n+32 (LSB). The MSB is held and produces no event and no cue tick; the LSB produces one event as CC n with `/midi/value` 0..16383, `/midi/normalized` = value/16383, and `/midi/raw` of the LSB message. Before any MSB has been seen the MSB is taken as 0. Invalid `bits`, n >= 32, or a map that also defines CC n+32 are reported in red at load (the latter drops the n+32 entry).
+- `action` supports only `/cue +N`, `/cue -N` and `/cue N`. It fires for buttons on press (value > 0) and for notes on note-on; for a 14-bit control it fires on the completing LSB.
 
 ---
 

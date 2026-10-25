@@ -87,7 +87,7 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
   for (const auto &[dev, path] : appConfig.midi_mappings)
   {
     std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
-    m_show_runner->loadMidiMap(path);
+    m_show_runner->loadMidiMap(dev, path);
   }
   // No loadKeyboardMap: there is no window to deliver key events.
 

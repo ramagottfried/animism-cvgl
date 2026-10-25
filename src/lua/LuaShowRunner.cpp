@@ -161,10 +161,10 @@ LuaShowRunner::~LuaShowRunner()
   // m_luaWrapper is a unique_ptr and will be destroyed automatically.
 }
 
-void LuaShowRunner::loadMidiMap(const std::string &luaFilePath)
+void LuaShowRunner::loadMidiMap(const std::string &device, const std::string &luaFilePath)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-  m_midiParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
+  m_midiParsers[device].loadFromLua(m_luaWrapper.get(), luaFilePath);
 }
 
 void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
@@ -427,10 +427,19 @@ void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
     std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
     // Parse MIDI bytes to named values bundle
-    MapOSC midi_event = m_midiParser.parse(msg.bytes);
+    // A device with no map gets an empty parser so raw fields still flow
+    static thread_local MidiParser emptyParser;
+    auto parserIt = m_midiParsers.find(msg.device);
+    MidiParser &parser = parserIt != m_midiParsers.end() ? parserIt->second : emptyParser;
+    auto parsed = parser.parse(msg.bytes);
+    if (!parsed)
+      return; // e.g. the MSB of a 14-bit CC: wait for its LSB
+
+    MapOSC midi_event = std::move(parsed->event);
+    midi_event.addMessage("/midi/device", msg.device);
 
     // Check for action (e.g., "/cue +1")
-    std::string action = m_midiParser.getAction(msg.bytes);
+    const std::string &action = parsed->action;
     if (!action.empty())
     {
       // Parse action as OSC-style command

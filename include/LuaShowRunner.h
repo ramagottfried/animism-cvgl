@@ -35,8 +35,8 @@ public:
 
   void oscToLua(const MapOSC &inputBundle);
 
-  // Load MIDI mapping from Lua file
-  void loadMidiMap(const std::string &luaFilePath);
+  // Load MIDI mapping from Lua file for one device (the config key it was opened under)
+  void loadMidiMap(const std::string &device, const std::string &luaFilePath);
 
   // Load keyboard mapping from Lua file
   void loadKeyboardMap(const std::string &luaFilePath);
@@ -163,7 +163,7 @@ private:
 
   // Integrated MIDI Manager and Parser
   MidiManager m_midiManager;
-  MidiParser m_midiParser;
+  std::unordered_map<std::string, MidiParser> m_midiParsers; // keyed by device
 
   // Keyboard parser
   KeyboardParser m_keyboardParser;

@@ -12,6 +12,7 @@ struct MidiMessage
 {
   std::vector<unsigned char> bytes;
   double timeStamp;
+  std::string device; // config key the port was opened under (e.g. "EC4")
 };
 
 class MidiManager
@@ -46,10 +47,18 @@ public:
   }
 
 private:
+  // Heap-stable per-port context handed to RtMidi as userData
+  struct PortContext
+  {
+    MidiManager *manager;
+    std::string device;
+  };
+
   static void midiCallback(double deltatime, std::vector<unsigned char> *message, void *userData);
 
   // We now hold multiple RtMidiIn instances, one per open port
   std::vector<std::unique_ptr<RtMidiIn>> m_inputs;
+  std::vector<std::unique_ptr<PortContext>> m_contexts;
 
   // Internal queue and mutex
   std::deque<MidiMessage> m_messageQueue;

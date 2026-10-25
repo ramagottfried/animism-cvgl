@@ -17,6 +17,28 @@ still stringifying through `obj2string`. Note that a `cvgl.MapOSC` (a cue's `eve
 
 ---
 
+## 2026-10-24 — MIDI: per-device maps, `/midi/device`, 14-bit CC
+
+Every device's map file used to be merged into one parser keyed by channel and CC, and messages
+carried no device identity, so two controllers on the same channel/CC collided and a cue could
+not tell them apart. Now each `midi` config key gets its own parser, and every MIDI event carries
+`/midi/device` (the config key, e.g. `"EC4"`, not the full port name). A device with no map still
+delivers the raw `/midi/*` fields. `LuaShowRunner::loadMidiMap` takes the device as its first
+argument.
+
+A control can be 14-bit with `bits = 14` in the map file: MSB on CC n (n in 0..31), LSB on CC
+n+32. The MSB produces no event (no cue tick); the LSB produces one event as CC n with
+`/midi/value` 0..16383 and `/midi/normalized` = value/16383.
+
+```lua
+[0] = { type = "knob", name = "enc_1", bits = 14 },  -- CC 0 (MSB) + CC 32 (LSB)
+```
+
+Removed the unused `MidiParser::loadConfig` (JSON). `MidiParser::getAction` is folded into
+`parse`, which now returns `std::optional`.
+
+---
+
 ## 2026-10-24 — `/use/preprocess` selects a CV processor by name
 
 `/use/preprocess` now takes a processor's key rather than its index: `"basic"`, `"difference"`,

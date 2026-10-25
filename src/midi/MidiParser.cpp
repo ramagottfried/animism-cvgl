@@ -2,51 +2,6 @@
 #include "LuaWrapper.h"
 #include <iostream>
 
-void MidiParser::loadConfig(const nlohmann::json &config)
-{
-  if (!config.contains("midi_map"))
-  {
-    return;
-  }
-
-  const auto &midiMap = config["midi_map"];
-
-  for (auto &[channelStr, channelConfig] : midiMap.items())
-  {
-    int channel = std::stoi(channelStr);
-
-    // Load CC mappings
-    if (channelConfig.contains("cc"))
-    {
-      for (auto &[ccStr, ccConfig] : channelConfig["cc"].items())
-      {
-        int cc = std::stoi(ccStr);
-        MidiControlConfig ctrl;
-        ctrl.type = ccConfig.value("type", "");
-        ctrl.name = ccConfig.value("name", "");
-        ctrl.action = ccConfig.value("action", "");
-        m_ccMap[channel][cc] = ctrl;
-      }
-    }
-
-    // Load Note mappings
-    if (channelConfig.contains("note"))
-    {
-      for (auto &[noteStr, noteConfig] : channelConfig["note"].items())
-      {
-        int note = std::stoi(noteStr);
-        MidiNoteConfig cfg;
-        cfg.name = noteConfig.value("name", "");
-        cfg.action = noteConfig.value("action", "");
-        m_noteMap[channel][note] = cfg;
-      }
-    }
-  }
-
-  std::cout << "MidiParser: Loaded " << m_ccMap.size() << " channel(s) of CC mappings, "
-            << m_noteMap.size() << " channel(s) of note mappings" << std::endl;
-}
-
 void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)
 {
   if (lua->loadFile(path) != 0)
@@ -101,6 +56,11 @@ void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)
             ctrl.action = lua->getString();
           lua->pop(1);
 
+          lua->getField("bits");
+          if (lua->isNumber())
+            ctrl.bits = lua->getInt();
+          lua->pop(1);
+
           m_ccMap[channel][cc] = ctrl;
         }
         lua->pop(1); // Pop value, keep key
@@ -141,17 +101,60 @@ void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)
   }
   lua->pop(1); // Pop the returned table
 
+  resolveBits();
+
   std::cout << "MidiParser: Loaded Lua mapping from " << path << " - " << m_ccMap.size()
             << " channel(s)" << std::endl;
 }
 
-MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
+void MidiParser::resolveBits()
 {
-  MapOSC result;
+  const char *red = "\033[1;31m";
+  const char *off = "\033[0m";
+  for (auto &[channel, ccs] : m_ccMap)
+  {
+    for (auto &[cc, ctrl] : ccs)
+    {
+      if (ctrl.bits == 7)
+        continue;
+      if (ctrl.bits != 14)
+      {
+        std::cerr << red << "MidiParser: channel " << channel << " cc " << cc << " (" << ctrl.name
+                  << "): bits must be 7 or 14, got " << ctrl.bits << "; using 7" << off
+                  << std::endl;
+        ctrl.bits = 7;
+      }
+      else if (cc >= 32)
+      {
+        std::cerr << red << "MidiParser: channel " << channel << " cc " << cc << " (" << ctrl.name
+                  << "): bits = 14 needs a CC below 32 (LSB is CC n+32); using 7" << off
+                  << std::endl;
+        ctrl.bits = 7;
+      }
+    }
+    for (auto &[cc, ctrl] : ccs)
+    {
+      if (ctrl.bits == 14 && ccs.count(cc + 32))
+      {
+        std::cerr << red << "MidiParser: channel " << channel << " cc " << (cc + 32)
+                  << " is the LSB of 14-bit cc " << cc << " (" << ctrl.name
+                  << "); dropping its own entry" << off << std::endl;
+      }
+    }
+    for (auto &[cc, ctrl] : std::unordered_map<int, MidiControlConfig>(ccs))
+      if (ctrl.bits == 14)
+        ccs.erase(cc + 32);
+  }
+}
+
+std::optional<MidiParser::Result> MidiParser::parse(const std::vector<unsigned char> &bytes)
+{
+  Result out;
+  MapOSC &result = out.event;
 
   if (bytes.size() < 3)
   {
-    return result;
+    return out;
   }
 
   unsigned char status = bytes[0];
@@ -172,25 +175,50 @@ MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
     int value = data2;
     float normalized = value / 127.0f;
 
+    auto chIt = m_ccMap.find(channel);
+    const MidiControlConfig *ctrl = nullptr;
+    if (chIt != m_ccMap.end())
+    {
+      // MSB of a 14-bit control: hold it, emit nothing
+      auto msbIt = chIt->second.find(cc);
+      if (msbIt != chIt->second.end() && msbIt->second.bits == 14)
+      {
+        m_msb[channel * 128 + cc] = value;
+        return std::nullopt;
+      }
+      // LSB of a 14-bit control: complete the pair, reported as CC n
+      if (cc >= 32 && cc < 64)
+      {
+        auto pairIt = chIt->second.find(cc - 32);
+        if (pairIt != chIt->second.end() && pairIt->second.bits == 14)
+        {
+          cc -= 32;
+          auto held = m_msb.find(channel * 128 + cc);
+          int msb = held != m_msb.end() ? held->second : 0;
+          value = (msb << 7) | data2;
+          normalized = value / 16383.0f;
+          ctrl = &pairIt->second;
+        }
+      }
+      if (!ctrl && msbIt != chIt->second.end())
+        ctrl = &msbIt->second;
+    }
+
     result.addMessage("/midi/type", std::string("cc"));
     result.addMessage("/midi/channel", channel);
     result.addMessage("/midi/cc", cc);
     result.addMessage("/midi/value", value);
     result.addMessage("/midi/normalized", normalized);
 
-    // Check for mapping
-    auto chIt = m_ccMap.find(channel);
-    if (chIt != m_ccMap.end())
+    if (ctrl)
     {
-      auto ccIt = chIt->second.find(cc);
-      if (ccIt != chIt->second.end())
-      {
-        const auto &ctrl = ccIt->second;
-        if (!ctrl.name.empty())
-          result.addMessage("/midi/name", ctrl.name);
-        if (!ctrl.type.empty())
-          result.addMessage("/midi/control_type", ctrl.type);
-      }
+      if (!ctrl->name.empty())
+        result.addMessage("/midi/name", ctrl->name);
+      if (!ctrl->type.empty())
+        result.addMessage("/midi/control_type", ctrl->type);
+      // Buttons act on press only; faders/knobs have no action yet
+      if (ctrl->type == "button" && value > 0)
+        out.action = ctrl->action;
     }
   }
   // Note On: 0x90-0x9F
@@ -209,7 +237,6 @@ MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
     result.addMessage("/midi/normalized", normalized);
     result.addMessage("/midi/on", on ? 1 : 0);
 
-    // Check for mapping
     auto chIt = m_noteMap.find(channel);
     if (chIt != m_noteMap.end())
     {
@@ -219,6 +246,8 @@ MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
         const auto &cfg = noteIt->second;
         if (!cfg.name.empty())
           result.addMessage("/midi/name", cfg.name);
+        if (on)
+          out.action = cfg.action;
       }
     }
   }
@@ -235,7 +264,6 @@ MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
     result.addMessage("/midi/normalized", 0.0f);
     result.addMessage("/midi/on", 0);
 
-    // Check for mapping
     auto chIt = m_noteMap.find(channel);
     if (chIt != m_noteMap.end())
     {
@@ -249,68 +277,5 @@ MapOSC MidiParser::parse(const std::vector<unsigned char> &bytes) const
     }
   }
 
-  return result;
-}
-
-std::string MidiParser::getAction(const std::vector<unsigned char> &bytes) const
-{
-  if (bytes.size() < 3)
-  {
-    return "";
-  }
-
-  unsigned char status = bytes[0];
-  unsigned char data1 = bytes[1];
-  unsigned char data2 = bytes[2];
-
-  // CC message
-  if (status >= 0xB0 && status <= 0xBF)
-  {
-    int channel = (status - 0xB0) + 1;
-    int cc = data1;
-    int value = data2;
-
-    auto chIt = m_ccMap.find(channel);
-    if (chIt != m_ccMap.end())
-    {
-      auto ccIt = chIt->second.find(cc);
-      if (ccIt != chIt->second.end())
-      {
-        const auto &ctrl = ccIt->second;
-        // For buttons, only trigger on press (value > 0)
-        if (ctrl.type == "button" && value > 0 && !ctrl.action.empty())
-        {
-          return ctrl.action;
-        }
-        // For faders/knobs, could trigger action with value substitution
-        // Not implemented yet
-      }
-    }
-  }
-  // Note On
-  else if (status >= 0x90 && status <= 0x9F)
-  {
-    int channel = (status - 0x90) + 1;
-    int note = data1;
-    int velocity = data2;
-
-    if (velocity > 0)
-    {
-      auto chIt = m_noteMap.find(channel);
-      if (chIt != m_noteMap.end())
-      {
-        auto noteIt = chIt->second.find(note);
-        if (noteIt != chIt->second.end())
-        {
-          const auto &cfg = noteIt->second;
-          if (!cfg.action.empty())
-          {
-            return cfg.action;
-          }
-        }
-      }
-    }
-  }
-
-  return "";
+  return out;
 }

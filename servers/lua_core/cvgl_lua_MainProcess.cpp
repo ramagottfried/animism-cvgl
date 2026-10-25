@@ -90,7 +90,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   for (const auto &[dev, path] : appConfig.midi_mappings)
   {
     std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
-    m_show_runner->loadMidiMap(path);
+    m_show_runner->loadMidiMap(dev, path);
   }
 
   if (!appConfig.keyboard_map_path.empty())

@@ -80,9 +80,11 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
       {
         auto midiIn = std::make_unique<RtMidiIn>();
         midiIn->openPort(portIndex);
-        midiIn->setCallback(&MidiManager::midiCallback, this);
+        auto ctx = std::make_unique<PortContext>(PortContext{this, name});
+        midiIn->setCallback(&MidiManager::midiCallback, ctx.get());
         midiIn->ignoreTypes(false, true, true); // Ignore timing/sensing
         m_inputs.push_back(std::move(midiIn));
+        m_contexts.push_back(std::move(ctx));
         std::cout << "MidiManager: Opened port: " << foundName << std::endl;
         anyOpened = true;
       }
@@ -110,6 +112,7 @@ void MidiManager::closePorts()
     }
   }
   m_inputs.clear();
+  m_contexts.clear();
 }
 
 std::deque<MidiMessage> MidiManager::getMessages()
@@ -123,13 +126,15 @@ std::deque<MidiMessage> MidiManager::getMessages()
 void MidiManager::midiCallback(double timeStamp, std::vector<unsigned char> *message,
                                void *userData)
 {
-  auto *manager = static_cast<MidiManager *>(userData);
+  auto *ctx = static_cast<PortContext *>(userData);
+  MidiManager *manager = ctx ? ctx->manager : nullptr;
   if (!manager || !message || message->empty())
     return;
 
   MidiMessage msg;
   msg.bytes = *message;
   msg.timeStamp = timeStamp;
+  msg.device = ctx->device;
 
   // Direct callback for low-latency processing
   if (manager->m_handler)

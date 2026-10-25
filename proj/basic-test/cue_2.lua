@@ -43,15 +43,12 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     
     if source == "midi" then
         print("MIDI Event Received!")
-        if event:exists("/midi") then
-             local midi_msg = event:get("/midi")
-             -- Hybrid return: >1 args returns a table
-             if type(midi_msg) == "table" then
-                 print("MIDI Message: " .. tostring(midi_msg[1]) .. ", " .. tostring(midi_msg[2]) .. ", " .. tostring(midi_msg[3]))
-             else
-                print("MIDI Message (single?): " .. tostring(midi_msg))
-             end 
+        local function str(addr)
+            return event:exists(addr) and tostring(event:get(addr)) or "-"
         end
+        print("MIDI device=" .. str("/midi/device") .. " ch=" .. str("/midi/channel")
+            .. " cc=" .. str("/midi/cc") .. " note=" .. str("/midi/note")
+            .. " value=" .. str("/midi/value") .. " name=" .. str("/midi/name"))
     end
 
     if source == "frame" then

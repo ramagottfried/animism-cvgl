@@ -25,6 +25,7 @@ using json = nlohmann::json;
 #include "CVAnalysis_FFI.h"
 #include "LuaWrapper.h"
 #include "MapOSC_FFI.h"
+#include "MidiParser.h"
 #include "SuperColliderManager_FFI.h"
 
 // A dummy callback function that does nothing.
@@ -916,6 +917,71 @@ bool test_supercollider_pool_startup()
   return success;
 }
 
+bool test_midi_parser()
+{
+  std::cout << "\n--- Running Test: MidiParser ---" << std::endl;
+  bool success = true;
+  auto check = [&](bool ok, const char *what)
+  {
+    if (!ok)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      success = false;
+    }
+  };
+  auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+
+  LuaWrapper lua;
+  MidiParser a, b;
+  a.loadFromLua(&lua, "fixtures/midi_map_a.lua");
+  b.loadFromLua(&lua, "fixtures/midi_map_b.lua");
+
+  // 7-bit CC
+  auto r = a.parse({0xB0, 1, 127});
+  check(r.has_value(), "7-bit CC emits");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/value").getInt() == 127, "7-bit value");
+    check(near(m.at("/midi/normalized").getFloat(), 1.0f), "7-bit normalized");
+    check(m.at("/midi/name").get<std::string>() == "fader_a", "7-bit name");
+  }
+
+  // 14-bit: MSB alone emits nothing
+  check(!a.parse({0xB0, 0, 127}).has_value(), "MSB alone emits nothing");
+  r = a.parse({0xB0, 32, 127});
+  check(r.has_value(), "LSB completes the pair");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/value").getInt() == 16383, "14-bit value 16383");
+    check(near(m.at("/midi/normalized").getFloat(), 1.0f), "14-bit normalized max");
+    check(m.at("/midi/cc").getInt() == 0, "14-bit cc is n");
+    check(m.at("/midi/name").get<std::string>() == "enc_a", "14-bit name");
+  }
+  check(!a.parse({0xB0, 0, 64}).has_value(), "second MSB emits nothing");
+  r = a.parse({0xB0, 32, 0});
+  check(r.has_value(), "second LSB emits");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/value").getInt() == 8192, "14-bit value 8192");
+    check(near(m.at("/midi/normalized").getFloat(), 8192 / 16383.0f), "14-bit normalized mid");
+  }
+
+  // Device separation: same channel/CC, different maps
+  r = b.parse({0xB0, 1, 10});
+  check(r && r->event.getMap().at("/midi/name").get<std::string>() == "knob_b",
+        "parser b has its own name");
+  r = a.parse({0xB0, 1, 10});
+  check(r && r->event.getMap().at("/midi/name").get<std::string>() == "fader_a",
+        "parser a keeps its name");
+
+  if (success)
+    std::cout << "OK: MidiParser behaves." << std::endl;
+  return success;
+}
+
 bool test_manual_bundle_construction()
 {
   std::cout << "\n--- Running Test: Manual Bundle Construction ---" << std::endl;
@@ -1000,6 +1066,7 @@ int main()
   all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
   all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
+  all_tests_passed &= test_midi_parser();                // Verify per-device MIDI parsing, 14-bit CC
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
 
   // We can add a placeholder for the DeckLink test for when you have the
