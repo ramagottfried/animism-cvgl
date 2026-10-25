@@ -29,44 +29,54 @@ void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)
     }
     int channel = lua->getInt(-2);
 
-    // Check for "cc" sub-table
-    lua->getField("cc");
-    if (lua->isTable())
+    // Check for "cc", "nrpn" and "rpn" sub-tables (same entry fields)
+    struct ControlTable
     {
-      lua->pushNil();
-      while (lua->next(-2))
+      const char *field;
+      std::unordered_map<int, std::unordered_map<int, MidiControlConfig>> *map;
+    };
+    for (const ControlTable &table :
+         {ControlTable{"cc", &m_ccMap}, ControlTable{"nrpn", &m_nrpnMap},
+          ControlTable{"rpn", &m_rpnMap}})
+    {
+      lua->getField(table.field);
+      if (lua->isTable())
       {
-        if (lua->isNumber(-2) && lua->isTable(-1))
+        lua->pushNil();
+        while (lua->next(-2))
         {
-          int cc = lua->getInt(-2);
-          MidiControlConfig ctrl;
+          if (lua->isNumber(-2) && lua->isTable(-1))
+          {
+            int cc = lua->getInt(-2);
+            MidiControlConfig ctrl;
 
-          lua->getField("type");
-          if (lua->isString())
-            ctrl.type = lua->getString();
-          lua->pop(1);
+            lua->getField("type");
+            if (lua->isString())
+              ctrl.type = lua->getString();
+            lua->pop(1);
 
-          lua->getField("name");
-          if (lua->isString())
-            ctrl.name = lua->getString();
-          lua->pop(1);
+            lua->getField("name");
+            if (lua->isString())
+              ctrl.name = lua->getString();
+            lua->pop(1);
 
-          lua->getField("action");
-          if (lua->isString())
-            ctrl.action = lua->getString();
-          lua->pop(1);
+            lua->getField("action");
+            if (lua->isString())
+              ctrl.action = lua->getString();
+            lua->pop(1);
 
-          lua->getField("bits");
-          if (lua->isNumber())
-            ctrl.bits = lua->getInt();
-          lua->pop(1);
+            lua->getField("bits");
+            if (lua->isNumber())
+              ctrl.bits = lua->getInt();
+            lua->pop(1);
 
-          m_ccMap[channel][cc] = ctrl;
+            (*table.map)[channel][cc] = ctrl;
+          }
+          lua->pop(1); // Pop value, keep key
         }
-        lua->pop(1); // Pop value, keep key
       }
+      lua->pop(1); // Pop sub-table
     }
-    lua->pop(1); // Pop "cc" table
 
     // Check for "note" sub-table
     lua->getField("note");
@@ -102,15 +112,72 @@ void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)
   lua->pop(1); // Pop the returned table
 
   resolveBits();
+  checkParamConflicts();
 
   std::cout << "MidiParser: Loaded Lua mapping from " << path << " - " << m_ccMap.size()
-            << " channel(s)" << std::endl;
+            << " channel(s), " << m_nrpnMap.size() << " with nrpn, " << m_rpnMap.size()
+            << " with rpn" << std::endl;
+}
+
+bool MidiParser::checkParamConflicts()
+{
+  const char *red = "\033[1;31m";
+  const char *off = "\033[0m";
+  bool refused = false;
+  auto check =
+      [&](const char *kind,
+          const std::unordered_map<int, std::unordered_map<int, MidiControlConfig>> &params,
+          std::initializer_list<int> ccs)
+  {
+    for (const auto &[channel, entries] : params)
+    {
+      if (entries.empty())
+        continue;
+      auto chIt = m_ccMap.find(channel);
+      if (chIt == m_ccMap.end())
+        continue;
+      for (int cc : ccs)
+      {
+        auto it = chIt->second.find(cc);
+        if (it == chIt->second.end())
+          continue;
+        std::cerr << red << "MidiParser: channel " << channel << " declares " << kind
+                  << " entries but also maps cc " << cc << " (" << it->second.name << "), which "
+                  << kind << " uses; refusing the map" << off << std::endl;
+        refused = true;
+      }
+    }
+  };
+  check("nrpn", m_nrpnMap, {6, 38, 98, 99});
+  check("rpn", m_rpnMap, {6, 38, 100, 101});
+  if (refused)
+  {
+    m_ccMap.clear();
+    m_noteMap.clear();
+    m_nrpnMap.clear();
+    m_rpnMap.clear();
+  }
+  return refused;
 }
 
 void MidiParser::resolveBits()
 {
   const char *red = "\033[1;31m";
   const char *off = "\033[0m";
+  // NRPN / RPN: any parameter number may be 14-bit, so only the value of bits is checked
+  for (auto *params : {&m_nrpnMap, &m_rpnMap})
+  {
+    const char *kind = params == &m_nrpnMap ? "nrpn" : "rpn";
+    for (auto &[channel, entries] : *params)
+      for (auto &[param, ctrl] : entries)
+        if (ctrl.bits != 7 && ctrl.bits != 14)
+        {
+          std::cerr << red << "MidiParser: channel " << channel << " " << kind << " " << param
+                    << " (" << ctrl.name << "): bits must be 7 or 14, got " << ctrl.bits
+                    << "; using 7" << off << std::endl;
+          ctrl.bits = 7;
+        }
+  }
   for (auto &[channel, ccs] : m_ccMap)
   {
     for (auto &[cc, ctrl] : ccs)
@@ -177,6 +244,78 @@ std::optional<MidiParser::Result> MidiParser::parse(const std::vector<unsigned c
 
     auto chIt = m_ccMap.find(channel);
     const MidiControlConfig *ctrl = nullptr;
+
+    // NRPN / RPN parameter select: tracked per channel, no event. A cc map entry on the select
+    // CC keeps it a plain CC (a device using CC 99 as a fader).
+    if (cc >= 98 && cc <= 101 && (chIt == m_ccMap.end() || !chIt->second.count(cc)))
+    {
+      ParamState &st = m_param[channel];
+      if (cc == 99)
+        st.nrpnMsb = value;
+      else if (cc == 98)
+        st.nrpnLsb = value;
+      else if (cc == 101)
+        st.rpnMsb = value;
+      else
+        st.rpnLsb = value;
+      st.kind = cc >= 100 ? ParamState::Kind::Rpn : ParamState::Kind::Nrpn;
+      st.dataMsb = 0;
+      return std::nullopt;
+    }
+
+    // Data entry with an active (non-null) selection becomes an nrpn / rpn event
+    auto stIt = m_param.find(channel);
+    if ((cc == 6 || cc == 38) && stIt != m_param.end() &&
+        stIt->second.kind != ParamState::Kind::None)
+    {
+      ParamState &st = stIt->second;
+      bool isNrpn = st.kind == ParamState::Kind::Nrpn;
+      int msb = isNrpn ? st.nrpnMsb : st.rpnMsb;
+      int lsb = isNrpn ? st.nrpnLsb : st.rpnLsb;
+      if (!(msb == 127 && lsb == 127)) // 127/127 is the null selection
+      {
+        int param = (msb << 7) | lsb;
+        const auto &params = isNrpn ? m_nrpnMap : m_rpnMap;
+        const MidiControlConfig *pctrl = nullptr;
+        auto pchIt = params.find(channel);
+        if (pchIt != params.end())
+        {
+          auto pIt = pchIt->second.find(param);
+          if (pIt != pchIt->second.end())
+            pctrl = &pIt->second;
+        }
+        bool wide = pctrl && pctrl->bits == 14;
+        if (cc == 6 && wide)
+        {
+          st.dataMsb = value; // hold until the LSB, as for a 14-bit CC
+          return std::nullopt;
+        }
+        if (cc == 38 && !wide)
+          return std::nullopt; // 7-bit parameters are complete on CC 6
+        if (wide)
+        {
+          value = (st.dataMsb << 7) | data2;
+          normalized = value / 16383.0f;
+        }
+
+        result.addMessage("/midi/type", std::string(isNrpn ? "nrpn" : "rpn"));
+        result.addMessage("/midi/channel", channel);
+        result.addMessage(isNrpn ? "/midi/nrpn" : "/midi/rpn", param);
+        result.addMessage("/midi/value", value);
+        result.addMessage("/midi/normalized", normalized);
+        if (pctrl)
+        {
+          if (!pctrl->name.empty())
+            result.addMessage("/midi/name", pctrl->name);
+          if (!pctrl->type.empty())
+            result.addMessage("/midi/control_type", pctrl->type);
+          if (pctrl->type == "button" && value > 0)
+            out.action = pctrl->action;
+        }
+        return out;
+      }
+    }
+
     if (chIt != m_ccMap.end())
     {
       // MSB of a 14-bit control: hold it, emit nothing

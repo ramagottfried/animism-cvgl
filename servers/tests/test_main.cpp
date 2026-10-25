@@ -977,6 +977,88 @@ bool test_midi_parser()
   check(r && r->event.getMap().at("/midi/name").get<std::string>() == "fader_a",
         "parser a keeps its name");
 
+  // NRPN / RPN
+  MidiParser n, conflict;
+  n.loadFromLua(&lua, "fixtures/midi_map_nrpn.lua");
+  auto sel = [&](MidiParser &p, int ch, int msbCC, int msb, int lsbCC, int lsb)
+  {
+    unsigned char st = 0xB0 + ch - 1;
+    bool quiet = !p.parse({st, (unsigned char)msbCC, (unsigned char)msb}).has_value();
+    quiet &= !p.parse({st, (unsigned char)lsbCC, (unsigned char)lsb}).has_value();
+    return quiet;
+  };
+  check(sel(n, 1, 99, 0, 98, 1), "NRPN select emits nothing");
+  r = n.parse({0xB0, 6, 100});
+  check(r.has_value(), "7-bit NRPN emits on CC 6");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/type").get<std::string>() == "nrpn", "nrpn type");
+    check(m.at("/midi/nrpn").getInt() == 1, "nrpn number");
+    check(m.at("/midi/channel").getInt() == 1, "nrpn channel");
+    check(m.at("/midi/value").getInt() == 100, "7-bit nrpn value");
+    check(near(m.at("/midi/normalized").getFloat(), 100 / 127.0f), "7-bit nrpn normalized");
+    check(m.at("/midi/name").get<std::string>() == "knob_7", "nrpn name");
+    check(m.at("/midi/control_type").get<std::string>() == "knob", "nrpn control_type");
+  }
+  check(!n.parse({0xB0, 38, 5}).has_value(), "CC 38 swallowed for 7-bit NRPN");
+
+  check(sel(n, 1, 99, 1, 98, 2), "14-bit NRPN select emits nothing");
+  check(!n.parse({0xB0, 6, 127}).has_value(), "14-bit NRPN CC 6 emits nothing");
+  r = n.parse({0xB0, 38, 127});
+  check(r.has_value(), "14-bit NRPN completes on CC 38");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/nrpn").getInt() == 130, "14-bit nrpn number");
+    check(m.at("/midi/value").getInt() == 16383, "14-bit nrpn value");
+    check(near(m.at("/midi/normalized").getFloat(), 1.0f), "14-bit nrpn normalized");
+    check(m.at("/midi/name").get<std::string>() == "knob_14", "14-bit nrpn name");
+  }
+
+  check(sel(n, 1, 99, 5, 98, 5), "unmapped NRPN select emits nothing");
+  r = n.parse({0xB0, 6, 64});
+  check(r.has_value(), "unmapped NRPN still emits");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/nrpn").getInt() == 645, "unmapped nrpn number");
+    check(m.at("/midi/value").getInt() == 64, "unmapped nrpn 7-bit value");
+    check(m.count("/midi/name") == 0, "unmapped nrpn has no name");
+  }
+  check(!n.parse({0xB0, 38, 1}).has_value(), "CC 38 swallowed for unmapped NRPN");
+
+  check(sel(n, 1, 101, 0, 100, 0), "RPN select emits nothing");
+  r = n.parse({0xB0, 6, 12});
+  check(r.has_value(), "RPN emits on CC 6");
+  if (r)
+  {
+    const auto &m = r->event.getMap();
+    check(m.at("/midi/type").get<std::string>() == "rpn", "rpn type");
+    check(m.at("/midi/rpn").getInt() == 0, "rpn number");
+    check(m.at("/midi/value").getInt() == 12, "rpn value");
+    check(m.at("/midi/name").get<std::string>() == "bend_range", "rpn name");
+  }
+
+  // Null selection: CC 6 is a plain CC again
+  check(sel(n, 1, 101, 127, 100, 127), "RPN null select emits nothing");
+  r = n.parse({0xB0, 6, 9});
+  check(r && r->event.getMap().at("/midi/type").get<std::string>() == "cc", "null RPN: plain cc");
+
+  // A cc entry on 99 keeps it a plain CC and selects nothing
+  r = n.parse({0xB1, 99, 50});
+  check(r && r->event.getMap().at("/midi/type").get<std::string>() == "cc" &&
+            r->event.getMap().at("/midi/name").get<std::string>() == "fader_99",
+        "cc entry on 99 stays a plain CC");
+  r = n.parse({0xB1, 6, 9});
+  check(r && r->event.getMap().at("/midi/type").get<std::string>() == "cc",
+        "no selection after mapped CC 99");
+
+  // Conflict: nrpn entries plus a cc entry on 38 refuse the whole map
+  conflict.loadFromLua(&lua, "fixtures/midi_map_conflict.lua");
+  r = conflict.parse({0xB0, 1, 10});
+  check(r && r->event.getMap().count("/midi/name") == 0, "conflicting map is refused");
+
   if (success)
     std::cout << "OK: MidiParser behaves." << std::endl;
   return success;

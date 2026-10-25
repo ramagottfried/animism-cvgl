@@ -17,6 +17,31 @@ still stringifying through `obj2string`. Note that a `cvgl.MapOSC` (a cue's `eve
 
 ---
 
+## 2026-10-25 — MIDI: NRPN and RPN
+
+A map channel can now have `nrpn` and `rpn` sub-tables beside `cc` and `note`, keyed by the full
+parameter number 0..16383 (`(MSB << 7) | LSB`). Entries take the same fields as `cc` (`type`,
+`name`, `action`, `bits` = 7 or 14).
+
+```lua
+[1] = { nrpn = { [130] = { type = "knob", name = "knob_1", bits = 14 } } }  -- MSB 1, LSB 2
+```
+
+The parser tracks the selection per channel (CC 99/98 for NRPN, CC 101/100 for RPN; the selects
+emit no event) and turns Data Entry (CC 6 MSB, CC 38 LSB) into one event: `/midi/type` is `"nrpn"`
+or `"rpn"`, with `/midi/nrpn` or `/midi/rpn` holding the parameter number, plus `/midi/channel`,
+`/midi/value`, `/midi/normalized` and, when mapped, `/midi/name` and `/midi/control_type`. A 7-bit
+parameter emits on CC 6; a 14-bit one holds CC 6 and emits on CC 38 (value 0..16383). An
+**unmapped** parameter still emits, as 7-bit, so its number can be read before it is mapped. A
+127/127 selection is the null selection: CC 6/38 are plain CCs again.
+
+A `cc` entry on 98/99/100/101 keeps that CC a plain CC on that channel and it does not select.
+A channel that declares `nrpn` entries and also maps cc 6, 38, 98 or 99 (or `rpn` entries and cc 6,
+38, 100 or 101) is a load error in red, and the whole map is refused (the device then produces raw
+events only). Data Increment/Decrement (CC 96/97) are not implemented and stay plain CCs.
+
+---
+
 ## 2026-10-24 — MIDI: per-device maps, `/midi/device`, 14-bit CC
 
 Every device's map file used to be merged into one parser keyed by channel and CC, and messages
