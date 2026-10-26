@@ -8,6 +8,59 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-26 — `lib.DataTracker`: value history, smoothing, velocity, gestures
+
+New `lua-lib/lib/DataTracker.lua`. A `DataTracker` follows one numeric stream (a controller,
+an analysis feature, anything) in seconds rather than per event, since controller events
+arrive irregularly:
+
+- `tr:push(v, t)` records a value; `tr:tick(t)` advances between pushes, so call it every update.
+- `smoothed` is a one-pole toward the last value, time constant `smooth` (s, default 0.05;
+  0 = off). `velocity` (units/s, of `smoothed`, itself smoothed by `velSmooth`) decays to 0
+  once pushes stop; `accel` is its rate of change; `rate` is the raw rate between the last two
+  pushes. Time constants make the result independent of tick and event rate.
+- A ring of the last `size` pushes (default 64): `prev(n)`, `delta()`, `mean(n)`, `range(n)`,
+  `rangeWithin(secs, t)`, `each(n, f)`; also `speed()`, `idle(t)`, `reset()`.
+- Gestures by time gap: `tr.gesture` is `"start"` on a push after `gap` seconds of quiet
+  (default 0.25), `"move"` on later pushes, `"end"` on the tick where the gap runs out, else
+  nil, for that update only. `tr.active`, `gestureCount`, `gestureStart`, `gestureFrom`,
+  `gestureTime(t)`, `gestureDelta()`.
+- `onGesture(tr, phase, ctx)` in the config fires on each push and on the ending tick. `ctx` is
+  the last argument of `push` / `tick` / `update`, passed through untouched; pass the cue's
+  `output` on every call and the callback can spawn and set synths in that update's bundle (the
+  bundle is cleared between calls, so do not keep it).
+
+`DataTracker.Bank` keys trackers by name and creates them on first push, with a shared config;
+each tracker gets `tr.name` and `tr.bank`. Format adapters keep the tracker itself
+format-agnostic:
+
+- `Bank:newMidi(device, config, { raw? })` accepts only that `/midi/device`. Names come from
+  `/midi/name`, else `ch<channel>/<type><number>` (`ch1/cc7`, `ch1/note60`, `ch1/nrpn130`,
+  `ch1/rpn0`); values from `/midi/normalized`, or `/midi/value` with `raw`.
+- `Bank:newOsc(addresses, config)` tracks the listed addresses (a MapOSC cannot list its own);
+  a multi-value address becomes `<address>/1`, `<address>/2`, ...
+- `bank:update(event, t, source, ctx)` pushes the event if it is the bank's, then ticks. One call
+  per bank per cue update; every bank can see every event.
+
+```lua
+local DataTracker = require("lib.DataTracker")
+
+local function onGesture(tr, phase, output)
+  print(tr.bank.device, tr.name, phase, tr.value)   -- e.g. spawn on "start", set on "move", release on "end"
+end
+local ec4 = DataTracker.Bank:newMidi("Faderfox EC4", { smooth = 0, gap = 0.2, onGesture = onGesture })
+
+function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
+  ec4:update(event, cueTime, source, output)
+end
+```
+
+Cost at the default 1 kHz clock: about 0.6 µs per update for 60 trackers (LuaJIT, one control
+moving), no allocation per tick. Computing lazily on read was considered and left out: it saves
+little at that cost, puts an `exp` on every read, and turns fields into methods that need `t`.
+
+---
+
 ## 2026-10-24 — `lib.print` works outside Max
 
 `lib.print` (`lib/utils.lua`) used to call `oluajit.max_print` unconditionally, so in cvgl it

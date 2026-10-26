@@ -573,6 +573,7 @@ lua-lib/
 │   ├── ScalePlayer.lua     # Pitch-scale helper
 │   ├── RandomWalk.lua      # Stochastic value generator
 │   ├── KeyboardTracker.lua # Keyboard state tracking
+│   ├── DataTracker.lua     # Value stream tracking: history, smoothing, velocity, gestures; MIDI/OSC banks
 │   ├── WFS.lua             # Wave field synthesis helpers
 │   ├── sc.lua              # SuperCollider spawn/buffer wrapper: facade over sc/ (see note below)
 │   ├── easing.lua          # Animation easing functions
