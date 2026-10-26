@@ -8,6 +8,14 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-26 — `animism-dev`: per-session status bar applies again
+
+On tmux 3.7c, `set-option -t "=<session>"` fails with `no such session` (a bare `=name` no longer
+resolves as a session target there, though `has-session` still accepts it). Every status line in
+`bin/animism-dev` failed, its error flashing past before attach, so sessions kept the global clock
+instead of the per-pane CPU segment and the two-line rule. Those lines now target `"=$SESSION:"`.
+Re-running `animism-dev` on an existing session re-applies them without touching its panes.
+
 ## 2026-10-26 — `lib.DataTracker`: value history, smoothing, velocity, gestures
 
 New `lua-lib/lib/DataTracker.lua`. A `DataTracker` follows one numeric stream (a controller,

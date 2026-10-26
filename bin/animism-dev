@@ -92,15 +92,15 @@ if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
 fi
 
 # Status bar for this session only: per-pane CPU instead of the clock (~/.tmux.conf keeps the global one)
-tmux set-option -t "=$SESSION" status-interval 2
-tmux set-option -t "=$SESSION" status-right-length 120
-tmux set-option -t "=$SESSION" status-right "#($HOME/.config/tmux/tmux-cpu.sh $SESSION)"  # prefix chip is on the left
+tmux set-option -t "=$SESSION:" status-interval 2
+tmux set-option -t "=$SESSION:" status-right-length 120
+tmux set-option -t "=$SESSION:" status-right "#($HOME/.config/tmux/tmux-cpu.sh $SESSION)"  # prefix chip is on the left
 # Two-line status: a rule on top that joins the pane borders (tmux-rule.sh), the usual bar below;
 # the command prompt and messages go on the bar (line 1), not over the rule
-tmux set-option -t "=$SESSION" status 2
-tmux set-option -t "=$SESSION" 'status-format[1]' "$(tmux show -gv 'status-format[0]')"
-tmux set-option -t "=$SESSION" 'status-format[0]' "#($HOME/.config/tmux/tmux-rule.sh $SESSION)"
-tmux set-option -t "=$SESSION" message-line 1
+tmux set-option -t "=$SESSION:" status 2
+tmux set-option -t "=$SESSION:" 'status-format[1]' "$(tmux show -gv 'status-format[0]')"
+tmux set-option -t "=$SESSION:" 'status-format[0]' "#($HOME/.config/tmux/tmux-rule.sh $SESSION)"
+tmux set-option -t "=$SESSION:" message-line 1
 
 # Attach, or switch if we're already inside tmux
 if [ -n "$TMUX" ]; then
