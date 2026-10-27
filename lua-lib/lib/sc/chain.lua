@@ -1098,7 +1098,7 @@ end
 --             { name = "src", def = "mono", to = { "snd", "pan" } }
 --             { name = "snd", def = "send2", to = "reverbSend", args = { amp = 0.3 } }
 --             { name = "pan", def = "renderVbapMain", to = "main", args = { pos = 0.25 } }
---    - fade (number or false, optional, seconds): a keyed chain with no gated stage fades by default
+--    - fade (number or false, optional, seconds): a keyed chain fades by default
 --         (0 s, a hard cut at release); an unkeyed one only when given a number.
 --         Copies into a `~sends` bus become `linkFade<W>` (fadeTime = fade); stages
 --         writing the same send directly share one extra pooled bus
@@ -1138,7 +1138,7 @@ end
 ---   A Lua table in a stage's `args` (`weightsBuf = { 1, 1, 8 }`, up to 128 values) is written into a
 ---   pooled buffer that stage owns and frees with it; a def with a `count` control gets `#table`
 ---   unless you pass one.
---- - `fade` (seconds or `false`, optional): keyed chains fade by default (0 s) unless a stage has its own `gate` (its release is the ending); `fade = t` sets the default
+--- - `fade` (seconds or `false`, optional): keyed chains fade by default (0 s); `fade = t` sets the default
 ---   release time, `fade = false` opts out (no extra node or bus). An unkeyed chain fades only when given
 ---   a number. Every output the chain writes outside itself (a `~sends` bus) goes through a gated
 ---   `linkFade<W>` node, so `sc_lib.release(output, key)` fades the chain out over `fade` seconds and
@@ -1207,7 +1207,7 @@ function M.chain(output, cfg)
     local plan = resolve_stage_links(stages)
     if not plan then return nil end
 
-    -- `fade`: nil, false or seconds >= 0. A keyed chain with no gated stage fades by default (0 s)
+    -- `fade`: nil, false or seconds >= 0. A keyed chain fades by default (0 s)
     -- unless fade = false; an unkeyed one only when given a number.
     if cfg.fade ~= nil and cfg.fade ~= false
         and (type(cfg.fade) ~= "number" or cfg.fade < 0) then
@@ -1216,15 +1216,7 @@ function M.chain(output, cfg)
         return nil
     end
     local fade_time = cfg.fade or nil
-    -- A keyed chain fades by default -- unless a stage has its own `gate`: that
-    -- stage's release IS the ending, and a 0 s linkFade would cut it short.
-    if fade_time == nil and cfg.key and cfg.fade ~= false then
-        local gated = false
-        for _, st in ipairs(stages) do
-            if st.bus == nil and sc_args.has_gate(st.def) then gated = true end
-        end
-        if not gated then fade_time = 0 end
-    end
+    if fade_time == nil and cfg.key and cfg.fade ~= false then fade_time = 0 end
     -- Whether anything writes outside the chain, i.e. whether a linkFade would spawn.
     local writes_out = false
     for i in pairs(plan.send_to) do

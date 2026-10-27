@@ -61,7 +61,7 @@
 
 ---@class SynthChainCfg
 ---@field key? string
----@field fade? number|false  seconds; keyed chains with no gated stage fade by default (0): every write outside the chain goes through a gated linkFade node, so sc_lib.release fades then frees. `false` opts out
+---@field fade? number|false  seconds; keyed chains fade by default (0): every write outside the chain goes through a gated linkFade node, so sc_lib.release fades then frees. `false` opts out
 ---@field stages (SynthStage|SynthChainBus)[]
 ---@field group? string|integer
 ---@field before? integer|string
