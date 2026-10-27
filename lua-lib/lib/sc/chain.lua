@@ -84,10 +84,11 @@ local function stage_can_end(stage, manifest)
 end
 
 -- A keyed chain can be killed, so it never plays forever; but sc_lib.release
--- needs a gated stage (or `fade`) to release rather than hard-cut it. Warned
--- when nothing can fade or free it. A def with no manifest entry stays silent.
-local function warn_keyed_leak(cfg, stages, manifest)
-    if cfg.fade then return end
+-- needs a gated stage (or a linkFade) to release rather than hard-cut it. Warned
+-- when nothing can fade or free it: `fade = false`, or nothing writes outside the
+-- chain for a linkFade to carry. A def with no manifest entry stays silent.
+local function warn_keyed_leak(stages, manifest, fading)
+    if fading then return end
     local defs = {}
     for _, st in ipairs(stages) do
         if st.def then
@@ -100,14 +101,14 @@ local function warn_keyed_leak(cfg, stages, manifest)
     if warned_keyed_leaks[sig] then return end
     warned_keyed_leaks[sig] = true
     printc("yellow", "[sc.lua] keyed chain (" .. sig .. "): nothing can fade or free it, "
-        .. "so sc_lib.release will hard-cut it via kill. Add `fade = <seconds>` to the "
-        .. "chain, or an envADSR with doneAction = sc_lib.done.freeGroup.")
+        .. "so sc_lib.release will hard-cut it via kill. Remove `fade = false` from the "
+        .. "chain, or add an envADSR with doneAction = sc_lib.done.freeGroup.")
 end
 
-local function warn_chain_leak(cfg, stages)
+local function warn_chain_leak(cfg, stages, fading)
     local manifest = sc_args.get_synth_controls()
     if not manifest then return end
-    if cfg.key then return warn_keyed_leak(cfg, stages, manifest) end
+    if cfg.key then return warn_keyed_leak(stages, manifest, fading) end
     local defs = {}
     for _, st in ipairs(stages) do
         if st.def then
@@ -1097,10 +1098,13 @@ end
 --             { name = "src", def = "mono", to = { "snd", "pan" } }
 --             { name = "snd", def = "send2", to = "reverbSend", args = { amp = 0.3 } }
 --             { name = "pan", def = "renderVbapMain", to = "main", args = { pos = 0.25 } }
---    - fade (number, optional, seconds): opt-in. Copies into a `~sends` bus
---         become `linkFade<W>` (fadeTime = fade); a stage writing a send directly
---         writes an extra pooled bus ("fade:<i>") and a linkFade<W> carries it on.
---         The chain counts as gated, so release sends gate 0 (fade, then free).
+--    - fade (number or false, optional, seconds): a keyed chain with no gated stage fades by default
+--         (0 s, a hard cut at release); an unkeyed one only when given a number.
+--         Copies into a `~sends` bus become `linkFade<W>` (fadeTime = fade); stages
+--         writing the same send directly share one extra pooled bus
+--         ("fade:<send>") and one linkFade<W> (W = widest writer), spawned last.
+--         The chain counts as gated, so release sends gate 0 (fade, then free);
+--         release(output, key, t) overrides the time. `fade = false` opts out.
 --         Refused if the send map's link_fade_widths lacks a needed W.
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set_persistent / kill then address the
@@ -1134,14 +1138,18 @@ end
 ---   A Lua table in a stage's `args` (`weightsBuf = { 1, 1, 8 }`, up to 128 values) is written into a
 ---   pooled buffer that stage owns and frees with it; a def with a `count` control gets `#table`
 ---   unless you pass one.
---- - `fade` (seconds, optional): opt-in. Every output the chain writes outside itself (a `~sends` bus)
----   goes through a gated `linkFade<W>` node: one extra node, and for a stage writing a send directly one
----   extra pooled bus, per outside output. `sc_lib.release(output, key)` then fades the chain out over
----   `fade` seconds and frees the group; `release(output, key, t)` overrides the time. It fades tails
----   too -- for ring-out use a `freeWhenSilent` stage instead. A stage with `args.out` is not faded.
+--- - `fade` (seconds or `false`, optional): keyed chains fade by default (0 s) unless a stage has its own `gate` (its release is the ending); `fade = t` sets the default
+---   release time, `fade = false` opts out (no extra node or bus). An unkeyed chain fades only when given
+---   a number. Every output the chain writes outside itself (a `~sends` bus) goes through a gated
+---   `linkFade<W>` node, so `sc_lib.release(output, key)` fades the chain out over `fade` seconds and
+---   frees the group; `release(output, key, t)` overrides the time (0 is a hard cut, and may click).
+---   Cost is one node per send destination, plus one pooled bus when a stage writes the send directly
+---   (stages writing the same send share it). It fades tails too -- for ring-out use a `freeWhenSilent`
+---   stage instead. A stage with `args.out` is not faded.
 --- - `key`: register the chain under a persistent key, so `set_persistent` / `kill` address the
 ---   whole chain. A key already running is refused. An unkeyed chain with no stage able to free
----   the group warns once (it would play forever and hold its buses).
+---   the group warns once (it would play forever and hold its buses); so does a keyed chain with
+---   `fade = false` and nothing that can fade or free it.
 ---
 --- **Ending a chain** -- nothing frees one automatically; pick an ending:
 --- - timed: a `phraseDriver` with loop 0 (default), or `envAR`, with `doneAction = sc_lib.done.freeGroup`
@@ -1198,7 +1206,34 @@ function M.chain(output, cfg)
     -- Wiring, ordering and width checks all live there.
     local plan = resolve_stage_links(stages)
     if not plan then return nil end
-    warn_chain_leak(cfg, stages)
+
+    -- `fade`: nil, false or seconds >= 0. A keyed chain with no gated stage fades by default (0 s)
+    -- unless fade = false; an unkeyed one only when given a number.
+    if cfg.fade ~= nil and cfg.fade ~= false
+        and (type(cfg.fade) ~= "number" or cfg.fade < 0) then
+        printc("red", "[sc.lua] chain: fade must be false or a number of seconds (>= 0), got "
+            .. tostring(cfg.fade))
+        return nil
+    end
+    local fade_time = cfg.fade or nil
+    -- A keyed chain fades by default -- unless a stage has its own `gate`: that
+    -- stage's release IS the ending, and a 0 s linkFade would cut it short.
+    if fade_time == nil and cfg.key and cfg.fade ~= false then
+        local gated = false
+        for _, st in ipairs(stages) do
+            if st.bus == nil and sc_args.has_gate(st.def) then gated = true end
+        end
+        if not gated then fade_time = 0 end
+    end
+    -- Whether anything writes outside the chain, i.e. whether a linkFade would spawn.
+    local writes_out = false
+    for i in pairs(plan.send_to) do
+        if plan.out[i] == nil then writes_out = true end
+    end
+    for _, c in ipairs(plan.copies) do
+        if c.send then writes_out = true end
+    end
+    warn_chain_leak(cfg, stages, fade_time ~= nil and writes_out)
 
     -- A ~sends `to` resolved for every writer before anything is claimed: one
     -- bad destination refuses the whole chain.
@@ -1232,16 +1267,12 @@ function M.chain(output, cfg)
         end
     end
 
-    -- `fade`: every write outside the chain goes through a linkFade<W>. Its widths
-    -- are checked here, before anything is claimed. `fade_bus` lists the stages
-    -- that write a send directly and so need an extra pooled bus.
-    local fade_bus = {}
-    if cfg.fade ~= nil then
-        if type(cfg.fade) ~= "number" or cfg.fade < 0 then
-            printc("red", "[sc.lua] chain: fade must be a number of seconds (>= 0), got "
-                .. tostring(cfg.fade))
-            return nil
-        end
+    -- Fades: every write outside the chain goes through a linkFade<W>. Its widths
+    -- are checked here, before anything is claimed. Stages that write the same
+    -- send directly share one pooled bus and one linkFade, whose W is the widest
+    -- of its writers. `fade_dests` lists those destinations in stage order.
+    local fade_dests, fade_dest_of = {}, {}
+    if fade_time ~= nil then
         local fw = sc_sends.load_send_map()
         fw = fw and fw.link_fade_widths
         local function check_fade(w, what)
@@ -1252,8 +1283,8 @@ function M.chain(output, cfg)
                 .. table.concat(fw, ", ") .. ").")
             return false
         end
-        for i in pairs(to_out) do
-            if plan.out[i] == nil then
+        for i in ipairs(stages) do
+            if to_out[i] and plan.out[i] == nil then
                 local w = plan.send_width[i]
                 if not w then
                     printc("red", "[sc.lua] chain: stage " .. i .. " writes a send with fade "
@@ -1261,9 +1292,26 @@ function M.chain(output, cfg)
                         .. "no chain bus pool width).")
                     return nil
                 end
-                if not check_fade(w, "the fade for stage " .. i) then return nil end
-                fade_bus[i] = w
+                local name = plan.send_to[i]
+                local d = fade_dest_of[name]
+                if not d then
+                    d = { name = name, key = "fade:" .. name, w = w, out = to_out[i], stages = {} }
+                    fade_dest_of[name] = d
+                    fade_dests[#fade_dests + 1] = d
+                elseif w > d.w then
+                    d.w = w
+                end
+                d.stages[#d.stages + 1] = i
             end
+        end
+        local pool_w = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
+        for _, d in ipairs(fade_dests) do
+            if pool_w and pool_w > 0 and d.w > pool_w then
+                printc("red", "[sc.lua] chain: the fade bus for '" .. d.name .. "' would be "
+                    .. d.w .. " wide, wider than the chain bus pool (" .. pool_w .. ").")
+                return nil
+            end
+            if not check_fade(d.w, "the fade for '" .. d.name .. "'") then return nil end
         end
         for _, c in ipairs(plan.copies) do
             if c.send and not check_fade(c.width, "the fade for a copy into '" .. c.send .. "'") then
@@ -1325,19 +1373,18 @@ function M.chain(output, cfg)
         end
         bus_of[key] = bus
     end
-    -- A stage writing a send directly writes one of these instead; its linkFade
-    -- (spawned right after it) carries the signal on to the send.
+    -- Stages writing a send directly write one of these per destination instead;
+    -- one linkFade (spawned after every stage) carries it on to the send.
     local fade_key = {}
-    for i in pairs(fade_bus) do
-        local key = "fade:" .. i
-        local bus = sc:poolChainBusFor(group_id, key)
+    for _, d in ipairs(fade_dests) do
+        local bus = sc:poolChainBusFor(group_id, d.key)
         if not bus or bus < 0 then
             warn_no_chain_pool()
             release()
             return nil
         end
-        bus_of[key] = bus
-        fade_key[i] = key
+        bus_of[d.key] = bus
+        for _, i in ipairs(d.stages) do fade_key[i] = d.key end
     end
 
     if not sc_nodes.spawnGroup(output, {
@@ -1358,9 +1405,9 @@ function M.chain(output, cfg)
     local function spawn_copy(c)
         local def, args = "linkCopy" .. c.width,
             { ["in"] = bus_of[c.src] + (c.src_off or 0), out = c.dst_bus or bus_of[c.dst] }
-        if cfg.fade ~= nil and c.send then
+        if fade_time ~= nil and c.send then
             def, faded = "linkFade" .. c.width, true
-            args.fadeTime = cfg.fade
+            args.fadeTime = fade_time
         end
         local id = sc_nodes.spawn(output, {
             def    = def,
@@ -1426,27 +1473,29 @@ function M.chain(output, cfg)
 
         if stage.name then ids[stage.name] = ids[i] end
 
-        if fade_key[i] then
-            faded = true
-            local fid = sc_nodes.spawn(output, {
-                def    = "linkFade" .. fade_bus[i],
-                args   = { ["in"] = bus_of[fade_key[i]], out = to_out[i], fadeTime = cfg.fade },
-                group  = group_id,
-                action = 1,
-            })
-            if not fid then
-                printc("red", "[sc.lua] chain: fade stage linkFade" .. fade_bus[i]
-                    .. " could not spawn -- freeing the chain.")
-                output:add(prefix("/n_free"), group_id)
-                release()
-                return nil
-            end
-        end
-
         for _, c in ipairs(plan.after[i] or {}) do
             if not spawn_copy(c) then return nil end
         end
         ::continue::
+    end
+
+    -- One linkFade per send destination, after every stage so it follows all
+    -- its writers.
+    for _, d in ipairs(fade_dests) do
+        faded = true
+        local fid = sc_nodes.spawn(output, {
+            def    = "linkFade" .. d.w,
+            args   = { ["in"] = bus_of[d.key], out = d.out, fadeTime = fade_time },
+            group  = group_id,
+            action = 1,
+        })
+        if not fid then
+            printc("red", "[sc.lua] chain: fade stage linkFade" .. d.w
+                .. " could not spawn -- freeing the chain.")
+            output:add(prefix("/n_free"), group_id)
+            release()
+            return nil
+        end
     end
 
     -- For sc_lib.release: true if any stage takes gate 0, the def list if none
