@@ -20,6 +20,7 @@ local check_args = sc_args.check_args
 local check_silent_defaults = sc_args.check_silent_defaults
 local flatten_args = sc_args.flatten_args
 local node_defs = sc_args.node_defs
+local node_gated = sc_args.node_gated
 local resolve_to = sc_sends.resolve_to
 
 --- Resolves spawn/spawn_persistent's before=/after=/group= params into the
@@ -104,6 +105,7 @@ function M.spawn(output, params)
     -- Node IDs are recycled. If this one used to belong to a persistent voice,
     -- drop the old association rather than letting it mislabel this synth.
     node_defs[node_id] = nil
+    node_gated[node_id] = nil
 
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
@@ -247,6 +249,9 @@ function M.spawn_persistent(output, params)
     -- Remembered so set_persistent, which only ever sees a key or a node ID,
     -- can be checked against the same SynthDef.
     node_defs[node_id] = synth_def
+    local gated = sc_args.has_gate(synth_def)
+    if gated == false then gated = tostring(synth_def) end
+    node_gated[node_id] = gated
 
     ---@type any[]
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, add_action, target_id }
@@ -326,22 +331,41 @@ function M.kill(output, id)
         sc:clearPersistentID(id)
     end
     node_defs[node_id] = nil
+    node_gated[node_id] = nil
     output:add(prefix("/n_free"), node_id)
 end
 
 --- Releases a synth (sets gate=0).
--- Requires the synth to have a 'gate' argument.
+-- The fade and the free belong to the synth: a gated envelope with a freeing
+-- doneAction (sc_lib.done.freeGroup for a chain). If nothing in the node has a
+-- `gate` control, gate 0 would reach nothing and the voice would play on with
+-- its key still held, so release frees it outright (sc_lib.kill) and warns once
+-- per def list. Unknown (no manifest, or a node not spawned by spawn_persistent or
+-- chain): gate 0, as before.
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
 -- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param fadeTime? number  seconds, if the synth has a fadeTime arg
+local warned_ungated = {}
 function M.release(output, id, fadeTime)
     if not id then return end
     local node_id = id
     if type(id) == "string" then
         node_id = sc:persistentID(id, false)
+    end
+    local ungated = node_id and node_gated[node_id]
+    if type(ungated) == "string" then
+        if not warned_ungated[ungated] then
+            warned_ungated[ungated] = true
+            printc("yellow", "[sc.lua] release: '" .. tostring(id) .. "' (" .. ungated
+                .. ") has no `gate` control, so gate 0 would reach nothing -- freeing "
+                .. "it instead (no fade). For a released ending, add an envADSR with "
+                .. "gate = 1 and doneAction = sc_lib.done.freeGroup.")
+        end
+        M.kill(output, id)
+        return
     end
     ---@type any[]
     local msg = {prefix("/n_set"), node_id, "gate", 0}
@@ -455,6 +479,7 @@ function M.spawnGroup(output, params)
     if not target_id then return nil end
 
     local group_id = params.node_id or sc:nextID("group")
+    sc_args.node_gated[group_id] = nil   -- recycled ID
     output:add(prefix("/g_new"), group_id, add_action, target_id)
     return group_id
 end

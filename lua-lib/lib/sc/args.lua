@@ -68,6 +68,15 @@ local warned_collisions = {}   -- see "Array-part splicing" below
 local node_defs = {}
 M.node_defs = node_defs
 
+-- node ID -> whether `gate 0` can reach anything in it, for sc_lib.release:
+-- true if the synth (or some stage of a chain's group) has a `gate` control;
+-- the def list ("sawOsc,lpf") if none does, so the warning can name it once;
+-- absent when unknown (no manifest, an unlisted def). Set by spawn_persistent
+-- and chain, cleared with node_defs.
+---@type table<integer, true|string>
+local node_gated = {}
+M.node_gated = node_gated
+
 local function load_synth_controls()
     if synth_controls ~= nil then return synth_controls or nil end
     -- Cleared first so a regenerated manifest is picked up on the next reload
@@ -87,6 +96,17 @@ end
 ---@return table<string, table>|nil
 M.get_synth_controls = load_synth_controls
 
+--- Whether `def` has a `gate` control: true/false from the manifest, nil when
+--- the manifest or the def is missing from it (never guess on missing info).
+---@param def any
+---@return boolean|nil
+function M.has_gate(def)
+    local manifest = load_synth_controls()
+    local spec = manifest and type(def) == "string" and manifest[def]
+    if type(spec) ~= "table" then return nil end
+    return spec.gate ~= nil
+end
+
 --- Overrides the generated manifest. For tests, and for anything that wants to
 --- supply the table from somewhere other than the package path.
 ---@param tbl table<string, table>|nil  def -> control spec (the synth_controls.lua shape); nil marks it unavailable
@@ -97,6 +117,7 @@ function M.set_synth_controls(tbl)
     warned_unset = {}
     warned_collisions = {}
     for k in pairs(node_defs) do node_defs[k] = nil end   -- in place: lib.sc.nodes holds this table
+    for k in pairs(node_gated) do node_gated[k] = nil end
 end
 
 --- Warns once per (def, arg) about arguments the SynthDef does not have.

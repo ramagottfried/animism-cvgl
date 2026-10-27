@@ -1224,6 +1224,20 @@ function M.chain(output, cfg)
         ::continue::
     end
 
+    -- For sc_lib.release: true if any stage takes gate 0, the def list if none
+    -- can, unknown (absent) if any stage is missing from the manifest.
+    local gated, known, defs = false, true, {}
+    for _, stage in ipairs(stages) do
+        if stage.bus == nil then
+            local g = sc_args.has_gate(stage.def)
+            if g then gated = true break end
+            if g == nil then known = false end
+            defs[#defs + 1] = tostring(stage.def)
+        end
+    end
+    if not gated then gated = known and table.concat(defs, ",") or nil end
+    sc_args.node_gated[group_id] = gated
+
     return group_id, ids
 end
 
