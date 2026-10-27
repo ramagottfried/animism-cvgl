@@ -56,6 +56,7 @@
 
 ---@class SynthChainCfg
 ---@field key? string
+---@field fade? number  seconds; opt-in: every write outside the chain goes through a gated linkFade node, so sc_lib.release fades then frees
 ---@field stages (SynthStage|SynthChainBus)[]
 ---@field group? string|integer
 ---@field before? integer|string

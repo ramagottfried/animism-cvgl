@@ -20,6 +20,7 @@ local M = {}
 ---@field in_widths? table<string, integer[]>  def -> widths of its inputs (in, in2, ...)
 ---@field def_controls? table<string, string[]>  def -> its control names
 ---@field link_copy_widths? table  widths the framework has linkCopy nodes for
+---@field link_fade_widths? table  widths the framework has linkFade nodes for
 
 -- ---------------------------------------------------------------------------
 -- The generated send map -- gain slots, buses and persistent node IDs

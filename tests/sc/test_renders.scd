@@ -470,9 +470,30 @@ s.waitForBoot({
                 syn.free; s.sync;
                 ~ok.("an unwired linkCopy (in = -1) writes silence", lvl.abs.maxItem < 1e-6, lvl.asString);
             }.value;
+            // linkFade<W>: the same copy under an asr envelope; gate 0 fades, then frees the group
+            ~ok.("buildLinkCopies also builds linkFade<W> and records linkFadeWidths (the Lua send map's link_fade_widths)",
+                ~serverFramework.linkFadeWidths.includesAll([1, 2, 3])
+                    and: { SynthDescLib.global[\linkFade3].notNil });
+            ~ok.("linkFade1 defaults: in -1, out -1, gate 1, fadeTime 0, doneAction 14",
+                SynthDescLib.global[\linkFade1].controls.collect { |c| [ c.name, c.defaultValue ] }
+                    .asArray.sort { |a, b| a[0] <= b[0] }
+                    == [ [ \doneAction, 14 ], [ \fadeTime, 0 ], [ \gate, 1 ], [ \in, -1 ], [ \out, -1 ] ]);
+            {
+                var gid = 9450, gone = false, w;
+                w = OSCFunc({ |msg| if(msg[1] == gid) { gone = true } }, '/n_end', s.addr);
+                s.sendMsg("/g_new", gid, 0, 1);
+                s.sendMsg("/s_new", \linkFade1, 9451, 1, gid, \fadeTime, 0.05);
+                s.sync; 0.2.wait;
+                ~ok.("...a linkFade at gate 1 leaves its group standing", gone.not);
+                s.sendMsg("/n_set", 9451, \gate, 0);
+                0.3.wait;
+                w.free;
+                ~ok.("...gate 0 fades it out and then frees its group (doneAction 14)", gone);
+                if(gone.not) { s.sendMsg("/n_free", gid) };
+            }.value;
         }.value;
 
         ~ok.("scsynth survived the whole suite", s.serverRunning);
-        ~report.("renders (pan bodies + ~nodes to:)", 60);
+        ~report.("renders (pan bodies + ~nodes to:)", 64);
     };
 });
