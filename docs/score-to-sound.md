@@ -165,7 +165,7 @@ A `hold` reads the score at the transport's current time and drives a sounding n
 hold = function(v, r, tick)
     local env = r.score:curve(r.inst, "env", tick.scoreTime)          -- 0..1 as drawn, or nil
     if env then
-        sc_lib.set_persistent(tick.output, { key = r.key, args = { lpFreq = sc_lib.param(40 + env * 60) } })
+        sc_lib.set(tick.output, r.key, { lpFreq = sc_lib.param(40 + env * 60) })
     end
 end
 ```
@@ -187,7 +187,7 @@ same trio for the level function. All times are **score seconds**.
 A curve on a stave with no notes is dispatched as its own voice — `on` at the curve's start,
 `hold` while it lasts, `off` at its end — with `r.curves[r.member.name]` being the whole curve
 sampled over its own span. So a drawn curve meant as a fader on some persistent effect is simply
-an instrument whose `on` spawns nothing, whose `hold` does `set_persistent`, and whose `off` does
+an instrument whose `on` spawns nothing, whose `hold` does `set`, and whose `off` does
 nothing. Not a special case; an instrument that never spawns.
 
 ### 1.5 Seeing what it resolved
@@ -396,7 +396,7 @@ the instrument**, not a rule of the library:
 
 | | **server** — bake the envelope into the spawn | **Lua** — read the function each tick and set the node |
 | --- | --- | --- |
-| how | `on` puts `r.expr` / `r.curves.x` in the phrase's `params`; `sc_lib.phrase` sends the slice as an `_xBuf`/`_yBuf` pair | `hold` reads `r.score:expression(…, tick.scoreTime)` / `r.score:curve(…)` (or live input) and calls `sc_lib.set_persistent` |
+| how | `on` puts `r.expr` / `r.curves.x` in the phrase's `params`; `sc_lib.phrase` sends the slice as an `_xBuf`/`_yBuf` pair | `hold` reads `r.score:expression(…, tick.scoreTime)` / `r.score:curve(…)` (or live input) and calls `sc_lib.set` |
 | runs on | the server's clock, audio rate, one message | the timer tick, frame rate, one message per tick |
 | needs | a phrase param in the def (`<name>_yBuf` …) | a persistent node (a `hold` on the entry), and only a plain control in the def |
 | use when | **the score runs on the server's clock**: the transport is steady, so the note's whole shape is known at its onset | the transport is the cue's — scrubbed, warped, held — so nothing after the onset is known at the onset; or the def has no phrase param for that arg; or the score value is to be **combined with live input** |
@@ -416,9 +416,9 @@ what the score cannot know ahead**: sensors, analysis, a performer.
 `{ offset = x, scale = 0 }` and expands to `_offset`/`_scale` alone, no buffer (`sc.lua`,
 `M.param` / `Param:expand`). So on a note spawned with a baked `amp` envelope:
 
-- `set_persistent{ amp = sc_lib.param(x) }` — scale 0 kills the buffer term: **pins** `amp` at
+- `set(output, key, { amp = sc_lib.param(x) })` — scale 0 kills the buffer term: **pins** `amp` at
   `x`, the baked envelope is overridden from here on;
-- `set_persistent{ amp = sc_lib.param{ offset = x, scale = 1 } }` — **shifts** the running envelope
+- `set(output, key, { amp = sc_lib.param{ offset = x, scale = 1 } })` — **shifts** the running envelope
   by `x`; `{ scale = s }` alone **rescales** it. The score keeps playing the shape, Lua modulates it.
 
 That is the "combine with live input" row without a mixer stage: bake the notated crescendo,
@@ -435,7 +435,7 @@ Consequences:
   bakes, and a phrase that reaches its end frees the node (`doneAction` 2): scsynth sends
   `/n_end`, the engine reclaims `r.key`, and every later `hold` warns "unknown key". With
   `loop = 1` the node lives exactly until `off`. The instrument never handles a node id — `r.key`
-  is the handle for `spawn_persistent`, `set_persistent` and `kill` alike, and `off` checks
+  is the handle for `spawn_persistent`, `set` and `kill` alike, and `off` checks
   `sc:persistentID(r.key, false) >= 0` before freeing, so a node that ended early is left alone.
   `proj/svg-score-player/instr/held.lua` is the worked example (`mod` in the cue), beside
   `instr/foo.lua` baking the same stave type;
@@ -561,7 +561,7 @@ id on both ends, which would be an export change in `svg-parse-to-data`.
 ### 4.5 A score phasor on the server — designed direction, not built
 
 The Lua path (§2.4) is how a warped transport reaches the synths today: every voice held, one
-`set_persistent` per param per voice per tick at frame rate. The server-side form keeps the baked
+`set` per param per voice per tick at frame rate. The server-side form keeps the baked
 audio-rate envelopes *and* follows the cue's clock: one control bus carries the score time, and
 each phrase reads its position as `(scoreTime − onset) / dur` from that bus instead of running
 its own driver. The cue publishes one value per tick (or sets a rate on a server-side `Phasor`),
