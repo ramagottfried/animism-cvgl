@@ -334,9 +334,10 @@ end
 
 --- Releases a node: the framework ending for a chain made with `fade`.
 -- Sends ONE /n_set per linkFade node of that chain, addressed to the node ids
--- (never the group): `fadeTime t fadeGate 0` (fadeTime only when given). The
+-- (never the group): `fadeTime t fadeCurve c fadeGate 0` (each only when given). The
 -- linkFade fades, then its doneAction 14 frees the group. Fade time: this `t`,
 -- else the last set(..., { fadeTime = x }), else the chain's `fade`, else 0 (a cut).
+-- Curve likewise: this `curve`, else set(..., { fadeCurve = c }), else -4 (Env curve).
 -- release never sends `gate`; that is the user's, via set(output, key, { gate = 0 }).
 -- No linkFade recorded for the id (`fade = false`, an unkeyed chain without
 -- fade, a spawn_persistent synth, unknown): kill.
@@ -346,7 +347,8 @@ end
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param fadeTime? number  seconds; overrides the preset fadeTime
-function M.release(output, id, fadeTime)
+---@param curve? number  Env curve of the fade (default -4); overrides the preset fadeCurve
+function M.release(output, id, fadeTime, curve)
     if not id then return end
     local node_id = id
     if type(id) == "string" then
@@ -363,6 +365,10 @@ function M.release(output, id, fadeTime)
         if fadeTime then
             table.insert(msg, "fadeTime")
             table.insert(msg, fadeTime)
+        end
+        if curve then
+            table.insert(msg, "fadeCurve")
+            table.insert(msg, curve)
         end
         table.insert(msg, "fadeGate")
         table.insert(msg, 0)

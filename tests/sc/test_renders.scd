@@ -474,10 +474,10 @@ s.waitForBoot({
             ~ok.("buildLinkCopies also builds linkFade<W> and records linkFadeWidths (the Lua send map's link_fade_widths)",
                 ~serverFramework.linkFadeWidths.includesAll([1, 2, 3])
                     and: { SynthDescLib.global[\linkFade3].notNil });
-            ~ok.("linkFade1 defaults: in -1, out -1, fadeGate 1, fadeTime 0, doneAction 14",
+            ~ok.("linkFade1 defaults: in -1, out -1, fadeGate 1, fadeTime 0, fadeCurve -4, doneAction 14",
                 SynthDescLib.global[\linkFade1].controls.collect { |c| [ c.name, c.defaultValue ] }
                     .asArray.sort { |a, b| a[0] <= b[0] }
-                    == [ [ \doneAction, 14 ], [ \fadeGate, 1 ], [ \fadeTime, 0 ], [ \in, -1 ], [ \out, -1 ] ]);
+                    == [ [ \doneAction, 14 ], [ \fadeCurve, -4 ], [ \fadeGate, 1 ], [ \fadeTime, 0 ], [ \in, -1 ], [ \out, -1 ] ]);
             {
                 var gid = 9450, gone = false, w;
                 w = OSCFunc({ |msg| if(msg[1] == gid) { gone = true } }, '/n_end', s.addr);
