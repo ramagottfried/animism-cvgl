@@ -164,6 +164,13 @@ end
 --- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
 --- exist and are refused, naming `to` on the writer.
 ---
+--- NAMED OUTPUTS: a def may have more than the main `out`, a control `<k>Out`
+--- (phraseDriver's `doneOut`, 1 at the end of a one-shot). A named key in `to`
+--- routes it: `to = { "saw.freq", done = "fade.incr" }` -- the array part is `out`,
+--- `done` is `doneOut`. Each is one more 1-wide writer with its own bus and
+--- targets, under every rule here (fan-out list, stage inlet, map, named or
+--- `~sends` bus; a `~sends` target goes through a copy, so `fade` applies). A key the
+--- def has no `<k>Out` for is refused, listing the def's `*Out` controls.
 --- Writers with the same target set share one bus when no other writer reaches
 --- any of those slots (every writer writes it, every slot reads it, no copy);
 --- a lone fan-out writer is the one-member case. Otherwise:
@@ -363,56 +370,109 @@ local function resolve_stage_links(stages)
     end
     local send_to = {}
 
+    -- A stage's named outputs (`to = { "saw.freq", done = "fade.incr" }`): key k
+    -- routes the def's `<k>Out` control, 1 wide. Each is one more writer, an
+    -- entity of its own with `ctl` set; ent_of_named[i][ctl] is it.
+    local ent_of_named = {}
+    local function out_controls_of(j)       -- the def's `*Out` controls, or nil if unknown
+        local dc = send_map and send_map.def_controls
+        ---@type string[]?
+        local names = dc and dc[stages[j].def]
+        if not names then return nil end
+        local outs = {}
+        for _, c in ipairs(names) do
+            if #c > 3 and c:sub(-3) == "Out" then outs[#outs + 1] = c end
+        end
+        return outs
+    end
+
     for i, entry in ipairs(stages) do
         local to = entry.to
+        local named_keys = {}
+        if type(to) == "table" then
+            for k in pairs(to) do
+                if type(k) ~= "number" then named_keys[#named_keys + 1] = k end
+            end
+            table.sort(named_keys, function(a, b) return tostring(a) < tostring(b) end)
+        end
         if type(to) == "table" and #to == 0 then to = nil end   -- an empty list is no `to`
-        if to == nil then
+        if #named_keys > 0 then
+            if entry.bus ~= nil then
+                refuse("bus '" .. entry.bus .. "' has named keys in `to`. Only a "
+                    .. "stage has named outputs.")
+                return nil
+            end
+            local outs = out_controls_of(i)
+            for _, k in ipairs(named_keys) do
+                local ctl = tostring(k) .. "Out"
+                local ok = (type(k) == "string" and k ~= "" and k ~= "out")
+                if ok and outs then
+                    ok = false
+                    for _, c in ipairs(outs) do if c == ctl then ok = true end end
+                end
+                if not ok then
+                    refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has to."
+                        .. tostring(k) .. ", but the def has no output control '" .. ctl
+                        .. "'. Its named outputs: "
+                        .. ((outs and #outs > 0) and table.concat(outs, ", ") or "none") .. ".")
+                    return nil
+                end
+                if entry.args and entry.args[ctl] ~= nil then
+                    refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
+                        .. "to." .. k .. " and args." .. ctl .. " -- pick one.")
+                    return nil
+                end
+                if type(entry.to[k]) ~= "string" and type(entry.to[k]) ~= "table" then
+                    refuse("stage " .. i .. " has a malformed to." .. k .. ". It is a "
+                        .. "string or a list of strings.")
+                    return nil
+                end
+            end
+        end
+        if to == nil and #named_keys == 0 then
             if entry.bus ~= nil then
                 refuse("bus '" .. entry.bus .. "' has no `to`, so nothing reads it.")
                 return nil
             end
             goto continue
         end
-        local list
-        if type(to) == "string" then
-            list = { to }
-        elseif type(to) == "table" then
-            list = to
-        else
-            refuse("entry " .. i .. " has a malformed `to`. It is a "
-                .. "string or a list of strings.")
-            return nil
-        end
+        -- One writer's targets: the main `out` (ctl nil) or a named output.
+        local function wire(list, ctl)
         do
             local seen, res = {}, {}
             for _, raw in ipairs(list) do
                 if type(raw) ~= "string" then
                     refuse("entry " .. i .. " has a `to` entry that is not a string ("
                         .. type(raw) .. ").")
-                    return nil
+                    return false
                 end
                 local t = resolve_target(i, raw)
-                if not t then return nil end
+                if not t then return false end
                 if seen[t.canon] then
                     refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`"
                         .. ((t.ch or seen[t.canon].ch) and (" (one slot takes one cable "
                             .. "from a writer; to mix channels, give each its own "
                             .. "stage or a { bus = })") or "") .. ".")
-                    return nil
+                    return false
                 end
                 seen[t.canon] = t
                 res[#res + 1] = t
             end
 
-            local desc = (type(to) == "string") and to or table.concat(list, ", ")
+            local desc = table.concat(list, ", ")
             local ent
-            if entry.bus ~= nil then
+            if ctl then
+                ent = { stage = i, ctl = ctl, width = 1, lkey = "link" .. i .. "_" .. ctl,
+                        label = "stage " .. i .. " output '" .. ctl .. "'" }
+                ent_of_named[i] = ent_of_named[i] or {}
+                ent_of_named[i][ctl] = ent
+            elseif entry.bus ~= nil then
                 for _, t in ipairs(res) do
                     if t.kind == "send" or t.kind == "bus" then
                         refuse("bus '" .. entry.bus .. "' has to = " .. desc .. ". A bus "
                             .. "reaches stage inputs or controls only; route a mix to a "
                             .. "send or another bus through a stage (send<W>).")
-                        return nil
+                        return false
                     end
                 end
                 ent = named[entry.bus]
@@ -420,9 +480,9 @@ local function resolve_stage_links(stages)
                 if entry.args and entry.args.out ~= nil then
                     refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
                         .. "to = '" .. desc .. "' and args.out -- pick one.")
-                    return nil
+                    return false
                 end
-                ent = { stage = i, label = "stage " .. i }
+                ent = { stage = i, label = "stage " .. i, lkey = "link" .. i }
                 ent_of[i] = ent
             end
             -- A channel-selected entry is a CABLE: a 1-wide virtual writer whose
@@ -446,10 +506,27 @@ local function resolve_stage_links(stages)
                     table.insert(s.writers, ent)
                 end
             end
-            if entry.bus == nil and #ent.targets == 1 and #ent.cables == 0
+            if entry.bus == nil and not ctl and #ent.targets == 1 and #ent.cables == 0
                 and ent.targets[1].kind == "send" then
                 send_to[i] = ent.targets[1].name
             end
+        end
+        return true
+        end
+        if to ~= nil then
+            if type(to) == "string" then
+                if not wire({ to }) then return nil end
+            elseif type(to) == "table" then
+                if not wire(to) then return nil end
+            else
+                refuse("entry " .. i .. " has a malformed `to`. It is a "
+                    .. "string or a list of strings.")
+                return nil
+            end
+        end
+        for _, k in ipairs(named_keys) do
+            local v = entry.to[k]
+            if not wire(type(v) == "string" and { v } or v, k .. "Out") then return nil end
         end
         ::continue::
     end
@@ -491,7 +568,7 @@ local function resolve_stage_links(stages)
                 for _, p in ipairs(writers_of(we)) do out[#out + 1] = p end
             end
         else
-            out[1] = { w = e.stage, width = out_w[stages[e.stage].def] }
+            out[1] = { w = e.stage, width = e.width or out_w[stages[e.stage].def] }
         end
         return out
     end
@@ -692,12 +769,12 @@ local function resolve_stage_links(stages)
                 if #slots[t.canon].writers ~= #g.writers then shared = false end
             end
             if shared then
-                for _, e in ipairs(g.writers) do e.gkey = "link" .. g.writers[1].stage end
+                for _, e in ipairs(g.writers) do e.gkey = g.writers[1].lkey end
             end
         end
     end
     local function kb(e)                    -- an entity's own bus
-        return e.gkey or (e.bus and ("bus:" .. e.bus)) or ("link" .. e.stage)
+        return e.gkey or (e.bus and ("bus:" .. e.bus)) or e.lkey
     end
     local slotbus, outkey
     function slotbus(s)                     -- the bus a receiver slot reads (nil: a send), and its channel offset
@@ -715,9 +792,11 @@ local function resolve_stage_links(stages)
     end
     function outkey(e)                      -- the bus an entity (or its writers) writes
         if e.gkey then return e.gkey end
+        -- A named output into a send has no `args.out`-style straight write: it
+        -- gets its own bus and a copy, like a fan-out.
         if #e.targets == 1 and #e.cables == 0 then
             local s = slots[e.targets[1].canon]
-            if s.t.kind == "send" then return nil end
+            if s.t.kind == "send" then return e.ctl and kb(e) or nil end
             return slotbus(s)
         end
         return kb(e)
@@ -735,7 +814,7 @@ local function resolve_stage_links(stages)
         send_width[i] = w
     end
 
-    local plan = { out = {}, send_to = send_to, send_width = send_width, ins = {}, maps = {}, keys = {},
+    local plan = { out = {}, out_named = {}, send_to = send_to, send_width = send_width, ins = {}, maps = {}, keys = {},
                    copies = {}, before = {}, after = {} }
     local used = {}
     local function use(key)
@@ -748,6 +827,12 @@ local function resolve_stage_links(stages)
     for i = 1, #stages do
         local e = ent_of[i]
         if e then plan.out[i] = use(outkey(e)) end
+    end
+    for _, e in ipairs(ents) do
+        if e.ctl then
+            plan.out_named[e.stage] = plan.out_named[e.stage] or {}
+            plan.out_named[e.stage][e.ctl] = use(outkey(e))
+        end
     end
     for _, s in ipairs(slot_list) do
         local key, off = slotbus(s)
@@ -765,7 +850,9 @@ local function resolve_stage_links(stages)
     -- A writer with one target writes `out` there; a writer with several writes
     -- its own bus and the copies below move it where a slot has other writers.
     for _, e in ipairs(ents) do
-        if (#e.targets > 1 or #e.cables > 0) and not e.gkey then
+        if (#e.targets > 1 or #e.cables > 0
+                or (e.ctl and #e.targets == 1 and e.targets[1].kind == "send"))
+            and not e.gkey then
             use(kb(e))
             local cands = {}                -- { copy =, t =, width = }
             local width = width_of(e)
@@ -979,6 +1066,9 @@ end
 --         A name resolves as a stage, then a named bus, then a `~sends` bus; one
 --         name that is two of those is refused, and so is a name that is none
 --         (the error lists the stages, buses and `~sends` names).
+--         A named key routes one of the def's other outputs (`<k>Out`), 1 wide:
+--         `to = { "saw1.freq", done = "fade.incr" }` sends phraseDriver's `doneOut`
+--         to `fade`'s `incr`. Same targets as above; the writer precedes its readers.
 --         A stage with no `to` writes nothing (`out` stays -1).
 --         Patch cables: any number of writers may `to` one slot (it hears
 --         their sum), and a list may mix stages, named buses and `~sends` buses.
@@ -1038,6 +1128,7 @@ end
 ---
 --- **`cfg`**
 --- - `stages` (required): stage tables -- `{ name=, def=, args=, to= }`, or `d.<def>(name, args, opts)` --
+---   (`to` may carry named outputs: `to = { "saw.freq", done = "fade.incr" }` routes `doneOut`)
 ---   and named buses `{ bus = "harm", to = { ... } }`. List order is execution order: a writer must
 ---   come before every stage it reaches.
 ---   A Lua table in a stage's `args` (`weightsBuf = { 1, 1, 8 }`, up to 128 values) is written into a
@@ -1302,6 +1393,7 @@ function M.chain(output, cfg)
         if to_out[i] then args.out = to_out[i] end
         if fade_key[i] then args.out = bus_of[fade_key[i]] end
         if plan.out[i] then args.out = bus_of[plan.out[i]] end
+        for ctl, key in pairs(plan.out_named[i] or {}) do args[ctl] = bus_of[key] end
         for _, pair in ipairs(plan.ins[i] or {}) do
             args[pair[1]] = bus_of[pair[2]] + (pair[3] or 0)
         end

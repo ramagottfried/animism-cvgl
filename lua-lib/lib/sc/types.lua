@@ -38,16 +38,21 @@
 ---@field val_key? string
 ---@field interp? 0|1|boolean
 
+--- A stage's `to`: the array part is its main `out`; a named key `k` routes the
+--- def's `<k>Out` control (phraseDriver's `doneOut`): `{ "saw.freq", done = "fade.incr" }`.
+---@class SynthNamedOuts: SynthTarget[]
+---@field [string] SynthTarget|SynthTarget[]
+
 --- One entry of a chain's `stages` list (see lib/sc/chain.lua).
 ---@class SynthStage
 ---@field name? string                 -- lets other stages say `to = "name"`, and indexes the returned ids
 ---@field def SynthDefName
----@field to? SynthTarget|SynthTarget[]
+---@field to? SynthTarget|SynthTarget[]|SynthNamedOuts
 ---@field args? table                  -- the def's controls; d.<def>(name, args) types them per def
 
 --- A stage minus its name, def and args: the third parameter of d.<def>(name, args, opts).
 ---@class SynthStageOpts
----@field to? SynthTarget|SynthTarget[]
+---@field to? SynthTarget|SynthTarget[]|SynthNamedOuts
 
 --- A named summing point inside a chain: `{ bus = "harm", to = "vocoder.in2" }`.
 ---@class SynthChainBus

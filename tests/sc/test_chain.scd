@@ -111,6 +111,22 @@ s.waitForBoot({
                 \out) == -1,
             "bus 0 is hardware output 0; an unwired def must not reach it");
 
+        // A named output, `<name>Out:`, beside `out:`: one more control, same linkWrite.
+        ~ok.("out: alone still builds only the `out` control",
+            controlNames.({ ~serverFramework.routeOffers(( out: DC.ar(0.1) ), \__cno1) })
+                == [\out],
+            "routeOffers must not add controls for a def with no named output");
+        ~ok.("out: with doneOut: adds a doneOut control defaulting to -1",
+            controlNames.({ ~serverFramework.routeOffers(( out: DC.ar(0.1), doneOut: DC.ar(1) ), \__cno2) })
+                == [\out, \doneOut]
+            and: { ctlDefault.({ ~serverFramework.routeOffers(
+                ( out: DC.ar(0.1), doneOut: DC.ar(1) ), \__cno3) }, \doneOut) == -1 },
+            "an unwired named output is muted like `out`");
+        {
+            var msg = buildErr.({ ( out: DC.ar(0.1), doneOut: DC.ar(1) ! 2 ) });
+            ~ok.("a named output wider than 1 throws", msg.contains("one channel"), msg);
+        }.value;
+
         // ------------------------------------------------------------------
         // 1. \link is an offer key, and it is plumbing
         // ------------------------------------------------------------------
@@ -377,6 +393,6 @@ s.waitForBoot({
                 ++ " the thing that ends another");
         }.value;
 
-        ~report.("chain", 28);
+        ~report.("chain", 31);
     };
 });

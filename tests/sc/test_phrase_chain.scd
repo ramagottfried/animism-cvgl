@@ -139,6 +139,33 @@ s.waitForBoot({
         s.sync;
 
         // ==================================================================
+        // 0. doneOut: 0 while a one-shot runs, 1 (held) once it ends
+        // ==================================================================
+        {
+            var bus = bus1.(), dbus = bus1.(), rec, recSynth, arr, early, late;
+
+            rec = startRec.([bus.index, dbus.index], (0.4 * sr).round.asInteger);
+            atomically.({
+                var g = Group.new(s, \addToTail);
+                Synth.new(\t_driver,
+                    [\dur, 0.1, \loop, 0, \doneAction, 0, \out, bus.index, \doneOut, dbus.index],
+                    g, \addToTail);
+                recSynth = Synth.tail(s, rec[\defName], rec[\args]);
+            });
+            0.5.wait;
+            arr = fetchRec.(rec, recSynth);
+            early = arr[0][(0.02 * sr).asInteger];
+            late = arr[1][(0.3 * sr).asInteger];
+
+            ~ok.("0. doneOut is 0 while the one-shot runs",
+                arr[1][..(0.05 * sr).asInteger].every { |v| v == 0 }, "early " ++ early);
+            ~ok.("0. doneOut is 1 after the end, and the phase holds at 1",
+                (arr[1][(0.2 * sr).asInteger..].every { |v| v == 1 })
+                and: { (arr[0][(0.3 * sr).asInteger] - 1).abs < 0.001 },
+                "doneOut " ++ late ++ ", phase " ++ arr[0][(0.3 * sr).asInteger]);
+        }.value;
+
+        // ==================================================================
         // 1. Driver loop timing
         // ==================================================================
         {
@@ -465,6 +492,6 @@ s.waitForBoot({
         }.value;
 
         endWatcher.free;
-        ~report.("phrase_chain", 23);
+        ~report.("phrase_chain", 25);
     };
 });
