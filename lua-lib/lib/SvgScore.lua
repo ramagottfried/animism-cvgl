@@ -67,7 +67,7 @@
 --   `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
 --   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
 --   the entry is what makes that instrument's voices PERSISTENT: the player
---   spawns with a filled `r.key`, so `hold` can set_persistent against it.
+--   spawns with a filled `r.key`, so `hold` can set against it.
 --   `SvgScore.defaultOff` -- releases a persistent voice still registered --
 --   is the only default, used when the entry has no `off` of its own.
 --

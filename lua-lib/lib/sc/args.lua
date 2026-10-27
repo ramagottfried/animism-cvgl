@@ -55,7 +55,7 @@ local warned_defs = {}
 local warned_unset = {}   -- see "Phrase-parameter completeness" below
 local warned_collisions = {}   -- see "Array-part splicing" below
 
--- node ID -> SynthDef name, remembered at spawn so set_persistent (which is
+-- node ID -> SynthDef name, remembered at spawn so set (which is
 -- given a key or a node_id, never a def) can be checked too.
 --
 -- Only persistent voices are tracked, because those are killed explicitly and
@@ -68,14 +68,13 @@ local warned_collisions = {}   -- see "Array-part splicing" below
 local node_defs = {}
 M.node_defs = node_defs
 
--- node ID -> whether `gate 0` can reach anything in it, for sc_lib.release:
--- true if the synth (or some stage of a chain's group) has a `gate` control;
--- the def list ("sawOsc,lpf") if none does, so the warning can name it once;
--- absent when unknown (no manifest, an unlisted def). Set by spawn_persistent
--- and chain, cleared with node_defs.
----@type table<integer, true|string>
-local node_gated = {}
-M.node_gated = node_gated
+-- group ID -> the linkFade node IDs of that chain, for sc_lib.release, which
+-- addresses them (fadeGate 0) and never the group. Absent for a chain without
+-- a linkFade (`fade = false`, unkeyed without fade), a spawn_persistent synth
+-- and unknown IDs: release kills those. Set by chain, cleared with node_defs.
+---@type table<integer, integer[]>
+local fade_nodes = {}
+M.fade_nodes = fade_nodes
 
 local function load_synth_controls()
     if synth_controls ~= nil then return synth_controls or nil end
@@ -117,7 +116,7 @@ function M.set_synth_controls(tbl)
     warned_unset = {}
     warned_collisions = {}
     for k in pairs(node_defs) do node_defs[k] = nil end   -- in place: lib.sc.nodes holds this table
-    for k in pairs(node_gated) do node_gated[k] = nil end
+    for k in pairs(fade_nodes) do fade_nodes[k] = nil end
 end
 
 --- Warns once per (def, arg) about arguments the SynthDef does not have.
@@ -187,7 +186,7 @@ M.check_args = check_args
 --                        sends neither `<name>Env` nor `<name>_offset` gets the
 --                        null buffer, silently.
 --
--- Reported at spawn only, never from `set_persistent`: `resolve_args` omits a
+-- Reported at spawn only, never from `set`: `resolve_args` omits a
 -- buffer arg whose pool slot is already claimed, so a live update legitimately
 -- carries no yBuf. It is a spawn-time property anyway.
 -- ---------------------------------------------------------------------------

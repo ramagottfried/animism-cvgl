@@ -184,7 +184,7 @@ still does the real work: `M.is_param` dispatch, pooling, `target_map`
 construction) — it runs once, first, producing the flat `args` table that
 loop already expects. Cost is one extra pass over a small table (single
 digits to ~20 keys for a realistic spawn) — not worth optimizing away, but
-worth a sanity check against real per-frame `set_persistent` arg-table
+worth a sanity check against real per-frame `set` arg-table
 sizes once implemented, since that path runs at frame rate.
 
 No public `merge()` function. If a caller ever needs to combine two arg-maps

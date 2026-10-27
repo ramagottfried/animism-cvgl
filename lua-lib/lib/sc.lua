@@ -5,7 +5,7 @@
 --   param  Param (offset/scale/envelope) and the legacy phrase()
 --   args   buffer pool, synth_controls manifest and checks, describe, resolve_args
 --   sends  the generated send map and `to =` resolution
---   nodes  spawn, spawn_persistent, set_persistent, kill, release, order,
+--   nodes  spawn, spawn_persistent, set, kill, release, order,
 --          spawnGroup, done, node
 --   chain  chain()
 
@@ -77,7 +77,7 @@ M.set_send_map = sends.set_send_map
 -- nodes
 M.spawn = nodes.spawn
 M.spawn_persistent = nodes.spawn_persistent
-M.set_persistent = nodes.set_persistent
+M.set = nodes.set
 M.kill = nodes.kill
 M.release = nodes.release
 M.order = nodes.order
@@ -142,9 +142,8 @@ return M
     --    so they are resent via /n_set every time regardless. A single param
     --    can still be sent directly under its `<name>Env` key, outside
     --    phrase(), when there is no driver to rebuild.
-    sc_lib.set_persistent(output, {
-        key  = "granu_7",
-        args = { ampEnv = sc_lib.param{ x = {0, 1}, y = {1, 0} } }
+    sc_lib.set(output, "granu_7", {
+        ampEnv = sc_lib.param{ x = {0, 1}, y = {1, 0} }
     })
 
     -- 5. A plain table arg is still pooled, under its own name -- use this for
@@ -228,9 +227,12 @@ return M
     --      timed        a phraseDriver with loop 0, or envAR, carrying
     --                   `sc_lib.done.freeGroup`: the chain's length is a
     --                   musical property, not a timer on this side.
-    --      released     envADSR with gate = 1 and doneAction = freeGroup; then
-    --                   `sc_lib.release(output, key)` sends gate 0 to the
-    --                   group: release, then free (needs a `key`).
+    --      released     envADSR with gate = 1 and doneAction = freeGroup; end it
+    --                   with `sc_lib.set(output, key, { gate = 0 })`: release,
+    --                   then free (needs a `key`). `sc_lib.release(output, key)`
+    --                   is the linkFade ending: it fades the `fade` nodes
+    --                   (fadeGate 0), never sends `gate`, and kills a chain
+    --                   with none.
     --      sample end   bufPlayer with doneAction = freeGroup.
     --      silence      a freeWhenSilent stage: frees the group once its inlet
     --                   has been quiet for `time`, so delay/reverb tails ring

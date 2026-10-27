@@ -58,7 +58,7 @@ Lua (`lib/sc.lua`):
 - `M.env(data, opts)` accepting `{x=,y=}` or a list of `{phase, value}` pairs, with `x`/`y` as
   plain `lib.vector`-metatabled arrays; `:expand(key)`, `:resample(n, ease)`, `:reverse()`.
 - `M.resolve_args(output, node_id, args)` -- the single choke point. `spawn`, `spawn_persistent` and
-  `set_persistent` all route through it; `M.get_pool_buffer` is gone and `M.process_args` is a shim.
+  `set` all route through it; `M.get_pool_buffer` is gone and `M.process_args` is a shim.
 - Termination applied in `expand`, not construction, so manipulating `x` cannot invalidate it.
 - A repeat update sends only `/b_setn` -- no new slot, and no `/n_set` at all when nothing but
   buffer contents changed.
@@ -272,9 +272,9 @@ extra breakpoints client-side via `resample`, so the server only ever needs line
 There are currently two places that write pooled buffers:
 
 - `process_args` (`lib/sc.lua:171`) -- used by `spawn` and `spawn_persistent`
-- `set_persistent`'s own inline loop (`lib/sc.lua:329`) -- duplicated code
+- `set`'s own inline loop (`lib/sc.lua:329`) -- duplicated code
 
-Any fix applied to only one of them misses the other, and `set_persistent` is precisely the
+Any fix applied to only one of them misses the other, and `set` is precisely the
 live-voice update path item 2 depends on. Dedupe them first. Item 2 needs the same single choke
 point for `poolBufferFor(node, argName)`, so this is shared work, not overhead.
 
@@ -282,7 +282,7 @@ point for `poolBufferFor(node, argName)`, so this is shared work, not overhead.
 
 - **Option A -- automatic termination keyed on the `fooTimeBuf`/`fooValBuf` naming.** Zero cue
   changes, but fails silently when a synth uses other names, has no opt-out, and as sketched had two
-  real bugs: it missed `set_persistent` entirely, and it depended on `pairs()` order (if `ampValBuf`
+  real bugs: it missed `set` entirely, and it depended on `pairs()` order (if `ampValBuf`
   is visited before `ampTimeBuf`, y is pooled un-terminated while x gains the terminator, so the
   final segment interpolates toward a stale frame).
 - **Option B -- an explicit `M.breakpoints(x, y)` helper at each call site.** No magic, but it is
@@ -302,7 +302,7 @@ converts the silent-failure mode into a visible one, which is most of what makes
 - The three assertions in `test_index_in_between.scd` that describe the unterminated cases are joined
   by ones proving a terminated table round-trips correctly. (Those three were `~hazard` while this
   item was open; they are `~ok` now, describing the constraint rather than a live defect.)
-- `spawn`, `spawn_persistent` and `set_persistent` all write pooled buffers through one function.
+- `spawn`, `spawn_persistent` and `set` all write pooled buffers through one function.
 
 ---
 
@@ -363,7 +363,7 @@ is independent of item 1 -- see the prerequisites under fix 1.
    slots.
 
    It also collapses one-shot and persistent into one mechanism: a one-shot is a voice that writes
-   each arg once before dying. `spawn` and `set_persistent` both go through
+   each arg once before dying. `spawn` and `set` both go through
    `poolBufferFor(node, argName)`; release is `/n_end` either way.
 
    Routing alone drops from ~180 slots/second to zero ongoing consumption.
@@ -671,7 +671,7 @@ caller-supplied `node_id` is left alone.
 
 **`M.kill` never detected an unknown key.** It tested the second return of
 `sc:persistentID(key, false)`, which is `false` whether or not the key was found — the id (`-1`) is
-what says. The guard was dead code and `/n_free -1` went to the server. `M.set_persistent` had the
+what says. The guard was dead code and `/n_free -1` went to the server. `M.set` had the
 same dead branch, caught by its second check.
 
 That error also printed only the resolved id, always `-1`, so it never said which voice was missing,
@@ -770,7 +770,7 @@ a clean run is evidence about the literal call sites and nothing more.
   function.
 - **Fails open.** No manifest means no checking and one note saying so, so a fresh checkout works.
 
-`set_persistent` is covered by recording the def against the node ID at spawn. Only persistent
+`set` is covered by recording the def against the node ID at spawn. Only persistent
 voices are tracked — they are killed explicitly, so the entry can be removed, whereas a transient
 spawn self-frees on `doneAction` and would leave one behind forever. Node IDs are recycled, so
 `spawn` clears any entry for an ID it is handed before using it. The map is lost on module reload,
@@ -800,11 +800,11 @@ driver (`SeqLib.scd:56`) and currently unused, so a looping voice can be handed 
 window per trigger for free:
 
 ```lua
-sc_lib.set_persistent(output, { key = "granu_" .. id, args = {
+sc_lib.set(output, "granu_" .. id, {
     phraseStart = math.random() * 0.5,
     phraseEnd   = 0.6 + math.random() * 0.4,
     t_trig      = 1,
-}})
+})
 ```
 
 Action: move `makeDriver`/`makeParam` to a backup/examples file so the library has one story.

@@ -93,14 +93,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if #sustain > 0 then
             for _, idx in ipairs(sustain) do
                 local id = analysis:id(idx)
-                sc_lib.set_persistent(outputBundle, {
-                    key = "granu_" .. id,
-                    args = {
+                sc_lib.set(outputBundle, "granu_" .. id, {
                         trigRate = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001),
                         amp = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0),
                         rate = lib.scale(analysis:contour_area(idx), 0, 0.25, 10, 1.0),
                         -- (old reverb send ramp dropped: no send stage fits granubuf's 16 channels)
-                    }
                 })
                -- printc("green", "elapsed_contour " .. tostring(analysis:elapsed_contour(idx)))
             end

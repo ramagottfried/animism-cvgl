@@ -166,10 +166,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- One key toggling, rather than two: every digit but 0 is claimed for
         -- cue selection and would never arrive here.
         revMuted = not revMuted
-        sc_lib.set_persistent(outputBundle, {
-            node_id = sc_lib.node("convBFormat").id,
-            args = { amp = revMuted and 0.0 or 1.0 },
-        })
+        sc_lib.set(outputBundle, sc_lib.node("convBFormat").id, { amp = revMuted and 0.0 or 1.0 })
         printc("yellow", revMuted and "reverb MUTED (amp 0)" or "reverb on (amp 1)")
     end
 end

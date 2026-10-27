@@ -182,7 +182,7 @@ end
 ---
 --- Reported as `fn = "spawn"`, not `"chain"`, because the unset-param advisory
 --- below applies for the same reason it applies to a spawn: a chain stage is a
---- transient voice, spawned complete, with no later `set_persistent` to drive
+--- transient voice, spawned complete, with no later `set` to drive
 --- it. Only `spawn_persistent` is exempt.
 ---
 --- Same literal-only limitation as spawn_calls, and it bites harder here: a
@@ -329,7 +329,7 @@ local function fail(msg)
 end
 
 --- Advisory, not a failure. A phrase param can legitimately be left unset at
---- spawn and driven afterwards by `set_persistent`/`/n_set`, and this scan
+--- spawn and driven afterwards by `set`/`/n_set`, and this scan
 --- cannot see that happen -- so it reports rather than fails. The runtime
 --- warning in lib/sc.lua is the one that knows for certain.
 local function warn(msg)

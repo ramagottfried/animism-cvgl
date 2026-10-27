@@ -1,4 +1,4 @@
--- lib.sc.nodes: the node lifecycle -- spawn, spawn_persistent, set_persistent,
+-- lib.sc.nodes: the node lifecycle -- spawn, spawn_persistent, set,
 -- kill, release, order, spawnGroup, the `done` action names, and node() (a
 -- persistent node from the boot script's ~nodes). Loaded through the lib.sc
 -- facade; see lua-lib/lib/sc.lua.
@@ -20,7 +20,7 @@ local check_args = sc_args.check_args
 local check_silent_defaults = sc_args.check_silent_defaults
 local flatten_args = sc_args.flatten_args
 local node_defs = sc_args.node_defs
-local node_gated = sc_args.node_gated
+local fade_nodes = sc_args.fade_nodes
 local resolve_to = sc_sends.resolve_to
 
 --- Resolves spawn/spawn_persistent's before=/after=/group= params into the
@@ -105,7 +105,7 @@ function M.spawn(output, params)
     -- Node IDs are recycled. If this one used to belong to a persistent voice,
     -- drop the old association rather than letting it mislabel this synth.
     node_defs[node_id] = nil
-    node_gated[node_id] = nil
+    fade_nodes[node_id] = nil
 
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
@@ -216,7 +216,7 @@ function M.spawn_persistent(output, params)
     
     if not is_new then
         -- Already exists - just update it
-        M.set_persistent(output, { node_id = node_id, args = params.args })
+        M.set(output, node_id, params.args)
         printc("red", "[sc.lua] M.spawn_persistent error, synth already exists: " .. key .. " (ID: " .. node_id .. ")")
         -- printc("blue", "[sc.lua] spawn_persistent: updating existing node " .. key .. " (" .. node_id .. ")")
         return node_id, false
@@ -227,7 +227,7 @@ function M.spawn_persistent(output, params)
 
     -- Same as spawn, plus: persistentID(key, true) has already reserved the
     -- key, so release it. Otherwise the next call believes the synth exists
-    -- and quietly downgrades to set_persistent against a node that was never
+    -- and quietly downgrades to set against a node that was never
     -- created.
     --
     -- releaseNode matters more here than in spawn: a persistent node that never
@@ -241,17 +241,14 @@ function M.spawn_persistent(output, params)
     check_args(synth_def, final_args)
 
     -- No check_unset here, deliberately. "Spawn bare, then drive it with
-    -- set_persistent" is the whole point of a persistent voice, so an unset
+    -- set" is the whole point of a persistent voice, so an unset
     -- phrase param is normal on this path and warning about it would train you
     -- to ignore the warning on the transient path, where it is always right.
     -- Use `M.describe` when a persistent voice is the silent one.
 
-    -- Remembered so set_persistent, which only ever sees a key or a node ID,
+    -- Remembered so set, which only ever sees a key or a node ID,
     -- can be checked against the same SynthDef.
     node_defs[node_id] = synth_def
-    local gated = sc_args.has_gate(synth_def)
-    if gated == false then gated = tostring(synth_def) end
-    node_gated[node_id] = gated
 
     ---@type any[]
     local s_new_msg = { prefix("/s_new"), synth_def, node_id, add_action, target_id }
@@ -264,25 +261,25 @@ function M.spawn_persistent(output, params)
     return node_id, true
 end
 
---- Sets control parameters for a persistent node.
--- Can use explicit node_id or resolve by key/name (if C++ mapping exists).
--- @param output (userdata) MapOSC bundle
--- @param params (table) { key="blob_3", node_id=2000, args={...} }
+--- Sets control parameters on a running node: `set(output, "voice1", { freq = 440 })`
+--- by persistent key (a string), `set(output, 2000, { ... })` by node ID (a number).
+--- A keyed chain's key names its group, so the /n_set reaches every node in it
+--- (`set(output, key, { gate = 0 })` ends a chain's gated envelope).
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
----@param params SynthSetParams
+---@param key_or_id string|integer  persistent key, or node ID
+---@param args? table  control name -> value
 ---@return integer|nil node_id
-function M.set_persistent(output, params)
-    local node_id = params.node_id
-    local is_new = false
-    -- If no explicit ID, try to resolve by key or name
-    local key = params.key or params.name
-    if not node_id and key then
-        -- Returns id, is_new
-        node_id, is_new = sc:persistentID(key, false)
+function M.set(output, key_or_id, args)
+    local node_id, key
+    if type(key_or_id) == "number" then
+        node_id = key_or_id
+    elseif type(key_or_id) == "string" then
+        key = key_or_id
+        node_id = sc:persistentID(key, false)
     end
 
     if not node_id or node_id < 0 then
-        warn_unknown_key("set_persistent", key, node_id)
+        warn_unknown_key("set", key, node_id)
         return
     end
 
@@ -296,7 +293,7 @@ function M.set_persistent(output, params)
     -- a module reload) simply means no check, not a warning -- and a table arg
     -- is then a buffer, since array controls cannot be told apart.
     local def = node_defs[node_id]
-    local set_args, has_args, _, arrays = sc_args.resolve_args(output, node_id, params.args, nil, def)
+    local set_args, has_args, _, arrays = sc_args.resolve_args(output, node_id, args, nil, def)
     if def then check_args(def, set_args) end
 
     if has_args then
@@ -331,49 +328,46 @@ function M.kill(output, id)
         sc:clearPersistentID(id)
     end
     node_defs[node_id] = nil
-    node_gated[node_id] = nil
+    fade_nodes[node_id] = nil
     output:add(prefix("/n_free"), node_id)
 end
 
---- Releases a synth (sets gate=0).
--- The fade and the free belong to the synth: a gated envelope with a freeing
--- doneAction (sc_lib.done.freeGroup for a chain). If nothing in the node has a
--- `gate` control, gate 0 would reach nothing and the voice would play on with
--- its key still held, so release frees it outright (sc_lib.kill) and warns once
--- per def list. Unknown (no manifest, or a node not spawned by spawn_persistent or
--- chain): gate 0, as before.
+--- Releases a node: the framework ending for a chain made with `fade`.
+-- Sends ONE /n_set per linkFade node of that chain, addressed to the node ids
+-- (never the group): `fadeTime t fadeGate 0` (fadeTime only when given). The
+-- linkFade fades, then its doneAction 14 frees the group. Fade time: this `t`,
+-- else the last set(..., { fadeTime = x }), else the chain's `fade`, else 0 (a cut).
+-- release never sends `gate`; that is the user's, via set(output, key, { gate = 0 }).
+-- No linkFade recorded for the id (`fade = false`, an unkeyed chain without
+-- fade, a spawn_persistent synth, unknown): kill.
 -- @param output (userdata) MapOSC bundle
 -- @param id (int or string) Node ID or persistent key name
--- @param fadeTime (float, optional) Fade time in seconds (if synth has fadeTime arg)
+-- @param fadeTime (float, optional) Fade time in seconds
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
----@param fadeTime? number  seconds, if the synth has a fadeTime arg
-local warned_ungated = {}
+---@param fadeTime? number  seconds; overrides the preset fadeTime
 function M.release(output, id, fadeTime)
     if not id then return end
     local node_id = id
     if type(id) == "string" then
         node_id = sc:persistentID(id, false)
     end
-    local ungated = node_id and node_gated[node_id]
-    if type(ungated) == "string" then
-        if not warned_ungated[ungated] then
-            warned_ungated[ungated] = true
-            printc("yellow", "[sc.lua] release: '" .. tostring(id) .. "' (" .. ungated
-                .. ") has no `gate` control, so gate 0 would reach nothing -- freeing "
-                .. "it instead (no fade). For a released ending, add an envADSR with "
-                .. "gate = 1 and doneAction = sc_lib.done.freeGroup.")
-        end
+    local fades = node_id and fade_nodes[node_id]
+    if not fades then
         M.kill(output, id)
         return
     end
-    ---@type any[]
-    local msg = {prefix("/n_set"), node_id, "gate", 0}
-    if fadeTime then
-        table.insert(msg, "fadeTime")
-        table.insert(msg, fadeTime)
+    for _, fid in ipairs(fades) do
+        ---@type any[]
+        local msg = {prefix("/n_set"), fid}
+        if fadeTime then
+            table.insert(msg, "fadeTime")
+            table.insert(msg, fadeTime)
+        end
+        table.insert(msg, "fadeGate")
+        table.insert(msg, 0)
+        output:add(unpack(msg))
     end
-    output:add(unpack(msg))
 end
 
 --- Repositions an already-running node (/n_order). Complements
@@ -479,7 +473,7 @@ function M.spawnGroup(output, params)
     if not target_id then return nil end
 
     local group_id = params.node_id or sc:nextID("group")
-    sc_args.node_gated[group_id] = nil   -- recycled ID
+    sc_args.fade_nodes[group_id] = nil   -- recycled ID
     output:add(prefix("/g_new"), group_id, add_action, target_id)
     return group_id
 end

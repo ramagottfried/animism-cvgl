@@ -16,14 +16,14 @@
 --     chain{ key = r.key }              asks the engine for a node id under
 --                                       that key (sc:persistentID(key, true))
 --                                       and builds the chain's GROUP with it;
---     set_persistent{ key = r.key }     looks the id up and sends /n_set to
+--     set(output, r.key, args)          looks the id up and sends /n_set to
 --                                       the group, which reaches every stage;
 --     kill(output, r.key)               looks it up, frees the group, and drops
 --                                       the key client-side at once.
 --
 --   The engine drops the key on its own when scsynth reports /n_end -- a
 --   node that ended ITSELF (its driver's dur ran out, or its gate released) -- after which
---   `sc:persistentID(key, false)` is -1 and set_persistent warns "unknown
+--   `sc:persistentID(key, false)` is -1 and set warns "unknown
 --   key" every tick. That is why a held voice has no phraseDriver: there
 --   is no dur to run out, so the node lives exactly until `off` says so. The id
 --   chain returns is kept in `v.data.node` only for things that
@@ -45,7 +45,7 @@ return {
     -- Spawn with the score's values at the onset; from here on `hold` owns
     -- amp and lpFreq, so neither is baked as an envelope.
     on = function(v, r, tick)
-        -- A keyed CHAIN: the key names the group, so hold's set_persistent
+        -- A keyed CHAIN: the key names the group, so hold's set
         -- reaches noiseSynth through it and off's kill frees the render too.
         -- Both controls are plain, so there is no phrase stage and no driver: a held
         -- voice ends only when `off` frees the group.
@@ -67,7 +67,7 @@ return {
         local env = r.score:curve(r.inst, "env", tick.scoreTime)   -- 0..1 as drawn, nil off the stave
         local args = { amp = r.score:expression(r.inst, tick.scoreTime) }
         if env then args.lpFreq = 40 + 60 * env end  -- noiseSynth's lpFreq is MIDI
-        sc_lib.set_persistent(tick.output, { key = r.key, args = args })
+        sc_lib.set(tick.output, r.key, args)
     end,
 
     -- The member's end, or player:stop() (tick.source == "stop"). Free by

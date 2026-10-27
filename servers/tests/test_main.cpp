@@ -621,7 +621,7 @@ bool test_supercollider_pool()
 
   // --- static node IDs are released too -----------------------------------
   // The boot script's ~nodes uses fixed IDs outside the allocator range (2000,
-  // 2001, ...), and set_persistent against them is legitimate. onNodeEnd must
+  // 2001, ...), and set against them is legitimate. onNodeEnd must
   // release their slots despite the id-range guard.
   mgr.configurePool(4);
   for (int slot = 0; slot < 4; ++slot)

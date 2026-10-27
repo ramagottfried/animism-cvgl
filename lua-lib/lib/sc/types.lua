@@ -61,7 +61,7 @@
 
 ---@class SynthChainCfg
 ---@field key? string
----@field fade? number|false  seconds; keyed chains fade by default (0): every write outside the chain goes through a gated linkFade node, so sc_lib.release fades then frees. `false` opts out
+---@field fade? number|false  seconds; keyed chains fade by default (0): every write outside the chain goes through a linkFade node, so sc_lib.release (fadeGate 0) fades then frees; envelopes are ended with set(output, key, { gate = 0 }) and their own doneAction; set(..., { fadeTime = x }) presets the time and release's t overrides. `false` opts out
 ---@field stages (SynthStage|SynthChainBus)[]
 ---@field group? string|integer
 ---@field before? integer|string
@@ -81,13 +81,6 @@
 ---@field to? SynthBusName|string
 ---@field buffers? table
 ---@field mapped? table<string, true>  -- controls the caller maps after spawning (sc_lib.chain); not warned as unsent
---
---- The params table of set_persistent: a node by ID, or by persistent key / name.
----@class SynthSetParams
----@field key? string                  -- persistent key
----@field name? string                 -- alias for key
----@field node_id? integer
----@field args? table
 --
 --- The params table of spawnGroup (placement as for spawn).
 ---@class SynthGroupParams

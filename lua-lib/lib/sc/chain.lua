@@ -84,8 +84,8 @@ local function stage_can_end(stage, manifest)
 end
 
 -- A keyed chain can be killed, so it never plays forever; but sc_lib.release
--- needs a gated stage (or a linkFade) to release rather than hard-cut it. Warned
--- when nothing can fade or free it: `fade = false`, or nothing writes outside the
+-- needs a linkFade to fade it rather than hard-cut it. Warned (unless a stage can
+-- end the group itself via set(..., { gate = 0 })) when nothing can fade or free it: `fade = false`, or nothing writes outside the
 -- chain for a linkFade to carry. A def with no manifest entry stays silent.
 local function warn_keyed_leak(stages, manifest, fading)
     if fading then return end
@@ -1103,11 +1103,11 @@ end
 --         Copies into a `~sends` bus become `linkFade<W>` (fadeTime = fade); stages
 --         writing the same send directly share one extra pooled bus
 --         ("fade:<send>") and one linkFade<W> (W = widest writer), spawned last.
---         The chain counts as gated, so release sends gate 0 (fade, then free);
+--         release sends fadeGate 0 to each linkFade (fade, then free the group);
 --         release(output, key, t) overrides the time. `fade = false` opts out.
 --         Refused if the send map's link_fade_widths lacks a needed W.
 --    - key (string, optional): register the group under this persistent key,
---         as spawn_persistent does -- set_persistent / kill then address the
+--         as spawn_persistent does -- set / kill then address the
 --         whole chain. A key already running is refused.
 --    - group / before / after / action: where the chain's GROUP lands, exactly
 --         as on spawn. Defaults to the voice group.
@@ -1140,21 +1140,23 @@ end
 ---   unless you pass one.
 --- - `fade` (seconds or `false`, optional): keyed chains fade by default (0 s); `fade = t` sets the default
 ---   release time, `fade = false` opts out (no extra node or bus). An unkeyed chain fades only when given
----   a number. Every output the chain writes outside itself (a `~sends` bus) goes through a gated
+---   a number. Every output the chain writes outside itself (a `~sends` bus) goes through 
 ---   `linkFade<W>` node, so `sc_lib.release(output, key)` fades the chain out over `fade` seconds and
----   frees the group; `release(output, key, t)` overrides the time (0 is a hard cut, and may click).
+---   then frees the group; `release(output, key, t)` overrides the time (0 is a hard cut, and may
+---   click). `set(output, key, { fadeTime = x })` presets the time; release's `t` wins over it.
 ---   Cost is one node per send destination, plus one pooled bus when a stage writes the send directly
 ---   (stages writing the same send share it). It fades tails too -- for ring-out use a `freeWhenSilent`
 ---   stage instead. A stage with `args.out` is not faded.
---- - `key`: register the chain under a persistent key, so `set_persistent` / `kill` address the
+--- - `key`: register the chain under a persistent key, so `set` / `kill` address the
 ---   whole chain. A key already running is refused. An unkeyed chain with no stage able to free
 ---   the group warns once (it would play forever and hold its buses); so does a keyed chain with
 ---   `fade = false` and nothing that can fade or free it.
 ---
 --- **Ending a chain** -- nothing frees one automatically; pick an ending:
 --- - timed: a `phraseDriver` with loop 0 (default), or `envAR`, with `doneAction = sc_lib.done.freeGroup`
---- - released: `envADSR` with gate = 1 and doneAction = freeGroup, then `sc_lib.release(output, key)`
----   sends gate 0 to the group: it releases, then frees (needs a `key`)
+--- - released: `envADSR` with gate = 1 and doneAction = freeGroup, ended with
+---   `sc_lib.set(output, key, { gate = 0 })`: it releases, then frees (needs a `key`).
+---   `sc_lib.release(output, key)` only drives the `fade` linkFade nodes, never `gate`
 --- - sample end: `bufPlayer` with doneAction = freeGroup
 --- - silence: a `freeWhenSilent` stage (frees the group once its inlet is quiet for `time`; lets tails ring out)
 --- - hard: `sc_lib.kill(output, key)` (needs a `key`)
@@ -1324,7 +1326,7 @@ function M.chain(output, cfg)
     -- still before /g_new is written, because a pool that cannot serve this
     -- chain should cost nothing at all -- not a group the bundle then frees.
     -- A `key` makes the chain persistent the way spawn_persistent does: the
-    -- GROUP is what the key names, so set_persistent's /n_set reaches every
+    -- GROUP is what the key names, so set's /n_set reaches every
     -- stage (each ignores controls it lacks) and kill(key) frees them all.
     local group_id
     if cfg.key then
@@ -1393,12 +1395,12 @@ function M.chain(output, cfg)
     local ids = {}
     -- A copy stage adds one bus onto another: In.ar(in) -> Out.ar(out), unity.
     -- With `fade`, a copy into a ~sends bus is a linkFade<W> instead.
-    local faded = false
+    local fade_ids = {}   -- every linkFade this chain spawned, for sc_lib.release
     local function spawn_copy(c)
         local def, args = "linkCopy" .. c.width,
             { ["in"] = bus_of[c.src] + (c.src_off or 0), out = c.dst_bus or bus_of[c.dst] }
         if fade_time ~= nil and c.send then
-            def, faded = "linkFade" .. c.width, true
+            def = "linkFade" .. c.width
             args.fadeTime = fade_time
         end
         local id = sc_nodes.spawn(output, {
@@ -1412,6 +1414,8 @@ function M.chain(output, cfg)
                 .. " could not spawn -- freeing the chain.")
             output:add(prefix("/n_free"), group_id)
             release()
+        elseif def:sub(1, 8) == "linkFade" then
+            fade_ids[#fade_ids + 1] = id
         end
         return id
     end
@@ -1474,7 +1478,6 @@ function M.chain(output, cfg)
     -- One linkFade per send destination, after every stage so it follows all
     -- its writers.
     for _, d in ipairs(fade_dests) do
-        faded = true
         local fid = sc_nodes.spawn(output, {
             def    = "linkFade" .. d.w,
             args   = { ["in"] = bus_of[d.key], out = d.out, fadeTime = fade_time },
@@ -1488,22 +1491,11 @@ function M.chain(output, cfg)
             release()
             return nil
         end
+        fade_ids[#fade_ids + 1] = fid
     end
 
-    -- For sc_lib.release: true if any stage takes gate 0, the def list if none
-    -- can, unknown (absent) if any stage is missing from the manifest.
-    -- A chain that spawned a linkFade is gated by it: gate 0 fades and frees.
-    local gated, known, defs = faded, true, {}
-    for _, stage in ipairs(stages) do
-        if stage.bus == nil and not faded then
-            local g = sc_args.has_gate(stage.def)
-            if g then gated = true break end
-            if g == nil then known = false end
-            defs[#defs + 1] = tostring(stage.def)
-        end
-    end
-    if not gated then gated = known and table.concat(defs, ",") or nil end
-    sc_args.node_gated[group_id] = gated
+    -- release addresses these ids only; no entry means kill.
+    if #fade_ids > 0 then sc_args.fade_nodes[group_id] = fade_ids end
 
     return group_id, ids
 end

@@ -378,7 +378,7 @@ check("splicing collision: repeat warnings for the same key are suppressed", #wa
 printc = real_printc_splice
 
 -- ---------------------------------------------------------------------------
-print("\n=== spawn / set_persistent go through the same path ===")
+print("\n=== spawn / set go through the same path ===")
 -- ---------------------------------------------------------------------------
 
 sc = newPool()
@@ -420,24 +420,22 @@ sc_lib.spawn_persistent(outH, { key = "rev_send", def = "sineSlider",
 check("spawn_persistent targets the voice group too",
     outH:find("/s_new$").args[4], 1500)
 
--- set_persistent on a node that already owns its slots: still emits /n_set,
+-- set on a node that already owns its slots: still emits /n_set,
 -- because offset/scale are unconditional parts of a Param's expansion (its
 -- real value, not a buffer pointer) -- only the bufnums are the already-owned
 -- slots that get omitted.
 sc = newPool()
 local outA = newOut()
-sc_lib.set_persistent(outA, { node_id = 5001,
-    args = { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 } }) } })
-check("first set_persistent emits /n_set", outA:find("/n_set$") ~= nil, true)
+sc_lib.set(outA, 5001, { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 0, 1 } }) })
+check("first set emits /n_set", outA:find("/n_set$") ~= nil, true)
 
 local outB = newOut()
-sc_lib.set_persistent(outB, { node_id = 5001,
-    args = { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 1, 0 } }) } })
+sc_lib.set(outB, 5001, { ampEnv = sc_lib.param({ x = { 0, 1 }, y = { 1, 0 } }) })
 check("repeat update rewrites buffers", outB:setn_count(), 2)
 check("repeat update still resends offset/scale via /n_set", outB:find("/n_set$") ~= nil, true)
 
 local outC = newOut()
-sc_lib.set_persistent(outC, { node_id = 5001, args = { amp_offset = 0.5 } })
+sc_lib.set(outC, 5001, { amp_offset = 0.5 })
 check("scalar-only update still emits /n_set", outC:find("/n_set$") ~= nil, true)
 
 -- ---------------------------------------------------------------------------
@@ -475,7 +473,7 @@ check("scalar-only spawn still works", node2 ~= nil, true)
 check("scalar-only spawn emits /s_new", outE:find("/s_new$") ~= nil, true)
 
 -- spawn_persistent must release the key it reserved, or the next call believes
--- the synth exists and downgrades to set_persistent against a missing node.
+-- the synth exists and downgrades to set against a missing node.
 sc = deadPool()
 local outF = newOut()
 local pnode, isnew = sc_lib.spawn_persistent(outF, {
@@ -529,14 +527,14 @@ sc_lib.kill(outJ, "granu_ghost")
 check("kill on an unknown key emits no /n_free", outJ:find("/n_free$"), nil)
 
 local outK = newOut()
-local r = sc_lib.set_persistent(outK, { key = "granu_ghost", args = { amp = 1 } })
-check("set_persistent on an unknown key returns nil", r, nil)
-check("set_persistent on an unknown key emits no /n_set", outK:find("/n_set$"), nil)
+local r = sc_lib.set(outK, "granu_ghost", { amp = 1 })
+check("set on an unknown key returns nil", r, nil)
+check("set on an unknown key emits no /n_set", outK:find("/n_set$"), nil)
 
 -- The warning is per key, not per call -- these run inside per-contour loops at
 -- frame rate, and an unthrottled print buries everything else.
 local outL = newOut()
-for _ = 1, 5 do sc_lib.set_persistent(outL, { key = "granu_ghost", args = { amp = 1 } }) end
+for _ = 1, 5 do sc_lib.set(outL, "granu_ghost", { amp = 1 }) end
 check("repeat warnings for the same key are suppressed", outL:find("/n_set$"), nil)
 
 -- ---------------------------------------------------------------------------
@@ -592,7 +590,7 @@ sc_lib.spawn(newOut(), { def = "sineSlidr", args = { dur = 0.3 } })
 check("misspelled SynthDef warns", last_warning() ~= nil and
     last_warning():find("no SynthDef 'sineSlidr'") ~= nil, true)
 
--- set_persistent is given a key, never a def -- but spawn_persistent recorded
+-- set is given a key, never a def -- but spawn_persistent recorded
 -- which def that node is, so the update path is checked against the same synth.
 sc = newPool()
 sc.persistentID = function() return 5001, true end
@@ -601,14 +599,14 @@ sc_lib.spawn_persistent(newOut(), { key = "s1", def = "sineSlider", args = { dur
 check("spawn_persistent with valid args is quiet", #warnings, 0)
 
 sc.persistentID = function() return 5001, false end   -- now it exists
-sc_lib.set_persistent(newOut(), { key = "s1", args = { aOffset = 0.5 } })
-check("set_persistent catches a bad arg via the remembered def",
+sc_lib.set(newOut(), "s1", { aOffset = 0.5 })
+check("set catches a bad arg via the remembered def",
     last_warning() ~= nil and last_warning():find("no arg 'aOffset'") ~= nil, true)
 
 -- A node we never spawned (the static reverb, say) has no recorded def, and
 -- that must mean "no check", not a warning.
 warnings = {}
-sc_lib.set_persistent(newOut(), { node_id = 2000, args = { anything = 1 } })
+sc_lib.set(newOut(), 2000, { anything = 1 })
 check("unknown node_id is not warned about", #warnings, 0)
 
 -- Node IDs are recycled; a plain spawn onto a reused ID must drop the old def.
@@ -616,7 +614,7 @@ sc = newPool()
 sc.nextID = function() return 5001 end
 warnings = {}
 sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.1 } })
-sc_lib.set_persistent(newOut(), { node_id = 5001, args = { aOffset = 0.5 } })
+sc_lib.set(newOut(), 5001, { aOffset = 0.5 })
 check("a recycled node ID drops the stale def", #warnings, 0)
 
 -- ---------------------------------------------------------------------------
@@ -850,7 +848,7 @@ check("describe says the env is ignored",
     table.concat(warnings, "\n"):find("rate%s+constant 4000%s+%-%- env sent but IGNORED") ~= nil,
     true)
 
--- spawn_persistent is exempt: "spawn bare, then drive it with set_persistent"
+-- spawn_persistent is exempt: "spawn bare, then drive it with set"
 -- is the whole pattern there, so warning would be crying wolf.
 three_param_manifest()
 sc = newPool()
@@ -2064,11 +2062,11 @@ sc_lib.set_synth_controls({
 require("lib.sc.args").node_defs[5001] = "sawChord"
 sc = newPool()
 local outSP = newOut()
-sc_lib.set_persistent(outSP, { key = "chord", args = { intervals = { 0, 5, 7, 11 } } })
+sc_lib.set(outSP, "chord", { intervals = { 0, 5, 7, 11 } })
 local sp = setn_of(outSP)
-check("array: set_persistent emits /n_setn", sp ~= nil, true)
-check("array: set_persistent emits no /n_set for it", outSP:find("/n_set$"), nil)
-check("array: set_persistent count", sp and sp.args[3], 4)
+check("array: set emits /n_setn", sp ~= nil, true)
+check("array: set emits no /n_set for it", outSP:find("/n_set$"), nil)
+check("array: set count", sp and sp.args[3], 4)
 require("lib.sc.args").node_defs[5001] = nil
 
 printc = real_printc_arr

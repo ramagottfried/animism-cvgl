@@ -100,12 +100,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if #sustain > 0 then
             for _, idx in ipairs(sustain) do
                 local id = analysis:id(idx)
-                sc_lib.set_persistent(outputBundle, {
-                    key = "sine_" .. id,
-                    args = {
+                sc_lib.set(outputBundle, "sine_" .. id, {
                         freq = lib.scale(analysis:centroid_y(idx), 0, 1, 100, 1000),
                         amp  = 0.5 * lib.scale(analysis:centroid_x(idx), 0, 1, 0, 0.3),
-                    }
                 })
                 --printc("green", "note sustain id " .. tostring(id))
             end
