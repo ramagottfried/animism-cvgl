@@ -165,13 +165,16 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 
 ## 7. Decisions (settled 2026-10-30 unless marked open)
 
-1. **Buffer name = `<score>~<stave id>~<curve name>`**, e.g. `env-library~env-frame-2~env`, written by
+1. **Buffer name = `<page>~<stave id>~<curve name>`**, e.g. `env-library~env-frame-2~env`, written by
    the exporter as the WAV's file name and into the `lookup` as `buffer = "<name>"`, so Lua never
    builds it. Why each part: the curve `id` is not unique (all three tzara envs are `id = "env~"`); the
    same curve name recurs across a module's instances (`modules.env[1..3]`); the **stave id** already
    carries the number that separates them (`env-frame`, `env-frame-2`, `env-frame-3` — Illustrator's
-   dedup suffix, `svg_names.js:106`), and SVG ids are unique per document; the score prefix separates
-   two scores with the same stave id. Caveat: Illustrator assigns that suffix, so duplicating or
+   dedup suffix, `svg_names.js:106`), and SVG ids are unique per document; the page prefix separates
+   two scores, and two pages of one score, with the same stave id. `<page>` is the SVG's base name, so
+   for a one-page score it is the score name. (Amended 2026-10-30 during piece 1, approved: the rule
+   was `<score>~…`, but a multi-page score is several SVGs and its pages reuse stave ids —
+   `system-test_dynamics-01`/`-02` share seven.) Caveat: Illustrator assigns that suffix, so duplicating or
    renaming frames can move a number to a different frame; the name then follows the frame, and a
    running voice on that name hears the other frame's curve after the re-read.
    **A separate `SampleManager` instance for curves** (`~curves`, beside `~samps`, as `~irManager` is
