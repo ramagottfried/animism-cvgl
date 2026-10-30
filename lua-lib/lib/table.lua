@@ -153,11 +153,11 @@ end
 --- Creates an arithmetic sequence.
 ---@param from number The starting number of the sequence.
 ---@param to number The ending number of the sequence.
----@param step? number The increment between numbers. Defaults to 1.
+---@param step? number The increment between numbers. Defaults to 1, or -1 when `to` < `from`.
 ---@return number[] A new table containing the arithmetic sequence.
 function M.aseq(from, to, step)
     local ret = {}
-    for i = from, to, step or 1 do
+    for i = from, to, step or (to < from and -1 or 1) do
         table.insert(ret, i)
     end
     return ret
