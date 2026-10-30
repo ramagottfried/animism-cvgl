@@ -10,7 +10,7 @@
 > **Status: LANDED, 2026-08-15.** Everything in sections 1–5 is built and
 > tested (`tests/sc/test_chain.scd`, `servers/tests/test_main.cpp`'s
 > `test_supercollider_chain_buses`, the chain section of
-> `servers/tests/lua/test_sc_param.lua`). See **As built** at the end for the
+> `servers/tests/lua/test_sc_lib.lua`). See **As built** at the end for the
 > four places the implementation departs from what is written below, and why.
 
 Lets Lua assemble a chain of synths at spawn time (source -> distortion ->

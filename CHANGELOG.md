@@ -8,6 +8,21 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-30 — `lib.sc.param` is now `lib.sc.phrase`; `test_sc_param.lua` is `test_sc_lib.lua`
+
+A naming cleanup, no behavior change. The module holding `Phrase` (built by `sc_lib.phrase{...}`)
+was still named after its old `Param` name, and comments across `lib/sc/` called the object a
+`Param`. Now:
+
+- `lua-lib/lib/sc/param.lua` → `lua-lib/lib/sc/phrase.lua` (`require("lib.sc.phrase")`). The
+  public API is unchanged: cues go through `sc_lib.phrase` / `sc_lib.is_phrase`.
+- `servers/tests/lua/test_sc_param.lua` → `test_sc_lib.lua`. It covers all of `lib.sc` (phrases,
+  buffer pooling, chains), so it is named after the module, not after `Phrase`.
+- "Param" in comments now says `Phrase`. Lowercase "param" still means a def's
+  `<name>_offset/_scale/_xBuf/...` control family, which a `Phrase` fills.
+
+---
+
 ## 2026-10-30 — SC: a re-read curve reaches playing Bezier voices; `~curves` in the boot script
 
 Pieces 3 and 4 of `docs/score-curve-buffers-plan.md`:

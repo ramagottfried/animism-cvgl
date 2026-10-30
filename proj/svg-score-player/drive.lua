@@ -25,7 +25,7 @@ if a1 ~= nil and tonumber(a1) == nil then
 end
 
 -- ---------------------------------------------------------------------------
--- Engine stubs. Same shape as servers/tests/lua/test_sc_param.lua's.
+-- Engine stubs. Same shape as servers/tests/lua/test_sc_lib.lua's.
 -- ---------------------------------------------------------------------------
 
 function printc(_, msg) print("      " .. msg) end

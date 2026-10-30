@@ -10,7 +10,7 @@
 --   luajit servers/tests/lua/test_svgscore.lua
 --
 -- The engine globals (`sc`, `printc`) and the MapOSC bundle are stubbed, as
--- in test_sc_param.lua. The design is docs/score-to-sound.md.
+-- in test_sc_lib.lua. The design is docs/score-to-sound.md.
 --
 -- Exits non-zero if any assertion fails.
 

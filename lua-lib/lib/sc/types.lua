@@ -6,7 +6,7 @@
 
 ---@alias SynthTarget SynthBusName|SynthNodeName|string  -- `|string` keeps "stage.control", "stage.in2" and "k->name" legal
 
---- What sc_lib.phrase{...} returns (lib/sc/param.lua). Under the phrase def's
+--- What sc_lib.phrase{...} returns (lib/sc/phrase.lua). Under the phrase def's
 --- `val` it expands into val_offset/_scale/_xBuf/_yBuf; `extra` carries the
 --- spec's pass-through controls, which d.phrase lifts into the stage args.
 ---@class PhraseSpec

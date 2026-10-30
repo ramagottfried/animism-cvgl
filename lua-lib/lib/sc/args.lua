@@ -10,7 +10,7 @@
 local M = {}
 
 local sc_core = require("lib.sc.core")
-local sc_param = require("lib.sc.param")
+local sc_phrase = require("lib.sc.phrase")
 
 -- ===========================================================================
 -- Buffer pool
@@ -232,7 +232,7 @@ local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
 --- The suffixes PhraseLib's `phrase` gives a phrase param's base name. A family
 --- is recognised by _offset/_scale/_yBuf (see `phrase_params`), but all eight
 --- are reported by the family's own line, so all eight are consumed by it.
---- `Param` sends the first five; `_cBuf`/`_bezierBuf`/`_stepQueue` are the
+--- `Phrase` sends the first five; `_cBuf`/`_bezierBuf`/`_stepQueue` are the
 --- def's, reachable as plain args (docs/score-to-sound.md section 4.2).
 local FAMILY_SUFFIXES = { "_offset", "_scale", "_xBuf", "_yBuf", "_interp",
     "_cBuf", "_bezierBuf", "_stepQueue" }
@@ -424,7 +424,7 @@ function M.describe(def, args)
     -- from init before a bundle exists.
     local sent = {}
     for k, v in pairs(flatten_args(args)) do
-        if sc_param.is_phrase(v) then
+        if sc_phrase.is_phrase(v) then
             for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
         else
             sent[k] = v
@@ -462,8 +462,8 @@ function M.describe(def, args)
                 how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
             end
         elseif env then
-            -- A Param's envelope, or a raw array written straight into the yBuf slot.
-            local ys = (sc_param.is_phrase(env) and env.env and env.env.y) or (type(env) == "table" and env)
+            -- A Phrase's envelope, or a raw array written straight into the yBuf slot.
+            local ys = (sc_phrase.is_phrase(env) and env.env and env.env.y) or (type(env) == "table" and env)
             local lo, hi = nil, nil
             if ys and ys[1] then
                 lo, hi = ys[1], ys[1]
@@ -581,13 +581,13 @@ end
 --- claimed: after that the synth is already pointing at the right bufnum and
 --- rewriting the contents is enough. That is what makes a per-frame update of
 --- a plain buffer arg (`bufNum`, say) cost one /b_setn instead of a slot
---- plus an /n_set. A Param's offset/scale/interp are NOT buffer args -- they
---- are the param's own value, not a pointer -- so re-sending a Param always
+--- plus an /n_set. A Phrase's offset/scale/interp are NOT buffer args -- they
+--- are the param's own value, not a pointer -- so re-sending a Phrase always
 --- resends them via /n_set alongside any rewritten envelope buffers. This is
 --- deliberate, not something to "fix" by skipping unchanged values: it is a
 --- handful of floats on a control already going out that tick, both sides are
 --- lagged (`offsetLag`/`scaleLag`) so an unchanged value re-arriving is a
---- no-op sonically, and it is what makes a Param the single source of truth
+--- no-op sonically, and it is what makes a Phrase the single source of truth
 --- for a param's whole state -- no more split-brain between an envelope and a
 --- separately-tracked offset/scale that could silently disagree.
 ---
@@ -638,7 +638,7 @@ function M.resolve_args(output, node_id, args, target_map, def)
         return true
     end
 
-    -- A Param's xBuf/yBuf landing on a slot this node ALREADY owns is an
+    -- A Phrase's xBuf/yBuf landing on a slot this node ALREADY owns is an
     -- in-place rewrite under a running PhraseLookup, which re-reads the
     -- values live but caches the table's LENGTH -- so the same tick fires the
     -- def's shared `t_reload` (a .tr control, it resets itself), or a shorter
@@ -652,9 +652,9 @@ function M.resolve_args(output, node_id, args, target_map, def)
     local pooled = {}
 
     for k, v in pairs(flat) do
-        if sc_param.is_phrase(v) then
+        if sc_phrase.is_phrase(v) then
             -- offset/scale/interp are scalars; xBuf/yBuf (only present when
-            -- this Param has an envelope) are the pooled pair, into the same
+            -- this Phrase has an envelope) are the pooled pair, into the same
             -- bundle.
             for arg_name, data in pairs(v:expand(k)) do
                 if type(data) == "table" then

@@ -58,7 +58,7 @@ s.waitForBoot({
         // ------------------------------------------------------------------
         bus1 = { Bus.audio(s, 1) };
 
-        // x gets the lib.sc X_END sentinel (-1) appended -- lua-lib/lib/sc/param.lua:48.
+        // x gets the lib.sc X_END sentinel (-1) appended -- lua-lib/lib/sc/phrase.lua:48.
         mkCurve = { |xs, ys|
             var xb = Buffer.sendCollection(s, xs ++ [-1], 1);
             var yb = Buffer.sendCollection(s, ys, 1);

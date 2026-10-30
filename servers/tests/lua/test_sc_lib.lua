@@ -1,14 +1,14 @@
 -- The fixtures spawn made-up SynthDef names, which the generated SynthDefName
 -- alias (loaded by the root .luarc.json) rightly does not list.
 ---@diagnostic disable: assign-type-mismatch
--- File: servers/tests/lua/test_sc_param.lua
+-- File: servers/tests/lua/test_sc_lib.lua
 --
--- Standalone regression tests for lib.sc's Param (offset/scale + optional
+-- Standalone regression tests for lib.sc's Phrase (offset/scale + optional
 -- breakpoint envelope), sc_lib.phrase, and the single buffer-pooling choke
 -- point. Not wired into the C++ cvgl_tests binary -- run it directly from the
 -- repo root:
 --
---   luajit servers/tests/lua/test_sc_param.lua
+--   luajit servers/tests/lua/test_sc_lib.lua
 --
 -- The engine globals (`sc`, `printc`) and the MapOSC output bundle are stubbed,
 -- so this exercises the Lua logic only. What the SERVER does with the resulting
@@ -145,7 +145,7 @@ local depth = sc_lib.phrase({ offset = 500, scale = 50, x = { 0, 1 }, y = { 0, 1
 check("offset/scale alongside x/y override the envelope defaults: offset", depth.offset, 500)
 check("offset/scale alongside x/y override the envelope defaults: scale", depth.scale, 50)
 
--- 5. Passthrough, and an existing Param's raw .env handed back in (case 5).
+-- 5. Passthrough, and an existing Phrase's raw .env handed back in (case 5).
 check("param of a param is a no-op", sc_lib.phrase(e1) == e1, true)
 local rewrapped = sc_lib.phrase(e1.env)
 check("wrapping an existing .env behaves like case 4: x", arr(rewrapped.env.x), "0,0.5,1")
@@ -176,7 +176,7 @@ check("x is one longer than y", #ex.freq_xBuf == #ex.freq_yBuf + 1, true)
 local withInterp = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 }, interp = 0 })
 check("interp key present when given", withInterp:expand("a").a_interp, 0)
 
--- A constant Param (no envelope) still expands offset/scale, and nothing else.
+-- A constant Phrase (no envelope) still expands offset/scale, and nothing else.
 local constEx = sc_lib.phrase(10000):expand("downSamp")
 check("constant expands offset", constEx.downSamp_offset, 10000)
 check("constant expands scale", constEx.downSamp_scale, 0)
@@ -251,14 +251,14 @@ check("easing keeps endpoints", eased.env.y[1] .. "," .. eased.env.y[5], "0,1")
 check("reverse mirrors y",
     arr(sc_lib.phrase({ x = { 0, 0.5, 1 }, y = { 1, 2, 3 } }):reverse().env.y), "3,2,1")
 
--- resample/reverse on a Param with no envelope is a real misuse (resampling a
+-- resample/reverse on a Phrase with no envelope is a real misuse (resampling a
 -- constant) and must error clearly, not silently no-op.
 local resample_ok, resample_err = pcall(function() return sc_lib.phrase(10000):resample(5) end)
-check("resample on a constant Param errors", resample_ok, false)
+check("resample on a constant Phrase errors", resample_ok, false)
 check("resample error names the cause", tostring(resample_err):find("no envelope") ~= nil, true)
 
 local reverse_ok = pcall(function() return sc_lib.phrase({ offset = 1, scale = 0 }):reverse() end)
-check("reverse on a constant Param errors", reverse_ok, false)
+check("reverse on a constant Phrase errors", reverse_ok, false)
 
 -- ---------------------------------------------------------------------------
 print("\n=== pooling: one slot per (node, arg), rewritten in place ===")
@@ -285,7 +285,7 @@ local args2 = sc_lib.resolve_args(out2, 4001, {
 })
 check("re-update writes the buffers again", out2:setn_count(), 2)
 check("re-update claims no new slots", sc.claims, 2)
--- offset/scale are unconditional parts of a Param's expansion (they are the
+-- offset/scale are unconditional parts of a Phrase's expansion (they are the
 -- param's real value, not a buffer pointer), so they ARE resent every time;
 -- only the bufnums (already-owned slots) are omitted.
 check("re-update resends offset/scale, not new bufnums",
@@ -391,7 +391,7 @@ check("spawn_persistent targets the voice group too",
     outH:find("/s_new$").args[4], 1500)
 
 -- set on a node that already owns its slots: still emits /n_set,
--- because offset/scale are unconditional parts of a Param's expansion (its
+-- because offset/scale are unconditional parts of a Phrase's expansion (its
 -- real value, not a buffer pointer) -- only the bufnums are the already-owned
 -- slots that get omitted.
 sc = newPool()
@@ -796,9 +796,9 @@ check("the bufNum warning repeats only once", #warnings, 1)
 -- Pinning a param to a constant while leaving its env in place is a debugging
 -- technique, not a bug -- it is how you check whether the envelope was what you
 -- were hearing. It must not warn; describe states it as a fact instead.
--- offset/scale fold INTO the Param itself here (not sent as separate hand-
+-- offset/scale fold INTO the Phrase itself here (not sent as separate hand-
 -- written keys alongside it) -- that is the whole point of the merge: one
--- Param is the complete state for a param, not offset/scale plus an
+-- Phrase is the complete state for a param, not offset/scale plus an
 -- independently-sourced env that could disagree about which one wins.
 three_param_manifest()
 sc = newPool()
@@ -2235,4 +2235,4 @@ if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))
     os.exit(1)
 end
-print("all sc param/pool tests passed")
+print("all lib.sc tests passed")

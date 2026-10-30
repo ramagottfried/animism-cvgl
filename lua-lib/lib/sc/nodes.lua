@@ -285,7 +285,7 @@ function M.set(output, key_or_id, args)
 
     -- Same choke point as spawn. Buffer args reuse the slot this node already
     -- owns, so a per-frame update is one /b_setn with no new slot -- the synth
-    -- is already pointing at the right bufnum. A Param rewritten that way
+    -- is already pointing at the right bufnum. A Phrase rewritten that way
     -- does add `t_reload = 1` to the /n_set, so PhraseLookup re-reads the
     -- table's length (see resolve_args); a plain buffer arg sends no /n_set.
     -- The def is not passed in, but spawn_persistent recorded it against this

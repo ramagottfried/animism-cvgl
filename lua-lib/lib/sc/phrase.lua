@@ -1,4 +1,4 @@
--- lib.sc.param: Phrase (offset + scale x an optional breakpoint envelope), its
+-- lib.sc.phrase: Phrase (offset + scale x an optional breakpoint envelope), its
 -- constructor (sc_lib.phrase) and methods. Pure data -- it
 -- reads no other lib.sc submodule. Loaded through the lib.sc facade; see
 -- lua-lib/lib/sc.lua.

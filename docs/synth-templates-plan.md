@@ -14,7 +14,7 @@ controls (name, rate, channels, default) are **byte-for-byte identical** to the 
 baseline — the check this plan called the one that matters most, given it touches every file in the
 library. Plus 15 defs built clean from the real project config, `validateRenders`/`validateReaders`/
 `packNodes` green against it, `test/BodyWatcher_test.scd` 18/18, `audit_globals.py` green,
-`test_cue_args.lua` / `test_sc_param.lua` / `test_sequencer.lua` green. **Not yet run: the
+`test_cue_args.lua` / `test_sc_lib.lua` / `test_sequencer.lua` green. **Not yet run: the
 `tests/sc/` suite and a real `~bootServer.()`** — both need a server, and a live sclang session held
 port 57110 at the time.
 

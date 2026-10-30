@@ -20,7 +20,7 @@
 -- No state, so there is nothing to reset when a cue reloads (lib/sc.lua clears
 -- "lib.sc.defs" along with the other submodules, so an edit here is picked up).
 
-local param = require("lib.sc.param")
+local sc_phrase = require("lib.sc.phrase")
 
 -- Lifts `val`'s pass-through controls into a NEW args table. Explicit args win
 -- over a spec's extra (warned once per key); with the manifest available, a key
@@ -29,7 +29,7 @@ local param = require("lib.sc.param")
 local warned_conflicts = {}
 local function lift_phrase_extras(args)
     local p = args.val
-    if not (param.is_phrase(p) and p.extra) then return args end
+    if not (sc_phrase.is_phrase(p) and p.extra) then return args end
 
     local ctl = require("lib.sc.args").get_synth_controls()
     local spec = ctl and ctl.phrase
@@ -37,10 +37,10 @@ local function lift_phrase_extras(args)
     for k, v in pairs(args) do out[k] = v end
 
     for k, v in pairs(p.extra) do
-        if spec and (spec[k] == nil or param.CURVE_CONTROLS[k]) then
+        if spec and (spec[k] == nil or sc_phrase.CURVE_CONTROLS[k]) then
             local allowed = {}
             for name in pairs(spec) do
-                if not param.CURVE_CONTROLS[name] then allowed[#allowed + 1] = name end
+                if not sc_phrase.CURVE_CONTROLS[name] then allowed[#allowed + 1] = name end
             end
             table.sort(allowed)
             printc("red", "[sc.lua] d.phrase: '" .. tostring(k) .. "' is not a pass-through control of "
@@ -80,7 +80,7 @@ local defs = setmetatable({}, {
             t.name = stageName
             args = args or {}
             if name == "phrase" then
-                if param.is_phrase(args) then args = { val = args } end
+                if sc_phrase.is_phrase(args) then args = { val = args } end
                 args = lift_phrase_extras(args)
             end
             t.args = args

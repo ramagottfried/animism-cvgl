@@ -139,7 +139,7 @@ Two other suites are standalone and are **not** run by `cvgl_tests`:
 
 ```bash
 luajit servers/tests/lua/test_sequencer.lua   # lib.Sequencer
-luajit servers/tests/lua/test_sc_param.lua    # lib.sc Param/phrase + buffer pooling (stubs `sc`)
+luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
 ```

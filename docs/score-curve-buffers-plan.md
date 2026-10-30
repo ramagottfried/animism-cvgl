@@ -132,11 +132,11 @@ the app's receipt not yet checked by a name lookup). 5 next.
 4. **UGen (SC repo, `BezierCore.hpp`):** rebuild on a change of `mSndBufUpdates[bufnum].writes`, in
    addition to the existing conditions; keep `t_reload` (the `/b_setn` path still needs it). Rebuild
    against the pinned 3.14.1 tree.
-5. **`Phrase:expand` (`lib/sc/param.lua`):** `sc_lib.phrase{ curve = <name> }` resolves the name via
+5. **`Phrase:expand` (`lib/sc/phrase.lua`):** `sc_lib.phrase{ curve = <name> }` resolves the name via
    `sc:getSampleBufferIdByName` at spawn and emits `<prefix>_bezierBuf`. `CURVE_CONTROLS` already lists
    `val_bezierBuf`. An unknown name is refused loudly, never sampled as a fallback.
 6. **Reader window (SC repo, `phrase` body):** §7.4. Not needed for the first consumer.
-7. **Lua (`SvgScore`):** hands an instrument a curve name + window instead of a sampled Param.
+7. **Lua (`SvgScore`):** hands an instrument a curve name + window instead of a sampled Phrase.
 8. **Docs:** `score-to-sound.md` §2.3/§4.2, `CHANGELOG.md` (both repos), `ARCHITECTURE.md` §9, the
    boot-script example, svg-parse-to-data `REFERENCE.md`/`WORKFLOW.md`.
 

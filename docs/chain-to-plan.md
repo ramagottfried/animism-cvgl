@@ -145,7 +145,7 @@ Grep for anything still using the old keys:
 
 ## 6. Tests
 
-- `servers/tests/lua/test_sc_param.lua`: the chain sections start at about line 968 ("chains: one
+- `servers/tests/lua/test_sc_lib.lua`: the chain sections start at about line 968 ("chains: one
   group…") and about line 1175 ("chain map…"), plus the `to` / `~sends` section after them.
   Convert them, and add cases for:
   - fan-out to three stages: one bus, three `in`s;
@@ -158,8 +158,8 @@ Grep for anything still using the old keys:
   - a source with no `to`: no `out` set.
 - A stub test from the earlier session is at
   `/private/tmp/claude-900963072/-Users-rgottfri-Documents-SuperCollider/3795aa6e-7a9b-4990-aba1-e362476a786c/scratchpad/chain_test.lua`.
-  It may be gone; `test_sc_param.lua` is the permanent home, so add the cases there.
-- Run `luajit servers/tests/lua/test_sc_param.lua`, `test_sequencer.lua` and `test_cue_args.lua`.
+  It may be gone; `test_sc_lib.lua` is the permanent home, so add the cases there.
+- Run `luajit servers/tests/lua/test_sc_lib.lua`, `test_sequencer.lua` and `test_cue_args.lua`.
   - **`test_cue_args` already fails at HEAD** with 2 errors, "no SynthDef 'gainsHoa3'" in
     `sc-2.lua`/`sc-3.lua`. That is not a regression.
   - Any other failure is. **Check against HEAD with a `git worktree`, never `git stash`**: the

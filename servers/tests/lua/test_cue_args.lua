@@ -321,7 +321,7 @@ for _, proj in ipairs(projects) do
                                 for _, key in ipairs(keys) do
                                     sent[key] = true
                                     local base = key:match("^(.*)Env$")
-                                    -- A key with no "Env" suffix can still be a Param, sent
+                                    -- A key with no "Env" suffix can still be a Phrase, sent
                                     -- directly (`freq = sc_lib.phrase{...}`) -- Phrase:expand
                                     -- uses the key as-is when it has no "Env" to strip, so this
                                     -- needs the same offset/scale/xBuf/yBuf family check

@@ -2,7 +2,7 @@
 -- only a facade: the code lives in lib/sc/*.lua, one submodule per concern.
 --
 --   core   OSC prefix + message counter, group/key resolution, buffer helpers
---   param  Phrase (offset/scale/envelope), built by sc_lib.phrase{...}
+--   phrase Phrase (offset/scale/envelope), built by sc_lib.phrase{...}
 --   args   buffer pool, synth_controls manifest and checks, describe, resolve_args
 --   sends  the generated send map and `to =` resolution
 --   nodes  spawn, spawn_persistent, set, kill, release, order,
@@ -20,7 +20,7 @@ for _, name in ipairs({ "core", "param", "args", "sends", "nodes", "chain", "def
 end
 
 local core = require("lib.sc.core")
-local param = require("lib.sc.param")
+local sc_phrase = require("lib.sc.phrase")
 local args = require("lib.sc.args")
 local sends = require("lib.sc.sends")
 local nodes = require("lib.sc.nodes")
@@ -60,8 +60,8 @@ M.alloc_buffer = core.alloc_buffer
 M.sampleIds = core.sampleIds
 
 -- param
-M.is_phrase = param.is_phrase
-M.phrase = param.phrase
+M.is_phrase = sc_phrase.is_phrase
+M.phrase = sc_phrase.phrase
 
 -- args
 M.configure_pool = args.configure_pool
@@ -106,7 +106,7 @@ return M
     --    sc_lib.phrase{...}: it expands into the phrase def's val_offset/_scale/
     --    _xBuf/_yBuf controls, the x table closed with an end mark and both
     --    halves written into the same bundle. Do not hand-write the xBuf/yBuf
-    --    pair: see the notes above `Phrase` (lib/sc/param.lua) for what goes
+    --    pair: see the notes above `Phrase` (lib/sc/phrase.lua) for what goes
     --    wrong if the x table is left open or the two halves arrive separately.
     --    Controls of the phrase def itself (modDepth, loop, ...) can ride on the
     --    spec; d.phrase lifts them into the stage args.
