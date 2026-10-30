@@ -1,0 +1,243 @@
+# score-curve-buffers-plan.md — drawn curves reach the server as vectors, loaded once
+
+**Status (2026-10-30):** discussion, not cleared to implement. Replaces the approach sketched in
+`score-to-sound.md` §4.2 ("a bezier form for `sc_lib.phrase`"): instead of `sc_lib.phrase` carrying a
+sliced bezier through the pool, a score's curves are loaded onto the server **whole, from disk**,
+and each note **reads a window** of the curve it needs. 2026-10-30 settled the file format and the
+loader: **one float32 WAV per curve, loaded and kept current by a `SampleManager`, with names reaching
+Lua over the existing `/sampleMap`.** No C++ change. Decisions are §7; the window is provisional (§7.4)
+and one detail of §7.5 is open.
+
+Cross-repo: the exporter is `~/Documents/dev/svg-parse-to-data`; `SampleManager`, the `phrase` body
+and the `PhraseLookup`/`BezierCore` UGen code are `~/Documents/SuperCollider`; the reader is this
+repo's `lib/sc` and `lib/SvgScore.lua`.
+
+First consumer: `~/Documents/tzara-spaces-falling/seq-cue.lua`, which plays whole envelopes from
+`env-library.lua` (no window). Score notes reading a window come second.
+
+---
+
+## 1. Why — what the pool route ran into
+
+Today a drawn curve reaching a note is **sampled** (`SvgScore:sliceCurve`, `curveSamples` = 16) into
+an x/y `sc_lib.phrase`, because `Phrase:expand` has no bezier form. The obvious fix — emit
+`<prefix>_bezierBuf` through the pool — fails on facts read from source, not guessed:
+
+- **A pool slot cannot hold a bezier table at all.** `BezierCore.hpp` refuses a buffer whose frame
+  count is not a multiple of 9; a pool slot is 128 frames (128 % 9 = 2). `PhraseLookup` then falls
+  back to all-zero outputs, warned once in the sclang post window — nowhere a cue author looks.
+- **The bezier format has no end mark.** It reads `buf->samples / 9` segments, so a recycled slot
+  would play the previous occupant's segments too.
+- **An oversized table truncates silently.** `write_pool_arg` sends one `/b_setn`; scsynth clips
+  it at the buffer end with no report (`SC_MiscCmds.cpp`, `meth_b_setn`). This hole exists for x/y
+  tables over 127 points today.
+- **Any slot size is arbitrary.** Measured on the exports in hand: `env` curves 2–11 segments,
+  `xy` trajectories 16 and 128. A pool needs a ceiling and drawn curves have none.
+- **Lua cannot fill a buffer it allocates.** `/b_alloc` is asynchronous: the bundle runs in order,
+  but the alloc only *starts* there, and the new buffer is swapped in when its NRT stage returns. The
+  `/b_setn` behind it is synchronous and lands on the old buffer, so the new one reads zeros
+  (`sc/core.lua:216` already flags this). MapOSC cannot send blobs, so no completion message.
+- **Slicing has a risk of its own.** Splitting a segment whose handle leans past its anchor (an x
+  fold, svg-parse-to-data Row 2') could move part of it out from under the clamp.
+
+## 2. The shape
+
+**A score curve is compose-time data, so it never needs per-note transport.** Loaded from a file it
+sidesteps every item in §1: no size limit, exact-size buffers so the %9 check passes unchanged and no
+end mark is needed, one buffer per curve rather than one per spawn.
+
+**One mono float32 WAV per curve**, its samples the 9-float table as is (vector data in a float
+container, not resampled; float32 is bit-exact for what the server holds anyway). Frame count = 9 ×
+segments, which is exactly what `BezierCore` reads. One file per curve, because the UGen reads a whole
+buffer as the curve.
+
+**A `SampleManager` already does the loading and the naming.** It reads every audio file in a folder
+into an exact-size buffer (`Buffer.read`), names it after the file, and `shareSamples` sends
+name → bufnum as `/sampleMap` now and on every `/getBuffers`, into `SuperColliderManager`'s
+`bufferNameMap`, read by `sc:getSampleBufferIdByName`. A curves folder is one more instance of it in
+the boot script. What it lacks is §3.
+
+**Names resolve at spawn, not at `init`.** `getSampleBufferIdByName` is a C++ map lookup, so
+resolving per spawn is free, and it means a curve whose buffer arrives after the cue reloaded (§3) is
+picked up by the next spawn. An unknown name refuses that spawn loudly (it returns 0, the null
+buffer; never sent as a curve).
+
+**The split is by origin, not by size:**
+
+| | where it lives | why |
+|---|---|---|
+| curves on an exported score | `SampleManager`-loaded buffer, one per curve | fixed at export, any size |
+| curves built at runtime (`Sequencer:toXY`, a hand-written `sc_lib.phrase`, `r.expr`) | the pool, as today | made per note, small, x/y |
+
+**Notes read a window; nothing is sliced.** A note spanning stave phase 0.42–0.61 plays exactly that
+stretch of the whole-curve buffer, in the same normalized-duration space as `segEdges[]`, so
+`Lookup:slice`, the fold risk and per-note buffer traffic all go away. An overhang reads past 0 or 1
+and `PhraseLookup`'s loop-0 clamp holds the edge value, as `sliceCurve` does today. A whole envelope
+(the first consumer) is the window 0–1, i.e. no window.
+
+## 3. Live editing
+
+**The watchers that exist (inventoried 2026-10-30):**
+
+| watcher | watches | does |
+|---|---|---|
+| svg-parse-to-data `watch.js` (chokidar, `awaitWriteFinish` 300 ms) | `.svg` add/change, recursive | re-exports; `animism-dev --svg` runs it with `--notation=lua`: `<base>.json`, `<base>.lua`, `<base>-sequence.lua`, in that order (`export_all.js`) |
+| `LuaShowRunner` (efsw, recursive on `cue_directory`) | `.lua` **modified** only | whole cue reload; `.wav` and new files trigger nothing |
+| `~bodyWatcher` (SkipJack 0.1 s, content hash, `lib/BodyWatcher.scd`) | `synths/<body>.scd` named by `~synthDefs` only | rebuilds the def, rewrites `synth_controls.lua` |
+
+Nothing watches a folder of audio files, and `SampleManager` has no reload: re-adding a known name is
+a collision (prefixed or skipped), not a replace.
+
+**The loop:** edit the SVG → `watch.js` exports, **WAVs first** (temp file + rename each), then the
+`.lua` → efsw reloads the cue (as any export does today) and, independently, **a curves-folder
+watcher in sclang** sees the WAV change:
+
+- **changed file** → `buf.allocRead(path)` into the **same** `Buffer`: the bufnum, and so every name
+  lookup and every running reference, stays valid. `/b_allocRead` creates and fills in one async
+  command, so there is no moment of zeros.
+- **new file** → `add` it and re-send the map (`sendOSCMap`); the next spawn resolves it.
+- **removed file** → leave the buffer; a curve no longer exported is simply never named. Not freed.
+
+The watcher is `~bodyWatcher`'s mechanism generalized, not a new one: SkipJack polling at 0.1 s and
+a **content hash** (mtime's 1 s resolution is why BodyWatcher hashes, `BodyWatcher.scd:39-46`), over
+a folder's audio files instead of the `~synthDefs` body list.
+
+**The buffers are not the slow part.** An 11-segment curve is 396 bytes plus a 44-byte header, and a
+`/b_allocRead` of that is a small NRT read (not measured). The loop's latency is `watch.js`'s 300 ms
+`awaitWriteFinish` plus the export, which exist today.
+
+**Running voices.** A size change rebuilds `segEdges[]` on its own. A **same-size** edit with new
+segment durations does not, so a running loop=1 voice would keep stale edges with new control points.
+Fix in the UGen (§4.4): `/b_allocRead`'s Stage3 bumps `mWorld->mSndBufUpdates[bufnum].writes`
+(`SC_SequencedCommand.cpp`, checked in the pinned 3.14.1 tree), so `BezierStep` rebuilds on a change
+of that counter. `BezierCore.hpp` dismisses the counter only because `/b_setn` does not bump it, and
+this path never uses `/b_setn`. Then no `t_reload` and no node tracking: an edit reaches running
+voices within a block of the read landing.
+
+## 4. Pieces, in build order
+
+1. **Exporter (svg-parse-to-data):** in `exportAll`, before the `.lua`, write
+   `<base>-curves/<buffer name>.wav` per curve (name: §7.1 — not the curve `id`, which is not unique) with the existing `writeMonoFloatWav`
+   (`export_sc_buffers.js:27`), via temp + rename. The `lookup` keeps its `bezier` table (Lua-side
+   readout, `trace`, §5's checks; same run, cannot drift) and gains the curve's buffer **name**
+   (§7.1). Document in `REFERENCE.md`.
+2. **Curves-folder watcher (SC repo):** `SampleManager` gains in-place reload by name
+   (`allocRead` into the existing buffer) and a folder watch built on BodyWatcher's SkipJack + hash,
+   handling changed and new files as §3. Where the code lives is §7.2.
+3. **Boot script (project):** `~curves = SampleManager(~curvePath, server)` + `shareSamples` + start
+   its watch, beside `~samps`. tzara first; the example script documents it.
+4. **UGen (SC repo, `BezierCore.hpp`):** rebuild on a change of `mSndBufUpdates[bufnum].writes`, in
+   addition to the existing conditions; keep `t_reload` (the `/b_setn` path still needs it). Rebuild
+   against the pinned 3.14.1 tree.
+5. **`Phrase:expand` (`lib/sc/param.lua`):** `sc_lib.phrase{ curve = <name> }` resolves the name via
+   `sc:getSampleBufferIdByName` at spawn and emits `<prefix>_bezierBuf`. `CURVE_CONTROLS` already lists
+   `val_bezierBuf`. An unknown name is refused loudly, never sampled as a fallback.
+6. **Reader window (SC repo, `phrase` body):** §7.4. Not needed for the first consumer.
+7. **Lua (`SvgScore`):** hands an instrument a curve name + window instead of a sampled Param.
+8. **Docs:** `score-to-sound.md` §2.3/§4.2, `CHANGELOG.md` (both repos), `ARCHITECTURE.md` §9, the
+   boot-script example, svg-parse-to-data `REFERENCE.md`/`WORKFLOW.md`.
+
+Independent and worth doing either way: **`Phrase:expand` refuses a table longer than a pool slot**,
+naming the param and both sizes, instead of letting `/b_setn` truncate it silently.
+
+## 5. Verification
+
+- **No-server (node + Lua):** each exported WAV read back equals its `bezier` table exactly; reading
+  a window `[p0, p1]` at phase `u` equals the whole curve's `Lookup:at(p0 + u·(p1−p0))`.
+- **Server (`tests/sc/`):** known-answer section first (a straight-line bezier), then a WAV-loaded
+  curve read through `phrase`, recorded with `RecordBuf`, compared against Lua `Lookup` values at
+  1e-4. Then the live cases: overwrite a same-size WAV under a running loop=1 node and let the
+  watcher re-read it (new shape, no `t_reload`); add a new WAV (map re-sent, bufnum new). Assert
+  `s.serverRunning` beside each reading.
+- **By ear:** `seq-cue.lua`'s env against the current x/y version, while editing the SVG.
+
+## 6. Assumed, not yet checked
+
+- The `writes`-counter rebuild (§3) is read from source; §5's server file checks it.
+- `Buffer:allocRead` on a live buffer frees the old memory only after the swap, so a playing node
+  never reads freed memory. Standard scsynth behaviour; not tested here.
+- `#bezier == 9 * numSegments` in every export (seen on the 3 tzara envs and the fixture page).
+- **The name map after a server reboot with the app already running.** `shareSamples` sends
+  `/sampleMap` in `beforeNodes`, *before* `/sc/reset` (FrameworkBoot.scd:189), and `reset()` →
+  `clearAllNodes` clears `bufferNameMap`. It should heal: reset also clears `envBufIdMap`, which makes
+  `requestBufferMapIfUnmapped` re-send `/getBuffers` every 2 s, and that answer re-sends every shared
+  map. This affects samples today too; observe it once before relying on it.
+
+## 7. Decisions (settled 2026-10-30 unless marked open)
+
+1. **Buffer name = `<score>~<stave id>~<curve name>`**, e.g. `env-library~env-frame-2~env`, written by
+   the exporter as the WAV's file name and into the `lookup` as `buffer = "<name>"`, so Lua never
+   builds it. Why each part: the curve `id` is not unique (all three tzara envs are `id = "env~"`); the
+   same curve name recurs across a module's instances (`modules.env[1..3]`); the **stave id** already
+   carries the number that separates them (`env-frame`, `env-frame-2`, `env-frame-3` — Illustrator's
+   dedup suffix, `svg_names.js:106`), and SVG ids are unique per document; the score prefix separates
+   two scores with the same stave id. Caveat: Illustrator assigns that suffix, so duplicating or
+   renaming frames can move a number to a different frame; the name then follows the frame, and a
+   running voice on that name hears the other frame's curve after the re-read.
+   **A separate `SampleManager` instance for curves** (`~curves`, beside `~samps`, as `~irManager` is
+   beside it) — but a separate instance is not a separate name space in the app: every shared
+   manager writes into the one `bufferNameMap`. The prefix is what keeps them apart, and
+   **`shareSamples` refuses a name another shared manager already sent**, so a clash is loud (it is
+   silent today, samples included). No C++.
+2. **The watcher is `SampleManager.watch` / `.unwatch`, off by default**, started explicitly per
+   instance in the boot script. When on, it handles changed files (re-read in place) **and new
+   files** (add + re-send the map); a removed file is left loaded. The curves folder is written only
+   by the exporter, so adding new files is what that instance is for; a samples instance opts in or
+   not separately. Its poll/hash loop is written so it can later be shared with BodyWatcher, which is
+   not refactored now (it works and has tests).
+3. **`SampleManager(path, server, checkRates: false)`** for the curves instance; default `true`.
+4. **The window lives on the `phrase` body** (`winOffset`/`winScale` ahead of `PhraseLookup`;
+   defaults 0/1 change nothing). Provisional: to be tried by ear once built.
+5. **`sc_lib.phrase{ curve = <name>, window = { p0, p1 } }`**, resolved by `Phrase:expand` at
+   spawn. **Nobody computes `p0`/`p1` by hand**: `SvgScore:curveWindow(inst, name, t0, t1)` returns
+   that phrase for a note span, a drop-in for `SvgScore:sliceCurve` (same arguments, same nil when the
+   note misses the stave). The arithmetic is the one `sliceCurve` already does: `findCurve` gives the
+   stave's `c.t0` and `c.duration` in beats, and `p = (beat - c.t0) / c.duration` at the note's two
+   ends (`SvgScore.lua:464`). A whole envelope (`seq-cue.lua`) passes no window. Open: whether
+   `p0`/`p1` past 0..1 (a note overhanging its stave) are passed as is, relying on the loop-0 clamp,
+   or clamped in Lua — the clamp holds the edge value either way, but only the first keeps the
+   note's timing.
+
+## 8. What exists already (checked 2026-10-23 and 2026-10-30)
+
+- **`synths/phrase.scd`** has `val_bezierBuf`, which takes over from x/y when valid, and `t_reload`.
+  `maxSegments` is hardcoded at 256 in the body.
+- **`synths/phraseDriver.scd`** keeps its ramp separate from its window and ends at r = 1.
+- **`writeMonoFloatWav`** (`export_sc_buffers.js:27`): 44-byte header, IEEE float, mono. Its current
+  caller writes *resampled* curves; the writer is reusable, that data is not.
+- **`SampleManager` + `shareSamples` + `/sampleMap` + `getSampleBufferIdByName`**: §2.
+- **`~bodyWatcher`**: SkipJack + content hash, §3.
+
+## 9. Out of scope
+
+- **Glisses stay sampled.** The diatonic ladder (`score-to-sound.md` §2.3a) is nonlinear in the
+  values, so a loaded bezier would not make the pitch exact; that needs a second lookup stage.
+- **`xy` trajectories** (`score-to-sound.md` §4.3). Loadable the same way, but `phrase` runs
+  `PhraseLookup`, the `env` reading; a 2D reader is its own item.
+
+## 10. Decided against
+
+- **Bezier tables through the pool** (the original §4.2): §1. Still the right home for runtime
+  curves, which are x/y.
+- **Fixing the pool for beziers** — an end mark in the UGen, 144-frame slots, or slots sized for the
+  largest curve seen. Proposed again 2026-10-30 and rejected: any ceiling is arbitrary.
+- **MapOSC blob support** for `/b_alloc` + completion `/b_setn`: C++ transport work for data that
+  already exists as a file.
+- **Lua two-step** (`/b_alloc` in `init`, `/b_setn` on a later tick): correct only if the alloc wins.
+- **Lua loading the WAVs** (`/b_allocRead` from cue `init`, a path → bufnum cache in
+  `SuperColliderManager`, app-owned bufnums): proposed 2026-10-30, then dropped once `SampleManager`
+  and `/sampleMap` turned out to do the loading and naming already. It needed new C++ (an owner that
+  is not a node, a cache cleared on reset) for nothing the existing route lacks.
+- **A `.scd` or JSON sidecar**: `.scd` executes whatever it holds; both need a parser on the SC side.
+  WAV is pure data that `SampleManager` already reads.
+- **A fresh bufnum per edit**: needs a later `/b_free` of the old buffer, and nothing tracks its last
+  reader. Same `Buffer`, `allocRead`, plus the `writes` check (§3).
+- **Resolving curve names at `init`**: a curve new since the last reload arrives after `init`
+  (§3); resolving per spawn costs a map lookup and has no such gap.
+- **`allocBuffer` per spawn for long curves** — the `/b_alloc`-then-`/b_setn` race again.
+- **Sampling down to x/y when a curve does not fit**: silently changes exact playback to sampled.
+- **A size threshold choosing pool or disk**: two paths for one kind of data. Split by origin (§2).
+- **Slicing (`Lookup:slice`, de Casteljau)** for score curves: the window does the same exactly.
+- **Resampled WAV (`export_sc_buffers.js`'s current data)**: rasterizes the curve. (The vector WAV
+  above is the same container with exact data.)
+- **A PhraseLib driver-gate fix**: found unnecessary; `phraseDriver` already ends on its window.
