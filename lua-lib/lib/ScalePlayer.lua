@@ -77,8 +77,9 @@ Maps a scale degree `step` to a MIDI note based on a given `scale` and `baseMIDI
 @param args (table): a tabel with `{ step, scale, baseMIDI }`, where step is an integer or table of integers
 @return (number): a table with `{ midi = <number or table of numbers> }`
 --]]
----@param args ScalePlayerStepOpts  `step` is an integer or a table of integers
----@return ScalePlayerStepResult
+---@generic T: integer|integer[]
+---@param args { step: T, scale?: number[], baseMIDI?: number }  `step` is an integer or a table of integers
+---@return { midi: T }  MIDI note(s), same shape as `step`
 function ScalePlayer.scaleStep(args)
 
     local step = args.step
