@@ -585,7 +585,7 @@ Rules when writing cue code:
   `:reverse()` — anything richer belongs in `lib.Sequencer`. See `docs/phrase-param-design.md`.
   A score's exported curve is `sc_lib.phrase{ curve = "<page>~<stave>~<name>" }` instead: a Bezier
   buffer the boot script's `~curves` loaded, resolved by name at spawn to `<prefix>_bezierBuf`; an
-  unknown name refuses the spawn. `docs/score-curve-buffers-plan.md`.
+  unknown name refuses a spawn, and in a chain is a dangling connection (that curve dropped, the rest built). `docs/score-curve-buffers-plan.md`.
 - **Never pass `group = 1`.** `spawn`/`spawn_persistent` default to `sc:voiceGroup()`; group 1
   holds the boot script's persistent fx and is not the app's to clear. `group` also takes a name
   from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...), resolved through

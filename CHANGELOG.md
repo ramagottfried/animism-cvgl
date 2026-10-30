@@ -23,9 +23,12 @@ d.phrase("env", sc_lib.phrase{ curve = "env-library~env-frame~env", offset = 200
   `<prefix>_bezierBuf`, the bufnum looked up by `sc:getSampleBufferIdByName` **at spawn**, so a
   curve that arrives after the cue loaded is picked up by the next spawn. Nothing is pooled and
   no `/b_setn` is sent.
-- An unknown name is refused: a red line naming the curve, and the spawn (or the whole chain)
-  is not sent, its node ID handed back. Never sampled as a fallback. `Phrase:expand` called
-  directly throws instead; `Phrase:resolveCurve(base)` returns the bufnum or `nil, why`.
+- An unknown name refuses a plain spawn: a red line naming the curve, nothing sent, its node ID
+  handed back. In a `sc_lib.chain` it is a dangling connection like a `to` that points at nothing:
+  one yellow line, that curve dropped (the stage spawns without it and holds at its offset), the
+  rest of the chain built. Never sampled as a fallback. `Phrase:expand` called directly throws;
+  `Phrase:resolveCurve(base)` returns the bufnum or `nil, why`, and `Phrase:withoutCurve()` is the
+  copy a chain plays instead.
 - `curve` with x/y points, a non-string or an empty name throws at construction; `resample` and
   `reverse` throw on a curve, whose shape is its buffer.
 - `sc_lib.describe` lists it as `curve '<name>' (buf N)`, or `NOT LOADED` (counted as a problem),

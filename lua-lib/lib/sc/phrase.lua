@@ -305,6 +305,20 @@ function Phrase:resolveCurve(base)
         tostring(base), self.curve)
 end
 
+--- A copy of this curve phrase with the curve removed: offset, scale, interp
+--- and extras kept, so it reads the null buffer and holds at its offset. What
+--- sc_lib.chain plays in place of a curve that is not loaded (a dropped
+--- connection, like a dangling `to`).
+--- @return PhraseSpec
+function Phrase:withoutCurve()
+    return setmetatable({
+        offset = self.offset,
+        scale = self.scale,
+        interp = self.interp,
+        extra = copy_extra(self.extra),
+    }, Phrase)
+end
+
 --- Expands into the five real synth argument names PhraseLib expects. `extra`
 --- is not emitted: those are plain controls, not prefixed ones (d.phrase lifts them).
 --- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_xBuf/

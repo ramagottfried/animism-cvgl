@@ -18,6 +18,7 @@
 ---@field extra? table<string, number>  -- pass-through phrase-def controls (modDepth, loop, ...); not emitted by expand
 ---@field resample fun(self: PhraseSpec, n?: integer, ease?: EasingFn): PhraseSpec
 ---@field reverse fun(self: PhraseSpec): PhraseSpec
+---@field withoutCurve fun(self: PhraseSpec): PhraseSpec  -- the same phrase holding at its offset
 ---@field resolveCurve fun(self: PhraseSpec, base: string): integer|nil, string|nil  -- bufnum, or nil and why
 ---@field expand fun(self: PhraseSpec, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
 

@@ -2337,6 +2337,49 @@ do
         :find("curve sent but IGNORED") ~= nil, true)
 
     sc_lib.set_synth_controls(nil)
+
+    -- In a chain an unloaded curve is a dangling connection, like a `to` that
+    -- points at nothing: warned yellow once, that curve dropped (the stage holds
+    -- at its offset), the rest of the chain built. Plain spawn still refuses.
+    local colors = {}
+    printc = function(col, msg) colors[#colors + 1] = col; curve_warn[#curve_warn + 1] = msg end
+    local function curve_chain(names, stage_args)
+        sc = curvePool(names)
+        local p = chainPool()
+        sc.nextID = p.nextID
+        curve_warn, colors = {}, {}
+        local o = newOut()
+        local g = sc_lib.chain(o, { stages = {
+            { def = "phrase", args = stage_args, to = "src.freq" },
+            { name = "src", def = "saw" },
+        } })
+        return g, msgs_of(o, "/s_new$"), o
+    end
+
+    local held = sc_lib.phrase{ curve = "page~stave~env", offset = 220 }
+    local g, snews = curve_chain({}, { val = held })
+    check("chain: an unloaded curve still builds the chain", g ~= nil, true)
+    check("...warning yellow first", colors[1], "yellow")
+    check("...saying the curve is dropped", (curve_warn[1] or ""):find(
+        "no curve buffer named 'page~stave~env'.*That curve is dropped") ~= nil, true)
+    check("...both stages spawn", #snews, 2)
+    check("...the phrase stage sends no bezierBuf", arg_of(snews[1], "val_bezierBuf"), nil)
+    check("...and holds at its offset", arg_of(snews[1], "val_offset"), 220)
+    check("...the caller's phrase keeps its curve", held.curve, "page~stave~env")
+
+    local sub = { val = held }
+    g, snews = curve_chain({}, { sub })
+    check("chain: a curve in a spliced sub-table is dropped too",
+        g ~= nil and arg_of(snews[1], "val_bezierBuf") == nil, true)
+    check("...without editing the caller's sub-table", sub.val, held)
+
+    curve_chain({}, { val = held })
+    check("chain: the dropped-curve warning prints once", #curve_warn, 0)
+
+    g, snews = curve_chain({ ["page~stave~env"] = 310 }, { val = held })
+    check("chain: a loaded curve reaches its stage", arg_of(snews[1], "val_bezierBuf"), 310)
+    check("...with no warning", #colors, 0)
+
     printc = pc
 end
 
