@@ -5,6 +5,7 @@
 #   animism-dev ~/Documents/tzara-spaces-falling # a project folder anywhere on disk
 #   animism-dev .                                # the current folder
 #   animism-dev --cpp svg-score-player          # engine (C++) work with that project at hand
+#   animism-dev --svg .                          # + an SVG watcher beside the app strip
 #
 # The argument resolves like launch_animism.sh's: a bare name is proj/<name>, an
 # argument containing '/' (or naming an existing folder) is a path. One session per
@@ -28,17 +29,28 @@
 # CLAUDE.md), with the project in nvim's second tab (tcd'd there, own Neotree). The session is
 # <name>-cpp, so it can be open beside the project one. Every pane has $ANIMISM_PROJ set, so the
 # strip runs `cmake --build build -j && ./launch_animism.sh "$ANIMISM_PROJ"`.
+#
+# --svg splits the app strip and runs svg-parse-to-data's watch.js on the project folder there:
+# exporting an SVG from Illustrator re-exports that score (export_all.js: .json + .lua) next to it.
+# Only at session creation -- reattaching to an existing session ignores it. The repo is found
+# at $SVG_PARSE_DIR, default ~/Documents/dev/svg-parse-to-data.
 
 ANIMISM_DIR="$( cd "$( dirname "$(readlink -f "${BASH_SOURCE[0]}")" )/.." && pwd )"
 
 CPP=0
-if [ "$1" = "--cpp" ]; then
-    CPP=1
+SVG=0
+while [[ "$1" == --* ]]; do
+    case "$1" in
+        --cpp) CPP=1 ;;
+        --svg) SVG=1 ;;
+        *) echo "Unknown flag: $1"; exit 1 ;;
+    esac
     shift
-fi
+done
+SVG_PARSE_DIR="${SVG_PARSE_DIR:-$HOME/Documents/dev/svg-parse-to-data}"
 
 if [ $# -ne 1 ]; then
-    echo "Usage: $(basename "$0") [--cpp] <project-name|folder>"
+    echo "Usage: $(basename "$0") [--cpp] [--svg] <project-name|folder>"
     echo "Projects in proj/:"
     ls "$ANIMISM_DIR/proj"
     exit 1
@@ -82,6 +94,12 @@ if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
 
     # Under nvim: app launcher
     APP_PANE=$(tmux split-window -v -t "$NVIM_PANE" -c "$ANIMISM_DIR" -l 15% -P -F '#{pane_id}')
+
+    # --svg: right half of the strip re-exports SVG scores on save
+    if [ $SVG = 1 ]; then
+        SVG_PANE=$(tmux split-window -h -t "$APP_PANE" -c "$PROJ_DIR" -l 50% -P -F '#{pane_id}')
+        tmux send-keys -t "$SVG_PANE" "node $(printf %q "$SVG_PARSE_DIR/watch.js") . --notation=lua" C-m
+    fi
 
     # Tell the Ctrl+b a / Ctrl+b t toggles which panes are the strip and the side pane
     tmux set-option -w -t "=$SESSION:main" @strip "$APP_PANE"
