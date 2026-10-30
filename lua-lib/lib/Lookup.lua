@@ -19,7 +19,7 @@
 --   * WRAP RANGE ASYMMETRY, and it is intentional, not a bug: XY loop mode
 --     wraps `phase` into `[0, maxPhase)` where `maxPhase = x[len]` -- real
 --     units, whatever `x` is measured in. Bezier loop mode wraps into
---     `[0, 1)` because its cum-duration table is normalized to sum to 1.
+--     `[0, 1)` because its segment-edge table is normalized to sum to 1.
 --     `delta` follows the same split: an XY `delta` is a real span in
 --     `x`'s units, a Bezier `delta` is a duration *ratio*.
 --   * LUA IS DOUBLE-PRECISION throughout; the UGen is float32. Ported
@@ -32,7 +32,7 @@
 --     per-destination-point one.
 --   * `x`/`y`/`c` are re-read LIVE on every `at()` call -- mutating
 --     `lk.x` in place takes effect on the very next call, mirroring how
---     the UGen re-reads `buf->data` every sample. The Bezier cum table is
+--     the UGen re-reads `buf->data` every sample. The Bezier segment-edge table is
 --     the one exception: it is cached, and only rebuilt by `new`/`set`/
 --     `reload` -- never by `at()` -- because it is a normalized prefix
 --     sum, not a plain re-read. This asymmetry is the UGen's own and is
@@ -146,7 +146,7 @@ function Lookup:new(opts)
     self._bezierSeg = nil
     self._bezierFirst = true
     self._bezierLastT = 0
-    self._cum = nil
+    self._segEdges = nil
     self._numSegments = 0
     self._result = { y = 0, x = nil, relPhase = 0, stepIndex = 0, delta = 0, mode = "none", crossed = nil }
     self._crossed = {} -- reused burst-mode scratch, like _result
@@ -156,7 +156,7 @@ function Lookup:new(opts)
 end
 
 --- Merge `opts` into this Lookup in place (mirrors `Cursor:set`), then
---- re-validate and rebuild the Bezier cum table. Does NOT re-arm warnings
+--- re-validate and rebuild the Bezier segment-edge table. Does NOT re-arm warnings
 --- that already fired -- use `:reload()` for that.
 ---
 --- Options: `x`, `y` (breakpoint arrays, 1-based, #x may differ from #y --
@@ -183,7 +183,7 @@ function Lookup:set(opts)
     return self
 end
 
---- Mirrors the UGen's `t_reload`: re-validate, rebuild the Bezier cum
+--- Mirrors the UGen's `t_reload`: re-validate, rebuild the Bezier segment-edge
 --- table, and re-arm every warning so a condition that already printed
 --- once can print again.
 ---@return Lookup self
@@ -371,7 +371,7 @@ function Lookup:crossings(i)
 end
 
 -- ===========================================================================
--- Bezier: cum-duration table (cached; rebuilt only by new/set/reload)
+-- Bezier: segment-edge table (cached; rebuilt only by new/set/reload)
 -- ===========================================================================
 
 --- Port of BS_RebuildTable (BezierCore.hpp:89-126): a normalized prefix sum
@@ -383,7 +383,7 @@ function Lookup:_buildCum()
     self._bezierSeg = nil
 
     if type(self.bezier) ~= "table" then
-        self._cum = nil
+        self._segEdges = nil
         self._numSegments = 0
         return
     end
@@ -401,27 +401,27 @@ function Lookup:_buildCum()
         sum = sum + buf[s * 9 + 1]
     end
 
-    local cum = { [1] = 0.0 }
+    local segEdges = { [1] = 0.0 }
     if sum <= 0.0 then
         if numSeg > 0 then
             self:_warn("bezierZeroSum",
                 "Lookup:_buildCum: segment durations sum to 0 -- using equal ratios")
         end
         for s = 0, numSeg - 1 do
-            cum[s + 2] = (s + 1) / numSeg
+            segEdges[s + 2] = (s + 1) / numSeg
         end
     else
         local acc = 0.0
         for s = 0, numSeg - 1 do
             acc = acc + buf[s * 9 + 1]
-            cum[s + 2] = acc / sum
+            segEdges[s + 2] = acc / sum
         end
         if numSeg > 0 then
-            cum[numSeg + 1] = 1.0 -- guard fp rounding so the last edge is exactly 1
+            segEdges[numSeg + 1] = 1.0 -- guard fp rounding so the last edge is exactly 1
         end
     end
 
-    self._cum = cum
+    self._segEdges = segEdges
     self._numSegments = numSeg
 end
 
@@ -512,10 +512,10 @@ end
 ---@return number val, number relPhase, number stepIndex, number delta, number|nil x
 function Lookup:_bezierStep(phaseVal)
     local numSeg = self._numSegments or 0
-    if numSeg == 0 or self._cum == nil then
+    if numSeg == 0 or self._segEdges == nil then
         return 0, 0, 0, 0, nil
     end
-    local cum = self._cum
+    local segEdges = self._segEdges
 
     -- 1. Read phase, wrap/clamp.
     local phase
@@ -528,11 +528,11 @@ function Lookup:_bezierStep(phaseVal)
     -- 2. Segment selection: cached index first, else binary search the
     -- prefix sum.
     local i = self._bezierSeg
-    if i == nil or i < 1 or i > numSeg or phase < cum[i] or phase >= cum[i + 1] then
+    if i == nil or i < 1 or i > numSeg or phase < segEdges[i] or phase >= segEdges[i + 1] then
         local lo, hi = 1, numSeg + 1
         while lo < hi - 1 do
             local mid = math.floor((lo + hi) / 2)
-            if cum[mid] <= phase then lo = mid else hi = mid end
+            if segEdges[mid] <= phase then lo = mid else hi = mid end
         end
         i = lo
     end
@@ -542,7 +542,7 @@ function Lookup:_bezierStep(phaseVal)
     self._bezierSeg = i
 
     -- 3. Local phase u, guarding a zero-width segment.
-    local loC, hiC = cum[i], cum[i + 1]
+    local loC, hiC = segEdges[i], segEdges[i + 1]
     local width = hiC - loC
     local u = (width > 0) and clip((phase - loC) / width, 0, 1) or 0
 
@@ -563,7 +563,7 @@ function Lookup:_bezierStep(phaseVal)
     local by = 3 * (y0 - 2 * y1 + y2)
     local ay = -y0 + 3 * y1 - 3 * y2 + y3
 
-    local delta = cum[i + 1] - cum[i]
+    local delta = segEdges[i + 1] - segEdges[i]
 
     if self.path_mode == "xy" then
         -- BezierXY_next: t IS the driving clock. No solve, so the
