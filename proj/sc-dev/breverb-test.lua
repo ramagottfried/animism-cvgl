@@ -62,11 +62,11 @@ local function burst(output, azim, dry, wet)
         d.phraseDriver("drv", { dur = 2.5 }, { to = { "ampP", "henonP", "lpP" } }),
         -- short attack, long decay: the tail is the thing being
         -- listened to, so the source must get out of its way
-        d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} } }, { to = "src.amp" }),
+        d.phrase("ampP", sc_lib.phrase{ x = {0.0, 0.02, 0.35}, y = {0.0, scale, 0.0} }, { to = "src.amp" }),
         -- MIDI notes; henonFreq is Hz, hence the mtof stage
-        d.phrase("henonP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {90.0, 60.0} } }, { to = "henonMtof" }),
+        d.phrase("henonP", sc_lib.phrase{ x = {0.0, 1.0}, y = {90.0, 60.0} }, { to = "henonMtof" }),
         d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
-        d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {110.0, 70.0} } }, { to = "src.lpFreq" }),
+        d.phrase("lpP", sc_lib.phrase{ x = {0.0, 1.0}, y = {110.0, 70.0} }, { to = "src.lpFreq" }),
         d.noiseSynth("src", {
             downSamp = 12000,
         }, { to = srcTo }),
@@ -121,12 +121,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- wet only, so no ambi render and the source amp is left alone.
         local ev = { stages = {
             d.phraseDriver("drv", { dur = 8.0 }, { to = { "panP", "ampP" } }),
-            d.phrase("panP", {
-                val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 360.0} },
-            }, { to = "enc1.pos" }),
-            d.phrase("ampP", {
-                val = sc_lib.param{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} },
-            }, { to = "src.amp" }),
+            d.phrase("panP", sc_lib.phrase{ x = {0.0, 1.0}, y = {0.0, 360.0} }, { to = "enc1.pos" }),
+            d.phrase("ampP", sc_lib.phrase{ x = {0.0, 0.05, 0.9, 1.0}, y = {0.0, 1.0, 1.0, 0.0} }, { to = "src.amp" }),
             d.noiseSynth("src", {
                 henonFreq = 830.61,  -- was MIDI 80
                 lpFreq = 100.0,
@@ -146,8 +142,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- prefix) straight off "src" (src.to = "wet"); no dry render, so wet only.
         local ev = { stages = {
             d.phraseDriver("drv", { dur = 4.0 }, { to = { "posP", "panP" } }),
-            d.phrase("posP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 1.0} } }, { to = "src.pos" }),
-            d.phrase("panP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {0.0, 270.0} } }, { to = "pan.pos" }),
+            d.phrase("posP", sc_lib.phrase{ x = {0.0, 1.0}, y = {0.0, 1.0} }, { to = "src.pos" }),
+            d.phrase("panP", sc_lib.phrase{ x = {0.0, 1.0}, y = {0.0, 270.0} }, { to = "pan.pos" }),
             d.renderHoa3("pan", { gainsMode = 1 }, { to = "src" }),
             d.granubuf("src", {
                 trigRate = 0.02,

@@ -21,7 +21,7 @@ any not-yet-migrated code that assumed full snake_case.
 > **2026-09-19:** the buffer pair is now `<base>_xBuf` / `<base>_yBuf`, the names
 > `~phraseLib.phrase` gives them since it moved onto the `PhraseLookup` UGen (SC repo
 > `aa2c338`), and the def carries `_cBuf`, `_bezierBuf`, `_stepQueue` per param plus one
-> shared `t_reload`. `Param:expand` sends the first five. The shape below is otherwise as
+> shared `t_reload`. `Phrase:expand` sends the first five. The shape below is otherwise as
 > built; see `CHANGELOG.md` 2026-09-19.
 
 ## Three renames
@@ -58,7 +58,7 @@ reimplementing.
 x/y breakpoint pair. Retire it — fold its array and its `resample`/`reverse`
 methods into `Param.env`, so there is one class, not two, and one dispatch
 branch in `resolve_args`, not two. `M.env(...)` and `M.is_env(...)` are
-removed; every call site becomes `M.param(...)` / `M.is_param(...)`.
+removed; every call site becomes `M.param(...)` / `M.is_phrase(...)`.
 
 ### Constructor: `M.param(spec)`
 
@@ -82,7 +82,7 @@ Accepts, in order of shape-matching:
 5. **An existing `Param`'s `.env` value handed in raw**, or a bare env-like
    table wrapped via `M.param(existingParamInstance.env)` — treat as case 4.
 
-### `Param:expand(base)`
+### `Phrase:expand(base)`
 
 Same role `Env:expand` played: returns the flat map of real control names.
 
@@ -159,10 +159,10 @@ sc_lib.spawn(outputBundle, {
         sc_lib.phrase({
             dur = 1,
             params = {
-                henonFreq = sc_lib.param({ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} }),
-                lpFreq    = sc_lib.param({ x = {0.0, 1.0}, y = {127.0, 50.0} }),
-                downSamp  = sc_lib.param(10000),
-                amp       = sc_lib.param({ x = {0.0, 1.0}, y = {1.0, 0.0} }),
+                henonFreq = sc_lib.phrase({ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} }),
+                lpFreq    = sc_lib.phrase({ x = {0.0, 1.0}, y = {127.0, 50.0} }),
+                downSamp  = sc_lib.phrase(10000),
+                amp       = sc_lib.phrase({ x = {0.0, 1.0}, y = {1.0, 0.0} }),
             }
         }),
         henonFreq_mode = 1,
@@ -180,7 +180,7 @@ one behavior a hypothetical `merge()` would have had, and it must not be
 lost by inlining.
 
 This is purely additive to `resolve_args`'s existing per-arg loop (which
-still does the real work: `M.is_param` dispatch, pooling, `target_map`
+still does the real work: `M.is_phrase` dispatch, pooling, `target_map`
 construction) — it runs once, first, producing the flat `args` table that
 loop already expects. Cost is one extra pass over a small table (single
 digits to ~20 keys for a realistic spawn) — not worth optimizing away, but
@@ -232,7 +232,7 @@ the rest of the function, so this slot exists to extend later.
    (they should mostly be unaffected — they key off the *expanded* control
    names, which don't change).
 6. Rewrite the four cue files (`sc-1.lua`, `sc-2.lua`, `sc-3.lua`,
-   `noise-test.lua`) to use `sc_lib.phrase(...)` / `sc_lib.param(...)` /
+   `noise-test.lua`) to use `sc_lib.phrase(...)` / `sc_lib.phrase(...)` /
    array-part splicing instead of hand-written `_offset`/`_scale` pairs and
    `sc_lib.env(...)`.
 7. Migrate `synths/lpMoog.scd`, `synths/noiseSynth.scd`,

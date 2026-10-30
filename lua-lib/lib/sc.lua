@@ -2,7 +2,7 @@
 -- only a facade: the code lives in lib/sc/*.lua, one submodule per concern.
 --
 --   core   OSC prefix + message counter, group/key resolution, buffer helpers
---   param  Param (offset/scale/envelope) and the legacy phrase()
+--   param  Phrase (offset/scale/envelope), built by sc_lib.phrase{...}
 --   args   buffer pool, synth_controls manifest and checks, describe, resolve_args
 --   sends  the generated send map and `to =` resolution
 --   nodes  spawn, spawn_persistent, set, kill, release, order,
@@ -60,8 +60,7 @@ M.alloc_buffer = core.alloc_buffer
 M.sampleIds = core.sampleIds
 
 -- param
-M.is_param = param.is_param
-M.param = param.param
+M.is_phrase = param.is_phrase
 M.phrase = param.phrase
 
 -- args
@@ -103,47 +102,40 @@ return M
     -- The SynthDef key is `def`. Passing `name` warns and is treated as `def`;
     -- passing neither falls back to SuperCollider's "default" synth.
 
-    -- 1. Phrase params, LEGACY (in-def phrase controls; current bodies take
-    --    plain controls, phrases come from chain stages). sc_lib.phrase(cfg) builds the
-    --    shared clock (`dur`) plus every param in `params`, each a
-    --    sc_lib.param(...) expanding to its real controls
-    --    (<name>_offset/_scale/_interp and, with an envelope, _xBuf/_yBuf),
-    --    the x table closed with an end mark and both halves written into the
-    --    same bundle. Do not hand-write the xBuf/yBuf pair: see the notes
-    --    above `Param` for what goes wrong if the x table is left open or the
-    --    two halves arrive separately.
-    --    The phrase() result goes in the ARRAY part of args, spliced together
-    --    with plain scalar/buffer args -- see "Array-part splicing" above.
-    sc_lib.spawn(output, {
-        def = "sineSlider",
-        args = {
-            sc_lib.phrase{
-                dur = 0.3,
-                params = {
-                    freq = sc_lib.param{ x = {0.0, 0.5}, y = {12500, 100} },
-                    amp  = sc_lib.param{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
-                },
-            },
-            amp = 0.5,
-        }
+    -- 1. A curve goes through a `d.phrase` chain stage under `val`, built with
+    --    sc_lib.phrase{...}: it expands into the phrase def's val_offset/_scale/
+    --    _xBuf/_yBuf controls, the x table closed with an end mark and both
+    --    halves written into the same bundle. Do not hand-write the xBuf/yBuf
+    --    pair: see the notes above `Phrase` (lib/sc/param.lua) for what goes
+    --    wrong if the x table is left open or the two halves arrive separately.
+    --    Controls of the phrase def itself (modDepth, loop, ...) can ride on the
+    --    spec; d.phrase lifts them into the stage args.
+    local d = require("lib.sc.defs")
+    sc_lib.chain(output, {
+        stages = {
+            d.phrase("env", sc_lib.phrase{ x = {0.0, 0.5}, y = {12500, 100}, modDepth = 0.2 },
+                { to = "src.freq" }),
+            d.phrase("amp", { val = sc_lib.phrase{ {0, 0.7}, {0.5, 0.5}, {1.0, 0.0} },  -- pair list
+                loop = 1 }, { to = "src.amp" }),
+            d.sineSlider("src", {}, { to = "main" }),
+        },
     })
 
-    -- 2. A Param's envelope is plain x/y arrays carrying lib.vector's
+    -- 2. A Phrase's envelope is plain x/y arrays carrying lib.vector's
     --    metatable, so elementwise manipulation needs no extra API.
-    local p = sc_lib.param(percEnvs.amp[0])   -- {x=..., y=...} loads directly
+    local p = sc_lib.phrase(percEnvs.amp[0])   -- {x=..., y=...} loads directly
     p.env.y = p.env.y * 0.8
 
     -- 3. Curves are baked client-side; PhraseLib only interpolates linearly.
-    local curved = sc_lib.param{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
+    local curved = sc_lib.phrase{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
 
     -- 4. Updating a live voice. Buffer args reuse the slot the node already
     --    owns, so this is one /b_setn per envelope, no new pool slot -- but a
-    --    Param's offset/scale/interp are its own value, not a buffer pointer,
-    --    so they are resent via /n_set every time regardless. A single param
-    --    can still be sent directly under its `<name>Env` key, outside
-    --    phrase(), when there is no driver to rebuild.
-    sc_lib.set(output, "granu_7", {
-        ampEnv = sc_lib.param{ x = {0, 1}, y = {1, 0} }
+    --    Phrase's offset/scale/interp are its own value, not a buffer pointer,
+    --    so they are resent via /n_set every time regardless. Set the stage's
+    --    `val` the same way as at spawn:
+    sc_lib.set(output, "env_7", {
+        val = sc_lib.phrase{ x = {0, 1}, y = {1, 0} }
     })
 
     -- 5. A plain table arg is still pooled, under its own name -- use this for
@@ -201,8 +193,8 @@ return M
     local chain_id = sc_lib.chain(output, {
         group  = "source",
         stages = {
-            { name = "src", def = "noiseSynth",   to = "dist", args = { sc_lib.phrase{ dur = 2.0, ... } } },
-            { name = "dist", def = "distSaturate", args = { sc_lib.phrase{ dur = 0.4, ... } } },
+            { name = "src", def = "noiseSynth",   to = "dist", args = { freq = 220 } },
+            { name = "dist", def = "distSaturate", args = { drive = 0.4 } },
         },
     })
 

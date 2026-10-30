@@ -312,7 +312,7 @@ check("tick.scoreTime is a number", type(capturedTick.scoreTime) == "number", tr
 -- persistent, not a per-note flag; `foo` (no hold) stays transient.
 local function keySpawn(output, def, r)
     return sc_lib.spawn_persistent(output, { def = def, key = r.key,
-        args = { sc_lib.phrase{ dur = r.dur, params = { freq = r.pitch, amp = r.expr } } } })
+        args = { dur = r.dur, freq = r.pitch, amp = r.expr } })
 end
 
 local holds, offs, checkKey = 0, 0, nil
@@ -326,7 +326,7 @@ local ORCH_A = {
     foo = { dyn = DYN,
             on = function(v, r, tick)
                 v.data.node = sc_lib.spawn(tick.output, { def = "noiseSynth",
-                    args = { sc_lib.phrase{ dur = r.dur, params = { amp = r.expr } } } })
+                    args = { dur = r.dur, amp = r.expr } })
             end },
 }
 sc = newPool()
@@ -368,7 +368,7 @@ local ORCH_B = {
     foo = { dyn = DYN,
             on = function(v, r, tick)
                 v.data.node = sc_lib.spawn(tick.output, { def = "noiseSynth",
-                    args = { sc_lib.phrase{ dur = r.dur, params = { amp = r.expr } } } })
+                    args = { dur = r.dur, amp = r.expr } })
             end },
 }
 sc = newPool()

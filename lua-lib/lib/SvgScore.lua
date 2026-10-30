@@ -54,7 +54,7 @@
 --
 --   The expression BPF is linear, so a note's slice is EXACT: its two
 --   endpoints plus every knot strictly inside. A drawn curve is bezier and
---   sc_lib.param has no bezier form, so a curve slice is SAMPLED
+--   sc_lib.phrase has no bezier form, so a curve slice is SAMPLED
 --   (`curveSamples`, default 16, a fidelity knob only). A slice that is flat
 --   within epsilon becomes a scalar param.
 --
@@ -387,7 +387,7 @@ end
 ---@param inst string
 ---@param t0 number score seconds
 ---@param t1 number score seconds
----@return table sc_lib.param, string trace
+---@return table sc_lib.phrase, string trace
 function SvgScore:sliceExpression(inst, t0, t1)
     assertResolved(self, "sliceExpression")
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
@@ -435,9 +435,9 @@ function SvgScore:sliceExpression(inst, t0, t1)
         if y > ymax then ymax = y end
     end
     if (ymax - ymin) < 1e-6 then
-        return sc_lib.param(ys[1]), ("expr %.2f (flat)"):format(ys[1])
+        return sc_lib.phrase(ys[1]), ("expr %.2f (flat)"):format(ys[1])
     end
-    return sc_lib.param({ x = xs, y = ys }),
+    return sc_lib.phrase({ x = xs, y = ys }),
            ("expr %.2f..%.2f (%d pts)"):format(ymin, ymax, #ys)
 end
 
@@ -449,7 +449,7 @@ end
 ---@param t0 number score seconds
 ---@param t1 number score seconds
 ---@param samples number|nil  intervals sampled across the overlap (default 16)
----@return table|nil sc_lib.param, string|nil trace
+---@return table|nil sc_lib.phrase, string|nil trace
 function SvgScore:sliceCurve(inst, name, t0, t1, samples)
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
     local c = findCurve(self, inst, name, bt0, bt1)
@@ -468,7 +468,7 @@ function SvgScore:sliceCurve(inst, name, t0, t1, samples)
         xs[#xs + 1] = (span > 0) and ((t - bt0) / span) or 0
         ys[#ys + 1] = c.lk:at(phase).y
     end
-    return sc_lib.param({ x = xs, y = ys }),
+    return sc_lib.phrase({ x = xs, y = ys }),
            ("curve %s (sampled %d)"):format(name, #ys)
 end
 
@@ -495,11 +495,11 @@ end
 --- ladder) is a duration only and reads flat.
 ---@param m table note member
 ---@param samples number|nil  intervals sampled (default 16)
----@return table sc_lib.param, string trace
+---@return table sc_lib.phrase, string trace
 function SvgScore.pitchOf(m, samples)
     local g = m.gliss
     if not g or not g.semitones or m.midi == nil then
-        return sc_lib.param(m.midi), ("pitch %s (flat)"):format(tostring(m.midi))
+        return sc_lib.phrase(m.midi), ("pitch %s (flat)"):format(tostring(m.midi))
     end
     samples = samples or 16
     local lk = Lookup:new(g)
@@ -509,7 +509,7 @@ function SvgScore.pitchOf(m, samples)
         xs[#xs + 1] = phase
         ys[#ys + 1] = m.midi + lerpLadder(g.semitones, lk:at(phase).y)
     end
-    return sc_lib.param({ x = xs, y = ys }),
+    return sc_lib.phrase({ x = xs, y = ys }),
            ("pitch gliss %.2f..%.2f (sampled %d)"):format(ys[1], ys[#ys], #ys)
 end
 

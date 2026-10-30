@@ -44,8 +44,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 --[[
             sc_lib.chain(outputBundle, { stages = {
                 d.phraseDriver("drv", { dur = 0.1 }, { to = { "freqP", "ampP" } }),
-                d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } }, { to = "src.freq" }),
-                d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } }, { to = "src.amp" }),
+                d.phrase("freqP", sc_lib.phrase{ x = {0.0, 0.05}, y = {12500, 100} }, { to = "src.freq" }),
+                d.phrase("ampP", sc_lib.phrase{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} }, { to = "src.amp" }),
                 d.sineSlider("src", {}, { to = "wet" }),
                 d.send2("wet", { amp = 1 }, { to = "reverbSend" }),
             } })
@@ -123,8 +123,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
              sc_lib.chain(outputBundle, { stages = {
                  d.phraseDriver("drv", { dur = 0.1 }, { to = { "freqP", "ampP" } }),
-                 d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 0.05}, y = {12500, 100} } }, { to = "src.freq" }),
-                 d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} } }, { to = "src.amp" }),
+                 d.phrase("freqP", sc_lib.phrase{ x = {0.0, 0.05}, y = {12500, 100} }, { to = "src.freq" }),
+                 d.phrase("ampP", sc_lib.phrase{ x = {0.0, 0.1, 1.0}, y = {0.0, 1.0, 0.0} }, { to = "src.amp" }),
                  d.sineSlider("src", {}, { to = { "0->rendL", "1->rendR", "wet" } }),
                  d.renderHoa3("rendL", { pos = -22.5 }, { to = "ambi" }),
                  d.renderHoa3("rendR", { pos = 22.5 }, { to = "ambi" }),
@@ -133,8 +133,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
             sc_lib.chain(outputBundle, { stages = {
                 d.phraseDriver("drv", { dur = 0.5 }, { to = { "freqP", "ampP" } }),
-                d.phrase("freqP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} } }, { to = "src.freq" }),
-                d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 } }, { to = "src.amp" }),
+                d.phrase("freqP", sc_lib.phrase{ x = {0.0, 1.0}, y = {math.random(100, 1000), math.random(100, 1000)} }, { to = "src.freq" }),
+                d.phrase("ampP", sc_lib.phrase{ x = {0.0, 0.01, 1.0}, y = {0.0, 1.0, 0.0}, scale = 0.2 }, { to = "src.amp" }),
                 d.sineSlider("src", {}, { to = "wet" }),
                 d.send2("wet", { amp = 1.0 }, { to = "reverbSend" }),
             } })

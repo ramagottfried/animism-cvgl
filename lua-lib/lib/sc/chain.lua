@@ -61,6 +61,10 @@ local FREES_GROUP = { [14] = true }
 local warned_leaks = {}
 local warned_keyed_leaks = {}
 local warned_unfaded = {}
+-- A dangling `to` is warned about and dropped, not refused. A keyed chain is
+-- re-planned on every call (before the "already running" check), so each distinct
+-- message prints once per module load (cues reload the module).
+local warned_dangling = {}
 
 local function stage_can_end(stage, manifest)
     local spec = manifest[stage.def]
@@ -161,7 +165,15 @@ end
 --- Refused: k >= the writer's width (when known), a malformed prefix, a cable
 --- into a reader slot wider than 1, one slot named twice by one writer.
 --- A name resolves as a stage, a named bus or a `~sends` bus; one name that is
---- more than one of those is refused rather than given a priority. Stage names
+--- more than one of those is refused rather than given a priority.
+---
+--- DANGLING connections are not refused, so a cue can be developed stepwise:
+--- each is warned about (yellow, once per message) and dropped, and the rest of
+--- the chain is built. A writer that loses every target is a stage with no `to`.
+--- Dangling means: a target that is not declared, `stage.control` for a control
+--- the def lacks, a named output key the def has no `<k>Out` for, and a
+--- `{ bus = }` that has no `to` (none resolving) or that no stage names (the bus
+--- goes, and so does each writer's target into it). Stage names
 --- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
 --- exist and are refused, naming `to` on the writer.
 ---
@@ -171,7 +183,7 @@ end
 --- `done` is `doneOut`. Each is one more 1-wide writer with its own bus and
 --- targets, under every rule here (fan-out list, stage inlet, map, named or
 --- `~sends` bus; a `~sends` target goes through a copy, so `fade` applies). A key the
---- def has no `<k>Out` for is refused, listing the def's `*Out` controls.
+--- def has no `<k>Out` for is warned about and dropped, listing the def's `*Out` controls.
 --- Writers with the same target set share one bus when no other writer reaches
 --- any of those slots (every writer writes it, every slot reads it, no copy);
 --- a lone fan-out writer is the one-member case. Otherwise:
@@ -202,8 +214,16 @@ end
 ---         first, then by writer); plan.before[i] / plan.after[i] = the copies
 ---         spawned just before / just after stage i.
 local function resolve_stage_links(stages)
+    local quiet = false     -- set during the bus-validity pre-pass: print nothing
     local function refuse(msg)
+        if quiet then return end
         printc("red", "[sc.lua] chain: " .. msg)
+    end
+    -- A dangling connection: warn (once per message), drop it, build the rest.
+    local function warn_drop(msg)
+        if quiet or warned_dangling[msg] then return end
+        warned_dangling[msg] = true
+        printc("yellow", "[sc.lua] chain: " .. msg)
     end
 
     local send_map = sc_sends.load_send_map()
@@ -294,16 +314,21 @@ local function resolve_stage_links(stages)
         for _, j in ipairs(stage_list) do
             if stages[j].name then stage_names[#stage_names + 1] = stages[j].name end
         end
-        refuse("entry " .. i .. " has to = '" .. raw .. "', which is not declared. "
+        warn_drop("entry " .. i .. " has to = '" .. raw .. "', which is not declared. "
             .. "Stages: " .. (#stage_names > 0 and table.concat(stage_names, ", ") or "none")
             .. ". Buses ({ bus = }): " .. (#bus_list > 0 and table.concat(bus_list, ", ") or "none")
             .. ". ~sends buses: " .. (send_map and table.concat(send_list, ", ")
                 or "none -- no sc_send_map.lua, so no send can resolve")
-            .. ". Check the spelling.")
+            .. ". Check the spelling. That target is dropped; the rest of the "
+            .. "chain is built.")
     end
 
-    -- One `to` entry -> { kind = "in"|"map"|"bus"|"send", canon = ... }, or nil
-    -- after a warning.
+    -- A bus that is dropped (no `to`, or nothing writes it); filled by the pre-pass.
+    local dead_bus = {}
+
+    -- One `to` entry -> { kind = "in"|"map"|"bus"|"send", canon = ... }; nil
+    -- after a refusal (the chain is not built); false after a warning (a dangling
+    -- target: just this one is dropped).
     local function resolve_target(i, raw0)
         -- An optional "<k>->" prefix picks channel k (0-based) of the writer.
         local raw, ch = raw0, nil
@@ -339,6 +364,21 @@ local function resolve_stage_links(stages)
                 return { kind = "in", stage = j, k = k, arg = slot, ch = ch, raw = raw0,
                          canon = sname .. "." .. slot }
             end
+            -- A control the def lacks would be a server-side FAILURE and nothing else.
+            local dc = send_map and send_map.def_controls
+            ---@type string[]?
+            local names = dc and dc[stages[j].def]
+            if names then
+                local have = false
+                for _, c in ipairs(names) do if c == slot then have = true end end
+                if not have then
+                    warn_drop("entry " .. i .. " has to = '" .. raw .. "', but '"
+                        .. tostring(stages[j].def) .. "' has no control '" .. slot
+                        .. "'. It has: " .. table.concat(names, ", ")
+                        .. ". That target is dropped; the rest of the chain is built.")
+                    return false
+                end
+            end
             return { kind = "map", stage = j, control = slot, ch = ch, raw = raw0,
                      canon = sname .. "." .. slot }
         end
@@ -346,19 +386,25 @@ local function resolve_stage_links(stages)
             if by_bus[sname] or send_names[sname] then
                 refuse("entry " .. i .. " has to = '" .. raw .. "', but '" .. sname
                     .. "' is a bus, not a stage. Only a stage has slots.")
-            else
-                undeclared(i, raw)
+                return nil
             end
-            return nil
+            undeclared(i, raw)
+            return false
         end
         if by_bus[sname] then
+            if dead_bus[sname] then
+                warn_drop("entry " .. i .. " has to = '" .. raw .. "', but bus '" .. sname
+                    .. "' is dropped (see its warning), so that target is dropped; the "
+                    .. "rest of the chain is built.")
+                return false
+            end
             return { kind = "bus", name = sname, ch = ch, raw = raw0, canon = "bus:" .. sname }
         end
         if send_names[sname] then
             return { kind = "send", name = sname, ch = ch, raw = raw0, canon = "send:" .. sname }
         end
         undeclared(i, raw)
-        return nil
+        return false
     end
 
     -- Every entry's targets. An ENTITY is a stage with a `to`, or a named bus
@@ -387,9 +433,53 @@ local function resolve_stage_links(stages)
         return outs
     end
 
+    -- Which buses are valid, before any wiring. A bus is dropped (with a warning)
+    -- when none of its `to` targets resolve, or when no stage names it; the
+    -- stages that did name it lose that target as it resolves. Whether a bus is
+    -- valid never depends on another bus (a bus's `to` may not name a bus; that is
+    -- refused later), so one pass is enough. resolve_target runs quiet here.
+    do
+        local has_to, targeted = {}, {}
+        local function scan(i, v, is_bus)
+            local list = type(v) == "string" and { v } or (type(v) == "table" and v or {})
+            for _, raw in ipairs(list) do
+                local t = type(raw) == "string" and resolve_target(i, raw)
+                if t then
+                    if is_bus then has_to[stages[i].bus] = true end
+                    -- (a bus naming a bus is refused later, as before)
+                    if t.kind == "bus" then targeted[t.name] = true end
+                end
+            end
+        end
+        quiet = true
+        for i, entry in ipairs(stages) do
+            scan(i, entry.to, entry.bus ~= nil)
+            if entry.bus == nil and type(entry.to) == "table" then
+                for k, v in pairs(entry.to) do
+                    if type(k) ~= "number" then scan(i, v, false) end
+                end
+            end
+        end
+        quiet = false
+        for _, name in ipairs(bus_list) do
+            if not has_to[name] then
+                dead_bus[name] = true
+                warn_drop("bus '" .. name .. "' has no `to` that resolves, so nothing "
+                    .. "reads it. The bus is dropped, and so is every writer's target "
+                    .. "into it; the rest of the chain is built.")
+            elseif not targeted[name] then
+                dead_bus[name] = true
+                warn_drop("bus '" .. name .. "' is written by no stage (check the "
+                    .. "spelling of the `to` that should name it). The bus is dropped; "
+                    .. "the rest of the chain is built.")
+            end
+        end
+    end
+
     for i, entry in ipairs(stages) do
         local to = entry.to
         local named_keys = {}
+        if entry.bus ~= nil and dead_bus[entry.bus] then goto continue end
         if type(to) == "table" then
             for k in pairs(to) do
                 if type(k) ~= "number" then named_keys[#named_keys + 1] = k end
@@ -404,19 +494,27 @@ local function resolve_stage_links(stages)
                 return nil
             end
             local outs = out_controls_of(i)
+            local kept = {}
             for _, k in ipairs(named_keys) do
                 local ctl = tostring(k) .. "Out"
-                local ok = (type(k) == "string" and k ~= "" and k ~= "out")
+                local structural = not (type(k) == "string" and k ~= "" and k ~= "out")
+                local ok = not structural
                 if ok and outs then
                     ok = false
                     for _, c in ipairs(outs) do if c == ctl then ok = true end end
                 end
                 if not ok then
-                    refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has to."
+                    local msg = "stage " .. i .. " ('" .. tostring(entry.def) .. "') has to."
                         .. tostring(k) .. ", but the def has no output control '" .. ctl
                         .. "'. Its named outputs: "
-                        .. ((outs and #outs > 0) and table.concat(outs, ", ") or "none") .. ".")
-                    return nil
+                        .. ((outs and #outs > 0) and table.concat(outs, ", ") or "none") .. "."
+                    if structural then
+                        refuse(msg)
+                        return nil
+                    end
+                    warn_drop(msg .. " That output's targets are dropped; the rest of the "
+                        .. "chain is built.")
+                    goto next_key
                 end
                 if entry.args and entry.args[ctl] ~= nil then
                     refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
@@ -428,14 +526,13 @@ local function resolve_stage_links(stages)
                         .. "string or a list of strings.")
                     return nil
                 end
+                kept[#kept + 1] = k
+                ::next_key::
             end
+            named_keys = kept
         end
         if to == nil and #named_keys == 0 then
-            if entry.bus ~= nil then
-                refuse("bus '" .. entry.bus .. "' has no `to`, so nothing reads it.")
-                return nil
-            end
-            goto continue
+            goto continue       -- no `to` (a bus with none is already dropped)
         end
         -- One writer's targets: the main `out` (ctl nil) or a named output.
         local function wire(list, ctl)
@@ -448,7 +545,8 @@ local function resolve_stage_links(stages)
                     return false
                 end
                 local t = resolve_target(i, raw)
-                if not t then return false end
+                if t == nil then return false end
+                if t == false then goto next_raw end     -- dangling: dropped, warned
                 if seen[t.canon] then
                     refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`"
                         .. ((t.ch or seen[t.canon].ch) and (" (one slot takes one cable "
@@ -458,7 +556,16 @@ local function resolve_stage_links(stages)
                 end
                 seen[t.canon] = t
                 res[#res + 1] = t
+                ::next_raw::
             end
+
+            if ctl == nil and entry.bus == nil and entry.args and entry.args.out ~= nil then
+                refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
+                    .. "to = '" .. table.concat(list, ", ") .. "' and args.out -- pick one.")
+                return false
+            end
+            -- Every target dropped: this writer is a stage with no `to`.
+            if #res == 0 then return true end
 
             local desc = table.concat(list, ", ")
             local ent
@@ -478,11 +585,6 @@ local function resolve_stage_links(stages)
                 end
                 ent = named[entry.bus]
             else
-                if entry.args and entry.args.out ~= nil then
-                    refuse("stage " .. i .. " ('" .. tostring(entry.def) .. "') has both "
-                        .. "to = '" .. desc .. "' and args.out -- pick one.")
-                    return false
-                end
                 ent = { stage = i, label = "stage " .. i, lkey = "link" .. i }
                 ent_of[i] = ent
             end
@@ -532,18 +634,13 @@ local function resolve_stage_links(stages)
         ::continue::
     end
 
-    for _, name in ipairs(bus_list) do
-        local n = named[name]
-        if not n.targets then
-            refuse("bus '" .. name .. "' has no `to`, so nothing reads it.")
-            return nil
+    -- Dropped buses are gone from here on (the pre-pass above warned).
+    do
+        local live = {}
+        for _, name in ipairs(bus_list) do
+            if not dead_bus[name] then live[#live + 1] = name end
         end
-        local s = slots["bus:" .. name]
-        if not s then
-            refuse("bus '" .. name .. "' is written by no stage. Check the spelling "
-                .. "of the `to` that should name it.")
-            return nil
-        end
+        bus_list = live
     end
 
     local out_w = send_map and send_map.out_widths or {}
@@ -621,20 +718,6 @@ local function resolve_stage_links(stages)
                     .. "ambiguous -- the map would silently override the "
                     .. "value -- so pick one.")
                 return nil
-            end
-            -- A control the def lacks would be a server-side FAILURE and nothing else.
-            local dc = send_map and send_map.def_controls
-            ---@type string[]?
-            local names = dc and dc[stages[t.stage].def]
-            if names then
-                local have = false
-                for _, c in ipairs(names) do if c == t.control then have = true end end
-                if not have then
-                    refuse("'" .. t.canon .. "' maps control '" .. t.control .. "', but '"
-                        .. tostring(stages[t.stage].def) .. "' has no such control. It has: "
-                        .. table.concat(names, ", ") .. ".")
-                    return nil
-                end
             end
         end
 
@@ -1065,8 +1148,12 @@ end
 --             "ambi"         a `~sends` bus: the stage's `out` is written there,
 --                            checked against the def's `out:` width
 --         A name resolves as a stage, then a named bus, then a `~sends` bus; one
---         name that is two of those is refused, and so is a name that is none
---         (the error lists the stages, buses and `~sends` names).
+--         name that is two of those is refused; a name that is none is a
+--         dangling target: warned about (listing the stages, buses and `~sends`
+--         names) and dropped, the rest of the chain is built. So is
+--         `stage.control` for a control the def lacks, and a named key the def
+--         has no `<k>Out` for. A writer left with no target acts as if it had
+--         no `to`.
 --         A named key routes one of the def's other outputs (`<k>Out`), 1 wide:
 --         `to = { "saw1.freq", done = "fade.incr" }` sends phraseDriver's `doneOut`
 --         to `fade`'s `incr`. Same targets as above; the writer precedes its readers.
@@ -1084,7 +1171,7 @@ end
 --             { bus = "harm", to = { "vocoder.in2" } }   -- a bus has `to` too
 --         A bus's `to` reaches stage inputs and controls only (a send goes
 --         through a send<W> stage); a bus nothing writes, or with no `to`, is
---         refused. Its position in the list does not matter.
+--         warned about and dropped (with each writer's target into it). Its position in the list does not matter.
 --         Every writer must come BEFORE each stage it reaches (list order is
 --         execution order, so feedback cannot be written down). Writing a slot
 --         the receiver does not have (send map in_widths: `in3` on a two-input
@@ -1174,7 +1261,9 @@ end
 --- - `"mainPre"` -- a `~sends` bus; checked against the def's `out:` width
 ---
 --- A slot hears the sum of every cable into it. A stage with no `to` writes nothing. A name
---- that is two of stage / named bus / `~sends` bus, or none of them, is refused.
+--- that is two of stage / named bus / `~sends` bus is refused; one that is none of them is a
+--- dangling target, warned about once and dropped (as are an unknown `stage.control`, an unknown
+--- named output key, and a bus with no `to` or no writer) while the rest of the chain is built.
 ---
 --- Returns the group ID and the stage node IDs (by position and by `name`), or nil -- with
 --- nothing left spawned -- if anything is refused.
@@ -1429,8 +1518,8 @@ function M.chain(output, cfg)
         -- A shallow copy: `chain` adds controls and the caller's table is
         -- theirs, not ours -- a cue that reuses one stage table per frame would
         -- otherwise accumulate a stale `in` from the previous chain.
-        -- pairs covers the array part too, which is where a spliced
-        -- legacy sc_lib.phrase() result lives.
+        -- pairs covers the array part too, which is where a spliced flat
+        -- arg-map lives (see flatten_args in args.lua).
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
         if to_out[i] then args.out = to_out[i] end
@@ -1519,5 +1608,9 @@ function M.bus(name, opts)
     t.bus = name
     return t
 end
+
+M._resolve_stage_links = resolve_stage_links     -- for tests/lua/test_chain_plan.lua
+
+M._resolve_stage_links = resolve_stage_links     -- for servers/tests/lua/test_chain_plan.lua
 
 return M

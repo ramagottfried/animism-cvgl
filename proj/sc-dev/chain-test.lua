@@ -46,11 +46,11 @@ local function noise_source(name, srcTo, drvTo)
     for _, t in ipairs(drvTo) do drvTargets[#drvTargets + 1] = t end
     return {
         d.phraseDriver("srcDrv", { dur = 2.0, doneAction = sc_lib.done.none }, { to = drvTargets }),
-        d.phrase("srcAmpP", { val = sc_lib.param{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} } }, { to = name .. ".amp" }),
+        d.phrase("srcAmpP", sc_lib.phrase{ x = {0.0, 0.15, 1.0}, y = {0.0, 0.9, 0.0} }, { to = name .. ".amp" }),
         -- the phrase is MIDI notes; henonFreq is Hz, so an mtof stage sits between
-        d.phrase("srcHenonP", { val = sc_lib.param{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} } }, { to = name .. "Mtof" }),
+        d.phrase("srcHenonP", sc_lib.phrase{ x = {0.0, 0.5, 1.0}, y = {90.0, 40.0, 120.0} }, { to = name .. "Mtof" }),
         d.mtof(name .. "Mtof", {}, { to = name .. ".henonFreq" }),
-        d.phrase("srcLpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {120.0, 60.0} } }, { to = name .. ".lpFreq" }),
+        d.phrase("srcLpP", sc_lib.phrase{ x = {0.0, 1.0}, y = {120.0, 60.0} }, { to = name .. ".lpFreq" }),
         d.noiseSynth(name, {
                 downSamp = 8000,
             }, { to = name .. "Up" }),
@@ -71,20 +71,12 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         local stages = { d.phraseDriver("drv", { dur = 2.2 }, { to = { "panP", "d2LpP", "d2AmpP" } }) }
         for _, st in ipairs(noise_source("src", "d1", { "d1DriveP" })) do stages[#stages + 1] = st end
         local rest = {
-                d.phrase("panP", {
-                    val = sc_lib.param{ x = {0.0, 1.0}, y = {-40.0, 40.0} },
-                }, { to = { "rendL.pos", "rendR.pos" } }),
-                d.phrase("d1DriveP", {
-                    val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 40.0} },
-                }, { to = "d1.drive" }),
+                d.phrase("panP", sc_lib.phrase{ x = {0.0, 1.0}, y = {-40.0, 40.0} }, { to = { "rendL.pos", "rendR.pos" } }),
+                d.phrase("d1DriveP", sc_lib.phrase{ x = {0.0, 1.0}, y = {1.0, 40.0} }, { to = "d1.drive" }),
                 d.distSaturate("d1", { amp = 1.0 }, { to = "d1Lp" }),
                 d.lpMoog("d1Lp", { midi = 110 }, { to = "d2" }),
-                d.phrase("d2LpP", {
-                    val = sc_lib.param{ x = {0.0, 1.0}, y = {130.0, 45.0} },
-                }, { to = "d2Lp.midi" }),
-                d.phrase("d2AmpP", {
-                    val = sc_lib.param{ x = {0.0, 0.8, 1.0}, y = {1.0, 0.8, 0.0} },
-                }, { to = "d2.amp" }),
+                d.phrase("d2LpP", sc_lib.phrase{ x = {0.0, 1.0}, y = {130.0, 45.0} }, { to = "d2Lp.midi" }),
+                d.phrase("d2AmpP", sc_lib.phrase{ x = {0.0, 0.8, 1.0}, y = {1.0, 0.8, 0.0} }, { to = "d2.amp" }),
                 d.distSaturate("d2", { drive = 3.0 }, { to = "d2Lp" }),
                 d.lpMoog("d2Lp", {}, { to = { "0->rendL", "1->rendR", "wet" } }),
                 -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
@@ -117,10 +109,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         local function branch(name, deg, tone, level)
             return {
                 d.phrase(name .. "DriveP", {
-                    val = sc_lib.param{ x = {0.0, 1.0}, y = {2.0, 25.0} },
+                    val = sc_lib.phrase{ x = {0.0, 1.0}, y = {2.0, 25.0} },
                 }, { to = name .. ".drive" }),
                 d.phrase(name .. "AmpP", {
-                    val = sc_lib.param{ x = {0.0, 0.1, 1.0}, y = {0.0, level, 0.0} },
+                    val = sc_lib.phrase{ x = {0.0, 0.1, 1.0}, y = {0.0, level, 0.0} },
                 }, { to = name .. ".amp" }),
                 d.distSaturate(name, {}, { to = name .. "Lp" }),
                 d.lpMoog(name .. "Lp", { midi = tone }, { to = { "0->" .. name .. "RendL", "1->" .. name .. "RendR", name .. "Wet" } }),

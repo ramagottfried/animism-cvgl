@@ -821,19 +821,19 @@ against the code as it stands today, and settles one open question (looping) the
 address at all.
 
 **Naming has moved since this doc's item 1 was written.** Everywhere below that used to say
-`sc_lib.env{}` is now `sc_lib.param{}` (`lib/sc.lua`'s `Param`/`M.param`) -- `env{}` was the name
+`sc_lib.env{}` is now `sc_lib.phrase{}` (`lib/sc.lua`'s `Param`/`M.param`) -- `env{}` was the name
 at the time item 1 landed and was later renamed; this doc hadn't been updated to match. Checked
 directly against `lib/sc.lua` rather than trusted from the earlier text in this file.
 
 ### What's the same as the original sketch
 
 The Lua `Sequencer` (`_dur`, `interp`, `_ease`, phase-driven read, and real combinators --
-`reverse`, `mapTimes` for swing, `concat`, `filter`, `slice`) and `sc_lib.param`'s envelope shape
+`reverse`, `mapTimes` for swing, `concat`, `filter`, `slice`) and `sc_lib.phrase`'s envelope shape
 (`x`/`y` parallel arrays -> `<name>TimeBuf`/`<name>ValBuf`) are the same breakpoint model at two
 rates, with no converter between them today. Curves still resolve the same way: sample the eased
 cursor client-side into extra breakpoints, so the server only ever needs linear interpolation and
 all of `lib/easing.lua` becomes usable server-side with no SC change -- confirmed against
-`Param:resample`'s own comment ("PhraseLib only interpolates linearly, so a curve is baked into
+`Phrase:resample`'s own comment ("PhraseLib only interpolates linearly, so a curve is baked into
 extra points here"), which already does exactly this for a hand-authored `param`; `toXY` is the
 same idea one level up, baking a `Sequencer`'s per-segment `_ease` (or a passed-in fallback) into
 breakpoints instead.
@@ -843,12 +843,12 @@ breakpoints instead.
 1. **Returns ONE value, not two.** The sketch returned `x, y` as two separate return values. Item
    1 in this same doc explicitly rejected exactly that shape for `M.breakpoints(x, y)` --
    *"returning two values breaks the inline table literals the cues are written with"* -- and the
-   whole point of `sc_lib.param{}` existing as a single-value carrier was to keep composing inline.
+   whole point of `sc_lib.phrase{}` existing as a single-value carrier was to keep composing inline.
    A `toXY` that returns two values reintroduces the problem item 1 solved. Fixed: return one
    plain table, `{x = {...}, y = {...}}`.
 2. **No new code needed in `lib/sc.lua` at all.** `M.param`'s doc comment already lists
    `M.param{ x = {...}, y = {...} }` as a directly-accepted input shape (`lib/sc.lua:280`). So
-   fixing point 1 above means `toXY`'s output composes as `sc_lib.param(mySeq:toXY("freq"))`
+   fixing point 1 above means `toXY`'s output composes as `sc_lib.phrase(mySeq:toXY("freq"))`
    with zero glue code -- the "bridge" is that the two shapes already match, not a conversion
    function. The original sketch's framing ("item 5's `toXY`, which returns an `env`") had the
    right instinct but the wrong mechanism (an actual `Param` object) where a plain compatible
@@ -888,15 +888,15 @@ kept in sync line for line -- the code is authoritative for exact behavior).
 ```lua
 --- Samples this sequence's `key` field at `n` evenly-spaced phase points across
 --- one full cycle (`[0, self:duration())`), producing plain breakpoint arrays
---- ready for `sc_lib.param{}` -- e.g. `sc_lib.param(mySeq:toXY("freq", 64))`.
+--- ready for `sc_lib.phrase{}` -- e.g. `sc_lib.phrase(mySeq:toXY("freq", 64))`.
 --- Per-segment `_ease` (or opts.ease as a fallback) is baked into the sampled
---- values, same as Param:resample does for a hand-authored envelope -- the
+--- values, same as Phrase:resample does for a hand-authored envelope -- the
 --- server only ever needs linear interpolation either way.
 ---@param key string  The event field to sample. Must be numeric at every
 ---       point `at()` would return non-nil for, or this errors naming the
 ---       key and the offending phase rather than writing NaN/0 silently.
 ---@param n number  Breakpoint count, >= 2. Kept well under the pool buffer's
----       128-frame ceiling -- Param:expand may add one terminator point, so
+---       128-frame ceiling -- Phrase:expand may add one terminator point, so
 ---       validate n (+1) against whatever that limit's real name turns out
 ---       to be (see "Open, to resolve during implementation" below).
 ---@param opts? {ease?: function}
@@ -931,7 +931,7 @@ per read walking forward through ascending `sortedTimes`, instead of O(log n) pe
   `makeEnvBufPool` (`bufSize=128` default) -- no Lua-visible constant exists (`sc.lua` never
   receives this number from the server), so rather than import a dependency into `Sequencer.lua`
   for one integer, `toXY` carries its own local `POOL_SLOT_FRAMES = 128`, commented as mirroring
-  that default. `toXY` hard-errors when `n + 1` (the terminator `Param:expand` always appends,
+  that default. `toXY` hard-errors when `n + 1` (the terminator `Phrase:expand` always appends,
   since a `toXY` output always ends exactly at phase 1.0) exceeds it, rather than clamping or
   silently truncating. **Still open:** what an oversized `/b_setn` actually does against a
   128-frame buffer server-side was not measured -- not needed, since `toXY` never lets one reach
@@ -967,7 +967,7 @@ per read walking forward through ascending `sortedTimes`, instead of O(log n) pe
   `n < 2`, zero duration, a non-numeric key, and now also `n` overflowing the 128-frame pool
   ceiling). `lua-lib/lib/Sequencer.lua`, new "SC bridge" section. `n` refined to optional
   2026-08-26 (see "Design" above) -- omitted, samples one point per event instead of a grid.
-- [x] `sc_lib.param(mySeq:toXY("freq"))` composes inline with no wrapper code, and the
+- [x] `sc_lib.phrase(mySeq:toXY("freq"))` composes inline with no wrapper code, and the
   resulting `<name>TimeBuf`/`<name>ValBuf` sent to the server matches `toXY`'s output by
   construction. Checked end to end with a real `sc.lua` `M.param(...):expand(...)` call (not just
   read from source): a `reverse()`d `fromSteps` sequence through `toXY(16)` produced the expected
@@ -981,7 +981,7 @@ per read walking forward through ascending `sortedTimes`, instead of O(log n) pe
   `toXY`-ing the result, confirming the composed shape survives the bridge. All green
   (`luajit servers/tests/lua/test_sequencer.lua`).
 - [ ] **Not yet done.** An actual short phrase, composed with `Sequencer` combinators and driving
-  a real synth body through `toXY` + `sc_lib.param`, has been heard -- not just tested. This is
+  a real synth body through `toXY` + `sc_lib.phrase`, has been heard -- not just tested. This is
   the real point of the exercise, not a formality; see the surrounding discussion that promoted
   this item for why. Needs a real cue and a booted server -- next session.
 

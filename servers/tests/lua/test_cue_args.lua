@@ -20,10 +20,6 @@ LIMITS, worth knowing before trusting a clean run:
     — `branch(-60, 100)` has no table to read, so it is not checked.
   - comments are stripped first, so commented-out cue code is not checked.
   - a project with no synth_controls.lua is skipped (boot the server to make it).
-  - `phrase_call_keys` finds ONE `sc_lib.phrase{...}` call per `args` block and
-    reads its `params{}` table structurally, same "literal tables only" limit
-    as above at one level deeper: a param built from a variable, or a second
-    phrase() call spliced in alongside the first, is invisible to it.
 
 Any mismatch is a FAILURE. There is deliberately no allowlist: an argument the
 server will discard is a bug whether or not the block it sits in currently runs,
@@ -68,7 +64,7 @@ local function balanced(src, from)
 end
 
 --- Keys declared at the TOP level of a table literal. Depth-aware so that
---- `sc_lib.mix({ main = 1 })` and `sc_lib.param{ x = {...} }` do not leak
+--- `sc_lib.mix({ main = 1 })` and `sc_lib.phrase{ x = {...} }` do not leak
 --- their inner keys in -- which is what made a hand-maintained skip list
 --- necessary in the first draft.
 local function top_level_keys(tbl)
@@ -255,63 +251,6 @@ local function buffer_args(spec)
     return bufs
 end
 
---- The array part of `args` may hold a `sc_lib.phrase{...}` (or `phrase(...)`)
---- call rather than a plain sub-table -- `top_level_keys` already treats it as
---- opaque nested content (braces > 1), which is correct for NOT double-
---- counting its insides as top-level args, but that also means none of what
---- it sends is checked at all unless this digs in deliberately.
----
---- Returns the extra keys that call implies were sent: the driver controls
---- it sets (`dur`, or `durName`'s value; `loop`/`t_trig`/`phraseStart`/
---- `phraseEnd` when given) plus `<name>Env` for every param name in its
---- `params = {...}` sub-table. A phrase() param always fully specifies
---- offset+scale (`Param:expand` is unconditional -- see lib/sc.lua), the
---- same completeness an old hand-written `<name>Env = sc_lib.env{...}`
---- implied, so returning `<name>Env` lets the existing Env-suffix handling
---- below cover it with no new branch.
-local function phrase_call_keys(block)
-    local extra = {}
-    local call_at = block:find("sc_lib%.phrase")
-    if not call_at then return extra end
-
-    local open = block:find("[{(]", call_at)
-    if not open then return extra end
-
-    local cfg
-    if block:sub(open, open) == "(" then
-        local call = balanced_paren(block, open)
-        cfg = call and balanced(call, call:find("{") or 0)
-    else
-        cfg = balanced(block, open)
-    end
-    if not cfg then return extra end
-
-    local has_dur = false
-    for _, key in ipairs(top_level_keys(cfg)) do
-        if key == "durName" then
-            local name = cfg:match('durName%s*=%s*"([%w_]+)"')
-            if name then extra[#extra + 1] = name; has_dur = true end
-        elseif key == "loop" then extra[#extra + 1] = "loop"
-        elseif key == "trig" then extra[#extra + 1] = "t_trig"
-        elseif key == "start" then extra[#extra + 1] = "phraseStart"
-        elseif key == "end" then extra[#extra + 1] = "phraseEnd"
-        end
-    end
-    if not has_dur then extra[#extra + 1] = "dur" end
-
-    local params_at = cfg:find("params%s*=%s*{")
-    if params_at then
-        local params_block = balanced(cfg, cfg:find("{", params_at))
-        if params_block then
-            for _, name in ipairs(top_level_keys(params_block)) do
-                extra[#extra + 1] = name .. "Env"
-            end
-        end
-    end
-
-    return extra
-end
-
 local function ls(dir)
     local out, p = {}, io.popen('ls -1 "' .. dir .. '" 2>/dev/null')
     if not p then return out end
@@ -379,14 +318,11 @@ for _, proj in ipairs(projects) do
                             else
                                 local sent = {}
                                 local keys = top_level_keys(call.args)
-                                for _, key in ipairs(phrase_call_keys(call.args)) do
-                                    keys[#keys + 1] = key
-                                end
                                 for _, key in ipairs(keys) do
                                     sent[key] = true
                                     local base = key:match("^(.*)Env$")
                                     -- A key with no "Env" suffix can still be a Param, sent
-                                    -- directly (`freq = sc_lib.param{...}`) -- Param:expand
+                                    -- directly (`freq = sc_lib.phrase{...}`) -- Phrase:expand
                                     -- uses the key as-is when it has no "Env" to strip, so this
                                     -- needs the same offset/scale/xBuf/yBuf family check
                                     -- as an "Env"-suffixed key, not a literal-arg-name check.
@@ -414,7 +350,7 @@ for _, proj in ipairs(projects) do
                                 if call.fn == "spawn" then
                                     for base, fam in pairs(phrase_params(spec)) do
                                         if fam.scale ~= 0 and fam.offset == 0
-                                            and not sent[base]           -- `val = sc_lib.param(...)`
+                                            and not sent[base]           -- `val = sc_lib.phrase(...)`
                                             and not sent[base .. "Env"]
                                             and not sent[base .. "_offset"]
                                             and not sent[base .. "_yBuf"] then

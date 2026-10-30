@@ -12,7 +12,7 @@ local abs = math.abs
 local asin = math.asin
 
 --- An easing: maps phase 0..1 to eased 0..1. Accepted wherever an `ease` is
---- taken (Sequencer `_ease`/`ease`, Param:resample); names as strings are not.
+--- taken (Sequencer `_ease`/`ease`, Phrase:resample); names as strings are not.
 ---@alias EasingFn fun(t: number): number
 local ease = {}
 

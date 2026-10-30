@@ -6,22 +6,23 @@
 
 ---@alias SynthTarget SynthBusName|SynthNodeName|string  -- `|string` keeps "stage.control", "stage.in2" and "k->name" legal
 
---- What sc_lib.param{...} returns (lib/sc/param.lua). Under the args key `<p>`
---- it expands into the def's <p>_offset/_scale/_xBuf/_yBuf controls; the
---- generated SynthArgs.<def> has a `<p>` field wherever that pair exists.
----@class SynthParam
+--- What sc_lib.phrase{...} returns (lib/sc/param.lua). Under the phrase def's
+--- `val` it expands into val_offset/_scale/_xBuf/_yBuf; `extra` carries the
+--- spec's pass-through controls, which d.phrase lifts into the stage args.
+---@class PhraseSpec
 ---@field offset number
 ---@field scale number
 ---@field interp? number|boolean
 ---@field env? { x: number[], y: number[] }
----@field resample fun(self: SynthParam, n?: integer, ease?: EasingFn): SynthParam
----@field reverse fun(self: SynthParam): SynthParam
----@field expand fun(self: SynthParam, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
+---@field extra? table<string, number>  -- pass-through phrase-def controls (modDepth, loop, ...); not emitted by expand
+---@field resample fun(self: PhraseSpec, n?: integer, ease?: EasingFn): PhraseSpec
+---@field reverse fun(self: PhraseSpec): PhraseSpec
+---@field expand fun(self: PhraseSpec, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
 
---- The table form of sc_lib.param{...}: an envelope as x/y (or time/val)
+--- The table form of sc_lib.phrase{...}: an envelope as x/y (or time/val)
 --- arrays, or as {phase, value} pairs in the array part; offset/scale alone
 --- is a plain base value with no envelope.
----@class SynthParamSpec
+---@class PhraseSpecInput: PhraseSpecControls   -- the pass-through controls (modDepth, loop, ...) are generated into synth_types.lua
 ---@field x? number[]                 -- phase of each point, 0..1, never decreasing
 ---@field y? number[]                 -- value at each point
 ---@field time? number[]              -- alias for x
@@ -31,9 +32,9 @@
 ---@field interp? 0|1|boolean         -- 0 stepped, 1 linear
 ---@field [integer] { [1]: number, [2]: number }  -- {phase, value} pair form
 
---- Second argument of sc_lib.param, for a synth that does not use the
+--- Second argument of sc_lib.phrase, for a synth that does not use the
 --- <name>_xBuf / <name>_yBuf names, or to set interp on a spec that has none.
----@class SynthParamOpts
+---@class PhraseSpecOpts
 ---@field time_key? string
 ---@field val_key? string
 ---@field interp? 0|1|boolean

@@ -773,7 +773,17 @@
 ---@field loop? number|number[]|table  default 0; PhraseLookup's own loop flag. Set it to agree with the driver's; nothing connects the two. · control-rate
 ---@field t_reload? number|number[]|table  trigger, default 0: re-read the breakpoint buffers after their contents change in place · control-rate
 ---@field val_stepQueue? number|number[]|table  default 0; stepped mode (val_interp 0) only. 0 off, 1 queues forward step crossings, -1 reverse only, 2 both · control-rate
----@field val? SynthParam  sc_lib.param{...} -> val_offset/_scale/_xBuf/_yBuf
+---@field val? PhraseSpec  sc_lib.phrase{...} -> val_offset/_scale/_xBuf/_yBuf
+
+--- The phrase def's controls that ride on a sc_lib.phrase{...} spec.
+---@class PhraseSpecControls
+---@field val_offsetLag? number|number[]|table  seconds, default 0; lag time smoothing val_offset · control-rate
+---@field val_scaleLag? number|number[]|table  seconds, default 0.1; lag time smoothing val_scale · control-rate
+---@field mod? number|number[]|table  bipolar -1..1, UNLAGGED, and the mappable input for an analysis or LFO bus. Smoothing and normalising belong to whatever writes that bus. · default 0.0, audio-rate
+---@field modDepth? number|number[]|table  in output units, default 0, lagged 0.1 s; scales mod. · control-rate
+---@field loop? number|number[]|table  default 0; PhraseLookup's own loop flag. Set it to agree with the driver's; nothing connects the two. · control-rate
+---@field t_reload? number|number[]|table  trigger, default 0: re-read the breakpoint buffers after their contents change in place · control-rate
+---@field val_stepQueue? number|number[]|table  default 0; stepped mode (val_interp 0) only. 0 off, 1 queues forward step crossings, -1 reverse only, 2 both · control-rate
 
 ---@class (exact) SynthArgs.phraseDriver
 ---@field dur? number|number[]|table  seconds per cycle, default 1 (floored at 0.0001); AUDIO rate, so it can be mapped from another stage's bus and read sample-exact; mappable · audio-rate
@@ -1755,7 +1765,7 @@
 --- docs/phrase-chain-plan.md.
 ---
 --- in 1 ch · out 1 ch
----@field phrase fun(name: string, args?: SynthArgs.phrase, stage?: SynthStageOpts): SynthStage
+---@field phrase fun(name: string, args?: SynthArgs.phrase|PhraseSpec, stage?: SynthStageOpts): SynthStage
 --- A PHRASE CLOCK as a chain stage: writes a phase on its `out`, which any
 --- number of `phrase` stages read (`to = { "env", "pitch" }`). See
 --- docs/phrase-chain-plan.md.

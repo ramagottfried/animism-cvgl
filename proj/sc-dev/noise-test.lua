@@ -33,11 +33,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 -- its render stage).
                 local noise_event = { stages = {
                     d.phraseDriver("drv", { dur = 1 }, { to = { "ampP", "henonP", "lpP" } }),
-                    d.phrase("ampP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {1.0, 0.0} } }, { to = "src.amp" }),
+                    d.phrase("ampP", sc_lib.phrase{ x = {0.0, 1.0}, y = {1.0, 0.0} }, { to = "src.amp" }),
                     -- MIDI notes; henonFreq is Hz, hence the mtof stage
-                    d.phrase("henonP", { val = sc_lib.param{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} } }, { to = "henonMtof" }),
+                    d.phrase("henonP", sc_lib.phrase{ x = {0.0, 0.1, 0.5}, y = {200.0, 30.0, 127.0} }, { to = "henonMtof" }),
                     d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
-                    d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {127.0, 50.0} } }, { to = "src.lpFreq" }),
+                    d.phrase("lpP", sc_lib.phrase{ x = {0.0, 1.0}, y = {127.0, 50.0} }, { to = "src.lpFreq" }),
                     d.noiseSynth("src", {
                         downSamp = 10000,
                     }, { to = { "rend", "wet" } }),

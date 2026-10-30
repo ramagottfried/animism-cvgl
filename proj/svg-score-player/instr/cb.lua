@@ -19,9 +19,9 @@ return {
         -- (doneAction 14 by default), render and send stages included.
         v.data.node = sc_lib.chain(tick.output, { stages = {
             d.phraseDriver("drv", { dur = r.dur }, { to = { "freqP", "ampP" } }),
-            d.phrase("freqP", { val = sc_lib.param(r.pitch) }, { to = "freqMtof" }),   -- flat midi, or the drawn gliss
+            d.phrase("freqP", sc_lib.phrase(r.pitch), { to = "freqMtof" }),   -- flat midi, or the drawn gliss
             d.mtof("freqMtof", {}, { to = "src.freq" }),   -- sine's freq is Hz
-            d.phrase("ampP", { val = sc_lib.param(r.curves.breath or r.expr) }, { to = "src.amp" }),
+            d.phrase("ampP", sc_lib.phrase(r.curves.breath or r.expr), { to = "src.amp" }),
             d.sine("src", {}, { to = { "rend", "wet" } }),
             d.renderHoa3("rend", { pos = 0 }, { to = "ambi" }),
             d.sendDup2("wet", { amp = 0.1 }, { to = "reverbSend" }),

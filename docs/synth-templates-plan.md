@@ -369,12 +369,12 @@ sc_lib.spawn(output, {
         sc_lib.dynamic_input("delaySend1", 1.0),   -- fills in/gainSlot; the spawn-side
                                                      -- equivalent of a ~nodes entry's reads:/in:
         sc_lib.phrase{ dur = 4, loop = 1, params = {
-            delayTime = sc_lib.param{ x = {0,1}, y = {0.3, 0.3} },
-            feedback  = sc_lib.param{ x = {0,1}, y = {0.3, 0.3} },
-            amp       = sc_lib.param{ x = {0,1}, y = {0, 1} },
-            pan       = sc_lib.param{ x = {0,1}, y = {0, 180} },
+            delayTime = sc_lib.phrase{ x = {0,1}, y = {0.3, 0.3} },
+            feedback  = sc_lib.phrase{ x = {0,1}, y = {0.3, 0.3} },
+            amp       = sc_lib.phrase{ x = {0,1}, y = {0, 1} },
+            pan       = sc_lib.phrase{ x = {0,1}, y = {0, 180} },
         }},
-        outAmpBuf = sc_lib.param{ x = {0,1}, y = {1, 1} },
+        outAmpBuf = sc_lib.phrase{ x = {0,1}, y = {1, 1} },
     }
 })
 ```

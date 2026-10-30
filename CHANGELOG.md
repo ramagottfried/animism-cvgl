@@ -8,6 +8,42 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-30 — Lua: `sc_lib.chain` drops dangling connections instead of refusing the chain
+
+A `to` that points at nothing no longer aborts the whole chain, so a cue can be developed
+stepwise. Each of these now prints one yellow `[sc.lua] chain:` warning (once per distinct
+message, so a cue that calls `chain` every frame does not flood the console), drops just that
+connection, and builds the rest: a target that is not declared (`to = "typo"`, or `"typo.freq"`),
+`stage.control` for a control the def does not have, a named output key the def has no `<k>Out`
+for (`to = { done = ... }`), and a `{ bus = }` that has no `to` or that no stage writes (the bus
+is dropped, and so is each writer's target into it). A writer that loses all its targets behaves
+like a stage with no `to`: it writes nothing and its `out` stays -1. Malformed syntax, name
+collisions, `to` with `args.out`, ordering violations, width mismatches and fade errors still
+refuse the chain.
+
+## 2026-10-30 — Lua: `sc_lib.param` is now `sc_lib.phrase`; `d.phrase` short form
+
+`phrase` is the only SynthDef with curve buffers, so the curve constructor takes its name.
+
+- **Renamed:** `sc_lib.param{...}` -> `sc_lib.phrase{...}`, `sc_lib.is_param` -> `sc_lib.is_phrase`, the
+  `Param` class -> `Phrase`; LuaLS types `SynthParam`/`SynthParamSpec`/`SynthParamOpts` ->
+  `PhraseSpec`/`PhraseSpecInput`/`PhraseSpecOpts`. No alias for `sc_lib.param`. The file is still
+  `lib/sc/param.lua`.
+- **Removed:** the legacy `sc_lib.phrase(cfg)` driver helper (in-def phrase controls, which no body has).
+  `flatten_args` still splices array-part sub-tables.
+- **Pass-through keys:** any non-curve string key on the spec (`modDepth`, `loop`, `mod`, `t_reload`,
+  `val_offsetLag`, `val_scaleLag`, `val_stepQueue`) is stored as `extra`, kept by `:resample`/`:reverse`
+  and not emitted by `:expand`.
+- **`d.phrase` short form:** `d.phrase("env", sc_lib.phrase{...}, { to = "pick" })` wraps to
+  `{ val = ... }` and lifts the spec's extras into a new args table. Keys are checked against the generated
+  `phrase` controls (unknown or curve-owned keys warn and are dropped; no manifest, no check); an explicit
+  arg beats an extra. The table form still works.
+- **Types:** `writeSynthTypes` now emits `PhraseSpecControls` (the `phrase` def's pass-through controls),
+  which `PhraseSpecInput` inherits, and types `d.phrase`'s args as `SynthArgs.phrase|PhraseSpec`.
+  Regenerate `synth_types.lua` (boot the SC server) to pick it up.
+
+---
+
 ## 2026-10-26 — `animism-dev`: per-session status bar applies again
 
 On tmux 3.7c, `set-option -t "=<session>"` fails with `no such session` (a bare `=name` no longer

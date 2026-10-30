@@ -2,7 +2,7 @@
 --
 -- Demonstrates docs/sc-sequencing-plan.md item 5: Sequencer:toXY bridges a
 -- Lua-side Sequencer (built and reshaped with its own combinators) straight
--- into an SC phrase envelope via sc_lib.param -- no hand-written x/y arrays,
+-- into an SC phrase envelope via sc_lib.phrase -- no hand-written x/y arrays,
 -- no converter glue.
 --
 -- One Sequencer, two fields (henonFreq, amp) sampled off the SAME timeline,
@@ -84,15 +84,15 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- freeGroup on the source does the same for a released gate.
             local phrase_event = { stages = {
                 d.phraseDriver("drv", { dur = seq:duration() }, { to = { "henonP", "ampP", "lpP" } }),
-                -- sc_lib.param takes toXY's {x=, y=} table directly --
+                -- sc_lib.phrase takes toXY's {x=, y=} table directly --
                 -- this IS the bridge, not a call into a converter.
-                d.phrase("henonP", { val = sc_lib.param(seq:toXY("henonFreq")) }, { to = "henonMtof" }),
+                d.phrase("henonP", sc_lib.phrase(seq:toXY("henonFreq")), { to = "henonMtof" }),
                 d.mtof("henonMtof", {}, { to = "src.henonFreq" }),
-                d.phrase("ampP", { val = sc_lib.param(seq:toXY("amp")) }, { to = "src.amp" }),
+                d.phrase("ampP", sc_lib.phrase(seq:toXY("amp")), { to = "src.amp" }),
                 -- MIDI-note range, not Hz -- the body runs this through
                 -- .midicps unconditionally (noiseSynth.scd), same units
                 -- noise-test.lua's own lpFreq envelope uses.
-                d.phrase("lpP", { val = sc_lib.param{ x = {0.0, 1.0}, y = {96, 55} } }, { to = "src.lpFreq" }),
+                d.phrase("lpP", sc_lib.phrase{ x = {0.0, 1.0}, y = {96, 55} }, { to = "src.lpFreq" }),
                 d.noiseSynth("src", {
                     -- Constant off: downSamp = 0 bypasses the downsampler.
                     downSamp = 0,
@@ -115,7 +115,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- reverb send are chain stages.
             local phrase_event = { stages = {
                 d.phraseDriver("drv", { dur = 1 }, { to = "freqP" }),
-                d.phrase("freqP", { val = sc_lib.param(seq:toXY("midi"), {interp = 0}) }, { to = "freqMtof" }),
+                d.phrase("freqP", sc_lib.phrase(seq:toXY("midi"), {interp = 0}), { to = "freqMtof" }),
                 d.mtof("freqMtof", {}, { to = "src.freq" }),   -- sine's freq is Hz
                 d.sine("src", {
                     amp = 0.5,

@@ -314,7 +314,7 @@ local function check_silent_defaults(def, arg_map, mapped)
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
                 .. "_scale is " .. tostring(scale) .. " but no " .. base
                 .. "Env was sent, so it reads the null buffer, and " .. base
-                .. "_offset is 0. Send " .. base .. "Env = sc_lib.param{...}, or "
+                .. "_offset is 0. Send " .. base .. "Env = sc_lib.phrase{...}, or "
                 .. base .. "_offset = <value>.")
         end
     end
@@ -331,12 +331,11 @@ M.check_silent_defaults = check_silent_defaults
 -- ---------------------------------------------------------------------------
 -- Array-part splicing
 --
--- The legacy `sc_lib.phrase(cfg)` (in-def phrase controls, which no current
--- body has) returns a flat arg-map (driver controls + expanded
--- phrase params), and a spawn call combines it with plain scalar/buffer args
--- by placing it in the ARRAY part of `args` alongside them:
+-- An `args` table may carry flat arg-maps in its ARRAY part (the legacy
+-- `sc_lib.phrase(cfg)` helper, now deleted, was the original reason). A spawn
+-- call combines such a sub-table with plain scalar/buffer args:
 --
---     args = { sc_lib.phrase{...}, henonFreq_mode = 1, bufNum = ... }
+--     args = { { henonFreq_mode = 1 }, bufNum = ... }
 --
 -- `flatten_args` does the one pass this needs: splice every array-part
 -- sub-table's keys in, then the string-keyed part of `args` itself, warning
@@ -425,7 +424,7 @@ function M.describe(def, args)
     -- from init before a bundle exists.
     local sent = {}
     for k, v in pairs(flatten_args(args)) do
-        if sc_param.is_param(v) then
+        if sc_param.is_phrase(v) then
             for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
         else
             sent[k] = v
@@ -464,7 +463,7 @@ function M.describe(def, args)
             end
         elseif env then
             -- A Param's envelope, or a raw array written straight into the yBuf slot.
-            local ys = (sc_param.is_param(env) and env.env and env.env.y) or (type(env) == "table" and env)
+            local ys = (sc_param.is_phrase(env) and env.env and env.env.y) or (type(env) == "table" and env)
             local lo, hi = nil, nil
             if ys and ys[1] then
                 lo, hi = ys[1], ys[1]
@@ -653,7 +652,7 @@ function M.resolve_args(output, node_id, args, target_map, def)
     local pooled = {}
 
     for k, v in pairs(flat) do
-        if sc_param.is_param(v) then
+        if sc_param.is_phrase(v) then
             -- offset/scale/interp are scalars; xBuf/yBuf (only present when
             -- this Param has an envelope) are the pooled pair, into the same
             -- bundle.

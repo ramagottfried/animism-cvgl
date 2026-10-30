@@ -165,7 +165,7 @@ A `hold` reads the score at the transport's current time and drives a sounding n
 hold = function(v, r, tick)
     local env = r.score:curve(r.inst, "env", tick.scoreTime)          -- 0..1 as drawn, or nil
     if env then
-        sc_lib.set(tick.output, r.key, { lpFreq = sc_lib.param(40 + env * 60) })
+        sc_lib.set(tick.output, r.key, { lpFreq = sc_lib.phrase(40 + env * 60) })
     end
 end
 ```
@@ -225,7 +225,7 @@ Three consequences:
 - **The default shape when nothing is drawn** is the instrument definition's, not the body's. A
   phrase param with no buffer collapses to `<name>Offset`, a scalar; so an `on` that wants the
   modelled attack with no `breath~` drawn supplies its own default curve
-  (`r.curves.breath or sc_lib.param{ x = {0, 0.08 / r.dur, 1}, y = {1, 0, 0} }`). It sits beside
+  (`r.curves.breath or sc_lib.phrase{ x = {0, 0.08 / r.dur, 1}, y = {1, 0, 0} }`). It sits beside
   `dyn`, where the other "what does an unauthored thing do" decisions already are.
 - **A note-off sound.** For a member whose end is known at the onset the release puff is the tail
   of the phrase envelope — server. For a *held* voice the end is a Lua event, and
@@ -323,9 +323,9 @@ sound. It is sliced over the note's span exactly as the expression BPF is — th
 *how*, and the difference is forced:
 
 - the **expression BPF is piecewise linear**, so a slice is **exact**;
-- a **drawn curve is bezier**, so a slice must be **sampled**, because **`sc_lib.param` has no
+- a **drawn curve is bezier**, so a slice must be **sampled**, because **`sc_lib.phrase` has no
   bezier form** — its constructor accepts a constant, `offset`/`scale`, or parallel `x`/`y`, and
-  `Param:expand` emits only `_offset`/`_scale`/`_interp`/`_xBuf`/`_yBuf`. The sample count
+  `Phrase:expand` emits only `_offset`/`_scale`/`_interp`/`_xBuf`/`_yBuf`. The sample count
   is the player's `curveSamples` (default 16), a fidelity knob only.
 
   Both *ends* of the exact route exist: this repo's `Lookup.lua` performs the packed bezier, and
@@ -377,7 +377,7 @@ handle routinely overshoots the anchors by many steps, and bending the handles b
 ladder: `midi = r.midi + lerp(semitones, steps)`. Anchoring at `r.midi` keeps the note's accidental
 and cents; the ladder's offsets are the natural-step distances from there.
 
-The result is `r.pitch`, always present on a note — `sc_lib.param(r.midi)` when nothing is drawn —
+The result is `r.pitch`, always present on a note — `sc_lib.phrase(r.midi)` when nothing is drawn —
 so an instrument writes `freq = r.pitch` once and never branches on the gliss. Stepped/legato pitch
 over a *phrase* (§4.4) is the same Param built from several notes. Sampled today for the same reason
 a curve slice is (§2.3); §4.2's bezier form would not make a gliss exact on its own, because the
@@ -412,13 +412,13 @@ to be held and read at the time the transport is actually at. The transport is t
 `hold`. The Lua path is equally what `hold` is *for* in the other sense — **realtime mapping from
 what the score cannot know ahead**: sensors, analysis, a performer.
 
-**The two compose on one node, through the existing API.** `sc_lib.param(x)` for a number is
+**The two compose on one node, through the existing API.** `sc_lib.phrase(x)` for a number is
 `{ offset = x, scale = 0 }` and expands to `_offset`/`_scale` alone, no buffer (`sc.lua`,
-`M.param` / `Param:expand`). So on a note spawned with a baked `amp` envelope:
+`M.param` / `Phrase:expand`). So on a note spawned with a baked `amp` envelope:
 
-- `set(output, key, { amp = sc_lib.param(x) })` — scale 0 kills the buffer term: **pins** `amp` at
+- `set(output, key, { amp = sc_lib.phrase(x) })` — scale 0 kills the buffer term: **pins** `amp` at
   `x`, the baked envelope is overridden from here on;
-- `set(output, key, { amp = sc_lib.param{ offset = x, scale = 1 } })` — **shifts** the running envelope
+- `set(output, key, { amp = sc_lib.phrase{ offset = x, scale = 1 } })` — **shifts** the running envelope
   by `x`; `{ scale = s }` alone **rescales** it. The score keeps playing the shape, Lua modulates it.
 
 That is the "combine with live input" row without a mixer stage: bake the notated crescendo,
@@ -509,12 +509,16 @@ reader will re-propose one of them:
 Stated in §2.2. One expression; lands with the library. Needs a fixture page with a textual
 `cresc.` to be more than a reading of the parser docs.
 
-### 4.2 A bezier form for `sc_lib.param`
+### 4.2 A bezier form for `sc_lib.phrase`
+
+**Under discussion as a different route (2026-10-23):** `score-curve-buffers-plan.md`. A score's
+curves are loaded whole when the score loads, and each note reads a window of its curve. That plan
+records why the pooled bezier below fails. The text below is the original framing.
 
 Would make a curve slice exact instead of sampled (§2.3), and is what a `gliss~` under §4.4 would
 want as well — so it should land **before** §4.4 rather than after, or the phrase work builds on
-sampling that then has to be replaced. Both ends exist; the missing piece is `sc_lib.param`
-accepting a `Lookup` (or its packed table) and `Param:expand` emitting a `_bezierBuf` for
+sampling that then has to be replaced. Both ends exist; the missing piece is `sc_lib.phrase`
+accepting a `Lookup` (or its packed table) and `Phrase:expand` emitting a `_bezierBuf` for
 `makeLookupParam`. **For a gliss it is not enough on its own**: the curve is exact in staff steps,
 but the diatonic ladder (§2.3a) still has to map steps to semitones per sample, so an exact gliss
 needs the server to apply the ladder as a second lookup stage after the bezier. Until then
@@ -538,7 +542,7 @@ span. Every fact then arrives the same way — `r.expr` from the level function,
 the phrase beside `r.midi`, timbre from `r.curves` — and the instrument's `on` decides what each
 becomes. Stepped by default (`interp = 0`; a slur is legato, not portamento), interpolated where a
 `gliss~` is drawn. Precedent: `proj/sc-dev/seq-toxy-test.lua` spawns one node with
-`freq = sc_lib.param(seq:toXY("midi"), { interp = 0 })`.
+`freq = sc_lib.phrase(seq:toXY("midi"), { interp = 0 })`.
 
 Two consequences fall out rather than being handled: only the phrase head takes an attack, and an
 articulation *under* a slur (portato) modifies the amp function instead of re-triggering.
