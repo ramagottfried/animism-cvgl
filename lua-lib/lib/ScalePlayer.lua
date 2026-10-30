@@ -5,16 +5,10 @@ local table_utils = require("lib.table")
 local ScalePlayer = {}
 ---@class ScalePlayerSetOpts
 ---@field scale? number[]  semitone offsets of one octave, ascending; default keeps the current scale
----@class ScalePlayerStepOpts
----@field step integer|integer[]  1-based scale degree(s); beyond the scale wraps into other octaves
----@field scale? number[]  semitone offsets; default keeps the current scale (default {0,2,4,5,7,9,11})
----@field baseMIDI? number  MIDI note of degree 1; default keeps the current base (default 48)
 ---@class ScalePlayerShiftOpts
 ---@field scale? number[]  semitone offsets; default keeps the current scale
 ---@field baseMIDI? number  MIDI note of degree 1; default keeps the current base
 ---@field shift? number  semitones added to the input note first (default 0)
----@class ScalePlayerStepResult
----@field midi number|number[]  MIDI note(s), same shape as `step`
 
 -- note: these should be per instance vars not global to the module.
 local scale = {0,2,4,5,7,9,11}
@@ -74,12 +68,12 @@ end
 --[[
 Maps a scale degree `step` to a MIDI note based on a given `scale` and `baseMIDI`.
 
-@param args (table): a tabel with `{ step, scale, baseMIDI }`, where step is an integer or table of integers
-@return (number): a table with `{ midi = <number or table of numbers> }`
+@param args (table): a table with `{ step, scale, baseMIDI }`, where step is an integer or table of integers
+@return (number|table): the MIDI note(s), same shape as `step`
 --]]
 ---@generic T: integer|integer[]
----@param args { step: T, scale?: number[], baseMIDI?: number }  `step` is an integer or a table of integers
----@return { midi: T }  MIDI note(s), same shape as `step`
+---@param args { step: T, scale?: number[], baseMIDI?: number }  `step`: 1-based scale degree(s), beyond the scale wraps into other octaves; `scale`: semitone offsets, default keeps the current scale (initially {0,2,4,5,7,9,11}); `baseMIDI`: MIDI note of degree 1, default keeps the current base (initially 48)
+---@return T  MIDI note(s), same shape as `step`
 function ScalePlayer.scaleStep(args)
 
     local step = args.step
@@ -105,9 +99,7 @@ function ScalePlayer.scaleStep(args)
             end
     )
 
-    return {
-        midi = midi
-    }
+    return midi
 end
 
 
