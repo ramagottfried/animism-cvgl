@@ -8,6 +8,27 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-30 — SC: a re-read curve reaches playing Bezier voices; `~curves` in the boot script
+
+Pieces 3 and 4 of `docs/score-curve-buffers-plan.md`:
+
+- `BezierEnv`, `BezierXY` and `PhraseLookup`'s Bezier mode (all `BezierCore.hpp`, SC repo `ugens/`)
+  rebuild their segment-duration table when the server's write counter for their buffer changes,
+  which every asynchronous buffer command bumps. A curve file re-read in place
+  (`SampleManager.reload`, `/b_allocRead`) therefore reaches a running node with no message to it,
+  same size or not. A `/b_setn` duration edit still needs `t_reload`, which stays. Rebuild the UGens
+  (against the pinned 3.14.1 tree) and reboot the server to get it.
+- Boot scripts (tzara, and `start_sc_server_example.scd` documenting it) load the score's
+  `<score>-curves/` folder with its own manager, `~curves = SampleManager(~curvePath, server,
+  checkRates: false)`, shared on `/sampleMap` and watched. Export the score before booting: a
+  folder that does not exist yet is not watched. Curve buffers also join the app's sample INDEX
+  list (`sampleIds()`, `getSampleBufferIdByIndex`); harmless until a project both loads curves and
+  picks samples by index — plan §6 has the agreed fix.
+
+Measured in `tests/sc/test_bezier_reload.scd` (fails on the stale-table case without the change).
+
+---
+
 ## 2026-10-30 — SC: `SampleManager` reloads in place and can watch its folders
 
 Piece 2 of `docs/score-curve-buffers-plan.md`, in the SuperCollider repo (`lib/SampleManager/`,

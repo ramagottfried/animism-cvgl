@@ -143,6 +143,11 @@ through the `PhraseLookup` UGen now, which ends the table at the first decrease 
 same buffer, so a pooled slot can be rewritten in place instead of
 double-buffered.
 
+`test_bezier_reload.scd` — `BezierEnv` rebuilds its segment-duration table when its
+buffer is re-read by `/b_allocRead` (`SampleManager.reload`), at the same size or a new one,
+with no `t_reload`; a `/b_setn` duration edit still needs `t_reload`. Durations are what the
+table caches, so each case moves a segment edge across the read phase.
+
 `test_sample_watch.scd` — `SampleManager.watch` follows a folder: a file rewritten
 on disk (temp + rename, as the score exporter writes) lands in its own buffer at
 the same bufnum, resized if need be; a new file loads under its bare name and its

@@ -116,6 +116,9 @@ voices within a block of the read landing.
 
 ## 4. Pieces, in build order
 
+**Status (2026-10-30):** 1–4 landed (3 parse-checked and booted by hand in tzara, curves printed;
+the app's receipt not yet checked by a name lookup). 5 next.
+
 1. **Exporter (svg-parse-to-data):** in `exportAll`, before the `.lua`, write
    `<base>-curves/<buffer name>.wav` per curve (name: §7.1 — not the curve `id`, which is not unique) with the existing `writeMonoFloatWav`
    (`export_sc_buffers.js:27`), via temp + rename. The `lookup` keeps its `bezier` table (Lua-side
@@ -153,7 +156,10 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 
 ## 6. Assumed, not yet checked
 
-- The `writes`-counter rebuild (§3) is read from source; §5's server file checks it.
+- ~~The `writes`-counter rebuild (§3) is read from source~~ — measured 2026-10-30,
+  `tests/sc/test_bezier_reload.scd`: a same-size re-read reaches a running node with no `t_reload`,
+  and the same case fails with the check removed. The node survived both re-reads (same and new
+  size), which is weak evidence for the next point, not a test of it.
 - `Buffer:allocRead` on a live buffer frees the old memory only after the swap, so a playing node
   never reads freed memory. Standard scsynth behaviour; not tested here.
 - `#bezier == 9 * numSegments` in every export (seen on the 3 tzara envs and the fixture page).
@@ -162,6 +168,18 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
   `clearAllNodes` clears `bufferNameMap`. It should heal: reset also clears `envBufIdMap`, which makes
   `requestBufferMapIfUnmapped` re-send `/getBuffers` every 2 s, and that answer re-sends every shared
   map. This affects samples today too; observe it once before relying on it.
+- **Curves join the index list, not just the name map** (found 2026-10-30 at piece 3). The
+  `/sampleMap` handler (`SuperColliderManager.cpp:957`) also appends every bufnum to
+  `bufferIndexMap`, so `getSampleBufferIdByIndex` / `sc_lib.sampleIds()` would hand a curve to code
+  picking "any sample" and play its coordinates as audio. Harmless while no project both loads
+  `~curves` and picks by index (tzara does not; sc-2/sc-3 load no curves). **Agreed shape, deferred
+  until a project needs both:** the type is a name prefix declared per manager,
+  `shareSamples(~curves, "/sampleMap", prefix: "curve")` sending `curve:<name>` (not `/`, which
+  `SampleManager` uses for clashes; not the folder name, which differs per score). C++ stays a plain
+  name store and gains only an FFI call listing names; `lib.sc` sorts by prefix — `sampleIds()`
+  unprefixed only, `phrase{ curve = }` adds `curve:` itself, so files and the exporter's `buffer`
+  field stay unprefixed. Direct `getSampleBufferIdByIndex` callers move to the `lib.sc` helper.
+  Rejected for it: a separate `/curveMap` address (a handler per buffer type).
 
 ## 7. Decisions (settled 2026-10-30 unless marked open)
 
