@@ -11,7 +11,8 @@
 -- never spawns and never maps a curve to a synth arg.
 --
 --   local SvgScore = require("lib.SvgScore")
---   local player = SvgScore.load("exported-score"):player{ orch = ORCH, trace = true }
+--   local player = SvgScore.load("exported-score-sequence", { sidecar = "exported-score-info" })
+--                    :player{ orch = ORCH, trace = true }
 --   -- on every "timer" tick:
 --   player:tick(event, analysis, output, state, cueTime, pieceTime, source)
 --   -- in cue.close:
@@ -132,25 +133,32 @@ function SvgScore.new(stream, info)
     return self
 end
 
---- Loads `<name>-sequence.lua` (the flat stream) and its `<name>-info.lua`
---- sidecar off the package path (a cue's own directory is on it). Both are
---- un-cached first, so a re-export is picked up by the cue reload that follows
---- it. `<name>.lua` itself is the svg-parse-to-data SCORE (the hierarchy, for
---- lookup), not the stream: renamed there 2026-10-30.
----@param name string the score's name, without "-sequence.lua"
----@param info? table overrides for SvgScore.new: { bpm = , orch = }
+--- Loads a sequence export, and optionally its sidecar, off the package path
+--- (a cue's own directory is on it), each by the module name the caller
+--- gives: nothing is derived from the other, so a renamed export fails at the
+--- call that names it rather than inside a suffix rule. Both are un-cached
+--- first, so a re-export is picked up by the cue reload that follows it.
+--- svg-parse-to-data writes `<score>-sequence.lua` (the flat stream, what this
+--- wants) beside `<score>.lua` (the score's hierarchy, NOT a stream) and
+--- `<score>-info.lua` (the sidecar).
+---
+---   SvgScore.load("exported-score-sequence", { sidecar = "exported-score-info" })
+---   SvgScore.load("exported-score-sequence", { bpm = 50 })
+---@param name string module name of the sequence export, without ".lua"
+---@param info? table { sidecar = module name, bpm = , orch = }; a stated bpm
+---  wins over the sidecar's tempo, and one of the two is required
 ---@return table SvgScore
 function SvgScore.load(name, info)
-    package.loaded[name .. "-sequence"] = nil
-    package.loaded[name .. "-info"] = nil
-    local stream = require(name .. "-sequence")
-    local ok, sidecar = pcall(require, name .. "-info")
     info = info or {}
+    package.loaded[name] = nil
+    local stream = require(name)
+    if info.sidecar then
+        package.loaded[info.sidecar] = nil
+        local sidecar = require(info.sidecar)
+        if info.bpm == nil then info.bpm = sidecar.tempo and sidecar.tempo.bpm end
+    end
     if info.bpm == nil then
-        if not ok then
-            error(("[SvgScore] no `%s-info` sidecar on the package path and no bpm given"):format(name), 2)
-        end
-        info.bpm = sidecar.tempo and sidecar.tempo.bpm
+        error(("[SvgScore] no bpm for `%s`: pass { sidecar = \"<score>-info\" } or { bpm = }"):format(name), 2)
     end
     local score = SvgScore.new(stream, info)
     score.name = name

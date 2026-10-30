@@ -41,7 +41,8 @@ local ORCH = {
 local cue, player = {}, nil
 
 function cue.init(output)
-    player = SvgScore.load("exported-score"):player{ orch = ORCH, trace = true }
+    player = SvgScore.load("exported-score-sequence", { sidecar = "exported-score-info" })
+        :player{ orch = ORCH, trace = true }
 end
 
 function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
