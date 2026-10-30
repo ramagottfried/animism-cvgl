@@ -374,6 +374,13 @@ function M.release(output, id, fadeTime, curve)
         table.insert(msg, 0)
         output:add(unpack(msg))
     end
+    -- The key is free the moment the fade starts, as with kill: the fading
+    -- group finishes under its node ID (its /n_end reclaims that ID and, by ID
+    -- match, never the key's next owner), so a cue reload -- close() then init()
+    -- in one frame -- rebuilds the same key straight away and the two crossfade.
+    if type(id) == "string" then
+        sc:clearPersistentID(id)
+    end
 end
 
 --- Repositions an already-running node (/n_order). Complements
