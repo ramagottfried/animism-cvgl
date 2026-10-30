@@ -8,21 +8,21 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
-## 2026-10-30 — Lua: `SvgScore.load` takes the sequence and sidecar by name (breaking)
+## 2026-10-30 — Lua: `SvgScore.load` takes the sequence and score by name (breaking)
 
-svg-parse-to-data now writes a score as `<score>.lua` (the hierarchy, for lookup),
-`<score>-sequence.lua` (the flat stream) and `<score>-info.lua` (the sidecar). `SvgScore.load`
-no longer derives either file from one base name:
+svg-parse-to-data now writes a score as two files: `<score>-sequence.lua` (the flat stream) and
+`<score>.lua` (the score: `info`, `systems`, `modules`). The `-info.lua` sidecar is gone, folded
+into the score's `info`. `SvgScore.load` no longer derives any file from one base name:
 
 ```lua
-SvgScore.load("exported-score-sequence", { sidecar = "exported-score-info" })
-SvgScore.load("exported-score-sequence", { bpm = 50 })   -- no sidecar
+SvgScore.load("exported-score-sequence", { score = "exported-score" })
+SvgScore.load("exported-score-sequence", { bpm = 50 })   -- no score file
 ```
 
-The first argument is the sequence's module name, exactly. `sidecar` is optional. A stated `bpm`
-wins over the sidecar's tempo, and with neither, `load` errors. A named sidecar that is not on the
-package path is an error too (before, a missing sidecar was swallowed by `pcall`). Update any
-`SvgScore.load("<score>")` call; `proj/svg-score-player/score.lua` is done.
+The first argument is the sequence's module name, exactly. `score` is optional, and only its
+`info.tempo.bpm` is read. A stated `bpm` wins over it, and with neither, `load` errors. A named score
+file that is not on the package path is an error too (before, a missing sidecar was swallowed by
+`pcall`). Update any `SvgScore.load("<score>")` call; `proj/svg-score-player/score.lua` is done.
 
 ---
 

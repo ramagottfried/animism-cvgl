@@ -23,7 +23,7 @@ local cue = {}
 local player
 
 function cue.init(output)
-    player = SvgScore.load("exported-score-sequence", { sidecar = "exported-score-info" })
+    player = SvgScore.load("exported-score-sequence", { score = "exported-score" })
         :player{ orch = ORCH, trace = true }
 end
 
