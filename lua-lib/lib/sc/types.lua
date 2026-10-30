@@ -14,9 +14,11 @@
 ---@field scale number
 ---@field interp? number|boolean
 ---@field env? { x: number[], y: number[] }
+---@field curve? string  -- a loaded curve buffer's name; expand resolves it to <prefix>_bezierBuf
 ---@field extra? table<string, number>  -- pass-through phrase-def controls (modDepth, loop, ...); not emitted by expand
 ---@field resample fun(self: PhraseSpec, n?: integer, ease?: EasingFn): PhraseSpec
 ---@field reverse fun(self: PhraseSpec): PhraseSpec
+---@field resolveCurve fun(self: PhraseSpec, base: string): integer|nil, string|nil  -- bufnum, or nil and why
 ---@field expand fun(self: PhraseSpec, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
 
 --- The table form of sc_lib.phrase{...}: an envelope as x/y (or time/val)
@@ -28,6 +30,7 @@
 ---@field y? number[]                 -- value at each point
 ---@field time? number[]              -- alias for x
 ---@field val? number[]               -- alias for y
+---@field curve? string               -- a Bezier buffer the boot script loaded and shared (/sampleMap), by name; no x/y with it
 ---@field offset? number              -- added after scale; default 0
 ---@field scale? number               -- multiplies the envelope; default 1 (0 pins the param at offset)
 ---@field interp? 0|1|boolean         -- 0 stepped, 1 linear

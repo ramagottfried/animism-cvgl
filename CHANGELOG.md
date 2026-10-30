@@ -8,6 +8,31 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-30 — `sc_lib.phrase{ curve = <name> }`: a loaded Bezier curve, by name
+
+Piece 5 of `docs/score-curve-buffers-plan.md`. A phrase can now name a curve buffer the boot
+script loaded and shared (the `~curves` `SampleManager`, `/sampleMap`) instead of carrying x/y
+points:
+
+```lua
+d.phrase("env", sc_lib.phrase{ curve = "env-library~env-frame~env", offset = 200, scale = 4000 },
+    { to = "src.freq" })
+```
+
+- It expands to `<prefix>_offset/_scale` (defaults 0/1, as for an envelope) and
+  `<prefix>_bezierBuf`, the bufnum looked up by `sc:getSampleBufferIdByName` **at spawn**, so a
+  curve that arrives after the cue loaded is picked up by the next spawn. Nothing is pooled and
+  no `/b_setn` is sent.
+- An unknown name is refused: a red line naming the curve, and the spawn (or the whole chain)
+  is not sent, its node ID handed back. Never sampled as a fallback. `Phrase:expand` called
+  directly throws instead; `Phrase:resolveCurve(base)` returns the bufnum or `nil, why`.
+- `curve` with x/y points, a non-string or an empty name throws at construction; `resample` and
+  `reverse` throw on a curve, whose shape is its buffer.
+- `sc_lib.describe` lists it as `curve '<name>' (buf N)`, or `NOT LOADED` (counted as a problem),
+  and the spawn-time "reads the null buffer" warning counts a sent `_bezierBuf` as an envelope.
+
+---
+
 ## 2026-10-30 — `lib.sc.param` is now `lib.sc.phrase`; `test_sc_param.lua` is `test_sc_lib.lua`
 
 A naming cleanup, no behavior change. The module holding `Phrase` (built by `sc_lib.phrase{...}`)

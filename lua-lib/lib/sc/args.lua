@@ -308,7 +308,7 @@ local function check_silent_defaults(def, arg_map, mapped)
     for base, fam in pairs(phrase_params(spec)) do
         local scale = arg_map[base .. "_scale"] or fam.scale
         local offset = arg_map[base .. "_offset"] or fam.offset
-        local env = arg_map[base .. "_yBuf"]
+        local env = arg_map[base .. "_yBuf"] or arg_map[base .. "_bezierBuf"]
 
         if scale ~= 0 and not env and offset == 0 and not mapped[base .. "_offset"] then
             once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
@@ -423,9 +423,19 @@ function M.describe(def, args)
     -- the output bundle: describe must be safe to call anywhere, including
     -- from init before a bundle exists.
     local sent = {}
+    -- A curve phrase's name, by prefix, and whether it resolved: an unknown name
+    -- refuses the spawn, and describe reports it rather than expanding it.
+    local curves, unloaded = {}, {}
     for k, v in pairs(flatten_args(args)) do
         if sc_phrase.is_phrase(v) then
-            for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
+            local prefix = (tostring(k):gsub("Env$", ""))
+            if v.curve then curves[prefix] = v.curve end
+            if v.curve and not v:resolveCurve(k) then
+                unloaded[prefix] = true
+                sent[prefix .. "_offset"], sent[prefix .. "_scale"] = v.offset, v.scale
+            else
+                for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
+            end
         else
             sent[k] = v
         end
@@ -444,6 +454,7 @@ function M.describe(def, args)
         local scale = sent[base .. "_scale"] or fam.scale
         local offset = sent[base .. "_offset"] or fam.offset
         local env = sent[base .. "_yBuf"]
+        local curve = curves[base]
         local color, how
 
         -- Scale is tested BEFORE the env, not after. `value = buffer * scale +
@@ -453,14 +464,23 @@ function M.describe(def, args)
         -- the param. That combination is easy to arrive at while narrowing a
         -- param down to a constant by ear, so it gets its own line.
         if scale == 0 then
-            if env then
+            if env or curve then
                 color = "yellow"
-                how = string.format("constant %s  -- env sent but IGNORED (scale 0)",
-                    tostring(offset))
+                how = string.format("constant %s  -- %s sent but IGNORED (scale 0)",
+                    tostring(offset), curve and "curve" or "env")
             else
                 color = "dim"
                 how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
             end
+        elseif curve and unloaded[base] then
+            color = "red"
+            problems = problems + 1
+            how = string.format("curve '%s' NOT LOADED  (no buffer by that name; spawn refuses it)",
+                curve)
+        elseif curve then
+            color = "green"
+            how = string.format("curve '%s' (buf %s)  * %s + %s", curve,
+                tostring(sent[base .. "_bezierBuf"]), tostring(scale), tostring(offset))
         elseif env then
             -- A Phrase's envelope, or a raw array written straight into the yBuf slot.
             local ys = (sc_phrase.is_phrase(env) and env.env and env.env.y) or (type(env) == "table" and env)
@@ -652,7 +672,13 @@ function M.resolve_args(output, node_id, args, target_map, def)
     local pooled = {}
 
     for k, v in pairs(flat) do
-        if sc_phrase.is_phrase(v) then
+        if sc_phrase.is_phrase(v) and v.curve and not v:resolveCurve(k) then
+            -- An unloaded curve refuses the spawn the way a failed pool write
+            -- does, so the node ID and any slots already claimed are handed back.
+            local _, why = v:resolveCurve(k)
+            printc("red", "[sc.lua] " .. tostring(def) .. ": " .. why .. " -- not sent")
+            buffers_ok = false
+        elseif sc_phrase.is_phrase(v) then
             -- offset/scale/interp are scalars; xBuf/yBuf (only present when
             -- this Phrase has an envelope) are the pooled pair, into the same
             -- bundle.

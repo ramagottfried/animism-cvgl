@@ -116,8 +116,14 @@ voices within a block of the read landing.
 
 ## 4. Pieces, in build order
 
-**Status (2026-10-30):** 1–4 landed (3 parse-checked and booted by hand in tzara, curves printed;
-the app's receipt not yet checked by a name lookup). 5 next.
+**Status (2026-10-30):** 1–5 landed (3 parse-checked and booted by hand in tzara, curves printed;
+the app's receipt not yet checked by a name lookup; 5 tested in `test_sc_lib.lua` against a stubbed
+name map, not yet against a booted server). 6 next.
+
+As built, piece 5: "refused loudly" is a red line plus a refused spawn (`resolve_args` reports
+`buffers_ok = false`, so the node ID and any claimed slots go back, and a chain frees itself), not
+a thrown error — a throw from inside `resolve_args` would skip that release. `Phrase:expand` called
+directly still throws. `describe` lists a curve by name and bufnum, and counts an unloaded one.
 
 1. **Exporter (svg-parse-to-data):** in `exportAll`, before the `.lua`, write
    `<base>-curves/<buffer name>.wav` per curve (name: §7.1 — not the curve `id`, which is not unique) with the existing `writeMonoFloatWav`

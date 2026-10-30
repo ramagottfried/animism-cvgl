@@ -2230,6 +2230,117 @@ do
 end
 
 -- ---------------------------------------------------------------------------
+-- A curve by name: sc_lib.phrase{ curve = <name> } reads a Bezier buffer the
+-- boot script loaded and shared via /sampleMap (docs/score-curve-buffers-plan.md
+-- piece 5). The name resolves at spawn through sc:getSampleBufferIdByName,
+-- which answers 0 -- the null buffer -- for a name it does not know.
+do
+    local curve_warn = {}
+    local pc = printc
+    printc = function(_, msg) curve_warn[#curve_warn + 1] = msg end
+
+    local function curvePool(names)
+        local p = newPool()
+        function p:getSampleBufferIdByName(name) return names[name] or 0 end
+        return p
+    end
+    sc = curvePool({ ["page~stave~env"] = 310 })
+
+    local c = sc_lib.phrase{ curve = "page~stave~env" }
+    check("a curve phrase is a phrase", sc_lib.is_phrase(c), true)
+    check("a curve defaults offset 0, scale 1", c.offset .. "/" .. c.scale, "0/1")
+    check("a curve carries no env", c.env == nil, true)
+    local e = c:expand("ampEnv")
+    check("a curve expands to its bufnum", e.amp_bezierBuf, 310)
+    check("a curve sends no x/y buffers", e.amp_xBuf == nil and e.amp_yBuf == nil, true)
+    check("a curve sends offset/scale", e.amp_offset .. "/" .. e.amp_scale, "0/1")
+
+    local c2 = sc_lib.phrase{ curve = "page~stave~env", offset = 200, scale = 4000,
+        interp = 1, modDepth = 0.1 }
+    local e2 = c2:expand("val")
+    check("a curve's offset/scale/interp", e2.val_offset .. "/" .. e2.val_scale .. "/"
+        .. e2.val_interp, "200/4000/1")
+    check("a phrase control rides on a curve as extra", c2.extra and c2.extra.modDepth, 0.1)
+
+    -- Resolved at spawn, not at construction: a curve built before its buffer
+    -- arrived works once it has.
+    local late = sc_lib.phrase{ curve = "late" }
+    local ok, msg = pcall(late.expand, late, "val")
+    check("an unknown curve errors in expand", ok, false)
+    check("and the error names the curve", tostring(msg):find("'late'") ~= nil, true)
+    sc = curvePool({ late = 311 })
+    check("the same phrase resolves once the buffer exists", late:expand("val").val_bezierBuf, 311)
+
+    -- Constructor refusals.
+    check("curve plus x/y is refused",
+        pcall(sc_lib.phrase, { curve = "a", x = { 0, 1 }, y = { 0, 1 } }), false)
+    check("curve plus a pair list is refused",
+        pcall(sc_lib.phrase, { { 0, 0 }, { 1, 1 }, curve = "a" }), false)
+    check("a non-string curve is refused", pcall(sc_lib.phrase, { curve = 3 }), false)
+    check("an empty curve name is refused", pcall(sc_lib.phrase, { curve = "" }), false)
+    local rok, rmsg = pcall(c.resample, c, 8)
+    check("resample on a curve errors", rok, false)
+    check("and says it is a curve", tostring(rmsg):find("curve 'page~stave~env'") ~= nil, true)
+    check("reverse on a curve errors", pcall(c.reverse, c), false)
+
+    -- Spawn: the bufnum rides on /s_new, nothing is pooled, nothing warns.
+    sc_lib.set_synth_controls({
+        curvy = {
+            dur = { default = 1 }, loop = { default = 0 },
+            rate_offset = { default = 0 }, rate_scale = { default = 1 },
+            rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
+            rate_bezierBuf = { default = 0 },
+        },
+    })
+    sc = curvePool({ ["page~stave~env"] = 310 })
+    curve_warn = {}
+    local out = newOut()
+    local id = sc_lib.spawn(out, { def = "curvy", args = { rateEnv = c } })
+    local snew = out:find("/s_new$")
+    local sent_buf
+    for i, a in ipairs(snew and snew.args or {}) do
+        if a == "rate_bezierBuf" then sent_buf = snew.args[i + 1] end
+    end
+    check("a curve spawns", id ~= nil, true)
+    check("/s_new carries rate_bezierBuf", sent_buf, 310)
+    check("a curve writes no buffer", out:setn_count(), 0)
+    check("a curve claims no pool slot", sc.claims, 0)
+    check("a sent curve does not warn as unset", #curve_warn, 0)
+
+    -- An unloaded curve refuses the spawn and hands its node ID back.
+    sc = curvePool({})
+    curve_warn = {}
+    out = newOut()
+    local refused = sc_lib.spawn(out, { def = "curvy", args = { rateEnv = c } })
+    check("an unloaded curve refuses the spawn", refused == nil, true)
+    check("and sends nothing", #out.msgs, 0)
+    check("and releases the node ID", sc.released[1], 4001)
+    check("and says why, naming the curve",
+        table.concat(curve_warn, "\n"):find("no curve buffer named 'page~stave~env'") ~= nil, true)
+
+    -- describe reports a curve, loaded or not, and counts an unloaded one.
+    sc = curvePool({ ["page~stave~env"] = 310 })
+    curve_warn = {}
+    check("describe: a loaded curve is no problem",
+        sc_lib.describe("curvy", { rateEnv = c }), 0)
+    check("describe names the curve and its bufnum", table.concat(curve_warn, "\n")
+        :find("rate%s+curve 'page~stave~env' %(buf 310%)") ~= nil, true)
+    sc = curvePool({})
+    curve_warn = {}
+    check("describe: an unloaded curve is a problem",
+        sc_lib.describe("curvy", { rateEnv = c }), 1)
+    check("describe says it is not loaded", table.concat(curve_warn, "\n")
+        :find("rate%s+curve 'page~stave~env' NOT LOADED") ~= nil, true)
+    curve_warn = {}
+    sc_lib.describe("curvy", { rateEnv = sc_lib.phrase{ curve = "page~stave~env", scale = 0 } })
+    check("describe: a curve under scale 0 is ignored", table.concat(curve_warn, "\n")
+        :find("curve sent but IGNORED") ~= nil, true)
+
+    sc_lib.set_synth_controls(nil)
+    printc = pc
+end
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

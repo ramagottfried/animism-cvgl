@@ -1,6 +1,7 @@
 -- lib.sc.phrase: Phrase (offset + scale x an optional breakpoint envelope), its
--- constructor (sc_lib.phrase) and methods. Pure data -- it
--- reads no other lib.sc submodule. Loaded through the lib.sc facade; see
+-- constructor (sc_lib.phrase) and methods. Pure data -- it reads no other
+-- lib.sc submodule; only `expand` touches the engine, to resolve a curve's name
+-- through the `sc` global. Loaded through the lib.sc facade; see
 -- lua-lib/lib/sc.lua.
 
 local M = {}
@@ -53,7 +54,7 @@ Phrase.__index = Phrase
 -- Keys the constructor reads as the curve itself; the array part (pair list)
 -- is the integer keys.
 local CURVE_KEYS = { x = true, y = true, time = true, val = true,
-    offset = true, scale = true, interp = true, norm = true }
+    offset = true, scale = true, interp = true, norm = true, curve = true }
 
 -- Any other string key is a control of the `phrase` SynthDef that rides along
 -- on the spec, stored as `extra` unvalidated: d.phrase (lib/sc/defs.lua) checks
@@ -100,6 +101,7 @@ end
 ---   M.phrase{ {0, 0}, {0.5, 1}, {1, 0} }          -- envelope, {phase,value} pairs
 ---   M.phrase{ y = {0, 1, 0} }                     -- y only: x = 0..n-1 (also val=, or M.phrase{0, 1, 0})
 ---   M.phrase{ x = {0, 2, 8}, y = {...}, norm = true } -- norm: x / last x, so it ends at phase 1
+---   M.phrase{ curve = "page~stave~env" }          -- a loaded curve buffer, by name
 ---   M.phrase(existingPhrase)                      -- passthrough
 --- x is in the input's own units (PhraseLookup does not normalize; loop wraps
 --- at the last x). Generated x is sequence steps 0..n-1, for a counter. With
@@ -107,6 +109,11 @@ end
 --- puts the last point at 1; stepped (interp false/0) gives n equal steps.
 --- An envelope shape defaults offset to 0 and scale to 1 (modulation around a
 --- base), overridable by giving offset/scale alongside x/y in the same table.
+--- A curve is a Bezier read from a buffer the boot script loaded (a score's
+--- exported curves, shared by name via /sampleMap); it defaults the same way,
+--- takes no x/y, and its name is resolved at spawn, not here, so a curve that
+--- arrives after the cue loaded is picked up by the next spawn.
+--- docs/score-curve-buffers-plan.md.
 --- @param spec number|PhraseSpecInput|PhraseSpec
 --- @param opts? PhraseSpecOpts { time_key = "envX", val_key = "envY" } for synths
 ---        that do not follow the <name>_xBuf / <name>_yBuf convention;
@@ -135,6 +142,24 @@ function M.phrase(spec, opts)
 
     local interp = spec.interp
     if interp == nil and opts then interp = opts.interp end
+
+    if spec.curve ~= nil then
+        if type(spec.curve) ~= "string" or spec.curve == "" then
+            error("sc_lib.phrase: curve must be a curve buffer's name, got "
+                .. tostring(spec.curve))
+        end
+        if xs or ys or is_pair_list or is_num_list then
+            error("sc_lib.phrase: curve '" .. spec.curve .. "' is given together with x/y "
+                .. "points; a phrase is one or the other")
+        end
+        return setmetatable({
+            offset = spec.offset or 0,
+            scale = spec.scale or 1,
+            interp = interp,
+            curve = spec.curve,
+            extra = extra,
+        }, Phrase)
+    end
 
     if xs or is_pair_list or gen_x then
         local x, y = {}, {}
@@ -202,8 +227,9 @@ end
 --- @param ease? EasingFn  applied to each point's phase (0..1) before sampling; nil is linear
 function Phrase:resample(n, ease)
     if not self.env then
-        error("[sc.lua] Phrase:resample called on a Phrase with no envelope "
-            .. "(offset/scale only) -- nothing to resample")
+        error("[sc.lua] Phrase:resample called on a Phrase with no envelope ("
+            .. (self.curve and ("curve '" .. self.curve .. "', whose shape is its buffer")
+                or "offset/scale only") .. ") -- nothing to resample")
     end
 
     n = math.max(2, math.floor(n or 32))
@@ -241,8 +267,9 @@ end
 --- @return PhraseSpec
 function Phrase:reverse()
     if not self.env then
-        error("[sc.lua] Phrase:reverse called on a Phrase with no envelope "
-            .. "(offset/scale only) -- nothing to reverse")
+        error("[sc.lua] Phrase:reverse called on a Phrase with no envelope ("
+            .. (self.curve and ("curve '" .. self.curve .. "', whose shape is its buffer")
+                or "offset/scale only") .. ") -- nothing to reverse")
     end
 
     local e = self.env
@@ -261,6 +288,23 @@ function Phrase:reverse()
     return out
 end
 
+--- A curve phrase's bufnum, looked up by name in the engine's sample map (the
+--- boot script shares it as /sampleMap). Returns nil and the reason when the
+--- name is unknown -- the map answers 0, the null buffer, which is never sent
+--- as a curve. Errors if this Phrase is not a curve. spawn calls this before
+--- `expand` so an unloaded curve refuses the spawn instead of throwing.
+--- @param base string  the args key, for the message
+--- @return integer|nil id
+--- @return string|nil why
+function Phrase:resolveCurve(base)
+    if not self.curve then error("[sc.lua] Phrase:resolveCurve called on a Phrase with no curve") end
+    local id = sc:getSampleBufferIdByName(self.curve)
+    if id and id > 0 then return id end
+    return nil, string.format("sc_lib.phrase '%s': no curve buffer named '%s' -- is the boot "
+        .. "script's curves SampleManager loaded and shared (/sampleMap)?",
+        tostring(base), self.curve)
+end
+
 --- Expands into the five real synth argument names PhraseLib expects. `extra`
 --- is not emitted: those are plain controls, not prefixed ones (d.phrase lifts them).
 --- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_xBuf/
@@ -273,6 +317,10 @@ end
 --- that decreases anywhere is an error, not a warning: PhraseLookup would
 --- read the decrease as the end of the table and play the truncated
 --- envelope with no report anywhere a cue author can see.
+---
+--- A curve is resolved to its bufnum HERE, through the engine's name map, and
+--- sent as `<prefix>_bezierBuf`. An unknown name is an error: the lookup returns
+--- 0, the null buffer, and nothing falls back to sampling the curve.
 --- @param base string  the args key, e.g. "ampEnv" or "amp"
 --- @return table<string, any> map of { [argName] = value }
 function Phrase:expand(base)
@@ -283,6 +331,12 @@ function Phrase:expand(base)
         [prefix .. "_scale"] = self.scale,
     }
     if self.interp ~= nil then out[prefix .. "_interp"] = self.interp end
+
+    if self.curve then
+        local id, why = self:resolveCurve(base)
+        if not id then error(why) end
+        out[prefix .. "_bezierBuf"] = id
+    end
 
     if self.env then
         local time_key = self.time_key or (prefix .. "_xBuf")
