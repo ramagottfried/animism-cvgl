@@ -2191,6 +2191,45 @@ sc_lib.set_synth_controls(nil)
 printc = real_printc_d
 
 -- ---------------------------------------------------------------------------
+-- y-only / bare list (generated x) and norm
+-- ---------------------------------------------------------------------------
+do
+    local real_pc = printc
+    local w = {}
+    printc = function(_, msg) w[#w + 1] = msg end
+
+    check("y-only: x is steps 0..n-1", arr(sc_lib.phrase{ y = { 1, 2, 3, 4, 5 } }.env.x), "0,1,2,3,4")
+    check("y-only: stepped x is also 0..n-1", arr(sc_lib.phrase{ y = { 1, 2, 3, 4 }, interp = 0 }.env.x), "0,1,2,3")
+    check("y-only norm: interpolated spans 0..1", arr(sc_lib.phrase{ y = { 1, 2, 3, 4, 5 }, norm = true }.env.x), "0,0.25,0.5,0.75,1")
+    check("y-only norm: interp=0 gives n equal steps", arr(sc_lib.phrase{ y = { 1, 2, 3, 4 }, interp = 0, norm = true }.env.x), "0,0.25,0.5,0.75")
+    check("y-only norm: interp=false is stepped", arr(sc_lib.phrase{ y = { 1, 2 }, interp = false, norm = true }.env.x), "0,0.5")
+    check("y-only norm: opts.interp=0 is stepped", arr(sc_lib.phrase({ y = { 1, 2 }, norm = true }, { interp = 0 }).env.x), "0,0.5")
+    check("y-only: val alias", arr(sc_lib.phrase{ val = { 1, 2, 3 } }.env.x), "0,1,2")
+    check("y-only: y is kept", arr(sc_lib.phrase{ val = { 1, 2, 3 } }.env.y), "1,2,3")
+    local bl = sc_lib.phrase{ 5, 0.5, 4 }
+    check("bare list: x generated", arr(bl.env.x), "0,1,2")
+    check("bare list: y from the array", arr(bl.env.y), "5,0.5,4")
+    check("y-only n==1: x = {0}", arr(sc_lib.phrase{ y = { 7 } }.env.x), "0")
+    check("y-only n==1 stepped: x = {0}", arr(sc_lib.phrase{ y = { 7 }, interp = 0 }.env.x), "0")
+    check("y-only n==1: no warning", #w, 0)
+
+    check("norm: explicit x divided by last", arr(sc_lib.phrase{ x = { 0, 2, 3, 8 }, y = { 1, 2, 3, 4 }, norm = true }.env.x), "0,0.25,0.375,1")
+    check("no norm: x untouched", arr(sc_lib.phrase{ x = { 0, 2, 3, 8 }, y = { 1, 2, 3, 4 } }.env.x), "0,2,3,8")
+    local np = sc_lib.phrase{ { 0, 1 }, { 2, 5 }, { 4, 3 }, norm = true }
+    check("norm: pair list x", arr(np.env.x), "0,0.5,1")
+    check("norm: pair list y", arr(np.env.y), "1,5,3")
+    check("y-only norm n==1: x = {0}", arr(sc_lib.phrase{ y = { 7 }, norm = true }.env.x), "0")
+    check("norm: no warning so far", #w, 0)
+    local nz = sc_lib.phrase{ x = { 0, 0 }, y = { 1, 2 }, norm = true }
+    check("norm last x 0: x unchanged", arr(nz.env.x), "0,0")
+    check("norm last x 0: warns", #w, 1)
+    check("norm does not leak into extra", sc_lib.phrase{ x = { 0, 1 }, y = { 1, 2 }, norm = true }.extra, nil)
+    check("phrase(3) is still constant", sc_lib.phrase(3).scale == 0 and sc_lib.phrase(3).offset == 3 and sc_lib.phrase(3).env == nil, true)
+
+    printc = real_pc
+end
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

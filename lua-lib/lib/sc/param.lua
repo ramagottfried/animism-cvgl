@@ -53,7 +53,7 @@ Phrase.__index = Phrase
 -- Keys the constructor reads as the curve itself; the array part (pair list)
 -- is the integer keys.
 local CURVE_KEYS = { x = true, y = true, time = true, val = true,
-    offset = true, scale = true, interp = true }
+    offset = true, scale = true, interp = true, norm = true }
 
 -- Any other string key is a control of the `phrase` SynthDef that rides along
 -- on the spec, stored as `extra` unvalidated: d.phrase (lib/sc/defs.lua) checks
@@ -98,7 +98,13 @@ end
 ---   M.phrase{ x = {0, 0.5, 1}, y = {0, 1, 0} }    -- envelope, parallel arrays
 ---   M.phrase{ time = {...}, val = {...} }         -- envelope, aliases for x/y
 ---   M.phrase{ {0, 0}, {0.5, 1}, {1, 0} }          -- envelope, {phase,value} pairs
+---   M.phrase{ y = {0, 1, 0} }                     -- y only: x = 0..n-1 (also val=, or M.phrase{0, 1, 0})
+---   M.phrase{ x = {0, 2, 8}, y = {...}, norm = true } -- norm: x / last x, so it ends at phase 1
 ---   M.phrase(existingPhrase)                      -- passthrough
+--- x is in the input's own units (PhraseLookup does not normalize; loop wraps
+--- at the last x). Generated x is sequence steps 0..n-1, for a counter. With
+--- norm, for a phraseDriver's 0..1: interpolating (interp nil/true/nonzero)
+--- puts the last point at 1; stepped (interp false/0) gives n equal steps.
 --- An envelope shape defaults offset to 0 and scale to 1 (modulation around a
 --- base), overridable by giving offset/scale alongside x/y in the same table.
 --- @param spec number|PhraseSpecInput|PhraseSpec
@@ -124,23 +130,45 @@ function M.phrase(spec, opts)
     local extra = collect_extra(spec)
     local xs, ys = spec.x or spec.time, spec.y or spec.val
     local is_pair_list = (xs == nil) and type(spec[1]) == "table"
+    local is_num_list = (xs == nil) and ys == nil and type(spec[1]) == "number"
+    local gen_x = (xs == nil) and (ys ~= nil or is_num_list)
 
-    if xs or is_pair_list then
+    local interp = spec.interp
+    if interp == nil and opts then interp = opts.interp end
+
+    if xs or is_pair_list or gen_x then
         local x, y = {}, {}
         if is_pair_list then
             for i, pair in ipairs(spec) do x[i], y[i] = pair[1], pair[2] end
+        elseif gen_x then
+            for i, v in ipairs((ys or spec) --[[@as number[] ]]) do y[i] = v end
+            -- Sequence steps 0..n-1, so a counter indexes it directly. norm
+            -- spreads them over a driver's 0..1: stepped divides by n (n
+            -- equal-length steps), interpolated by n-1 (last point at 1).
+            local n = #y
+            local stepped = (interp == false or interp == 0)
+            local div = 1
+            if spec.norm then div = stepped and n or math.max(n - 1, 1) end
+            for i = 1, n do x[i] = (i - 1) / div end
         else
             for i, v in ipairs(xs --[[@as number[] ]]) do x[i] = v end
             for i, v in ipairs(ys or {}) do y[i] = v end
+        end
+
+        if spec.norm and not gen_x and #x > 0 then
+            local last = x[#x]
+            if last > 0 then
+                for i = 1, #x do x[i] = x[i] / last end
+            else
+                printc("yellow", "[sc.lua] phrase: norm needs a last x > 0 (got " .. tostring(last)
+                    .. "); x left unchanged")
+            end
         end
 
         if #x ~= #y then
             printc("red", "[sc.lua] phrase: x and y lengths differ (" .. #x .. " vs " .. #y
                 .. "); the shorter one will read stale data")
         end
-
-        local interp = spec.interp
-        if interp == nil and opts then interp = opts.interp end
 
         return setmetatable({
             offset = spec.offset or 0,
@@ -155,9 +183,6 @@ function M.phrase(spec, opts)
             extra = extra,
         }, Phrase)
     end
-
-    local interp = spec.interp
-    if interp == nil and opts then interp = opts.interp end
 
     return setmetatable({
         offset = spec.offset or 0,

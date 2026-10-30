@@ -21,7 +21,8 @@
 
 --- The table form of sc_lib.phrase{...}: an envelope as x/y (or time/val)
 --- arrays, or as {phase, value} pairs in the array part; offset/scale alone
---- is a plain base value with no envelope.
+--- is a plain base value with no envelope. y/val alone (or a bare number list)
+--- generates x as sequence steps 0..n-1.
 ---@class PhraseSpecInput: PhraseSpecControls   -- the pass-through controls (modDepth, loop, ...) are generated into synth_types.lua
 ---@field x? number[]                 -- phase of each point, 0..1, never decreasing
 ---@field y? number[]                 -- value at each point
@@ -30,7 +31,8 @@
 ---@field offset? number              -- added after scale; default 0
 ---@field scale? number               -- multiplies the envelope; default 1 (0 pins the param at offset)
 ---@field interp? 0|1|boolean         -- 0 stepped, 1 linear
----@field [integer] { [1]: number, [2]: number }  -- {phase, value} pair form
+---@field norm? boolean              -- spread x to end at phase 1 (for a phraseDriver); off by default
+---@field [integer] { [1]: number, [2]: number }|number  -- {phase, value} pair form, or bare y values (x generated)
 
 --- Second argument of sc_lib.phrase, for a synth that does not use the
 --- <name>_xBuf / <name>_yBuf names, or to set interp on a spec that has none.
