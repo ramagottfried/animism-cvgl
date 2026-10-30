@@ -502,10 +502,14 @@ do
         print("SKIP: could not load proj/svg-score-player/exported-score-sequence.lua: " .. tostring(data))
     else
         local seq = Sequencer:new():from_array(data, "time")
-        check("real score: event count",            #seq.sortedTimes, 52)
+        -- The copy is svg-parse-to-data's system-test_dynamics score (both
+        -- pages). 144 events / 190 members are its sidecar's own `stream`
+        -- counts (exported-score-info.lua), so they check the read against the
+        -- export, not against this code.
+        check("real score: event count",            #seq.sortedTimes, 144)
 
         local voices = seq:voices{}
-        check("real score: member/span count",       #voices.spans, 77)
+        check("real score: member/span count",       #voices.spans, 190)
 
         local maxMembers = 0
         for _, t in ipairs(seq.sortedTimes) do
@@ -525,14 +529,15 @@ do
             if sweepVoices:count() > maxLive then maxLive = sweepVoices:count() end
             t = t + 0.01
         end
-        check("real score: max voices sounding at once", maxLive, 10)
+        -- Measured off this code on 2026-10-30, not derived independently.
+        check("real score: max voices sounding at once", maxLive, 6)
 
         -- The invariant, swept at a couple of tick rates fine enough to
-        -- reach the score's own first event (0.536s) before it, so no early
+        -- reach the score's own first event (0.474s) before it, so no early
         -- short member is skipped over before the playhead ever starts.
         -- step=3.0 is far coarser than the score's shortest member and
-        -- starts well before its first event (0.536) -- the case that lost
-        -- 4 of 77 voices while a parked resume was read as a seek.
+        -- starts well before its first event (0.474) -- the case that lost
+        -- 4 of 77 voices (on the older system-test copy) while a parked resume was read as a seek.
         for _, step in ipairs({ 0.05, 0.37, 3.0 }) do
             local sq = Sequencer:new():from_array(data, "time")
             local vv, streams, order = sweep(function() return sq:voices{} end, step, dur + 2 + 2 * step)
@@ -635,7 +640,7 @@ do
         local r = v:at(15)
         check("real score: mid-piece start admits only what sounds there",
             #r, sounding)
-        check("real score: mid-piece start is far short of the 77 spans",
+        check("real score: mid-piece start is far short of the 190 spans",
             #r < 10, true)
 
         -- Every voice that fires from here on still gets exactly one 1 and

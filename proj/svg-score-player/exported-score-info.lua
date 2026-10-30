@@ -19,6 +19,48 @@ return {
       duration = 62.5
     }
   },
+  systems = {
+    {
+      page = "system-test_dynamics-01",
+      time = 0,
+      duration = 10.5
+    },
+    {
+      page = "system-test_dynamics-01",
+      time = 10.5,
+      duration = 11
+    },
+    {
+      page = "system-test_dynamics-01",
+      time = 21.5,
+      duration = 10
+    },
+    {
+      page = "system-test_dynamics-01",
+      time = 31.5,
+      duration = 5
+    },
+    {
+      page = "system-test_dynamics-02",
+      time = 36.5,
+      duration = 15.5
+    },
+    {
+      page = "system-test_dynamics-02",
+      time = 52,
+      duration = 21
+    },
+    {
+      page = "system-test_dynamics-02",
+      time = 73,
+      duration = 20
+    },
+    {
+      page = "system-test_dynamics-02",
+      time = 93,
+      duration = 6
+    }
+  },
   duration = 99,
   units = "beats",
   tempo = {
