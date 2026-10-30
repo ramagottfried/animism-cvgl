@@ -160,5 +160,14 @@ check("bus.slot refuses", plan({
     { name = "a", def = "sine", to = "mix.freq" }, { bus = "mix", to = "b" },
     { name = "b", def = "lpf" } }), nil)
 
+-- placeholder stage: name "" and to "" must not read as a self-write
+reset()
+p = plan({ { name = "a", def = "sine", to = "b" }, { name = "", def = "lpf", to = "" },
+    { name = "b", def = "lpf" } })
+check("empty name/to: plan built", p ~= nil, true)
+check("empty name/to: sibling wired", p and p.ins[3] and #p.ins[3] or 0, 1)
+check("empty name/to: two warnings", count("yellow"), 2)
+check("empty name/to: no red", count("red"), 0)
+
 if fails > 0 then print(fails .. " FAILED"); os.exit(1) end
 print("all passed")

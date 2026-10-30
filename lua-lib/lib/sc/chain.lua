@@ -255,7 +255,11 @@ local function resolve_stage_links(stages)
             bus_list[#bus_list + 1] = entry.bus
         else
             stage_list[#stage_list + 1] = i
-            if entry.name ~= nil then
+            if entry.name == "" then
+                -- A placeholder: no `to` can reach it, so it builds as unnamed.
+                warn_drop("stage " .. i .. " is called ''. Nothing can `to` an empty "
+                    .. "name, so it is built unnamed; the rest of the chain is built.")
+            elseif entry.name ~= nil then
                 if type(entry.name) ~= "string" or entry.name:find(".", 1, true) then
                     refuse("stage " .. i .. " is called '" .. tostring(entry.name)
                         .. "'. A stage name is a string without a `.` (the dot "
@@ -341,6 +345,11 @@ local function resolve_stage_links(stages)
                 return nil
             end
             ch, raw = tonumber(k), rest
+        end
+        if raw == "" then
+            warn_drop("entry " .. i .. " has an empty to = ''. That target is "
+                .. "dropped; the rest of the chain is built.")
+            return false
         end
         local sname, slot = raw, nil
         if raw:find(".", 1, true) then
