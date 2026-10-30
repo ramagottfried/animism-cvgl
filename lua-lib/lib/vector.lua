@@ -2,6 +2,7 @@
 -- A comprehensive library for vector-like operations on Lua tables,
 -- including operator overloading and a suite of named vectorized functions.
 
+---@class lib.vector
 local M = {}
 local table_utils = require("lib.table")
 

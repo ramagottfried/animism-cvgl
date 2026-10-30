@@ -1,6 +1,7 @@
 -- File: lib/random.lua
 -- A collection of utility functions related to randomness.
 
+---@class lib.random
 local M = {}
 
 math.randomseed(os.time())

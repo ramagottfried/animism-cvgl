@@ -1,6 +1,7 @@
 -- File: lib/osc.lua
 -- Utilities for handling OSC-style address paths and strings.
 
+---@class lib.osc
 local M = {}
 
 --- Splits a string by a delimiter.

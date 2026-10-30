@@ -7,6 +7,7 @@
 -- local mathutil = require("lib.math")
 
 
+---@class lib.utils: lib.table, lib.vector, lib.osc, lib.random
 local lib = {}
 
 

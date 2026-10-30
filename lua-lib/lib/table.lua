@@ -1,6 +1,7 @@
 -- File: lib/table.lua
 -- A collection of utility functions for manipulating Lua tables.
 
+---@class lib.table
 local M = {}
 
 --- Recursively merges the 'source' table into the 'target' table.
