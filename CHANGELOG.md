@@ -8,6 +8,27 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-30 — SC: `SampleManager` reloads in place and can watch its folders
+
+Piece 2 of `docs/score-curve-buffers-plan.md`, in the SuperCollider repo (`lib/SampleManager/`,
+`lib/FrameworkBoot.scd`):
+
+- `manager.reload(\name)` re-reads a loaded file into its **own** buffer (`/b_allocRead`): same
+  bufnum, so names already sent to the app and nodes already reading it stay valid; the size may
+  change.
+- `manager.watch` / `.unwatch` (off by default; `freeAll` stops it). Polls the folders it was given
+  every 0.1 s by content hash: a changed file is reloaded in place, a new one is loaded, a removed
+  one stays loaded.
+- `SampleManager(path, server, checkRates: false)` skips the sample-rate warning, for folders of
+  data rather than sound.
+- `shareSamples` re-sends a manager's map whenever it loads new files, and **throws** when a name
+  is already shared under the same address by another manager, at share time or on a later add.
+  The app keeps one bufnum per name, so this used to leave one of the two unreachable, silently.
+
+Measured in `tests/sc/test_sample_watch.scd`.
+
+---
+
 ## 2026-10-30 — Lua: `SvgScore.load` takes the sequence and score by name (breaking)
 
 svg-parse-to-data now writes a score as two files: `<score>-sequence.lua` (the flat stream) and

@@ -143,6 +143,13 @@ through the `PhraseLookup` UGen now, which ends the table at the first decrease 
 same buffer, so a pooled slot can be rewritten in place instead of
 double-buffered.
 
+`test_sample_watch.scd` — `SampleManager.watch` follows a folder: a file rewritten
+on disk (temp + rename, as the score exporter writes) lands in its own buffer at
+the same bufnum, resized if need be; a new file loads under its bare name and its
+shared map is re-sent; a removed file stays loaded and, written back, reloads under
+its old name. `shareSamples` throws on a name another manager shared under the same
+address.
+
 `test_xy_bundle_atomicity.scd` — two `/b_setn` in one bundle are read as a pair
 (0 mismatched samples); the same writes as separate messages are not (8–120
 mismatches, all new-x-against-old-y). Bundling is what makes an in-place envelope
