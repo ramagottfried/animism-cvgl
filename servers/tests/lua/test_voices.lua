@@ -494,12 +494,12 @@ end
 -- ===========================================================================
 -- J: the real score
 -- ===========================================================================
-print("\n=== J: the real score (exported-score.lua) ===")
+print("\n=== J: the real score (exported-score-sequence.lua) ===")
 
 do
-    local ok, data = pcall(dofile, "proj/svg-score-player/exported-score.lua")
+    local ok, data = pcall(dofile, "proj/svg-score-player/exported-score-sequence.lua")
     if not ok then
-        print("SKIP: could not load proj/svg-score-player/exported-score.lua: " .. tostring(data))
+        print("SKIP: could not load proj/svg-score-player/exported-score-sequence.lua: " .. tostring(data))
     else
         local seq = Sequencer:new():from_array(data, "time")
         check("real score: event count",            #seq.sortedTimes, 52)
@@ -620,9 +620,9 @@ end
 do
     -- On the real score: starting mid-piece admits only the notes actually
     -- sounding there, and the invariant still holds for every one that fires.
-    local ok, data = pcall(dofile, "proj/svg-score-player/exported-score.lua")
+    local ok, data = pcall(dofile, "proj/svg-score-player/exported-score-sequence.lua")
     if not ok then
-        print("SKIP: exported-score.lua unavailable")
+        print("SKIP: exported-score-sequence.lua unavailable")
     else
         local seq = Sequencer:new():from_array(data, "time")
         local ref = seq:voices{}                       -- fine sweep, for the truth

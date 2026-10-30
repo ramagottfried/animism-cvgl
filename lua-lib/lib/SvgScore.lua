@@ -132,16 +132,18 @@ function SvgScore.new(stream, info)
     return self
 end
 
---- Loads `<name>.lua` and its `<name>-info.lua` sidecar off the package path
---- (a cue's own directory is on it). Both are un-cached first, so a re-export
---- is picked up by the cue reload that follows it.
----@param name string module name of the export, without ".lua"
+--- Loads `<name>-sequence.lua` (the flat stream) and its `<name>-info.lua`
+--- sidecar off the package path (a cue's own directory is on it). Both are
+--- un-cached first, so a re-export is picked up by the cue reload that follows
+--- it. `<name>.lua` itself is the svg-parse-to-data SCORE (the hierarchy, for
+--- lookup), not the stream: renamed there 2026-10-30.
+---@param name string the score's name, without "-sequence.lua"
 ---@param info? table overrides for SvgScore.new: { bpm = , orch = }
 ---@return table SvgScore
 function SvgScore.load(name, info)
-    package.loaded[name] = nil
+    package.loaded[name .. "-sequence"] = nil
     package.loaded[name .. "-info"] = nil
-    local stream = require(name)
+    local stream = require(name .. "-sequence")
     local ok, sidecar = pcall(require, name .. "-info")
     info = info or {}
     if info.bpm == nil then
