@@ -15,6 +15,9 @@ SuperColliderManager::SuperColliderManager()
   m_idAllocTime.resize(idAllocationMap.size());
 
   currentId = m_minId;
+  m_startupPendingNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count());
 
   // Allocate map for buffers [512, 1023] -> size is 512
   // We use this range to avoid conflicts with default SC buffers (1024 total)
@@ -383,6 +386,34 @@ bool SuperColliderManager::takeCueReloadAfterReset()
     ready = (nowNs - pending) > 2000000000LL;
   }
   return ready && m_resetPendingNs.compare_exchange_strong(pending, 0);
+}
+
+bool SuperColliderManager::readyForFirstCueInit()
+{
+  int64_t pending = m_startupPendingNs.load();
+  if (pending == 0)
+    return true;
+
+  bool ready = m_sc_port <= 0; // no server configured: nothing to wait for
+  if (!ready)
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    ready = !envBufIdMap.empty();
+  }
+  if (!ready)
+  {
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count();
+    ready = (nowNs - pending) > 2000000000LL;
+    if (ready)
+      std::cout << "[SuperColliderManager] No answer to /getBuffers after 2 s; starting the "
+                   "cue without the server (its boot will re-enter the cue)."
+                << std::endl;
+  }
+  if (ready)
+    m_startupPendingNs.store(0);
+  return ready;
 }
 
 void SuperColliderManager::sweepIfNearlyFull()

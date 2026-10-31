@@ -814,6 +814,17 @@ void LuaShowRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &outp
     m_cueStartTime = sys_clock_t::now();
   }
 
+  // 1c. App start: hold the first cue (init AND update) until the server has
+  // answered /getBuffers, or init's spawns are refused for want of the pools
+  // and name maps, with nothing to run it again. cueTime starts when it is let go.
+  if (m_scManager && !m_firstInitReleased)
+  {
+    if (!m_scManager->readyForFirstCueInit())
+      return;
+    m_firstInitReleased = true;
+    m_cueStartTime = sys_clock_t::now();
+  }
+
   // 2. Time calculations
   timepoint_t now = sys_clock_t::now();
   duration_t pieceTime = now - m_pieceStartTime;

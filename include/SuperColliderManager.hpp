@@ -114,6 +114,9 @@ private:
   std::atomic<int64_t> m_lastBufferMapRequestNs{0};
   // steady-clock ns of the last /sc/reset not yet answered by a cue re-entry; 0 = none
   std::atomic<int64_t> m_resetPendingNs{0};
+  // steady-clock ns of construction while the server has not yet answered the
+  // app's startup /getBuffers; 0 = answered or given up (readyForFirstCueInit)
+  std::atomic<int64_t> m_startupPendingNs{0};
   bool m_poolMappingReported = false;
   bool m_warnedPoolPartial = false;
   size_t m_droppedBufferArgs = 0;
@@ -459,6 +462,17 @@ public:
    * Consumes the pending state. Called from LuaShowRunner::driveCueTick.
    */
   bool takeCueReloadAfterReset();
+
+  /**
+   * Whether the first cue's init may run. At app start the server's state (env
+   * pool, chain bus pool, sample and curve names) is unknown until it answers
+   * the startup /getBuffers, and an init run before that has its spawns and
+   * chains refused, with nothing to run it again. False until the envelope pool
+   * is mapped (the last of that answer) or 2 s have passed since construction
+   * (no server running: the cue runs anyway, and a later boot's /sc/reset
+   * re-enters it). Once true, stays true. Called from LuaShowRunner::driveCueTick.
+   */
+  bool readyForFirstCueInit();
 
   /**
    * If >= 75% of the ID pool is allocated (or getNextId found it full), ask

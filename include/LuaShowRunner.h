@@ -153,6 +153,8 @@ private:
   std::atomic<bool> m_isNewCue = false;
   timepoint_t m_pieceStartTime;
   timepoint_t m_cueStartTime;
+  // false until the first cue is let through driveCueTick step 1c (server answered, or 2 s)
+  std::atomic<bool> m_firstInitReleased{false};
   MapOSC m_stateCache;
   MapOSC m_evalOutput; // `output` global during evalLua
 

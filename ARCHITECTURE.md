@@ -653,7 +653,10 @@ and after creating the voice group; the app answers by clearing that group and r
 pool is mapped again, or after 2 s for a project with none (`SuperColliderManager::takeCueReloadAfterReset`,
 polled in `driveCueTick`). Without it an SC reboot under a running cue left it silent until the cue was
 left and re-entered. Sent earlier — as it used to be — the app would resync against a server that was about to
-be wiped.
+be wiped. The opposite start order has no reset to wait for, so the runner holds the
+**first** cue (`init` and `update`) until the server has answered `/getBuffers` — envelope pool mapped —
+or 2 s have passed (`SuperColliderManager::readyForFirstCueInit`, driveCueTick step 1c); run any
+earlier and its spawns are refused for want of the pools, with nothing to run it again.
 
 Full analysis, measurements and open items: `docs/sc-sequencing-plan.md`, with the server-side
 assumptions measured in `tests/sc/`.

@@ -25,6 +25,19 @@ UGen still clamps, printing in the sclang post window. Needs `~rebuildSynths.()`
 
 ---
 
+## 2026-10-31 — starting the app against a running server waits for it before the first cue
+
+Starting the app while SuperCollider was already running left the first cue silent: its `init` ran
+on the first tick, before the server had answered the app's `/getBuffers`, so the chain bus pool,
+envelope pool and sample/curve names were all still unknown — chains were refused ("Chain bus pool
+not configured"), a curve resolved to bufnum 0 — and no `/sc/reset` was coming to re-enter it. The
+runner now holds the first cue (no `init`, no `update`) until the envelope pool is mapped, the last
+part of that answer, or 2 s have passed, after which it runs without the server and a later boot's
+`/sc/reset` re-enters it as before (`[SuperColliderManager] No answer to /getBuffers after 2 s`).
+`cueTime` starts when the cue is let go. Only the first cue waits; later cue changes do not.
+Re-running `init` once the answer arrived was decided against: anything the first `init` did manage
+to spawn would then play twice.
+
 ## 2026-10-31 — booting SuperCollider re-enters the running cue
 
 An SC boot's `/sc/reset` makes the app clear the voice group, which frees every voice the running cue
@@ -34,7 +47,8 @@ re-entered. The runner now does that re-entry itself: once the envelope buffer p
 `SC booted: re-entering cue N`, and runs its `init`. `cueTime` restarts, as on a file reload. The old
 cue's `close` is **not** called — its voices are already gone, and a `release` of its keys would only
 warn about unknown keys. This also covers starting the app before the server: the first boot's reset
-re-enters the cue that was loaded into nothing.
+re-enters the cue that was loaded into nothing. (The other order, the app started second, is the
+entry above.)
 
 The clear itself is now `/g_freeAll` instead of `/g_deepFree` (also on startup and clean quit).
 `deepFree` freed synths but left each chain's group standing empty in the voice group, one per chain

@@ -715,6 +715,23 @@ bool test_supercollider_reset_reload()
   if (mgr.takeCueReloadAfterReset())
     fail("one reset must re-enter the cue once, not every tick");
 
+  // App started second: the first cue init waits for the /getBuffers answer.
+  SuperColliderManager late;
+  late.setSCAddress("127.0.0.1", 57110);
+  if (late.readyForFirstCueInit())
+    fail("first cue init let through before the server answered /getBuffers");
+  MapOSC answer;
+  answer.addMessage("/envBufMap", 0, 3000);
+  late.processInputBundle(answer);
+  if (!late.readyForFirstCueInit())
+    fail("server answered: the first cue init should run");
+  if (!late.readyForFirstCueInit())
+    fail("once let through, the first cue init stays let through");
+
+  SuperColliderManager noServer; // no scsynth configured: nothing to wait for
+  if (!noServer.readyForFirstCueInit())
+    fail("no scsynth address: the first cue init must not wait");
+
   if (success)
     std::cout << "OK: /sc/reset cue re-entry tests passed." << std::endl;
   return success;
