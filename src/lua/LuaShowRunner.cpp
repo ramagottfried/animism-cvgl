@@ -641,7 +641,7 @@ void LuaShowRunner::unref(int ref)
   }
 }
 
-void LuaShowRunner::loadCue(int cueNumber)
+void LuaShowRunner::loadCue(int cueNumber, bool callClose)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
@@ -657,7 +657,7 @@ void LuaShowRunner::loadCue(int cueNumber)
 
   // Call close on the current cue before switching (if it exists)
   int closeRef = m_cueCloseFunctionRef.load();
-  if (closeRef != LUA_NOREF)
+  if (callClose && closeRef != LUA_NOREF)
   {
     timepoint_t now = m_cueStartTime; // Use the captured time
     duration_t pieceTime = now - m_pieceStartTime;
@@ -800,6 +800,17 @@ void LuaShowRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &outp
   {
     std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
     loadCue(m_currentCueNumber.load());
+    m_cueStartTime = sys_clock_t::now();
+  }
+
+  // 1b. SC booted: its /sc/reset cleared the voice group, so the running cue's
+  // voices are gone. Re-enter the cue (init again, cueTime from 0) once the
+  // server can take spawns, so the cue sounds without leaving and coming back.
+  if (m_scManager && m_scManager->takeCueReloadAfterReset())
+  {
+    std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
+              << " (its voices were cleared)" << std::endl;
+    loadCue(m_currentCueNumber.load(), false);
     m_cueStartTime = sys_clock_t::now();
   }
 

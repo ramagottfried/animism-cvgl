@@ -681,6 +681,45 @@ bool test_supercollider_pool()
 // freed group as it does for a synth (measured, tests/sc/test_chain.scd), which
 // is why nothing here has to be group-aware.
 // ---------------------------------------------------------------------------
+bool test_supercollider_chain_buses();
+
+// ---------------------------------------------------------------------------
+// An SC boot's /sc/reset clears the voice group, so the runner re-enters the
+// running cue -- but only once the envelope pool is mapped again (a spawn before
+// that skips its buffer args), and only once per reset.
+// ---------------------------------------------------------------------------
+bool test_supercollider_reset_reload()
+{
+  bool success = true;
+  auto fail = [&](const std::string &msg)
+  {
+    std::cerr << "FAILED: " << msg << std::endl;
+    success = false;
+  };
+
+  SuperColliderManager mgr;
+  if (mgr.takeCueReloadAfterReset())
+    fail("no /sc/reset yet: nothing to re-enter");
+
+  MapOSC reset;
+  reset.addMessage("/sc/reset", 57110, 1500);
+  mgr.processInputBundle(reset);
+  if (mgr.takeCueReloadAfterReset())
+    fail("re-entered before the envelope pool was mapped");
+
+  MapOSC pool;
+  pool.addMessage("/envBufMap", 0, 3000);
+  mgr.processInputBundle(pool);
+  if (!mgr.takeCueReloadAfterReset())
+    fail("pool mapped after a reset: the cue should be re-entered");
+  if (mgr.takeCueReloadAfterReset())
+    fail("one reset must re-enter the cue once, not every tick");
+
+  if (success)
+    std::cout << "OK: /sc/reset cue re-entry tests passed." << std::endl;
+  return success;
+}
+
 bool test_supercollider_chain_buses()
 {
   std::cout << "\n--- Running Test: Chain Bus Pool ---" << std::endl;
@@ -1146,6 +1185,7 @@ int main()
   all_tests_passed &= test_supercollider_ffi();          // Verify SC FFI
   all_tests_passed &= test_supercollider_pool();         // Verify buffer pool ownership
   all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
+  all_tests_passed &= test_supercollider_reset_reload(); // /sc/reset -> cue re-entry, once
   all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
   all_tests_passed &= test_midi_parser();                // Verify per-device MIDI parsing, 14-bit CC

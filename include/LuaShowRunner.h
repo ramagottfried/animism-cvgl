@@ -127,7 +127,9 @@ private:
 
   // --- Private Helper Methods ---
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
-  void loadCue(int cueNumber);
+  // callClose false: the old cue's voices are already gone (an SC boot cleared
+  // them), so its close() has nothing to end and would only warn about unknown keys.
+  void loadCue(int cueNumber, bool callClose = true);
   std::string resolveModuleFromPath(const std::string &filepath);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);

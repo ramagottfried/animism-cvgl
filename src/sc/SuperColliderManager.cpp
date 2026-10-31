@@ -362,6 +362,27 @@ void SuperColliderManager::tick()
   sweepIfNearlyFull();
 }
 
+bool SuperColliderManager::takeCueReloadAfterReset()
+{
+  int64_t pending = m_resetPendingNs.load();
+  if (pending == 0)
+    return false;
+
+  bool ready;
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    ready = !envBufIdMap.empty();
+  }
+  if (!ready)
+  {
+    const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count();
+    ready = (nowNs - pending) > 2000000000LL;
+  }
+  return ready && m_resetPendingNs.compare_exchange_strong(pending, 0);
+}
+
 void SuperColliderManager::sweepIfNearlyFull()
 {
   if (!m_udp || m_sc_port <= 0)
@@ -726,6 +747,11 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       std::cout << " (from the boot script)" << std::endl;
     }
     reset();
+    // The clear just freed every voice the running cue made; the runner
+    // re-enters the cue once the pools are back (takeCueReloadAfterReset).
+    m_resetPendingNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count());
   }
 
   // Every named group from the boot script's ~groups, as (name, id) pairs --

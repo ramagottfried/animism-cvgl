@@ -112,6 +112,8 @@ private:
   // counters make a partial map visible instead.
   bool m_warnedPoolUnmapped = false;
   std::atomic<int64_t> m_lastBufferMapRequestNs{0};
+  // steady-clock ns of the last /sc/reset not yet answered by a cue re-entry; 0 = none
+  std::atomic<int64_t> m_resetPendingNs{0};
   bool m_poolMappingReported = false;
   bool m_warnedPoolPartial = false;
   size_t m_droppedBufferArgs = 0;
@@ -448,6 +450,15 @@ public:
    * is nearly full. IDs are NOT reclaimed on a timeout -- only on a real /n_end.
    */
   void tick();
+
+  /**
+   * True once per SC boot, when the running cue should be re-entered: a
+   * /sc/reset arrived (the boot script cleared the voice group, so every voice
+   * the cue made is gone) AND the server is ready to spawn into again -- the
+   * envelope buffer pool is mapped, or 2 s have passed (a project with no pool).
+   * Consumes the pending state. Called from LuaShowRunner::driveCueTick.
+   */
+  bool takeCueReloadAfterReset();
 
   /**
    * If >= 75% of the ID pool is allocated (or getNextId found it full), ask
