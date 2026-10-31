@@ -222,28 +222,26 @@ local function chain_calls(src)
     return calls
 end
 
---- SeqLib phrase-param families in a manifest spec, with their defaults.
---- Mirrors `phrase_params` in lib/sc.lua; duplicated rather than required
---- because this file deliberately runs without the engine globals lib.sc needs.
-local function phrase_params(spec)
-    local fams = {}
-    for name, c in pairs(spec) do
-        local base = name:match("^(.+)_scale$")
-        if base and spec[base .. "_offset"] and spec[base .. "_yBuf"] then
-            fams[base] = { offset = spec[base .. "_offset"].default, scale = c.default }
-        end
-    end
-    return fams
+--- The phrase def's single curve family in a manifest spec, with its defaults,
+--- or nil. Mirrors `phrase_family` in lib/sc/args.lua; duplicated rather than
+--- required because this file deliberately runs without the engine globals
+--- lib.sc needs. Recognised by BOTH xBuf and yBuf, not offset/scale alone.
+local function phrase_family(spec)
+    if not (spec.xBuf and spec.yBuf) then return nil end
+    return { offset = spec.offset and spec.offset.default or 0,
+             scale = spec.scale and spec.scale.default or 0 }
 end
 
 --- Buffer args that are not half of a phrase pair. Mirrors `buffer_args` in
---- lib/sc.lua, for the same reason.
+--- lib/sc/args.lua, for the same reason.
 local function buffer_args(spec)
+    local owned = {}
+    if phrase_family(spec) then
+        owned = { xBuf = true, yBuf = true, cBuf = true, bezierBuf = true }
+    end
     local bufs = {}
     for name in pairs(spec) do
-        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("_xBuf$") and not name:match("_yBuf$")
-            and not name:match("_cBuf$") and not name:match("_bezierBuf$") then
+        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$")) and not owned[name] then
             bufs[#bufs + 1] = name
         end
     end
@@ -320,18 +318,17 @@ for _, proj in ipairs(projects) do
                                 local keys = top_level_keys(call.args)
                                 for _, key in ipairs(keys) do
                                     sent[key] = true
-                                    local base = key:match("^(.*)Env$")
-                                    -- A key with no "Env" suffix can still be a Phrase, sent
-                                    -- directly (`freq = sc_lib.phrase{...}`) -- Phrase:expand
-                                    -- uses the key as-is when it has no "Env" to strip, so this
-                                    -- needs the same offset/scale/xBuf/yBuf family check
-                                    -- as an "Env"-suffixed key, not a literal-arg-name check.
-                                    if not base and call.args:find(key .. "%s*=%s*sc_lib%.param") then
-                                        base = key
-                                    end
+                                    -- A Phrase is sent under any key (`val` by
+                                    -- convention; Phrase:expand emits the same
+                                    -- unprefixed controls whatever the key), so a
+                                    -- key holding `sc_lib.phrase` -- or the
+                                    -- conventional `val` -- is checked against the
+                                    -- xBuf/yBuf family, not as a literal arg name.
+                                    local is_phrase = key == "val"
+                                        or call.args:find(key .. "%s*=%s*sc_lib%.phrase") ~= nil
                                     local ok_key
-                                    if base then
-                                        ok_key = spec[base .. "_xBuf"] and spec[base .. "_yBuf"]
+                                    if is_phrase and not spec[key] then
+                                        ok_key = spec.xBuf and spec.yBuf
                                     else
                                         ok_key = spec[key] ~= nil
                                     end
@@ -343,21 +340,18 @@ for _, proj in ipairs(projects) do
                                     end
                                 end
 
-                                -- The other half: a phrase param the cue never
-                                -- sends, whose Scale wants a buffer and whose
-                                -- Offset defaults to 0, is exactly 0 for the
+                                -- The other half: a phrase def whose curve the cue
+                                -- never sends, whose scale wants a buffer and whose
+                                -- offset defaults to 0, is exactly 0 for the
                                 -- whole phrase -- silence or a frozen sample.
                                 if call.fn == "spawn" then
-                                    for base, fam in pairs(phrase_params(spec)) do
-                                        if fam.scale ~= 0 and fam.offset == 0
-                                            and not sent[base]           -- `val = sc_lib.phrase(...)`
-                                            and not sent[base .. "Env"]
-                                            and not sent[base .. "_offset"]
-                                            and not sent[base .. "_yBuf"] then
-                                            warn(file .. ":" .. call.def .. ":" .. base
-                                                .. " -- no " .. base .. "Env or " .. base
-                                                .. "_offset sent; reads the null buffer, so it is 0")
-                                        end
+                                    local fam = phrase_family(spec)
+                                    if fam and fam.scale ~= 0 and fam.offset == 0
+                                        and not sent.val and not sent.offset
+                                        and not sent.yBuf and not sent.bezierBuf then
+                                        warn(file .. ":" .. call.def
+                                            .. " -- no val or offset sent; reads the null "
+                                            .. "buffer, so it is 0")
                                     end
                                     -- Same cause outside the phrase families:
                                     -- outAmpBuf unsent routes the voice to no

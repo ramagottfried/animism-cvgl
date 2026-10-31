@@ -126,8 +126,8 @@ function M.spawn(output, params)
         return nil
     end
 
-    -- After expansion, so this sees the real names (freqTimeBuf/freqValBuf,
-    -- not freqEnv) -- which is the level scsynth actually checks against.
+    -- After expansion, so this sees the real names (xBuf/yBuf,
+    -- not val) -- which is the level scsynth actually checks against.
     check_args(synth_name, final_args)
     check_silent_defaults(synth_name, final_args, params.mapped)
 

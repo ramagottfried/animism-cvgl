@@ -103,8 +103,8 @@ return M
     -- passing neither falls back to SuperCollider's "default" synth.
 
     -- 1. A curve goes through a `d.phrase` chain stage under `val`, built with
-    --    sc_lib.phrase{...}: it expands into the phrase def's val_offset/_scale/
-    --    _xBuf/_yBuf controls, the x table closed with an end mark and both
+    --    sc_lib.phrase{...}: it expands into the phrase def's offset/scale/
+    --    xBuf/yBuf controls, the x table closed with an end mark and both
     --    halves written into the same bundle. Do not hand-write the xBuf/yBuf
     --    pair: see the notes above `Phrase` (lib/sc/phrase.lua) for what goes
     --    wrong if the x table is left open or the two halves arrive separately.

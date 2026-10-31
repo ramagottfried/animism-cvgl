@@ -105,7 +105,7 @@ local stream = {
     { time = 1.6, events = { { type = "note", instrument = "cb", midi = 41, duration = 0.5 } } },
     { time = 2.0, events = {
         { type = "curve", instrument = "fl", name = "breath", duration = 2,
-          lookup = { x = { 0, 1 }, y = { 0.2, 0.8 }, path_mode = "env" } },
+          lookup = { x = { 0, 1 }, y = { 0.2, 0.8 }, path_mode = "env", buffer = "p1~fl~breath" } },
         { type = "note", instrument = "fl", midi = 62, duration = 1 },
         { type = "curve", instrument = "tr", name = "traj", duration = 2,
           lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "xy" } },
@@ -126,7 +126,7 @@ local stream = {
     } },
     { time = 6.0, events = {
         { type = "curve", instrument = "foo", name = "env", duration = 2,
-          lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env" } },
+          lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "p1~foo~env" } },
     } },
 }
 
@@ -207,20 +207,54 @@ p = score:sliceExpression("fl", 0, 1)
 check("nothing authored: scalar mf", p.offset, 0.5)
 
 -- ---------------------------------------------------------------------------
--- curve() / sliceCurve()
+-- curve() / curveWindow()
 -- ---------------------------------------------------------------------------
 print("-- curves")
 check("curve read mid-stave", score:curve("fl", "breath", 3.0), 0.5)
 check("curve read outside its stave: nil", score:curve("fl", "breath", 1.0), nil)
 check("unknown curve: nil", score:curve("fl", "nope", 3.0), nil)
 
-p, how = score:sliceCurve("fl", "breath", 2.0, 3.0, 4)
-check("context curve over a note inside the stave", arr(p.env.y), "0.2,0.275,0.35,0.425,0.5")
-check("  trace names the curve and the sample count", how, "curve breath (sampled 5)")
-check("note entirely outside the stave: nil", score:sliceCurve("fl", "breath", 5.0, 6.0, 4), nil)
-p = score:sliceCurve("fl", "breath", 3.5, 4.5, 2)
-check("note half outside: phases cover only the overlap", arr(p.env.x), "0,0.25,0.5")
-check("  values from the overlap", arr(p.env.y), "0.65,0.725,0.8")
+p, how = score:curveWindow("fl", "breath", 2.0, 3.0)
+check("curveWindow inside one stave: bezier buffer", p.bezier, "p1~fl~breath")
+check("  window p0", p.window[1], 0)
+check("  window p1", p.window[2], 0.5)
+check("  trace names curve, buffer, window", how, "curve breath p1~fl~breath [0.000..0.500]")
+check("note entirely outside the stave: nil", score:curveWindow("fl", "breath", 5.0, 6.0), nil)
+p = score:curveWindow("fl", "breath", 3.0, 5.0)
+check("note overhanging the end: p0", p.window[1], 0.5)
+check("  p1 past 1, unclamped", p.window[2], 1.5)
+
+-- A two-stave line (one buffer): contiguous t0s, 4 + 2 beats. Two same-named
+-- curves with different buffers stay separate lines.
+local lineScore = SvgScore.new({
+    { time = 0, events = {
+        { type = "note", instrument = "ob", midi = 60, duration = 1 },
+        { type = "curve", instrument = "ob", name = "env", duration = 4,
+          lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "env", buffer = "A" } } } },
+    { time = 4, events = {
+        { type = "curve", instrument = "ob", name = "env", duration = 2,
+          lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "A" } } } },
+    { time = 8, events = {
+        { type = "curve", instrument = "ob", name = "env", duration = 2,
+          lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "B" } } } },
+}, { bpm = 60 })
+check("two staves, one buffer: one line", #lineScore.contextLines.ob.env, 2)
+p = lineScore:curveWindow("ob", "env", 3.0, 5.0)
+check("note spanning the break: one window over the line, p0", p.window[1], 0.5)
+check("  p1", string.format("%.4f", p.window[2]), "0.8333")
+check("  buffer", p.bezier, "A")
+p = lineScore:curveWindow("ob", "env", 8.5, 9.5)
+check("different buffer: separate line", p.bezier, "B")
+check("  window within it", string.format("%.2f..%.2f", p.window[1], p.window[2]), "0.25..0.75")
+
+local okStale, errStale = pcall(SvgScore.new, {
+    { time = 0, events = {
+        { type = "curve", instrument = "ob", name = "env", duration = 2,
+          lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "env" } } } },
+}, { bpm = 60 })
+check("missing buffer throws at load", okStale, false)
+check("  names the instrument, curve and re-export", (tostring(errStale):match("env on ob")
+    and tostring(errStale):match("export_all")) ~= nil, true)
 
 -- ---------------------------------------------------------------------------
 -- Player: r resolution, on/hold/off dispatch through the instrument, the
@@ -280,8 +314,8 @@ check("  ff mark second", r.dynamics[2].value == "ff" and r.dynamics[2].t == 5.0
 
 r = byKey["fl:62"]
 check("fl:62 r.curves.breath present", r.curves.breath ~= nil, true)
-check("  default curveSamples 16 -> 17 points", #r.curves.breath.env.y, 17)
-check("  its first value", r.curves.breath.env.y[1], 0.2)
+check("  a bezier phrase over the line's buffer", r.curves.breath.bezier, "p1~fl~breath")
+check("  window over the note: 0..0.5", r.curves.breath.window[1] .. ".." .. r.curves.breath.window[2], "0..0.5")
 r = byKey["fl:64"]
 check("fl:64 outside the context curve's stave: no breath", r.curves.breath, nil)
 check("fl:64 r.pitch is the sampled gliss: 17 points", #r.pitch.env.y, 17)
@@ -312,7 +346,7 @@ check("tick.scoreTime is a number", type(capturedTick.scoreTime) == "number", tr
 -- persistent, not a per-note flag; `foo` (no hold) stays transient.
 local function keySpawn(output, def, r)
     return sc_lib.spawn_persistent(output, { def = def, key = r.key,
-        args = { dur = r.dur, freq = r.pitch, amp = r.expr } })
+        args = { dur = r.dur, amp = r.expr } })
 end
 
 local holds, offs, checkKey = 0, 0, nil

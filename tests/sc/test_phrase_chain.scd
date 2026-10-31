@@ -23,6 +23,8 @@ Sections:
   7. driver: pos is AUDIO rate -- a pos MAPPED to a fast-varying source bus
      via /n_mapa follows it sample-exact while pin is held, not stepped
      once per control block.
+  8. phrase: winOffset/winScale read a window of the curve,
+     forwards, backwards, and past 0..1 (clamped at loop 0).
 
 A CPU comparison lives separately in bench_phrase_chain.scd -- it is a
 measurement, not a pass/fail check, and does not belong in this file's
@@ -368,7 +370,7 @@ s.waitForBoot({
                         driverArgs ++ [\out, driverBus.index], g, \addToTail);
                     phraseSynth = Synth.new(\t_phrase,
                         [\in, driverBus.index, \loop, 1,
-                            \val_xBuf, curve[\x].bufnum, \val_yBuf, curve[\y].bufnum,
+                            \xBuf, curve[\x].bufnum, \yBuf, curve[\y].bufnum,
                             \out, phraseBus.index],
                         g, \addToTail);
                     recSynth = Synth.tail(s, rec[\defName], rec[\args]);
@@ -491,7 +493,54 @@ s.waitForBoot({
                     ++ fraction ++ ")");
         }.value;
 
+        // ==================================================================
+        // 8. phrase reads a window of its curve: winOffset/winScale
+        //    map the inlet's phase to winOffset + phase * winScale before
+        //    the lookup. loop 0, so a window past 0..1 clamps at the ends.
+        //    The first case is the default window, the known answer.
+        // ==================================================================
+        {
+            var xs = [0, 0.5, 1], ys = [0, 1, 0.5];
+            var curve = mkCurve.(xs, ys);
+
+            var runWin = { |label, winArgs|
+                var driverBus = bus1.(), phraseBus = bus1.(), dur = 0.8;
+                var rec, recSynth, arr, drv, val, w0, ws, maxErr, running;
+
+                w0 = winArgs[\winOffset] ? 0;
+                ws = winArgs[\winScale] ? 1;
+                rec = startRec.([driverBus.index, phraseBus.index],
+                    (dur * sr).round.asInteger);
+                atomically.({
+                    var g = Group.new(s, \addToTail);
+                    Synth.new(\t_driver, [\dur, 0.4, \loop, 1, \out, driverBus.index],
+                        g, \addToTail);
+                    Synth.new(\t_phrase,
+                        [\in, driverBus.index, \loop, 0,
+                            \xBuf, curve[\x].bufnum, \yBuf, curve[\y].bufnum,
+                            \out, phraseBus.index] ++ winArgs.asKeyValuePairs,
+                        g, \addToTail);
+                    recSynth = Synth.tail(s, rec[\defName], rec[\args]);
+                });
+                (dur + 0.05).wait;
+                running = s.serverRunning;
+                arr = fetchRec.(rec, recSynth);
+                drv = arr[0];
+                val = arr[1];
+                maxErr = drv.size.collect { |i|
+                    (evalCurve.(xs, ys, w0 + (drv[i] * ws)) - val[i]).abs }.maxItem;
+                ~ok.("8. " ++ label ++ ": server running at the reading", running);
+                ~near.("8. " ++ label ++ ": reads the curve at winOffset + phase * winScale",
+                    maxErr, 0, 0.01);
+            };
+
+            runWin.("default window (known answer)", ());
+            runWin.("window 0.25..0.75", ( winOffset: 0.25, winScale: 0.5 ));
+            runWin.("reversed window 0.75..0.25", ( winOffset: 0.75, winScale: -0.5 ));
+            runWin.("window -0.5..1.5 clamps at loop 0", ( winOffset: -0.5, winScale: 2 ));
+        }.value;
+
         endWatcher.free;
-        ~report.("phrase_chain", 25);
+        ~report.("phrase_chain", 33);
     };
 });

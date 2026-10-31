@@ -24,6 +24,14 @@ any not-yet-migrated code that assumed full snake_case.
 > shared `t_reload`. `Phrase:expand` sends the first five. The shape below is otherwise as
 > built; see `CHANGELOG.md` 2026-09-19.
 
+> **2026-10-31:** the `<base>_` prefix is gone. The `phrase` def is the only def with
+> curve controls and its key is always `val`, so the prefix carried nothing: the controls
+> are now `offset`/`scale`/`interp`/`xBuf`/`yBuf`/`cBuf`/`bezierBuf`/`stepQueue`/`winOffset`/
+> `winScale` (and `offsetLag`/`scaleLag`), and `Phrase:expand(base)` uses `base` only to name
+> the phrase in error messages. Two Phrase values in one args table throw. A cue still writes
+> `val = sc_lib.phrase{...}`. The `[base.."_..."]` snippet below is the design as first built.
+> See `CHANGELOG.md` 2026-10-31.
+
 ## Three renames
 
 The current single flat namespace (`SeqLib`/`sc_lib`) does three

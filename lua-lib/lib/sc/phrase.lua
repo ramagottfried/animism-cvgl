@@ -1,6 +1,6 @@
 -- lib.sc.phrase: Phrase (offset + scale x an optional breakpoint envelope), its
 -- constructor (sc_lib.phrase) and methods. Pure data -- it reads no other
--- lib.sc submodule; only `expand` touches the engine, to resolve a curve's name
+-- lib.sc submodule; only `expand` touches the engine, to resolve a bezier's name
 -- through the `sc` global. Loaded through the lib.sc facade; see
 -- lua-lib/lib/sc.lua.
 
@@ -54,19 +54,20 @@ Phrase.__index = Phrase
 -- Keys the constructor reads as the curve itself; the array part (pair list)
 -- is the integer keys.
 local CURVE_KEYS = { x = true, y = true, time = true, val = true,
-    offset = true, scale = true, interp = true, norm = true, curve = true }
+    offset = true, scale = true, interp = true, norm = true, bezier = true, window = true }
 
 -- Any other string key is a control of the `phrase` SynthDef that rides along
 -- on the spec, stored as `extra` unvalidated: d.phrase (lib/sc/defs.lua) checks
 -- it against the generated control manifest and lifts it into the stage args.
 
---- The controls of the `phrase` def that `expand("val")` writes -- the curve
+--- The controls of the `phrase` def that `expand` writes -- the curve
 --- owns them, plus the chain-owned in/out -- so they cannot ride as extras.
 --- Keep in step with `expand` below and the generator's PhraseSpecControls.
 M.CURVE_CONTROLS = {
     ["in"] = true, out = true,
-    val_offset = true, val_scale = true, val_xBuf = true, val_yBuf = true,
-    val_cBuf = true, val_bezierBuf = true, val_interp = true,
+    offset = true, scale = true, xBuf = true, yBuf = true,
+    cBuf = true, bezierBuf = true, interp = true,
+    winOffset = true, winScale = true,
 }
 
 --- Collects `spec`'s non-curve string keys into a table, or nil when there are none.
@@ -101,7 +102,8 @@ end
 ---   M.phrase{ {0, 0}, {0.5, 1}, {1, 0} }          -- envelope, {phase,value} pairs
 ---   M.phrase{ y = {0, 1, 0} }                     -- y only: x = 0..n-1 (also val=, or M.phrase{0, 1, 0})
 ---   M.phrase{ x = {0, 2, 8}, y = {...}, norm = true } -- norm: x / last x, so it ends at phase 1
----   M.phrase{ curve = "page~stave~env" }          -- a loaded curve buffer, by name
+---   M.phrase{ bezier = "page~stave~env" }         -- a loaded Bezier buffer, by name
+---   M.phrase{ bezier = "...", window = { 0.25, 0.5 } } -- reads bezier phase 0.25..0.5 over 0..1
 ---   M.phrase(existingPhrase)                      -- passthrough
 --- x is in the input's own units (PhraseLookup does not normalize; loop wraps
 --- at the last x). Generated x is sequence steps 0..n-1, for a counter. With
@@ -109,14 +111,16 @@ end
 --- puts the last point at 1; stepped (interp false/0) gives n equal steps.
 --- An envelope shape defaults offset to 0 and scale to 1 (modulation around a
 --- base), overridable by giving offset/scale alongside x/y in the same table.
---- A curve is a Bezier read from a buffer the boot script loaded (a score's
+--- A bezier is a Bezier curve read from a buffer the boot script loaded (a score's
 --- exported curves, shared by name via /sampleMap); it defaults the same way,
---- takes no x/y, and its name is resolved at spawn, not here, so a curve that
---- arrives after the cue loaded is picked up by the next spawn.
+--- takes no x/y, and its name is resolved at spawn, not here, so a buffer that
+--- arrives after the cue loaded is picked up by the next spawn. A `window`
+--- { p0, p1 } reads that span of the bezier over the phrase's 0..1 (p1 < p0 reads
+--- it backwards); it is a bezier's only reshaping, and an x/y phrase refuses it.
 --- docs/score-curve-buffers-plan.md.
 --- @param spec number|PhraseSpecInput|PhraseSpec
 --- @param opts? PhraseSpecOpts { time_key = "envX", val_key = "envY" } for synths
----        that do not follow the <name>_xBuf / <name>_yBuf convention;
+---        that do not name their curve controls xBuf / yBuf;
 ---        { interp = 0|1|boolean } to set PhraseLib's stepped/linear flag
 ---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
 ---        Sequencer:toXY, which has no opinion on playback interpolation) --
@@ -143,20 +147,32 @@ function M.phrase(spec, opts)
     local interp = spec.interp
     if interp == nil and opts then interp = opts.interp end
 
-    if spec.curve ~= nil then
-        if type(spec.curve) ~= "string" or spec.curve == "" then
-            error("sc_lib.phrase: curve must be a curve buffer's name, got "
-                .. tostring(spec.curve))
+    if spec.window ~= nil and spec.bezier == nil then
+        error("sc_lib.phrase: window is for a bezier (bezier = <name>); an x/y phrase "
+            .. "is reshaped by its points")
+    end
+
+    if spec.bezier ~= nil then
+        local w = spec.window
+        if w ~= nil and not (type(w) == "table" and type(w[1]) == "number"
+                and type(w[2]) == "number" and w[3] == nil) then
+            error("sc_lib.phrase: bezier '" .. tostring(spec.bezier) .. "': window must be "
+                .. "{ p0, p1 }, two bezier phases, got " .. tostring(w))
+        end
+        if type(spec.bezier) ~= "string" or spec.bezier == "" then
+            error("sc_lib.phrase: bezier must be a Bezier buffer's name, got "
+                .. tostring(spec.bezier))
         end
         if xs or ys or is_pair_list or is_num_list then
-            error("sc_lib.phrase: curve '" .. spec.curve .. "' is given together with x/y "
+            error("sc_lib.phrase: bezier '" .. spec.bezier .. "' is given together with x/y "
                 .. "points; a phrase is one or the other")
         end
         return setmetatable({
             offset = spec.offset or 0,
             scale = spec.scale or 1,
             interp = interp,
-            curve = spec.curve,
+            bezier = spec.bezier,
+            window = w and { w[1], w[2] } or nil,
             extra = extra,
         }, Phrase)
     end
@@ -228,7 +244,7 @@ end
 function Phrase:resample(n, ease)
     if not self.env then
         error("[sc.lua] Phrase:resample called on a Phrase with no envelope ("
-            .. (self.curve and ("curve '" .. self.curve .. "', whose shape is its buffer")
+            .. (self.bezier and ("bezier '" .. self.bezier .. "', whose shape is its buffer")
                 or "offset/scale only") .. ") -- nothing to resample")
     end
 
@@ -262,14 +278,25 @@ function Phrase:resample(n, ease)
     return out
 end
 
---- Mirrors the envelope in phase. Returns a new Phrase. Errors -- deliberately
---- not a silent no-op -- if this Phrase has no envelope.
+--- Mirrors the envelope in phase. Returns a new Phrase. A bezier is mirrored by
+--- swapping its window's ends (no window is { 0, 1 }), its buffer untouched.
+--- Errors -- deliberately not a silent no-op -- if this Phrase has neither.
 --- @return PhraseSpec
 function Phrase:reverse()
+    if self.bezier then
+        local w = self.window or { 0, 1 }
+        return setmetatable({
+            offset = self.offset,
+            scale = self.scale,
+            interp = self.interp,
+            bezier = self.bezier,
+            window = { w[2], w[1] },
+            extra = copy_extra(self.extra),
+        }, Phrase)
+    end
     if not self.env then
         error("[sc.lua] Phrase:reverse called on a Phrase with no envelope ("
-            .. (self.curve and ("curve '" .. self.curve .. "', whose shape is its buffer")
-                or "offset/scale only") .. ") -- nothing to reverse")
+            .. "offset/scale only) -- nothing to reverse")
     end
 
     local e = self.env
@@ -288,29 +315,29 @@ function Phrase:reverse()
     return out
 end
 
---- A curve phrase's bufnum, looked up by name in the engine's sample map (the
+--- A bezier phrase's bufnum, looked up by name in the engine's sample map (the
 --- boot script shares it as /sampleMap). Returns nil and the reason when the
 --- name is unknown -- the map answers 0, the null buffer, which is never sent
---- as a curve. Errors if this Phrase is not a curve. spawn calls this before
---- `expand` so an unloaded curve refuses the spawn instead of throwing.
+--- as a bezier. Errors if this Phrase is not a bezier. spawn calls this before
+--- `expand` so an unloaded bezier refuses the spawn instead of throwing.
 --- @param base string  the args key, for the message
 --- @return integer|nil id
 --- @return string|nil why
-function Phrase:resolveCurve(base)
-    if not self.curve then error("[sc.lua] Phrase:resolveCurve called on a Phrase with no curve") end
-    local id = sc:getSampleBufferIdByName(self.curve)
+function Phrase:resolveBezier(base)
+    if not self.bezier then error("[sc.lua] Phrase:resolveBezier called on a Phrase with no bezier") end
+    local id = sc:getSampleBufferIdByName(self.bezier)
     if id and id > 0 then return id end
-    return nil, string.format("sc_lib.phrase '%s': no curve buffer named '%s' -- is the boot "
+    return nil, string.format("sc_lib.phrase '%s': no bezier buffer named '%s' -- is the boot "
         .. "script's curves SampleManager loaded and shared (/sampleMap)?",
-        tostring(base), self.curve)
+        tostring(base), self.bezier)
 end
 
---- A copy of this curve phrase with the curve removed: offset, scale, interp
+--- A copy of this bezier phrase with the bezier removed: offset, scale, interp
 --- and extras kept, so it reads the null buffer and holds at its offset. What
---- sc_lib.chain plays in place of a curve that is not loaded (a dropped
+--- sc_lib.chain plays in place of a bezier that is not loaded (a dropped
 --- connection, like a dangling `to`).
 --- @return PhraseSpec
-function Phrase:withoutCurve()
+function Phrase:withoutBezier()
     return setmetatable({
         offset = self.offset,
         scale = self.scale,
@@ -319,11 +346,10 @@ function Phrase:withoutCurve()
     }, Phrase)
 end
 
---- Expands into the five real synth argument names PhraseLib expects. `extra`
---- is not emitted: those are plain controls, not prefixed ones (d.phrase lifts them).
---- `base` is the args key: "ampEnv" -> amp_offset/amp_scale/amp_xBuf/
---- amp_yBuf, and a key with no "Env" suffix is used as the prefix directly
---- ("amp" -> the same names). See docs/phrase-param-design.md.
+--- Expands into the `phrase` def's curve controls: offset/scale/interp and
+--- xBuf/yBuf (or bezierBuf). `extra` is not emitted: those are plain controls
+--- (d.phrase lifts them). `base` is the args key, used only to name the phrase
+--- in error messages. See docs/phrase-param-design.md.
 ---
 --- The x table is checked and closed HERE, not at construction, so that
 --- manipulating x afterwards (e.g. `p.env.x = p.env.x * 0.5`) can neither
@@ -332,29 +358,32 @@ end
 --- read the decrease as the end of the table and play the truncated
 --- envelope with no report anywhere a cue author can see.
 ---
---- A curve is resolved to its bufnum HERE, through the engine's name map, and
---- sent as `<prefix>_bezierBuf`. An unknown name is an error: the lookup returns
---- 0, the null buffer, and nothing falls back to sampling the curve.
---- @param base string  the args key, e.g. "ampEnv" or "amp"
+--- A bezier is resolved to its bufnum HERE, through the engine's name map, and
+--- sent as `bezierBuf`. An unknown name is an error: the lookup returns
+--- 0, the null buffer, and nothing falls back to sampling the curve. A window
+--- { p0, p1 } is sent as `winOffset` = p0, `winScale` = p1 - p0.
+--- @param base string  the args key, e.g. "val" (messages only)
 --- @return table<string, any> map of { [argName] = value }
 function Phrase:expand(base)
-    local prefix = tostring(base):gsub("Env$", "")
-
     local out = {
-        [prefix .. "_offset"] = self.offset,
-        [prefix .. "_scale"] = self.scale,
+        offset = self.offset,
+        scale = self.scale,
     }
-    if self.interp ~= nil then out[prefix .. "_interp"] = self.interp end
+    if self.interp ~= nil then out.interp = self.interp end
 
-    if self.curve then
-        local id, why = self:resolveCurve(base)
+    if self.bezier then
+        local id, why = self:resolveBezier(base)
         if not id then error(why) end
-        out[prefix .. "_bezierBuf"] = id
+        out.bezierBuf = id
+        if self.window then
+            out.winOffset = self.window[1]
+            out.winScale = self.window[2] - self.window[1]
+        end
     end
 
     if self.env then
-        local time_key = self.time_key or (prefix .. "_xBuf")
-        local val_key = self.val_key or (prefix .. "_yBuf")
+        local time_key = self.time_key or "xBuf"
+        local val_key = self.val_key or "yBuf"
 
         local n = #self.env.x
         if n > 0 then

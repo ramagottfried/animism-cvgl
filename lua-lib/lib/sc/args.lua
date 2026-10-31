@@ -170,9 +170,9 @@ M.check_args = check_args
 --   makeLookupParam(driver, offset, scale, xBuf, yBuf, ...)
 --       value = PhraseLookup(phase, xBuf, yBuf, ...) * scale + offset
 --
--- With `<name>_yBuf` left at its default of 0, the read hits buffer 0 -- the
+-- With `yBuf` left at its default of 0, the read hits buffer 0 -- the
 -- 128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
--- buffer term is 0 and the parameter is pinned at `<name>_offset`'s default,
+-- buffer term is 0 and the parameter is pinned at `offset`'s default,
 -- however elaborate the SynthDef looks. When that default is also 0 the
 -- parameter is a hard zero, and a hard zero into a rate or frequency input is
 -- silence or a frozen sample, not a quiet version of the intended sound.
@@ -183,7 +183,7 @@ M.check_args = check_args
 --                        constant unless a cue overrides it". The buffer is
 --                        never read. Nothing to report.
 --   scale default ~= 0   the author is saying "read the buffer". A cue that
---                        sends neither `<name>Env` nor `<name>_offset` gets the
+--                        sends neither `val` nor `offset` gets the
 --                        null buffer, silently.
 --
 -- Reported at spawn only, never from `set`: `resolve_args` omits a
@@ -191,20 +191,41 @@ M.check_args = check_args
 -- carries no yBuf. It is a spawn-time property anyway.
 -- ---------------------------------------------------------------------------
 
---- Groups a manifest spec into PhraseLib phrase-param families.
---- @return table { [base] = { offset = n, scale = n } }
-local function phrase_params(spec)
-    local fams = {}
-    for name in pairs(spec) do
-        local base = name:match("^(.+)_scale$")
-        if base and spec[base .. "_offset"] and spec[base .. "_yBuf"] then
-            fams[base] = {
-                offset = spec[base .. "_offset"].default,
-                scale = spec[name].default,
-            }
-        end
+--- The curve controls of the `phrase` def: ONE unprefixed family, so a Phrase
+--- value expands to exactly these names (Phrase:expand) whatever its args key.
+--- `xBuf`/`yBuf`/`cBuf`/`bezierBuf` are its buffers; `stepQueue` and the
+--- `*Lag` pair are the def's, reachable as plain args (docs/score-to-sound.md
+--- section 4.2) but reported on the family's line.
+local FAMILY_BUFS = { "xBuf", "yBuf", "cBuf", "bezierBuf" }
+local FAMILY_CONTROLS = { "offset", "offsetLag", "scale", "scaleLag", "xBuf", "yBuf",
+    "cBuf", "bezierBuf", "interp", "stepQueue", "winOffset", "winScale" }
+
+--- The curve family of a manifest spec, or nil. Recognised by the def having
+--- BOTH `xBuf` and `yBuf` -- not by offset/scale, which a def like `scaleOffset`
+--- has bare without being a phrase.
+--- @return table|nil { offset = n, scale = n }  the defaults
+local function phrase_family(spec)
+    if not (spec.xBuf and spec.yBuf) then return nil end
+    return {
+        offset = spec.offset and spec.offset.default or 0,
+        scale = spec.scale and spec.scale.default or 0,
+    }
+end
+
+--- Throws when two Phrase values sit in one args table: every Phrase expands to
+--- the same unprefixed controls, so the second would silently overwrite the first.
+--- @param flat table  flatten_args output
+--- @param def any  for the message
+local function check_one_phrase(flat, def)
+    local keys = {}
+    for k, v in pairs(flat) do
+        if sc_phrase.is_phrase(v) then keys[#keys + 1] = tostring(k) end
     end
-    return fams
+    if #keys < 2 then return end
+    table.sort(keys)
+    error("[sc.lua] " .. tostring(def) .. ": two sc_lib.phrase values in one args table ('"
+        .. keys[1] .. "' and '" .. keys[2] .. "') -- both expand to the same controls "
+        .. "(offset/scale/xBuf/yBuf/...); a def has one curve", 0)
 end
 
 --- Buffer args that are NOT half of a phrase pair -- `bufPlayer`'s
@@ -212,11 +233,13 @@ end
 --- so the two cannot disagree about what counts as one.
 --- @return table sorted array of arg names
 local function buffer_args(spec)
+    local owned = {}
+    if phrase_family(spec) then
+        for _, name in ipairs(FAMILY_BUFS) do owned[name] = true end
+    end
     local bufs = {}
     for name in pairs(spec) do
-        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$"))
-            and not name:match("_xBuf$") and not name:match("_yBuf$")
-            and not name:match("_cBuf$") and not name:match("_bezierBuf$") then
+        if (name:match("[Bb]uf$") or name:match("[Bb]ufNum$")) and not owned[name] then
             bufs[#bufs + 1] = name
         end
     end
@@ -229,14 +252,6 @@ end
 --- also the four `plain_args` must leave out.
 local DRIVER_ARGS = { "dur", "loop", "phraseStart", "phraseEnd" }
 
---- The suffixes PhraseLib's `phrase` gives a phrase param's base name. A family
---- is recognised by _offset/_scale/_yBuf (see `phrase_params`), but all eight
---- are reported by the family's own line, so all eight are consumed by it.
---- `Phrase` sends the first five; `_cBuf`/`_bezierBuf`/`_stepQueue` are the
---- def's, reachable as plain args (docs/score-to-sound.md section 4.2).
-local FAMILY_SUFFIXES = { "_offset", "_scale", "_xBuf", "_yBuf", "_interp",
-    "_cBuf", "_bezierBuf", "_stepQueue" }
-
 --- Everything a SynthDef declares that is none of the above: plain controls
 --- like `t_trig`, `bufPlayer`'s `rate`, or a mode switch you have just added --
 --- and every argument of a def that uses no phrase params at all (`reverb`).
@@ -247,12 +262,12 @@ local FAMILY_SUFFIXES = { "_offset", "_scale", "_xBuf", "_yBuf", "_interp",
 --- an arg missing from this listing means the manifest has not caught up with
 --- the SynthDef, which is worth being able to see at a glance.
 --- @return table sorted array of arg names
-local function plain_args(spec, fams)
+local function plain_args(spec, fam)
     local claimed = {}
     for _, name in ipairs(DRIVER_ARGS) do claimed[name] = true end
     for _, name in ipairs(buffer_args(spec)) do claimed[name] = true end
-    for base in pairs(fams) do
-        for _, suffix in ipairs(FAMILY_SUFFIXES) do claimed[base .. suffix] = true end
+    if fam then
+        for _, name in ipairs(FAMILY_CONTROLS) do claimed[name] = true end
     end
 
     local rest = {}
@@ -305,17 +320,17 @@ local function check_silent_defaults(def, arg_map, mapped)
             .. "\n         sc_lib.describe(params) prints every param.")
     end
 
-    for base, fam in pairs(phrase_params(spec)) do
-        local scale = arg_map[base .. "_scale"] or fam.scale
-        local offset = arg_map[base .. "_offset"] or fam.offset
-        local env = arg_map[base .. "_yBuf"] or arg_map[base .. "_bezierBuf"]
+    local fam = phrase_family(spec)
+    if fam then
+        local scale = arg_map.scale or fam.scale
+        local offset = arg_map.offset or fam.offset
+        local env = arg_map.yBuf or arg_map.bezierBuf
 
-        if scale ~= 0 and not env and offset == 0 and not mapped[base .. "_offset"] then
-            once(base, "'" .. base .. "' is 0 for the whole phrase -- " .. base
-                .. "_scale is " .. tostring(scale) .. " but no " .. base
-                .. "Env was sent, so it reads the null buffer, and " .. base
-                .. "_offset is 0. Send " .. base .. "Env = sc_lib.phrase{...}, or "
-                .. base .. "_offset = <value>.")
+        if scale ~= 0 and not env and offset == 0 and not mapped.offset then
+            once("val", "the curve is 0 for the whole phrase -- scale is "
+                .. tostring(scale) .. " but no val was sent, so it reads the null "
+                .. "buffer, and offset is 0. Send val = sc_lib.phrase{...}, or "
+                .. "offset = <value>.")
         end
     end
 
@@ -391,7 +406,7 @@ M.flatten_args = flatten_args
 --- to read a def you have just written.
 ---
 --- Every argument in the manifest appears exactly once, under one of four
---- headings: phrase families (`freq` for `freqOffset`/`freqScale`/`freqEnv`),
+--- headings: the phrase def's curve family (`val`: offset/scale/xBuf/yBuf/...),
 --- buffer args, plain controls, and the `[driver]` line. Nothing is filtered,
 --- so an argument that does NOT appear is not in the manifest -- regenerate
 --- with `~writeControls.()`.
@@ -423,16 +438,17 @@ function M.describe(def, args)
     -- the output bundle: describe must be safe to call anywhere, including
     -- from init before a bundle exists.
     local sent = {}
-    -- A curve phrase's name, by prefix, and whether it resolved: an unknown name
+    -- A bezier phrase's name, and whether it resolved: an unknown name
     -- refuses the spawn, and describe reports it rather than expanding it.
-    local curves, unloaded = {}, {}
-    for k, v in pairs(flatten_args(args)) do
+    local bezier, unloaded
+    local flat_args = flatten_args(args)
+    check_one_phrase(flat_args, def)
+    for k, v in pairs(flat_args) do
         if sc_phrase.is_phrase(v) then
-            local prefix = (tostring(k):gsub("Env$", ""))
-            if v.curve then curves[prefix] = v.curve end
-            if v.curve and not v:resolveCurve(k) then
-                unloaded[prefix] = true
-                sent[prefix .. "_offset"], sent[prefix .. "_scale"] = v.offset, v.scale
+            bezier = v.bezier
+            if v.bezier and not v:resolveBezier(k) then
+                unloaded = true
+                sent.offset, sent.scale = v.offset, v.scale
             else
                 for arg_name, val in pairs(v:expand(k)) do sent[arg_name] = val end
             end
@@ -441,46 +457,41 @@ function M.describe(def, args)
         end
     end
 
-    local fams = phrase_params(spec)
-    local bases = {}
-    for base in pairs(fams) do bases[#bases + 1] = base end
-    table.sort(bases)
+    local fam = phrase_family(spec)
 
     local problems = 0
 
     printc("cyan", "[sc.lua] " .. def .. " -- what this spawn will do")
-    for _, base in ipairs(bases) do
-        local fam = fams[base]
-        local scale = sent[base .. "_scale"] or fam.scale
-        local offset = sent[base .. "_offset"] or fam.offset
-        local env = sent[base .. "_yBuf"]
-        local curve = curves[base]
+    if fam then
+        local scale = sent.scale or fam.scale
+        local offset = sent.offset or fam.offset
+        local env = sent.yBuf
         local color, how
 
         -- Scale is tested BEFORE the env, not after. `value = buffer * scale +
         -- offset`, so scale 0 discards the buffer term entirely -- an env sent
-        -- alongside `<name>Scale = 0` is dead code that still costs a pool slot
+        -- alongside `scale = 0` is dead code that still costs a pool slot
         -- and a /b_setn, and reading the env first would report it as driving
         -- the param. That combination is easy to arrive at while narrowing a
         -- param down to a constant by ear, so it gets its own line.
         if scale == 0 then
-            if env or curve then
+            if env or bezier then
                 color = "yellow"
                 how = string.format("constant %s  -- %s sent but IGNORED (scale 0)",
-                    tostring(offset), curve and "curve" or "env")
+                    tostring(offset), bezier and "bezier" or "env")
             else
                 color = "dim"
                 how = string.format("constant %s  (scale 0, buffer never read)", tostring(offset))
             end
-        elseif curve and unloaded[base] then
+        elseif bezier and unloaded then
             color = "red"
             problems = problems + 1
-            how = string.format("curve '%s' NOT LOADED  (no buffer by that name; spawn refuses it)",
-                curve)
-        elseif curve then
+            how = string.format("bezier '%s' NOT LOADED  (no buffer by that name; spawn refuses it)",
+                bezier)
+        elseif bezier then
             color = "green"
-            how = string.format("curve '%s' (buf %s)  * %s + %s", curve,
-                tostring(sent[base .. "_bezierBuf"]), tostring(scale), tostring(offset))
+            how = string.format("bezier '%s' (buf %s)  * %s + %s", bezier,
+                tostring(sent.bezierBuf), tostring(scale), tostring(offset))
         elseif env then
             -- A Phrase's envelope, or a raw array written straight into the yBuf slot.
             local ys = (sc_phrase.is_phrase(env) and env.env and env.env.y) or (type(env) == "table" and env)
@@ -506,7 +517,7 @@ function M.describe(def, args)
                 tostring(offset), tostring(scale))
         end
 
-        printc(color, string.format("           %-16s %s", base, how))
+        printc(color, string.format("           %-16s %s", "val", how))
     end
 
     -- Buffer args that are NOT part of a phrase family. These are the other
@@ -540,7 +551,7 @@ function M.describe(def, args)
     -- otherwise describe as nothing but a row of dashes, and a control added to
     -- a SynthDef since the last `~writeControls.()` shows up as absent here
     -- rather than as no output at all.
-    for _, name in ipairs(plain_args(spec, fams)) do
+    for _, name in ipairs(plain_args(spec, fam)) do
         local v = sent[name]
         if v ~= nil then
             local n = type(v) == "table" and #v or nil
@@ -671,11 +682,13 @@ function M.resolve_args(output, node_id, args, target_map, def)
     -- lookupTable) gets `count = #table` below.
     local pooled = {}
 
+    check_one_phrase(flat, def)
+
     for k, v in pairs(flat) do
-        if sc_phrase.is_phrase(v) and v.curve and not v:resolveCurve(k) then
-            -- An unloaded curve refuses the spawn the way a failed pool write
+        if sc_phrase.is_phrase(v) and v.bezier and not v:resolveBezier(k) then
+            -- An unloaded bezier refuses the spawn the way a failed pool write
             -- does, so the node ID and any slots already claimed are handed back.
-            local _, why = v:resolveCurve(k)
+            local _, why = v:resolveBezier(k)
             printc("red", "[sc.lua] " .. tostring(def) .. ": " .. why .. " -- not sent")
             buffers_ok = false
         elseif sc_phrase.is_phrase(v) then

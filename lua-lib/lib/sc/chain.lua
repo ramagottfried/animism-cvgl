@@ -67,19 +67,19 @@ local warned_unfaded = {}
 -- message prints once per module load (cues reload the module).
 local warned_dangling = {}
 
---- A curve phrase whose name is not loaded is a dangling connection: warned
---- (once per message), replaced by the same phrase without its curve, and the
+--- A bezier phrase whose name is not loaded is a dangling connection: warned
+--- (once per message), replaced by the same phrase without its bezier, and the
 --- stage is built. Copies `t` before the first replacement, so a caller's table
 --- (a spliced sub-table in the array part included) is never edited.
---- @return table  `t`, or a copy with the unloaded curves dropped
-local function drop_unloaded_curves(t, i, def)
+--- @return table  `t`, or a copy with the unloaded beziers dropped
+local function drop_unloaded_beziers(t, i, def)
     local out = t
     for k, v in pairs(t) do
-        if type(k) ~= "number" and sc_phrase.is_phrase(v) and v.curve then
-            local id, why = v:resolveCurve(k)
+        if type(k) ~= "number" and sc_phrase.is_phrase(v) and v.bezier then
+            local id, why = v:resolveBezier(k)
             if not id then
                 local msg = "stage " .. i .. " (" .. tostring(def) .. "): " .. why
-                    .. " That curve is dropped; the rest of the chain is built."
+                    .. " That bezier is dropped; the rest of the chain is built."
                 if not warned_dangling[msg] then
                     warned_dangling[msg] = true
                     printc("yellow", "[sc.lua] chain: " .. msg)
@@ -88,7 +88,7 @@ local function drop_unloaded_curves(t, i, def)
                     out = {}
                     for k2, v2 in pairs(t) do out[k2] = v2 end
                 end
-                out[k] = v:withoutCurve()
+                out[k] = v:withoutBezier()
             end
         end
     end
@@ -203,7 +203,7 @@ end
 --- the def lacks, a named output key the def has no `<k>Out` for, and a
 --- `{ bus = }` that has no `to` (none resolving) or that no stage names (the bus
 --- goes, and so does each writer's target into it), and an
---- `sc_lib.phrase{ curve = }` whose curve is not loaded (dropped at spawn: the
+--- `sc_lib.phrase{ bezier = }` whose bezier is not loaded (dropped at spawn: the
 --- stage plays without it, at its offset). Stage names
 --- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
 --- exist and are refused, naming `to` on the writer.
@@ -1303,7 +1303,7 @@ end
 --- A slot hears the sum of every cable into it. A stage with no `to` writes nothing. A name
 --- that is two of stage / named bus / `~sends` bus is refused; one that is none of them is a
 --- dangling target, warned about once and dropped (as are an unknown `stage.control`, an unknown
---- named output key, a bus with no `to` or no writer, and a phrase curve that is not loaded)
+--- named output key, a bus with no `to` or no writer, and a phrase bezier that is not loaded)
 --- while the rest of the chain is built.
 ---
 --- Returns the group ID and the stage node IDs (by position and by `name`), or nil -- with
@@ -1564,9 +1564,9 @@ function M.chain(output, cfg)
         local args = {}
         for k, v in pairs(stage.args or {}) do args[k] = v end
         for k, v in ipairs(args) do
-            if type(v) == "table" then args[k] = drop_unloaded_curves(v, i, stage.def) end
+            if type(v) == "table" then args[k] = drop_unloaded_beziers(v, i, stage.def) end
         end
-        args = drop_unloaded_curves(args, i, stage.def)
+        args = drop_unloaded_beziers(args, i, stage.def)
         if to_out[i] then args.out = to_out[i] end
         if fade_key[i] then args.out = bus_of[fade_key[i]] end
         if plan.out[i] then args.out = bus_of[plan.out[i]] end

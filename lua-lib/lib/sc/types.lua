@@ -7,20 +7,21 @@
 ---@alias SynthTarget SynthBusName|SynthNodeName|string  -- `|string` keeps "stage.control", "stage.in2" and "k->name" legal
 
 --- What sc_lib.phrase{...} returns (lib/sc/phrase.lua). Under the phrase def's
---- `val` it expands into val_offset/_scale/_xBuf/_yBuf; `extra` carries the
+--- `val` it expands into offset/scale/xBuf/yBuf; `extra` carries the
 --- spec's pass-through controls, which d.phrase lifts into the stage args.
 ---@class PhraseSpec
 ---@field offset number
 ---@field scale number
 ---@field interp? number|boolean
 ---@field env? { x: number[], y: number[] }
----@field curve? string  -- a loaded curve buffer's name; expand resolves it to <prefix>_bezierBuf
+---@field bezier? string  -- a loaded Bezier buffer's name; expand resolves it to bezierBuf
+---@field window? number[]  -- bezier only: { p0, p1 }; expand sends winOffset/winScale
 ---@field extra? table<string, number>  -- pass-through phrase-def controls (modDepth, loop, ...); not emitted by expand
 ---@field resample fun(self: PhraseSpec, n?: integer, ease?: EasingFn): PhraseSpec
 ---@field reverse fun(self: PhraseSpec): PhraseSpec
----@field withoutCurve fun(self: PhraseSpec): PhraseSpec  -- the same phrase holding at its offset
----@field resolveCurve fun(self: PhraseSpec, base: string): integer|nil, string|nil  -- bufnum, or nil and why
----@field expand fun(self: PhraseSpec, base: string): table<string, any>  -- the def controls this param sets, e.g. amp_offset/amp_scale/amp_xBuf/amp_yBuf
+---@field withoutBezier fun(self: PhraseSpec): PhraseSpec  -- the same phrase holding at its offset
+---@field resolveBezier fun(self: PhraseSpec, base: string): integer|nil, string|nil  -- bufnum, or nil and why
+---@field expand fun(self: PhraseSpec, base: string): table<string, any>  -- the def controls this param sets, offset/scale/xBuf/yBuf (base names the args key in messages only)
 
 --- The table form of sc_lib.phrase{...}: an envelope as x/y (or time/val)
 --- arrays, or as {phase, value} pairs in the array part; offset/scale alone
@@ -31,7 +32,8 @@
 ---@field y? number[]                 -- value at each point
 ---@field time? number[]              -- alias for x
 ---@field val? number[]               -- alias for y
----@field curve? string               -- a Bezier buffer the boot script loaded and shared (/sampleMap), by name; no x/y with it
+---@field bezier? string              -- a Bezier buffer the boot script loaded and shared (/sampleMap), by name; no x/y with it
+---@field window? number[]             -- bezier only: { p0, p1 }, the bezier phases read over 0..1 (p1 < p0 backwards)
 ---@field offset? number              -- added after scale; default 0
 ---@field scale? number               -- multiplies the envelope; default 1 (0 pins the param at offset)
 ---@field interp? 0|1|boolean         -- 0 stepped, 1 linear
@@ -39,7 +41,7 @@
 ---@field [integer] { [1]: number, [2]: number }|number  -- {phase, value} pair form, or bare y values (x generated)
 
 --- Second argument of sc_lib.phrase, for a synth that does not use the
---- <name>_xBuf / <name>_yBuf names, or to set interp on a spec that has none.
+--- xBuf / yBuf names, or to set interp on a spec that has none.
 ---@class PhraseSpecOpts
 ---@field time_key? string
 ---@field val_key? string

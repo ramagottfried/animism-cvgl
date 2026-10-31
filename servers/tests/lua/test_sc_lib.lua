@@ -164,27 +164,27 @@ print("\n=== expansion and the end mark ===")
 
 local short = sc_lib.phrase({ x = { 0.0, 0.5 }, y = { 12500, 100 } })
 local ex = short:expand("freqEnv")
-check("expands to <name>_offset", ex.freq_offset, 0)
-check("expands to <name>_scale", ex.freq_scale, 1)
-check("expands to <name>_xBuf", ex.freq_xBuf ~= nil, true)
-check("expands to <name>_yBuf", ex.freq_yBuf ~= nil, true)
-check("no interp key when interp was not given", ex.freq_interp, nil)
-check("x gains the end mark after its last point", arr(ex.freq_xBuf), "0,0.5,-1")
-check("y is sent as given -- the end mark has no counterpart", arr(ex.freq_yBuf), "12500,100")
-check("x is one longer than y", #ex.freq_xBuf == #ex.freq_yBuf + 1, true)
+check("expands to offset", ex.offset, 0)
+check("expands to scale", ex.scale, 1)
+check("expands to xBuf", ex.xBuf ~= nil, true)
+check("expands to yBuf", ex.yBuf ~= nil, true)
+check("no interp key when interp was not given", ex.interp, nil)
+check("x gains the end mark after its last point", arr(ex.xBuf), "0,0.5,-1")
+check("y is sent as given -- the end mark has no counterpart", arr(ex.yBuf), "12500,100")
+check("x is one longer than y", #ex.xBuf == #ex.yBuf + 1, true)
 
 local withInterp = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 }, interp = 0 })
-check("interp key present when given", withInterp:expand("a").a_interp, 0)
+check("interp key present when given", withInterp:expand("a").interp, 0)
 
 -- A constant Phrase (no envelope) still expands offset/scale, and nothing else.
 local constEx = sc_lib.phrase(10000):expand("downSamp")
-check("constant expands offset", constEx.downSamp_offset, 10000)
-check("constant expands scale", constEx.downSamp_scale, 0)
-check("constant has no xBuf/yBuf", constEx.downSamp_xBuf, nil)
+check("constant expands offset", constEx.offset, 10000)
+check("constant expands scale", constEx.scale, 0)
+check("constant has no xBuf/yBuf", constEx.xBuf, nil)
 
 local reaching = sc_lib.phrase({ x = { 0.0, 0.5, 1.0 }, y = { 0.7, 0.5, 0.0 } })
 local ex2 = reaching:expand("ampEnv")
-check("x reaching 1.0 still gets the end mark", arr(ex2.amp_xBuf),
+check("x reaching 1.0 still gets the end mark", arr(ex2.xBuf),
     "0,0.5,1,-1")
 
 -- PhraseLookup reads a decrease in x as the end of the table, so an x that
@@ -192,7 +192,7 @@ check("x reaching 1.0 still gets the end mark", arr(ex2.amp_xBuf),
 -- expand() refuses it. Equal x is a step and stays legal.
 local stepped = sc_lib.phrase({ x = { 0, 0.5, 0.5, 1 }, y = { 0, 0, 1, 1 } })
 check("equal adjacent x (a step) is allowed",
-    arr(stepped:expand("aEnv").a_xBuf), "0,0.5,0.5,1,-1")
+    arr(stepped:expand("aEnv").xBuf), "0,0.5,0.5,1,-1")
 local decreasing = sc_lib.phrase({ x = { 0, 0.6, 0.4, 1 }, y = { 0, 1, 1, 0 } })
 local ok_dec, err_dec = pcall(function() return decreasing:expand("aEnv") end)
 check("a decrease in x is an error", ok_dec, false)
@@ -203,8 +203,8 @@ local ok_neg, err_neg = pcall(function() return negative:expand("aEnv") end)
 check("a negative first x is an error", ok_neg, false)
 check("...saying x is a phase", tostring(err_neg):find("phase") ~= nil, true)
 
-check("key without the Env suffix works too",
-    short:expand("freq").freq_xBuf ~= nil, true)
+check("the args key names no control: any key expands to the same names",
+    short:expand("freq").xBuf ~= nil and short:expand("whatever").xBuf ~= nil, true)
 
 local named = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } },
     { time_key = "envX", val_key = "envY" })
@@ -215,12 +215,12 @@ check("explicit key override (non-conforming synths)",
 -- opts.interp fills in when the spec (e.g. a plain {x=, y=} table from
 -- Sequencer:toXY, which has no opinion on playback interpolation) carries none.
 local optInterp = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }, { interp = 0 })
-check("opts.interp fills in when spec has none", optInterp:expand("a").a_interp, 0)
+check("opts.interp fills in when spec has none", optInterp:expand("a").interp, 0)
 local specWins = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 }, interp = 1 }, { interp = 0 })
-check("spec.interp wins over opts.interp", specWins:expand("a").a_interp, 1)
+check("spec.interp wins over opts.interp", specWins:expand("a").interp, 1)
 local constOptInterp = sc_lib.phrase({ offset = 5 }, { interp = 0 })
 check("opts.interp also fills in on the constant (no-envelope) shape",
-    constOptInterp:expand("a").a_interp, 0)
+    constOptInterp:expand("a").interp, 0)
 
 -- The end mark must NOT be added at construction, or manipulating x would
 -- rescale it -- and the ordering check has to see the manipulated x too.
@@ -229,7 +229,7 @@ check("construction does not add the end mark", arr(manip.env.x), "0,1")
 manip.env.x = manip.env.x * 0.5
 check("x can be scaled freely", arr(manip.env.x), "0,0.5")
 check("end mark applied after manipulation",
-    arr(manip:expand("aEnv").a_xBuf), "0,0.5,-1")
+    arr(manip:expand("aEnv").xBuf), "0,0.5,-1")
 manip.env.x = manip.env.x * -1
 local ok_manip = pcall(function() return manip:expand("aEnv") end)
 check("ordering is checked on the manipulated x", ok_manip, false)
@@ -268,12 +268,12 @@ sc = newPool()
 local out = newOut()
 
 local args1 = sc_lib.resolve_args(out, 4001, {
-    ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }),
+    val = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }),
     freq = 440,
 })
 check("scalar args pass through", args1.freq, 440)
 check("both halves of the pair are pointed at",
-    (args1.amp_xBuf ~= nil and args1.amp_yBuf ~= nil), true)
+    (args1.xBuf ~= nil and args1.yBuf ~= nil), true)
 check("one env writes two buffers", out:setn_count(), 2)
 check("two slots claimed", sc.claims, 2)
 
@@ -281,7 +281,7 @@ check("two slots claimed", sc.claims, 2)
 -- do not re-point the synth (the bufnum has not changed).
 local out2 = newOut()
 local args2 = sc_lib.resolve_args(out2, 4001, {
-    ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }),
+    val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }),
 })
 check("re-update writes the buffers again", out2:setn_count(), 2)
 check("re-update claims no new slots", sc.claims, 2)
@@ -289,12 +289,12 @@ check("re-update claims no new slots", sc.claims, 2)
 -- param's real value, not a buffer pointer), so they ARE resent every time;
 -- only the bufnums (already-owned slots) are omitted.
 check("re-update resends offset/scale, not new bufnums",
-    args2.amp_offset == 0 and args2.amp_scale == 1
-        and args2.amp_xBuf == nil and args2.amp_yBuf == nil, true)
+    args2.offset == 0 and args2.scale == 1
+        and args2.xBuf == nil and args2.yBuf == nil, true)
 
 -- A different node gets its own slots.
 sc_lib.resolve_args(newOut(), 4002, {
-    ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }),
+    val = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }),
 })
 check("a different node claims its own slots", sc.claims, 4)
 
@@ -316,12 +316,12 @@ print("\n=== array-part splicing in resolve_args ===")
 sc = newPool()
 local outSplice = newOut()
 local spliced = sc_lib.resolve_args(outSplice, 4001, {
-    { dur = 0.3, downSamp_offset = 10000, downSamp_scale = 0 },
+    { dur = 0.3, offset = 10000, scale = 0 },
     henonFreq_mode = 1,
     outAmpBuf = { 1, 0, 0, 0, 0 },
 })
 check("splicing: the array-part source's keys land in the result", spliced.dur, 0.3)
-check("splicing: a param's expanded keys land too", spliced.downSamp_offset, 10000)
+check("splicing: a param's expanded keys land too", spliced.offset, 10000)
 check("splicing: the string-keyed part of args lands alongside it",
     spliced.henonFreq_mode == 1 and spliced.outAmpBuf ~= nil, true)
 
@@ -355,7 +355,7 @@ sc = newPool()
 local out4 = newOut()
 sc_lib.spawn(out4, {
     def = "sineSlider",
-    args = { dur = 0.3, freqEnv = sc_lib.phrase({ x = { 0, 0.5 }, y = { 12500, 100 } }) },
+    args = { dur = 0.3, val = sc_lib.phrase({ x = { 0, 0.5 }, y = { 12500, 100 } }) },
 })
 local s_new = out4:find("/s_new$")
 check("spawn emits /s_new", s_new ~= nil, true)
@@ -363,8 +363,8 @@ check("spawn wrote the pair", out4:setn_count(), 2)
 
 local found_time, found_val = false, false
 for i, a in ipairs(s_new.args) do
-    if a == "freq_xBuf" then found_time = true end
-    if a == "freq_yBuf" then found_val = true end
+    if a == "xBuf" then found_time = true end
+    if a == "yBuf" then found_val = true end
 end
 check("s_new points at both buffers", found_time and found_val, true)
 
@@ -396,16 +396,16 @@ check("spawn_persistent targets the voice group too",
 -- slots that get omitted.
 sc = newPool()
 local outA = newOut()
-sc_lib.set(outA, 5001, { ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }) })
+sc_lib.set(outA, 5001, { val = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }) })
 check("first set emits /n_set", outA:find("/n_set$") ~= nil, true)
 
 local outB = newOut()
-sc_lib.set(outB, 5001, { ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) })
+sc_lib.set(outB, 5001, { val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) })
 check("repeat update rewrites buffers", outB:setn_count(), 2)
 check("repeat update still resends offset/scale via /n_set", outB:find("/n_set$") ~= nil, true)
 
 local outC = newOut()
-sc_lib.set(outC, 5001, { amp_offset = 0.5 })
+sc_lib.set(outC, 5001, { offset = 0.5 })
 check("scalar-only update still emits /n_set", outC:find("/n_set$") ~= nil, true)
 
 -- ---------------------------------------------------------------------------
@@ -430,7 +430,7 @@ sc = deadPool()
 local outD = newOut()
 local node = sc_lib.spawn(outD, {
     def = "sineSlider",
-    args = { dur = 0.3, freqEnv = sc_lib.phrase({ x = { 0, 0.5 }, y = { 12500, 100 } }) },
+    args = { dur = 0.3, val = sc_lib.phrase({ x = { 0, 0.5 }, y = { 12500, 100 } }) },
 })
 check("spawn returns nil when a buffer cannot be resolved", node, nil)
 check("no /s_new is emitted", outD:find("/s_new$"), nil)
@@ -448,7 +448,7 @@ sc = deadPool()
 local outF = newOut()
 local pnode, isnew = sc_lib.spawn_persistent(outF, {
     key = "granu_1", def = "granubuf",
-    args = { ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }) },
+    args = { val = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }) },
 })
 check("spawn_persistent returns nil when buffers fail", pnode, nil)
 check("spawn_persistent emits no /s_new", outF:find("/s_new$"), nil)
@@ -462,7 +462,7 @@ sc = deadPool()
 local outI = newOut()
 sc_lib.spawn(outI, {
     def = "sineSlider",
-    args = { freqEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) },
+    args = { val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) },
 })
 check("spawn releases the node it allocated", sc.released[1], 4001)
 
@@ -470,7 +470,7 @@ check("spawn releases the node it allocated", sc.released[1], 4001)
 sc = deadPool()
 sc_lib.spawn(newOut(), {
     def = "sineSlider", node_id = 9001,
-    args = { freqEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) },
+    args = { val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) },
 })
 check("spawn does not release a caller-supplied node_id", #sc.released, 0)
 
@@ -519,15 +519,15 @@ local function last_warning() return warnings[#warnings] end
 
 sc_lib.set_synth_controls({
     sineSlider = {
-        dur = {}, amp_offset = {},
-        freq_offset = {}, freq_scale = {}, freq_xBuf = {}, freq_yBuf = {},
+        dur = {}, amp = {},
+        offset = {}, scale = {}, xBuf = {}, yBuf = {},
         outAmpBuf = {},
     },
 })
 
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, amp_offset = 0.5 } })
+sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, amp = 0.5 } })
 check("valid args produce no warning", #warnings, 0)
 
 -- The real bug this exists for: an arg the SynthDef does not have.
@@ -551,7 +551,7 @@ check("repeat offences warn only once", #warnings, 0)
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "sineSlider",
-    args = { freqEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) } })
+    args = { val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) } })
 check("expanded env pairs are recognised", #warnings, 0)
 
 sc = newPool()
@@ -689,25 +689,21 @@ check("order on an unknown id emits nothing", outO6:find("/n_order$"), nil)
 print("\n=== phrase-param completeness ===")
 -- ---------------------------------------------------------------------------
 -- The mirror image of the above: an argument the SynthDef HAS and the cue never
--- sends. For a SeqLib phrase param that is not "leave it alone" -- ValBuf
+-- sends. For the phrase def's curve that is not "leave it alone" -- yBuf
 -- defaults to 0, buffer 0 is the zeroed null buffer, so the value collapses to
--- the Offset default. Where that is also 0 the param is a hard zero, which into
+-- the offset default. Where that is also 0 the param is a hard zero, which into
 -- a rate input is a frozen sample rather than a quiet sound.
 
-local function three_param_manifest()
+-- The phrase def has ONE curve family (offset/scale/xBuf/yBuf), so the three
+-- shapes are three manifests: the default is scale 1 + offset 0 (wants a buffer;
+-- unset == hard zero), (18000, 0) is a deliberate constant (unset is correct,
+-- stay quiet) and (0.5, 1) is defensible (no warning; describe reports it pinned).
+local function three_param_manifest(offset, scale)
     sc_lib.set_synth_controls({
         noisy = {
             dur = { default = 1 }, loop = { default = 0 },
-            -- scale 1 + offset 0: wants a buffer. Unset == hard zero.
-            rate_offset = { default = 0 }, rate_scale = { default = 1 },
-            rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
-            -- scale 0: a deliberate constant. Unset is correct, stay quiet.
-            cutoff_offset = { default = 18000 }, cutoff_scale = { default = 0 },
-            cutoff_xBuf = { default = 0 }, cutoff_yBuf = { default = 0 },
-            -- scale 1 + non-zero offset: defensible, so no warning (describe
-            -- still reports it as pinned).
-            gain_offset = { default = 0.5 }, gain_scale = { default = 1 },
-            gain_xBuf = { default = 0 }, gain_yBuf = { default = 0 },
+            offset = { default = offset or 0 }, scale = { default = scale or 1 },
+            xBuf = { default = 0 }, yBuf = { default = 0 },
             -- Not a phrase family: the input gain vector. Unsent means bufnum
             -- 0, the null buffer, so every input gain reads 0 (SILENT_BUF in
             -- sc.lua carries the message for this one name).
@@ -729,22 +725,22 @@ sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, bufNum = AUX } })
 check("an unset scale-1/offset-0 phrase param warns", last_warning() ~= nil and
-    last_warning():find("'rate' is 0 for the whole phrase") ~= nil, true)
-check("only the hard-zero param is reported", #warnings, 1)
+    last_warning():find("the curve is 0 for the whole phrase") ~= nil, true)
+check("it is reported once", #warnings, 1)
 
 -- An env silences it: that is the normal fix.
 three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
-    rateEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }), bufNum = AUX } })
+    val = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }), bufNum = AUX } })
 check("supplying the env silences it", #warnings, 0)
 
 -- So does an explicit offset, which is the "constant, on purpose" statement.
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000, bufNum = AUX } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { offset = 4000, bufNum = AUX } })
 check("supplying an explicit offset silences it", #warnings, 0)
 
 -- Once per (def, param): spawns happen in per-event loops.
@@ -763,7 +759,7 @@ check("the completeness warning repeats only once", #warnings, 1)
 three_param_manifest()
 sc = newPool()
 warnings = {}
-sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
+sc_lib.spawn(newOut(), { def = "noisy", args = { offset = 4000 } })
 check("a forgotten bufNum warns at spawn", last_warning() ~= nil and
     last_warning():find("'bufNum' was not sent") ~= nil, true)
 
@@ -771,7 +767,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rate_offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
+    args = { offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
 check("sending bufNum silences that warning", #warnings, 0)
 
 -- envBuf's default is -1, a sentinel meaning "no envelope", not a null-buffer
@@ -780,7 +776,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy",
-    args = { rate_offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
+    args = { offset = 4000, bufNum = { 1, 0, 0, 0, 0 } } })
 check("a sentinel default does not warn",
     table.concat(warnings, "\n"):find("envBuf") == nil, true)
 
@@ -789,7 +785,7 @@ three_param_manifest()
 warnings = {}
 for _ = 1, 5 do
     sc = newPool()
-    sc_lib.spawn(newOut(), { def = "noisy", args = { rate_offset = 4000 } })
+    sc_lib.spawn(newOut(), { def = "noisy", args = { offset = 4000 } })
 end
 check("the bufNum warning repeats only once", #warnings, 1)
 
@@ -804,7 +800,7 @@ three_param_manifest()
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "noisy", args = {
-    rateEnv = sc_lib.phrase({ offset = 4000, scale = 0, x = { 0, 1 }, y = { 100, 4000 } }),
+    val = sc_lib.phrase({ offset = 4000, scale = 0, x = { 0, 1 }, y = { 100, 4000 } }),
     bufNum = AUX,
 }})
 check("scale 0 with an env still sent does not warn", #warnings, 0)
@@ -812,10 +808,10 @@ check("scale 0 with an env still sent does not warn", #warnings, 0)
 three_param_manifest()
 warnings = {}
 sc_lib.describe("noisy", {
-    rateEnv = sc_lib.phrase({ offset = 4000, scale = 0, x = { 0, 1 }, y = { 100, 4000 } }),
+    val = sc_lib.phrase({ offset = 4000, scale = 0, x = { 0, 1 }, y = { 100, 4000 } }),
 })
 check("describe says the env is ignored",
-    table.concat(warnings, "\n"):find("rate%s+constant 4000%s+%-%- env sent but IGNORED") ~= nil,
+    table.concat(warnings, "\n"):find("val%s+constant 4000%s+%-%- env sent but IGNORED") ~= nil,
     true)
 
 -- spawn_persistent is exempt: "spawn bare, then drive it with set"
@@ -830,20 +826,36 @@ check("spawn_persistent is not warned about", #warnings, 0)
 -- describe() is the tool for that path, and for "why is this silent" generally.
 three_param_manifest()
 warnings = {}
-sc_lib.describe("noisy", { dur = 0.1, gain_offset = nil })
+sc_lib.describe("noisy", { dur = 0.1 })
 local dump = table.concat(warnings, "\n")
-check("describe reports the hard zero", dump:find("rate%s+HARD 0") ~= nil, true)
-check("describe reports a scale-0 constant", dump:find("cutoff%s+constant 18000") ~= nil, true)
-check("describe reports a pinned non-zero offset", dump:find("gain%s+pinned 0.5") ~= nil, true)
+check("describe reports the hard zero", dump:find("val%s+HARD 0") ~= nil, true)
 check("describe shows the driver line", dump:find("%[driver%].*dur 0.1") ~= nil, true)
+
+three_param_manifest(18000, 0)
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, bufNum = AUX } })
+check("a scale-0 constant does not warn", #warnings, 0)
+sc_lib.describe("noisy", { dur = 0.1 })
+check("describe reports a scale-0 constant",
+    table.concat(warnings, "\n"):find("val%s+constant 18000") ~= nil, true)
+
+three_param_manifest(0.5, 1)
+sc = newPool()
+warnings = {}
+sc_lib.spawn(newOut(), { def = "noisy", args = { dur = 0.1, bufNum = AUX } })
+check("a pinned non-zero offset does not warn", #warnings, 0)
+sc_lib.describe("noisy", { dur = 0.1 })
+check("describe reports a pinned non-zero offset",
+    table.concat(warnings, "\n"):find("val%s+pinned 0.5") ~= nil, true)
 
 three_param_manifest()
 warnings = {}
-sc_lib.describe("noisy", { rateEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }) })
+sc_lib.describe("noisy", { val = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }) })
 -- 2 pts: the end mark expand() appends to x has no y, so describe counts
 -- the points the cue wrote.
 check("describe reports an env with its range",
-    table.concat(warnings, "\n"):find("rate%s+env 2 pts, y 100..4000") ~= nil, true)
+    table.concat(warnings, "\n"):find("val%s+env 2 pts, y 100..4000") ~= nil, true)
 
 -- A control that is neither a phrase family, a buffer arg nor a driver scalar
 -- still has to be listed. It cannot fail the null-buffer way, so it is never
@@ -853,9 +865,9 @@ check("describe reports an env with its range",
 sc_lib.set_synth_controls({
     noisy = {
         dur = { default = 1 }, loop = { default = 0 },
-        rate_offset = { default = 0 }, rate_scale = { default = 0 },
-        rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
-        rate_interp = { default = 1 },
+        offset = { default = 0 }, scale = { default = 0 },
+        xBuf = { default = 0 }, yBuf = { default = 0 },
+        interp = { default = 1 },
         bufNum = { default = 0 },
         t_trig = { default = 1 },
         henon_freq_mode = { default = 0 },
@@ -868,9 +880,9 @@ check("describe lists a plain control that was sent",
     plain:find("henon_freq_mode%s+sent 2") ~= nil, true)
 check("and one left at its default", plain:find("t_trig%s+default 1") ~= nil, true)
 check("a plain control is never a problem", n_plain, 0)
--- The family's own line already reports all five of its members, and the
+-- The family's own line already reports all its members, and the
 -- driver line reports dur/loop, so neither may reappear as a plain control.
-check("family members are not listed twice", plain:find("rate_interp") == nil, true)
+check("family members are not listed twice", plain:find("interp") == nil, true)
 check("driver scalars are not listed twice", plain:find("loop%s+default") == nil, true)
 
 -- A def with no phrase params at all used to describe as a bare driver line.
@@ -895,7 +907,7 @@ warnings = {}
 local complete = {
     def = "noisy",
     args = {
-        rateEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }),
+        val = sc_lib.phrase({ x = { 0, 1 }, y = { 100, 4000 } }),
         bufNum = { 1, 0, 0, 0, 0 },
     },
 }
@@ -1245,7 +1257,7 @@ local halfGid = sc_lib.chain(outY, {
     stages = {
         { def = "noiseSynth", to = "dist" },
         { name = "dist", def = "distSaturate",
-          args = { ampEnv = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) } },
+          args = { val = sc_lib.phrase({ x = { 0, 1 }, y = { 1, 0 } }) } },
     },
 })
 sc.poolBufferFor = realPool
@@ -2132,7 +2144,7 @@ check("extras: curve keys are not extras", pe.extra.x == nil and pe.extra.y == n
 check("extras: absent when none given", sc_lib.phrase{ x = { 0, 1 }, y = { 0, 1 } }.extra, nil)
 local pex = pe:expand("val")
 check("extras: expand does not emit them", pex.modDepth == nil and pex.loop == nil, true)
-check("extras: expand still emits the curve", pex.val_xBuf ~= nil and pex.val_scale == 1, true)
+check("extras: expand still emits the curve", pex.xBuf ~= nil and pex.scale == 1, true)
 check("extras: passthrough of an existing object keeps them", sc_lib.phrase(pe).extra.modDepth, 0.2)
 check("extras: resample preserves them", pe:resample(8).extra.modDepth, 0.2)
 check("extras: reverse preserves them", pe:reverse().extra.loop, 1)
@@ -2158,18 +2170,18 @@ check("d.phrase nil manifest: extras pass through unvalidated",
     stn.args.modDepth == 0.2 and stn.args.bogus == 3, true)
 
 sc_lib.set_synth_controls({ phrase = {
-    mod = {}, modDepth = {}, loop = {}, t_reload = {}, val_offsetLag = {}, val_scaleLag = {},
-    val_stepQueue = {}, val_offset = {}, val_scale = {}, val_xBuf = {}, val_yBuf = {},
-    val_cBuf = {}, val_bezierBuf = {}, val_interp = {}, ["in"] = {}, out = {},
+    mod = {}, modDepth = {}, loop = {}, t_reload = {}, offsetLag = {}, scaleLag = {},
+    stepQueue = {}, offset = {}, scale = {}, xBuf = {}, yBuf = {},
+    cBuf = {}, bezierBuf = {}, interp = {}, ["in"] = {}, out = {},
 } })
 dwarn = {}
 local pm = sc_lib.phrase{ x = { 0, 1 }, y = { 0, 1 }, modDepth = 0.2, loop = 1,
-    bogus = 1, val_xBuf = 5, out = 3 }
+    bogus = 1, xBuf = 5, out = 3 }
 local stm = d.phrase("env", pm, { to = "pick" })
 check("d.phrase lifts allowed extras into args", stm.args.modDepth == 0.2 and stm.args.loop == 1, true)
 check("d.phrase keeps the val", stm.args.val, pm)
 check("d.phrase drops an unknown key", stm.args.bogus, nil)
-check("d.phrase drops a curve-owned key", stm.args.val_xBuf, nil)
+check("d.phrase drops a curve-owned key", stm.args.xBuf, nil)
 check("d.phrase drops out", stm.args.out, nil)
 check("d.phrase warns once per dropped key", #dwarn, 3)
 local allwarn = table.concat(dwarn, "\n")
@@ -2230,7 +2242,7 @@ do
 end
 
 -- ---------------------------------------------------------------------------
--- A curve by name: sc_lib.phrase{ curve = <name> } reads a Bezier buffer the
+-- A curve by name: sc_lib.phrase{ bezier = <name> } reads a Bezier buffer the
 -- boot script loaded and shared via /sampleMap (docs/score-curve-buffers-plan.md
 -- piece 5). The name resolves at spawn through sc:getSampleBufferIdByName,
 -- which answers 0 -- the null buffer -- for a name it does not know.
@@ -2246,63 +2258,103 @@ do
     end
     sc = curvePool({ ["page~stave~env"] = 310 })
 
-    local c = sc_lib.phrase{ curve = "page~stave~env" }
+    local c = sc_lib.phrase{ bezier = "page~stave~env" }
     check("a curve phrase is a phrase", sc_lib.is_phrase(c), true)
     check("a curve defaults offset 0, scale 1", c.offset .. "/" .. c.scale, "0/1")
     check("a curve carries no env", c.env == nil, true)
     local e = c:expand("ampEnv")
-    check("a curve expands to its bufnum", e.amp_bezierBuf, 310)
-    check("a curve sends no x/y buffers", e.amp_xBuf == nil and e.amp_yBuf == nil, true)
-    check("a curve sends offset/scale", e.amp_offset .. "/" .. e.amp_scale, "0/1")
+    check("a curve expands to its bufnum", e.bezierBuf, 310)
+    check("a curve sends no x/y buffers", e.xBuf == nil and e.yBuf == nil, true)
+    check("a curve sends offset/scale", e.offset .. "/" .. e.scale, "0/1")
 
-    local c2 = sc_lib.phrase{ curve = "page~stave~env", offset = 200, scale = 4000,
+    local c2 = sc_lib.phrase{ bezier = "page~stave~env", offset = 200, scale = 4000,
         interp = 1, modDepth = 0.1 }
     local e2 = c2:expand("val")
-    check("a curve's offset/scale/interp", e2.val_offset .. "/" .. e2.val_scale .. "/"
-        .. e2.val_interp, "200/4000/1")
+    check("a curve's offset/scale/interp", e2.offset .. "/" .. e2.scale .. "/"
+        .. e2.interp, "200/4000/1")
     check("a phrase control rides on a curve as extra", c2.extra and c2.extra.modDepth, 0.1)
 
     -- Resolved at spawn, not at construction: a curve built before its buffer
     -- arrived works once it has.
-    local late = sc_lib.phrase{ curve = "late" }
+    local late = sc_lib.phrase{ bezier = "late" }
     local ok, msg = pcall(late.expand, late, "val")
     check("an unknown curve errors in expand", ok, false)
     check("and the error names the curve", tostring(msg):find("'late'") ~= nil, true)
     sc = curvePool({ late = 311 })
-    check("the same phrase resolves once the buffer exists", late:expand("val").val_bezierBuf, 311)
+    check("the same phrase resolves once the buffer exists", late:expand("val").bezierBuf, 311)
 
     -- Constructor refusals.
     check("curve plus x/y is refused",
-        pcall(sc_lib.phrase, { curve = "a", x = { 0, 1 }, y = { 0, 1 } }), false)
+        pcall(sc_lib.phrase, { bezier = "a", x = { 0, 1 }, y = { 0, 1 } }), false)
     check("curve plus a pair list is refused",
-        pcall(sc_lib.phrase, { { 0, 0 }, { 1, 1 }, curve = "a" }), false)
-    check("a non-string curve is refused", pcall(sc_lib.phrase, { curve = 3 }), false)
-    check("an empty curve name is refused", pcall(sc_lib.phrase, { curve = "" }), false)
+        pcall(sc_lib.phrase, { { 0, 0 }, { 1, 1 }, bezier = "a" }), false)
+    check("a non-string curve is refused", pcall(sc_lib.phrase, { bezier = 3 }), false)
+    check("an empty curve name is refused", pcall(sc_lib.phrase, { bezier = "" }), false)
     local rok, rmsg = pcall(c.resample, c, 8)
     check("resample on a curve errors", rok, false)
-    check("and says it is a curve", tostring(rmsg):find("curve 'page~stave~env'") ~= nil, true)
-    check("reverse on a curve errors", pcall(c.reverse, c), false)
+    check("and says it is a curve", tostring(rmsg):find("bezier 'page~stave~env'") ~= nil, true)
+
+    -- Window: the span of the curve read over 0..1, sent as offset + scale.
+    sc = curvePool({ ["page~stave~env"] = 310, a = 312 })
+    local cw = sc_lib.phrase{ bezier = "page~stave~env", window = { 0.25, 0.75 } }
+    local ew = cw:expand("val")
+    check("a window sends winOffset = p0", ew.winOffset, 0.25)
+    check("a window sends winScale = p1 - p0", ew.winScale, 0.5)
+    check("no window sends neither", e2.winOffset == nil and e2.winScale == nil, true)
+    check("a window is not an extra", cw.extra == nil, true)
+    check("a window past 0..1 is passed as is",
+        sc_lib.phrase{ bezier = "page~stave~env", window = { -0.5, 1.5 } }:expand("v").winScale, 2)
+    check("a window on an x/y phrase is refused",
+        pcall(sc_lib.phrase, { x = { 0, 1 }, y = { 0, 1 }, window = { 0, 0.5 } }), false)
+    check("a window with no shape is refused", pcall(sc_lib.phrase, { window = { 0, 1 } }), false)
+    check("a one-number window is refused",
+        pcall(sc_lib.phrase, { bezier = "a", window = { 0.5 } }), false)
+    check("a three-number window is refused",
+        pcall(sc_lib.phrase, { bezier = "a", window = { 0, 0.5, 1 } }), false)
+    check("a non-table window is refused", pcall(sc_lib.phrase, { bezier = "a", window = 0.5 }), false)
+    local wsrc = { 0.1, 0.2 }
+    local cw2 = sc_lib.phrase{ bezier = "a", window = wsrc }
+    wsrc[1] = 0.9
+    check("the window is copied, not shared", cw2.window[1], 0.1)
+
+    -- Reverse on a curve flips its window; the buffer is untouched.
+    local rc = c:reverse()
+    local er = rc:expand("val")
+    check("reverse with no window reads 1 -> 0", er.winOffset .. "/" .. er.winScale, "1/-1")
+    check("reverse keeps the curve", er.bezierBuf, 310)
+    local rw = cw:reverse():expand("val")
+    check("reverse swaps the window's ends", rw.winOffset .. "/" .. rw.winScale, "0.75/-0.5")
+    check("reverse twice is the original window",
+        cw:reverse():reverse():expand("val").winOffset, 0.25)
+    check("reverse leaves the original alone", cw.window[1] .. "/" .. cw.window[2], "0.25/0.75")
+    local rx = c2:reverse()
+    check("reverse keeps offset/scale/interp/extras on a curve",
+        rx.offset .. "/" .. rx.scale .. "/" .. rx.interp .. "/" .. rx.extra.modDepth, "200/4000/1/0.1")
+    check("withoutBezier drops the window too",
+        cw:withoutBezier():expand("val").winOffset == nil, true)
+    check("reverse with no shape still errors",
+        pcall(function() return sc_lib.phrase{ offset = 1 }:reverse() end), false)
 
     -- Spawn: the bufnum rides on /s_new, nothing is pooled, nothing warns.
     sc_lib.set_synth_controls({
         curvy = {
             dur = { default = 1 }, loop = { default = 0 },
-            rate_offset = { default = 0 }, rate_scale = { default = 1 },
-            rate_xBuf = { default = 0 }, rate_yBuf = { default = 0 },
-            rate_bezierBuf = { default = 0 },
+            offset = { default = 0 }, scale = { default = 1 },
+            xBuf = { default = 0 }, yBuf = { default = 0 },
+            bezierBuf = { default = 0 },
         },
     })
     sc = curvePool({ ["page~stave~env"] = 310 })
     curve_warn = {}
     local out = newOut()
-    local id = sc_lib.spawn(out, { def = "curvy", args = { rateEnv = c } })
+    local id = sc_lib.spawn(out, { def = "curvy", args = { val = c } })
     local snew = out:find("/s_new$")
     local sent_buf
     for i, a in ipairs(snew and snew.args or {}) do
-        if a == "rate_bezierBuf" then sent_buf = snew.args[i + 1] end
+        if a == "bezierBuf" then sent_buf = snew.args[i + 1] end
     end
     check("a curve spawns", id ~= nil, true)
-    check("/s_new carries rate_bezierBuf", sent_buf, 310)
+    check("/s_new carries bezierBuf", sent_buf, 310)
     check("a curve writes no buffer", out:setn_count(), 0)
     check("a curve claims no pool slot", sc.claims, 0)
     check("a sent curve does not warn as unset", #curve_warn, 0)
@@ -2311,30 +2363,30 @@ do
     sc = curvePool({})
     curve_warn = {}
     out = newOut()
-    local refused = sc_lib.spawn(out, { def = "curvy", args = { rateEnv = c } })
+    local refused = sc_lib.spawn(out, { def = "curvy", args = { val = c } })
     check("an unloaded curve refuses the spawn", refused == nil, true)
     check("and sends nothing", #out.msgs, 0)
     check("and releases the node ID", sc.released[1], 4001)
     check("and says why, naming the curve",
-        table.concat(curve_warn, "\n"):find("no curve buffer named 'page~stave~env'") ~= nil, true)
+        table.concat(curve_warn, "\n"):find("no bezier buffer named 'page~stave~env'") ~= nil, true)
 
     -- describe reports a curve, loaded or not, and counts an unloaded one.
     sc = curvePool({ ["page~stave~env"] = 310 })
     curve_warn = {}
     check("describe: a loaded curve is no problem",
-        sc_lib.describe("curvy", { rateEnv = c }), 0)
+        sc_lib.describe("curvy", { val = c }), 0)
     check("describe names the curve and its bufnum", table.concat(curve_warn, "\n")
-        :find("rate%s+curve 'page~stave~env' %(buf 310%)") ~= nil, true)
+        :find("val%s+bezier 'page~stave~env' %(buf 310%)") ~= nil, true)
     sc = curvePool({})
     curve_warn = {}
     check("describe: an unloaded curve is a problem",
-        sc_lib.describe("curvy", { rateEnv = c }), 1)
+        sc_lib.describe("curvy", { val = c }), 1)
     check("describe says it is not loaded", table.concat(curve_warn, "\n")
-        :find("rate%s+curve 'page~stave~env' NOT LOADED") ~= nil, true)
+        :find("val%s+bezier 'page~stave~env' NOT LOADED") ~= nil, true)
     curve_warn = {}
-    sc_lib.describe("curvy", { rateEnv = sc_lib.phrase{ curve = "page~stave~env", scale = 0 } })
+    sc_lib.describe("curvy", { val = sc_lib.phrase{ bezier = "page~stave~env", scale = 0 } })
     check("describe: a curve under scale 0 is ignored", table.concat(curve_warn, "\n")
-        :find("curve sent but IGNORED") ~= nil, true)
+        :find("bezier sent but IGNORED") ~= nil, true)
 
     sc_lib.set_synth_controls(nil)
 
@@ -2356,31 +2408,44 @@ do
         return g, msgs_of(o, "/s_new$"), o
     end
 
-    local held = sc_lib.phrase{ curve = "page~stave~env", offset = 220 }
+    local held = sc_lib.phrase{ bezier = "page~stave~env", offset = 220 }
     local g, snews = curve_chain({}, { val = held })
     check("chain: an unloaded curve still builds the chain", g ~= nil, true)
     check("...warning yellow first", colors[1], "yellow")
-    check("...saying the curve is dropped", (curve_warn[1] or ""):find(
-        "no curve buffer named 'page~stave~env'.*That curve is dropped") ~= nil, true)
+    check("...saying the bezier is dropped", (curve_warn[1] or ""):find(
+        "no bezier buffer named 'page~stave~env'.*That bezier is dropped") ~= nil, true)
     check("...both stages spawn", #snews, 2)
-    check("...the phrase stage sends no bezierBuf", arg_of(snews[1], "val_bezierBuf"), nil)
-    check("...and holds at its offset", arg_of(snews[1], "val_offset"), 220)
-    check("...the caller's phrase keeps its curve", held.curve, "page~stave~env")
+    check("...the phrase stage sends no bezierBuf", arg_of(snews[1], "bezierBuf"), nil)
+    check("...and holds at its offset", arg_of(snews[1], "offset"), 220)
+    check("...the caller's phrase keeps its bezier", held.bezier, "page~stave~env")
 
     local sub = { val = held }
     g, snews = curve_chain({}, { sub })
     check("chain: a curve in a spliced sub-table is dropped too",
-        g ~= nil and arg_of(snews[1], "val_bezierBuf") == nil, true)
+        g ~= nil and arg_of(snews[1], "bezierBuf") == nil, true)
     check("...without editing the caller's sub-table", sub.val, held)
 
     curve_chain({}, { val = held })
     check("chain: the dropped-curve warning prints once", #curve_warn, 0)
 
     g, snews = curve_chain({ ["page~stave~env"] = 310 }, { val = held })
-    check("chain: a loaded curve reaches its stage", arg_of(snews[1], "val_bezierBuf"), 310)
+    check("chain: a loaded curve reaches its stage", arg_of(snews[1], "bezierBuf"), 310)
     check("...with no warning", #colors, 0)
 
     printc = pc
+end
+
+-- ---------------------------------------------------------------------------
+print("\n=== one curve family: two Phrase values in one args table collide ===")
+-- ---------------------------------------------------------------------------
+do
+    sc = newPool()
+    local okc, errc = pcall(sc_lib.resolve_args, newOut(), 4001, {
+        a = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }),
+        b = sc_lib.phrase(5),
+    })
+    check("two Phrase values in one args table throw", okc, false)
+    check("...naming both keys", tostring(errc):find("'a' and 'b'") ~= nil, true)
 end
 
 -- ---------------------------------------------------------------------------

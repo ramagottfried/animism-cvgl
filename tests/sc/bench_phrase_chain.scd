@@ -189,12 +189,12 @@ s.waitForBoot({
                     g, \addToTail);
                 Synth.new(\bench_phrase,
                     [\in, driverBus.index, \loop, 1,
-                        \val_xBuf, freqCurve[\x].bufnum, \val_yBuf, freqCurve[\y].bufnum,
+                        \xBuf, freqCurve[\x].bufnum, \yBuf, freqCurve[\y].bufnum,
                         \linkOut, freqBus.index],
                     g, \addToTail);
                 Synth.new(\bench_phrase,
                     [\in, driverBus.index, \loop, 1,
-                        \val_xBuf, ampCurve[\x].bufnum, \val_yBuf, ampCurve[\y].bufnum,
+                        \xBuf, ampCurve[\x].bufnum, \yBuf, ampCurve[\y].bufnum,
                         \linkOut, ampBus.index],
                     g, \addToTail);
                 sineSynth = Synth.new(\bench_sine,
@@ -218,12 +218,12 @@ s.waitForBoot({
                 buses.addAll([freqBus, ampBus]);
                 Synth.new(\bench_phrase,
                     [\in, driverBus.index, \loop, 1,
-                        \val_xBuf, freqCurve[\x].bufnum, \val_yBuf, freqCurve[\y].bufnum,
+                        \xBuf, freqCurve[\x].bufnum, \yBuf, freqCurve[\y].bufnum,
                         \linkOut, freqBus.index],
                     g, \addToTail);
                 Synth.new(\bench_phrase,
                     [\in, driverBus.index, \loop, 1,
-                        \val_xBuf, ampCurve[\x].bufnum, \val_yBuf, ampCurve[\y].bufnum,
+                        \xBuf, ampCurve[\x].bufnum, \yBuf, ampCurve[\y].bufnum,
                         \linkOut, ampBus.index],
                     g, \addToTail);
                 sineSynth = Synth.new(\bench_sine,

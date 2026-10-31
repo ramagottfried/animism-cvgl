@@ -571,7 +571,7 @@ Rules when writing cue code:
   `/b_setn` bypass the pool and its async-alloc protection. The SynthDef key is **`def`**, not
   `name`. Bind the module as `sc_lib` — the global `sc` is the FFI manager it calls into.
 - **A curve goes through a `d.phrase` stage built with `sc_lib.phrase{...}`**, never hand-written
-  `val_xBuf`/`val_yBuf` pairs and never on another synth's control — `phrase` is the only SynthDef
+  `xBuf`/`yBuf` pairs and never on another synth's control — `phrase` is the only SynthDef
   with curve buffers. An x table with no end mark silently plays the previous buffer occupant's
   envelope (`Phrase:expand` appends it, and errors on an x that decreases):
   ```lua
@@ -583,9 +583,9 @@ Rules when writing cue code:
   explicit arg wins). `x`/`y` (under `.env`) are `lib.vector`-metatabled arrays
   (`p.env.y = p.env.y * 0.8` works); beyond that only `:expand`, `:resample(n, ease)` and
   `:reverse()` — anything richer belongs in `lib.Sequencer`. See `docs/phrase-param-design.md`.
-  A score's exported curve is `sc_lib.phrase{ curve = "<page>~<stave>~<name>" }` instead: a Bezier
-  buffer the boot script's `~curves` loaded, resolved by name at spawn to `<prefix>_bezierBuf`; an
-  unknown name refuses a spawn, and in a chain is a dangling connection (that curve dropped, the rest built). `docs/score-curve-buffers-plan.md`.
+  A score's exported curve is `sc_lib.phrase{ bezier = "<page>~<stave>~<name>" }` instead: a Bezier
+  buffer the boot script's `~curves` loaded, resolved by name at spawn to the `phrase` def's `bezierBuf`; an
+  unknown name refuses a spawn, and in a chain is a dangling connection (that bezier dropped, the rest built). `docs/score-curve-buffers-plan.md`.
 - **Never pass `group = 1`.** `spawn`/`spawn_persistent` default to `sc:voiceGroup()`; group 1
   holds the boot script's persistent fx and is not the app's to clear. `group` also takes a name
   from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...), resolved through
@@ -886,8 +886,8 @@ Rules when writing cue code:
   further step. `sc.lua` prints in green which defs it is checking against each time it loads; no
   green line means checking is not running. Note the reload resets `cueTime` and re-runs `cue.init`,
   same as any cue edit.
-- **An argument you never sent is an active value.** A phrase param whose `<name>ValBuf` is unset
-  reads buffer 0, the zeroed null buffer, so it collapses to `<name>Offset`'s default — a hard zero
+- **An argument you never sent is an active value.** The `phrase` def's `yBuf` left unset
+  reads buffer 0, the zeroed null buffer, so it collapses to `offset`'s default — a hard zero
   when that is 0 too, which into a rate input is silence or a frozen sample. `spawn` warns for an unsent buffer arg (default 0); `sc_lib.describe(params)` — same table you pass `spawn` — prints where every
   param's value comes from and counts the silent ones. A bare `sc_lib.describe("myDef")` shows what
   the defaults alone would do, which is how to read a SynthDef you have just written.

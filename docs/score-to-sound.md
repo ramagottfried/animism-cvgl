@@ -149,7 +149,7 @@ anyone. It is named for what things are in the *notation*, never for a synth arg
 | `dur` | the member's duration in **seconds** (§2.5) |
 | `expr` | `Param` — the level function §1.2 sampled over the span; a flat slice is a scalar Param |
 | `dynamics` | the marks and hairpins over the span, symbolic (§1.2) |
-| `curves` | `{ <drawn name> = Param }` — every curve on this stave, sampled over the span, **0..1 as drawn** (x normalized over the span). Range it by setting the Param's public `offset`/`scale` |
+| `curves` | `{ <drawn name> = Param }` — every curve on this stave, as a `bezier` phrase over the curve's server buffer with a `window` of the note's phase span (`SvgScore:curveWindow`), **0..1 as drawn**. Range it by setting the Param's public `offset`/`scale` |
 | `key` | the persistent key, present iff the entry has `hold` |
 | `score` | the `SvgScore`, for the continuous readers (§1.4) |
 | `trace` | the source strings §1.5 prints |
@@ -180,7 +180,7 @@ to read either, and which one an instrument uses is the choice §2.4 describes:
 | --- | --- | --- |
 | the curve **over this member**, baked into the spawn | `r.curves.env` (x normalized 0..1 over the span) | `on` |
 | the curve as a **continuous controller**, followed from Lua at the transport's time | `r.score:curve(r.inst, "env", tick.scoreTime)` | `hold` |
-| the curve over **another span** — a whole slurred phrase, its full drawn extent | `r.score:sliceCurve(r.inst, "env", t0, t1)` | either |
+| the curve over **another span** — a whole slurred phrase, its full drawn extent | `r.score:curveWindow(r.inst, "env", t0, t1)` | either |
 
 `r.expr` / `r.score:expression(r.inst, t)` / `r.score:sliceExpression(r.inst, t0, t1)` are the
 same trio for the level function. All times are **score seconds**.
@@ -197,7 +197,7 @@ The risk of this shape is opacity — a note sounds wrong and nobody can see why
 library does is hidden, and everything the instrument does is its own code:
 
 - `player{ trace = true }` prints one line per onset naming where each fact came from:
-  `on   fl   midi=67 dur=1.200s  expr <- ramp mf→f 2.30..3.00s (3 pts)  curves: breath (sampled 17)`.
+  `on   fl   midi=67 dur=1.200s  expr <- ramp mf→f 2.30..3.00s (3 pts)  curves: breath p1~fl~breath [0.000..0.500]`.
   The same strings are on `r.trace`.
 - `r` is a plain table. An instrument can print it, or hand its own args table to
   `sc_lib.describe(def, args)` — the same table it is about to spawn, not a reconstruction.
@@ -224,7 +224,7 @@ are being developed in the SuperCollider repo):
 Three consequences:
 
 - **The default shape when nothing is drawn** is the instrument definition's, not the body's. A
-  phrase param with no buffer collapses to `<name>Offset`, a scalar; so an `on` that wants the
+  phrase def with no buffer collapses to `offset`, a scalar; so an `on` that wants the
   modelled attack with no `breath~` drawn supplies its own default curve
   (`r.curves.breath or sc_lib.phrase{ x = {0, 0.08 / r.dur, 1}, y = {1, 0, 0} }`). It sits beside
   `dyn`, where the other "what does an unauthored thing do" decisions already are.
@@ -324,10 +324,12 @@ sound. It is sliced over the note's span exactly as the expression BPF is — th
 *how*, and the difference is forced:
 
 - the **expression BPF is piecewise linear**, so a slice is **exact**;
-- a **drawn curve is bezier**, so a slice must be **sampled**, because **`sc_lib.phrase` has no
-  bezier form** — its constructor accepts a constant, `offset`/`scale`, or parallel `x`/`y`, and
-  `Phrase:expand` emits only `_offset`/`_scale`/`_interp`/`_xBuf`/`_yBuf`. The sample count
-  is the player's `curveSamples` (default 16), a fidelity knob only.
+- a **drawn curve is bezier and is not sliced**: each exported curve member's `lookup.buffer` names
+  a server buffer holding its exact Bezier packing, and `SvgScore:curveWindow(inst, name, t0, t1)`
+  returns `sc_lib.phrase{ bezier = <buffer>, window = { p0, p1 } }`, the curve phase the note covers
+  (not clamped; the server's loop-0 clamp holds the edge value). Staves continuing across a system
+  break share one buffer and form one line, so the window is over the whole line. `curveSamples` now
+  only samples a gliss. A lookup with no `buffer` is a stale export and throws at load.
 
   Both *ends* of the exact route exist: this repo's `Lookup.lua` performs the packed bezier, and
   `~/Documents/SuperCollider/lib/PhraseLib.scd`'s `makeLookupParam` takes a `bezierBuf` straight to
@@ -397,9 +399,9 @@ the instrument**, not a rule of the library:
 
 | | **server** — bake the envelope into the spawn | **Lua** — read the function each tick and set the node |
 | --- | --- | --- |
-| how | `on` puts `r.expr` / `r.curves.x` in the phrase's `params`; `sc_lib.phrase` sends the slice as an `_xBuf`/`_yBuf` pair | `hold` reads `r.score:expression(…, tick.scoreTime)` / `r.score:curve(…)` (or live input) and calls `sc_lib.set` |
+| how | `on` puts `r.expr` / `r.curves.x` in the phrase's `params`; `sc_lib.phrase` sends the slice as an `xBuf`/`yBuf` pair | `hold` reads `r.score:expression(…, tick.scoreTime)` / `r.score:curve(…)` (or live input) and calls `sc_lib.set` |
 | runs on | the server's clock, audio rate, one message | the timer tick, frame rate, one message per tick |
-| needs | a phrase param in the def (`<name>_yBuf` …) | a persistent node (a `hold` on the entry), and only a plain control in the def |
+| needs | a phrase param in the def (`yBuf` …) | a persistent node (a `hold` on the entry), and only a plain control in the def |
 | use when | **the score runs on the server's clock**: the transport is steady, so the note's whole shape is known at its onset | the transport is the cue's — scrubbed, warped, held — so nothing after the onset is known at the onset; or the def has no phrase param for that arg; or the score value is to be **combined with live input** |
 
 Baking is the natural default when the transport is steady, because the score is static data and
@@ -448,7 +450,7 @@ The server-side answer to a warped transport — one score phasor every phrase r
 
 `time`/`duration` in the export are **beats**; everything an instrument sees is **seconds**.
 `r.dur` is `v.dur * 60 / bpm`, the BPM coming from the page's `-info.lua` sidecar, read by
-`SvgScore.load`. The public readers — `expression`, `curve`, `sliceExpression`, `sliceCurve` —
+`SvgScore.load`. The public readers — `expression`, `curve`, `sliceExpression`, `curveWindow` —
 take score seconds and convert to beats internally, and `player:tick` turns `scoreTime` into the
 beat it asks `Voices` for. So `sc_lib.phrase{ dur = r.dur }` and `r.score:curve(…, tick.scoreTime)`
 agree without the instrument doing arithmetic. Whether the stream itself should become seconds is
@@ -486,7 +488,7 @@ dispatches `on`/`hold`/`off` on the member's instrument. `player:stop(output)` r
 | a transport in the player (`start`, `rate`, `seek`) | the cue owns the clock and passes `scoreTime`; a second knob for the same thing. `start` existed and was dropped |
 | `beat` in the handler context | derivable from `scoreTime`; instruments never meet beats (§2.5) |
 | building an instrument as several nodes spawned from Lua (`noiseSynth` + `sinewave` as "the flute") | a sketching tool only (§1.6): two independent envelopes cannot be shaped between, and it doubles positions, gain slots and IDs. The model is one body; Lua decides its control values |
-| the body carrying the "nothing drawn" default shape (an internal EnvGen) | a scalar `<name>Offset` is all an unset phrase param has; the default *curve* is an interpretation and sits with `dyn` on the instrument definition (§1.6) |
+| the body carrying the "nothing drawn" default shape (an internal EnvGen) | a scalar `offset` is all an unset phrase def has; the default *curve* is an interpretation and sits with `dyn` on the instrument definition (§1.6) |
 | a per-type handler layer on the player (`:player{ handlers = { note = …, curve = … } }`) over the instrument's own | two override points for one thing — and the type axis was the wrong one: persistence and levels turned out to be per-instrument facts. An "every instrument does X" is a shared local function |
 
 ### Reversed
@@ -600,7 +602,7 @@ one-shot its `off` spawns (§1.6). If held notes become common in the score, the
 
 1. **DONE** — `lua-lib/lib/SvgScore.lua`: `load` (+ sidecar), the two-pass scan, expression BPF with
    `endTime or toTime`, curve classification, `expression()`/`curve()`/`sliceExpression`/
-   `sliceCurve`, default handlers, `player{}` with `tick`/`stop`/`trace`. Lifted from
+   `sliceCurve` (since replaced by `curveWindow`), default handlers, `player{}` with `tick`/`stop`/`trace`. Lifted from
    `score-2.lua`, which is the reference implementation of §2 — its comments explain the
    mechanism at length and need not be carried over wholesale.
 2. **DONE** — `proj/svg-score-player/score.lua`: the cue, replacing `score-1.lua` and `score-2.lua`

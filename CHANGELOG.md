@@ -8,31 +8,114 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
-## 2026-10-30 — `sc_lib.phrase{ curve = <name> }`: a loaded Bezier curve, by name
+## 2026-10-31 — `SvgScore:curveWindow` replaces `SvgScore:sliceCurve`
+
+`sliceCurve(inst, name, t0, t1, samples)` sampled a drawn curve over a note span into an x/y
+`sc_lib.phrase` (17 points by default). It is deleted. Each exported curve member's `lookup.buffer` now
+names a server buffer holding the curve's exact Bezier packing, and
+`SvgScore:curveWindow(inst, name, t0, t1)` (score seconds) returns
+`sc_lib.phrase{ bezier = <buffer>, window = { p0, p1 } }` plus a trace `curve <name> <buffer> [p0..p1]`.
+
+- Staves sharing a `lookup.buffer` (a curve continuing across a system break) form one line; the window
+  is over the whole line (`t0` = earliest stave, duration = sum). p0/p1 are not clamped, so a note
+  outlasting the line holds the edge value (the server's loop-0 clamp).
+- nil when no line overlaps, as before. `SvgScore.new` throws on a curve with no `lookup.buffer` (stale
+  export): re-export with svg-parse-to-data (`export_all`).
+- `r.curves[name]` in the player is now that bezier phrase. `curve()` (the Lua-side readout) is
+  unchanged; `curveSamples` now only affects gliss pitch.
+
+Before: `score:sliceCurve("fl", "breath", 2, 3, 16)` -> x/y phrase. After:
+`score:curveWindow("fl", "breath", 2, 3)` -> `{ bezier = "p1~fl~breath", window = { 0, 0.5 } }`.
+
+---
+
+## 2026-10-31 — the `phrase` def's curve controls lose the `val_` prefix; `curve =` becomes `bezier =`
+
+Two API changes, both only in what the engine and the def spell; a cue's `args = { val = sc_lib.phrase{...} }`
+and the `d.phrase(name, spec)` short form are unchanged.
+
+- **Unprefixed controls.** `Phrase:expand` used to derive a control prefix from the args key
+  (`"ampEnv"` -> `amp_`, `"val"` -> `val_`). The `phrase` def is the only def with curve controls
+  and is always driven under `val`, so the prefix carried nothing. The controls are now
+  `offset`, `offsetLag`, `scale`, `scaleLag`, `xBuf`, `yBuf`, `cBuf`, `bezierBuf`, `interp`,
+  `stepQueue`, `winOffset`, `winScale` (before: the same names as `val_offset`, `val_xBuf`, ...).
+  `Phrase:expand(base)` keeps `base` for error messages only.
+- **One family per args table.** Two Phrase values in one `args` now collide on the same controls, so
+  `resolve_args` (and `sc_lib.describe`, hence a spawn or a chain stage) throws naming both keys.
+- **`lib/sc/args.lua` recognises ONE unprefixed family**, by the def having both `xBuf` and `yBuf`
+  (not `offset`/`scale` alone: `scaleOffset` has those bare and is not a phrase). The silent-default
+  warning now reads "the curve is 0 for the whole phrase ... Send val = sc_lib.phrase{...}, or
+  offset = <value>"; `describe` prints the family on a `val` line. `test_cue_args.lua` mirrors it.
+- **SC repo:** `synths/phrase.scd` renames the controls; `FrameworkSynths.scd` adds
+  `---@field val? PhraseSpec` to a def with bare `xBuf`/`yBuf`, and its `curveOwned` list is the bare
+  names (keep in step with `CURVE_CONTROLS`); `SliderHelper.scd`'s skip pattern drops `val_.*Buf`.
+  `~phraseLib.phrase` (PhraseLib.scd, no users) still emits `<name>_xBuf` etc. and is untouched.
+  `proj/*/synth_controls.lua` and `synth_types.lua` pick the new names up on the next SC boot (or
+  `~rebuildSynths.(); ~writeControls.();`); until then the arg check warns about them.
+- **`sc_lib.phrase{ curve = <name> }` is `sc_lib.phrase{ bezier = <name> }`** (the loaded Bezier
+  buffer; `window = { p0, p1 }` unchanged). Renamed with it: the `Phrase` field `.curve` -> `.bezier`,
+  `Phrase:resolveCurve` -> `resolveBezier`, `Phrase:withoutCurve` -> `withoutBezier`, chain.lua's
+  `drop_unloaded_curves` -> `drop_unloaded_beziers`, the error and `describe` wording. No alias
+  for `curve =`: the key is now an unknown string key and would be taken as an `extra` control.
+
+```lua
+-- before: controls val_offset / val_scale / val_xBuf / val_yBuf, spec key `curve`
+d.phrase("env", sc_lib.phrase{ curve = "page~stave~env", window = { 0.25, 0.75 } }, { to = "src.amp" })
+-- after: controls offset / scale / xBuf / yBuf, spec key `bezier`
+d.phrase("env", sc_lib.phrase{ bezier = "page~stave~env", window = { 0.25, 0.75 } }, { to = "src.amp" })
+```
+
+---
+
+## 2026-10-30 — a bezier phrase reads a window: `window = { p0, p1 }`; `reverse` flips it
+
+Piece 6 of `docs/score-curve-buffers-plan.md`. The `phrase` body (SC repo `synths/phrase.scd`)
+gains `winOffset` / `winScale` (defaults 0 / 1, which change nothing): the curve is read
+at `winOffset + phase * winScale`, so a note can play a span of a score curve without the
+curve being sliced. Past 0..1 the body's `loop` flag decides (clamped at 0, wrapped at 1).
+
+```lua
+d.phrase("env", sc_lib.phrase{ bezier = "env-library~env-frame~env", window = { 0.25, 0.75 } },
+    { to = "src.amp" })
+```
+
+- `window = { p0, p1 }` expands to `winOffset = p0`, `winScale = p1 - p0`;
+  `p1 < p0` reads the span backwards, values past 0..1 are passed as given.
+- Beziers only: a window on an x/y phrase, or on a phrase with no shape, throws, as does anything
+  but two numbers.
+- `Phrase:reverse()` on a bezier now swaps the window's ends (no window reads as `{ 0, 1 }`, so it
+  becomes `{ 1, 0 }`) instead of throwing; the buffer is untouched. `resample` on a bezier still
+  throws. `withoutBezier()` drops the window with the bezier.
+- `synth_controls.lua` / `synth_types.lua` pick the two controls up on the next SC boot (or
+  `~rebuildSynths.(); ~writeControls.();`); until then the arg check warns about them once.
+
+---
+
+## 2026-10-30 — `sc_lib.phrase{ bezier = <name> }`: a loaded Bezier curve, by name
 
 Piece 5 of `docs/score-curve-buffers-plan.md`. A phrase can now name a curve buffer the boot
 script loaded and shared (the `~curves` `SampleManager`, `/sampleMap`) instead of carrying x/y
 points:
 
 ```lua
-d.phrase("env", sc_lib.phrase{ curve = "env-library~env-frame~env", offset = 200, scale = 4000 },
+d.phrase("env", sc_lib.phrase{ bezier = "env-library~env-frame~env", offset = 200, scale = 4000 },
     { to = "src.freq" })
 ```
 
-- It expands to `<prefix>_offset/_scale` (defaults 0/1, as for an envelope) and
-  `<prefix>_bezierBuf`, the bufnum looked up by `sc:getSampleBufferIdByName` **at spawn**, so a
+- It expands to `offset`/`scale` (defaults 0/1, as for an envelope) and
+  `bezierBuf`, the bufnum looked up by `sc:getSampleBufferIdByName` **at spawn**, so a
   curve that arrives after the cue loaded is picked up by the next spawn. Nothing is pooled and
   no `/b_setn` is sent.
 - An unknown name refuses a plain spawn: a red line naming the curve, nothing sent, its node ID
   handed back. In a `sc_lib.chain` it is a dangling connection like a `to` that points at nothing:
-  one yellow line, that curve dropped (the stage spawns without it and holds at its offset), the
+  one yellow line, that bezier dropped (the stage spawns without it and holds at its offset), the
   rest of the chain built. Never sampled as a fallback. `Phrase:expand` called directly throws;
-  `Phrase:resolveCurve(base)` returns the bufnum or `nil, why`, and `Phrase:withoutCurve()` is the
+  `Phrase:resolveBezier(base)` returns the bufnum or `nil, why`, and `Phrase:withoutBezier()` is the
   copy a chain plays instead.
-- `curve` with x/y points, a non-string or an empty name throws at construction; `resample` and
-  `reverse` throw on a curve, whose shape is its buffer.
-- `sc_lib.describe` lists it as `curve '<name>' (buf N)`, or `NOT LOADED` (counted as a problem),
-  and the spawn-time "reads the null buffer" warning counts a sent `_bezierBuf` as an envelope.
+- `bezier` with x/y points, a non-string or an empty name throws at construction; `resample` and
+  `reverse` throw on a curve, whose shape is its buffer (`reverse` since flips its window, above).
+- `sc_lib.describe` lists it as `bezier '<name>' (buf N)`, or `NOT LOADED` (counted as a problem),
+  and the spawn-time "reads the null buffer" warning counts a sent `bezierBuf` as an envelope.
 
 ---
 

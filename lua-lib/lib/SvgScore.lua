@@ -55,9 +55,10 @@
 --
 --   The expression BPF is linear, so a note's slice is EXACT: its two
 --   endpoints plus every knot strictly inside. A drawn curve is bezier and
---   sc_lib.phrase has no bezier form, so a curve slice is SAMPLED
---   (`curveSamples`, default 16, a fidelity knob only). A slice that is flat
---   within epsilon becomes a scalar param.
+--   server holds the curve's exact Bezier packing (`lookup.buffer`), so a
+--   curve is not sliced: `curveWindow` names that buffer and the phase
+--   window the note covers. A slice that is flat within epsilon becomes a
+--   scalar param. (`curveSamples`, default 16, now only samples a gliss.)
 --
 -- HANDLERS
 --
@@ -121,7 +122,9 @@ function SvgScore.new(stream, info)
         -- expr[inst] = { breakpoints = {{t=, value=, y=}}, ramps = {{t0=, t1=, from=, to=, y0=, y1=}} }
         expr = {},
         contextCurves = {},    -- [inst][name] = { { t0=, duration=, lk= }, ... } by t0
-        standaloneCurves = {}, -- [inst][name] = { { t0=, duration=, lk= }, ... } by t0
+        standaloneCurves = {}, -- [inst][name] = { { t0=, duration=, lk=, buffer= }, ... } by t0
+        contextLines = {},     -- [inst][name] = { { buffer=, t0=, duration=, entries= }, ... } by t0
+        standaloneLines = {},  -- same, for standaloneCurves
         notesByInstrument = {},
         instruments = {},      -- every instrument that appears, in first-seen order
         orch = nil,
@@ -219,7 +222,14 @@ function SvgScore:scan()
                     warn(("curve %s %s at %.3f is xy -- skipped, no 2D readout yet"):format(
                         tostring(m.instrument), tostring(m.name), t))
                 else
-                    local entry = { t0 = t, duration = m.duration or 0, lk = Lookup:new(m.lookup) }
+                    local buffer = m.lookup and m.lookup.buffer
+                    if buffer == nil then
+                        error(("[SvgScore] curve %s on %s (stave at %.3f) has no lookup.buffer -- "
+                               .. "stale export; re-export with svg-parse-to-data (export_all)"):format(
+                            tostring(m.name), tostring(m.instrument), t), 0)
+                    end
+                    local entry = { t0 = t, duration = m.duration or 0, lk = Lookup:new(m.lookup),
+                                    buffer = buffer }
                     local bucket = self.notesByInstrument[m.instrument] and self.contextCurves
                                                                           or self.standaloneCurves
                     -- A LIST per name, not one entry: a multi-page score draws
@@ -247,6 +257,31 @@ function SvgScore:scan()
             end
         end
     end
+    -- A LINE is every stave entry sharing one server buffer: a curve that
+    -- continues across a system break is one Bezier packing, so one window.
+    local function buildLines(bucket, out)
+        for inst, byName in pairs(bucket) do
+            out[inst] = {}
+            for name, list in pairs(byName) do
+                local byBuf, lines = {}, {}
+                for _, e in ipairs(list) do
+                    local ln = byBuf[e.buffer]
+                    if not ln then
+                        ln = { buffer = e.buffer, t0 = e.t0, duration = 0, entries = {} }
+                        byBuf[e.buffer] = ln
+                        lines[#lines + 1] = ln
+                    end
+                    ln.t0 = math.min(ln.t0, e.t0)
+                    ln.duration = ln.duration + e.duration
+                    ln.entries[#ln.entries + 1] = e
+                end
+                table.sort(lines, function(a, b) return a.t0 < b.t0 end)
+                out[inst][name] = lines
+            end
+        end
+    end
+    buildLines(self.contextCurves, self.contextLines)
+    buildLines(self.standaloneCurves, self.standaloneLines)
 end
 
 --- Maps each instrument's authored dynamic strings through its own
@@ -452,35 +487,24 @@ function SvgScore:sliceExpression(inst, t0, t1)
            ("expr %.2f..%.2f (%d pts)"):format(ymin, ymax, #ys)
 end
 
---- SAMPLED slice of curve `name` over the note span [t0, t1] (score
---- seconds), `samples` intervals across the overlap with the curve's stave.
---- Returns nil when they do not overlap at all.
+--- The phase window of curve `name` that the note span [t0, t1] (score
+--- seconds) covers, as a bezier phrase over the curve's server buffer.
+--- Curves continuing across system breaks are one line, so the window is
+--- over the whole line. p0/p1 are NOT clamped: past 0..1 the server's loop-0
+--- clamp holds the edge value. Returns nil when no line overlaps the span.
 ---@param inst string
 ---@param name string  the curve's exported name
 ---@param t0 number score seconds
 ---@param t1 number score seconds
----@param samples number|nil  intervals sampled across the overlap (default 16)
 ---@return table|nil sc_lib.phrase, string|nil trace
-function SvgScore:sliceCurve(inst, name, t0, t1, samples)
+function SvgScore:curveWindow(inst, name, t0, t1)
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
-    local c = findCurve(self, inst, name, bt0, bt1)
-    if not c then return nil end
-    samples = samples or 16
-    local staveT1 = c.t0 + c.duration
-    local lo, hi = math.max(bt0, c.t0), math.min(bt1, staveT1)
-    if hi <= lo then return nil end
-
-    local span = (bt1 > bt0) and (bt1 - bt0) or 0
-    local xs, ys = {}, {}
-    for i = 0, samples do
-        local t = lo + (hi - lo) * (i / samples)
-        local phase = (t - c.t0) / c.duration
-        if phase < 0 then phase = 0 elseif phase > 1 then phase = 1 end
-        xs[#xs + 1] = (span > 0) and ((t - bt0) / span) or 0
-        ys[#ys + 1] = c.lk:at(phase).y
-    end
-    return sc_lib.phrase({ x = xs, y = ys }),
-           ("curve %s (sampled %d)"):format(name, #ys)
+    local ln = pickInstance(self.contextLines[inst] and self.contextLines[inst][name], bt0, bt1)
+        or pickInstance(self.standaloneLines[inst] and self.standaloneLines[inst][name], bt0, bt1)
+    if not ln then return nil end
+    local p0, p1 = (bt0 - ln.t0) / ln.duration, (bt1 - ln.t0) / ln.duration
+    return sc_lib.phrase{ bezier = ln.buffer, window = { p0, p1 } },
+           ("curve %s %s [%.3f..%.3f]"):format(name, ln.buffer, p0, p1)
 end
 
 --- Piecewise-linear read of a `{ x =, y = }` ladder at `x`, clamped at
@@ -577,7 +601,7 @@ Player.__index = Player
 ---@param opts table
 ---   orch          table   instrument -> { dyn=, on=, hold=?, off=? } (required)
 ---   trace         bool    print one line per onset naming each fact's source
----   curveSamples  number  intervals per sampled curve or gliss slice (16)
+---   curveSamples  number  intervals per sampled gliss slice (16)
 ---   catchUp       bool    fire spans the playhead has already passed (false)
 ---   loop          bool    loop the cursor (false)
 ---@return table Player
@@ -685,14 +709,14 @@ function Player:resolve(v)
     local curveTrace = {}
     if role == "note" then
         for name in pairs(score.contextCurves[inst] or {}) do
-            local p, how2 = score:sliceCurve(inst, name, t0s, t1s, self.curveSamples)
+            local p, how2 = score:curveWindow(inst, name, t0s, t1s)
             if p then
                 r.curves[name] = p
                 curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")
             end
         end
     else -- standalone curve
-        local p, how2 = score:sliceCurve(inst, m.name, t0s, t1s, self.curveSamples)
+        local p, how2 = score:curveWindow(inst, m.name, t0s, t1s)
         if p then
             r.curves[m.name] = p
             curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")

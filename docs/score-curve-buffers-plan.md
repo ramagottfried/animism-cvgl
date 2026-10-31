@@ -6,7 +6,7 @@ sliced bezier through the pool, a score's curves are loaded onto the server **wh
 and each note **reads a window** of the curve it needs. 2026-10-30 settled the file format and the
 loader: **one float32 WAV per curve, loaded and kept current by a `SampleManager`, with names reaching
 Lua over the existing `/sampleMap`.** No C++ change. Decisions are §7; the window is provisional (§7.4)
-and one detail of §7.5 is open.
+and how the exporter recognises one curve line across system breaks is open (§7.1 amendment, §4).
 
 Cross-repo: the exporter is `~/Documents/dev/svg-parse-to-data`; `SampleManager`, the `phrase` body
 and the `PhraseLookup`/`BezierCore` UGen code are `~/Documents/SuperCollider`; the reader is this
@@ -116,9 +116,10 @@ voices within a block of the read landing.
 
 ## 4. Pieces, in build order
 
-**Status (2026-10-30):** 1–5 landed (3 parse-checked and booted by hand in tzara, curves printed;
+**Status (2026-10-30):** 1–6 landed (3 parse-checked and booted by hand in tzara, curves printed;
 the app's receipt not yet checked by a name lookup; 5 tested in `test_sc_lib.lua` against a stubbed
-name map, not yet against a booted server). 6 next.
+name map, not yet against a booted server; 6 measured in `tests/sc/test_phrase_chain.scd` §8 on an
+x/y curve, not yet heard). 7 next.
 
 As built, piece 5: "refused loudly" is, for a plain spawn, a red line plus a refused spawn
 (`resolve_args` reports `buffers_ok = false`, so the node ID and any claimed slots go back), not a
@@ -126,6 +127,23 @@ thrown error — a throw from inside `resolve_args` would skip that release. In 
 curve is a dangling connection under the chain's existing rule: warned yellow once, that curve
 dropped (the stage holds at its offset), the rest built. `Phrase:expand` called directly still
 throws. `describe` lists a curve by name and bufnum, and counts an unloaded one.
+
+As built, piece 6: the controls are `winOffset`/`winScale` as §7.4 names them. (First built as
+`val_winOffset`/`val_winScale`; 2026-10-31 dropped the `val_` prefix from every curve control of the
+`phrase` body instead, §7.6.) `window` is accepted on a bezier phrase only; on an x/y phrase it
+throws. `reverse` on a bezier swaps the window's ends (§7.5). Values past 0..1 are passed as given.
+
+As built, piece 7 (2026-10-31, uncommitted, tested on synthetic input only — no score has a curve
+crossing a system yet): 7a in svg-parse-to-data `lua_export.js` `curveLines` + `lookup_export.js`
+`joinCurveLine`; a stave holding two same-named curves is never chained (ambiguous pairing). 7b
+`SvgScore:curveWindow`, `sliceCurve` deleted. A joined line's segment count is the sum of its
+staves', against the `phrase` body's hardcoded `maxSegments` 256 (§8): not yet checked anywhere.
+
+**Was open before piece 7 (2026-10-31), now settled:** a note does not overhang its stave — it continues on the next
+system. Decided: **one buffer per curve line, not per stave** (§7.1 amended), so a note's window is
+one window of one buffer whatever the system breaks. Still open: how the exporter knows that two
+staves carry the same line (same curve name on the same instrument on consecutive systems, or
+something drawn explicitly), and the buffer name that follows from it.
 
 1. **Exporter (svg-parse-to-data):** in `exportAll`, before the `.lua`, write
    `<base>-curves/<buffer name>.wav` per curve (name: §7.1 — not the curve `id`, which is not unique) with the existing `writeMonoFloatWav`
@@ -140,11 +158,30 @@ throws. `describe` lists a curve by name and bufnum, and counts an unloaded one.
 4. **UGen (SC repo, `BezierCore.hpp`):** rebuild on a change of `mSndBufUpdates[bufnum].writes`, in
    addition to the existing conditions; keep `t_reload` (the `/b_setn` path still needs it). Rebuild
    against the pinned 3.14.1 tree.
-5. **`Phrase:expand` (`lib/sc/phrase.lua`):** `sc_lib.phrase{ curve = <name> }` resolves the name via
+5. **`Phrase:expand` (`lib/sc/phrase.lua`):** `sc_lib.phrase{ bezier = <name> }` (key renamed from
+   `curve`, §7.6) resolves the name via
    `sc:getSampleBufferIdByName` at spawn and emits `<prefix>_bezierBuf`. `CURVE_CONTROLS` already lists
    `val_bezierBuf`. An unknown name is refused loudly, never sampled as a fallback.
 6. **Reader window (SC repo, `phrase` body):** §7.4. Not needed for the first consumer.
 7. **Lua (`SvgScore`):** hands an instrument a curve name + window instead of a sampled Phrase.
+   Two halves (proposed 2026-10-31):
+   - **7a, exporter — curve lines.** After the stave members are built, group stave curves into
+     lines by §7.1's rule (same instrument, same curve name, consecutive systems, one stave's end
+     beat equal to the next one's start). Every member of a line carries the line's buffer name,
+     `<page>~<first stave id>~<name>`; a one-stave line is named exactly as today. The line's WAV
+     concatenates its staves' segments, scaling each stave's segment durations (field 0 of the 9)
+     by `stave beats / sum of that stave's durations`, so `BS_RebuildTable`'s normalised
+     `segEdges` lands each stave on its share of the line. x is only read within its own segment
+     (`BezierSolveY`) and y is already in range units (`makeNormalizer`), so neither is touched.
+     `writeCurveWavs` writes one file per line.
+   - **7b, `SvgScore`.** At load, a curve's line is every entry of that `(inst, name)` sharing its
+     `lookup.buffer`: `t0` the first stave's, `duration` the sum. `curveWindow(inst, name, t0, t1)`
+     picks the line the note overlaps and returns `sc_lib.phrase{ bezier = <buffer>, window =
+     { p0, p1 } }` with `p = (beat - line.t0) / line.duration`, plus a trace; nil when the note
+     misses every line. A note running past a line that stops mid-system gets a `p` past 1, passed
+     as is: the loop-0 clamp holds the end value, as `sliceCurve` does. It replaces `sliceCurve`
+     in the player and `sliceCurve` is deleted; `curve()` (the Lua-side readout) is unchanged. A
+     curve entry with no `buffer` is a stale export and throws, naming the re-export.
 8. **Docs:** `score-to-sound.md` §2.3/§4.2, `CHANGELOG.md` (both repos), `ARCHITECTURE.md` §9, the
    boot-script example, svg-parse-to-data `REFERENCE.md`/`WORKFLOW.md`.
 
@@ -203,6 +240,15 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
    `system-test_dynamics-01`/`-02` share seven.) Caveat: Illustrator assigns that suffix, so duplicating or
    renaming frames can move a number to a different frame; the name then follows the frame, and a
    running voice on that name hears the other frame's curve after the re-read.
+   **Amended 2026-10-31, open in part:** a curve line that continues across a system break is **one**
+   buffer, not one per stave — a note continues onto the next system rather than overhanging its
+   stave, and one window of one buffer is what lets it read straight across the break. A curve's
+   continuity is musical; the system break is layout. The per-stave name above therefore names a
+   line's first stave, or changes shape; which is still open (§4).
+   **The line rule (settled 2026-10-31), the tie's condition stated in beats:** curves with the same
+   name, on the same instrument's stave, on consecutive systems, where one ends at the exact beat the
+   next starts, are one line. A curve that stops mid-system and a later curve of the same name are
+   two lines. A line crossing a page boundary (two SVGs) is out of scope for now.
    **A separate `SampleManager` instance for curves** (`~curves`, beside `~samps`, as `~irManager` is
    beside it) — but a separate instance is not a separate name space in the app: every shared
    manager writes into the one `bufferNameMap`. The prefix is what keeps them apart, and
@@ -217,15 +263,25 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 3. **`SampleManager(path, server, checkRates: false)`** for the curves instance; default `true`.
 4. **The window lives on the `phrase` body** (`winOffset`/`winScale` ahead of `PhraseLookup`;
    defaults 0/1 change nothing). Provisional: to be tried by ear once built.
-5. **`sc_lib.phrase{ curve = <name>, window = { p0, p1 } }`**, resolved by `Phrase:expand` at
+5. **`sc_lib.phrase{ bezier = <name>, window = { p0, p1 } }`**, resolved by `Phrase:expand` at
    spawn. **Nobody computes `p0`/`p1` by hand**: `SvgScore:curveWindow(inst, name, t0, t1)` returns
    that phrase for a note span, a drop-in for `SvgScore:sliceCurve` (same arguments, same nil when the
-   note misses the stave). The arithmetic is the one `sliceCurve` already does: `findCurve` gives the
-   stave's `c.t0` and `c.duration` in beats, and `p = (beat - c.t0) / c.duration` at the note's two
-   ends (`SvgScore.lua:464`). A whole envelope (`seq-cue.lua`) passes no window. Open: whether
-   `p0`/`p1` past 0..1 (a note overhanging its stave) are passed as is, relying on the loop-0 clamp,
-   or clamped in Lua — the clamp holds the edge value either way, but only the first keeps the
-   note's timing.
+   note misses the curve). The arithmetic is the one `sliceCurve` already does, over the curve
+   LINE's extent rather than one stave's (§7.1 amendment): `p = (beat - t0) / duration` at the
+   note's two ends (`SvgScore.lua:464`). A whole envelope (`seq-cue.lua`) passes no window.
+   (Settled 2026-10-31: a note continues on the next system rather than overhanging its stave, and
+   a line buffer spans both. The one remaining way past 0..1 is a note outlasting a line that stops
+   mid-system; that is passed as is, §4 item 7b.)
+   **`Phrase:reverse` on a bezier flips its window** (`{ p0, p1 }` → `{ p1, p0 }`, so offset p1, scale
+   p0 − p1), per param; the buffer is not touched. Playing a whole phrase backwards is a different
+   thing, a `phraseDriver` question (`phraseStart > phraseEnd`), not settled here.
+6. **The reader stays in the `phrase` body, and its controls are unprefixed** (2026-10-31). The key
+   is `bezier =`, not `curve =`. The `phrase` def's curve controls are `offset`, `scale`, `xBuf`,
+   `yBuf`, `cBuf`, `bezierBuf`, `interp`, `stepQueue`, `winOffset`, `winScale` (and the two lags):
+   the `val_` prefix came from `Phrase:expand` deriving a prefix from the args key, left over from
+   when one synth carried several curves (`ampEnv` → `amp_…`). `phrase` is now the only def with
+   curve controls and holds one curve, so the prefix distinguished nothing. A cue still writes
+   `args = { val = sc_lib.phrase{...} }`; two phrases in one args table throw.
 
 ## 8. What exists already (checked 2026-10-23 and 2026-10-30)
 
@@ -270,3 +326,11 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 - **Resampled WAV (`export_sc_buffers.js`'s current data)**: rasterizes the curve. (The vector WAV
   above is the same container with exact data.)
 - **A PhraseLib driver-gate fix**: found unnecessary; `phraseDriver` already ends on its window.
+- **A separate `bezier` body / `sc_lib.bezier{}`** (2026-10-31): score curves out of `phrase` into a
+  def of their own on `BezierEnv`. Not a CPU question — in Bezier mode `PhraseLookup` runs the same
+  `BezierStep` + `BezierSolveY` as `BezierEnv`, plus a few float copies — and a second stage kind
+  bought only clearer constructors. Kept in `phrase` under the key `bezier =` (§7.6).
+- **Clamping a window to 0..1 in Lua**: would stretch a partial overlap across the whole note. Moot
+  once a line is one buffer (§7.1 amendment).
+- **Splitting a note at a system break into two phrase stages, or one phrase reading two buffers**
+  (2026-10-31): a seam, or a second curve slot and crossover on the body. One buffer per line instead.
