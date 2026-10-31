@@ -8,6 +8,37 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-10-31 — `~phraseLib` archived
+
+`lib/PhraseLib.scd` (SC repo) moves to `z_backup/` with its two tests (`PhraseLib_phrase_test.scd`,
+`PhraseLookup_test.scd`); boots and `dev_start.scd` no longer load it, so `~phraseLib` is undefined.
+No synth body has called `~phraseLib.phrase` since 2026-09-30: phrases are `phraseDriver`/`phrase`
+chain stages. `tests/sc/test_chain.scd` loses its section 5 (three assertions on `phrase(cfg)`'s
+`doneAction`); `bench_phrase_chain.scd` loads the archived copy for its in-def comparison.
+
+## 2026-10-31 — `phrase` reads beziers up to 4096 segments
+
+The `phrase` body's `maxSegments` (SC repo, `synths/phrase.scd`) goes from 256 to 4096, so a curve line
+joined across many systems is not clamped. The cap sizes a per-node real-time table, not the curve
+buffer: about 32 KB per `phrase` node at 4096 (segment edges plus the step-queue ring). Past it the
+UGen still clamps, printing in the sclang post window. Needs `~rebuildSynths.()` or a reboot.
+
+---
+
+## 2026-10-31 — booting SuperCollider re-enters the running cue
+
+An SC boot's `/sc/reset` makes the app clear the voice group, which frees every voice the running cue
+made — chains included — and nothing rebuilt them: the cue stayed silent until it was left and
+re-entered. The runner now does that re-entry itself: once the envelope buffer pool is mapped again
+(or 2 s after the reset, for a project with no pool), it reloads the current cue, prints
+`SC booted: re-entering cue N`, and runs its `init`. `cueTime` restarts, as on a file reload. The old
+cue's `close` is **not** called — its voices are already gone, and a `release` of its keys would only
+warn about unknown keys. This also covers starting the app before the server: the first boot's reset
+re-enters the cue that was loaded into nothing.
+
+Open: the clear is `/g_deepFree`, which frees synths but leaves groups, so each chain alive at a reset
+leaves an empty group in the voice group.
+
 ## 2026-10-31 — `SvgScore:curveWindow` replaces `SvgScore:sliceCurve`
 
 `sliceCurve(inst, name, t0, t1, samples)` sampled a drawn curve over a note span into an x/y

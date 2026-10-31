@@ -137,7 +137,10 @@ As built, piece 7 (2026-10-31, uncommitted, tested on synthetic input only — n
 crossing a system yet): 7a in svg-parse-to-data `lua_export.js` `curveLines` + `lookup_export.js`
 `joinCurveLine`; a stave holding two same-named curves is never chained (ambiguous pairing). 7b
 `SvgScore:curveWindow`, `sliceCurve` deleted. A joined line's segment count is the sum of its
-staves', against the `phrase` body's hardcoded `maxSegments` 256 (§8): not yet checked anywhere.
+staves', against the `phrase` body's hardcoded `maxSegments`: raised 256 -> 4096 (2026-10-31). The cap sizes a
+per-node RT table (segment edges + step ring, ~32 KB per node at 4096), not the WAV; past it the UGen
+clamps with a post-window print. Making the UGen size its table from the buffer (no cap) is deferred
+until a curve needs it.
 
 **Was open before piece 7 (2026-10-31), now settled:** a note does not overhang its stave — it continues on the next
 system. Decided: **one buffer per curve line, not per stave** (§7.1 amended), so a note's window is
@@ -286,7 +289,7 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 ## 8. What exists already (checked 2026-10-23 and 2026-10-30)
 
 - **`synths/phrase.scd`** has `val_bezierBuf`, which takes over from x/y when valid, and `t_reload`.
-  `maxSegments` is hardcoded at 256 in the body.
+  `maxSegments` is hardcoded in the body (256 when checked; 4096 since 2026-10-31, §7 as built).
 - **`synths/phraseDriver.scd`** keeps its ramp separate from its window and ends at r = 1.
 - **`writeMonoFloatWav`** (`export_sc_buffers.js:27`): 44-byte header, IEEE float, mono. Its current
   caller writes *resampled* curves; the writer is reusable, that data is not.

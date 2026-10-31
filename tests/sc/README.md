@@ -1,7 +1,7 @@
 # SuperCollider tests
 
 Headless sclang tests for the server-side assumptions this project relies on —
-buffer semantics, UGen behavior in `PhraseLib`, and anything else that is easier to
+buffer semantics, UGen behavior in the `phrase`/`phraseDriver` defs, and anything else that is easier to
 measure than to reason about.
 
 ```bash

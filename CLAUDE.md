@@ -246,7 +246,7 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   watcher briefly had (it returned the watcher Event's own eleven key names and the thing simply
   never fired). **Read data out of an Event with `[\key]`**;
   reserve `.name` for Event-of-functions dispatch, where the call is the point.
-  The flip side: dispatch libraries (`~speakerLib`, `~phraseLib`, `~serverFramework`) can only *have*
+  The flip side: dispatch libraries (`~speakerLib`, `~hoaLib`, `~serverFramework`) can only *have*
   methods whose names are not already methods — `~speakerLib.value` or `~speakerLib.sum` would never
   reach the stored function. Check a candidate name before using it:
   `().respondsTo(\yourName)` — true means it is shadowed and unusable via dot access.
@@ -560,7 +560,7 @@ updating this constant leaves `toXY` rejecting sizes the server would happily ac
 The `.scd` library lives *outside this repo* at `~/Documents/SuperCollider/`; `proj/sc-dev/` holds
 only project-specific parts (`start_sc_server.scd` and friends). It is run by hand in sclang, never
 built by CMake, and the server is started manually — so either boot order has to work. Sequencing is
-split on purpose: `PhraseLib` owns micro-timing on the server, Lua owns macro-shape and event dispatch.
+split on purpose: the `phraseDriver`/`phrase` defs own micro-timing on the server, Lua owns macro-shape and event dispatch.
 Rationale in `ARCHITECTURE.md` §9, analysis in `docs/sc-sequencing-plan.md`, server-side behavior
 measured in `tests/sc/`.
 
@@ -861,14 +861,6 @@ Rules when writing cue code:
 - **A cue owns its persistent voices.** Nothing is freed on a cue change (deliberate, so transitions
   can overlap), and a `loop = 1` voice has no `doneAction` — `sc_lib.kill` it or it runs until the
   app quits.
-- **A body using `~phraseLib.phrase` needs to opt IN for `doneAction` to be overridable at all.**
-  `loop`/`trig`/`start`/`end` all default to a real `.kr` control automatically, but `doneAction`'s
-  default is the bare literal `2` (`cfg[\doneAction] ? 2`, not run through the same resolver) —
-  so a body that doesn't explicitly pass `doneAction: \doneAction.kr(2)` (as `delay`'s body does)
-  has no control for a `~nodes` entry's `args:` to reach. The failure is silent and looks like a
-  missing-node bug rather than a missing-control one: started as a persistent `~nodes` entry, it
-  plays its default 1-second phrase once, frees itself via the baked-in `Done.freeSelf`, and is
-  gone from the node tree before anyone notices it existed.
 - **New spawn/set paths go through `M.resolve_args(output, node_id, args)`**, or envelope
   termination and buffer ownership get bypassed.
 - **Argument names are checked against the server.** `proj/<name>/synth_controls.lua` is generated

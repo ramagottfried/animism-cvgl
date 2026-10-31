@@ -62,7 +62,7 @@ s.waitForBoot({
         var sampleOnce, buildA, buildB, buildC, measureCase;
         var results = List.new, stopped = false;
 
-        (sclib ++ "lib/PhraseLib.scd").load;
+        (sclib ++ "z_backup/PhraseLib.scd").load; // archived 2026-10-31; only this comparison uses it
         (sclib ++ "lib/ServerFramework.scd").load;
         1.0.wait;
         (sclib ++ "synths/phraseDriver.scd").load;

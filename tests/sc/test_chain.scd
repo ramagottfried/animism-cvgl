@@ -353,46 +353,6 @@ s.waitForBoot({
 
         watcher.free;
 
-        // ------------------------------------------------------------------
-        // 5. phrase() passes doneAction through
-        // ------------------------------------------------------------------
-        {
-            // Takes a FUNCTION, not an Event. `\name.kr` needs
-            // UGen.buildSynthDef to be set, and an Event written as an argument
-            // is built before the callee runs -- so a literal cfg here would
-            // evaluate \doneAction.kr(2) outside the SynthDef and die with
-            // "Message 'addKr' not understood", which then hangs the file at the
-            // harness timeout rather than failing. Measured.
-            //
-            // EnvGen's inputs are [gate, levelScale, levelBias, timeScale,
-            // doneAction, ...envelope], so doneAction is index 4.
-            var doneOf = { |cfgFunc|
-                var def, env;
-                n = n + 1;
-                def = SynthDef(("__cp" ++ n).asSymbol, {
-                    Out.ar(0, ~phraseLib.phrase(cfgFunc.value).gate * DC.ar(0));
-                });
-                env = def.children.detect { |u| u.class == EnvGen };
-                env.inputs[4]
-            };
-            ~ok.("phrase defaults to doneAction 2",
-                doneOf.({ ( dur: \dur ) }) == 2,
-                "unchanged, so every existing def is unaffected");
-            ~ok.("...and a chain stage can ask for 14",
-                doneOf.({ ( dur: \dur, doneAction: 14 ) }) == 14,
-                "Done.freeGroup -- the phrase ending takes the chain with it");
-            // What a chain stage relies on. Baking 14 into a def would make
-            // EVERY instance end its chain, so a three-stage chain would live
-            // only as long as its shortest phrase and a fan-out would be killed
-            // by whichever leaf finished first. EnvGen reads doneAction when the
-            // envelope completes, so a control reaches it like a literal does.
-            ~ok.("...or take it from a CONTROL, so the cue decides per stage",
-                doneOf.({ ( dur: \dur, doneAction: \doneAction.kr(2) ) })
-                    .isKindOf(OutputProxy),
-                "which is what lets one def be a middle stage in one chain and"
-                ++ " the thing that ends another");
-        }.value;
-
-        ~report.("chain", 31);
+        ~report.("chain", 28);
     };
 });
