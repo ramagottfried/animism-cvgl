@@ -11,7 +11,9 @@ could not put structure there at all.
                  so the structure is gone, not emptied.
     /g_deepFree  frees synths recursively and leaves every group standing.
 
-SuperColliderManager::reset() sends /g_deepFree for exactly this reason. The
+SuperColliderManager::reset() sent /g_deepFree for this reason until 2026-10-31;
+it now sends /g_freeAll, because everything under a clearable group is the app's
+own (voices, chain groups) and deepFree left each chain's group behind empty. The
 difference is invisible until something tries to use the sub-group again, which
 is why both halves below place a synth in it AFTERWARDS and listen.
 

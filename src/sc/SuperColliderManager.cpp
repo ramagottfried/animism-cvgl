@@ -83,11 +83,13 @@ void SuperColliderManager::reset()
   // Both of these are for scsynth, not for the general destination. Sent from
   // the listener socket so scsynth knows where to send replies.
   //
-  // /g_deepFree, NOT /g_freeAll: freeAll on a parent DELETES its sub-groups
-  // (measured, tests/sc/probe_group_clear.scd), so clearing a spawnable region
-  // that had any structure under it would destroy that structure rather than
-  // empty it. deepFree frees synths recursively and leaves every group standing,
-  // which is the difference between emptying a room and demolishing it.
+  // /g_freeAll: frees every node in the group, sub-groups included, and keeps
+  // the group itself (tests/sc/test_group_clear.scd). Everything under a
+  // clearable group is the app's own -- its voices and its chains' groups --
+  // so all of it goes. /g_deepFree, used before, freed synths but left each
+  // chain's group standing empty, one per chain alive at every clear. A boot
+  // script must not nest its own groups under a clearable group: this clear
+  // would delete them (docs/sc-routing-plan.md, "decided against").
   //
   // Clearing the spawnable groups and not group 1 is the whole point. Group 1
   // also holds the boot script's persistent synths, so the old "/g_freeAll 1"
@@ -101,7 +103,7 @@ void SuperColliderManager::reset()
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/notify", 1);
   for (int groupID : m_clearGroupIDs)
-    bundle.addMessage("/g_deepFree", groupID);
+    bundle.addMessage("/g_freeAll", groupID);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
@@ -113,7 +115,7 @@ void SuperColliderManager::freeVoiceGroup()
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   for (int groupID : m_clearGroupIDs)
-    bundle.addMessage("/g_deepFree", groupID);
+    bundle.addMessage("/g_freeAll", groupID);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
@@ -1154,9 +1156,8 @@ std::vector<char> SuperColliderManager::createGroupFreeAllMessage(int groupID)
 {
   MapOSC freeAllMsg;
   freeAllMsg.setTimetag(OSC_TIME_IMMEDIATE);
-  // deepFree here too: an unused helper emitting the one command that deletes
-  // sub-groups is a trap waiting for its first caller.
-  freeAllMsg.addMessage("/g_deepFree", groupID);
+  // Same command as reset()'s clear (see the comment there).
+  freeAllMsg.addMessage("/g_freeAll", groupID);
 
   std::vector<char> buffer(freeAllMsg.getSerializedSizeInBytes());
   freeAllMsg.serializeIntoBuffer(buffer.data(), buffer.size());

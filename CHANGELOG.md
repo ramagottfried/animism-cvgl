@@ -36,8 +36,11 @@ cue's `close` is **not** called — its voices are already gone, and a `release`
 warn about unknown keys. This also covers starting the app before the server: the first boot's reset
 re-enters the cue that was loaded into nothing.
 
-Open: the clear is `/g_deepFree`, which frees synths but leaves groups, so each chain alive at a reset
-leaves an empty group in the voice group.
+The clear itself is now `/g_freeAll` instead of `/g_deepFree` (also on startup and clean quit).
+`deepFree` freed synths but left each chain's group standing empty in the voice group, one per chain
+alive at every clear. `freeAll` removes them and keeps the voice group. A boot script must not nest its
+own groups under a clearable group (`~groupIDs[\source]`) — the clear would delete them. An app crash
+sends no clear at all, so the server keeps sounding.
 
 ## 2026-10-31 — `SvgScore:curveWindow` replaces `SvgScore:sliceCurve`
 

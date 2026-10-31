@@ -245,6 +245,11 @@ frees synths recursively and leaves every group standing. Now asserted in both d
 `test_group_clear.scd`, promoted from `probe_group_clear.scd` — which had asked the question and
 guessed the wrong answer.
 
+*Reversed 2026-10-31:* the clear is `/g_freeAll` again. Chains (2026-08-15) put app-made groups under
+the voice group, and `deepFree` left one standing empty per chain at every clear; the boot-script
+nesting it protected was decided against (table below), so nothing under a clearable group is the
+boot script's. An app crash still sends no clear, so the server keeps sounding either way.
+
 **A LIST of clearable groups, not one.** `m_clearGroupIDs`, defaulting to just the voice group.
 
 **`ensureVoiceGroup` is gone.** It sent `/g_new 1500 0 1` — the only place C++ asserted anything
