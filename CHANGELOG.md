@@ -8,6 +8,51 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-07 — Voices/SvgScore: event/onset vocabulary, one `curves` table, a fuller trace; `PhraseLang` split out
+
+The export reads `{ {time=, events={ {type="note", ...}, ... }}, ... }`, so the code now calls each
+inner entry an *event* and the time group an *onset*.
+
+| before | after |
+| --- | --- |
+| voice record `.member` | `.event` |
+| voice record `.event` (the time group) | `.onset` |
+| `evIdx` / `memIdx` | `index` (position within the onset); the onset index is dropped -- `v.onset` is the onset itself, and `key` stays `"<onset>:<index>"` |
+| `seq:voices{ members = "events" }` | `seq:voices{ events = "events" }` |
+| `span(member, t0, event)`, `filter(member, event)` | `span(event, t0, onset)`, `filter(event, onset)` |
+| SvgScore handler `r.member` | `r.event` |
+| `Player:resolve(v)` | `Player:onset(v)` (`SvgScore:resolve(orch)` keeps its name) |
+
+```lua
+-- before
+for _, v in ipairs(voices:at(t)) do
+    if v.state == 1 and v.memIdx == 1 then play(v.member.midi, v.event.time) end
+end
+-- after
+for _, v in ipairs(voices:at(t)) do
+    if v.state == 1 and v.index == 1 then play(v.event.midi, v.onset.time) end
+end
+```
+
+`SvgScore`:
+
+- `contextCurves` / `standaloneCurves` / `contextLines` / `standaloneLines` are one table,
+  `score.curves[inst][name] = { line, ... }`, a line being
+  `{ buffer, t0, duration, entries = { {t0, duration, lookup}, ... } }`. Context vs standalone is
+  `score:curveRole(inst)`. `score:curve()` builds an entry's `Lookup` on its first read (`entry.lk`)
+  instead of one per curve at load.
+- `SvgScore.new` / `load` no longer take `info.orch`; give `orch` to `:player{}` or `:resolve(orch)`.
+- `sliceExpression`, `curveWindow` and `pitchOf` return `(param, desc)` with no `expr`/`curve`/`pitch`
+  prefix on `desc`. `r.trace` is a table, `{ expr =, pitch = (a gliss only), curves = { [name] = } }`,
+  not a list of strings. With `trace = true` the player prints one line per `on` and per `off`
+  (score time first, so lifetimes show; `player:stop` included), and no longer only per onset.
+
+`Sequencer.phraseLangLookup` / `phraseLangLookupIDX` move to `lib/PhraseLang.lua` as
+`PhraseLang.at(phase, phrase, langDef, args)` / `PhraseLang.atIndex(idx, phrase, langDef, args)`,
+same behaviour; nothing is left on `Sequencer`.
+
+---
+
 ## 2026-10-31 — `~phraseLib` archived
 
 `lib/PhraseLib.scd` (SC repo) moves to `z_backup/` with its two tests (`PhraseLib_phrase_test.scd`,

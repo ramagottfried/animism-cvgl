@@ -164,7 +164,7 @@ M.check_args = check_args
 --
 -- `check_args` catches an argument name the SynthDef does not have. The other
 -- half of the same problem is an argument the SynthDef DOES have and the cue
--- never sends -- which for a PhraseLib phrase param is not "leave it alone",
+-- never sends -- which for a `phrase` def param is not "leave it alone",
 -- it is an active value, arrived at through three defaults at once:
 --
 --   makeLookupParam(driver, offset, scale, xBuf, yBuf, ...)

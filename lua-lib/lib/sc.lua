@@ -126,7 +126,7 @@ return M
     local p = sc_lib.phrase(percEnvs.amp[0])   -- {x=..., y=...} loads directly
     p.env.y = p.env.y * 0.8
 
-    -- 3. Curves are baked client-side; PhraseLib only interpolates linearly.
+    -- 3. Curves are baked client-side; the `phrase` def only interpolates linearly.
     local curved = sc_lib.phrase{ x = {0, 1}, y = {0, 1} }:resample(32, easing.inQuad)
 
     -- 4. Updating a live voice. Buffer args reuse the slot the node already

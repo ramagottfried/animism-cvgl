@@ -11,6 +11,7 @@
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 local Sequencer = require("lib.Sequencer")
 local easing = require("lib.easing")
+local PhraseLang = require("lib.PhraseLang")
 
 local fails = 0
 local function check(name, got, want)
@@ -272,11 +273,11 @@ local lang = {
     ["."] = function() return { hit = false } end,
     default = function() return { hit = false } end,
 }
-check("phraseLangLookup by phase",             Sequencer.phraseLangLookup(0, "x.", lang).char, "x")
-check("phrase phase=1.0 clamps",               Sequencer.phraseLangLookup(1.0, "x.", lang).char, ".")
-check("phraseLangLookupIDX wraps",             Sequencer.phraseLangLookupIDX(3, "x.", lang).char, "x")
-check("phrase generates event",                Sequencer.phraseLangLookupIDX(1, "x.", lang).event.amp, 0.9)
-check("phrase empty string -> err",            Sequencer.phraseLangLookup(0, "", lang).err, "?")
+check("PhraseLang.at by phase",             PhraseLang.at(0, "x.", lang).char, "x")
+check("phrase phase=1.0 clamps",               PhraseLang.at(1.0, "x.", lang).char, ".")
+check("PhraseLang.atIndex wraps",             PhraseLang.atIndex(3, "x.", lang).char, "x")
+check("phrase generates event",                PhraseLang.atIndex(1, "x.", lang).event.amp, 0.9)
+check("phrase empty string -> err",            PhraseLang.at(0, "", lang).err, "?")
 
 print("\n=== cursor: curves, numeric interp, delta/relPhase, crossed ===")
 -- All new in the Lookup phase. The suite above passing UNCHANGED is what

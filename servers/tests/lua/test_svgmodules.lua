@@ -99,7 +99,7 @@ check("pitchSlots single", table.concat(slots[1], ","), "64")
 check("pitchSlots chord kept", table.concat(slots[2], ","), "67,71")
 check("pitchSlots empty stream", #SvgModules.pitchSlots({}), 0)
 local mixed = { { time = 0, events = { { type = "note", pitch = "?" }, note(60, "C:4") } }, duration = 1 }
-check("pitchSlots drops midi-less member only", table.concat(SvgModules.pitchSlots(mixed)[1], ","), "60")
+check("pitchSlots drops midi-less event only", table.concat(SvgModules.pitchSlots(mixed)[1], ","), "60")
 
 -- onsets
 local phases, midis = SvgModules.onsets(pattern)
@@ -133,7 +133,7 @@ check("describe measure count", text:find("2 measures", 1, true) ~= nil, true)
 check("describe pitch name", text:find("B:4", 1, true) ~= nil, true)
 check("describe label and id", text:find("rhythm (rhythm-pattern-stave)", 1, true) ~= nil, true)
 check("describe tempo shown", text:find("tempo 120", 1, true) ~= nil, true)
-check("describe rest member", SvgModules.describe(
+check("describe rest event", SvgModules.describe(
     { id = "x", duration = 1, measures = { { { time = 0, events = { { type = "rest" } } }, time = 0, duration = 1 } } }
     ):find("rest", 1, true) ~= nil, true)
 

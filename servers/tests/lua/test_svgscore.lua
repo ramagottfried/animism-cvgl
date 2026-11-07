@@ -137,9 +137,11 @@ local score = SvgScore.new(stream, { bpm = 60 })
 -- ---------------------------------------------------------------------------
 print("-- scan")
 check("xy curve skipped at scan", (#warnings == 1) and warnings[1]:match("traj at 2.000 is xy") ~= nil, true)
-check("fl breath is a context curve", score.contextCurves.fl and score.contextCurves.fl.breath ~= nil, true)
-check("foo env is standalone", score.standaloneCurves.foo and score.standaloneCurves.foo.env ~= nil, true)
-check("tr never indexed", score.contextCurves.tr == nil and score.standaloneCurves.tr == nil, true)
+check("fl breath is a context curve", score.curves.fl and score.curves.fl.breath ~= nil, true)
+check("  fl role", score:curveRole("fl"), "context")
+check("foo env is standalone", score.curves.foo and score.curves.foo.env ~= nil, true)
+check("  foo role", score:curveRole("foo"), "standalone")
+check("tr never indexed", score.curves.tr == nil, true)
 check("expression before resolve raises", pcall(score.expression, score, "cb", 1), false)
 
 -- ---------------------------------------------------------------------------
@@ -184,12 +186,12 @@ print("-- sliceExpression")
 local p, how = score:sliceExpression("cb", 0.5, 1.5)
 check("first cb note: {0.5 0.7 0.7 0.7} not {0.5 0.7 0.5 0.5}", arr(p.env.y), "0.5,0.7,0.7")
 check("  its phases", arr(p.env.x), "0,0.5,1")
-check("  trace", how, "expr 0.50..0.70 (3 pts)")
+check("  desc", how, "0.50..0.70 (3 pts)")
 
 p, how = score:sliceExpression("cb", 1.6, 2.1)
 check("note in the tip..toTime gap: flat at the arrival", p.offset, 0.7)
 check("  flat -> scalar param (scale 0)", p.scale, 0)
-check("  trace", how, "expr 0.70 (flat)")
+check("  desc", how, "0.70 (flat)")
 
 p = score:sliceExpression("cb", 2.5, 3.5)
 check("note straddling a step: the step stays a step", arr(p.env.y), "0.7,0.7,0.2,0.2")
@@ -210,6 +212,15 @@ check("nothing authored: scalar mf", p.offset, 0.5)
 -- curve() / curveWindow()
 -- ---------------------------------------------------------------------------
 print("-- curves")
+do
+    local entry = score.curves.fl.breath[1].entries[1]
+    check("Lookup not built at load", entry.lk, nil)
+    score:curve("fl", "breath", 3.0)
+    check("Lookup built by the first read", entry.lk ~= nil, true)
+    local lk = entry.lk
+    score:curve("fl", "breath", 3.5)
+    check("  and cached", entry.lk == lk, true)
+end
 check("curve read mid-stave", score:curve("fl", "breath", 3.0), 0.5)
 check("curve read outside its stave: nil", score:curve("fl", "breath", 1.0), nil)
 check("unknown curve: nil", score:curve("fl", "nope", 3.0), nil)
@@ -218,7 +229,7 @@ p, how = score:curveWindow("fl", "breath", 2.0, 3.0)
 check("curveWindow inside one stave: bezier buffer", p.bezier, "p1~fl~breath")
 check("  window p0", p.window[1], 0)
 check("  window p1", p.window[2], 0.5)
-check("  trace names curve, buffer, window", how, "curve breath p1~fl~breath [0.000..0.500]")
+check("  desc names buffer and window", how, "p1~fl~breath [0.000..0.500]")
 check("note entirely outside the stave: nil", score:curveWindow("fl", "breath", 5.0, 6.0), nil)
 p = score:curveWindow("fl", "breath", 3.0, 5.0)
 check("note overhanging the end: p0", p.window[1], 0.5)
@@ -238,7 +249,7 @@ local lineScore = SvgScore.new({
         { type = "curve", instrument = "ob", name = "env", duration = 2,
           lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "B" } } } },
 }, { bpm = 60 })
-check("two staves, one buffer: one line", #lineScore.contextLines.ob.env, 2)
+check("two staves, one buffer: one line", #lineScore.curves.ob.env, 2)
 p = lineScore:curveWindow("ob", "env", 3.0, 5.0)
 check("note spanning the break: one window over the line, p0", p.window[1], 0.5)
 check("  p1", string.format("%.4f", p.window[2]), "0.8333")
@@ -289,7 +300,7 @@ check("every note (8) and the standalone curve (1) resolve: 9 onsets", #onset, 9
 
 local byKey = {}
 for _, r in ipairs(onset) do
-    byKey[r.inst .. ":" .. tostring(r.member.midi or r.member.name)] = r
+    byKey[r.inst .. ":" .. tostring(r.event.midi or r.event.name)] = r
 end
 
 local r = byKey["cb:40"]
@@ -323,7 +334,8 @@ check("  starts on the note's midi", r.pitch.env.y[1], 64)
 check("  still flat at phase 0.5", r.pitch.env.y[9], 64)
 check("  1 step up at phase 0.75 -> E->F is one semitone", r.pitch.env.y[13], 65)
 check("  2 steps up at the end -> +3 through the ladder, not 2*12/7", r.pitch.env.y[17], 67)
-check("  trace names it", (table.concat(r.trace, " | "):match("pitch <%- gliss 64%.00%.%.67%.00") ~= nil), true)
+check("  trace.pitch describes it", r.trace.pitch, "gliss 64.00..67.00 (17 pts)")
+check("  trace.expr", type(r.trace.expr), "string")
 r = byKey["fl:60"]
 check("fl:60 under nothing authored: flat mf", r.expr.offset, 0.5)
 check("fl:60 r.pitch flat at midi without a gliss", r.pitch.offset, 60)
@@ -332,7 +344,7 @@ r = byKey["foo:env"]
 check("foo:env resolved as standalone", r.role, "standalone")
 check("  its own curve present", r.curves.env ~= nil, true)
 check("  expr flat mf (no dynamics authored on foo)", r.expr.offset, 0.5)
-check("  midi nil (a curve member has none)", r.midi, nil)
+check("  midi nil (a curve event has none)", r.midi, nil)
 
 -- the tick table: the cue's own update args by name, plus scoreTime
 local capturedTick
@@ -438,6 +450,39 @@ check("stop's tick.source is 'stop'", offCalls[1].source == "stop" and offCalls[
 check("stop's tick.output is the bundle passed to :stop", offCalls[1].output == outD and offCalls[2].output == outD, true)
 
 -- ---------------------------------------------------------------------------
+-- Trace: an `on` and an `off` line per voice, through the one formatter
+-- ---------------------------------------------------------------------------
+print("-- trace")
+do
+    sc = newPool()
+    local ORCH_T = {
+        cb = { dyn = DYN, on = function() end },
+        fl = { dyn = DYN, on = function() end },
+        foo = { dyn = DYN, on = function() end },
+    }
+    warnings = {}
+    local playerT = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_T, trace = true }
+    local outT = newOut()
+    for i = 0, 40 do playerT:tick(nil, nil, outT, nil, i / 10, i / 10, "timer") end
+    local ons, offs = {}, {}
+    for _, w in ipairs(warnings) do
+        if w:match("^%[SvgScore%]%s+[%d%.]+s on  ") then ons[#ons + 1] = w end
+        if w:match("^%[SvgScore%]%s+[%d%.]+s off ") then offs[#offs + 1] = w end
+    end
+    check("trace prints an on line", #ons > 0, true)
+    check("trace prints an off line when a voice ends", #offs > 0, true)
+    check("every on line has an expr field", #ons > 0 and ons[1]:match("| expr ") ~= nil, true)
+    check("off line names the note, no expr field", offs[1]:match("note midi=") ~= nil and offs[1]:match("| expr") == nil, true)
+    local playerS = SvgScore.new(stream, { bpm = 60 }):player{ orch = ORCH_T, trace = true }
+    for i = 0, 7 do playerS:tick(nil, nil, outT, nil, i / 10, i / 10, "timer") end
+    warnings = {}
+    playerS:stop(outT)
+    local stopOffs = 0
+    for _, w in ipairs(warnings) do if w:match("s off ") then stopOffs = stopOffs + 1 end end
+    check("stop() traces an off line per sounding voice", stopOffs > 0, true)
+end
+
+-- ---------------------------------------------------------------------------
 -- Seconds: bpm 120 halves every score-second reading relative to beats
 -- ---------------------------------------------------------------------------
 print("-- seconds")
@@ -447,14 +492,14 @@ local ORCH120 = {
     fl  = { dyn = DYN, on = function() end },
     foo = { dyn = DYN, on = function() end },
 }
-local score120 = SvgScore.new(stream, { bpm = 120, orch = ORCH120 })
+local score120 = SvgScore.new(stream, { bpm = 120 }):resolve(ORCH120)
 check("expression() in score seconds (bpm 120)", score120:expression("cb", 0.375), 0.6)
 check("curve() in score seconds (bpm 120)", score120:curve("fl", "breath", 1.5), 0.5)
 
 local player120 = score120:player{ orch = ORCH120 }
 for i = 0, 40 do player120:tick(nil, nil, newOut(), nil, i / 10, i / 10, "timer") end
 local r120
-for _, rr in ipairs(onset120) do if rr.member.midi == 40 then r120 = rr end end
+for _, rr in ipairs(onset120) do if rr.event.midi == 40 then r120 = rr end end
 check("r.dur halves with bpm 120", r120.dur, 0.5)
 check("r.dynamics[1].t0 halves with bpm 120", r120.dynamics[1].t0, 0.25)
 

@@ -1,8 +1,12 @@
 # `Param` / `phrase()` — design spec
 
-## Status: landed 2026-08-14
+## Status: landed 2026-08-14; `lib/PhraseLib.scd` archived 2026-10-31
 
 Implemented as specified. See `CHANGELOG.md`, 2026-08-14, for what landed and where.
+
+The SC side has since moved: `~phraseLib` was archived on 2026-10-31 and the curve is now the
+`phrase` SynthDef that `sc_lib.phrase{}` stages drive (`CHANGELOG.md`, 2026-10-31). The
+`PhraseLib` names below are the record of this rename, not the current code.
 
 Builds on `docs/macroParams-design.md` (the SC-side `macroParams` factory).
 This spec supersedes it in three ways — a naming correction, a rename, and a

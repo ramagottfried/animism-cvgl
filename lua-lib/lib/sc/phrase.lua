@@ -11,7 +11,7 @@ local lib_vector = require("lib.vector")
 -- ===========================================================================
 -- Phrase: offset + scale x an optional breakpoint envelope
 --
--- PhraseLib reads a phrase as offset/scale plus, when scale wants one, a
+-- The `phrase` def reads a phrase as offset/scale plus, when scale wants one, a
 -- pair of buffers -- x (phase) and y (value) -- via PhraseLookup.ar(phase,
 -- xBuf, yBuf, ...). Two things about that pairing are easy to get wrong by
 -- hand, so `Phrase` makes them structural rather than remembered:
@@ -121,7 +121,7 @@ end
 --- @param spec number|PhraseSpecInput|PhraseSpec
 --- @param opts? PhraseSpecOpts { time_key = "envX", val_key = "envY" } for synths
 ---        that do not name their curve controls xBuf / yBuf;
----        { interp = 0|1|boolean } to set PhraseLib's stepped/linear flag
+---        { interp = 0|1|boolean } to set the `phrase` def's stepped/linear flag
 ---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
 ---        Sequencer:toXY, which has no opinion on playback interpolation) --
 ---        `spec.interp` always wins if both are given.
@@ -235,7 +235,7 @@ end
 
 --- Resamples the envelope to `n` evenly spaced points, optionally through an
 --- easing function applied to each segment's phase. This is how curves are
---- supported: PhraseLib only interpolates linearly, so a curve is baked into
+--- supported: the `phrase` def only interpolates linearly, so a curve is baked into
 --- extra points here rather than needing anything server-side.
 --- Errors -- deliberately not a silent no-op -- if this Phrase has no envelope.
 --- @return PhraseSpec

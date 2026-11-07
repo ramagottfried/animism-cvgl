@@ -1,12 +1,12 @@
 # score-to-sound.md — from a drawn score to synth parameters
 
-The layer between `lib/Voices.lua` and `lib/sc.lua`. `Voices` says *which members are sounding
+The layer between `lib/Voices.lua` and `lib/sc.lua`. `Voices` says *which events are sounding
 right now*; `sc_lib` says *how to spawn and drive a synth*. This document says how a `hairpin`
 drawn across five notes becomes an amplitude — and, first, what a cue and its **instrument
 definitions** have to write to make that happen.
 
 Companion reading: `svg-parse-to-data/REFERENCE.md` §3 (the voice record, the 1/0/-1 invariant,
-the three phases) is the authority for what a member carries. This file does not restate it.
+the three phases) is the authority for what a event carries. This file does not restate it.
 
 **Status (2026-09-20):** built — build-order steps 5 and 6 landed (the gliss is §2.3a); §4.2 and
 §4.4 remain. What changed and
@@ -88,9 +88,9 @@ Keys:
 | key | | meaning |
 | --- | --- | --- |
 | `dyn` | required | this instrument's dynamic vocabulary, `{ ppp = 0.05, …, fff = 1.0 }` — §1.2 |
-| `on` | required | `function(v, r, tick)`; called once at each sounding member's onset with the score's facts over its span (`r`, §1.3) |
-| `hold` | optional | `function(v, r, tick)`; called every tick while the member sounds. **Its presence makes this instrument's voices persistent** — `r.key` is filled and `on` is expected to `spawn_persistent` with it |
-| `off` | optional | `function(v, r, tick)`; called at the member's end. The default releases a persistent voice whose key is still registered (`sc_lib.kill` on `r.key`) and does nothing otherwise |
+| `on` | required | `function(v, r, tick)`; called once at each sounding event's onset with the score's facts over its span (`r`, §1.3) |
+| `hold` | optional | `function(v, r, tick)`; called every tick while the event sounds. **Its presence makes this instrument's voices persistent** — `r.key` is filled and `on` is expected to `spawn_persistent` with it |
+| `off` | optional | `function(v, r, tick)`; called at the event's end. The default releases a persistent voice whose key is still registered (`sc_lib.kill` on `r.key`) and does nothing otherwise |
 | `legato` | optional | slur → one node (§4.4, not built). An interpretation, so it is per instrument |
 
 Anything else on the entry is carried through untouched and reaches the handlers as `r.orch`, so
@@ -132,21 +132,21 @@ wants its crescendo in dB rather than linear, reads these and builds its own Par
 
 Every handler takes the same three arguments.
 
-**`v`** is the `Voices` record (`t0`, `t1`, `dur`, `phase`, `state`, `member`, `data`) —
+**`v`** is the `Voices` record (`t0`, `t1`, `dur`, `phase`, `state`, `event`, `onset`, `data`) —
 `v.data` is the instrument's per-voice scratch, where `on` keeps the node it made.
 
-**`r`** is what the score says over this member's span, resolved by the player before calling
+**`r`** is what the score says over this event's span, resolved by the player before calling
 anyone. It is named for what things are in the *notation*, never for a synth arg:
 
 | `r.` | |
 | --- | --- |
 | `inst` | the instrument name |
 | `orch` | its ORCH entry, verbatim |
-| `member` | the raw member, same as `v.member` — `type`, `name`, `midi`, `articulations`, `technique`, `slur` roles, … |
+| `event` | the raw event, same as `v.event` — `type`, `name`, `midi`, `articulations`, `technique`, `slur` roles, … |
 | `role` | `"note"`, or `"standalone"` for a curve on a stave with no notes (§2.3). Context and `xy` curves never reach an instrument |
 | `midi` | the note's MIDI pitch, or nil |
 | `pitch` | `Param` — the note's pitch **as a function of time** over the note, in MIDI: flat at `midi` for an ordinary note, the drawn curve where a `gliss~` is (§2.3a). Absent on a standalone curve |
-| `dur` | the member's duration in **seconds** (§2.5) |
+| `dur` | the event's duration in **seconds** (§2.5) |
 | `expr` | `Param` — the level function §1.2 sampled over the span; a flat slice is a scalar Param |
 | `dynamics` | the marks and hairpins over the span, symbolic (§1.2) |
 | `curves` | `{ <drawn name> = Param }` — every curve on this stave, as a `bezier` phrase over the curve's server buffer with a `window` of the note's phase span (`SvgScore:curveWindow`), **0..1 as drawn**. Range it by setting the Param's public `offset`/`scale` |
@@ -178,7 +178,7 @@ to read either, and which one an instrument uses is the choice §2.4 describes:
 
 | you want | read | where |
 | --- | --- | --- |
-| the curve **over this member**, baked into the spawn | `r.curves.env` (x normalized 0..1 over the span) | `on` |
+| the curve **over this event**, baked into the spawn | `r.curves.env` (x normalized 0..1 over the span) | `on` |
 | the curve as a **continuous controller**, followed from Lua at the transport's time | `r.score:curve(r.inst, "env", tick.scoreTime)` | `hold` |
 | the curve over **another span** — a whole slurred phrase, its full drawn extent | `r.score:curveWindow(r.inst, "env", t0, t1)` | either |
 
@@ -186,7 +186,7 @@ to read either, and which one an instrument uses is the choice §2.4 describes:
 same trio for the level function. All times are **score seconds**.
 
 A curve on a stave with no notes is dispatched as its own voice — `on` at the curve's start,
-`hold` while it lasts, `off` at its end — with `r.curves[r.member.name]` being the whole curve
+`hold` while it lasts, `off` at its end — with `r.curves[r.event.name]` being the whole curve
 sampled over its own span. So a drawn curve meant as a fader on some persistent effect is simply
 an instrument whose `on` spawns nothing, whose `hold` does `set`, and whose `off` does
 nothing. Not a special case; an instrument that never spawns.
@@ -196,9 +196,12 @@ nothing. Not a special case; an instrument that never spawns.
 The risk of this shape is opacity — a note sounds wrong and nobody can see why. So nothing the
 library does is hidden, and everything the instrument does is its own code:
 
-- `player{ trace = true }` prints one line per onset naming where each fact came from:
-  `on   fl   midi=67 dur=1.200s  expr <- ramp mf→f 2.30..3.00s (3 pts)  curves: breath p1~fl~breath [0.000..0.500]`.
-  The same strings are on `r.trace`.
+- `player{ trace = true }` prints a line per `on` naming where each fact came from, and a line
+  per `off` (including `player:stop`), so lifetimes are visible; `hold` is not traced. Every line
+  starts with the score time:
+  `  2.300s on   fl   note midi=67  dur=1.200s  | expr 0.50..0.70 (3 pts)  | breath p1~fl~breath [0.000..0.500]`
+  `  3.500s off  fl   note midi=67`.
+  The same descriptions are on `r.trace`: `{ expr = desc, pitch = desc|nil (a gliss only), curves = { [name] = desc } }`.
 - `r` is a plain table. An instrument can print it, or hand its own args table to
   `sc_lib.describe(def, args)` — the same table it is about to spawn, not a reconstruction.
 - `score:expression(inst, t)` and `score:curve(inst, name, t)` are public, so a cue can ask "what
@@ -217,7 +220,7 @@ are being developed in the SuperCollider repo):
   composer can draw (`breath~` on the flute stave becomes `breath = r.curves.breath`).
 - **The articulation** — what *this* note does with that model: staccato shortens the noise,
   an accent makes it louder, a slur interior gets none, an l.v. gets no release. Discrete, per
-  note, and already on the member (`r.member.articulations`, `technique`, `slur` — §2.1). Deciding
+  note, and already on the event (`r.event.articulations`, `technique`, `slur` — §2.1). Deciding
   the body's control values from those is the **instrument definition's** `on`, from a table it
   keeps on its own entry (`orch.artic = { staccato = { attackNoise = 0.015 }, … }`).
 
@@ -228,11 +231,11 @@ Three consequences:
   modelled attack with no `breath~` drawn supplies its own default curve
   (`r.curves.breath or sc_lib.phrase{ x = {0, 0.08 / r.dur, 1}, y = {1, 0, 0} }`). It sits beside
   `dyn`, where the other "what does an unauthored thing do" decisions already are.
-- **A note-off sound.** For a member whose end is known at the onset the release puff is the tail
+- **A note-off sound.** For a event whose end is known at the onset the release puff is the tail
   of the phrase envelope — server. For a *held* voice the end is a Lua event, and
   `~phraseLib.phrase` is phrase-with-known-`dur`, not gate/ADSR: `sc_lib.kill` is instant and
   `sc_lib.release` a fade. A release sound there is either a short one-shot the instrument's `off`
-  spawns (cheap, articulation-aware — a key click chosen from `r.member`), or a `gate` stage in the
+  spawns (cheap, articulation-aware — a key click chosen from `r.event`), or a `gate` stage in the
   body. Start with the one-shot; add a gate only if held notes turn out to matter for the score (§4.7).
 - **Composing the flute from two existing nodes in Lua** (`noiseSynth` + `sinewave` from one `on`)
   is a *sketch* — zero SC cost, hear the idea before writing the body — not the instrument. Two
@@ -319,12 +322,12 @@ page — none in the harness has one yet. Applied in the library, not in `score-
 
 ### 2.3 A layer curve is the same operation
 
-A `curve` member on a voice that **also has notes** (`fl-breath` on `fl`) is a context source, not a
+A `curve` event on a voice that **also has notes** (`fl-breath` on `fl`) is a context source, not a
 sound. It is sliced over the note's span exactly as the expression BPF is — the only difference is
 *how*, and the difference is forced:
 
 - the **expression BPF is piecewise linear**, so a slice is **exact**;
-- a **drawn curve is bezier and is not sliced**: each exported curve member's `lookup.buffer` names
+- a **drawn curve is bezier and is not sliced**: each exported curve event's `lookup.buffer` names
   a server buffer holding its exact Bezier packing, and `SvgScore:curveWindow(inst, name, t0, t1)`
   returns `sc_lib.phrase{ bezier = <buffer>, window = { p0, p1 } }`, the curve phase the note covers
   (not clamped; the server's loop-0 clamp holds the edge value). Staves continuing across a system
@@ -351,7 +354,7 @@ that — the mapping was in the library, and hidden. §3.)
 stave's own time for the stave's duration with `r.role = "standalone"`, its own curve in
 `r.curves` sliced over its full span, and `r.expr` from whatever dynamics the stave carries (or
 `dyn.mf`). What sounds is the instrument's `on`; the library does not assume a spawn. The test is
-on the voice, not the member: a voice holding no note members has nothing for its curve to be a
+on the voice, not the event: a voice holding no note events has nothing for its curve to be a
 layer *of*.
 
 **`xy` curves have no readout yet.** `Lookup:at()` solves y as a function of x, so a trajectory has
@@ -430,9 +433,9 @@ for (`docs/phrase-param-design.md`).
 
 Consequences:
 
-- a member whose params are all baked is a one-shot spawn, and its `0` ticks are dispatched only
+- a event whose params are all baked is a one-shot spawn, and its `0` ticks are dispatched only
   if the instrument has a `hold`;
-- a member on an instrument with a `hold` is spawned persistent, its baked params still bake, and
+- a event on an instrument with a `hold` is spawned persistent, its baked params still bake, and
   `hold` pins, shifts or rescales whichever of them it touches;
 - **a held voice spawns with `loop = 1`**, or nothing is there to hold. The phrase's `dur` still
   bakes, and a phrase that reaches its end frees the node (`doneAction` 2): scsynth sends
@@ -461,11 +464,11 @@ still open — `svg-parse-to-data/PLAN.md` P1.
 `score:player{ orch, trace, curveSamples, catchUp, loop }` wraps a
 `Sequencer:from_array(score, "time")` and its `:voices{}`. `orch` is the instrument table (§1.1);
 `:player{}` validates it, then calls `score:resolve(orch)` — public, so the level functions can be
-read with no player (`SvgScore.new(stream, { bpm =, orch = })` for a stream that is not a file, as
+read with no player (`SvgScore.new(stream, { bpm = })` for a stream that is not a file, as
 the test does). `player:tick(event, analysis, output, state, scoreTime, pieceTime, source)` mirrors
 `cue.update` argument for argument, so the cue forwards its own; it builds the `tick` table (§1.3),
 converts `scoreTime` to a beat, asks `voices:at(beat)`, resolves each `1` into an `r`, and
-dispatches `on`/`hold`/`off` on the member's instrument. `player:stop(output)` runs
+dispatches `on`/`hold`/`off` on the event's instrument. `player:stop(output)` runs
 `voices:allOff()` through the same `off` handlers so nothing leaks on a cue change.
 
 **The player has no transport of its own.** No `start`, `rate` or `seek`: the cue hands it a
@@ -550,8 +553,8 @@ becomes. Stepped by default (`interp = 0`; a slur is legato, not portamento), in
 Two consequences fall out rather than being handled: only the phrase head takes an attack, and an
 articulation *under* a slur (portato) modifies the amp function instead of re-triggering.
 
-**Mechanism: `Voices`' own `span` override.** `opts.span = (member, t0, event) -> t0, t1` may
-return `nil` to drop a member from the index. Return the phrase span for a phrase head and `nil`
+**Mechanism: `Voices`' own `span` override.** `opts.span = (event, t0, onset) -> t0, t1` may
+return `nil` to drop an event from the index. Return the phrase span for a phrase head and `nil`
 for every interior note, and the merge needs no new library machinery. Interior pitches are not
 lost — the phrase's pitch BPF is precomputed from the score array at load, like the expression BPF.
 
@@ -559,7 +562,7 @@ lost — the phrase's pitch BPF is precomputed from the score array at load, lik
 string instrument, but it is also used as a long phrase mark over notes that are separately
 articulated, and the parser deliberately does not distinguish the two.
 
-**Known limitation, verified in the data:** the emitted `slur` member carries only `endTime` and
+**Known limitation, verified in the data:** the emitted `slur` event carries only `endTime` and
 `instrument` — **no id** — and a note's `slur` field is a bare role array (`{"start"}`, `{"stop"}`,
 `{"stop","start"}` for a chain). Phrases therefore reconstruct correctly from the role arrays only
 while slurs in one voice do not overlap. Two overlapping slurs could not be told apart without an
@@ -615,7 +618,7 @@ one-shot its `off` spawns (§1.6). If held notes become common in the score, the
 4. **DONE (2026-09-19)** — first live listen; `f18d644` fixed `lib.sc`'s PhraseLookup buffers.
 5. **DONE (2026-09-20)** — The instrument redesign (this document):
    - `SvgScore.lua`: `resolve(orch)` builds each instrument's level function through its own
-     `dyn`; `Player:resolve` produces the `r` of §1.3 (`expr`, `dynamics`, `curves`, `midi`,
+     `dyn`; `Player:onset` produces the `r` of §1.3 (`expr`, `dynamics`, `curves`, `midi`,
      `score`, no `params`); dispatch through the entry's `on`/`hold`/`off` with the library's
      `off` as the only default; `:player{}` validates `dyn`/`on` per entry; `tick` mirrors
      `cue.update` and builds the `tick` table; `start` removed; readers take score seconds.

@@ -1,8 +1,8 @@
 # Voice state over a Sequencer — note-on / sustain / note-off
 
-**Status:** designed, not implemented (2026-09-06). One draft file exists:
-`lua-lib/lib/Voices.lua`, untracked, written before the design was settled — it is a
-reference sketch, to be re-read rather than trusted.
+**Status:** landed as `lua-lib/lib/Voices.lua`, used by `lua-lib/lib/SvgScore.lua`
+(see "As built" at the end). The text below is the design as written; where it says
+"member", the code says "event" (see "As built").
 
 **Driver (superseded 2026-09-19):** `lib/SvgScore.lua` + `proj/svg-score-player/score.lua` now
 play the export through `lib.sc` — `docs/score-to-sound.md`. What follows is the state when this
@@ -216,3 +216,25 @@ page states its own tempo and it does not reach the `.lua` yet. That is `svg-par
 `PLAN.md` **P1**, which also has to decide *which clock a measure's time comes from* — a
 measure carries `startX`/`endX` but no `time`. Independent of this work; both are blocked on
 the composer, not on each other.
+
+---
+
+## As built
+
+- **Names.** The export's data is `{ {time=, events={ {type="note", ...}, ... }}, ... }`, and the
+  code reads each inner entry as an *event*. So where this document says "member" the code says
+  **event**, and where it says "event" (the simultaneity) the code says **onset**. A voice record
+  carries `event`, `onset`, `index` (position within the onset) and `key = "<onset>:<index>"`; the
+  `members` option is `events`; `span(event, t0, onset)` and `filter(event, onset)`. An onset is
+  one `Sequencer` event, so a `Sequencer`'s own word "event" is unchanged.
+- **Measurements behind the header's rules.** On the real export, 43 of 77 events (56%)
+  outlive the gap to the next onset and up to 10 sound at once, which is why `changed` is not a
+  note-off (§1). A parked playhead read as a seek lost 4 of 77 voices, which is why a nil cursor
+  reading sets `parked` and the next reading runs the forward window from index 1, ahead of the
+  wrap branch (§2, The invariant).
+- **Why not inside `Sequencer.lua`.** The exporter's field names (`events`, `duration`,
+  `endTime`) stay options of `Voices`, so the container does not take on one exporter's
+  vocabulary. `seq:voices{}` is the entry point, the way `seq:cursor{}` is.
+- **Where each thing is documented.** Options in `---@class VoicesOpts`, record fields in
+  `---@class VoiceRecord`, the invariant and the wrap/seek/parked rules in the header of
+  `Voices.lua`. `:live(pred)` and `Voices.phaseAt` have their own docstrings.

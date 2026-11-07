@@ -54,8 +54,9 @@
 --   Use Sequencer.payload(event) (or skip "_" keys yourself) when splatting an
 --   event out as OSC.
 --
--- QUICK START
+-- QUICK START (see each method's own doc comment below for more)
 --
+--   -- Laid out end to end by duration, no explicit times at all:
 --   local pat = Sequencer.fromSteps(0.1, {
 --       { note = 60 }, { note = 64 }, { note = 67 }, { note = 72 },
 --   })
@@ -64,21 +65,15 @@
 --   local r = cur:at(cueTime)
 --   if r and r.changed then send(r.event.note) end
 --
--- THREE WAYS TO BUILD ONE (see each method's own doc comment below for more)
---
---   -- 1. Explicit times, when you already know exactly when things happen:
+--   -- Explicit times, when you already know exactly when things happen:
 --   local pat = Sequencer:new{ times = {
 --       [0.0] = { note = 60 }, [0.5] = { note = 64 }, [1.0] = { note = 67 },
 --   } }
 --
---   -- 2. From an array of events that carry their own time field:
+--   -- An array of events that carry their own time field:
 --   local pat = Sequencer:new():from_array({
 --       { time = 0.0, note = 60 }, { time = 0.5, note = 64 },
 --   }, "time")
---
---   -- 3. Laid out end to end by duration, no explicit times at all --
---   --    see QUICK START above for a full example.
---   local pat = Sequencer.fromSteps(0.1, { { note = 60 }, { note = 64 } })
 
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")
@@ -653,11 +648,6 @@ end
 --   rate     number    playback speed multiplier (default 1)
 --   offset   number    subtracted from incoming time before lookup
 --   copy     bool      deep-copy events out (see aliasing note on :at)
---
--- Bezier is deliberately NOT wired in here. A per-event `_bezier` control
--- point set is speculative and no caller has asked for it; Bezier reaches a
--- sequence through `Lookup:new{ bezier = ... }` directly. The omission is a
--- decision, not an oversight.
 -- ===========================================================================
 
 local Cursor = {}
@@ -850,15 +840,8 @@ function Cursor:_crossings(idx)
     return lk:crossings(idx)
 end
 
---- Creates a voice tracker over this sequence: member lifetimes as
---- 1 = new / 0 = sustaining / -1 = ended, with per-voice phase and a `data`
---- stash. A Cursor reports which EVENT is active; an event is a simultaneity
---- whose members carry their own durations, so lifetime is a member-level
---- fact a Cursor cannot represent. See lib/Voices.lua for the full argument.
----
---- The field names it reads (`events`, `duration`, `endTime`) belong to one
---- exporter, not to this container, so they stay options there rather than
---- becoming Sequencer vocabulary.
+--- Creates a voice tracker over this sequence: each event's lifetime as
+--- 1 = new / 0 = sustaining / -1 = ended. See lib/Voices.lua.
 ---@param opts? VoicesOpts
 ---@return Voices
 function Sequencer:voices(opts)
@@ -891,7 +874,7 @@ local POOL_SLOT_FRAMES = 128
 --- `sc_lib.phrase{}` -- e.g. `sc_lib.phrase(mySeq:toXY("freq"))`.
 ---
 --- `n` omitted (the common case): one breakpoint per EVENT, at its own native
---- time -- exact for linear playback, which is PhraseLib's default, since
+--- time -- exact for linear playback, which is the `phrase` def's default, since
 --- resampling a piecewise-linear curve onto a finer grid only adds points ON
 --- the same straight segments. `n` given: `n` evenly-spaced phase points
 --- across one full cycle instead, needed only when a per-segment `_ease` (or
@@ -935,64 +918,6 @@ function Sequencer:toXY(key, n, opts)
         x[i], y[i] = phase, v
     end
     return { x = x, y = y }
-end
-
-
--- ===========================================================================
--- Phrase language
---
--- Pure functions of (phrase, langDef): a phrase string is read by phase or
--- index, and each character maps to a function generating an event. "Lang"
--- names the langDef these need -- without one this is just a Sequencer, so
--- the qualifier stays even now that "phrase" elsewhere in this codebase
--- (sc_lib.phrase{}, PhraseLib, toXY's output) means a timed envelope instead.
--- Renamed from phraseLangLookup/phraseLangLookupIDX to phraseLookup/
--- phraseLookupIDX on 2026-07-25, then back on 2026-08-26 once that collision
--- with the envelope sense of "phrase" was noticed -- see CHANGELOG.md.
--- ===========================================================================
-
---- Looks up a character in a phrase by phase (0-1).
----@param phase number  position along `phrase`, 0..1
----@param phrase string
----@param langDef table Map of character -> fun(args): event. `default` catches misses.
----@param args any Passed to the generating function.
----@return {event: any, char: string, phase: number, idx: number} | {err: string}
-function Sequencer.phraseLangLookup(phase, phrase, langDef, args)
-    local len = string.len(phrase)
-    if len == 0 then return { err = "?" } end
-
-    local ph = 1 + (phase * len)
-    local char_idx = math.floor(ph)
-    -- Clamp so phase == 1.0 lands on the last character rather than past the end.
-    if char_idx > len then char_idx = len elseif char_idx < 1 then char_idx = 1 end
-
-    local char = phrase:sub(char_idx, char_idx)
-    local case = langDef[char] or langDef.default
-    if case then
-        return { event = case(args), char = char, phase = ph - char_idx, idx = char_idx }
-    end
-
-    return { err = "?" }
-end
-
---- Looks up a character in a phrase by index (1-based, wraps around).
----@param idx number  character index, 1-based, wrapping around the length of `phrase`
----@param phrase string
----@param langDef table  map of character to `fun(args): event`; `default` handles characters with no entry
----@param args any  passed to the generating function
----@return {event: any, char: string, idx: number} | {err: string}
-function Sequencer.phraseLangLookupIDX(idx, phrase, langDef, args)
-    local len = string.len(phrase)
-    if len == 0 then return { err = "?" } end
-
-    local char_idx = 1 + ((idx - 1) % len)
-    local char = phrase:sub(char_idx, char_idx)
-    local case = langDef[char] or langDef.default
-    if case then
-        return { event = case(args), char = char, idx = char_idx }
-    end
-
-    return { err = "?" }
 end
 
 

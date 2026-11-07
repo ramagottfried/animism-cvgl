@@ -1,131 +1,43 @@
 -- File: lib/Voices.lua
--- Member lifetimes over a Sequencer: 1 = new, 0 = sustaining, -1 = ended.
+-- Event lifetimes over a Sequencer: 1 = new, 0 = sustaining, -1 = ended.
 --
--- WHY A CURSOR IS NOT ENOUGH, AND WHY THIS IS NOT INSIDE Sequencer.lua
---
---   A Sequencer is data, a Cursor is a playhead over it, and this is a third
---   thing: the set of members currently sounding. The Cursor stays underneath
---   and keeps its whole job -- loop, rate, offset, wrap, oneshot/trigger, and
---   the sequence-local time. What it cannot carry is note state:
---
---     An event is a SIMULTANEITY, and its members carry their own durations,
---     independent of the gap to the next event. Measured on a real SVG-score
---     export (52 events, 77 members): 43 members -- 56% -- outlive the gap to
---     the next event, and up to 10 sound at once. So `changed` moving to the
---     next idx is NOT a note-off; deriving -1 from it cuts over half the notes
---     short. `Cursor.delta` is the gap to the next ONSET, a different number
---     again, and a chord's members disagree with each other about it (a tied
---     note beside an untied one), so no single per-event number could be right.
---
---   Lifetime is therefore a MEMBER-level fact. Keeping it here also keeps one
---   exporter's field names (`events`, `duration`, `endTime`) out of
---   Sequencer.lua, which is a general container -- they are options below.
---   Reach it as `seq:voices{}`, the way `seq:cursor{}` already reads.
+-- An onset is one Sequencer event; each entry of its `events` array is one
+-- voice's event (an onset without an array is one event). Events carry their
+-- own durations, independent of the gap to the next onset, so the set of
+-- events currently sounding is state a Cursor cannot hold. The Cursor stays
+-- underneath and keeps loop, rate, offset, wrap, oneshot/trigger and the
+-- sequence-local time. Reach this as `seq:voices{}`, the way `seq:cursor{}` reads.
 --
 -- THE INVARIANT
 --
 --   Every voice sees 1 exactly once, then 0 on each tick it sustains, then -1
---   exactly once. No guards needed at the call site, and a node cannot leak.
---   Three consequences, all deliberate:
+--   exactly once. No guards are needed at the call site, and a node cannot leak.
 --
---     * A voice the playhead JUMPS CLEAN OVER in one tick still gets its 1 on
---       that tick and its -1 on the next, rather than vanishing. One tick of
---       latency on a burst, against never leaking a node.
---     * A POINT member (no duration, no endTime -- a dynamic marking) gets
---       1 then -1 with dur == 0. Act on the 1 and ignore the -1; folding it
---       into the invariant beats a second one-shot list to remember.
---     * On a WRAP or a backward seek, everything sounding gets -1 first and
---       then a fresh 1 -- so scrubbing lands you inside the notes actually
---       sounding there. The two are NOT the same case below; see WRAP IS NOT
---       A SEEK.
+--     * A voice the playhead jumps clean over in one tick gets its 1 on that
+--       tick and its -1 on the next.
+--     * A point event (no duration, no endTime) gets 1 then -1 with dur == 0.
+--       Act on the 1 and ignore the -1.
+--     * On a wrap or a backward seek, everything sounding gets -1 first and
+--       then a fresh 1.
+--     * `catchUp = false` drops a span the playhead has already left (`t1 < lt`)
+--       when the window reaches it, instead of firing it late. What still fires
+--       keeps the invariant. Events still sounding at `lt` are admitted either
+--       way, and a point landing exactly on `lt` survives.
 --
---   Built from a SPAN INDEX rather than from `changed`: a span sweep is exact
---   under a skipped frame, a seek and a wrap, none of which an edge-triggered
---   flag survives. You do not need `stepQueue` for this.
+-- WRAP, SEEK, PARKED
 --
---   `catchUp = false` OPTS OUT of the first consequence, and only that one: a
---   span the playhead has ALREADY LEFT (`t1 < lt`) when the window reaches it
---   is dropped outright rather than fired late. What still fires keeps the
---   invariant exactly -- one 1, then 0s, then one -1 -- so no guard appears at
---   the call site; there is simply less of it. Use it while WORKING on a piece,
---   where starting at bar 40 should sound bar 40 and not replay the 39 bars the
---   window walked past to get there, and where a frame hitch should drop the
---   burst rather than fire it a tick late. Notes still SOUNDING at `lt` are
---   admitted either way -- that is what makes it a start and not a mute -- and
---   a point landing exactly on `lt` survives, since it has not been left.
+--   Backward seek (`lt < prevT`, or the first tick of a fresh Voices): only
+--   spans covering the new time are admitted, and points are skipped.
+--   `onSeek = false` declines even that and waits for the next onset.
 --
--- WRAP IS NOT A SEEK
+--   Wrap (the cursor crossed the loop modulus): everything sounding gets -1,
+--   the unreached tail of the cycle is flushed (admitted already finished,
+--   `_expire`), then the forward window restarts from the top and admits
+--   points like any other onset.
 --
---   A backward SEEK is a discontinuity in intent: the time between where the
---   playhead was and where it now is was never played. So only spans COVERING
---   the new time are admitted, and a point is deliberately skipped -- re-firing
---   every dynamic in the score while scrubbing is noise, not information.
---   `onSeek = false` declines even that and waits for the next real onset.
---
---   A WRAP is continuous playback that happened to cross the modulus: the tick
---   really did traverse (prevT, duration] and then [0, lt]. Treating it as a
---   seek drops both halves of that -- the tail of the cycle, and every POINT
---   sitting at the top of it, which for a looping score means the downbeat's
---   dynamics never fire again after the first pass. So a wrap instead flushes
---   the unreached tail and then restarts the forward window from the top,
---   which admits points like any other onset. Tail spans are admitted already
---   finished (`_expire`): their t1 lies beyond the wrap, so the ordinary
---   `lt >= t1` expiry can never reach them and they would sustain forever.
---
--- NOR IS BEING PARKED OUTSIDE THE SEQUENCE A SEEK
---
---   A tick whose cursor reads nil is the playhead parked OUTSIDE the sequence
---   -- before its first event, or a one-shot waiting to be armed. Nothing was
---   positioned and nothing was skipped, so the next real reading is continuous
---   play resuming from the top, NOT a jump. Conflating the two loses every
---   member that both started and ended between the two ticks: measured on the
---   real score (first event at 0.536) swept from 0 at a 3.0 tick, 4 of 77
---   voices vanished with neither a 1 nor a -1, which breaks the invariant.
---   So a nil reading sets `parked`, and the next reading runs the forward
---   window from index 1 -- ahead of the wrap branch too, since a parked
---   playhead has no unreached tail to flush and flushing one would fire every
---   span in the sequence at once.
---
---   What stays a seek: a genuine backward jump (`lt < prevT`), and the very
---   first tick of a fresh Voices, which may legitimately land mid-score and
---   should resume into the notes sounding there rather than replay the lot.
---
--- REACHING OTHER VOICES FROM INSIDE A HANDLER
---
---   `:at()` sweeps every live voice in one pass before assembling its result,
---   so within a tick every voice sounding at `t` already carries an exact
---   `phase`. What a handler processing ONE voice cannot do on its own is
---   reach the others -- `:live(pred)` is that reach: with no argument, the
---   internal `live` array itself (read-only, valid only until the next
---   `:at()`); with a predicate `(voiceRecord) -> boolean`, a filtered copy
---   into a reused scratch table that is deliberately NOT `self.result` --
---   the caller is typically mid-iteration over `self.result` when it asks.
---   Nothing is recomputed. A span that ends exactly on this tick has already
---   been swept out of `live` by the time a handler could ask, even though it
---   still appears once in `:at()`'s own return with state == -1.
---
---   `Voices.phaseAt(v, t)` is the other half: `v.phase` is only ever exact
---   for the tick `:at()` last read, but a voice found through `:live()` may
---   need its phase at a DIFFERENT time -- typically another voice's own
---   `t0`, since that voice's 1 fires on the tick at time `t` while it may
---   itself have begun earlier (`t0 <= t`). `phaseAt` mirrors `:at()`'s own
---   phase computation exactly, decoupled from the tick. At 60fps the two
---   differ by under a millisecond; on a coarse tick or a catch-up burst they
---   can differ by whole beats -- both readings are legitimate, they just
---   answer different questions ("where is this voice now" vs. "where was it
---   when that other voice began").
---
---   Neither function knows an exporter's field names (`instrument`, `type`,
---   `value`, ...) -- see THIS LAYER TAKES NO POSITION below. A predicate
---   like `liveFor(instrument, type)` belongs at the call site, not here.
---
--- THIS LAYER TAKES NO POSITION ON HOW A VOICE IS PERFORMED
---
---   Some events spawn and then update parameters as they sustain; others are a
---   single send with buffer envelopes performed entirely on the server. That
---   is a per-event decision, so it belongs to the caller's handler and not
---   here. A fire-and-forget voice simply ignores its 0 ticks and sends nothing
---   on -1; a sustaining one reads the 0 ticks it was already getting for free.
+--   Parked (the last cursor reading was nil: before the first event, or a
+--   one-shot not yet armed): everything sounding gets -1, and the next reading
+--   runs the forward window from index 1. Checked ahead of the wrap branch.
 --
 -- QUICK START
 --
@@ -133,64 +45,50 @@
 --
 --   -- in update():
 --   for _, v in ipairs(voices:at(cueTime)) do
---       if     v.state ==  1 then v.data.node = spawn(v.member, v.dur)
+--       if     v.state ==  1 then v.data.node = spawn(v.event, v.dur)
 --       elseif v.state == -1 then release(v.data.node)
---       else                      drive(v.member, v.phase) end
+--       else                      drive(v.event, v.phase) end
 --   end
 --
 --   The list is grouped -1, then 0, then 1, so a caller with a fixed voice
---   pool can free a slot and reuse it in one pass.
+--   pool can free a slot and reuse it in one pass. Whether a voice spawns and
+--   updates as it sustains, or is one send performed on the server, is the
+--   handler's choice: a fire-and-forget voice ignores its 0 ticks.
 --
 -- LIFETIME RULES, in the order tried (override wholesale with `span`)
 --
---   member.duration  a length in the sequence's own units -> [t0, t0+duration]
---   member.endTime   an ABSOLUTE end in those units       -> [t0, endTime]
---   neither          a point: dur == 0 (see the invariant above)
---
--- OPTIONS (:new / seq:voices)
---
---   members  string    key holding the member array on an event ("events")
---   duration string    key holding a member's own length ("duration")
---   endTime  string    key holding a member's absolute end ("endTime")
---   span     function  (member, t0, event) -> t0, t1. Full override; return
---                      nil to drop the member from the index entirely.
---   filter   function  (member, event) -> boolean. Cheaper way to drop members.
---   onSeek   bool      resume mid-note after a backward seek (default true)
---   catchUp  bool      fire spans the playhead has already passed (default
---                      true -- see the invariant above)
---   cursor   table     passed straight to seq:cursor{} -- loop, rate, offset,
---                      clip, oneshot, ... Time handling is the Cursor's job
---                      and is not restated here.
+--   event.duration  a length in the sequence's own units -> [t0, t0+duration]
+--   event.endTime   an ABSOLUTE end in those units       -> [t0, endTime]
+--   neither         a point: dur == 0
 
 ---@class VoicesOpts
----@field members? string  key holding the member array on an event (default "events")
----@field duration? string  key holding a member's own length (default "duration")
----@field endTime? string  key holding a member's absolute end (default "endTime")
----@field span? fun(member: table, t0: number, event: table): number?, number?  full lifetime override; return nil to drop the member
----@field filter? fun(member: table, event: table): boolean  false drops the member
+---@field events? string  key holding the event array on an onset (default "events")
+---@field duration? string  key holding an event's own length (default "duration")
+---@field endTime? string  key holding an event's absolute end (default "endTime")
+---@field span? fun(event: table, t0: number, onset: table): number?, number?  full lifetime override; return nil to drop the event from the index
+---@field filter? fun(event: table, onset: table): boolean  false drops the event (cheaper than `span`)
 ---@field onSeek? boolean  resume mid-note after a backward seek (default true)
----@field catchUp? boolean  fire spans the playhead has already passed (default true)
----@field cursor? table  passed to seq:cursor{} (loop, rate, offset, clip, oneshot, ...)
---- One sounding member, as returned by :at / :live / :allOff.
+---@field catchUp? boolean  fire spans the playhead has already passed (default true; false drops them, see THE INVARIANT)
+---@field cursor? table  passed straight to seq:cursor{} (loop, rate, offset, clip, oneshot, ...); time handling is the Cursor's job
+--- One sounding event, as returned by :at / :live / :allOff.
 ---@class VoiceRecord
----@field key string  "<evIdx>:<memIdx>"
----@field member table  live reference into the sequence
----@field event table  the simultaneity it came from
+---@field key string  "<onset index>:<index>", unique within this Voices
+---@field event table  live reference into the sequence
+---@field onset table  the sequence event (the time group) it came from
 ---@field t0 number  absolute span start, sequence units
 ---@field t1 number  absolute span end
----@field dur number  t1 - t0; 0 for a point member
----@field evIdx integer
----@field memIdx integer
+---@field dur number  t1 - t0; 0 for a point event
+---@field index integer  1-based position of this event within its onset (`v.onset`)
 ---@field state 1|0|-1  new | sustaining | ended
----@field phase number  0..1 within this voice's own span
+---@field phase number  0..1 within this voice's own span, not the Cursor's segment; not forced to 0 on the 1 (a voice resumed mid-note by a seek reports where it is)
 ---@field age number  t - t0, unclamped
----@field data table  caller's stash, kept until the voice's -1
+---@field data table  caller's stash (node ids, prebuilt Lookups): made at 1, handed back untouched every tick, dropped after -1
 ---@class Voices
 ---@field seq Sequencer
 ---@field cursor table  the underlying Cursor
 ---@field spans table[]  span index, sorted by onset
 ---@field result VoiceRecord[]  reused array returned by :at
----@field keys {members: string, duration: string, endTime: string}
+---@field keys {events: string, duration: string, endTime: string}
 ---@field spanFn? function
 ---@field filter? function
 ---@field onSeek boolean
@@ -213,10 +111,10 @@ Voices.END     = -1
 
 --- Default lifetime rule. See LIFETIME RULES above.
 ---@return number t0, number t1
-local function defaultSpan(member, t0, keys)
-    local d = member[keys.duration]
+local function defaultSpan(event, t0, keys)
+    local d = event[keys.duration]
     if type(d) == "number" then return t0, t0 + d end
-    local e = member[keys.endTime]
+    local e = event[keys.endTime]
     if type(e) == "number" then return t0, e end
     return t0, t0
 end
@@ -234,14 +132,14 @@ end
 
 --- Builds the span index over a sequence.
 ---@param seq Sequencer
----@param opts? VoicesOpts  field names to read from the sequence (`members` defaults to "events", `duration` to "duration")
+---@param opts? VoicesOpts  field names to read from the sequence
 ---@return Voices
 function Voices:new(seq, opts)
     opts = opts or {}
     local v = setmetatable({
         seq    = seq,
         keys   = {
-            members  = opts.members  or "events",
+            events   = opts.events   or "events",
             duration = opts.duration or "duration",
             endTime  = opts.endTime  or "endTime",
         },
@@ -263,7 +161,7 @@ function Voices:new(seq, opts)
         _live  = {},   -- voices being tracked, admission-ordered
         scan   = 1,
         prevT  = nil,
-        parked = false,  -- last reading was nil; see NOR IS BEING PARKED ...
+        parked = false,  -- last reading was nil; see WRAP, SEEK, PARKED
         t      = 0,
         wrapped = false,
     }, Voices)
@@ -280,25 +178,25 @@ function Voices:build()
 
     for i = 1, #seq.sortedTimes do
         local t0 = seq.sortedTimes[i]
-        local event = seq.times[t0]
-        local members = event and event[keys.members]
+        local onset = seq.times[t0]
+        local events = onset and onset[keys.events]
 
-        -- An event with no member array is treated as one member: a sequence
+        -- An onset with no event array is treated as one event: a sequence
         -- from fromSteps or built by hand is a flat event per time and should
         -- get lifetimes too, rather than silently indexing nothing.
-        if type(members) ~= "table" or #members == 0 then members = { event } end
+        if type(events) ~= "table" or #events == 0 then events = { onset } end
 
-        for j = 1, #members do
-            local m = members[j]
-            if type(m) == "table" and (self.filter == nil or self.filter(m, event)) then
+        for j = 1, #events do
+            local ev = events[j]
+            if type(ev) == "table" and (self.filter == nil or self.filter(ev, onset)) then
                 local a, b
-                if self.spanFn then a, b = self.spanFn(m, t0, event)
-                else                a, b = defaultSpan(m, t0, keys) end
+                if self.spanFn then a, b = self.spanFn(ev, t0, onset)
+                else                a, b = defaultSpan(ev, t0, keys) end
                 if a ~= nil then
                     if b == nil or b < a then b = a end
                     spans[#spans + 1] = {
-                        t0 = a, t1 = b, member = m, event = event,
-                        evIdx = i, memIdx = j, key = i .. ":" .. j,
+                        t0 = a, t1 = b, event = ev, onset = onset,
+                        index = j, key = i .. ":" .. j,
                     }
                 end
             end
@@ -349,12 +247,12 @@ end
 
 --- Internal: admits span `s` at local time `t`. `expire` marks a voice whose
 --- span the playhead has already left in a way `lt >= t1` cannot detect --
---- the wrap tail; see WRAP IS NOT A SEEK.
+--- the wrap tail; see WRAP, SEEK, PARKED.
 local function admit(self, s, t, expire)
     local rec = {
-        key = s.key, member = s.member, event = s.event,
+        key = s.key, event = s.event, onset = s.onset,
         t0 = s.t0, t1 = s.t1, dur = s.t1 - s.t0,
-        evIdx = s.evIdx, memIdx = s.memIdx,
+        index = s.index,
         state = Voices.NEW,
         phase = 0, age = t - s.t0,
         _new = true,               -- admitted on THIS tick; see the sweep
@@ -385,11 +283,10 @@ end
 --- Phase 0..1 within a voice's OWN span, at an arbitrary absolute time --
 --- not necessarily the tick :at() last read. Mirrors :at()'s own sweep
 --- exactly: `(t - v.t0) / v.dur`, clamped to [0, 1], and 0 when `v.dur == 0`
---- (a point member). `v.phase` (set by :at()) answers "where is this voice
---- NOW"; `Voices.phaseAt(v, someOtherT)` answers "where WAS/WILL it be at
---- someOtherT" -- typically another voice's own `t0`, since a voice's 1
---- fires on the tick at time `t` while the voice itself may have begun at or
---- before it. See REACHING OTHER VOICES in the module header.
+--- (a point event). `v.phase` (set by :at()) is where the voice is NOW;
+--- `phaseAt(v, t)` is where it was or will be at `t`, typically another
+--- voice's own `t0`. At 60fps the two differ by under a millisecond; on a
+--- coarse tick or a catch-up burst, by whole beats.
 ---@param v VoiceRecord (from :at, :live, or :allOff)
 ---@param t number an absolute time in the sequence's own units
 ---@return number phase # 0..1, clamped
@@ -406,27 +303,11 @@ end
 --- outside the sequence still has to report the voices it ends, and a caller
 --- handed nil there would leak every sounding node.
 ---
---- A voice record:
----   state   1 new | 0 sustaining | -1 ended (see THE INVARIANT above)
----   member  the member table, a live reference into the sequence
----   event   the simultaneity it came from
----   t0/t1   absolute span in the sequence's own time units
----   dur     t1 - t0. 0 for a point member
----   phase   0..1 within this voice's OWN span -- not the Cursor's segment.
----           NOT forced to 0 on the 1: a voice resumed mid-note by a seek
----           reports where it actually is, which is the whole point of
----           resuming there. An ordinary onset reports \~0 by itself.
----   age     t - t0, unclamped
----   evIdx   1-based index of the event; memIdx, its index within that event
----   data    an empty table made at 1, handed back untouched every tick, and
----           dropped after -1. Stash node ids and prebuilt Lookups here.
----
 --- Grouped -1, then 0, then 1, so a fixed voice pool can free and reuse in one
 --- pass. `voices.t` and `voices.wrapped` carry the tick's own time and wrap.
 ---
---- To read a voice OTHER than the one a handler is currently processing, see
---- `:live(pred)` below; to read that voice's phase at a time other than this
---- tick's, see `Voices.phaseAt(v, t)` just above.
+--- Record fields: see VoiceRecord. `:at()` sweeps every live voice before
+--- assembling its result, so each carries an exact `phase` for this tick.
 ---@param t number  time on the sequence's timeline (SvgScore passes beats)
 ---@return VoiceRecord[]
 function Voices:at(t)
@@ -529,24 +410,14 @@ function Voices:at(t)
     return out
 end
 
---- The voices sounding as of the tick :at() just read -- how a handler
---- processing one voice reaches another. See REACHING OTHER VOICES in the
---- module header.
----
---- With no predicate, returns the internal `live` array itself: READ-ONLY,
---- and valid only until the next :at() call. With a predicate
---- `(voiceRecord) -> boolean`, returns a filtered copy built into a reused
---- scratch table (`self.liveResult`) that is deliberately NOT `self.result`
---- -- the caller is typically mid-iteration over `self.result` (from :at())
---- when it asks, and reusing that table would corrupt the loop. Nothing is
---- recomputed: every record's `phase`/`age` is already exact for this tick.
----
---- A span that ends exactly on this tick has already been swept out of
---- `live` (see THE INVARIANT above) and so is NOT included here, even
---- though it still appears once in :at()'s own return array with state == -1.
----
---- No `liveFor(instrument, type)` convenience is offered: field names belong
---- to the exporter, not this module -- write the predicate at the call site.
+--- The voices sounding as of the tick :at() just read, for a handler that
+--- needs to reach a voice other than the one it is processing. With no
+--- predicate, the internal `live` array itself: read-only, valid until the next
+--- :at(). With `pred(voiceRecord) -> boolean`, a filtered copy in a scratch
+--- table that is not `self.result` (the caller is usually mid-iteration over
+--- that). A span ending exactly on this tick is already swept out, though it
+--- still appears once in :at()'s return with state == -1. Field names belong to
+--- the exporter, so write the predicate at the call site.
 ---@param pred? fun(v: VoiceRecord): boolean
 ---@return VoiceRecord[]
 function Voices:live(pred)

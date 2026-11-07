@@ -43,6 +43,7 @@ package.path = this_dir .. "../../?.lua;" .. this_dir .. "../?.lua;" .. package.
 
 local Sequencer = require("lib.Sequencer")
 local easing = require("lib.easing")
+local PhraseLang = require("lib.PhraseLang")
 local lib_table = require("lib.table")
 
 local M = {}
@@ -379,7 +380,7 @@ end
 
 
 -- ==========================================================================
--- 4. PHRASE LANGUAGE
+-- 4. PHRASE LANGUAGE (lib.PhraseLang)
 --
 -- A phrase string is read by phase or index, and each character maps to a
 -- function generating an event. Pure module functions -- no sequence involved.
@@ -395,7 +396,7 @@ function M.phrase_language()
     local phrase = "x..o.x.o"
 
     for step = 0, 7 do
-        local r = Sequencer.phraseLangLookupIDX(step + 1, phrase, lang)
+        local r = PhraseLang.atIndex(step + 1, phrase, lang)
         print(string.format("[phrase] step=%d char=%s hit=%s amp=%s",
             step, r.char, tostring(r.event.hit), fmt(r.event.amp)))
     end
@@ -521,12 +522,12 @@ end
 -- 6. VOICES (note-on / sustain / note-off)
 --
 -- A Sequencer is data and a Cursor is a playhead over it; lib.Voices is a
--- third thing -- the set of members currently SOUNDING. Reach it the way you
+-- third thing -- the set of events currently SOUNDING. Reach it the way you
 -- reach a cursor:  seq:voices{ cursor = { loop = true } }
 --
 -- :at(t) always returns an array (never nil) of voice records:
 --   state  1 new | 0 sustaining | -1 ended
---   member the member table; event, t0/t1, dur, phase, age, evIdx/memIdx
+--   event  the event table; onset, t0/t1, dur, phase, age, index
 --   data   an empty table made at the 1, handed back untouched on every tick,
 --          and dropped after the -1 -- stash node ids and prebuilt Lookups here
 --
@@ -536,10 +537,10 @@ end
 -- one pass. See lib/Voices.lua's header for the wrap/seek/parked rules.
 -- ==========================================================================
 
--- Why `changed` is not a note-off. An event is a SIMULTANEITY whose members
--- carry their own durations, independent of the gap to the next event -- so
--- notes overlap, and the next event arriving says nothing about the previous
--- one ending. Voices reports each member's own lifetime instead.
+-- Why `changed` is not a note-off. An onset's events carry their own
+-- durations, independent of the gap to the next onset -- so notes overlap, and
+-- the next onset arriving says nothing about the previous note ending. Voices
+-- reports each event's own lifetime instead.
 
 function M.voices_lifetimes()
     local seq = Sequencer:new{ times = {
@@ -554,7 +555,7 @@ function M.voices_lifetimes()
     for t = 0, 1.2, 0.15 do
         local line = {}
         for _, v in ipairs(voices:at(t)) do
-            local what = v.member.note or ("dyn:" .. tostring(v.member.dynamic))
+            local what = v.event.note or ("dyn:" .. tostring(v.event.dynamic))
             line[#line + 1] = string.format("%s %s(%.2f)", label[v.state], tostring(what), v.phase)
         end
         print(string.format("[voices] t=%.2f  %s", t, table.concat(line, "  ")))
@@ -582,7 +583,7 @@ function M.voices_pool()
             if v.state == 1 then
                 v.data.node = nextId; nextId = nextId + 1
                 print(string.format("[pool] t=%.2f spawn node=%d note=%d dur=%.2f",
-                    t, v.data.node, v.member.note, v.dur))
+                    t, v.data.node, v.event.note, v.dur))
             elseif v.state == -1 then
                 freed = freed + 1
                 print(string.format("[pool] t=%.2f free  node=%d", t, v.data.node))

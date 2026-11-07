@@ -1,7 +1,7 @@
 -- File: lua-lib/lib/SvgScore.lua
 --
 -- From a drawn score (an svg-parse-to-data export) to synth parameters.
--- The layer between lib/Voices.lua and lib/sc.lua: Voices says which members
+-- The layer between lib/Voices.lua and lib/sc.lua: Voices says which events
 -- are sounding right now, sc_lib says how to spawn and drive a synth; this
 -- resolves the score's differently-scoped sources -- a dynamic that stays in
 -- force, a hairpin that crosses several notes, a curve drawn over a whole
@@ -44,28 +44,28 @@
 --   semitone over one step, F->G two), so it cannot be applied to the bezier's
 --   control points without bending the curve.
 --
---   A `curve` member on a voice that also has notes is CONTEXT for them: it
---   is sliced over each note's span under its drawn name, `r.curves.<name>`
---   -- which synth arg that drives, and at what range, is the instrument's
---   line, not the library's. A curve on a voice with NO notes is a sound of
---   its own, spawned over the stave's span, role "standalone". `xy` curves
---   have no readout yet and are skipped in both roles, loudly.
+--   A `curve` event on a voice that also has notes is CONTEXT for them: its
+--   window over each note's span is `r.curves.<name>` -- which synth arg that
+--   drives, and at what range, is the instrument's line, not the library's. A
+--   curve on a voice with NO notes is a sound of its own, spawned over the
+--   stave's span, role "standalone" (`SvgScore:curveRole(inst)` says which).
+--   `xy` curves have no readout yet and are skipped in both roles, loudly.
 --
 -- SLICING
 --
---   The expression BPF is linear, so a note's slice is EXACT: its two
---   endpoints plus every knot strictly inside. A drawn curve is bezier and
---   server holds the curve's exact Bezier packing (`lookup.buffer`), so a
---   curve is not sliced: `curveWindow` names that buffer and the phase
---   window the note covers. A slice that is flat within epsilon becomes a
---   scalar param. (`curveSamples`, default 16, now only samples a gliss.)
+--   The expression BPF is linear, so a note's slice is exact: its two
+--   endpoints plus every knot strictly inside. A slice that is flat within
+--   epsilon becomes a scalar param. A drawn curve is not sliced: `curveWindow`
+--   names its server Bezier buffer (`lookup.buffer`) and the phase window the
+--   note covers. `curveSamples` (default 16) is the number of intervals
+--   sampled for a gliss.
 --
 -- HANDLERS
 --
 --   Every ORCH entry is a plain instrument definition: `dyn` (required),
 --   `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
 --   `(v, r, tick)` -- `v` the Voices record, `r` what the player resolved at
---   the member's onset (`inst`, `orch`, `member`, `role`, `midi`, `pitch`,
+--   the event's onset (`inst`, `orch`, `event`, `role`, `midi`, `pitch`,
 --   `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
 --   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
 --   the entry is what makes that instrument's voices PERSISTENT: the player
@@ -75,6 +75,13 @@
 --
 --   `dynamic`, `hairpin`, `slur`, `rest` and a context `curve` never reach an
 --   instrument; they are consumed at load or carry no sound of their own.
+--
+-- TRACE (`trace = true`)
+--
+--   One line per `on` and per `off` (including `player:stop`), never `hold`:
+--     <score time> on  <inst> note midi=64 dur=0.500s key=.. | expr .. | pitch .. | <curve> ..
+--     <score time> off <inst> note midi=64 key=..
+--   `r.trace` is `{ expr = desc, pitch = desc|nil (a gliss only), curves = { [name] = desc } }`.
 
 local Sequencer = require("lib.Sequencer")
 local Lookup    = Sequencer.Lookup
@@ -88,14 +95,9 @@ local STEP = 1e-6 -- beats: how far before a knot the pre-step level is read
 
 -- printc is an engine global; headless runs (drive.lua, the luajit test)
 -- may not define it.
-local function warn(msg)
+local function log(color, msg)
     local pc = rawget(_G, "printc")
-    if pc then pc("yellow", "[SvgScore] " .. msg) else print("[SvgScore] " .. msg) end
-end
-
-local function say(msg)
-    local pc = rawget(_G, "printc")
-    if pc then pc("cyan", "[SvgScore] " .. msg) else print("[SvgScore] " .. msg) end
+    if pc then pc(color, "[SvgScore] " .. msg) else print("[SvgScore] " .. msg) end
 end
 
 local function lerp(a, b, t) return a + (b - a) * t end
@@ -105,10 +107,10 @@ local function lerp(a, b, t) return a + (b - a) * t end
 -- ---------------------------------------------------------------------------
 
 --- Wraps an already-loaded stream. `info.bpm` (or `info.tempo.bpm`, the
---- shape of the score file's `info`) is the page tempo; `orch` may be given here or later
---- through :player{} / :resolve().
+--- shape of the score file's `info`) is the page tempo. `orch` is given
+--- through :player{} or :resolve().
 ---@param stream table the flat time-ordered export
----@param info table { bpm = , orch = }
+---@param info table { bpm = }
 ---@return table SvgScore
 function SvgScore.new(stream, info)
     info = info or {}
@@ -121,10 +123,10 @@ function SvgScore.new(stream, info)
         bpm = bpm,
         -- expr[inst] = { breakpoints = {{t=, value=, y=}}, ramps = {{t0=, t1=, from=, to=, y0=, y1=}} }
         expr = {},
-        contextCurves = {},    -- [inst][name] = { { t0=, duration=, lk= }, ... } by t0
-        standaloneCurves = {}, -- [inst][name] = { { t0=, duration=, lk=, buffer= }, ... } by t0
-        contextLines = {},     -- [inst][name] = { { buffer=, t0=, duration=, entries= }, ... } by t0
-        standaloneLines = {},  -- same, for standaloneCurves
+        -- curves[inst][name] = lines by t0. A line is every stave entry sharing one
+        -- server buffer: { buffer=, t0=, duration=, entries = { {t0=, duration=, lookup=, lk=?}, ... } }.
+        -- `lk` is the entry's Lookup, built on first read by :curve().
+        curves = {},
         notesByInstrument = {},
         instruments = {},      -- every instrument that appears, in first-seen order
         orch = nil,
@@ -132,7 +134,6 @@ function SvgScore.new(stream, info)
         resolved = false,
     }, SvgScore)
     self:scan()
-    if info.orch then self:resolve(info.orch) end
     return self
 end
 
@@ -148,7 +149,7 @@ end
 ---   SvgScore.load("exported-score-sequence", { score = "exported-score" })
 ---   SvgScore.load("exported-score-sequence", { bpm = 50 })
 ---@param name string module name of the sequence export, without ".lua"
----@param info? table { score = module name, bpm = , orch = }; a stated bpm
+---@param info? table { score = module name, bpm = }; a stated bpm
 ---  wins over the score's tempo, and one of the two is required
 ---@return table SvgScore
 function SvgScore.load(name, info)
@@ -187,60 +188,58 @@ local function seen(self, inst)
 end
 
 function SvgScore:scan()
-    -- Pass A: which instruments carry notes at all. A curve's classification
-    -- depends on it, and a curve can sit earlier than the note that marks it.
+    -- Pass A: which instruments carry notes at all (:curveRole reads it).
     for _, group in ipairs(self.stream) do
-        for _, m in ipairs(group.events) do
-            seen(self, m.instrument)
-            if m.type == "note" then self.notesByInstrument[m.instrument] = true end
+        for _, ev in ipairs(group.events) do
+            seen(self, ev.instrument)
+            if ev.type == "note" then self.notesByInstrument[ev.instrument] = true end
         end
     end
 
+    local raw = {} -- [inst][name] = { { t0=, duration=, lookup=, buffer= }, ... }
+
     -- Pass B: expression breakpoints and ramps (values still the authored
     -- strings; :resolve() maps them through each instrument's dyn), and
-    -- curve classification.
+    -- the curve staves.
     for _, group in ipairs(self.stream) do
         local t = group.time
-        for _, m in ipairs(group.events) do
-            if m.type == "dynamic" then
-                local e = ensureExpr(self, m.instrument)
-                e.breakpoints[#e.breakpoints + 1] = { t = t, value = m.value }
-            elseif m.type == "hairpin" then
+        for _, ev in ipairs(group.events) do
+            if ev.type == "dynamic" then
+                local e = ensureExpr(self, ev.instrument)
+                e.breakpoints[#e.breakpoints + 1] = { t = t, value = ev.value }
+            elseif ev.type == "hairpin" then
                 -- The drawn tip is the arrival; a written hairpin has none and
                 -- ends at its `toTime`, the only end the marking has.
-                local t1 = m.endTime or m.toTime
+                local t1 = ev.endTime or ev.toTime
                 if t1 == nil then
-                    warn(("hairpin on %s at %.3f has neither endTime nor toTime -- ignored"):format(
-                        tostring(m.instrument), t))
+                    log("yellow", ("hairpin on %s at %.3f has neither endTime nor toTime -- ignored"):format(
+                        tostring(ev.instrument), t))
                 else
-                    local e = ensureExpr(self, m.instrument)
-                    e.ramps[#e.ramps + 1] = { t0 = t, t1 = t1, from = m.from, to = m.to }
+                    local e = ensureExpr(self, ev.instrument)
+                    e.ramps[#e.ramps + 1] = { t0 = t, t1 = t1, from = ev.from, to = ev.to }
                 end
-            elseif m.type == "curve" then
-                local mode = m.lookup and m.lookup.path_mode
+            elseif ev.type == "curve" then
+                local mode = ev.lookup and ev.lookup.path_mode
                 if mode == "xy" then
-                    warn(("curve %s %s at %.3f is xy -- skipped, no 2D readout yet"):format(
-                        tostring(m.instrument), tostring(m.name), t))
+                    log("yellow", ("curve %s %s at %.3f is xy -- skipped, no 2D readout yet"):format(
+                        tostring(ev.instrument), tostring(ev.name), t))
                 else
-                    local buffer = m.lookup and m.lookup.buffer
+                    local buffer = ev.lookup and ev.lookup.buffer
                     if buffer == nil then
                         error(("[SvgScore] curve %s on %s (stave at %.3f) has no lookup.buffer -- "
                                .. "stale export; re-export with svg-parse-to-data (export_all)"):format(
-                            tostring(m.name), tostring(m.instrument), t), 0)
+                            tostring(ev.name), tostring(ev.instrument), t), 0)
                     end
-                    local entry = { t0 = t, duration = m.duration or 0, lk = Lookup:new(m.lookup),
-                                    buffer = buffer }
-                    local bucket = self.notesByInstrument[m.instrument] and self.contextCurves
-                                                                          or self.standaloneCurves
                     -- A LIST per name, not one entry: a multi-page score draws
                     -- the same stave (`breath`, `env`) once per page, and the
                     -- last one overwriting the rest read page 1 as "off the
                     -- stave" -> nil. Which instance a reading takes is
-                    -- decided by time in findCurve.
-                    bucket[m.instrument] = bucket[m.instrument] or {}
-                    local list = bucket[m.instrument][m.name] or {}
-                    list[#list + 1] = entry
-                    bucket[m.instrument][m.name] = list
+                    -- decided by time.
+                    raw[ev.instrument] = raw[ev.instrument] or {}
+                    local list = raw[ev.instrument][ev.name] or {}
+                    list[#list + 1] = { t0 = t, duration = ev.duration or 0, lookup = ev.lookup,
+                                        buffer = buffer }
+                    raw[ev.instrument][ev.name] = list
                 end
             end
         end
@@ -250,38 +249,46 @@ function SvgScore:scan()
         table.sort(e.breakpoints, function(a, b) return a.t < b.t end)
         table.sort(e.ramps, function(a, b) return a.t0 < b.t0 end)
     end
-    for _, bucket in ipairs({ self.contextCurves, self.standaloneCurves }) do
-        for _, byName in pairs(bucket) do
-            for _, list in pairs(byName) do
-                table.sort(list, function(a, b) return a.t0 < b.t0 end)
-            end
-        end
-    end
-    -- A LINE is every stave entry sharing one server buffer: a curve that
+    -- A line is every stave entry sharing one server buffer: a curve that
     -- continues across a system break is one Bezier packing, so one window.
-    local function buildLines(bucket, out)
-        for inst, byName in pairs(bucket) do
-            out[inst] = {}
-            for name, list in pairs(byName) do
-                local byBuf, lines = {}, {}
-                for _, e in ipairs(list) do
-                    local ln = byBuf[e.buffer]
-                    if not ln then
-                        ln = { buffer = e.buffer, t0 = e.t0, duration = 0, entries = {} }
-                        byBuf[e.buffer] = ln
-                        lines[#lines + 1] = ln
-                    end
-                    ln.t0 = math.min(ln.t0, e.t0)
-                    ln.duration = ln.duration + e.duration
-                    ln.entries[#ln.entries + 1] = e
+    for inst, byName in pairs(raw) do
+        self.curves[inst] = {}
+        for name, list in pairs(byName) do
+            table.sort(list, function(a, b) return a.t0 < b.t0 end)
+            local byBuf, lines = {}, {}
+            for _, e in ipairs(list) do
+                local ln = byBuf[e.buffer]
+                if not ln then
+                    ln = { buffer = e.buffer, t0 = e.t0, duration = 0, entries = {} }
+                    byBuf[e.buffer] = ln
+                    lines[#lines + 1] = ln
                 end
-                table.sort(lines, function(a, b) return a.t0 < b.t0 end)
-                out[inst][name] = lines
+                ln.t0 = math.min(ln.t0, e.t0)
+                ln.duration = ln.duration + e.duration
+                ln.entries[#ln.entries + 1] = { t0 = e.t0, duration = e.duration, lookup = e.lookup }
             end
+            table.sort(lines, function(a, b) return a.t0 < b.t0 end)
+            self.curves[inst][name] = lines
         end
     end
-    buildLines(self.contextCurves, self.contextLines)
-    buildLines(self.standaloneCurves, self.standaloneLines)
+end
+
+--- Whether the curves of `inst` are context for its notes or a sound of their own.
+---@param inst string
+---@return "context"|"standalone"
+function SvgScore:curveRole(inst)
+    return self.notesByInstrument[inst] and "context" or "standalone"
+end
+
+--- The HOLD reading: the last breakpoint at or before beat t, ramps ignored,
+--- else dyn.mf (0.5 with no orch entry). A ramp's missing endpoint falls back
+--- to this; using the full level there would have the endpoint depend on itself.
+local function heldLevel(self, inst, bps, t)
+    local y
+    for _, b in ipairs(bps) do
+        if b.t <= t + EPS then if b.y ~= nil then y = b.y end else break end
+    end
+    return y or self.defaultLevel[inst] or 0.5
 end
 
 --- Maps each instrument's authored dynamic strings through its own
@@ -294,24 +301,13 @@ function SvgScore:resolve(orch)
     if orch == nil then error("[SvgScore] resolve needs an orch table", 2) end
     self.orch = orch
 
-    -- The plain HOLD reading: the last breakpoint at or before t, ramps
-    -- ignored. A ramp's missing endpoint falls back to this; using the full
-    -- level() there would have the endpoint depend on itself.
-    local function holdLevel(inst, bps, t)
-        local y
-        for _, b in ipairs(bps) do
-            if b.t <= t + EPS then if b.y ~= nil then y = b.y end else break end
-        end
-        return y or self.defaultLevel[inst] or 0.5
-    end
-
     -- An instrument with no orch entry keeps y = nil on its breakpoints, and
     -- every reader falls back to 0.5.
     for inst, e in pairs(self.expr) do
         local dyn = orch[inst] and orch[inst].dyn
         if dyn ~= nil then
             if dyn.mf == nil then
-                warn(("%s: dyn has no `mf`; a note under nothing authored reads 0.5"):format(inst))
+                log("yellow", ("%s: dyn has no `mf`; a note under nothing authored reads 0.5"):format(inst))
             end
             self.defaultLevel[inst] = dyn.mf or 0.5
 
@@ -321,21 +317,21 @@ function SvgScore:resolve(orch)
                 if b.value ~= nil then
                     b.y = dyn[b.value]
                     if b.y == nil then
-                        warn(("dynamic '%s' (%s at %.3f) not in dyn -- ignored"):format(
+                        log("yellow", ("dynamic '%s' (%s at %.3f) not in dyn -- ignored"):format(
                             tostring(b.value), inst, b.t))
                     end
                     authored[#authored + 1] = b -- a nil y is skipped by every reader
                 end
             end
             for _, r in ipairs(e.ramps) do
-                r.y0 = (r.from and dyn[r.from]) or holdLevel(inst, authored, r.t0)
-                r.y1 = (r.to and dyn[r.to]) or holdLevel(inst, authored, r.t1)
+                r.y0 = (r.from and dyn[r.from]) or heldLevel(self, inst, authored, r.t0)
+                r.y1 = (r.to and dyn[r.to]) or heldLevel(self, inst, authored, r.t1)
                 if r.from and dyn[r.from] == nil then
-                    warn(("hairpin from '%s' (%s at %.3f) not in dyn -- using the held level"):format(
+                    log("yellow", ("hairpin from '%s' (%s at %.3f) not in dyn -- using the held level"):format(
                         r.from, inst, r.t0))
                 end
                 if r.to and dyn[r.to] == nil then
-                    warn(("hairpin to '%s' (%s at %.3f) not in dyn -- using the held level"):format(
+                    log("yellow", ("hairpin to '%s' (%s at %.3f) not in dyn -- using the held level"):format(
                         r.to, inst, r.t0))
                 end
             end
@@ -361,6 +357,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function toBeat(self, s) return s * self.bpm / 60 end
+local function toSec(self, beat) return beat * 60 / self.bpm end
 
 --- The expression level of `inst` at beat `t`: a covering ramp, else the last
 --- breakpoint at or before t, else dyn.mf (or 0.5 with no orch entry).
@@ -374,11 +371,7 @@ local function expressionAtBeat(self, inst, t)
             return r.y0
         end
     end
-    local y
-    for _, b in ipairs(e.breakpoints) do
-        if b.t <= t + EPS then if b.y ~= nil then y = b.y end else break end
-    end
-    return y or self.defaultLevel[inst] or 0.5
+    return heldLevel(self, inst, e.breakpoints, t)
 end
 
 --- The expression level of `inst` at score second `t`.
@@ -390,9 +383,8 @@ function SvgScore:expression(inst, t)
     return expressionAtBeat(self, inst, toBeat(self, t))
 end
 
---- The instance of curve `name` on `inst` whose stave overlaps beats
---- [bt0, bt1] (a point when bt1 == bt0), or nil. Instances are sorted by
---- t0, so where two overlap the earlier one is read.
+--- The line of `lines` (sorted by t0) overlapping beats [bt0, bt1] (a point
+--- when bt1 == bt0), or nil. Where two overlap the earlier one is read.
 local function pickInstance(list, bt0, bt1)
     if not list then return nil end
     for _, c in ipairs(list) do
@@ -403,37 +395,48 @@ local function pickInstance(list, bt0, bt1)
     return nil
 end
 
-local function findCurve(self, inst, name, bt0, bt1)
-    local c = pickInstance(self.contextCurves[inst] and self.contextCurves[inst][name], bt0, bt1)
-    if c then return c, "context" end
-    c = pickInstance(self.standaloneCurves[inst] and self.standaloneCurves[inst][name], bt0, bt1)
-    if c then return c, "standalone" end
-    return nil
+--- The entry (stave) of curve `name` on `inst` covering beat `bt`, or nil.
+--- Where two overlap the earlier one is read.
+local function findEntry(self, inst, name, bt)
+    local lines = self.curves[inst] and self.curves[inst][name]
+    local best
+    for _, ln in ipairs(lines or {}) do
+        for _, e in ipairs(ln.entries) do
+            if e.duration > 0 and bt >= e.t0 - EPS and bt <= e.t0 + e.duration + EPS
+                and (best == nil or e.t0 < best.t0) then
+                best = e
+            end
+        end
+    end
+    return best
 end
 
 --- The drawn curve `name` on `inst` read at score second `t`, or nil outside
---- its stave (no clamped edge value pretending to be a reading).
+--- its stave (no clamped edge value pretending to be a reading). Reads the
+--- stave covering `t`, at the phase within that stave; its Lookup is built on
+--- first read.
 ---@param inst string
 ---@param name string the curve's exported name
 ---@param t number score seconds
 ---@return number|nil
 function SvgScore:curve(inst, name, t)
     local beat = toBeat(self, t)
-    local c = findCurve(self, inst, name, beat, beat)
-    if not c then return nil end
-    local phase = (beat - c.t0) / c.duration
+    local e = findEntry(self, inst, name, beat)
+    if not e then return nil end
+    local phase = (beat - e.t0) / e.duration
     if phase < 0 then phase = 0 elseif phase > 1 then phase = 1 end
-    return c.lk:at(phase).y
+    e.lk = e.lk or Lookup:new(e.lookup)
+    return e.lk:at(phase).y
 end
 
 --- EXACT slice of the expression BPF over score seconds [t0, t1]: the
 --- endpoints plus every knot strictly inside, at their true phases. Flat
---- within epsilon -> a scalar param. Returns the param and a one-line trace
---- of what it holds.
+--- within epsilon -> a scalar param. Returns the param and a short
+--- description of what it holds.
 ---@param inst string
 ---@param t0 number score seconds
 ---@param t1 number score seconds
----@return table sc_lib.phrase, string trace
+---@return table sc_lib.phrase, string desc
 function SvgScore:sliceExpression(inst, t0, t1)
     assertResolved(self, "sliceExpression")
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
@@ -481,10 +484,10 @@ function SvgScore:sliceExpression(inst, t0, t1)
         if y > ymax then ymax = y end
     end
     if (ymax - ymin) < 1e-6 then
-        return sc_lib.phrase(ys[1]), ("expr %.2f (flat)"):format(ys[1])
+        return sc_lib.phrase(ys[1]), ("%.2f (flat)"):format(ys[1])
     end
     return sc_lib.phrase({ x = xs, y = ys }),
-           ("expr %.2f..%.2f (%d pts)"):format(ymin, ymax, #ys)
+           ("%.2f..%.2f (%d pts)"):format(ymin, ymax, #ys)
 end
 
 --- The phase window of curve `name` that the note span [t0, t1] (score
@@ -496,15 +499,14 @@ end
 ---@param name string  the curve's exported name
 ---@param t0 number score seconds
 ---@param t1 number score seconds
----@return table|nil sc_lib.phrase, string|nil trace
+---@return table|nil sc_lib.phrase, string|nil desc
 function SvgScore:curveWindow(inst, name, t0, t1)
     local bt0, bt1 = toBeat(self, t0), toBeat(self, t1)
-    local ln = pickInstance(self.contextLines[inst] and self.contextLines[inst][name], bt0, bt1)
-        or pickInstance(self.standaloneLines[inst] and self.standaloneLines[inst][name], bt0, bt1)
+    local ln = pickInstance(self.curves[inst] and self.curves[inst][name], bt0, bt1)
     if not ln then return nil end
     local p0, p1 = (bt0 - ln.t0) / ln.duration, (bt1 - ln.t0) / ln.duration
     return sc_lib.phrase{ bezier = ln.buffer, window = { p0, p1 } },
-           ("curve %s %s [%.3f..%.3f]"):format(name, ln.buffer, p0, p1)
+           ("%s [%.3f..%.3f]"):format(ln.buffer, p0, p1)
 end
 
 --- Piecewise-linear read of a `{ x =, y = }` ladder at `x`, clamped at
@@ -528,13 +530,13 @@ end
 --- SAMPLED at `samples` intervals, each sample's steps taken through the
 --- ladder to semitones from `midi`. A gliss on an unpitched note (no
 --- ladder) is a duration only and reads flat.
----@param m table note member
+---@param ev table note event
 ---@param samples number|nil  intervals sampled (default 16)
----@return table sc_lib.phrase, string trace
-function SvgScore.pitchOf(m, samples)
-    local g = m.gliss
-    if not g or not g.semitones or m.midi == nil then
-        return sc_lib.phrase(m.midi), ("pitch %s (flat)"):format(tostring(m.midi))
+---@return table sc_lib.phrase, string desc
+function SvgScore.pitchOf(ev, samples)
+    local g = ev.gliss
+    if not g or not g.semitones or ev.midi == nil then
+        return sc_lib.phrase(ev.midi), ("%s (flat)"):format(tostring(ev.midi))
     end
     samples = samples or 16
     local lk = Lookup:new(g)
@@ -542,10 +544,10 @@ function SvgScore.pitchOf(m, samples)
     for i = 0, samples do
         local phase = i / samples
         xs[#xs + 1] = phase
-        ys[#ys + 1] = m.midi + lerpLadder(g.semitones, lk:at(phase).y)
+        ys[#ys + 1] = ev.midi + lerpLadder(g.semitones, lk:at(phase).y)
     end
     return sc_lib.phrase({ x = xs, y = ys }),
-           ("pitch gliss %.2f..%.2f (sampled %d)"):format(ys[1], ys[#ys], #ys)
+           ("gliss %.2f..%.2f (%d pts)"):format(ys[1], ys[#ys], #ys)
 end
 
 --- The authored marks and hairpins over score seconds [t0, t1], symbolic:
@@ -563,12 +565,12 @@ function SvgScore:dynamics(inst, t0, t1)
     if not e then return out end
     for _, b in ipairs(e.breakpoints) do
         if b.value ~= nil and b.t >= bt0 - EPS and b.t <= bt1 + EPS then
-            out[#out + 1] = { t = b.t * 60 / self.bpm, value = b.value }
+            out[#out + 1] = { t = toSec(self, b.t), value = b.value }
         end
     end
     for _, r in ipairs(e.ramps) do
         if r.t1 >= bt0 - EPS and r.t0 <= bt1 + EPS then
-            out[#out + 1] = { t0 = r.t0 * 60 / self.bpm, t1 = r.t1 * 60 / self.bpm, from = r.from, to = r.to }
+            out[#out + 1] = { t0 = toSec(self, r.t0), t1 = toSec(self, r.t1), from = r.from, to = r.to }
         end
     end
     table.sort(out, function(a, b) return (a.t or a.t0) < (b.t or b.t0) end)
@@ -600,7 +602,7 @@ Player.__index = Player
 --- Builds a player over this score.
 ---@param opts table
 ---   orch          table   instrument -> { dyn=, on=, hold=?, off=? } (required)
----   trace         bool    print one line per onset naming each fact's source
+---   trace         bool    print a line per on and per off (see TRACE in the header)
 ---   curveSamples  number  intervals per sampled gliss slice (16)
 ---   catchUp       bool    fire spans the playhead has already passed (false)
 ---   loop          bool    loop the cursor (false)
@@ -630,26 +632,26 @@ function SvgScore:player(opts)
             cursor  = { loop = opts.loop or false },
         },
         nextKey = 0,
+        lastTime = nil, -- score time of the last tick, for the trace line of :stop
         warned = {},
     }, Player)
 
     -- Every instrument that will spawn needs an ORCH entry; say so once, up
     -- front, rather than once per note.
     for _, inst in ipairs(self.instruments) do
-        local sounds = self.notesByInstrument[inst] or self.standaloneCurves[inst]
+        local sounds = self.notesByInstrument[inst] or self.curves[inst]
         if sounds and not p.orch[inst] then
-            warn(("no ORCH entry for '%s' -- its notes/curves will not spawn"):format(inst))
+            log("yellow", ("no ORCH entry for '%s' -- its notes/curves will not spawn"):format(inst))
         end
     end
     if p.trace then
-        say(("%s: %d events, %d members, %.3f beats @ %g bpm = %.1fs; catchUp=%s loop=%s"):format(
+        log("cyan", ("%s: %d onsets, %d events, %.3f beats @ %g bpm = %.1fs; catchUp=%s loop=%s"):format(
             self.name or "score", #seq.sortedTimes, #p.voices.spans, seq:duration(), self.bpm,
-            seq:duration() * 60 / self.bpm, tostring(opts.catchUp or false), tostring(opts.loop or false)))
-        for inst, byName in pairs(self.contextCurves) do
-            for name in pairs(byName) do say(("context curve    %-4s %s"):format(inst, name)) end
-        end
-        for inst, byName in pairs(self.standaloneCurves) do
-            for name in pairs(byName) do say(("standalone curve %-4s %s"):format(inst, name)) end
+            toSec(self, seq:duration()), tostring(opts.catchUp or false), tostring(opts.loop or false)))
+        for inst, byName in pairs(self.curves) do
+            for name in pairs(byName) do
+                log("cyan", ("%-10s curve %-4s %s"):format(self:curveRole(inst), inst, name))
+            end
         end
     end
     return p
@@ -658,97 +660,97 @@ end
 local function warnOnce(p, key, msg)
     if p.warned[key] then return end
     p.warned[key] = true
-    warn(msg)
+    log("yellow", msg)
 end
 
---- Resolves a member at its onset into `r` (docs/score-to-sound.md §1.3).
+--- Resolves an event at its onset into `r` (docs/score-to-sound.md §1.3).
 --- Only a note or a standalone curve, on an instrument with an ORCH entry,
 --- produces one; everything else (a dynamic, hairpin, slur, rest, context
 --- curve, xy curve, or an instrument with no entry) returns nil.
-function Player:resolve(v)
-    local m = v.member
+function Player:onset(v)
+    local ev = v.event
     local score = self.score
-    local inst = m.instrument
+    local inst = ev.instrument
     local o = self.orch[inst]
     if not o then return nil end
 
-    local trace = {}
+    local trace = { curves = {} }
     local role
-    if m.type == "note" then
+    if ev.type == "note" then
         role = "note"
-    elseif m.type == "curve" then
-        local mode = m.lookup and m.lookup.path_mode
+    elseif ev.type == "curve" then
+        local mode = ev.lookup and ev.lookup.path_mode
         if mode == "xy" then return nil end
-        if score.notesByInstrument[inst] then return nil end -- context curve: consumed by its notes
+        if score:curveRole(inst) == "context" then return nil end -- consumed by its notes
         role = "standalone"
     else
         return nil
     end
 
-    local t0s, t1s = v.t0 * 60 / score.bpm, v.t1 * 60 / score.bpm
-    local r = { inst = inst, orch = o, member = m, role = role, midi = m.midi,
-                dur = v.dur * 60 / score.bpm, score = score, trace = trace }
+    local t0s, t1s = toSec(score, v.t0), toSec(score, v.t1)
+    local r = { inst = inst, orch = o, event = ev, role = role, midi = ev.midi,
+                dur = toSec(score, v.dur), score = score, trace = trace }
 
-    if role == "note" and m.midi == nil then
+    if role == "note" and ev.midi == nil then
         warnOnce(self, "nomidi:" .. inst, ("%s has notes without midi"):format(inst))
     end
 
-    local expr, how = score:sliceExpression(inst, t0s, t1s)
-    r.expr = expr
-    trace[#trace + 1] = "expr <- " .. how:gsub("^expr%s+", "")
+    r.expr, trace.expr = score:sliceExpression(inst, t0s, t1s)
 
     if role == "note" then
-        local pitch, howP = SvgScore.pitchOf(m, self.curveSamples)
+        local pitch, desc = SvgScore.pitchOf(ev, self.curveSamples)
         r.pitch = pitch
-        if m.gliss then trace[#trace + 1] = "pitch <- " .. howP:gsub("^pitch%s+", "") end
+        if ev.gliss then trace.pitch = desc end
     end
 
     r.dynamics = score:dynamics(inst, t0s, t1s)
 
     r.curves = {}
-    local curveTrace = {}
+    local names = {}
     if role == "note" then
-        for name in pairs(score.contextCurves[inst] or {}) do
-            local p, how2 = score:curveWindow(inst, name, t0s, t1s)
-            if p then
-                r.curves[name] = p
-                curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")
-            end
-        end
+        for name in pairs(score.curves[inst] or {}) do names[#names + 1] = name end
     else -- standalone curve
-        local p, how2 = score:curveWindow(inst, m.name, t0s, t1s)
-        if p then
-            r.curves[m.name] = p
-            curveTrace[#curveTrace + 1] = how2:match("^curve%s+(.*)$")
-        end
+        names[1] = ev.name
     end
-    if #curveTrace > 0 then
-        trace[#trace + 1] = "curves: " .. table.concat(curveTrace, ", ")
+    for _, name in ipairs(names) do
+        local p, desc = score:curveWindow(inst, name, t0s, t1s)
+        if p then
+            r.curves[name] = p
+            trace.curves[name] = desc
+        end
     end
 
     -- A `hold` on the entry is the persistence switch.
     if o.hold ~= nil then
         self.nextKey = self.nextKey + 1
-        r.key = ("%s.%s.%d"):format(inst, m.type, self.nextKey)
+        r.key = ("%s.%s.%d"):format(inst, ev.type, self.nextKey)
     end
     return r
 end
 
-local function traceLine(v, r)
-    local m = v.member
-    local head
-    if m.type == "note" then
-        head = ("on   %-4s midi=%-7s dur=%.3fs"):format(r.inst, tostring(m.midi), r.dur)
-    else
-        head = ("on   %-4s curve %-10s dur=%.3fs"):format(r.inst, tostring(m.name), r.dur)
+--- One trace line for a voice's `on` (with where each fact came from) or `off`.
+local function traceLine(on, scoreTime, r)
+    local ev = r.event
+    local what = (ev.type == "note") and ("note midi=" .. tostring(ev.midi))
+                                      or ("curve " .. tostring(ev.name))
+    local line = ("%7.3fs %s %-4s %s"):format(scoreTime, on and "on  " or "off ", r.inst, what)
+    if on then line = line .. ("  dur=%.3fs"):format(r.dur) end
+    if r.key then line = line .. "  key=" .. r.key end
+    if on then
+        local t = r.trace
+        line = line .. "  | expr " .. t.expr
+        if t.pitch then line = line .. "  | pitch " .. t.pitch end
+        local names = {}
+        for name in pairs(t.curves) do names[#names + 1] = name end
+        table.sort(names)
+        for _, name in ipairs(names) do line = line .. "  | " .. name .. " " .. t.curves[name] end
     end
-    if r.key then head = head .. "  key=" .. r.key end
-    say(head .. "  " .. table.concat(r.trace, "  "))
+    log("cyan", line)
 end
 
 --- One tick: mirrors cue.update argument for argument. Builds the `tick`
 --- table once, converts scoreTime to a beat, asks Voices, resolves each
---- onset, dispatches on/hold/off through the member's instrument.
+--- onset, dispatches on/hold/off through the event's instrument.
 ---@param event any  the cue's `event` argument, passed through to handlers in `tick`
 ---@param analysis any  the cue's `analysis` argument, passed through to handlers in `tick`
 ---@param output userdata|nil the MapOSC bundle
@@ -759,13 +761,14 @@ end
 function Player:tick(event, analysis, output, state, scoreTime, pieceTime, source)
     local tick = { event = event, analysis = analysis, output = output, state = state,
                    scoreTime = scoreTime, pieceTime = pieceTime, source = source }
-    local beat = scoreTime * self.score.bpm / 60
+    self.lastTime = scoreTime
+    local beat = toBeat(self.score, scoreTime)
     for _, v in ipairs(self.voices:at(beat)) do
         if v.state == 1 then
-            local r = self:resolve(v)
+            local r = self:onset(v)
             if r then
                 v.data.r = r
-                if self.trace then traceLine(v, r) end
+                if self.trace then traceLine(true, scoreTime, r) end
                 r.orch.on(v, r, tick)
             end
         elseif v.state == 0 then
@@ -773,7 +776,10 @@ function Player:tick(event, analysis, output, state, scoreTime, pieceTime, sourc
             if r and r.orch.hold then r.orch.hold(v, r, tick) end
         else -- -1
             local r = v.data.r
-            if r then (r.orch.off or SvgScore.defaultOff)(v, r, tick) end
+            if r then
+                if self.trace then traceLine(false, scoreTime, r) end
+                (r.orch.off or SvgScore.defaultOff)(v, r, tick)
+            end
         end
     end
 end
@@ -785,7 +791,10 @@ function Player:stop(output)
     local tick = { output = output, source = "stop" }
     for _, v in ipairs(self.voices:allOff()) do
         local r = v.data.r
-        if r then (r.orch.off or SvgScore.defaultOff)(v, r, tick) end
+        if r then
+            if self.trace then traceLine(false, self.lastTime or 0, r) end
+            (r.orch.off or SvgScore.defaultOff)(v, r, tick)
+        end
     end
 end
 

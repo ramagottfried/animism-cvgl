@@ -1,6 +1,6 @@
 -- File: servers/tests/lua/test_voices.lua
 --
--- Standalone regression tests for lib.Voices: member lifetimes over a
+-- Standalone regression tests for lib.Voices: event lifetimes over a
 -- Sequencer, reported as 1 = new / 0 = sustaining / -1 = ended. Not wired
 -- into the C++ cvgl_tests binary -- run it directly from the repo root:
 --
@@ -118,7 +118,7 @@ do
     local s = Sequencer:new{ times = { [0] = { events = {
         { duration = 1, tag = "keep" }, { duration = 1, tag = "drop" } } } } }
     local v = s:voices{ span = function(m, t0) if m.tag == "drop" then return nil end return t0 + 10, t0 + 20 end }
-    check("span option: nil drops the member",     #v.spans, 1)
+    check("span option: nil drops the event",     #v.spans, 1)
     check("span option: overrides t0",             v.spans[1].t0, 10)
     check("span option: overrides t1",             v.spans[1].t1, 20)
 end
@@ -127,15 +127,15 @@ do
     local s = Sequencer:new{ times = { [0] = { events = {
         { duration = 1, keep = true }, { duration = 1, keep = false } } } } }
     local v = s:voices{ filter = function(m) return m.keep end }
-    check("filter option: drops the member",       #v.spans, 1)
+    check("filter option: drops the event",       #v.spans, 1)
 end
 
 do
-    -- An event with no member array is treated as one member.
+    -- An onset with no event array is treated as one event.
     local s = Sequencer:new{ times = { [3] = { duration = 4, tag = "flat" } } }
     local v = s:voices()
-    check("no member array -> exactly one span",   #v.spans, 1)
-    check("no member array -> span uses the event's own duration", v.spans[1].t1, 7)
+    check("no event array -> exactly one span",   #v.spans, 1)
+    check("no event array -> span uses the event's own duration", v.spans[1].t1, 7)
 end
 
 do
@@ -154,8 +154,8 @@ end
 print("\n=== B: the invariant, swept at several tick rates ===")
 
 local function buildComplexSeq()
-    -- Overlap, a chord of two simultaneous members, a nested short span, a
-    -- pair sharing one onset, and a trailing point -- 7 members over 5 events.
+    -- Overlap, a chord of two simultaneous events, a nested short span, a
+    -- pair sharing one onset, and a trailing point -- 7 events over 5 onsets.
     return Sequencer:new{ times = {
         [0]   = { events = { { duration = 0.5 }, {} } },
         [0.6] = { events = { { duration = 2.0 } } },
@@ -387,7 +387,7 @@ do
 end
 
 do
-    -- Parked, then resumed: a member that both started and ended between the
+    -- Parked, then resumed: an event that both started and ended between the
     -- two ticks is still reported. This is the real-score bug in miniature --
     -- routed through the seek branch it vanished with neither a 1 nor a -1.
     local s = Sequencer:new{ times = {
@@ -397,7 +397,7 @@ do
     local v = s:voices()
     check("parked: the tick before the sequence reports nothing", #v:at(0), 0)
     local r = v:at(5.5)
-    check("parked resume: both members reported",   #r, 2)
+    check("parked resume: both events reported",   #r, 2)
     check("parked resume: the skipped-over one fires 1", r[1].state .. "," .. r[1].key, "1,1:1")
     check("parked resume: the covering one fires 1",     r[2].state .. "," .. r[2].key, "1,2:1")
     local nxt = v:at(5.6)
@@ -503,21 +503,21 @@ do
     else
         local seq = Sequencer:new():from_array(data, "time")
         -- The copy is svg-parse-to-data's system-test_dynamics score (both
-        -- pages). 144 events / 190 members are its sidecar's own `stream`
+        -- pages). 144 onsets / 190 events are its sidecar's own `stream`
         -- counts (exported-score-info.lua), so they check the read against the
         -- export, not against this code.
-        check("real score: event count",            #seq.sortedTimes, 144)
+        check("real score: onset count",            #seq.sortedTimes, 144)
 
         local voices = seq:voices{}
-        check("real score: member/span count",       #voices.spans, 190)
+        check("real score: event/span count",       #voices.spans, 190)
 
-        local maxMembers = 0
+        local maxEvents = 0
         for _, t in ipairs(seq.sortedTimes) do
             local ev = seq.times[t]
             local n = (type(ev.events) == "table") and #ev.events or 1
-            if n > maxMembers then maxMembers = n end
+            if n > maxEvents then maxEvents = n end
         end
-        check("real score: max members in one event", maxMembers, 4)
+        check("real score: max events in one onset", maxEvents, 4)
 
         -- Max concurrent voices, swept finely enough to catch every overlap.
         local maxLive = 0
@@ -533,10 +533,10 @@ do
         check("real score: max voices sounding at once", maxLive, 6)
 
         -- The invariant, swept at a couple of tick rates fine enough to
-        -- reach the score's own first event (0.474s) before it, so no early
-        -- short member is skipped over before the playhead ever starts.
-        -- step=3.0 is far coarser than the score's shortest member and
-        -- starts well before its first event (0.474) -- the case that lost
+        -- reach the score's own first onset (0.474s) before it, so no early
+        -- short event is skipped over before the playhead ever starts.
+        -- step=3.0 is far coarser than the score's shortest event and
+        -- starts well before its first onset (0.474) -- the case that lost
         -- 4 of 77 voices (on the older system-test copy) while a parked resume was read as a seek.
         for _, step in ipairs({ 0.05, 0.37, 3.0 }) do
             local sq = Sequencer:new():from_array(data, "time")

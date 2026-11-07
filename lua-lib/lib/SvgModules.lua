@@ -15,7 +15,7 @@
 -- THE SHAPE (svg-parse-to-data REFERENCE.md, "modules")
 --
 --   score.modules[name]            every module so tagged, in reading order
---   score.modules[name][i]         a stream: { {time, events = {members}}, ... },
+--   score.modules[name][i]         a stream: { {time, events = {events}}, ... },
 --                                  times in beats on its own clock from 0, with
 --                                  named keys after the list part: id, duration,
 --                                  tempo ({bpm, ...} or nil), measures, extent
@@ -116,17 +116,23 @@ function M.join(...)
     return Sequencer.concat(unpack(seqs))
 end
 
+--- The midi of each pitched note of an onset, in order (a chord has several).
+local function pitchedMidis(onset)
+    local midis = {}
+    for _, ev in ipairs(onset.events) do
+        if ev.type == "note" and ev.midi then midis[#midis + 1] = ev.midi end
+    end
+    return midis
+end
+
 --- Pitches in onset order, timing dropped: one slot per onset that has a
 --- pitched note, a chord kept as a chord -- { {64}, {71}, {67, 71}, ... }.
 ---@param stream table
 ---@return integer[][]
 function M.pitchSlots(stream)
     local slots = {}
-    for _, ev in ipairs(stream) do
-        local chord = {}
-        for _, mem in ipairs(ev.events) do
-            if mem.type == "note" and mem.midi then chord[#chord + 1] = mem.midi end
-        end
+    for _, onset in ipairs(stream) do
+        local chord = pitchedMidis(onset)
         if #chord > 0 then slots[#slots + 1] = chord end
     end
     return slots
@@ -139,13 +145,11 @@ end
 ---@return number[] phases, integer[] midis
 function M.onsets(stream)
     local phases, midis = {}, {}
-    for _, ev in ipairs(stream) do
-        for _, mem in ipairs(ev.events) do
-            if mem.type == "note" and mem.midi then
-                phases[#phases + 1] = ev.time / stream.duration
-                midis[#midis + 1] = mem.midi
-                break
-            end
+    for _, onset in ipairs(stream) do
+        local chord = pitchedMidis(onset)
+        if #chord > 0 then
+            phases[#phases + 1] = onset.time / stream.duration
+            midis[#midis + 1] = chord[1]
         end
     end
     return phases, midis
@@ -170,11 +174,11 @@ end
 
 function Cycle:reset() self.index = 0 end
 
-local function describeMember(m)
-    if m.type == "note" then
-        return ("%s(%s) dur %.3f"):format(m.pitch or "?", tostring(m.midi), m.duration or 0)
+local function describeEvent(ev)
+    if ev.type == "note" then
+        return ("%s(%s) dur %.3f"):format(ev.pitch or "?", tostring(ev.midi), ev.duration or 0)
     end
-    return m.type
+    return ev.type
 end
 
 --- A module's measures and onsets as text lines, for printing from a cue.
@@ -188,10 +192,10 @@ function M.describe(mod, label)
         tostring(mod.id), mod.measures and #mod.measures or 0, mod.duration or 0, bpmOf(mod))
     for n, m in ipairs(mod.measures or {}) do
         out[#out + 1] = ("  measure %d  at %.3f  length %.3f  tempo %s"):format(n, m.time, m.duration, bpmOf(m))
-        for _, ev in ipairs(m) do
+        for _, onset in ipairs(m) do
             local parts = {}
-            for _, mem in ipairs(ev.events) do parts[#parts + 1] = describeMember(mem) end
-            out[#out + 1] = ("    %.3f  %s"):format(ev.time, table.concat(parts, ", "))
+            for _, ev in ipairs(onset.events) do parts[#parts + 1] = describeEvent(ev) end
+            out[#out + 1] = ("    %.3f  %s"):format(onset.time, table.concat(parts, ", "))
         end
     end
     return table.concat(out, "\n")

@@ -2,7 +2,7 @@
 --
 -- A HELD instrument: the example of the Lua-driven path in
 -- docs/score-to-sound.md §2.4. Where instr/foo.lua bakes the drawn curve into
--- a one-shot spawn, this one keeps a persistent node alive for the member's
+-- a one-shot spawn, this one keeps a persistent node alive for the event's
 -- whole span and drives it every tick from the score at the transport's
 -- current time -- so a scrubbed, warped or held `scoreTime` is followed, and
 -- live input could be mixed in at the same place.
@@ -60,7 +60,7 @@ return {
         } })
     end,
 
-    -- Every tick while the member sounds: read the score where the transport
+    -- Every tick while the event sounds: read the score where the transport
     -- is NOW and pin the node there. The controls are plain, so each /n_set
     -- replaces the value outright (§2.4 "pins").
     hold = function(v, r, tick)
@@ -70,7 +70,7 @@ return {
         sc_lib.set(tick.output, r.key, args)
     end,
 
-    -- The member's end, or player:stop() (tick.source == "stop"). Free by
+    -- The event's end, or player:stop() (tick.source == "stop"). Free by
     -- key; a key the engine has already reclaimed on /n_end reads -1 here
     -- and is left alone.
     off = function(v, r, tick)
