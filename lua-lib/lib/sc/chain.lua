@@ -1317,7 +1317,9 @@ end
 ---   `fade = false` and nothing that can fade or free it.
 ---
 --- **Ending a chain** -- nothing frees one automatically; pick an ending:
---- - timed: a `phraseDriver` with loop 0 (default), or `envAR`, with `doneAction = sc_lib.done.freeGroup`
+--- - timed: a `phraseDriver` with loop 0 (default), or `envAR` spawned with `gate = 1`, with
+---   `doneAction = sc_lib.done.freeGroup`. An envelope with a doneAction must be started by `gate = 1`
+---   in its spawn args: one not yet started when it is created frees the chain at once (scsynth).
 --- - released: `envADSR` with gate = 1 and doneAction = freeGroup, ended with
 ---   `sc_lib.set(output, key, { gate = 0 })`: it releases, then frees (needs a `key`).
 ---   `sc_lib.release(output, key)` only drives the `fade` linkFade nodes, never `gate`
