@@ -76,6 +76,13 @@ M.node_defs = node_defs
 local fade_nodes = {}
 M.fade_nodes = fade_nodes
 
+-- group ID -> the stage node IDs chain returned for it (by position and by
+-- name), so a second chain() call on a running key can hand them back instead
+-- of leaving the cue without them. Same lifetime as fade_nodes.
+---@type table<integer, table<integer|string, integer>>
+local chain_stages = {}
+M.chain_stages = chain_stages
+
 local function load_synth_controls()
     if synth_controls ~= nil then return synth_controls or nil end
     -- Cleared first so a regenerated manifest is picked up on the next reload
@@ -117,6 +124,7 @@ function M.set_synth_controls(tbl)
     warned_collisions = {}
     for k in pairs(node_defs) do node_defs[k] = nil end   -- in place: lib.sc.nodes holds this table
     for k in pairs(fade_nodes) do fade_nodes[k] = nil end
+    for k in pairs(chain_stages) do chain_stages[k] = nil end
 end
 
 --- Warns once per (def, arg) about arguments the SynthDef does not have.

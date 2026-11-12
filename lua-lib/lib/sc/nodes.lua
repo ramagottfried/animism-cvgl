@@ -106,6 +106,7 @@ function M.spawn(output, params)
     -- drop the old association rather than letting it mislabel this synth.
     node_defs[node_id] = nil
     fade_nodes[node_id] = nil
+    sc_args.chain_stages[node_id] = nil
 
     -- Buffer-valued args are pooled against this node, so they are released
     -- when it ends. On a fresh node every slot is newly claimed, so every
@@ -329,6 +330,7 @@ function M.kill(output, id)
     end
     node_defs[node_id] = nil
     fade_nodes[node_id] = nil
+    sc_args.chain_stages[node_id] = nil
     output:add(prefix("/n_free"), node_id)
 end
 
@@ -487,6 +489,7 @@ function M.spawnGroup(output, params)
 
     local group_id = params.node_id or sc:nextID("group")
     sc_args.fade_nodes[group_id] = nil   -- recycled ID
+    sc_args.chain_stages[group_id] = nil
     output:add(prefix("/g_new"), group_id, add_action, target_id)
     return group_id
 end

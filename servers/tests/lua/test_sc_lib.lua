@@ -2128,6 +2128,34 @@ check("leak: the same signature again does not warn twice", leak_count({ stages 
 sc_lib.set_synth_controls(nil)
 printc = real_printc_leak
 
+print("=== chains: a key already running hands back the running chain ===")
+do
+sc = chainPool()
+local again_msgs = {}
+printc = function(_, msg) again_msgs[#again_msgs + 1] = msg end
+local keys = {}
+sc.persistentID = function(_, key, create)
+    if keys[key] then return keys[key], false end
+    if not create then return nil, false end
+    keys[key] = sc.nextID()
+    return keys[key], true
+end
+local cfgK = { key = "again", fade = false, stages = {
+    { name = "src", def = "sine", to = "d1" },
+    { name = "d1", def = "sendDup2" },
+} }
+local g1, s1 = sc_lib.chain(newOut(), cfgK)
+local out2 = newOut()
+local g2, s2 = sc_lib.chain(out2, cfgK)
+check("second call returns the running group", g2, g1)
+check("...and the same stage ids", s2 == s1 and s2 ~= nil, true)
+check("...by name too", s2 and s2.d1, s1 and s1[2])
+check("...and spawns nothing", #out2.msgs, 0)
+check("...and says so", again_msgs[#again_msgs] and again_msgs[#again_msgs]:find("already running", 1, true) ~= nil, true)
+printc = real_printc_leak
+end
+
+
 -- ---------------------------------------------------------------------------
 print("\n=== sc_lib.phrase: pass-through extras ===")
 -- ---------------------------------------------------------------------------

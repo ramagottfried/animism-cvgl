@@ -1269,7 +1269,8 @@ end
 --         Refused if the send map's link_fade_widths lacks a needed W.
 --    - key (string, optional): register the group under this persistent key,
 --         as spawn_persistent does -- set / kill then address the
---         whole chain. A key already running is refused.
+--         whole chain. A key already running is not rebuilt (red message);
+--         the running chain's group and stage ids are returned.
 --    - group / before / after / action: where the chain's GROUP lands, exactly
 --         as on spawn. Defaults to the voice group.
 -- Returns group_id (int), stage_ids (table) -- indexed by position AND by any
@@ -1310,7 +1311,8 @@ end
 ---   (stages writing the same send share it). It fades tails too -- for ring-out use a `freeWhenSilent`
 ---   stage instead. A stage with `args.out` is not faded.
 --- - `key`: register the chain under a persistent key, so `set` / `kill` address the
----   whole chain. A key already running is refused. An unkeyed chain with no stage able to free
+---   whole chain. A key already running is not rebuilt: a red message, and the running chain's
+---   ids are returned again. An unkeyed chain with no stage able to free
 ---   the group warns once (it would play forever and hold its buses); so does a keyed chain with
 ---   `fade = false` and nothing that can fade or free it.
 ---
@@ -1342,7 +1344,7 @@ end
 --- while the rest of the chain is built.
 ---
 --- Returns the group ID and the stage node IDs (by position and by `name`), or nil -- with
---- nothing left spawned -- if anything is refused.
+--- nothing left spawned -- if anything is refused. For a key already running: that chain's IDs.
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param cfg SynthChainCfg
 ---@return integer|nil group_id  nil if the chain could not be built
@@ -1489,9 +1491,11 @@ function M.chain(output, cfg)
         local is_new
         group_id, is_new = sc:persistentID(cfg.key, true)
         if not is_new then
+            -- As spawn_persistent does: say so, and hand back what is running,
+            -- so a cue that assigns the result keeps its handles on the chain.
             printc("red", "[sc.lua] chain: key '" .. tostring(cfg.key)
                 .. "' is already running (ID: " .. group_id .. ") -- not rebuilt.")
-            return nil
+            return group_id, sc_args.chain_stages[group_id]
         end
     else
         group_id = sc:nextID("chain")
@@ -1642,6 +1646,7 @@ function M.chain(output, cfg)
 
     -- release addresses these ids only; no entry means kill.
     if #fade_ids > 0 then sc_args.fade_nodes[group_id] = fade_ids end
+    if cfg.key then sc_args.chain_stages[group_id] = ids end
 
     return group_id, ids
 end
