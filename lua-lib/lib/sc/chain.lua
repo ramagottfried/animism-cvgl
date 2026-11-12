@@ -159,6 +159,46 @@ local function warn_chain_leak(cfg, stages, fading)
         .. "doneAction = sc_lib.done.freeGroup, or a freeWhenSilent stage.")
 end
 
+--- Splices nested lists out of a stage list, so a cue can write a group of
+--- stages (a helper's return value, one voice of several) as one entry:
+---     stages = { voices, sc_lib.bus("sum", { to = "lp" }), d.svf("lp", ...) }
+--- An entry with `def` or `bus` is a stage or a named bus and is kept as it is;
+--- any other table with an array part is a list, spliced in place, to any depth.
+--- Nesting is only a way of writing: it names nothing and scopes nothing, so
+--- stage names stay chain-wide. An empty list contributes nothing.
+---
+--- Not lib.table's flatten: that one stops at a nil, like ipairs. A nil here is
+--- a helper that refused, and `#` / ipairs would drop every stage after it
+--- without a word, so each list is walked to its real extent and a hole is
+--- refused, naming where it is.
+--- @return table|nil flat -- a new list, or nil after a red message
+local function splice_stages(stages)
+    local out = {}
+    local function walk(list, path)
+        local last = 0
+        for k in pairs(list) do
+            if type(k) == "number" and k > last then last = k end
+        end
+        for i = 1, last do
+            local e = list[i]
+            local here = path .. "[" .. i .. "]"
+            if e == nil then
+                printc("red", "[sc.lua] chain: " .. here .. " is nil (a helper refused it) -- not building.")
+                return false
+            end
+            if type(e) == "table" and e.def == nil and e.bus == nil
+                and (e[1] ~= nil or next(e) == nil) then
+                if not walk(e, here) then return false end
+            else
+                out[#out + 1] = e
+            end
+        end
+        return true
+    end
+    if not walk(stages, "stages") then return nil end
+    return out
+end
+
 --- Works out every connection in a stage list: which bus each stage writes,
 --- which input slots and controls each stage reads from which bus, and so which
 --- buses must be allocated. Kept apart from `chain` so every way a stage list
@@ -1261,7 +1301,8 @@ end
 --- - `stages` (required): stage tables -- `{ name=, def=, args=, to= }`, or `d.<def>(name, args, opts)` --
 ---   (`to` may carry named outputs: `to = { "saw.freq", done = "fade.incr" }` routes `doneOut`)
 ---   and named buses `{ bus = "harm", to = { ... } }`. List order is execution order: a writer must
----   come before every stage it reaches.
+---   come before every stage it reaches. A nested list of stages is spliced in place (any depth), so
+---   a helper can return several stages as one entry; nesting scopes nothing, names stay chain-wide.
 ---   A Lua table in a stage's `args` (`weightsBuf = { 1, 1, 8 }`, up to 128 values) is written into a
 ---   pooled buffer that stage owns and frees with it; a def with a `count` control gets `#table`
 ---   unless you pass one.
@@ -1315,23 +1356,19 @@ end
 function M.chain(output, cfg)
     cfg = cfg or {}
     local stages = cfg.stages
-    if type(stages) ~= "table" or #stages < 1 then
+    if type(stages) ~= "table" then
         printc("red", "[sc.lua] chain: needs stages = { {def=...}, {def=...} }")
         return nil
     end
 
-    -- A helper that refused (returned nil) leaves a
-    -- nil in the list, and # may then stop short of it -- dropping every stage
-    -- after the hole without a word. Count the real extent instead.
-    local last = 0
-    for k in pairs(stages) do
-        if type(k) == "number" and k > last then last = k end
-    end
-    for i = 1, last do
-        if stages[i] == nil then
-            printc("red", "[sc.lua] chain: stage " .. i .. " is nil (a helper refused it) -- not building.")
-            return nil
-        end
+    -- Nested lists are spliced flat first. That also refuses a nil hole: a
+    -- helper that refused (returned nil) leaves one, and # may then stop short
+    -- of it -- dropping every stage after it without a word.
+    stages = splice_stages(stages)
+    if not stages then return nil end
+    if #stages < 1 then
+        printc("red", "[sc.lua] chain: needs stages = { {def=...}, {def=...} }")
+        return nil
     end
 
     -- Refused before anything is claimed, so a typo costs nothing to recover.
@@ -1654,8 +1691,7 @@ function M.bus(name, opts)
     return t
 end
 
-M._resolve_stage_links = resolve_stage_links     -- for tests/lua/test_chain_plan.lua
-
+M._splice_stages = splice_stages               -- for servers/tests/lua/test_chain_plan.lua
 M._resolve_stage_links = resolve_stage_links     -- for servers/tests/lua/test_chain_plan.lua
 
 return M

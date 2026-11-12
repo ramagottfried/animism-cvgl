@@ -68,10 +68,13 @@
 ---@field bus string
 ---@field to? SynthTarget|SynthTarget[]
 
+--- A stage list; a nested list is spliced in place by sc_lib.chain.
+---@alias SynthStageList (SynthStage|SynthChainBus|SynthStageList)[]
+
 ---@class SynthChainCfg
 ---@field key? string
 ---@field fade? number|false  seconds; keyed chains fade by default (0): every write outside the chain goes through a linkFade node, so sc_lib.release (fadeGate 0) fades then frees; envelopes are ended with set(output, key, { gate = 0 }) and their own doneAction; set(..., { fadeTime = x, fadeCurve = c }) presets time and Env curve (default -4); release(output, key, t, curve) overrides. `false` opts out
----@field stages (SynthStage|SynthChainBus)[]
+---@field stages SynthStageList
 ---@field group? string|integer
 ---@field before? integer|string
 ---@field after? integer|string

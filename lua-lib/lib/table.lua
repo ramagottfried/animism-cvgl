@@ -150,6 +150,28 @@ function M.concat(a, b)
     return out
 end
 
+--- Flattens nested arrays into a new one, to any depth, keeping order.
+--- A table with an entry at index 1 is a list and is opened; anything else is
+--- an element and is kept: a scalar, or a record with only named fields (so a
+--- list of records, such as sc_lib.chain stages, stays a list of records). An
+--- empty table contributes nothing. A record that also has an array part
+--- (`{ 1, 2, name = "x" }`) would be opened as a list, losing its named fields.
+--- Stops at a nil, like ipairs.
+---@param list any[]
+---@param out? any[]  appended to when given (used by the recursion)
+---@return any[]
+function M.flatten(list, out)
+    out = out or {}
+    for _, e in ipairs(list) do
+        if type(e) == "table" and e[1] ~= nil then
+            M.flatten(e, out)
+        elseif type(e) ~= "table" or next(e) ~= nil then
+            out[#out + 1] = e
+        end
+    end
+    return out
+end
+
 --- Creates an arithmetic sequence.
 ---@param from number The starting number of the sequence.
 ---@param to number The ending number of the sequence.

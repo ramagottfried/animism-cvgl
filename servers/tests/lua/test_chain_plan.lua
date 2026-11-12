@@ -169,5 +169,28 @@ check("empty name/to: sibling wired", p and p.ins[3] and #p.ins[3] or 0, 1)
 check("empty name/to: two warnings", count("yellow"), 2)
 check("empty name/to: no red", count("red"), 0)
 
+-- nested stage lists: spliced flat, in order, before planning
+local splice = require("lib.sc.chain")._splice_stages
+reset()
+local function voice(i)
+    return { { name = "env" .. i, def = "sine", to = "osc" .. i .. ".amp" },
+             { name = "osc" .. i, def = "sine", to = "sum" } }
+end
+local flat = splice({ { voice(1), voice(2) }, { bus = "sum", to = "lp" }, {}, { name = "lp", def = "lpf" } })
+check("splice: count", flat and #flat, 6)
+check("splice: order", flat and (flat[1].name .. flat[2].name .. flat[3].name .. flat[4].name), "env1osc1env2osc2")
+check("splice: bus kept", flat and flat[5].bus, "sum")
+check("splice: no red", count("red"), 0)
+p = flat and plan(flat)
+check("splice: plan built", p ~= nil, true)
+check("splice: lp hears the bus", p and p.ins[6] and #p.ins[6] or 0, 1)
+check("splice: flat list unchanged", #splice({ { name = "a", def = "sine" } }), 1)
+reset()
+check("splice: nil hole in a nested list refuses", splice({ { voice(1)[1], nil, voice(1)[2] } }), nil)
+check("splice: hole is red", count("red"), 1)
+check("splice: hole names its place", printed[1] and printed[1].msg:find("stages[1][2]", 1, true) ~= nil, true)
+reset()
+check("splice: top-level hole refuses", splice({ voice(1)[1], nil, voice(1)[2] }), nil)
+
 if fails > 0 then print(fails .. " FAILED"); os.exit(1) end
 print("all passed")
