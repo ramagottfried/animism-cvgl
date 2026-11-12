@@ -13,6 +13,18 @@ local sc_phrase = require("lib.sc.phrase")
 local prefix = sc_core.prefix
 local resolve_to = sc_sends.resolve_to
 
+local function contains(list, x)
+    for _, v in ipairs(list) do
+        if v == x then return true end
+    end
+    return false
+end
+
+--- Channels in one chain bus pool slot; 0 while the app has not been told.
+local function pool_width()
+    return (sc and sc.chainBusWidth) and sc:chainBusWidth() or 0
+end
+
 --- Says why a chain could not get a bus, distinguishing the two cases -- they
 --- look identical from the cue (chain returns nil) and have nothing in common
 --- as fixes. Width 0 means the app has never been told the pool's geometry.
@@ -25,8 +37,7 @@ local function warn_no_chain_pool()
     if warned_chain_pool then return end
     warned_chain_pool = true
 
-    local width = (sc and sc.chainBusWidth) and sc:chainBusWidth() or 0
-    if width and width > 0 then
+    if pool_width() > 0 then
         printc("red", "[sc.lua] chain: the chain bus pool is exhausted -- every "
             .. "slot is held by a chain that is still playing. Raise `count` in "
             .. "the boot script's packChainBusPool, or free some chains: "
@@ -66,6 +77,11 @@ local warned_unfaded = {}
 -- re-planned on every call (before the "already running" check), so each distinct
 -- message prints once per module load (cues reload the module).
 local warned_dangling = {}
+local function warn_dangling(msg)
+    if warned_dangling[msg] then return end
+    warned_dangling[msg] = true
+    printc("yellow", "[sc.lua] chain: " .. msg)
+end
 
 --- A bezier phrase whose name is not loaded is a dangling connection: warned
 --- (once per message), replaced by the same phrase without its bezier, and the
@@ -78,12 +94,8 @@ local function drop_unloaded_beziers(t, i, def)
         if type(k) ~= "number" and sc_phrase.is_phrase(v) and v.bezier then
             local id, why = v:resolveBezier(k)
             if not id then
-                local msg = "stage " .. i .. " (" .. tostring(def) .. "): " .. why
-                    .. " That bezier is dropped; the rest of the chain is built."
-                if not warned_dangling[msg] then
-                    warned_dangling[msg] = true
-                    printc("yellow", "[sc.lua] chain: " .. msg)
-                end
+                warn_dangling("stage " .. i .. " (" .. tostring(def) .. "): " .. why
+                    .. " That bezier is dropped; the rest of the chain is built.")
                 if out == t then
                     out = {}
                     for k2, v2 in pairs(t) do out[k2] = v2 end
@@ -116,47 +128,40 @@ local function stage_can_end(stage, manifest)
     return true
 end
 
--- A keyed chain can be killed, so it never plays forever; but sc_lib.release
--- needs a linkFade to fade it rather than hard-cut it. Warned (unless a stage can
--- end the group itself via set(..., { gate = 0 })) when nothing can fade or free it: `fade = false`, or nothing writes outside the
--- chain for a linkFade to carry. A def with no manifest entry stays silent.
-local function warn_keyed_leak(stages, manifest, fading)
-    if fading then return end
-    local defs = {}
-    for _, st in ipairs(stages) do
-        if st.def then
-            if stage_can_end(st, manifest) then return end
-            if sc_args.has_gate(st.def) ~= false then return end
-            defs[#defs + 1] = tostring(st.def)
-        end
-    end
-    local sig = table.concat(defs, ",")
-    if warned_keyed_leaks[sig] then return end
-    warned_keyed_leaks[sig] = true
-    printc("yellow", "[sc.lua] keyed chain (" .. sig .. "): nothing can fade or free it, "
-        .. "so sc_lib.release will hard-cut it via kill. Remove `fade = false` from the "
-        .. "chain, or add an envADSR with doneAction = sc_lib.done.freeGroup.")
-end
-
+-- The same check for a keyed chain. It can be killed, so it never plays forever;
+-- but sc_lib.release needs a linkFade to fade it rather than hard-cut it. Warned
+-- when nothing can fade or free it: `fade = false`, or nothing writes outside the
+-- chain for a linkFade to carry -- unless a stage can end the group itself, by
+-- its doneAction or through set(..., { gate = 0 }). A def with no manifest
+-- entry stays silent.
 local function warn_chain_leak(cfg, stages, fading)
     local manifest = sc_args.get_synth_controls()
     if not manifest then return end
-    if cfg.key then return warn_keyed_leak(stages, manifest, fading) end
+    local keyed = cfg.key and true or false
+    if keyed and fading then return end
     local defs = {}
     for _, st in ipairs(stages) do
         if st.def then
             if stage_can_end(st, manifest) then return end
+            if keyed and sc_args.has_gate(st.def) ~= false then return end
             defs[#defs + 1] = tostring(st.def)
         end
     end
     local sig = table.concat(defs, ",")
-    if warned_leaks[sig] then return end
-    warned_leaks[sig] = true
-    printc("yellow", "[sc.lua] chain (" .. sig .. "): no `key` and no stage can free the "
-        .. "group, so this chain plays forever and holds its pooled buses. Give it a "
-        .. "`key` (then sc_lib.kill / sc_lib.release it), or add a stage that frees "
-        .. "the group: a phraseDriver with loop 0, envAR / envADSR / bufPlayer with "
-        .. "doneAction = sc_lib.done.freeGroup, or a freeWhenSilent stage.")
+    local warned = keyed and warned_keyed_leaks or warned_leaks
+    if warned[sig] then return end
+    warned[sig] = true
+    if keyed then
+        printc("yellow", "[sc.lua] keyed chain (" .. sig .. "): nothing can fade or free it, "
+            .. "so sc_lib.release will hard-cut it via kill. Remove `fade = false` from the "
+            .. "chain, or add an envADSR with doneAction = sc_lib.done.freeGroup.")
+    else
+        printc("yellow", "[sc.lua] chain (" .. sig .. "): no `key` and no stage can free the "
+            .. "group, so this chain plays forever and holds its pooled buses. Give it a "
+            .. "`key` (then sc_lib.kill / sc_lib.release it), or add a stage that frees "
+            .. "the group: a phraseDriver with loop 0, envAR / envADSR / bufPlayer with "
+            .. "doneAction = sc_lib.done.freeGroup, or a freeWhenSilent stage.")
+    end
 end
 
 --- Splices nested lists out of a stage list, so a cue can write a group of
@@ -171,7 +176,8 @@ end
 --- a helper that refused, and `#` / ipairs would drop every stage after it
 --- without a word, so each list is walked to its real extent and a hole is
 --- refused, naming where it is.
---- @return table|nil flat -- a new list, or nil after a red message
+---@param stages SynthStageList
+---@return (SynthStage|SynthChainBus)[]|nil flat  a new list, or nil after a red message
 local function splice_stages(stages)
     local out = {}
     local function walk(list, path)
@@ -186,8 +192,12 @@ local function splice_stages(stages)
                 printc("red", "[sc.lua] chain: " .. here .. " is nil (a helper refused it) -- not building.")
                 return false
             end
-            if type(e) == "table" and e.def == nil and e.bus == nil
-                and (e[1] ~= nil or next(e) == nil) then
+            if type(e) ~= "table" then
+                printc("red", "[sc.lua] chain: " .. here .. " is a " .. type(e)
+                    .. ", not a stage table -- not building.")
+                return false
+            end
+            if e.def == nil and e.bus == nil and (e[1] ~= nil or next(e) == nil) then
                 if not walk(e, here) then return false end
             else
                 out[#out + 1] = e
@@ -276,12 +286,15 @@ end
 --- @return table|nil plan -- nil after warning. plan.out[i] = bus key stage i
 ---         writes (nil if it writes none or writes a `~sends` bus), plan.send_to[i]
 ---         = the `~sends` name stage i writes when that is its only target,
----         plan.ins[i] = { {arg, key}, ... } (arg is `in` or `in<k>`, sorted),
----         plan.maps[i] = { {control, key}, ... } sorted by control, plan.keys =
+---         plan.send_width[i] = that stage's width (nil: unknown),
+---         plan.out_named[i][ctl] = the bus key stage i's `<k>Out` control writes,
+---         plan.ins[i] = { {arg, key, off}, ... } (arg is `in` or `in<k>`, sorted;
+---         off = a channel offset into the bus, for a cable read in place),
+---         plan.maps[i] = { {control, key, off}, ... } sorted by control, plan.keys =
 ---         every bus key to allocate: "link<writer>" in list order, then
 ---         "slot:<target>" and "bus:<name>". plan.copies = { {src = key, dst =
----         key | send = `~sends` name, width = W, writer = stage, before = stage |
----         after = stage}, ... } sorted for execution (copies into a named bus
+---         key | send = `~sends` name, src_off = k and cable = true for a channel
+---         cable, width = W, writer = stage, before = stage | after = stage}, ... } sorted for execution (copies into a named bus
 ---         first, then by writer); plan.before[i] / plan.after[i] = the copies
 ---         spawned just before / just after stage i.
 local function resolve_stage_links(stages)
@@ -292,9 +305,7 @@ local function resolve_stage_links(stages)
     end
     -- A dangling connection: warn (once per message), drop it, build the rest.
     local function warn_drop(msg)
-        if quiet or warned_dangling[msg] then return end
-        warned_dangling[msg] = true
-        printc("yellow", "[sc.lua] chain: " .. msg)
+        if not quiet then warn_dangling(msg) end
     end
 
     local send_map = sc_sends.load_send_map()
@@ -302,6 +313,11 @@ local function resolve_stage_links(stages)
     for _, d in ipairs(send_map and send_map.sends or {}) do
         send_names[d.name] = true
         send_list[#send_list + 1] = d.name
+    end
+    local def_controls = send_map and send_map.def_controls
+    ---@return string[]?  stage j's def's controls, nil if unknown
+    local function controls_of(j)
+        return def_controls and def_controls[stages[j].def]
     end
 
     -- Entries are stages (nodes) or `{ bus = }` declarations (not nodes).
@@ -445,19 +461,13 @@ local function resolve_stage_links(stages)
                          canon = sname .. "." .. slot }
             end
             -- A control the def lacks would be a server-side FAILURE and nothing else.
-            local dc = send_map and send_map.def_controls
-            ---@type string[]?
-            local names = dc and dc[stages[j].def]
-            if names then
-                local have = false
-                for _, c in ipairs(names) do if c == slot then have = true end end
-                if not have then
-                    warn_drop("entry " .. i .. " has to = '" .. raw .. "', but '"
-                        .. tostring(stages[j].def) .. "' has no control '" .. slot
-                        .. "'. It has: " .. table.concat(names, ", ")
-                        .. ". That target is dropped; the rest of the chain is built.")
-                    return false
-                end
+            local names = controls_of(j)
+            if names and not contains(names, slot) then
+                warn_drop("entry " .. i .. " has to = '" .. raw .. "', but '"
+                    .. tostring(stages[j].def) .. "' has no control '" .. slot
+                    .. "'. It has: " .. table.concat(names, ", ")
+                    .. ". That target is dropped; the rest of the chain is built.")
+                return false
             end
             return { kind = "map", stage = j, control = slot, ch = ch, raw = raw0,
                      canon = sname .. "." .. slot }
@@ -493,18 +503,15 @@ local function resolve_stage_links(stages)
     -- with the entities that write into it, in list order.
     local ents, ent_of, slots, slot_list, named = {}, {}, {}, {}, {}
     for _, name in ipairs(bus_list) do
-        named[name] = { bus = name, label = "bus '" .. name .. "'", stage = nil }
+        named[name] = { bus = name, label = "bus '" .. name .. "'" }
     end
     local send_to = {}
 
     -- A stage's named outputs (`to = { "saw.freq", done = "fade.incr" }`): key k
     -- routes the def's `<k>Out` control, 1 wide. Each is one more writer, an
-    -- entity of its own with `ctl` set; ent_of_named[i][ctl] is it.
-    local ent_of_named = {}
+    -- entity of its own with `ctl` set.
     local function out_controls_of(j)       -- the def's `*Out` controls, or nil if unknown
-        local dc = send_map and send_map.def_controls
-        ---@type string[]?
-        local names = dc and dc[stages[j].def]
+        local names = controls_of(j)
         if not names then return nil end
         local outs = {}
         for _, c in ipairs(names) do
@@ -512,12 +519,20 @@ local function resolve_stage_links(stages)
         end
         return outs
     end
+    -- Whether named key k routes an output, given the def's `*Out` controls:
+    -- true; false when the def has no `<k>Out` (dangling: warned, dropped); nil
+    -- when k cannot be an output key at all (refused).
+    local function named_out(outs, k)
+        if type(k) ~= "string" or k == "" or k == "out" then return nil end
+        return not outs or contains(outs, k .. "Out")
+    end
 
     -- Which buses are valid, before any wiring. A bus is dropped (with a warning)
     -- when none of its `to` targets resolve, or when no stage names it; the
     -- stages that did name it lose that target as it resolves. Whether a bus is
     -- valid never depends on another bus (a bus's `to` may not name a bus; that is
-    -- refused later), so one pass is enough. resolve_target runs quiet here.
+    -- refused later), so one pass is enough. resolve_target runs quiet here. A
+    -- named output the main pass will drop does not count as a writer.
     do
         local has_to, targeted = {}, {}
         local function scan(i, v, is_bus)
@@ -526,7 +541,7 @@ local function resolve_stage_links(stages)
                 local t = type(raw) == "string" and resolve_target(i, raw)
                 if t then
                     if is_bus then has_to[stages[i].bus] = true end
-                    -- (a bus naming a bus is refused later, as before)
+                    -- (a bus naming a bus is refused later)
                     if t.kind == "bus" then targeted[t.name] = true end
                 end
             end
@@ -535,8 +550,12 @@ local function resolve_stage_links(stages)
         for i, entry in ipairs(stages) do
             scan(i, entry.to, entry.bus ~= nil)
             if entry.bus == nil and type(entry.to) == "table" then
+                local outs
                 for k, v in pairs(entry.to) do
-                    if type(k) ~= "number" then scan(i, v, false) end
+                    if type(k) ~= "number" then
+                        outs = outs or out_controls_of(i) or false
+                        if named_out(outs, k) then scan(i, v, false) end
+                    end
                 end
             end
         end
@@ -577,18 +596,13 @@ local function resolve_stage_links(stages)
             local kept = {}
             for _, k in ipairs(named_keys) do
                 local ctl = tostring(k) .. "Out"
-                local structural = not (type(k) == "string" and k ~= "" and k ~= "out")
-                local ok = not structural
-                if ok and outs then
-                    ok = false
-                    for _, c in ipairs(outs) do if c == ctl then ok = true end end
-                end
+                local ok = named_out(outs, k)
                 if not ok then
                     local msg = "stage " .. i .. " ('" .. tostring(entry.def) .. "') has to."
                         .. tostring(k) .. ", but the def has no output control '" .. ctl
                         .. "'. Its named outputs: "
                         .. ((outs and #outs > 0) and table.concat(outs, ", ") or "none") .. "."
-                    if structural then
+                    if ok == nil then
                         refuse(msg)
                         return nil
                     end
@@ -616,7 +630,6 @@ local function resolve_stage_links(stages)
         end
         -- One writer's targets: the main `out` (ctl nil) or a named output.
         local function wire(list, ctl)
-        do
             local seen, res = {}, {}
             for _, raw in ipairs(list) do
                 if type(raw) ~= "string" then
@@ -626,17 +639,17 @@ local function resolve_stage_links(stages)
                 end
                 local t = resolve_target(i, raw)
                 if t == nil then return false end
-                if t == false then goto next_raw end     -- dangling: dropped, warned
-                if seen[t.canon] then
-                    refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`"
-                        .. ((t.ch or seen[t.canon].ch) and (" (one slot takes one cable "
-                            .. "from a writer; to mix channels, give each its own "
-                            .. "stage or a { bus = })") or "") .. ".")
-                    return false
+                if t then                   -- false: dangling, already warned and dropped
+                    if seen[t.canon] then
+                        refuse("entry " .. i .. " names '" .. raw .. "' twice in `to`"
+                            .. ((t.ch or seen[t.canon].ch) and (" (one slot takes one cable "
+                                .. "from a writer; to mix channels, give each its own "
+                                .. "stage or a { bus = })") or "") .. ".")
+                        return false
+                    end
+                    seen[t.canon] = t
+                    res[#res + 1] = t
                 end
-                seen[t.canon] = t
-                res[#res + 1] = t
-                ::next_raw::
             end
 
             if ctl == nil and entry.bus == nil and entry.args and entry.args.out ~= nil then
@@ -652,8 +665,6 @@ local function resolve_stage_links(stages)
             if ctl then
                 ent = { stage = i, ctl = ctl, width = 1, lkey = "link" .. i .. "_" .. ctl,
                         label = "stage " .. i .. " output '" .. ctl .. "'" }
-                ent_of_named[i] = ent_of_named[i] or {}
-                ent_of_named[i][ctl] = ent
             elseif entry.bus ~= nil then
                 for _, t in ipairs(res) do
                     if t.kind == "send" or t.kind == "bus" then
@@ -693,8 +704,7 @@ local function resolve_stage_links(stages)
                 and ent.targets[1].kind == "send" then
                 send_to[i] = ent.targets[1].name
             end
-        end
-        return true
+            return true
         end
         if to ~= nil then
             if type(to) == "string" then
@@ -758,8 +768,8 @@ local function resolve_stage_links(stages)
 
     -- A channel the writer does not have would read another signal's channel.
     for _, e in ipairs(ents) do
+        local sw = #e.cables > 0 and width_of(e)
         for _, c in ipairs(e.cables) do
-            local sw = width_of(e)
             if sw and c.ch >= sw then
                 refuse(e.label .. " has to = '" .. c.raw .. "', but it writes " .. sw
                     .. " channel(s), numbered 0 to " .. (sw - 1) .. ". Write \""
@@ -771,22 +781,25 @@ local function resolve_stage_links(stages)
 
     for _, s in ipairs(slot_list) do
         local t = s.t
+        -- Every stage whose signal reaches this slot, through any writer.
+        local srcs = {}
+        for _, e in ipairs(s.writers) do
+            for _, p in ipairs(writers_of(e)) do srcs[#srcs + 1] = p end
+        end
         -- A chain bus carries one width: every writer into one slot must agree.
         -- Not a ~sends destination: each writer there is checked against the
         -- destination's own width on its own (narrower fills its first channels).
         local slot_w
-        for _, e in ipairs(t.kind == "send" and {} or s.writers) do
-            for _, p in ipairs(writers_of(e)) do
-                local ww = p.width
-                if ww then
-                    if slot_w and slot_w ~= ww then
-                        refuse("'" .. t.canon .. "' is written by stages of different "
-                            .. "widths (" .. slot_w .. " and " .. ww .. " channels). "
-                            .. "Every writer into one slot must write the same width.")
-                        return nil
-                    end
-                    slot_w = ww
+        for _, p in ipairs(t.kind == "send" and {} or srcs) do
+            local ww = p.width
+            if ww then
+                if slot_w and slot_w ~= ww then
+                    refuse("'" .. t.canon .. "' is written by stages of different "
+                        .. "widths (" .. slot_w .. " and " .. ww .. " channels). "
+                        .. "Every writer into one slot must write the same width.")
+                    return nil
                 end
+                slot_w = ww
             end
         end
 
@@ -804,34 +817,30 @@ local function resolve_stage_links(stages)
         if t.kind == "in" or t.kind == "map" then
             local r = t.stage
             -- Ordering: list order is execution order.
-            for _, e in ipairs(s.writers) do
-                for _, p in ipairs(writers_of(e)) do
-                    local w = p.w
-                    if w >= r then
-                        refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
-                            .. "stage " .. r .. " comes BEFORE it (or is it) and would "
-                            .. "miss it. List order is execution order, so a feedback "
-                            .. "loop cannot be written down: move stage " .. w
-                            .. " above stage " .. r .. ".")
-                        return nil
-                    end
+            for _, p in ipairs(srcs) do
+                local w = p.w
+                if w >= r then
+                    refuse("stage " .. w .. " writes into '" .. t.canon .. "', but "
+                        .. "stage " .. r .. " comes BEFORE it (or is it) and would "
+                        .. "miss it. List order is execution order, so a feedback "
+                        .. "loop cannot be written down: move stage " .. w
+                        .. " above stage " .. r .. ".")
+                    return nil
                 end
             end
 
             if t.kind == "map" then
                 -- /n_mapa maps one channel.
-                for _, e in ipairs(s.writers) do
-                    for _, p in ipairs(writers_of(e)) do
-                        local w, ww = p.w, p.width
-                        if ww and ww ~= 1 then
-                            refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
-                                .. "') writes " .. ww .. " channels, but '" .. t.canon
-                                .. "' is a control map, which takes one. Pick the "
-                                .. "channel with a prefix on the writer's `to`: \"0->"
-                                .. t.canon .. "\" (channels are 0-based), or map from "
-                                .. "a 1-wide stage.")
-                            return nil
-                        end
+                for _, p in ipairs(srcs) do
+                    local w, ww = p.w, p.width
+                    if ww and ww ~= 1 then
+                        refuse("stage " .. w .. " ('" .. tostring(stages[w].def)
+                            .. "') writes " .. ww .. " channels, but '" .. t.canon
+                            .. "' is a control map, which takes one. Pick the "
+                            .. "channel with a prefix on the writer's `to`: \"0->"
+                            .. t.canon .. "\" (channels are 0-based), or map from "
+                            .. "a 1-wide stage.")
+                        return nil
                     end
                 end
             elseif in_w then
@@ -849,9 +858,7 @@ local function resolve_stage_links(stages)
                         .. ", so '" .. t.canon .. "' does not exist."
                     -- No inlet at all: a bare name was meant as a control map.
                     -- List what can be mapped (bus controls are not params).
-                    local dc = send_map and send_map.def_controls
-                    ---@type string[]?
-                    local names = dc and dc[stages[r].def]
+                    local names = controls_of(r)
                     if t.k == 1 and (not rws or #rws == 0) and names then
                         local ctl = {}
                         for _, c in ipairs(names) do
@@ -872,33 +879,33 @@ local function resolve_stage_links(stages)
                 -- writer's own), it would read another signal: refused.
                 -- Narrower readers are fine (send4 takes the first 4 of 16).
                 local rw = rws[t.k]
-                local pool_w = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
-                for _, e in ipairs(s.writers) do
-                    for _, p in ipairs(writers_of(e)) do
-                        local w, sw = p.w, p.width
-                        if rw and sw and rw > sw and not p.cable and rw <= pool_w then
-                            sc_sends.note_narrow("chain: stage " .. w, stages[w].def,
-                                "stage " .. r .. (t.k >= 2 and (".in" .. t.k) or ".in"), sw, rw)
-                        elseif rw and sw and rw > sw then
-                            local inname = (t.k >= 2) and (" (input in" .. t.k .. ")") or ""
-                            local msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
-                                .. "')" .. inname .. " reads " .. rw .. " channels but stage "
-                                .. w .. " ('" .. tostring(stages[w].def) .. "') writes " .. sw .. "."
-                            if p.cable then
-                                msg = "stage " .. r .. " ('" .. tostring(stages[r].def)
-                                    .. "')" .. inname .. " reads " .. rw .. " channels but '"
-                                    .. p.cable.raw .. "' (from stage " .. w .. ") is a "
-                                    .. "channel-selected cable, which is 1 wide."
-                            end
-                            local sw_w = type(stages[r].def) == "string"
-                                and stages[r].def:match("^send%a*(%d+)$")
-                            if sw_w then
-                                msg = msg .. " Use sendDup" .. sw_w .. " for a mono source, send"
-                                    .. sw_w .. " for a " .. sw_w .. "-wide one."
-                            end
-                            refuse(msg)
-                            return nil
+                local pool_w = pool_width()
+                for _, p in ipairs(srcs) do
+                    local w, sw = p.w, p.width
+                    if not (rw and sw and rw > sw) then
+                        -- no wider than its writer (or a width is unknown)
+                    elseif not p.cable and rw <= pool_w then
+                        sc_sends.note_narrow("chain: stage " .. w, stages[w].def,
+                            "stage " .. r .. (t.k >= 2 and (".in" .. t.k) or ".in"), sw, rw)
+                    else
+                        local msg = "stage " .. r .. " ('" .. tostring(stages[r].def) .. "')"
+                            .. ((t.k >= 2) and (" (input in" .. t.k .. ")") or "")
+                            .. " reads " .. rw .. " channels but "
+                        if p.cable then
+                            msg = msg .. "'" .. p.cable.raw .. "' (from stage " .. w
+                                .. ") is a channel-selected cable, which is 1 wide."
+                        else
+                            msg = msg .. "stage " .. w .. " ('" .. tostring(stages[w].def)
+                                .. "') writes " .. sw .. "."
                         end
+                        local sw_w = type(stages[r].def) == "string"
+                            and stages[r].def:match("^send%a*(%d+)$")
+                        if sw_w then
+                            msg = msg .. " Use sendDup" .. sw_w .. " for a mono source, send"
+                                .. sw_w .. " for a " .. sw_w .. "-wide one."
+                        end
+                        refuse(msg)
+                        return nil
                     end
                 end
             end
@@ -970,16 +977,11 @@ local function resolve_stage_links(stages)
     -- linkFade that `fade` puts behind it; same sources as a copy's width.
     local send_width = {}
     for i in pairs(send_to) do
-        local w = out_w[stages[i].def]
-        if not w then
-            local cw = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
-            if cw and cw > 0 then w = cw end
-        end
-        send_width[i] = w
+        send_width[i] = out_w[stages[i].def] or (pool_width() > 0 and pool_width() or nil)
     end
 
-    local plan = { out = {}, out_named = {}, send_to = send_to, send_width = send_width, ins = {}, maps = {}, keys = {},
-                   copies = {}, before = {}, after = {} }
+    local plan = { out = {}, out_named = {}, send_to = send_to, send_width = send_width,
+                   ins = {}, maps = {}, keys = {}, copies = {}, before = {}, after = {} }
     local used = {}
     local function use(key)
         if key and not used[key] then
@@ -1068,11 +1070,7 @@ local function resolve_stage_links(stages)
                     copy.before = first
                 end
                 copy.canon, copy.order = t.canon, e.stage or (#stages + 1)
-                copy.width = cd.width
-                if not copy.width then
-                    local cw = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
-                    if cw and cw > 0 then copy.width = cw end
-                end
+                copy.width = cd.width or (pool_width() > 0 and pool_width() or nil)
                 if not copy.width then
                     refuse(e.label .. " needs a copy stage into '" .. t.canon
                         .. "' but its width is unknown (no send map entry for its "
@@ -1080,16 +1078,12 @@ local function resolve_stage_links(stages)
                     return nil
                 end
                 local lw = send_map and send_map.link_copy_widths
-                if lw then
-                    local ok = false
-                    for _, w in ipairs(lw) do if w == copy.width then ok = true end end
-                    if not ok then
-                        refuse("a copy stage for " .. e.label .. " into '" .. t.canon
-                            .. "' would be linkCopy" .. copy.width .. ", which the "
-                            .. "SC server did not build (link_copy_widths: "
-                            .. table.concat(lw, ", ") .. ").")
-                        return nil
-                    end
+                if lw and not contains(lw, copy.width) then
+                    refuse("a copy stage for " .. e.label .. " into '" .. t.canon
+                        .. "' would be linkCopy" .. copy.width .. ", which the "
+                        .. "SC server did not build (link_copy_widths: "
+                        .. table.concat(lw, ", ") .. ").")
+                    return nil
                 end
                 use(copy.src); use(copy.dst)
                 plan.copies[#plan.copies + 1] = copy
@@ -1355,8 +1349,7 @@ end
 ---@return table<integer|string, integer>|nil stage_ids  node IDs by position and by stage `name`
 function M.chain(output, cfg)
     cfg = cfg or {}
-    local stages = cfg.stages
-    if type(stages) ~= "table" then
+    if type(cfg.stages) ~= "table" then
         printc("red", "[sc.lua] chain: needs stages = { {def=...}, {def=...} }")
         return nil
     end
@@ -1364,7 +1357,7 @@ function M.chain(output, cfg)
     -- Nested lists are spliced flat first. That also refuses a nil hole: a
     -- helper that refused (returned nil) leaves one, and # may then stop short
     -- of it -- dropping every stage after it without a word.
-    stages = splice_stages(stages)
+    local stages = splice_stages(cfg.stages)
     if not stages then return nil end
     if #stages < 1 then
         printc("red", "[sc.lua] chain: needs stages = { {def=...}, {def=...} }")
@@ -1387,10 +1380,7 @@ function M.chain(output, cfg)
     local fade_time = cfg.fade or nil
     if fade_time == nil and cfg.key and cfg.fade ~= false then fade_time = 0 end
     -- Whether anything writes outside the chain, i.e. whether a linkFade would spawn.
-    local writes_out = false
-    for i in pairs(plan.send_to) do
-        if plan.out[i] == nil then writes_out = true end
-    end
+    local writes_out = next(plan.send_to) ~= nil
     for _, c in ipairs(plan.copies) do
         if c.send then writes_out = true end
     end
@@ -1434,18 +1424,17 @@ function M.chain(output, cfg)
     -- of its writers. `fade_dests` lists those destinations in stage order.
     local fade_dests, fade_dest_of = {}, {}
     if fade_time ~= nil then
-        local fw = sc_sends.load_send_map()
-        fw = fw and fw.link_fade_widths
+        local send_map = sc_sends.load_send_map()
+        local fw = send_map and send_map.link_fade_widths
         local function check_fade(w, what)
-            if not fw then return true end
-            for _, x in ipairs(fw) do if x == w then return true end end
+            if not fw or contains(fw, w) then return true end
             printc("red", "[sc.lua] chain: " .. what .. " would be linkFade" .. w
                 .. ", which the SC server did not build (link_fade_widths: "
                 .. table.concat(fw, ", ") .. ").")
             return false
         end
         for i in ipairs(stages) do
-            if to_out[i] and plan.out[i] == nil then
+            if to_out[i] then
                 local w = plan.send_width[i]
                 if not w then
                     printc("red", "[sc.lua] chain: stage " .. i .. " writes a send with fade "
@@ -1465,9 +1454,9 @@ function M.chain(output, cfg)
                 d.stages[#d.stages + 1] = i
             end
         end
-        local pool_w = sc and sc.chainBusWidth and sc:chainBusWidth() or 0
+        local pool_w = pool_width()
         for _, d in ipairs(fade_dests) do
-            if pool_w and pool_w > 0 and d.w > pool_w then
+            if pool_w > 0 and d.w > pool_w then
                 printc("red", "[sc.lua] chain: the fade bus for '" .. d.name .. "' would be "
                     .. d.w .. " wide, wider than the chain bus pool (" .. pool_w .. ").")
                 return nil
@@ -1518,7 +1507,7 @@ function M.chain(output, cfg)
     -- and gets no `out` from here -- a stage's `out` is its destination bus
     -- when it has a `to`.
     local bus_of = {}
-    for _, key in ipairs(plan.keys) do
+    local function claim(key)
         local bus = sc:poolChainBusFor(group_id, key)
         if not bus or bus < 0 then
             -- Hands back whatever earlier links already claimed, plus the
@@ -1530,21 +1519,19 @@ function M.chain(output, cfg)
             -- once per cue reload, which is the rate you actually want.
             warn_no_chain_pool()
             release()
-            return nil
+            return false
         end
         bus_of[key] = bus
+        return true
+    end
+    for _, key in ipairs(plan.keys) do
+        if not claim(key) then return nil end
     end
     -- Stages writing a send directly write one of these per destination instead;
     -- one linkFade (spawned after every stage) carries it on to the send.
     local fade_key = {}
     for _, d in ipairs(fade_dests) do
-        local bus = sc:poolChainBusFor(group_id, d.key)
-        if not bus or bus < 0 then
-            warn_no_chain_pool()
-            release()
-            return nil
-        end
-        bus_of[d.key] = bus
+        if not claim(d.key) then return nil end
         for _, i in ipairs(d.stages) do fade_key[i] = d.key end
     end
 
@@ -1560,30 +1547,30 @@ function M.chain(output, cfg)
     end
 
     local ids = {}
+    -- A half-built chain is worse than none: the stages that did spawn would
+    -- play unrouted, and nothing would ever free the group.
+    local function abort(what)
+        printc("red", "[sc.lua] chain: " .. what .. " could not spawn -- freeing the chain.")
+        output:add(prefix("/n_free"), group_id)
+        release()
+        return nil
+    end
     -- A copy stage adds one bus onto another: In.ar(in) -> Out.ar(out), unity.
     -- With `fade`, a copy into a ~sends bus is a linkFade<W> instead.
     local fade_ids = {}   -- every linkFade this chain spawned, for sc_lib.release
     local function spawn_copy(c)
-        local def, args = "linkCopy" .. c.width,
-            { ["in"] = bus_of[c.src] + (c.src_off or 0), out = c.dst_bus or bus_of[c.dst] }
-        if fade_time ~= nil and c.send then
-            def = "linkFade" .. c.width
-            args.fadeTime = fade_time
-        end
+        local fades = fade_time ~= nil and c.send ~= nil
+        local def = (fades and "linkFade" or "linkCopy") .. c.width
         local id = sc_nodes.spawn(output, {
             def    = def,
-            args   = args,
+            args   = { ["in"] = bus_of[c.src] + (c.src_off or 0),
+                       out = c.dst_bus or bus_of[c.dst],
+                       fadeTime = fades and fade_time or nil },
             group  = group_id,
             action = 1,
         })
-        if not id then
-            printc("red", "[sc.lua] chain: copy stage " .. def
-                .. " could not spawn -- freeing the chain.")
-            output:add(prefix("/n_free"), group_id)
-            release()
-        elseif def:sub(1, 8) == "linkFade" then
-            fade_ids[#fade_ids + 1] = id
-        end
+        if not id then return abort("copy stage " .. def) end
+        if fades then fade_ids[#fade_ids + 1] = id end
         return id
     end
     for i, stage in ipairs(stages) do
@@ -1623,13 +1610,7 @@ function M.chain(output, cfg)
             action   = 1,   -- tail, so a reader always lands after what it reads
         })
         if not ids[i] then
-            -- A half-built chain is worse than none: the stages that did spawn
-            -- would play unrouted, and nothing would ever free the group.
-            printc("red", "[sc.lua] chain: stage " .. i .. " ("
-                .. tostring(stage.def) .. ") could not spawn -- freeing the chain.")
-            output:add(prefix("/n_free"), group_id)
-            release()
-            return nil
+            return abort("stage " .. i .. " (" .. tostring(stage.def) .. ")")
         end
 
         -- One /n_mapa per mapped control, right after this stage's /s_new so
@@ -1655,13 +1636,7 @@ function M.chain(output, cfg)
             group  = group_id,
             action = 1,
         })
-        if not fid then
-            printc("red", "[sc.lua] chain: fade stage linkFade" .. d.w
-                .. " could not spawn -- freeing the chain.")
-            output:add(prefix("/n_free"), group_id)
-            release()
-            return nil
-        end
+        if not fid then return abort("fade stage linkFade" .. d.w) end
         fade_ids[#fade_ids + 1] = fid
     end
 
@@ -1682,6 +1657,7 @@ function M.bus(name, opts)
     if type(name) ~= "string" then
         error(("sc_lib.bus: first argument is the bus name, got %s"):format(type(name)), 2)
     end
+    ---@diagnostic disable-next-line: undefined-field  -- catching a misplaced name is the point
     if opts and (opts.name ~= nil or opts.bus ~= nil) then
         error(("sc_lib.bus(\"%s\", ...): name goes first, not in the options table"):format(name), 2)
     end

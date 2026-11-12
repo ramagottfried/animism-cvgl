@@ -191,6 +191,18 @@ check("splice: hole is red", count("red"), 1)
 check("splice: hole names its place", printed[1] and printed[1].msg:find("stages[1][2]", 1, true) ~= nil, true)
 reset()
 check("splice: top-level hole refuses", splice({ voice(1)[1], nil, voice(1)[2] }), nil)
+reset()
+check("splice: a non-table entry refuses", splice({ voice(1)[1], 5 }), nil)
+check("splice: non-table names its place", printed[1] and printed[1].msg:find("stages[2] is a number", 1, true) ~= nil, true)
+
+-- a bus whose only writer is a dropped named output is itself dropped, not planned
+reset()
+p = plan({ { name = "a", def = "sine", to = { bogus = "harm" } },
+    { bus = "harm", to = "b" }, { name = "b", def = "lpf", to = "main" } })
+check("bus fed by a dropped output: plan built", p ~= nil, true)
+check("bus fed by a dropped output: bus dropped", p and #p.keys, 0)
+check("bus fed by a dropped output: b reads nothing", p and p.ins[3], nil)
+check("bus fed by a dropped output: no red", count("red"), 0)
 
 if fails > 0 then print(fails .. " FAILED"); os.exit(1) end
 print("all passed")
