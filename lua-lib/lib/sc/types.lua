@@ -130,7 +130,7 @@
 
 --- A stage output in a sc_lib.patch() (lib/sc/patch.lua): pass it to a stage as
 --- an inlet, give it to a control to map it, or combine it with `*` `+` `-` `/`.
----@class SynthSignal
+---@class SynthSignal: SynthInlet
 ---@field name? string  the stage's name (nil for a sum)
 ---@operator mul(SynthSignal|number): SynthSignal
 ---@operator add(SynthSignal|number): SynthSignal
@@ -154,10 +154,19 @@ function SynthSignal:out(key) end
 ---@return SynthSignal
 function SynthSignal:ch(k) end
 
+--- What a stage's inlet takes in a patch: any SynthSignal. A class of its own,
+--- with no fields, so that a `{` typed where an inlet could also go completes
+--- the def's controls and not SynthSignal's methods.
+---@class SynthInlet
+
+--- `p.<def>(...)` for every loaded SynthDef: generated into the project's
+--- synth_types.lua by the SC boot (ServerFramework.writeSynthTypes), with each
+--- def's controls and inlets. Empty until that file is (re)written.
+---@class SynthPatchDefs
+
 --- What sc_lib.patch() returns. `p.<def>([name], [inlet signals...], [args])`
 --- adds a stage and returns its output.
----@class SynthPatch
----@field [SynthDefName] fun(...: string|SynthSignal|table): SynthSignal
+---@class SynthPatch: SynthPatchDefs
 local SynthPatch = {}
 
 --- The stage list for `sc_lib.chain{ stages = ... }`; `p:stages(out, "mainPre")`

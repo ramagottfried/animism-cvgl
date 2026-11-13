@@ -16,8 +16,13 @@ connection: `p.<def>([name], [inlet signals...], [args])`, a control given a sig
 it, `*` `+` `-` `/` between signals and numbers make `mul` / `scaleOffset` stages (signal + signal
 makes none: the reader gets a cable from each). `p:stages(out, "mainPre")` returns the ordinary
 stage list for `sc_lib.chain`, so the planner is unchanged and the list mixes with `d.<def>`
-stages. Prototype: the `p.<def>` args do not autocomplete yet (needs `writeSynthTypes`). See
-`lua-lib/lib/sc/patch.lua`.
+stages. Prototype. See `lua-lib/lib/sc/patch.lua` and `docs/sc-patch.md`.
+
+Editor support: the SC boot (`writeSynthTypes`) now also writes `SynthPatchDefs` into the
+project's `synth_types.lua`, one `p.<def>(name?, in1?, ..., args?)` per loaded def, which
+`SynthPatch` inherits: def-name completion, the def's controls in the args table at any position,
+and the same hover as `d.<def>`. `SynthPatch` no longer accepts any def name on its own, so a
+project shows "undefined field" on `p.<def>` until its `synth_types.lua` is rewritten.
 
 `lib.table` / `lib.vector`: every list these return (`aseq`, `nfill`, `mapFn`, `concat`,
 `flatten`, `sort`, `sortIDX`, `getByKey`, `nrand`, and so `mtof` etc. of a list) carries the vector

@@ -179,12 +179,28 @@ Misuse raises an error at the line that made it, rather than printing a warning 
 | A signal combined with a string, table, ... | "A signal combines with a number or another signal" |
 | `p:stages(sig)` with no target | "say where the signal goes" |
 
-## 8. Limits
+## 8. In the editor
+
+The SC boot writes the types for `p.<def>` into the project's `synth_types.lua`
+(`SynthPatchDefs`, from `ServerFramework.writeSynthTypes`), next to the ones for `d.<def>`:
+
+- `p.` completes the loaded def names; a name that is not a loaded def is flagged.
+- A `{` in a `p.<def>(...)` call completes that def's controls, wherever the args table sits
+  (`p.fbSine{`, `p.fbSine(car, {`, `p.fbSine("mod", car, {`).
+- Hover shows the def's description, its inlets and output width, and the call with every
+  control at its default: `p.fbSine([name], [in], { freq = 220, ... })`.
+- Go-to-definition opens the def's body file.
+
+The generated signature reads `fbSine(name?, in1?, args?)`, each parameter typed with everything
+that can land at its position, because the name and the inlets are optional. `in1` is the inlet
+`in` (`in` is a Lua keyword). A project whose `synth_types.lua` predates this shows
+"undefined field" on every `p.<def>` until SC next rewrites the file.
+
+## 9. Limits
 
 - A feedback loop cannot be written: a signal exists only after its stage is made, so nothing
   can read a later stage. (The stage list form has the same rule.)
 - Stages are spawned in the order they are made. That order is already writer-before-reader.
 - `x * n + m` builds two `scaleOffset` stages, not one.
-- `p.<def>` args do not autocomplete yet.
 - Building a patch runs at spawn only (about 15 µs for the example above, measured standalone);
   nothing runs per tick.
