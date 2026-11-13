@@ -10,8 +10,7 @@
 --   * 1-BASED INDICES THROUGHOUT, diverging from the UGen's 0-based ones.
 --     `stepIndex` in the result table is 1-based: segment `i` runs between
 --     points `i` and `i+1` in `x`/`y` (or Bezier control block `i`), so
---     `y[r.stepIndex]` works directly the way a Sequence read's `stepIndex` already
---     does. The UGen's `len==1` case reports stepIndex 0 (0-based "no
+--     `y[r.stepIndex]` works directly. The UGen's `len==1` case reports stepIndex 0 (0-based "no
 --     segment" sentinel); ported here it is stepIndex 1, since 1 is the
 --     only valid 1-based point index. `len==0`/no-table/Bezier-with-no-
 --     segments keep stepIndex 0 as the "nothing selected" sentinel in both
@@ -358,9 +357,9 @@ function Lookup:_qStep(i)
 end
 
 --- Public crossing step, for callers that own their own segment search and
---- want only the admission rule. The old `Sequencer` Cursor used this: it walked
---- its own event index, then asked a bare burst-mode `Lookup` which indices
---- were stepped over, rather than restating the direction filter.
+--- want only the admission rule: walk your own event index, then ask a bare
+--- burst-mode `Lookup` which indices were stepped over, rather than restating
+--- the direction filter. (No caller since the old Sequencer was removed.)
 ---
 --- Returns the reused `crossed` array (empty on a one-segment advance).
 ---@param i number the segment index just selected, 1-based
@@ -718,7 +717,7 @@ end
 --- Evaluate at `phase`, resolved fresh every call: Bezier first (wins over
 --- everything, including `interp`), then XY, else a zeroed fallback.
 ---
---- Returns a table REUSED between calls (like `Sequence:at`'s result) --
+--- Returns a table REUSED between calls --
 --- `y` (the value -- named `val` until 2026-09-13, so a trajectory reads as
 --- the `x`/`y` pair it is), `relPhase` (local phase within the active
 --- segment, clamped 0..1),
