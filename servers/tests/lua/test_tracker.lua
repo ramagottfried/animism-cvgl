@@ -1,0 +1,428 @@
+-- File: servers/tests/lua/test_tracker.lua
+--
+-- Standalone regression tests for lib.Tracker: event lifetimes over a
+-- Sequence, reported as 1 = new / 0 = sustaining / -1 = ended. Not wired into
+-- the C++ cvgl_tests binary -- run it directly from the repo root:
+--
+--   luajit servers/tests/lua/test_tracker.lua
+--
+-- Exits non-zero if any assertion fails. Spec: docs/sequence-redesign-plan.md.
+--
+-- Ticks are shown as a string: each event as its data.n plus a state mark,
+-- "+" new, "=" sustaining, "-" ended, in list order (ended, sustaining, new).
+
+package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
+local Sequence = require("lib.Sequence")
+
+local fails, total = 0, 0
+local function check(name, got, want)
+    total = total + 1
+    local ok = (tostring(got) == tostring(want))
+    if not ok then fails = fails + 1 end
+    print(string.format("%-56s %s  got=%s want=%s", name, ok and "ok " or "FAIL", tostring(got), tostring(want)))
+end
+local function approx(name, got, want)
+    total = total + 1
+    local ok = type(got) == 'number' and math.abs(got - want) < 1e-9
+    if not ok then fails = fails + 1 end
+    print(string.format("%-56s %s  got=%s want=%s", name, ok and "ok " or "FAIL", tostring(got), tostring(want)))
+end
+
+local MARK = { [1] = "+", [0] = "=", [-1] = "-" }
+local function fmt(list)
+    local o = {}
+    for _, e in ipairs(list) do o[#o + 1] = tostring(e.data.n) .. MARK[e.state] end
+    return table.concat(o, " ")
+end
+--- Ticks the tracker at each time and returns the formatted list of the last one.
+local function tick(tr, t) return fmt(tr:at(t)) end
+
+print("=== first tick ===")
+local pt = Sequence.times{ [0] = { n = "a" } }
+local tr = pt:tracker{}
+check("point at 0 plays on a late first tick", tick(tr, 0.3), "a+")
+check("point ends on the next tick",           tick(tr, 0.4), "a-")
+check("and is not reported again",             tick(tr, 0.5), "")
+check("point at 0 plays on a tick exactly at 0", tick(pt:tracker{}, 0), "a+")
+check("event at first segment's time plays (t=2)", tick(Sequence.times{ [2] = { n = "a" } }:tracker{}, 2.5), "a+")
+check("empty sequence ticks to nothing",       tick(Sequence.times{}:tracker{}, 1), "")
+
+print("\n=== spans and event fields ===")
+local chordSeq = Sequence.times{
+    [0] = { _dur = 1, _events = { { n = "x", _dur = 1 }, { n = "y", _dur = 2 }, { n = "z" } } },
+}
+local ct = chordSeq:tracker{}
+check("chord: all start",                      tick(ct, 0), "x+ y+ z+")
+check("chord: all sustain",                    tick(ct, 0.5), "x= y= z=")
+check("chord: z borrows segment _dur; ended first", tick(ct, 1), "x- z- y=")
+check("chord: y lasts its own _dur",           tick(ct, 2), "y-")
+local e = Sequence.times{ [1] = { n = "a", _dur = 2 } }:tracker{}:at(2)[1]
+check("event t0",                              e.t0, 1)
+check("event t1",                              e.t1, 3)
+check("event dur = t1 - t0",                   e.dur, 2)
+check("event phase part-way",                  e.phase, 0.5)
+check("event data is the sequence's own table", rawequal(e.data, Sequence.times{ [1] = e.data }.segments[1]), true)
+check("event stash starts empty",              next(e.stash), "nil")
+local pe = pt:tracker{}:at(0)[1]
+check("point: dur 0",                          pe.dur, 0)
+check("point: phase 1",                        pe.phase, 1)
+local gapSeq = Sequence.times{ [0] = { n = "a" }, [10] = { n = "b" } }
+local gt = gapSeq:tracker{}
+check("no _dur: gap to next is NOT the span",  tick(gt, 0) .. "|" .. tick(gt, 1) .. "|" .. tick(gt, 5), "a+|a-|")
+local st = Sequence.steps(1, { { n = "a" }, { n = "b" } }):tracker{}
+check("steps: segment lasts its step",         tick(st, 0.5), "a+")
+check("steps: next step",                      tick(st, 1.5), "a- b+")
+local sustain = Sequence.times{ [0] = { n = "a", _dur = 4 } }:tracker{}
+sustain:at(0)
+check("sustain phase",                         sustain:at(1)[1].phase, 0.25)
+check("sustain phase later",                   sustain:at(3)[1].phase, 0.75)
+check("ended phase is 1",                      sustain:at(4)[1].phase, 1)
+
+print("\n=== order: ended, sustaining, new ===")
+local ord = Sequence.times{ [0] = { n = "a", _dur = 3 }, [1] = { n = "b", _dur = 1 }, [2] = { n = "c" } }:tracker{}
+check("tick 0",                                tick(ord, 0), "a+")
+check("tick 1.5",                              tick(ord, 1.5), "a= b+")
+check("tick 2.5: ended, sustaining, new",      tick(ord, 2.5), "b- a= c+")
+check("tick 3.5",                              tick(ord, 3.5), "a- c-")
+
+print("\n=== catchUp ===")
+local P = Sequence.times{ [0] = { n = "p0" }, [1] = { n = "p1" }, [2] = { n = "p2" }, [3] = { n = "p3" } }
+local ct1 = P:tracker{}
+tick(ct1, 0)
+check("true (default): a stall fires everything", tick(ct1, 10), "p0- p1+ p2+ p3+")
+check("true: they end on the next tick",       tick(ct1, 11), "p1- p2- p3-")
+local cf = P:tracker{ catchUp = false }
+check("false: point exactly on a tick plays",  tick(cf, 0), "p0+")
+check("false: a point between ticks is dropped", tick(cf, 1.5), "p0-")
+check("false: later point on a tick plays",    tick(cf, 2), "p2+")
+check("false: late first tick drops the start", tick(P:tracker{ catchUp = false }, 0.5), "")
+check("false: events still under way are kept", tick(Sequence.times{ [0] = { n = "a", _dur = 2 } }:tracker{ catchUp = false }, 0.5), "a+")
+local cn = P:tracker{ catchUp = 1 }
+tick(cn, 0)
+check("number: keeps recent, drops older",     tick(cn, 2.5), "p0- p2+")
+check("number: boundary (ended 1 ago) kept",   tick(P:tracker{ catchUp = 1 }, 1), "p0+ p1+")
+local cs = P:tracker{ catchUp = 1 }
+tick(cs, 0)
+check("number: a stall drops what it skipped", tick(cs, 10), "p0-")
+
+print("\n=== reset ===")
+local R = Sequence.times{ [0] = { n = "a", _dur = 4 }, [2] = { n = "b", _dur = 1 } }
+local rt = R:tracker{}
+rt:at(0)
+rt:reset(1)
+check("reset reports nothing, nothing sounding", rt:count(), 0)
+local l = rt:at(1)
+check("reset(t) mid-note: reported as new",    fmt(l), "a+")
+check("reset(t) mid-note: phase part-way",     l[1].phase, 0.25)
+check("reset(t): then sustains",               tick(rt, 1.5), "a=")
+local rt2 = R:tracker{}
+rt2:reset(2.5)
+l = rt2:at(2.5)
+check("reset(2.5): a under way, b under way",  fmt(l), "a+ b+")
+check("reset(2.5): b phase",                   l[2].phase, 0.5)
+local rt3 = R:tracker{}
+rt3:reset(2)
+l = rt3:at(2)
+check("reset(2): event exactly at t included", fmt(l), "a+ b+")
+check("reset(2): starting event phase 0",      l[2].phase, 0)
+local rt4 = R:tracker{}
+rt4:reset(1)
+check("reset(1) tick 3: under way + started after", tick(rt4, 3), "a+ b+")
+local rt5 = R:tracker{ catchUp = false }
+rt5:reset(1)
+check("reset + catchUp false: ended-before-tick dropped", tick(rt5, 5), "")
+local rt6 = R:tracker{}
+rt6:reset(10)
+check("reset past everything: nothing",        tick(rt6, 10), "")
+local rt7 = R:tracker{}
+rt7:at(0)
+rt7:reset()
+check("reset() = the start: plays again",      tick(rt7, 0.5), "a+")
+check("reset drops without reporting",         (function()
+    local t = R:tracker{}; t:at(0); t:reset(0); return t:count() end)(), 0)
+local rt8 = R:tracker{}
+rt8:reset(1)
+rt8:at(1.5)
+check("time() is the position at the last tick", rt8:time(), 1.5)
+
+print("\n=== backward tick ===")
+local bt = R:tracker{}
+bt:at(0)
+local oldA = bt:at(1)[1]
+l = bt:at(0.5)
+check("backward: old ends first, then rejoins", fmt(l), "a- a+")
+check("backward: rejoined is a new object",    rawequal(l[1], l[2]), false)
+check("backward: rejoin phase part-way",       l[2].phase, 0.125)
+check("backward: old object keeps being the old", rawequal(l[1], oldA), true)
+check("backward: continues normally",          tick(bt, 1), "a=")
+local bt2 = P:tracker{}
+bt2:at(2.5)
+check("backward onto a point: includes it",    tick(bt2, 1), "p0- p1- p2- p1+")
+local bt3 = Sequence.times{ [0] = { n = "a" } }:tracker{}
+bt3:at(1)
+bt3:at(2)
+check("backward to exactly 0 plays point at 0", tick(bt3, 0), "a+")
+
+print("\n=== looping ===")
+local LS = Sequence.times{ [0] = { n = "p" }, [3] = { n = "q", _dur = 1 } }   -- duration 4
+LS:set{ loop = true }
+local lt = LS:tracker{}
+check("loop: p plays",                         tick(lt, 0), "p+")
+check("loop: p ends",                          tick(lt, 1), "p-")
+check("loop: q plays",                         tick(lt, 3.5), "q+")
+check("loop: wrap ends q, new cycle p",        tick(lt, 4.25), "q- p+")
+check("loop: time() is wrapped",               lt:time(), 0.25)
+check("loop: p ends",                          tick(lt, 5), "p-")
+check("loop: second cycle q",                  tick(lt, 7.5), "q+")
+-- a point at the loop start plays every cycle; every sounding is 1 once, -1 once
+local plays = 0
+local lt2 = LS:tracker{}
+for i = 0, 80 do
+    for _, ev in ipairs(lt2:at(i * 0.5)) do
+        if ev.data.n == "p" and ev.state == 1 then plays = plays + 1 end
+    end
+end
+check("loop: point at start plays every cycle (11 cycles)", plays, 11)
+local lt3 = LS:tracker{}
+tick(lt3, 2.5)
+check("loop: event near the end is not lost",  tick(lt3, 4.25), "p- q+ p+")
+check("loop: both end next tick",              tick(lt3, 5), "q- p-")
+local lt4 = LS:tracker{ catchUp = false }
+tick(lt4, 2.5)
+check("loop catchUp=false: tail and start dropped", tick(lt4, 4.25), "")
+local lt5 = LS:tracker{ catchUp = false }
+tick(lt5, 2.5)
+check("loop catchUp=false: tick on the loop end keeps both", tick(lt5, 4), "q+ p+")
+local lt6 = LS:tracker{}
+tick(lt6, 0)
+check("loop: skipped cycles jump, tail + current", tick(lt6, 100.5), "p- q+ p+")
+check("loop: skipped cycles time()",           lt6:time(), 0.5)
+local lt7 = LS:tracker{ catchUp = 1 }
+tick(lt7, 0)
+check("loop + number catchUp: stale tail dropped", tick(lt7, 100.5), "p- p+")
+local long = Sequence.times{ [0] = { n = "a", _dur = 10 } }
+local lt8 = long:tracker{ loop = 4 }
+tick(lt8, 1)
+check("loop: event longer than loop is cut at the wrap", tick(lt8, 4.5), "a- a+")
+check("loop opt number",                       lt8:time(), 0.5)
+local lt9 = LS:tracker{ loop = false }
+check("tracker loop=false overrides seq loop", tick(lt9, 4.25) .. "|" .. tick(lt9, 8.5), "p+ q+|p- q-")
+local nl = Sequence.times{ [0] = { n = "p" }, [3] = { n = "q", _dur = 1 } }
+local lt10 = nl:tracker{ loop = true }
+tick(lt10, 0)
+check("tracker loop=true on an unlooped seq",  tick(lt10, 4.5), "p- q+ p+")
+
+print("\n=== live loop-length change ===")
+local LV = Sequence.times{ [0] = { n = "a", _dur = 1 }, [3] = { n = "b", _dur = 1 } }
+LV:set{ loop = true }                           -- length 4
+local vt = LV:tracker{}
+tick(vt, 0); tick(vt, 1); tick(vt, 3); tick(vt, 3.5)
+LV:set{ loop = 6.5 }
+check("longer: current cycle still ends at 4", tick(vt, 4.5), "b- a+")
+check("longer: new cycle length 6.5, a ends",  tick(vt, 6), "a-")
+check("longer: b at 3 into the new cycle",     tick(vt, 7.5), "b+")
+check("longer: b ends",                        tick(vt, 8.5), "b-")
+check("longer: still in cycle at 10",          tick(vt, 10), "")
+check("longer: wraps at 4 + 6.5",              tick(vt, 10.5), "a+")
+check("longer: time() restarts",               vt:time(), 0)
+local vs = Sequence.times{ [0] = { n = "a", _dur = 1 }, [3] = { n = "b", _dur = 1 } }
+vs:set{ loop = true }
+local vt2 = vs:tracker{}
+tick(vt2, 0); tick(vt2, 1); tick(vt2, 3); tick(vt2, 3.5)
+vs:set{ loop = 2 }
+check("shorter than position: wraps on next tick", tick(vt2, 3.75), "b- a+")
+check("shorter: position is in the new cycle", vt2:time(), 1.75)
+local vt3 = LV:tracker{ loop = 4 }
+LV:set{ loop = 100 }
+tick(vt3, 0)
+check("tracker opts.loop ignores seq changes", tick(vt3, 4.5), "a- b+ a+")
+-- turning looping on mid-play
+local vo = Sequence.times{ [0] = { n = "a", _dur = 1 }, [3] = { n = "b", _dur = 1 } }
+local vt4 = vo:tracker{}
+tick(vt4, 0)
+vo:set{ loop = true }
+check("loop turned on: takes over at once",    tick(vt4, 4.5), "a- b+ a+")
+vo:set{ loop = false }
+tick(vt4, 5)
+check("loop turned off: the cycle just continues", tick(vt4, 9), "b+")
+
+print("\n=== identity, stash, allOff ===")
+local idt = Sequence.times{ [0] = { n = "a", _dur = 4 } }:tracker{}
+local e1 = idt:at(0)[1]
+e1.stash.id = 42
+local e2 = idt:at(1)[1]
+check("same object while sounding",            rawequal(e1, e2), true)
+check("stash persists",                        e2.stash.id, 42)
+check("stash same table",                      rawequal(e1.stash, idt:at(2)[1].stash), true)
+local e3 = idt:at(5)[1]
+check("ended: still the same object, stash kept", rawequal(e1, e3) and e3.stash.id == 42, true)
+check("ended state",                           e3.state, -1)
+local lp = LS:tracker{}
+local first = lp:at(0)[1]
+lp:at(1)
+local nextCycle
+for _, ev in ipairs(lp:at(4)) do if ev.state == 1 then nextCycle = ev end end
+check("loop: next cycle is a new object, fresh stash",
+    rawequal(first, nextCycle) == false and next(nextCycle.stash) == nil, true)
+
+local ao = R:tracker{}
+ao:at(0)
+ao:at(2.5)
+check("count", ao:count(), 2)
+local act = ao:active()
+check("active returns sounding",               #act, 2)
+check("active with pred",                      #ao:active(function(ev) return ev.data.n == "b" end), 1)
+local off = ao:allOff()
+check("allOff returns them with state -1",     fmt(off), "a- b-")
+check("allOff: count 0",                       ao:count(), 0)
+check("allOff: not reported again",            tick(ao, 2.6), "")
+
+print("\n=== custom span ===")
+local cs2 = Sequence.times{ [0] = { n = "a", len = 2 }, [5] = { n = "b" } }
+local ctr = cs2:tracker{ span = function(ev, t0, seg) return t0, t0 + (ev.len or 0) end }
+check("span fn: starts",                       tick(ctr, 1), "a+")
+check("span fn: sustains",                     tick(ctr, 1.5), "a=")
+check("span fn: ends at its own t1",           tick(ctr, 2), "a-")
+local seen
+local ctr2 = chordSeq:tracker{ span = function(ev, t0, seg) seen = seen or seg; return t0, t0 + 1 end }
+check("span fn gets the segment",              rawequal(seen, chordSeq.segments[0]), true)
+local ctr3 = Sequence.times{ [0] = { n = "a" } }:tracker{ span = function(ev, t0) return t0 + 1, t0 + 2 end }
+check("span fn can shift the start",           tick(ctr3, 0.5) .. "|" .. tick(ctr3, 1.5), "|a+")
+
+print("\n=== rebuild ===")
+local rb = Sequence.times{ [0] = { n = "a", _dur = 1 } }
+local rbt = rb:tracker{}
+rb:setSegment(2, { n = "b", _dur = 1 })
+tick(rbt, 0)
+check("without rebuild the new segment is unseen", tick(rbt, 2.5), "a-")
+rbt:rebuild()
+rbt:reset(2)
+check("after rebuild it is tracked",           tick(rbt, 2.5), "b+")
+local rb2 = Sequence.times{ [0] = { n = "a", _dur = 4 } }
+local rbt2 = rb2:tracker{}
+rbt2:at(1)
+rb2:setSegment(0, { n = "a2", _dur = 4 })
+rbt2:rebuild()
+check("rebuild: sounding event gone from the sequence ends", tick(rbt2, 2), "a-")
+local rb3 = Sequence.times{ [0] = { n = "a", _dur = 4 } }
+local rbt3 = rb3:tracker{}
+rbt3:at(1)
+rb3.segments[0]._dur = 1.5
+rbt3:rebuild()
+check("rebuild: sounding event gets its new span", tick(rbt3, 2), "a-")
+local rb4 = Sequence.times{ [0] = { n = "a", _dur = 4 } }
+local rbt4 = rb4:tracker{}
+rbt4:at(1)
+rbt4:rebuild()
+check("rebuild: unchanged sounding event continues", tick(rbt4, 2), "a=")
+
+print("\n=== invariants ===")
+-- Every sounding reports 1 once and -1 once, whatever the tick spacing.
+local function balanced(seq, opts, step, count)
+    local tk = seq:tracker(opts)
+    local state = {}
+    local bad = 0
+    local t = 0
+    for _ = 1, count do
+        for _, ev in ipairs(tk:at(t)) do
+            local s = state[ev]
+            if ev.state == 1 then
+                if s ~= nil then bad = bad + 1 end
+                state[ev] = "open"
+            elseif ev.state == 0 then
+                if s ~= "open" then bad = bad + 1 end
+            else
+                if s ~= "open" then bad = bad + 1 end
+                state[ev] = "closed"
+            end
+        end
+        t = t + step
+    end
+    local open = 0
+    for _, s in pairs(state) do if s == "open" then open = open + 1 end end
+    return bad, open == tk:count()
+end
+local MIX = Sequence.times{
+    [0] = { n = "a", _dur = 1.5 }, [0.5] = { n = "b" },
+    [1] = { _dur = 1, _events = { { n = "c", _dur = 3 }, { n = "d" } } },
+    [3.25] = { n = "e", _dur = 2 },
+}
+MIX:set{ loop = 6 }
+for _, step in ipairs({ 0.1, 0.37, 1, 2.9, 7.3 }) do
+    for _, cu in ipairs({ true, false, 0.5 }) do
+        local bad, matches = balanced(MIX, { catchUp = cu }, step, 200)
+        check(("invariant step=%g catchUp=%s"):format(step, tostring(cu)), bad == 0 and matches, true)
+    end
+end
+for _, step in ipairs({ 0.1, 0.37, 1, 2.9, 7.3 }) do
+    for _, cu in ipairs({ true, false, 0.5 }) do
+        local bad, matches = balanced(MIX, { catchUp = cu, eventWrap = "lv" }, step, 200)
+        check(("invariant lv step=%g catchUp=%s"):format(step, tostring(cu)), bad == 0 and matches, true)
+    end
+end
+local bad, matches = balanced(Sequence.times{ [0] = { n = "a", _dur = 2 }, [1] = { n = "b" } }, {}, 0.3, 100)
+check("invariant: no loop",                    bad == 0 and matches, true)
+
+print("\n=== eventWrap = lv (laissez vibrer) ===")
+local function lvSeq()
+    local q = Sequence.times{ [0] = { n = "p" }, [3] = { n = "q", _dur = 2 } }   -- duration 3+2 -> set loop 4
+    q:set{ loop = 4 }
+    return q
+end
+local lvt = lvSeq():tracker{ eventWrap = "lv" }
+tick(lvt, 0.5)
+check("lv: q starts",                          tick(lvt, 3.5), "p- q+")
+check("lv: q sustains after the wrap, p starts", tick(lvt, 4.5), "q= p+")
+check("lv: q still sustaining, p ended",       tick(lvt, 4.9), "p- q=")
+local lve = lvt:at(5)
+check("lv: q ends at u=5",                     fmt(lve), "q-")
+approx("lv: phase 1 at end",                   lve[1].phase, 1)
+approx("lv: time() is position in new cycle",  lvt:time(), 1)
+local cutt = lvSeq():tracker{}
+tick(cutt, 0.5); tick(cutt, 3.5)
+check("cut: same setup ends at the wrap",      tick(cutt, 4.5), "q- p+")
+-- restart while the previous instance still rings: two objects
+local rs = Sequence.times{ [0] = { n = "a", _dur = 3 } }
+rs:set{ loop = 2 }
+local rt = rs:tracker{ eventWrap = "lv" }
+local a1 = rt:at(0.5)[1]
+local r2 = rt:at(2.5)
+check("lv: restart while ringing, old sustains + new", fmt(r2), "a= a+")
+check("lv: two distinct objects",              r2[1] ~= r2[2] and r2[1] == a1, true)
+check("lv: count includes ringing",            rt:count(), 2)
+check("lv: allOff includes ringing",           #rt:allOff(), 2)
+local rt2 = rs:tracker{ eventWrap = "lv" }
+tick(rt2, 0.5); tick(rt2, 2.5)
+check("lv: old ends at its own span (u=3)",    tick(rt2, 3.2), "a- a=")
+check("lv: backward tick ends ringing, then resets",       tick(rt2, 0.1), "a- a+")
+local rt3 = rs:tracker{ eventWrap = "lv" }
+tick(rt3, 0.5); tick(rt3, 2.5)
+rt3:reset(0)
+check("lv: reset drops ringing",               rt3:count(), 0)
+
+print("\n=== backward option ===")
+local bs = Sequence.times{ [0] = { n = "a", _dur = 5 }, [2] = { n = "b" } }
+local bt = bs:tracker{ backward = "error" }
+tick(bt, 1)
+local okb, errb = pcall(bt.at, bt, 0.5)
+check("backward=error raises",                 okb, false)
+check("backward=error message",                tostring(errb):find("earlier than the last tick", 1, true) ~= nil, true)
+check("backward=error: state unchanged, next tick normal", tick(bt, 2.5), "a= b+")
+check("backward=error: equal tick is not backward", tick(bt, 2.5), "b- a=")
+bt:reset(0)
+check("backward=error: reset(t) still allowed", tick(bt, 0.5), "a+")
+local dt = bs:tracker{}
+tick(dt, 1)
+check("backward default resets",               tick(dt, 0.5), "a- a+")
+check("backward=reset explicit",               tick(bs:tracker{ backward = "reset" }, 1), "a+")
+
+print("\n=== invalid options ===")
+check("eventWrap ring is not accepted",        (pcall(bs.tracker, bs, { eventWrap = "ring" })), false)
+check("eventWrap junk raises",                 (pcall(bs.tracker, bs, { eventWrap = "x" })), false)
+check("backward reverse raises (planned)",     (pcall(bs.tracker, bs, { backward = "reverse" })), false)
+check("backward junk raises",                  (pcall(bs.tracker, bs, { backward = 1 })), false)
+check("eventWrap=cut ok",                      (pcall(bs.tracker, bs, { eventWrap = "cut" })), true)
+
+print(string.format("\n%d checks, %d failed", total, fails))
+print(fails == 0 and "ALL PASS" or ("" .. fails .. " FAILURE(S)"))
+os.exit(fails == 0 and 0 or 1)

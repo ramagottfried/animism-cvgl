@@ -3,8 +3,6 @@ package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
 local d = require("lib.sc.defs")
 
-local seq = require("Sequencer")
-
 ---@type cvgl.Cue
 local cue = {}
 

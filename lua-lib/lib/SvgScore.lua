@@ -1,7 +1,7 @@
 -- File: lua-lib/lib/SvgScore.lua
 --
 -- From a drawn score (an svg-parse-to-data export) to synth parameters.
--- The layer between lib/Voices.lua and lib/sc.lua: Voices says which events
+-- The layer between lib/Tracker.lua and lib/sc.lua: the Tracker says which events
 -- are sounding right now, sc_lib says how to spawn and drive a synth; this
 -- resolves the score's differently-scoped sources -- a dynamic that stays in
 -- force, a hairpin that crosses several notes, a curve drawn over a whole
@@ -33,7 +33,7 @@
 --                otherwise              -> the last breakpoint at or before t
 --                nothing authored yet   -> dyn.mf
 --
---   A ramp ends at the drawn tip (`endTime`); a WRITTEN hairpin (cresc. as
+--   A ramp ends at the drawn tip (its `_dur` past the entry); a WRITTEN hairpin (cresc. as
 --   text) has no tip and ends at its `toTime`, the only end it has.
 --
 --   A note's PITCH is a function of time over the note, `r.pitch`, beside the
@@ -64,7 +64,7 @@
 --
 --   Every ORCH entry is a plain instrument definition: `dyn` (required),
 --   `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
---   `(v, r, tick)` -- `v` the Voices record, `r` what the player resolved at
+--   `(v, r, tick)` -- `v` the Tracker event, `r` what the player resolved at
 --   the event's onset (`inst`, `orch`, `event`, `role`, `midi`, `pitch`,
 --   `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
 --   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
@@ -83,8 +83,9 @@
 --     <score time> off <inst> note midi=64 key=..
 --   `r.trace` is `{ expr = desc, pitch = desc|nil (a gliss only), curves = { [name] = desc } }`.
 
-local Sequencer = require("lib.Sequencer")
-local Lookup    = Sequencer.Lookup
+local Sequence  = require("lib.Sequence")
+local Lookup    = require("lib.Lookup")
+local SvgModules = require("lib.SvgModules")
 local sc_lib    = require("lib.sc")
 
 local SvgScore = {}
@@ -171,7 +172,7 @@ function SvgScore.load(name, info)
 end
 
 -- ---------------------------------------------------------------------------
--- The scan: two passes over the RAW stream (not Voices, which only exposes
+-- The scan: two passes over the RAW stream (not the Tracker, which only exposes
 -- what is sounding at one instant; a hairpin's `to` can sit far past its tip).
 -- ---------------------------------------------------------------------------
 
@@ -190,7 +191,7 @@ end
 function SvgScore:scan()
     -- Pass A: which instruments carry notes at all (:curveRole reads it).
     for _, group in ipairs(self.stream) do
-        for _, ev in ipairs(group.events) do
+        for _, ev in ipairs(group._events) do
             seen(self, ev.instrument)
             if ev.type == "note" then self.notesByInstrument[ev.instrument] = true end
         end
@@ -203,16 +204,16 @@ function SvgScore:scan()
     -- the curve staves.
     for _, group in ipairs(self.stream) do
         local t = group.time
-        for _, ev in ipairs(group.events) do
+        for _, ev in ipairs(group._events) do
             if ev.type == "dynamic" then
                 local e = ensureExpr(self, ev.instrument)
                 e.breakpoints[#e.breakpoints + 1] = { t = t, value = ev.value }
             elseif ev.type == "hairpin" then
                 -- The drawn tip is the arrival; a written hairpin has none and
                 -- ends at its `toTime`, the only end the marking has.
-                local t1 = ev.endTime or ev.toTime
+                local t1 = ev._dur and (t + ev._dur) or ev.toTime
                 if t1 == nil then
-                    log("yellow", ("hairpin on %s at %.3f has neither endTime nor toTime -- ignored"):format(
+                    log("yellow", ("hairpin on %s at %.3f has neither _dur nor toTime -- ignored"):format(
                         tostring(ev.instrument), t))
                 else
                     local e = ensureExpr(self, ev.instrument)
@@ -237,7 +238,7 @@ function SvgScore:scan()
                     -- decided by time.
                     raw[ev.instrument] = raw[ev.instrument] or {}
                     local list = raw[ev.instrument][ev.name] or {}
-                    list[#list + 1] = { t0 = t, duration = ev.duration or 0, lookup = ev.lookup,
+                    list[#list + 1] = { t0 = t, duration = ev._dur or 0, lookup = ev.lookup,
                                         buffer = buffer }
                     raw[ev.instrument][ev.name] = list
                 end
@@ -552,7 +553,7 @@ end
 
 --- The authored marks and hairpins over score seconds [t0, t1], symbolic:
 --- `{ t =, value = }` for a mark, `{ t0 =, t1 =, from =, to = }` for a
---- hairpin (t1 the resolved endTime/toTime) -- times in score seconds, a
+--- hairpin (t1 the resolved end (t + _dur, or toTime)) -- times in score seconds, a
 --- flat list sorted by time.
 ---@param inst string
 ---@param t0 number score seconds
@@ -599,13 +600,20 @@ end
 local Player = {}
 Player.__index = Player
 
+--- Tracker span rule: a member's own `_dur`, else a point. Not the Tracker's
+--- default, which lends a member the segment's `_dur`: the final entry's `_dur`
+--- (time to the end) would stretch its dynamics and hairpin points to the end.
+local function eventSpan(event, t0)
+    return t0, t0 + (event._dur or 0)
+end
+
 --- Builds a player over this score.
 ---@param opts table
 ---   orch          table   instrument -> { dyn=, on=, hold=?, off=? } (required)
 ---   trace         bool    print a line per on and per off (see TRACE in the header)
 ---   curveSamples  number  intervals per sampled gliss slice (16)
 ---   catchUp       bool    fire spans the playhead has already passed (false)
----   loop          bool    loop the cursor (false)
+---   loop          bool    loop the tracker (false)
 ---@return table Player
 function SvgScore:player(opts)
     opts = opts or {}
@@ -620,16 +628,17 @@ function SvgScore:player(opts)
     end
     self:resolve(opts.orch)
 
-    local seq = Sequencer:new():from_array(self.stream, "time")
+    local seq = Sequence.times(SvgModules.toTimes(self.stream))
     local p = setmetatable({
         score = self,
         orch = opts.orch,
         trace = opts.trace or false,
         curveSamples = opts.curveSamples or 16,
         seq = seq,
-        voices = seq:voices{
+        tracker = seq:tracker{
             catchUp = opts.catchUp or false,
-            cursor  = { loop = opts.loop or false },
+            loop    = opts.loop or false,
+            span    = eventSpan,
         },
         nextKey = 0,
         lastTime = nil, -- score time of the last tick, for the trace line of :stop
@@ -646,7 +655,7 @@ function SvgScore:player(opts)
     end
     if p.trace then
         log("cyan", ("%s: %d onsets, %d events, %.3f beats @ %g bpm = %.1fs; catchUp=%s loop=%s"):format(
-            self.name or "score", #seq.sortedTimes, #p.voices.spans, seq:duration(), self.bpm,
+            self.name or "score", #seq.sortedTimes, #p.tracker.entries, seq:duration(), self.bpm,
             toSec(self, seq:duration()), tostring(opts.catchUp or false), tostring(opts.loop or false)))
         for inst, byName in pairs(self.curves) do
             for name in pairs(byName) do
@@ -668,7 +677,7 @@ end
 --- produces one; everything else (a dynamic, hairpin, slur, rest, context
 --- curve, xy curve, or an instrument with no entry) returns nil.
 function Player:onset(v)
-    local ev = v.event
+    local ev = v.data
     local score = self.score
     local inst = ev.instrument
     local o = self.orch[inst]
@@ -749,7 +758,7 @@ local function traceLine(on, scoreTime, r)
 end
 
 --- One tick: mirrors cue.update argument for argument. Builds the `tick`
---- table once, converts scoreTime to a beat, asks Voices, resolves each
+--- table once, converts scoreTime to a beat, asks the Tracker, resolves each
 --- onset, dispatches on/hold/off through the event's instrument.
 ---@param event any  the cue's `event` argument, passed through to handlers in `tick`
 ---@param analysis any  the cue's `analysis` argument, passed through to handlers in `tick`
@@ -763,19 +772,19 @@ function Player:tick(event, analysis, output, state, scoreTime, pieceTime, sourc
                    scoreTime = scoreTime, pieceTime = pieceTime, source = source }
     self.lastTime = scoreTime
     local beat = toBeat(self.score, scoreTime)
-    for _, v in ipairs(self.voices:at(beat)) do
+    for _, v in ipairs(self.tracker:at(beat)) do
         if v.state == 1 then
             local r = self:onset(v)
             if r then
-                v.data.r = r
+                v.stash.r = r
                 if self.trace then traceLine(true, scoreTime, r) end
                 r.orch.on(v, r, tick)
             end
         elseif v.state == 0 then
-            local r = v.data.r
+            local r = v.stash.r
             if r and r.orch.hold then r.orch.hold(v, r, tick) end
         else -- -1
-            local r = v.data.r
+            local r = v.stash.r
             if r then
                 if self.trace then traceLine(false, scoreTime, r) end
                 (r.orch.off or SvgScore.defaultOff)(v, r, tick)
@@ -789,8 +798,8 @@ end
 ---@param output userdata|nil  the MapOSC bundle the off messages are added to
 function Player:stop(output)
     local tick = { output = output, source = "stop" }
-    for _, v in ipairs(self.voices:allOff()) do
-        local r = v.data.r
+    for _, v in ipairs(self.tracker:allOff()) do
+        local r = v.stash.r
         if r then
             if self.trace then traceLine(false, self.lastTime or 0, r) end
             (r.orch.off or SvgScore.defaultOff)(v, r, tick)

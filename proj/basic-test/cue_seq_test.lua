@@ -1,50 +1,48 @@
-local Sequencer = require("lib.Sequencer")
+local Sequence = require("lib.Sequence")
 
 local cue = {}
 
 -- A sequence of state changes. Each event is a table of OSC address -> value;
 -- the event holds until the next one, so re-sending every tick is safe.
-local my_seq = Sequencer:new({
-    times = {
-        [0.0] = { ["/hull/color"] = {1, 0, 0, 1}, ["/hull/width"] = 2.0 },     -- Red at start
-        [1.0] = { ["/hull/color"] = {0, 1, 0, 1}, ["/hull/width"] = 5.0 },     -- Green at 1s, thicker
-        [2.0] = { ["/hull/color"] = {0, 0, 1, 1}, ["/hull/width"] = 2.0 },     -- Blue at 2s, thinner
-        [3.0] = { ["/contour/enable"] = false },                               -- Disable contour
-        [4.0] = { ["/contour/enable"] = true, ["/contour/color"] = {1, 1, 0, 1} }, -- Enable contour (Yellow)
-    }
-})
+local my_seq = Sequence.times{
+    [0.0] = { ["/hull/color"] = {1, 0, 0, 1}, ["/hull/width"] = 2.0 },     -- Red at start
+    [1.0] = { ["/hull/color"] = {0, 1, 0, 1}, ["/hull/width"] = 5.0 },     -- Green at 1s, thicker
+    [2.0] = { ["/hull/color"] = {0, 0, 1, 1}, ["/hull/width"] = 2.0 },     -- Blue at 2s, thinner
+    [3.0] = { ["/contour/enable"] = false },                               -- Disable contour
+    [4.0] = { ["/contour/enable"] = true, ["/contour/color"] = {1, 1, 0, 1} }, -- Enable contour (Yellow)
+}
 
--- The playhead. Holds its own position, so this cue could run several readers
--- over the same sequence without them interfering.
-local play = my_seq:cursor()
+-- A read needs no playhead object: my_seq:at(t) is the same for the same t.
+-- `last` remembers the previous segment so the cue can tell when a new one arrives.
+local last
 
 function cue.init(outputBundle, stateBundle, pieceTime)
-    print("Sequencer Test Cue Initialized")
+    print("Sequence Test Cue Initialized")
 
     outputBundle:set({
-        ["/lua_bezier/enable"] = 0,
-        ["/use/preprocess"] = "basic",
-        ["/gauss/sigma"] = 5,
-        ["/threshold"] = 100,
-        ["/mask/enable"] = 0,
-        ["/hull/enable"] = 1,
-        ["/minrect/enable"] = 1
+    ["/lua_bezier/enable"] = 0,
+    ["/use/preprocess"] = "basic",
+    ["/gauss/sigma"] = 5,
+    ["/threshold"] = 100,
+    ["/mask/enable"] = 0,
+    ["/hull/enable"] = 1,
+    ["/minrect/enable"] = 1
     })
-    play:reset()
+    last = nil
 end
 
 function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
 
-    -- Only run the sequencer logic on the timer or frame tick (avoid redundant checks on every MIDI event)
+    -- Only run the sequence logic on the timer or frame tick (avoid redundant checks on every MIDI event)
     if source == "timer" or source == "frame" then
 
-        local result = play:at(cueTime)
+        local seg = my_seq:at(cueTime)
 
-        if result then
-            -- Send every payload key as an OSC message. Sequencer metadata is
+        if seg then
+            -- Send every payload key as an OSC message. Sequence metadata is
             -- "_"-prefixed, so it never collides with an OSC address here.
-            for addr, val in pairs(result.event) do
-                if not Sequencer.isMeta(addr) then
+            for addr, val in pairs(seg) do
+                if not Sequence.isMeta(addr) then
                     if type(val) == "table" then
                         output:add(addr, unpack(val))  -- unpack color {r,g,b,a}
                     elseif type(val) ~= "function" then
@@ -53,9 +51,11 @@ function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
                 end
             end
 
-            -- `changed` is true only on the tick a new event became active.
-            if result.changed then
-                print(string.format("[Seq] Time: %.2f | Idx: %d", cueTime, result.idx))
+            -- A stepped read returns the sequence's own segment table, so a
+            -- different table means a new segment became active.
+            if not rawequal(seg, last) then
+                print(string.format("[Seq] Time: %.2f", cueTime))
+                last = seg
             end
         end
     end

@@ -3,8 +3,8 @@
 --   Sequencer:new():from_array(require(...), "time")
 return {
   {
-    time = 0.474,
-    events = {
+    time = 0.27,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -13,8 +13,8 @@ return {
     }
   },
   {
-    time = 0.536,
-    events = {
+    time = 0.334,
+    _events = {
       {
         type = "note",
         midi = 53.79,
@@ -23,22 +23,22 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1
+        _dur = 1
       },
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 1.04,
+        _dur = 0.527,
         from = "niente",
         to = "sfz",
-        toTime = 1.085,
+        toTime = 0.908,
         instrument = "cb"
       }
     }
   },
   {
-    time = 0.665,
-    events = {
+    time = 0.47,
+    _events = {
       {
         type = "dynamic",
         value = "ppp",
@@ -47,8 +47,8 @@ return {
     }
   },
   {
-    time = 0.948,
-    events = {
+    time = 0.765,
+    _events = {
       {
         type = "technique",
         value = "mst",
@@ -57,8 +57,8 @@ return {
     }
   },
   {
-    time = 1.04,
-    events = {
+    time = 0.861,
+    _events = {
       {
         type = "note",
         midi = 65.79,
@@ -71,18 +71,18 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 0.766
+        _dur = 0.8
       },
       {
         type = "slur",
-        endTime = 3.688,
+        _dur = 2.767,
         instrument = "fl"
       }
     }
   },
   {
-    time = 1.085,
-    events = {
+    time = 0.908,
+    _events = {
       {
         type = "dynamic",
         value = "sfz",
@@ -91,21 +91,21 @@ return {
     }
   },
   {
-    time = 1.299,
-    events = {
+    time = 1.132,
+    _events = {
       {
         type = "transition",
-        endTime = 2.854,
+        _dur = 1.625,
         from = "mst",
         to = "msp",
-        toTime = 3.064,
+        toTime = 2.977,
         instrument = "fl"
       }
     }
   },
   {
-    time = 1.76,
-    events = {
+    time = 1.614,
+    _events = {
       {
         type = "note",
         midi = 47,
@@ -114,13 +114,13 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 0.629
+        _dur = 0.657
       }
     }
   },
   {
-    time = 1.806,
-    events = {
+    time = 1.661,
+    _events = {
       {
         type = "note",
         midi = 72,
@@ -130,13 +130,13 @@ return {
         technique = "mst",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.583
+        _dur = 0.61
       }
     }
   },
   {
-    time = 2.318,
-    events = {
+    time = 2.197,
+    _events = {
       {
         type = "dynamic",
         value = "p",
@@ -145,8 +145,8 @@ return {
     }
   },
   {
-    time = 2.389,
-    events = {
+    time = 2.271,
+    _events = {
       {
         type = "note",
         midi = 33.69,
@@ -155,7 +155,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 0.92
+        _dur = 0.962
       },
       {
         type = "note",
@@ -166,27 +166,27 @@ return {
         technique = "mst",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 2.483,
-    events = {
+    time = 2.37,
+    _events = {
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 2.913,
+        _dur = 0.449,
         from = "p",
         to = "f",
-        toTime = 2.971,
+        toTime = 2.879,
         instrument = "cb"
       }
     }
   },
   {
-    time = 2.971,
-    events = {
+    time = 2.879,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -195,8 +195,8 @@ return {
     }
   },
   {
-    time = 3.064,
-    events = {
+    time = 2.977,
+    _events = {
       {
         type = "technique",
         value = "msp",
@@ -205,8 +205,8 @@ return {
     }
   },
   {
-    time = 3.19,
-    events = {
+    time = 3.109,
+    _events = {
       {
         type = "dynamic",
         value = "subp",
@@ -215,8 +215,8 @@ return {
     }
   },
   {
-    time = 3.309,
-    events = {
+    time = 3.233,
+    _events = {
       {
         type = "note",
         midi = 49.79,
@@ -225,7 +225,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1.691
+        _dur = 1.767
       },
       {
         type = "note",
@@ -235,27 +235,27 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1.691
+        _dur = 1.767
       }
     }
   },
   {
-    time = 3.422,
-    events = {
+    time = 3.35,
+    _events = {
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 4.089,
+        _dur = 0.697,
         from = "subp",
         to = "f",
-        toTime = 4.182,
+        toTime = 4.145,
         instrument = "cb"
       }
     }
   },
   {
-    time = 3.507,
-    events = {
+    time = 3.439,
+    _events = {
       {
         type = "dynamic",
         value = "p",
@@ -264,8 +264,8 @@ return {
     }
   },
   {
-    time = 3.688,
-    events = {
+    time = 3.628,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -275,7 +275,7 @@ return {
         technique = "msp",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.312
+        _dur = 1.372
       },
       {
         type = "note",
@@ -289,13 +289,13 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 1.312
+        _dur = 1.372
       }
     }
   },
   {
-    time = 4.182,
-    events = {
+    time = 4.145,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -304,22 +304,22 @@ return {
     }
   },
   {
-    time = 4.344,
-    events = {
+    time = 4.315,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 4.936,
+        _dur = 0.618,
         from = "f",
         to = "niente",
-        toTime = 4.936,
+        toTime = 4.933,
         instrument = "cb"
       }
     }
   },
   {
-    time = 4.833,
-    events = {
+    time = 4.825,
+    _events = {
       {
         type = "technique",
         value = "pizz",
@@ -328,8 +328,8 @@ return {
     }
   },
   {
-    time = 4.936,
-    events = {
+    time = 4.933,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -339,7 +339,7 @@ return {
   },
   {
     time = 5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -353,7 +353,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 1.25
+        _dur = 1.25
       },
       {
         type = "note",
@@ -364,7 +364,7 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       },
       {
         type = "dynamic",
@@ -378,7 +378,7 @@ return {
         stave = "traj-frame-4",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 5.928,
+        _dur = 5.928,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -397,6 +397,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 128,
+          buffer = "system-test_dynamics-01~traj-frame-4~traj",
           bezier = {
             0.04241932026428256,
             0.162189,
@@ -1557,7 +1558,7 @@ return {
   },
   {
     time = 6,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -1567,13 +1568,13 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.25
+        _dur = 0.25
       }
     }
   },
   {
     time = 6.25,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -1587,7 +1588,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 0.25
+        _dur = 0.25
       },
       {
         type = "note",
@@ -1598,13 +1599,13 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.25
+        _dur = 0.25
       }
     }
   },
   {
     time = 6.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -1613,7 +1614,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1
+        _dur = 1
       },
       {
         type = "note",
@@ -1624,13 +1625,13 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
     time = 7.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -1644,7 +1645,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "note",
@@ -1655,7 +1656,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "technique",
@@ -1666,7 +1667,7 @@ return {
   },
   {
     time = 9,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -1675,7 +1676,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "note",
@@ -1686,13 +1687,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5
+        _dur = 1.5
       }
     }
   },
   {
-    time = 10.994,
-    events = {
+    time = 10.781,
+    _events = {
       {
         type = "rest",
         midi = nil,
@@ -1701,13 +1702,13 @@ return {
         articulations = nil,
         instrument = "fl",
         clef = nil,
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 11.583,
-    events = {
+    time = 11.398,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -1717,13 +1718,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.798
+        _dur = 0.836
       }
     }
   },
   {
-    time = 12.381,
-    events = {
+    time = 12.234,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -1733,13 +1734,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.608
+        _dur = 0.637
       }
     }
   },
   {
-    time = 12.963,
-    events = {
+    time = 12.844,
+    _events = {
       {
         type = "curve",
         id = "traj~xy",
@@ -1747,7 +1748,7 @@ return {
         stave = "traj-frame-3",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 0.755,
+        _dur = 0.79,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -1766,6 +1767,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-01~traj-frame-3~traj",
           bezier = {
             0.08612014295127521,
             0.156156,
@@ -1917,8 +1919,8 @@ return {
     }
   },
   {
-    time = 12.989,
-    events = {
+    time = 12.871,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -1928,13 +1930,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 14.342,
-    events = {
+    time = 14.287,
+    _events = {
       {
         type = "note",
         midi = 47,
@@ -1944,27 +1946,27 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Bass",
-        duration = 1.158
+        _dur = 1.213
       }
     }
   },
   {
-    time = 14.394,
-    events = {
+    time = 14.341,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 14.938,
+        _dur = 0.57,
         from = "p",
         to = "niente",
-        toTime = 15.099,
+        toTime = 15.081,
         instrument = "fl"
       }
     }
   },
   {
-    time = 15.099,
-    events = {
+    time = 15.081,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -1974,7 +1976,7 @@ return {
   },
   {
     time = 15.5,
-    events = {
+    _events = {
       {
         type = "rest",
         midi = nil,
@@ -1983,7 +1985,7 @@ return {
         articulations = nil,
         instrument = "fl",
         clef = nil,
-        duration = 1
+        _dur = 1
       },
       {
         type = "dynamic",
@@ -1994,7 +1996,7 @@ return {
   },
   {
     time = 16.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2004,13 +2006,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.667
+        _dur = 0.667
       }
     }
   },
   {
     time = 17.167,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2020,13 +2022,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.333
+        _dur = 0.333
       }
     }
   },
   {
     time = 17.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2036,13 +2038,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.333
+        _dur = 0.333
       }
     }
   },
   {
     time = 17.833,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2052,13 +2054,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.667
+        _dur = 0.667
       }
     }
   },
   {
     time = 18.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2068,7 +2070,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "curve",
@@ -2077,7 +2079,7 @@ return {
         stave = "traj-frame",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 1.5,
+        _dur = 1.5,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -2096,6 +2098,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-01~traj-frame~traj",
           bezier = {
             0.08612010754550348,
             0.499777,
@@ -2248,7 +2251,7 @@ return {
   },
   {
     time = 20,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2258,7 +2261,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "curve",
@@ -2267,7 +2270,7 @@ return {
         stave = "traj-frame-2",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 2.216,
+        _dur = 2.216,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -2286,6 +2289,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-01~traj-frame-2~traj",
           bezier = {
             0.08612010754550349,
             0.156156,
@@ -2437,8 +2441,8 @@ return {
     }
   },
   {
-    time = 21.523,
-    events = {
+    time = 21.5,
+    _events = {
       {
         type = "curve",
         id = "~breath~",
@@ -2446,7 +2450,7 @@ return {
         stave = "fl-breath",
         clef = "range-clef",
         instrument = "fl",
-        duration = 9.848,
+        _dur = 9.866,
         lookup = {
           id = "~breath~",
           kind = "path",
@@ -2465,96 +2469,97 @@ return {
           },
           duration_seconds = nil,
           numSegments = 10,
+          buffer = "system-test_dynamics-01~fl-breath~breath",
           bezier = {
-            0.10298200000000002,
-            0.024443,
+            0.102395,
+            0.026626,
             0.117867,
-            0.024443,
+            0.026626,
             0.117867,
-            0.079338,
+            0.081208,
             0.611363,
-            0.127425,
+            0.129021,
             0.294044,
-            0.07543799999999998,
-            0.127425,
+            0.07500899999999999,
+            0.129021,
             0.294044,
-            0.17551,
+            0.176833,
             -0.023274,
-            0.198149,
+            0.199343,
             -0.375338,
-            0.202863,
+            0.20403,
             0.117867,
-            0.00471000000000002,
-            0.202863,
+            0.0046830000000000205,
+            0.20403,
             0.117867,
-            0.204432,
+            0.205591,
             0.282269,
-            0.206002,
+            0.207152,
             0.44667,
-            0.207573,
+            0.208713,
             0.611072,
-            0.015860999999999986,
-            0.207573,
+            0.01577099999999998,
+            0.208713,
             0.611072,
-            0.21286,
+            0.21397,
             0.426846,
-            0.218146,
+            0.219226,
             0.242619,
-            0.223434,
+            0.224484,
             0.058393,
-            0.074624,
-            0.223434,
+            0.07419899999999999,
+            0.224484,
             0.058393,
-            0.223434,
+            0.224484,
             0.058393,
-            0.24588,
+            0.246802,
             1.192594,
-            0.298058,
+            0.298683,
             0.611072,
-            0.06019200000000002,
-            0.298058,
+            0.05984900000000004,
+            0.298683,
             0.611072,
-            0.350235,
+            0.350563,
             0.02955,
-            0.359853,
+            0.360126,
             0.161714,
-            0.35825,
+            0.358532,
             0.611072,
-            0.042235999999999996,
-            0.35825,
+            0.04199700000000001,
+            0.358532,
             0.611072,
-            0.356646,
+            0.356938,
             1.06043,
-            0.386616,
+            0.386737,
             -0.225676,
-            0.400486,
+            0.400529,
             0.324883,
-            0.335754,
-            0.400486,
+            0.33384199999999997,
+            0.400529,
             0.324883,
-            0.407399,
+            0.407402,
             0.5993006223137434,
-            0.568566,
+            0.567652,
             0.896795059884643,
-            0.73624,
+            0.734371,
             0.9783330018453226,
-            0.20308700000000002,
-            0.73624,
+            0.202716,
+            0.734371,
             0.9783330018453226,
-            0.821669,
+            0.819644,
             1.052476635867543,
-            0.910112,
+            0.907926,
             0.9480560185932843,
-            0.939327,
+            0.937087,
             0.48534933514832607,
-            0.012939999999999952,
-            0.939327,
+            0.013418000000000041,
+            0.937087,
             0.48534933514832607,
-            0.944887,
+            0.942853,
             0.43600746948931024,
-            0.949246,
+            0.947372,
             0.38259133664088363,
-            0.952267,
+            0.950505,
             0.324883
           }
         }
@@ -2562,8 +2567,8 @@ return {
     }
   },
   {
-    time = 22.938,
-    events = {
+    time = 22.683,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -2573,13 +2578,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 23.998,
-    events = {
+    time = 23.784,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -2589,13 +2594,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.45
+        _dur = 1.507
       }
     }
   },
   {
-    time = 24.805,
-    events = {
+    time = 24.623,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -2605,13 +2610,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 25.82,
-    events = {
+    time = 25.677,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -2621,7 +2626,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.273
+        _dur = 1.322
       },
       {
         type = "note",
@@ -2632,7 +2637,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1
+        _dur = 1
       },
       {
         type = "note",
@@ -2643,7 +2648,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 2.034
+        _dur = 2.113
       },
       {
         type = "note",
@@ -2654,27 +2659,27 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.273
+        _dur = 1.322
       }
     }
   },
   {
-    time = 27.156,
-    events = {
+    time = 27.065,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 27.878,
+        _dur = 0.751,
         from = "p",
         to = "niente",
-        toTime = 28.05,
+        toTime = 27.994,
         instrument = "fl"
       }
     }
   },
   {
-    time = 28.05,
-    events = {
+    time = 27.994,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -2683,8 +2688,8 @@ return {
     }
   },
   {
-    time = 28.635,
-    events = {
+    time = 28.601,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -2693,8 +2698,8 @@ return {
     }
   },
   {
-    time = 28.809,
-    events = {
+    time = 28.781,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2704,13 +2709,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.277
+        _dur = 0.277
       }
     }
   },
   {
-    time = 29.086,
-    events = {
+    time = 29.058,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2720,13 +2725,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.194
+        _dur = 0.194
       }
     }
   },
   {
-    time = 29.28,
-    events = {
+    time = 29.252,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2736,13 +2741,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.173
+        _dur = 0.173
       }
     }
   },
   {
-    time = 29.453,
-    events = {
+    time = 29.425,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2752,13 +2757,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.324
+        _dur = 0.324
       }
     }
   },
   {
-    time = 29.777,
-    events = {
+    time = 29.749,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2768,13 +2773,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.597
+        _dur = 0.597
       }
     }
   },
   {
-    time = 30.374,
-    events = {
+    time = 30.346,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -2784,7 +2789,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -2793,7 +2798,7 @@ return {
   },
   {
     time = 31.5,
-    events = {
+    _events = {
       {
         type = "curve",
         id = "env~",
@@ -2801,7 +2806,7 @@ return {
         stave = "foo",
         clef = "env-clef",
         instrument = "foo",
-        duration = 5,
+        _dur = 5,
         lookup = {
           id = "env~",
           kind = "path",
@@ -2820,6 +2825,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 11,
+          buffer = "system-test_dynamics-01~foo~env",
           meta = { y_range={1,10} },
           bezier = {
             0.15711,
@@ -2931,7 +2937,7 @@ return {
         stave = "mod",
         clef = "env-clef",
         instrument = "mod",
-        duration = 5,
+        _dur = 5,
         lookup = {
           id = "env~",
           kind = "path",
@@ -2950,6 +2956,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 11,
+          buffer = "system-test_dynamics-01~mod~env",
           bezier = {
             0.063458,
             0.011433,
@@ -3056,8 +3063,8 @@ return {
     }
   },
   {
-    time = 31.991,
-    events = {
+    time = 31.941,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -3067,7 +3074,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.615,
+        _dur = 0.616,
         marking = {
           "l.v."
         }
@@ -3075,8 +3082,8 @@ return {
     }
   },
   {
-    time = 32.606,
-    events = {
+    time = 32.557,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -3086,7 +3093,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.842,
+        _dur = 0.842,
         marking = {
           "l.v."
         }
@@ -3094,8 +3101,8 @@ return {
     }
   },
   {
-    time = 33.075,
-    events = {
+    time = 33.025,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -3105,7 +3112,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.589,
+        _dur = 0.589,
         marking = {
           "l.v."
         }
@@ -3113,8 +3120,8 @@ return {
     }
   },
   {
-    time = 33.627,
-    events = {
+    time = 33.578,
+    _events = {
       {
         type = "dynamic",
         value = "p",
@@ -3123,8 +3130,8 @@ return {
     }
   },
   {
-    time = 33.664,
-    events = {
+    time = 33.614,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -3134,7 +3141,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.85,
+        _dur = 0.852,
         marking = {
           "l.v."
         }
@@ -3148,7 +3155,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.85,
+        _dur = 0.852,
         marking = {
           "l.v."
         }
@@ -3245,7 +3252,7 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 1.444,
+        _dur = 1.446,
         marking = {
           "l.v."
         }
@@ -3259,7 +3266,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.85,
+        _dur = 0.852,
         marking = {
           "l.v."
         }
@@ -3267,22 +3274,22 @@ return {
     }
   },
   {
-    time = 34.559,
-    events = {
+    time = 34.511,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 35.079,
+        _dur = 0.52,
         from = "p",
         to = "niente",
-        toTime = 35.202,
+        toTime = 35.154,
         instrument = "fl"
       }
     }
   },
   {
-    time = 35.202,
-    events = {
+    time = 35.154,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -3291,8 +3298,8 @@ return {
     }
   },
   {
-    time = 35.623,
-    events = {
+    time = 35.575,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -3301,8 +3308,8 @@ return {
     }
   },
   {
-    time = 35.708,
-    events = {
+    time = 35.661,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3312,7 +3319,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.093,
+        _dur = 0.098,
         marking = {
           "l.v."
         }
@@ -3320,8 +3327,8 @@ return {
     }
   },
   {
-    time = 35.801,
-    events = {
+    time = 35.759,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3331,7 +3338,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.064,
+        _dur = 0.069,
         marking = {
           "l.v."
         }
@@ -3339,8 +3346,8 @@ return {
     }
   },
   {
-    time = 35.865,
-    events = {
+    time = 35.828,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3350,7 +3357,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.058,
+        _dur = 0.061,
         marking = {
           "l.v."
         }
@@ -3358,8 +3365,8 @@ return {
     }
   },
   {
-    time = 35.923,
-    events = {
+    time = 35.889,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3369,7 +3376,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.108,
+        _dur = 0.115,
         marking = {
           "l.v."
         }
@@ -3377,8 +3384,8 @@ return {
     }
   },
   {
-    time = 36.031,
-    events = {
+    time = 36.004,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3393,7 +3400,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.2,
+        _dur = 0.211,
         marking = {
           "l.v."
         }
@@ -3401,8 +3408,8 @@ return {
     }
   },
   {
-    time = 36.231,
-    events = {
+    time = 36.215,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3416,7 +3423,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.269,
+        _dur = 0.285,
         marking = {
           "l.v."
         }
@@ -3424,8 +3431,8 @@ return {
     }
   },
   {
-    time = 37.448,
-    events = {
+    time = 37.04,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -3434,8 +3441,8 @@ return {
     }
   },
   {
-    time = 37.571,
-    events = {
+    time = 37.168,
+    _events = {
       {
         type = "note",
         midi = 53.79,
@@ -3444,22 +3451,22 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1
+        _dur = 1
       },
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 38.579,
+        _dur = 1.053,
         from = "niente",
         to = "sfz",
-        toTime = 38.67,
+        toTime = 38.317,
         instrument = "cb"
       }
     }
   },
   {
-    time = 37.831,
-    events = {
+    time = 37.439,
+    _events = {
       {
         type = "dynamic",
         value = "ppp",
@@ -3468,8 +3475,8 @@ return {
     }
   },
   {
-    time = 38.396,
-    events = {
+    time = 38.03,
+    _events = {
       {
         type = "technique",
         value = "mst",
@@ -3478,8 +3485,8 @@ return {
     }
   },
   {
-    time = 38.579,
-    events = {
+    time = 38.221,
+    _events = {
       {
         type = "note",
         midi = 67.79,
@@ -3492,21 +3499,21 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
       },
       {
         type = "slur",
-        endTime = 43.875,
+        _dur = 5.535,
         instrument = "fl"
       }
     }
   },
   {
-    time = 38.67,
-    events = {
+    time = 38.317,
+    _events = {
       {
         type = "dynamic",
         value = "sfz",
@@ -3515,21 +3522,21 @@ return {
     }
   },
   {
-    time = 39.098,
-    events = {
+    time = 38.764,
+    _events = {
       {
         type = "transition",
-        endTime = 42.208,
+        _dur = 3.25,
         from = "mst",
         to = "msp",
-        toTime = 42.628,
+        toTime = 42.454,
         instrument = "fl"
       }
     }
   },
   {
-    time = 40.02,
-    events = {
+    time = 39.727,
+    _events = {
       {
         type = "note",
         midi = 47,
@@ -3538,13 +3545,13 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1.258
+        _dur = 1.316
       }
     }
   },
   {
-    time = 40.111,
-    events = {
+    time = 39.823,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -3554,7 +3561,7 @@ return {
         technique = "mst",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.167,
+        _dur = 1.22,
         marking = {
           "l.v."
         }
@@ -3562,8 +3569,8 @@ return {
     }
   },
   {
-    time = 41.032,
-    events = {
+    time = 40.785,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -3572,8 +3579,8 @@ return {
     }
   },
   {
-    time = 41.278,
-    events = {
+    time = 41.043,
+    _events = {
       {
         type = "note",
         midi = 33.69,
@@ -3582,7 +3589,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1
+        _dur = 1
       },
       {
         type = "note",
@@ -3593,7 +3600,7 @@ return {
         technique = "mst",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -3601,22 +3608,22 @@ return {
     }
   },
   {
-    time = 41.467,
-    events = {
+    time = 41.24,
+    _events = {
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 42.65,
+        _dur = 1.236,
         from = "f",
         to = "subp",
-        toTime = 42.881,
+        toTime = 42.717,
         instrument = "cb"
       }
     }
   },
   {
-    time = 42.628,
-    events = {
+    time = 42.454,
+    _events = {
       {
         type = "technique",
         value = "msp",
@@ -3625,8 +3632,8 @@ return {
     }
   },
   {
-    time = 42.881,
-    events = {
+    time = 42.717,
+    _events = {
       {
         type = "dynamic",
         value = "subp",
@@ -3635,8 +3642,8 @@ return {
     }
   },
   {
-    time = 43.119,
-    events = {
+    time = 42.966,
+    _events = {
       {
         type = "note",
         midi = 49.79,
@@ -3645,7 +3652,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 3.381
+        _dur = 3.534
       },
       {
         type = "note",
@@ -3655,27 +3662,27 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 3.381
+        _dur = 3.534
       }
     }
   },
   {
-    time = 43.343,
-    events = {
+    time = 43.201,
+    _events = {
       {
         type = "hairpin",
         direction = "cresc",
-        endTime = 44.967,
+        _dur = 1.697,
         from = "subp",
         to = "niente",
-        toTime = 46.372,
+        toTime = 46.366,
         instrument = "cb"
       }
     }
   },
   {
-    time = 43.514,
-    events = {
+    time = 43.379,
+    _events = {
       {
         type = "dynamic",
         value = "p",
@@ -3684,8 +3691,8 @@ return {
     }
   },
   {
-    time = 43.875,
-    events = {
+    time = 43.756,
+    _events = {
       {
         type = "note",
         midi = 69,
@@ -3695,7 +3702,7 @@ return {
         technique = "msp",
         instrument = "fl",
         clef = "Treble",
-        duration = 2.625,
+        _dur = 2.744,
         marking = {
           "l.v."
         }
@@ -3712,7 +3719,7 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 2.625,
+        _dur = 2.744,
         marking = {
           "l.v."
         }
@@ -3720,22 +3727,22 @@ return {
     }
   },
   {
-    time = 45.188,
-    events = {
+    time = 45.129,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 46.372,
+        _dur = 1.237,
         from = "subp",
         to = "niente",
-        toTime = 46.372,
+        toTime = 46.366,
         instrument = "cb"
       }
     }
   },
   {
-    time = 46.165,
-    events = {
+    time = 46.15,
+    _events = {
       {
         type = "technique",
         value = "pizz",
@@ -3744,8 +3751,8 @@ return {
     }
   },
   {
-    time = 46.372,
-    events = {
+    time = 46.366,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -3755,7 +3762,7 @@ return {
   },
   {
     time = 46.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -3769,7 +3776,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 1.25
+        _dur = 1.25
       },
       {
         type = "note",
@@ -3780,7 +3787,7 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -3797,7 +3804,7 @@ return {
         stave = "traj-frame-4",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 4.557,
+        _dur = 4.557,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -3816,6 +3823,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 128,
+          buffer = "system-test_dynamics-02~traj-frame-4~traj",
           bezier = {
             0.05518140712642955,
             0.162189,
@@ -4976,7 +4984,7 @@ return {
   },
   {
     time = 47.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -4986,7 +4994,7 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.25,
+        _dur = 0.25,
         marking = {
           "l.v."
         }
@@ -4995,7 +5003,7 @@ return {
   },
   {
     time = 47.75,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -5009,7 +5017,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 0.25
+        _dur = 0.25
       },
       {
         type = "note",
@@ -5020,7 +5028,7 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.25,
+        _dur = 0.25,
         marking = {
           "l.v."
         }
@@ -5029,7 +5037,7 @@ return {
   },
   {
     time = 48,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -5038,7 +5046,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1
+        _dur = 1
       },
       {
         type = "note",
@@ -5049,7 +5057,7 @@ return {
         technique = "pizz",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -5058,7 +5066,7 @@ return {
   },
   {
     time = 49,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -5072,7 +5080,7 @@ return {
         },
         instrument = "cb",
         clef = "Bass",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "note",
@@ -5083,7 +5091,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5,
+        _dur = 1.5,
         marking = {
           "l.v."
         }
@@ -5097,7 +5105,7 @@ return {
   },
   {
     time = 50.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 53,
@@ -5106,7 +5114,7 @@ return {
         articulations = nil,
         instrument = "cb",
         clef = "Bass",
-        duration = 1.5
+        _dur = 1.5
       },
       {
         type = "note",
@@ -5117,7 +5125,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5,
+        _dur = 1.5,
         marking = {
           "l.v."
         }
@@ -5125,8 +5133,8 @@ return {
     }
   },
   {
-    time = 53.482,
-    events = {
+    time = 52.844,
+    _events = {
       {
         type = "rest",
         midi = nil,
@@ -5135,13 +5143,13 @@ return {
         articulations = nil,
         instrument = "fl",
         clef = nil,
-        duration = 1
+        _dur = 1
       }
     }
   },
   {
-    time = 55.249,
-    events = {
+    time = 54.695,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -5151,7 +5159,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -5159,8 +5167,8 @@ return {
     }
   },
   {
-    time = 57.644,
-    events = {
+    time = 57.203,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -5170,7 +5178,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.823,
+        _dur = 1.909,
         marking = {
           "l.v."
         }
@@ -5178,8 +5186,8 @@ return {
     }
   },
   {
-    time = 59.389,
-    events = {
+    time = 59.031,
+    _events = {
       {
         type = "curve",
         id = "traj~xy",
@@ -5187,7 +5195,7 @@ return {
         stave = "traj-frame-3",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 2.264,
+        _dur = 2.37,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -5206,6 +5214,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-02~traj-frame-3~traj",
           bezier = {
             0.08612014295127521,
             0.156156,
@@ -5357,8 +5366,8 @@ return {
     }
   },
   {
-    time = 59.467,
-    events = {
+    time = 59.112,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -5368,7 +5377,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -5376,8 +5385,8 @@ return {
     }
   },
   {
-    time = 63.525,
-    events = {
+    time = 63.362,
+    _events = {
       {
         type = "note",
         midi = 47,
@@ -5387,7 +5396,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Bass",
-        duration = 3.475,
+        _dur = 3.638,
         marking = {
           "l.v."
         }
@@ -5395,22 +5404,22 @@ return {
     }
   },
   {
-    time = 63.681,
-    events = {
+    time = 63.524,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 65.313,
+        _dur = 1.71,
         from = "p",
         to = "niente",
-        toTime = 65.798,
+        toTime = 65.742,
         instrument = "fl"
       }
     }
   },
   {
-    time = 65.798,
-    events = {
+    time = 65.742,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -5420,7 +5429,7 @@ return {
   },
   {
     time = 67,
-    events = {
+    _events = {
       {
         type = "rest",
         midi = nil,
@@ -5429,7 +5438,7 @@ return {
         articulations = nil,
         instrument = "fl",
         clef = nil,
-        duration = 1
+        _dur = 1
       },
       {
         type = "dynamic",
@@ -5440,7 +5449,7 @@ return {
   },
   {
     time = 68,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5450,7 +5459,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.667,
+        _dur = 0.667,
         marking = {
           "l.v."
         }
@@ -5459,7 +5468,7 @@ return {
   },
   {
     time = 68.667,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5469,7 +5478,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.333,
+        _dur = 0.333,
         marking = {
           "l.v."
         }
@@ -5478,7 +5487,7 @@ return {
   },
   {
     time = 69,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5488,7 +5497,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.333,
+        _dur = 0.333,
         marking = {
           "l.v."
         }
@@ -5497,7 +5506,7 @@ return {
   },
   {
     time = 69.333,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5507,7 +5516,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.667,
+        _dur = 0.667,
         marking = {
           "l.v."
         }
@@ -5516,7 +5525,7 @@ return {
   },
   {
     time = 70,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5526,7 +5535,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5,
+        _dur = 1.5,
         marking = {
           "l.v."
         }
@@ -5538,7 +5547,7 @@ return {
         stave = "traj-frame",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 1.5,
+        _dur = 1.5,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -5557,6 +5566,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-02~traj-frame~traj",
           bezier = {
             0.08612010754550348,
             0.499777,
@@ -5709,7 +5719,7 @@ return {
   },
   {
     time = 71.5,
-    events = {
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -5719,7 +5729,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1.5,
+        _dur = 1.5,
         marking = {
           "l.v."
         }
@@ -5731,7 +5741,7 @@ return {
         stave = "traj-frame-2",
         clef = "xy-clef",
         instrument = "fl",
-        duration = 0.729,
+        _dur = 0.729,
         lookup = {
           id = "traj~xy",
           kind = "path",
@@ -5750,6 +5760,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 16,
+          buffer = "system-test_dynamics-02~traj-frame-2~traj",
           bezier = {
             0.08612010754550349,
             0.156156,
@@ -5901,8 +5912,8 @@ return {
     }
   },
   {
-    time = 73.053,
-    events = {
+    time = 73,
+    _events = {
       {
         type = "curve",
         id = "~breath~",
@@ -5910,7 +5921,7 @@ return {
         stave = "fl-breath",
         clef = "range-clef",
         instrument = "fl",
-        duration = 19.657,
+        _dur = 19.699,
         lookup = {
           id = "~breath~",
           kind = "path",
@@ -5929,96 +5940,97 @@ return {
           },
           duration_seconds = nil,
           numSegments = 10,
+          buffer = "system-test_dynamics-02~fl-breath~breath",
           bezier = {
-            0.116084,
-            0.02749,
+            0.11538699999999999,
+            0.030005,
             0.117867,
-            0.02749,
+            0.030005,
             0.117867,
-            0.089369,
+            0.091512,
             0.611363,
-            0.143574,
+            0.145392,
             0.294044,
-            0.085036,
-            0.143574,
+            0.08452600000000002,
+            0.145392,
             0.294044,
-            0.197777,
+            0.199271,
             -0.023274,
-            0.223296,
+            0.224636,
             -0.375338,
-            0.22861,
+            0.229918,
             0.117867,
-            0.00530899999999998,
-            0.22861,
+            0.005277999999999977,
+            0.229918,
             0.117867,
-            0.230379,
+            0.231677,
             0.282269,
-            0.232149,
+            0.233436,
             0.44667,
-            0.233919,
+            0.235196,
             0.611072,
-            0.017879000000000034,
-            0.233919,
+            0.017772000000000038,
+            0.235196,
             0.611072,
-            0.239879,
+            0.241119,
             0.426846,
-            0.245838,
+            0.247043,
             0.242619,
-            0.251798,
+            0.252968,
             0.058393,
-            0.084119,
-            0.251798,
+            0.08361399999999997,
+            0.252968,
             0.058393,
-            0.251798,
+            0.252968,
             0.058393,
-            0.2771,
+            0.278118,
             1.192594,
-            0.335917,
+            0.336582,
             0.611072,
-            0.06784999999999997,
-            0.335917,
+            0.067442,
+            0.336582,
             0.611072,
-            0.394733,
+            0.395044,
             0.02955,
-            0.405574,
+            0.405821,
             0.161714,
-            0.403767,
+            0.404024,
             0.611072,
-            0.047611000000000014,
-            0.403767,
+            0.047325000000000006,
+            0.404024,
             0.611072,
-            0.401959,
+            0.402228,
             1.06043,
-            0.435743,
+            0.435808,
             -0.225676,
-            0.451378,
+            0.451349,
             0.324883,
-            0.378472,
-            0.451378,
+            0.37620200000000004,
+            0.451349,
             0.324883,
-            0.459169,
+            0.459094,
             0.5992801638529623,
-            0.640842,
+            0.639677,
             0.8967750917708511,
-            0.82985,
+            0.827551,
             0.9783176268612944,
-            0.10174499999999997,
-            0.82985,
+            0.10152799999999995,
+            0.827551,
             0.9783176268612944,
-            0.872649,
+            0.870259,
             1.0524651748543927,
-            0.916959,
+            0.914474,
             0.9480531288578604,
-            0.931595,
+            0.929079,
             0.4853489178189626,
-            0.014586000000000099,
-            0.931595,
+            0.015120000000000022,
+            0.929079,
             0.4853489178189626,
-            0.937863,
+            0.935576,
             0.43600727234196335,
-            0.942775,
+            0.940669,
             0.3825912831431002,
-            0.946181,
+            0.944199,
             0.324883
           }
         }
@@ -6026,8 +6038,8 @@ return {
     }
   },
   {
-    time = 76.236,
-    events = {
+    time = 75.663,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -6037,7 +6049,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -6045,8 +6057,8 @@ return {
     }
   },
   {
-    time = 78.62,
-    events = {
+    time = 78.14,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -6056,7 +6068,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 3.264,
+        _dur = 3.39,
         marking = {
           "l.v."
         }
@@ -6064,8 +6076,8 @@ return {
     }
   },
   {
-    time = 80.437,
-    events = {
+    time = 80.027,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -6075,7 +6087,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -6083,8 +6095,8 @@ return {
     }
   },
   {
-    time = 82.719,
-    events = {
+    time = 82.398,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -6094,7 +6106,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 2.865,
+        _dur = 2.976,
         marking = {
           "l.v."
         }
@@ -6108,7 +6120,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v."
         }
@@ -6122,7 +6134,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 4.577,
+        _dur = 4.754,
         marking = {
           "l.v."
         }
@@ -6136,7 +6148,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 2.865,
+        _dur = 2.976,
         marking = {
           "l.v."
         }
@@ -6144,22 +6156,22 @@ return {
     }
   },
   {
-    time = 85.726,
-    events = {
+    time = 85.521,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 87.352,
+        _dur = 1.689,
         from = "p",
         to = "niente",
-        toTime = 87.738,
+        toTime = 87.611,
         instrument = "fl"
       }
     }
   },
   {
-    time = 87.738,
-    events = {
+    time = 87.611,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -6168,8 +6180,8 @@ return {
     }
   },
   {
-    time = 89.054,
-    events = {
+    time = 88.978,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -6178,8 +6190,8 @@ return {
     }
   },
   {
-    time = 89.401,
-    events = {
+    time = 89.337,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6189,7 +6201,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.277,
+        _dur = 0.278,
         marking = {
           "l.v."
         }
@@ -6197,8 +6209,8 @@ return {
     }
   },
   {
-    time = 89.678,
-    events = {
+    time = 89.615,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6208,7 +6220,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.194,
+        _dur = 0.193,
         marking = {
           "l.v."
         }
@@ -6216,8 +6228,8 @@ return {
     }
   },
   {
-    time = 89.872,
-    events = {
+    time = 89.808,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6227,7 +6239,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.173,
+        _dur = 0.173,
         marking = {
           "l.v."
         }
@@ -6235,8 +6247,8 @@ return {
     }
   },
   {
-    time = 90.045,
-    events = {
+    time = 89.981,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6246,7 +6258,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.324,
+        _dur = 0.325,
         marking = {
           "l.v."
         }
@@ -6254,8 +6266,8 @@ return {
     }
   },
   {
-    time = 90.369,
-    events = {
+    time = 90.306,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6265,7 +6277,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.597,
+        _dur = 0.597,
         marking = {
           "l.v."
         }
@@ -6273,8 +6285,8 @@ return {
     }
   },
   {
-    time = 90.966,
-    events = {
+    time = 90.903,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6284,7 +6296,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 1,
+        _dur = 1,
         marking = {
           "l.v.",
           "l.v."
@@ -6294,7 +6306,7 @@ return {
   },
   {
     time = 93,
-    events = {
+    _events = {
       {
         type = "curve",
         id = "env~",
@@ -6302,7 +6314,7 @@ return {
         stave = "foo",
         clef = "env-clef",
         instrument = "foo",
-        duration = 6,
+        _dur = 6,
         lookup = {
           id = "env~",
           kind = "path",
@@ -6321,6 +6333,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 11,
+          buffer = "system-test_dynamics-02~foo~env",
           meta = { y_range={1,10} },
           bezier = {
             0.15711,
@@ -6432,7 +6445,7 @@ return {
         stave = "mod",
         clef = "env-clef",
         instrument = "mod",
-        duration = 6,
+        _dur = 6,
         lookup = {
           id = "env~",
           kind = "path",
@@ -6451,6 +6464,7 @@ return {
           },
           duration_seconds = nil,
           numSegments = 11,
+          buffer = "system-test_dynamics-02~mod~env",
           bezier = {
             0.063458,
             0.011433,
@@ -6557,8 +6571,8 @@ return {
     }
   },
   {
-    time = 93.654,
-    events = {
+    time = 93.555,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -6568,7 +6582,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.616,
+        _dur = 0.616,
         marking = {
           "l.v.",
           "l.v."
@@ -6577,8 +6591,8 @@ return {
     }
   },
   {
-    time = 94.27,
-    events = {
+    time = 94.171,
+    _events = {
       {
         type = "note",
         midi = 72.22,
@@ -6588,7 +6602,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.842,
+        _dur = 0.842,
         marking = {
           "l.v.",
           "l.v."
@@ -6597,8 +6611,8 @@ return {
     }
   },
   {
-    time = 94.739,
-    events = {
+    time = 94.64,
+    _events = {
       {
         type = "note",
         midi = 81.69,
@@ -6608,7 +6622,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.589,
+        _dur = 0.589,
         marking = {
           "l.v.",
           "l.v."
@@ -6617,8 +6631,8 @@ return {
     }
   },
   {
-    time = 95.291,
-    events = {
+    time = 95.192,
+    _events = {
       {
         type = "dynamic",
         value = "p",
@@ -6627,8 +6641,8 @@ return {
     }
   },
   {
-    time = 95.328,
-    events = {
+    time = 95.229,
+    _events = {
       {
         type = "note",
         midi = 67,
@@ -6638,7 +6652,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.873,
+        _dur = 0.875,
         marking = {
           "l.v.",
           "l.v."
@@ -6653,7 +6667,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.873,
+        _dur = 0.875,
         marking = {
           "l.v.",
           "l.v."
@@ -6751,7 +6765,7 @@ return {
         },
         instrument = "fl",
         clef = "Treble",
-        duration = 1.467,
+        _dur = 1.469,
         marking = {
           "l.v.",
           "l.v."
@@ -6766,7 +6780,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.873,
+        _dur = 0.875,
         marking = {
           "l.v.",
           "l.v."
@@ -6775,22 +6789,22 @@ return {
     }
   },
   {
-    time = 96.246,
-    events = {
+    time = 96.15,
+    _events = {
       {
         type = "hairpin",
         direction = "decresc",
-        endTime = 96.766,
+        _dur = 0.519,
         from = "p",
         to = "niente",
-        toTime = 96.889,
+        toTime = 96.793,
         instrument = "fl"
       }
     }
   },
   {
-    time = 96.889,
-    events = {
+    time = 96.793,
+    _events = {
       {
         type = "dynamic",
         value = "niente",
@@ -6799,8 +6813,8 @@ return {
     }
   },
   {
-    time = 97.31,
-    events = {
+    time = 97.214,
+    _events = {
       {
         type = "dynamic",
         value = "f",
@@ -6809,8 +6823,8 @@ return {
     }
   },
   {
-    time = 97.416,
-    events = {
+    time = 97.322,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6820,7 +6834,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.185,
+        _dur = 0.196,
         marking = {
           "l.v.",
           "l.v."
@@ -6829,8 +6843,8 @@ return {
     }
   },
   {
-    time = 97.601,
-    events = {
+    time = 97.518,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6840,7 +6854,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.13,
+        _dur = 0.138,
         marking = {
           "l.v.",
           "l.v."
@@ -6849,8 +6863,8 @@ return {
     }
   },
   {
-    time = 97.731,
-    events = {
+    time = 97.656,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6860,7 +6874,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.115,
+        _dur = 0.122,
         marking = {
           "l.v.",
           "l.v."
@@ -6869,8 +6883,8 @@ return {
     }
   },
   {
-    time = 97.846,
-    events = {
+    time = 97.778,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6880,7 +6894,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.217,
+        _dur = 0.229,
         marking = {
           "l.v.",
           "l.v."
@@ -6889,8 +6903,8 @@ return {
     }
   },
   {
-    time = 98.063,
-    events = {
+    time = 98.007,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6905,7 +6919,7 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.398,
+        _dur = 0.423,
         marking = {
           "l.v.",
           "l.v."
@@ -6914,8 +6928,8 @@ return {
     }
   },
   {
-    time = 98.461,
-    events = {
+    time = 98.43,
+    _events = {
       {
         type = "note",
         midi = 74,
@@ -6929,13 +6943,13 @@ return {
         technique = "ord.",
         instrument = "fl",
         clef = "Treble",
-        duration = 0.539,
+        _dur = 0.57,
         marking = {
           "l.v.",
           "l.v."
         }
       }
     },
-    _dur = 0.539
+    _dur = 0.57
   }
 }

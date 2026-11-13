@@ -1,14 +1,14 @@
-local Sequencer = require("lib.Sequencer")
+local Sequence = require("lib.Sequence")
 local sc_lib = require("lib.sc")
 local lib = require("lib.utils")
 
 local cue = {}
 
--- A rhythmic pattern. fromSteps lays entries out end to end: each advances by
+-- A rhythmic pattern. Sequence.steps lays entries out end to end: each advances by
 -- its own _dur, falling back to `step`. So the grid is even here, but a note
 -- can take its own time (see the dotted note below) and a bare number is a rest.
 local step = 0.1
-local pattern = Sequencer.fromSteps(step, {
+local pattern = Sequence.steps(step, {
     { note = 60, amp = 0.5 },
     { note = 60, amp = 0.2 },
     { note = 64, amp = 0.3 },
@@ -19,13 +19,12 @@ local pattern = Sequencer.fromSteps(step, {
     { note = 72, amp = 0.2 },
 })
 
--- The playhead. `loop` wraps time at the pattern's duration, and the result's
--- `changed` flag is true only on the tick a new step becomes active, so each
--- step fires exactly once.
-local play = pattern:cursor{ loop = true }
+-- The tracker reports each step as it starts (`state == 1`), exactly once.
+-- `loop` wraps time at the pattern's duration; the cue passes growing time.
+local play = pattern:set{ loop = true }:tracker{}
 
 function cue.init(outputBundle, stateBundle, pieceTime)
-    print("Sequencer Test Cue Initialized (Cue 3).")
+    print("Sequence Test Cue Initialized (Cue 3).")
     play:reset()
     outputBundle:set({
         ["/mask/enable"] = 1,
@@ -38,29 +37,29 @@ end
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
 
     if source == "timer" then
-        local res = play:at(cueTime)
+        for _, e in ipairs(play:at(cueTime)) do
+            if e.state == 1 then
+                local evt = e.data
+                local n = evt.note
 
-        if res and res.changed then
-            local evt = res.event
-            local n = evt.note
+                -- sc_lib.spawn handles node ID, janitor registration, and buffers:
+                -- table-valued args are written to pooled buffers and passed to the
+                -- synth as buffer numbers, which avoids the async /b_alloc race that
+                -- allocating per-note ran into.
+                sc_lib.spawn(outputBundle, {
+                    def = "envSynth",
+                    duration = 300,  -- janitor backstop in ms; envSynth has doneAction:2
+                    args = {
+                        valBuf    = { lib.mtof(n), lib.mtof(n + 2), lib.mtof(n + 4), lib.mtof(n + 5) },
+                        durBuf    = { 0.1, 0.01, 0.01, 0.01 },
+                        interpBuf = { 0, 0, 0, 0 },
+                        len       = 1,
+                    },
+                })
 
-            -- sc_lib.spawn handles node ID, janitor registration, and buffers:
-            -- table-valued args are written to pooled buffers and passed to the
-            -- synth as buffer numbers, which avoids the async /b_alloc race that
-            -- allocating per-note ran into.
-            sc_lib.spawn(outputBundle, {
-                def = "envSynth",
-                duration = 300,  -- janitor backstop in ms; envSynth has doneAction:2
-                args = {
-                    valBuf    = { lib.mtof(n), lib.mtof(n + 2), lib.mtof(n + 4), lib.mtof(n + 5) },
-                    durBuf    = { 0.1, 0.01, 0.01, 0.01 },
-                    interpBuf = { 0, 0, 0, 0 },
-                    len       = 1,
-                },
-            })
-
-            -- Visual feedback (immediate)
-            outputBundle:add("/mask/color", 0, 1, 1, evt.amp + 0.2)
+                -- Visual feedback (immediate)
+                outputBundle:add("/mask/color", 0, 1, 1, evt.amp + 0.2)
+            end
         end
     end
 end

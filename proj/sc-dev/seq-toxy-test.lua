@@ -1,11 +1,11 @@
 -- File: seq-toxy-test.lua
 --
--- Demonstrates docs/sc-sequencing-plan.md item 5: Sequencer:toXY bridges a
--- Lua-side Sequencer (built and reshaped with its own combinators) straight
+-- Demonstrates docs/sc-sequencing-plan.md item 5: Sequence:toXY bridges a
+-- Lua-side Sequence (built and reshaped with its own combinators) straight
 -- into an SC phrase envelope via sc_lib.phrase -- no hand-written x/y arrays,
 -- no converter glue.
 --
--- One Sequencer, two fields (henonFreq, amp) sampled off the SAME timeline,
+-- One Sequence, two fields (henonFreq, amp) sampled off the SAME timeline,
 -- so the amp envelope and the pitch envelope stay in sync by construction.
 -- Each keypress regenerates the envelope fresh -- per-trigger variation lives
 -- in Lua (item 4's decision), not inside toXY, which only ever samples one
@@ -16,15 +16,15 @@ package.loaded["lib.sc"] = nil -- Force reload for dev
 local sc_lib = require("lib.sc")
 local d = require("lib.sc.defs")
 
-package.loaded["lib.Sequencer"] = nil 
-local Sequencer = require("lib.Sequencer")
+package.loaded["lib.Sequence"] = nil
+local Sequence = require("lib.Sequence")
 
 ---@type cvgl.Cue
 local cue = {}
 
 -- A short phrase, as MIDI note numbers (an mtof stage below turns them into
 -- the Hz henonFreq takes) with a hand-shaped amp envelope per note.
-local baseSeq = Sequencer.fromSteps(0.15, {
+local baseSeq = Sequence.steps(0.15, {
     { henonFreq = 48, amp = 0.9 },
     { henonFreq = 55, amp = 0.5 },
     { henonFreq = 127, amp = 0.8 },
@@ -33,7 +33,7 @@ local baseSeq = Sequencer.fromSteps(0.15, {
     { henonFreq = 58, amp = 0.3 },
 })
 
-local baseSineSeq = Sequencer.fromSteps(0.25, {
+local baseSineSeq = Sequence.steps(0.25, {
     { midi = 48 },
     { midi = 55 },
     { midi = 127 },
@@ -43,19 +43,15 @@ local baseSineSeq = Sequencer.fromSteps(0.25, {
 })
 
 
-local timePitchSeq = Sequencer:new({
-    times = {
-        [0.0] = { midi = 48 },
-        [1.0] = { midi = 55 },
-        [3.0] = { midi = 63 },
-        [4.0] = { midi = 67 },
-        [5.0] = { midi = 58 },
-        [5.5] = { midi = 127 },
-        [6.0] = { midi = 127 }, -- without interp need end point
-    }
-})
-
-timePitchSeq:init()
+local timePitchSeq = Sequence.times{
+    [0.0] = { midi = 48 },
+    [1.0] = { midi = 55 },
+    [3.0] = { midi = 63 },
+    [4.0] = { midi = 67 },
+    [5.0] = { midi = 58 },
+    [5.5] = { midi = 127 },
+    [6.0] = { midi = 127 }, -- without interp need end point
+}
 
 
 

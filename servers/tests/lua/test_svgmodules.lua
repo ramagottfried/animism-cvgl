@@ -7,7 +7,7 @@
 --
 --   luajit servers/tests/lua/test_svgmodules.lua
 --
--- No engine globals are needed (the module only requires lib.Sequencer).
+-- No engine globals are needed (the module only requires lib.Sequence).
 --
 -- Exits non-zero if any assertion fails.
 
@@ -23,23 +23,23 @@ end
 
 local SvgModules = require("lib.SvgModules")
 
-local function note(midi, pitch, dur) return { type = "note", midi = midi, pitch = pitch, duration = dur or 0.1 } end
+local function note(midi, pitch, dur) return { type = "note", midi = midi, pitch = pitch, _dur = dur or 0.1 } end
 
 local function fixture()
-    local m1 = { { time = 0.235, events = { note(71, "B:4") } },
-                 { time = 0.851, events = { note(69, "A:4") } },
+    local m1 = { { time = 0.235, _events = { note(71, "B:4") } },
+                 { time = 0.851, _events = { note(69, "A:4") } },
                  time = 0, duration = 1 }
-    local m2 = { { time = 0.1, events = { note(67, "G:4") } },
+    local m2 = { { time = 0.1, _events = { note(67, "G:4") } },
                  time = 1, duration = 1, tempo = { bpm = 120, referenceNote = "quarter" } }
-    local rhythm = { { time = 0.159, events = { note(71, "B:4", 0.107) } },
-                     { time = 1.5, events = { note(72, "C:5") } },
+    local rhythm = { { time = 0.159, _events = { note(71, "B:4", 0.107) } },
+                     { time = 1.5, _events = { note(72, "C:5") } },
                      id = "rhythm-pattern-stave", duration = 2, measures = { m1, m2 } }
-    local pattern = { { time = 0.32, events = { note(64, "E:4") } },
-                      { time = 0.54, events = { note(67, "G:4"), note(71, "B:4") } },
-                      { time = 0.6, events = { { type = "rest" } } },
-                      { time = 0.7, events = { { type = "note", pitch = "?" } } },
+    local pattern = { { time = 0.32, _events = { note(64, "E:4") } },
+                      { time = 0.54, _events = { note(67, "G:4"), note(71, "B:4") } },
+                      { time = 0.6, _events = { { type = "rest" } } },
+                      { time = 0.7, _events = { { type = "note", pitch = "?" } } },
                       id = "pattern-stave", duration = 1,
-                      measures = { { { time = 0.32, events = { note(64, "E:4") } }, time = 0, duration = 1 } } }
+                      measures = { { { time = 0.32, _events = { note(64, "E:4") } }, time = 0, duration = 1 } } }
     return { modules = { ["rhythm-pattern"] = { rhythm }, pattern = { pattern } } }
 end
 
@@ -78,7 +78,7 @@ local loop = SvgModules.loopable(rhythm)
 check("loopable length", #loop, 2)
 check("loopable last _dur", loop[2]._dur, 2 - 1.5)
 check("loopable last keeps time", loop[2].time, 1.5)
-check("loopable last keeps events", loop[2].events == rhythm[2].events, true)
+check("loopable last keeps events", loop[2]._events == rhythm[2]._events, true)
 check("loopable export not mutated", rhythm[2]._dur, nil)
 check("loopable earlier same reference", loop[1] == rhythm[1], true)
 check("loopable last is a copy", loop[2] ~= rhythm[2], true)
@@ -98,7 +98,7 @@ check("pitchSlots count (rest and pitchless skipped)", #slots, 2)
 check("pitchSlots single", table.concat(slots[1], ","), "64")
 check("pitchSlots chord kept", table.concat(slots[2], ","), "67,71")
 check("pitchSlots empty stream", #SvgModules.pitchSlots({}), 0)
-local mixed = { { time = 0, events = { { type = "note", pitch = "?" }, note(60, "C:4") } }, duration = 1 }
+local mixed = { { time = 0, _events = { { type = "note", pitch = "?" }, note(60, "C:4") } }, duration = 1 }
 check("pitchSlots drops midi-less event only", table.concat(SvgModules.pitchSlots(mixed)[1], ","), "60")
 
 -- onsets
@@ -134,7 +134,7 @@ check("describe pitch name", text:find("B:4", 1, true) ~= nil, true)
 check("describe label and id", text:find("rhythm (rhythm-pattern-stave)", 1, true) ~= nil, true)
 check("describe tempo shown", text:find("tempo 120", 1, true) ~= nil, true)
 check("describe rest event", SvgModules.describe(
-    { id = "x", duration = 1, measures = { { { time = 0, events = { { type = "rest" } } }, time = 0, duration = 1 } } }
+    { id = "x", duration = 1, measures = { { { time = 0, _events = { { type = "rest" } } }, time = 0, duration = 1 } } }
     ):find("rest", 1, true) ~= nil, true)
 
 print(fails == 0 and "\nall ok" or ("\n" .. fails .. " FAILED"))

@@ -54,6 +54,30 @@ function Pool:persistentID(key, create)
     return self.keys[key], true
 end
 function Pool:clearPersistentID(key) self.keys[key] = nil end
+-- Chain-bus pool, as test_sc_lib.lua's FakePool: `bus = base + slot * width`.
+-- No limit: nothing here frees a bus (that is /n_end's job on the real server).
+Pool.chainBase, Pool.chainWidth = 200, 2
+function Pool:poolChainBusFor(node_id, arg_name)
+    self.chainSlots = self.chainSlots or {}
+    local key = tostring(node_id) .. "/" .. arg_name
+    if self.chainSlots[key] then return self.chainSlots[key], false end
+    self.chainNext = (self.chainNext or 0) + 1
+    self.chainSlots[key] = self.chainBase + (self.chainNext - 1) * self.chainWidth
+    return self.chainSlots[key], true
+end
+function Pool:chainBusWidth() return self.chainWidth end
+-- Sample map (the boot script's curves SampleManager): every name resolves, to a
+-- stable fake buffer id, so bezier phrases spawn and print.
+function Pool:getSampleBufferIdByName(name)
+    self.samples = self.samples or { n = 0 }
+    if not self.samples[name] then
+        self.samples.n = self.samples.n + 1
+        self.samples[name] = 500 + self.samples.n
+    end
+    return self.samples[name]
+end
+function Pool:getSampleBufferCount() return self.samples and self.samples.n or 0 end
+function Pool:getSampleBufferIdByIndex() return 0 end
 sc = newPool()
 
 local function fmt(v)

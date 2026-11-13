@@ -85,7 +85,7 @@ local DYN = { pp = 0.1, p = 0.2, mf = 0.5, f = 0.7, ff = 0.85 }
 --   cb: note 0.5-1.5, wedge 0.5->1.0 (from nil, to f, toTime 2.3), f at 2.3,
 --       note 1.6-2.1 (in the gap between the tip and toTime),
 --       p at 3.0, note 2.5-3.5 (straddles the step),
---       written cresc. at 4.0 (no endTime, toTime 5.0, to ff), note 4.0-5.0,
+--       written cresc. at 4.0 (no _dur, toTime 5.0, to ff), note 4.0-5.0,
 --       note 3.6-4.5 (begins before the wedge, ends inside it)
 --   fl: note 0-1 under nothing, curve `breath` 2-4 (linear 0.2->0.8), notes 2-3 and 5-6,
 --       dynamic "sfz" at 0 -- not in DYN; the 5-6 note carries a gliss: flat for half
@@ -94,38 +94,38 @@ local DYN = { pp = 0.1, p = 0.2, mf = 0.5, f = 0.7, ff = 0.85 }
 --   tr: curve `traj` xy -> skipped
 -- ---------------------------------------------------------------------------
 local stream = {
-    { time = 0.0, events = {
-        { type = "note", instrument = "fl", midi = 60, duration = 1 },
+    { time = 0.0, _events = {
+        { type = "note", instrument = "fl", midi = 60, _dur = 1 },
         { type = "dynamic", instrument = "fl", value = "sfz" },
     } },
-    { time = 0.5, events = {
-        { type = "note", instrument = "cb", midi = 40, duration = 1 },
-        { type = "hairpin", instrument = "cb", direction = "cresc", endTime = 1.0, from = nil, to = "f", toTime = 2.3 },
+    { time = 0.5, _events = {
+        { type = "note", instrument = "cb", midi = 40, _dur = 1 },
+        { type = "hairpin", instrument = "cb", direction = "cresc", _dur = 0.5, from = nil, to = "f", toTime = 2.3 },
     } },
-    { time = 1.6, events = { { type = "note", instrument = "cb", midi = 41, duration = 0.5 } } },
-    { time = 2.0, events = {
-        { type = "curve", instrument = "fl", name = "breath", duration = 2,
+    { time = 1.6, _events = { { type = "note", instrument = "cb", midi = 41, _dur = 0.5 } } },
+    { time = 2.0, _events = {
+        { type = "curve", instrument = "fl", name = "breath", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 0.2, 0.8 }, path_mode = "env", buffer = "p1~fl~breath" } },
-        { type = "note", instrument = "fl", midi = 62, duration = 1 },
-        { type = "curve", instrument = "tr", name = "traj", duration = 2,
+        { type = "note", instrument = "fl", midi = 62, _dur = 1 },
+        { type = "curve", instrument = "tr", name = "traj", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "xy" } },
     } },
-    { time = 2.3, events = { { type = "dynamic", instrument = "cb", value = "f" } } },
-    { time = 2.5, events = { { type = "note", instrument = "cb", midi = 42, duration = 1 } } },
-    { time = 3.0, events = { { type = "dynamic", instrument = "cb", value = "p" } } },
-    { time = 3.6, events = { { type = "note", instrument = "cb", midi = 43, duration = 0.9 } } },
-    { time = 4.0, events = {
+    { time = 2.3, _events = { { type = "dynamic", instrument = "cb", value = "f" } } },
+    { time = 2.5, _events = { { type = "note", instrument = "cb", midi = 42, _dur = 1 } } },
+    { time = 3.0, _events = { { type = "dynamic", instrument = "cb", value = "p" } } },
+    { time = 3.6, _events = { { type = "note", instrument = "cb", midi = 43, _dur = 0.9 } } },
+    { time = 4.0, _events = {
         { type = "hairpin", instrument = "cb", direction = "cresc", from = nil, to = "ff", toTime = 5.0 },
-        { type = "note", instrument = "cb", midi = 44, duration = 1 },
+        { type = "note", instrument = "cb", midi = 44, _dur = 1 },
     } },
-    { time = 5.0, events = {
+    { time = 5.0, _events = {
         { type = "dynamic", instrument = "cb", value = "ff" },
-        { type = "note", instrument = "fl", midi = 64, duration = 1,
+        { type = "note", instrument = "fl", midi = 64, _dur = 1,
           gliss = { x = { 0, 0.5, 1 }, y = { 0, 0, 2 }, path_mode = "env",
                     semitones = { x = { -1, 0, 1, 2, 3 }, y = { -1, 0, 1, 3, 5 } } } },
     } },
-    { time = 6.0, events = {
-        { type = "curve", instrument = "foo", name = "env", duration = 2,
+    { time = 6.0, _events = {
+        { type = "curve", instrument = "foo", name = "env", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "p1~foo~env" } },
     } },
 }
@@ -238,15 +238,15 @@ check("  p1 past 1, unclamped", p.window[2], 1.5)
 -- A two-stave line (one buffer): contiguous t0s, 4 + 2 beats. Two same-named
 -- curves with different buffers stay separate lines.
 local lineScore = SvgScore.new({
-    { time = 0, events = {
-        { type = "note", instrument = "ob", midi = 60, duration = 1 },
-        { type = "curve", instrument = "ob", name = "env", duration = 4,
+    { time = 0, _events = {
+        { type = "note", instrument = "ob", midi = 60, _dur = 1 },
+        { type = "curve", instrument = "ob", name = "env", _dur = 4,
           lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "env", buffer = "A" } } } },
-    { time = 4, events = {
-        { type = "curve", instrument = "ob", name = "env", duration = 2,
+    { time = 4, _events = {
+        { type = "curve", instrument = "ob", name = "env", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "A" } } } },
-    { time = 8, events = {
-        { type = "curve", instrument = "ob", name = "env", duration = 2,
+    { time = 8, _events = {
+        { type = "curve", instrument = "ob", name = "env", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 1, 0 }, path_mode = "env", buffer = "B" } } } },
 }, { bpm = 60 })
 check("two staves, one buffer: one line", #lineScore.curves.ob.env, 2)
@@ -259,8 +259,8 @@ check("different buffer: separate line", p.bezier, "B")
 check("  window within it", string.format("%.2f..%.2f", p.window[1], p.window[2]), "0.25..0.75")
 
 local okStale, errStale = pcall(SvgScore.new, {
-    { time = 0, events = {
-        { type = "curve", instrument = "ob", name = "env", duration = 2,
+    { time = 0, _events = {
+        { type = "curve", instrument = "ob", name = "env", _dur = 2,
           lookup = { x = { 0, 1 }, y = { 0, 1 }, path_mode = "env" } } } },
 }, { bpm = 60 })
 check("missing buffer throws at load", okStale, false)

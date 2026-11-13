@@ -15,9 +15,12 @@
 -- THE SHAPE (svg-parse-to-data REFERENCE.md, "modules")
 --
 --   score.modules[name]            every module so tagged, in reading order
---   score.modules[name][i]         a stream: { {time, events = {events}}, ... },
---                                  times in beats on its own clock from 0, with
---                                  named keys after the list part: id, duration,
+--   score.modules[name][i]         a stream: { {time, _events = {members}}, ... },
+--                                  times in beats on its own clock from 0; the
+--                                  final entry also has _dur (time to the end);
+--                                  a member's own length is its _dur (a point has
+--                                  none); named keys
+--                                  after the list part: id, duration,
 --                                  tempo ({bpm, ...} or nil), measures, extent
 --   score.modules[name][i].measures[n]  the same stream shape on ITS OWN clock
 --                                  from 0, plus time/duration (its place on the
@@ -25,7 +28,7 @@
 --
 -- `ipairs` over a stream walks the onsets and never sees the named keys.
 
-local Sequencer = require("lib.Sequencer")
+local Sequence = require("lib.Sequence")
 
 local M = {}
 
@@ -82,7 +85,7 @@ function M.bpm(stream, ...)
 end
 
 --- A stream's onsets as an array whose last event carries a `_dur` reaching
---- `stream.duration`, so a Sequencer built from it lasts to the barline, not
+--- `stream.duration`, so a Sequence built from it lasts to the barline, not
 --- to the last onset -- loops and concats keep a trailing rest. Copies: the
 --- export is shared by every cue that requires it.
 ---@param stream table
@@ -100,26 +103,52 @@ function M.loopable(stream)
     return arr
 end
 
---- A Sequencer over a stream, lasting to its barline (see loopable).
+--- A stream as a table keyed by onset time, for Sequence.times{}. Each entry's
+--- fields are kept (`_events`, `_dur`), `time` is dropped (the key carries it). Entries at one time are shallow-merged, later keys winning --
+--- so a second entry's `_events` replaces the first's, it does not append.
+--- Copies each entry: the export is shared by every cue that requires it.
+---@param stream table[]
+---@return table<number, table>
+function M.toTimes(stream)
+    local times = {}
+    for _, ev in ipairs(stream) do
+        local t = ev.time
+        if type(t) == "number" then
+            local entry = {}
+            for k, v in pairs(ev) do
+                if k ~= "time" then entry[k] = v end
+            end
+            local existing = times[t]
+            if existing then
+                for k, v in pairs(entry) do existing[k] = v end
+            else
+                times[t] = entry
+            end
+        end
+    end
+    return times
+end
+
+--- A Sequence over a stream, lasting to its barline (see loopable).
 ---@param stream table
----@return Sequencer
+---@return Sequence
 function M.sequence(stream)
-    return Sequencer:new():from_array(M.loopable(stream), "time")
+    return Sequence.times(M.toTimes(M.loopable(stream)))
 end
 
 --- Several streams end to end, each for its full length.
 ---@param ... table streams
----@return Sequencer
+---@return Sequence
 function M.join(...)
     local seqs = {}
     for i = 1, select("#", ...) do seqs[i] = M.sequence((select(i, ...))) end
-    return Sequencer.concat(unpack(seqs))
+    return Sequence.concat(unpack(seqs))
 end
 
 --- The midi of each pitched note of an onset, in order (a chord has several).
 local function pitchedMidis(onset)
     local midis = {}
-    for _, ev in ipairs(onset.events) do
+    for _, ev in ipairs(onset._events) do
         if ev.type == "note" and ev.midi then midis[#midis + 1] = ev.midi end
     end
     return midis
@@ -176,7 +205,7 @@ function Cycle:reset() self.index = 0 end
 
 local function describeEvent(ev)
     if ev.type == "note" then
-        return ("%s(%s) dur %.3f"):format(ev.pitch or "?", tostring(ev.midi), ev.duration or 0)
+        return ("%s(%s) dur %.3f"):format(ev.pitch or "?", tostring(ev.midi), ev._dur or 0)
     end
     return ev.type
 end
@@ -194,7 +223,7 @@ function M.describe(mod, label)
         out[#out + 1] = ("  measure %d  at %.3f  length %.3f  tempo %s"):format(n, m.time, m.duration, bpmOf(m))
         for _, onset in ipairs(m) do
             local parts = {}
-            for _, ev in ipairs(onset.events) do parts[#parts + 1] = describeEvent(ev) end
+            for _, ev in ipairs(onset._events) do parts[#parts + 1] = describeEvent(ev) end
             out[#out + 1] = ("    %.3f  %s"):format(onset.time, table.concat(parts, ", "))
         end
     end

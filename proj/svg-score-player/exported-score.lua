@@ -29,6 +29,18 @@ return {
       bpm = 50,
       referenceNote = "quarter"
     },
+    tempos = {
+      {
+        time = 0,
+        bpm = 50,
+        referenceNote = "quarter"
+      },
+      {
+        time = 36.5,
+        bpm = 50,
+        referenceNote = "quarter"
+      }
+    },
     stream = {
       events = 144,
       members = 190
@@ -54,14 +66,14 @@ return {
             "articulations",
             "instrument",
             "clef",
-            "duration"
+            "_dur"
           }
         },
         hairpin = {
           count = 8,
           fields = {
             "direction",
-            "endTime",
+            "_dur",
             "from",
             "to",
             "toTime",
@@ -94,7 +106,7 @@ return {
             "technique",
             "instrument",
             "clef",
-            "duration"
+            "_dur"
           },
           optional = {
             "slur",
@@ -105,14 +117,14 @@ return {
         slur = {
           count = 2,
           fields = {
-            "endTime",
+            "_dur",
             "instrument"
           }
         },
         transition = {
           count = 2,
           fields = {
-            "endTime",
+            "_dur",
             "from",
             "to",
             "toTime",
@@ -127,7 +139,7 @@ return {
             "stave",
             "clef",
             "instrument",
-            "duration",
+            "_dur",
             "lookup"
           }
         },
@@ -140,14 +152,14 @@ return {
             "articulations",
             "instrument",
             "clef",
-            "duration"
+            "_dur"
           }
         },
         hairpin = {
           count = 6,
           fields = {
             "direction",
-            "endTime",
+            "_dur",
             "from",
             "to",
             "toTime",
@@ -174,8 +186,8 @@ return {
             name = "traj",
             clef = "xy-clef",
             mode = "xy",
-            time = 12.963,
-            duration = 0.755,
+            time = 12.844,
+            duration = 0.79,
             curves = {
               {
                 id = "traj~xy",
@@ -216,8 +228,8 @@ return {
             name = "fl-breath",
             clef = "range-clef",
             mode = nil,
-            time = 21.523,
-            duration = 9.848,
+            time = 21.5,
+            duration = 9.866,
             curves = {
               {
                 id = "~breath~",
@@ -244,8 +256,8 @@ return {
             name = "traj",
             clef = "xy-clef",
             mode = "xy",
-            time = 59.389,
-            duration = 2.264,
+            time = 59.031,
+            duration = 2.37,
             curves = {
               {
                 id = "traj~xy",
@@ -286,8 +298,8 @@ return {
             name = "fl-breath",
             clef = "range-clef",
             mode = nil,
-            time = 73.053,
-            duration = 19.657,
+            time = 73,
+            duration = 19.699,
             curves = {
               {
                 id = "~breath~",
@@ -306,7 +318,7 @@ return {
             "stave",
             "clef",
             "instrument",
-            "duration",
+            "_dur",
             "lookup"
           }
         },
@@ -350,7 +362,7 @@ return {
             "stave",
             "clef",
             "instrument",
-            "duration",
+            "_dur",
             "lookup"
           }
         },
