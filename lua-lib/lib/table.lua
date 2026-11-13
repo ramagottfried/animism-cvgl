@@ -4,6 +4,14 @@
 ---@class lib.table
 local M = {}
 
+--- The metatable every list returned by lib carries: element-wise + - * / ^ %
+--- against a number or another list (`lib.aseq(0, 7) / 7`). The operators are
+--- filled in by lib/vector.lua, which requires this module (so it cannot be the
+--- other way round); with only lib.table loaded the lists behave as plain tables.
+--- Lists get it, records do not (deep_merge, union, deepCopy return what they were given).
+M.vector_meta = {}
+local function vec(t) return setmetatable(t, M.vector_meta) end
+
 --- Recursively merges the 'source' table into the 'target' table.
 --- Used by the sanitizer to merge live data into the default schema.
 ---@param target table  merged into, in place (e.g. default_state)
@@ -147,7 +155,7 @@ function M.concat(a, b)
     local out = {}
     for i = 1, #a do out[i] = a[i] end
     for i = 1, #b do out[#a + i] = b[i] end
-    return out
+    return vec(out)
 end
 
 --- Flattens nested arrays into a new one, to any depth, keeping order.
@@ -169,7 +177,7 @@ function M.flatten(list, out)
             out[#out + 1] = e
         end
     end
-    return out
+    return vec(out)
 end
 
 --- Creates an arithmetic sequence.
@@ -182,7 +190,7 @@ function M.aseq(from, to, step)
     for i = from, to, step or (to < from and -1 or 1) do
         table.insert(ret, i)
     end
-    return ret
+    return vec(ret)
 end
 
 --- Creates a table filled with `n` copies of a value.
@@ -194,7 +202,7 @@ function M.nfill(n, v)
     for i = 1, n do
         table.insert(out, v)
     end
-    return out
+    return vec(out)
 end
 
 --- Applies a function to a single value or to each element of a table.
@@ -207,7 +215,7 @@ function M.mapFn(val_, fn_)
         for i, v in ipairs(val_) do
             out[i] = fn_(v)
         end
-        return out
+        return vec(out)
     else
         return fn_(val_)
     end
@@ -239,9 +247,9 @@ function M.getByKey(t, k)
         else
             out[1] = t[k]
         end
-        return out
+        return vec(out)
     else
-        return {t}
+        return vec({t})
     end
 end
 
@@ -261,9 +269,9 @@ function M.sortIDX(t)
         for i, v in ipairs(sorted) do
             sortedIDX[i] = v[1]
         end
-        return sortedIDX
+        return vec(sortedIDX)
     else
-        return {}
+        return vec({})
     end
 end
 
@@ -277,9 +285,9 @@ function M.sort(t)
             table.insert(sorted, v)
         end
         table.sort(sorted, function(a, b) return a < b end)
-        return sorted
+        return vec(sorted)
     else
-        return {}
+        return vec({})
     end
 end
 

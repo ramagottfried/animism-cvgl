@@ -3,6 +3,7 @@
 
 ---@class lib.random
 local M = {}
+local vector_meta = require("lib.table").vector_meta
 
 math.randomseed(os.time())
 
@@ -14,7 +15,7 @@ function M.nrand(v)
     for i = 1, v do
         table.insert(ret, math.random())
     end
-    return ret
+    return setmetatable(ret, vector_meta)
 end
 
 --- Selects a random index from a list based on weights.

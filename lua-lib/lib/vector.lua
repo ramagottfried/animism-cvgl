@@ -25,7 +25,8 @@ local function metaMapFn(a, b, fn_)
     return out
 end
 
-local metaFn = {}
+-- The shared table from lib.table, so the lists its functions return are vectors too.
+local metaFn = table_utils.vector_meta
 
 metaFn.__add = function(a, b)
     return metaMapFn(a, b, function(x, y)
@@ -63,41 +64,22 @@ metaFn.__mod = function(a, b)
     end)
 end
 
-metaFn.__eq = function(a, b)
-    return metaMapFn(a, b, function(x, y)
-        return x == y
-    end)
-end
-
-metaFn.__lt = function(a, b)
-    return metaMapFn(a, b, function(x, y)
-        return x < y
-    end)
-end
-
-metaFn.__le = function(a, b)
-    return metaMapFn(a, b, function(x, y)
-        return x <= y
-    end)
-end
-
-metaFn.__ge = function(a, b)
-    return metaMapFn(a, b, function(x, y)
-        return x >= y
-    end)
-end
+-- No comparison metamethods on purpose. Lua turns the result of == < <= into a
+-- boolean, so an element-wise table always read as true; `a == b` is identity
+-- and `a < b` is an error, as for any table. Element-wise: M.eq, ne, lt, le, gt, ge.
 
 ---
 -- Named Vectorized Functions
 ---
 
 --- Linearly scales a value from an input range to an output range.
----@param in_val number|number[] The input value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
 ---@param in_min number The minimum of the input range.
 ---@param in_max number The maximum of the input range.
 ---@param out_min number The minimum of the output range.
 ---@param out_max number The maximum of the output range.
----@return number|number[] The scaled value(s).
+---@return T The scaled value(s).
 function M.scale(in_val, in_min, in_max, out_min, out_max)
     if in_max == in_min then
         return table_utils.mapFn(in_val, function(x)
@@ -116,10 +98,11 @@ function M.scale(in_val, in_min, in_max, out_min, out_max)
 end
 
 --- Wraps a value within a given range.
----@param in_val number|number[] The input value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
 ---@param x_min number The minimum of the wrapping range.
 ---@param x_max number The maximum of the wrapping range.
----@return number|number[] The wrapped value(s).
+---@return T The wrapped value(s).
 function M.wrap(in_val, x_min, x_max)
     local range = x_max - x_min;
 
@@ -131,8 +114,9 @@ function M.wrap(in_val, x_min, x_max)
 end
 
 --- Converts a number to an integer by flooring it (equivalent to `math.floor`).
----@param in_val number|number[] The input value(s).
----@return number|number[] The floored integer value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
+---@return T The floored integer value(s).
 function M.int32(in_val)
     return table_utils.mapFn(in_val,
             function(x)
@@ -142,10 +126,11 @@ function M.int32(in_val)
 end
 
 --- Clips a value to be within a given range.
----@param in_val number|number[] The input value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
 ---@param min number The minimum of the clipping range.
 ---@param max number The maximum of the clipping range.
----@return number|number[] The clipped value(s).
+---@return T The clipped value(s).
 function M.clip(in_val, min, max)
     local _min = math.min(min, max)
     local _max = math.max(min, max)
@@ -158,10 +143,11 @@ function M.clip(in_val, min, max)
 end
 
 --- Folds a value within a given range, like a triangle wave.
----@param in_val number|number[] The input value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
 ---@param lo1 number The low boundary of the folding range.
 ---@param hi1 number The high boundary of the folding range.
----@return number|number[] The folded value(s).
+---@return T The folded value(s).
 function M.fold(in_val, lo1, hi1)
     return table_utils.mapFn(in_val,
             function(v)
@@ -206,12 +192,13 @@ function M.fold(in_val, lo1, hi1)
 end
 
 --- Linearly scales a value and then clips it to the output range.
----@param in_val number|number[] The input value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
 ---@param in_min number The minimum of the input range.
 ---@param in_max number The maximum of the input range.
 ---@param out_min number The minimum of the output range.
 ---@param out_max number The maximum of the output range.
----@return number|number[] The scaled and clipped value(s).
+---@return T The scaled and clipped value(s).
 function M.scale_clip(in_val, in_min, in_max, out_min, out_max)
     if in_max == in_min then
         return table_utils.mapFn(in_val, function(x)
@@ -245,8 +232,9 @@ function M.sum(val_)
 end
 
 --- Rounds a number to the nearest integer.
----@param in_val number|number[] The input value(s).
----@return number|number[] The rounded value(s).
+---@generic T: number|number[]
+---@param in_val T The input value(s).
+---@return T The rounded value(s).
 function M.round(in_val)
     return table_utils.mapFn(in_val, function(x)
         return math.floor(x + 0.5)
@@ -254,9 +242,10 @@ function M.round(in_val)
 end
 
 --- Converts a MIDI note number to frequency (Hz).
----@param in_val number|number[] The MIDI note number(s).
+---@generic T: number|number[]
+---@param in_val T The MIDI note number(s).
 ---@param a4? number The reference frequency for A4. Defaults to 440.
----@return number|number[] The frequency in Hz.
+---@return T The frequency in Hz.
 function M.mtof(in_val, a4)
     local refHz = a4 or 440.
 
@@ -266,9 +255,10 @@ function M.mtof(in_val, a4)
 end
 
 --- Converts frequency (Hz) to a MIDI note number.
----@param in_val number|number[] The frequency in Hz.
+---@generic T: number|number[]
+---@param in_val T The frequency in Hz.
 ---@param a4? number The reference frequency for A4. Defaults to 440.
----@return number|number[] The MIDI note number.
+---@return T The MIDI note number.
 function M.ftom(in_val, a4)
     local refHz = a4 or 440.
 
@@ -278,8 +268,9 @@ function M.ftom(in_val, a4)
 end
 
 --- Converts decibels (dB) to a linear amplitude value.
----@param db number|number[] The decibel value(s).
----@return number|number[] The linear amplitude value(s).
+---@generic T: number|number[]
+---@param db T The decibel value(s).
+---@return T The linear amplitude value(s).
 function M.dbtoa(db)
     return table_utils.mapFn(db, function(d)
         return math.pow(10, d / 20)
@@ -287,8 +278,9 @@ function M.dbtoa(db)
 end
 
 --- Converts a linear amplitude value to decibels (dB).
----@param amp number|number[] The linear amplitude value(s).
----@return number|number[] The decibel value(s).
+---@generic T: number|number[]
+---@param amp T The linear amplitude value(s).
+---@return T The decibel value(s).
 function M.atodb(amp)
     return table_utils.mapFn(amp, function(a)
         if a > 0 then
@@ -330,6 +322,64 @@ function M.interpolate(a, b, t)
         return linearInterp(a, b, t)
     end
 end
+
+---
+-- Element-wise comparison. These are named functions because Lua turns the
+-- result of the == < <= operators into one boolean, so an operator cannot
+-- return a list (see the note at the metamethods above).
+---
+
+local function compare(a, b, fn_)
+    local a_list, b_list = type(a) == 'table', type(b) == 'table'
+    if not a_list and not b_list then return fn_(a, b) end
+    local out = {}
+    if a_list and b_list then -- indexwise, to the shorter list
+        for i = 1, math.min(#a, #b) do out[i] = fn_(a[i], b[i]) end
+    elseif a_list then
+        for i, v in ipairs(a) do out[i] = fn_(v, b) end
+    else
+        for i, v in ipairs(b) do out[i] = fn_(a, v) end
+    end
+    return setmetatable(out, metaFn)
+end
+
+--- Element-wise `a == b`. Each side is a number or a list; a number is compared
+--- against every element of a list, and two lists are compared index by index
+--- up to the shorter one. Two numbers give one boolean.
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.eq(a, b) return compare(a, b, function(x, y) return x == y end) end
+
+--- Element-wise `a ~= b` (see eq).
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.ne(a, b) return compare(a, b, function(x, y) return x ~= y end) end
+
+--- Element-wise `a < b` (see eq).
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.lt(a, b) return compare(a, b, function(x, y) return x < y end) end
+
+--- Element-wise `a <= b` (see eq).
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.le(a, b) return compare(a, b, function(x, y) return x <= y end) end
+
+--- Element-wise `a > b` (see eq).
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.gt(a, b) return compare(a, b, function(x, y) return x > y end) end
+
+--- Element-wise `a >= b` (see eq).
+---@param a number|number[]
+---@param b number|number[]
+---@return boolean|boolean[]
+function M.ge(a, b) return compare(a, b, function(x, y) return x >= y end) end
 
 M.metatable = metaFn
 
