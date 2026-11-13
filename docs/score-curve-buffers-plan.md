@@ -67,7 +67,7 @@ buffer; never sent as a curve).
 | | where it lives | why |
 |---|---|---|
 | curves on an exported score | `SampleManager`-loaded buffer, one per curve | fixed at export, any size |
-| curves built at runtime (`Sequencer:toXY`, a hand-written `sc_lib.phrase`, `r.expr`) | the pool, as today | made per note, small, x/y |
+| curves built at runtime (`Sequence:toXY`, a hand-written `sc_lib.phrase`, `r.expr`) | the pool, as today | made per note, small, x/y |
 
 **Notes read a window; nothing is sliced.** A note spanning stave phase 0.42–0.61 plays exactly that
 stretch of the whole-curve buffer, in the same normalized-duration space as `segEdges[]`, so

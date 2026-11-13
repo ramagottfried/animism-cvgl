@@ -47,7 +47,7 @@ arranging things over time. Split into three names:
 |---|---|---|---|
 | clock + values | `dur`/`loop`/`trig`/`phraseStart`/`phraseEnd` plus named params read against that phase | `~phraseLib.phrase(cfg)` (rename of `~seqLib.macroParams`) | `sc_lib.phrase(cfg)` (new) |
 | a value | offset + scale × envelope | the 5 controls per param, unchanged | `Param` (merged from `Env`) |
-| arrangement over time | when a phrase starts/stops, what follows what | — | `lib.Sequencer` (future; not this spec) |
+| arrangement over time | when a phrase starts/stops, what follows what | — | `lib.Sequence` / `lib.Tracker` (not this spec) |
 
 Concretely:
 - `lib/SeqLib.scd` → `lib/PhraseLib.scd`; every `~seqLib` reference →

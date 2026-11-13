@@ -1,5 +1,10 @@
 # SC Sequencing: Buffer Safety, Library Cleanup, Clock Contention
 
+> **Note:** `Sequencer`, `Cursor` and `Voices` in this plan were replaced by `lib.Sequence` / `lib.Tracker`
+> (`docs/sequence-redesign-plan.md`; `Sequencer:toXY` is now `Sequence:toXY`, same arguments and output;
+> `from_array` is gone, use `Sequence.times`). Passages below record what was done at the time and are
+> not rewritten; `lua-lib/lib/Sequence.lua` is authoritative.
+
 Plan arising from a review of the Lua `Sequencer` / `lib.sc` layer against the server-side
 `SeqLib` engine (`~/Documents/SuperCollider/lib/SeqLib.scd`).
 
@@ -882,7 +887,7 @@ changes nothing about the sound. For the common case (no ease, or a synth using 
 stepped playback), one breakpoint per *event*, at its own native time, is exact and cheaper. `n`
 is now optional: omitted, `toXY` samples once per event (`self:length()` points) instead of a
 fixed grid; given, it resamples onto `n` evenly-spaced phase points exactly as below. See
-`lua-lib/lib/Sequencer.lua` for the current implementation (this block is left as landed, not
+`lua-lib/lib/Sequence.lua` (was `Sequencer.lua`) for the current implementation (this block is left as landed, not
 kept in sync line for line -- the code is authoritative for exact behavior).
 
 ```lua
@@ -1001,7 +1006,7 @@ even then a server-side master phasor that voices sync to is the better answer, 
 already owns time.
 
 **Cursor `rate` phase discontinuity.** `Cursor:at` computes `lt = (t - offset) * rate`
-(`lua-lib/lib/Sequencer.lua:634`), so changing `rate` mid-flight teleports the playhead. Worth fixing
+(old `Sequencer.lua`, since replaced by `Tracker`, which does no rate conversion), so changing `rate` mid-flight teleports the playhead. Worth fixing
 with an accumulating local time if live rate control is ever wanted; not currently used that way.
 
 **Lowering `clock_rate`.** See item 3 -- the fast clock is wanted; the lock scope is the real target.

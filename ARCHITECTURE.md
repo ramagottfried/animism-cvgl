@@ -566,9 +566,9 @@ included — read it before relying on an API, since several have changed in bre
 lua-lib/
 ├── cvgl_annotations.lua    # LuaLS type annotations for the C++/FFI surface
 ├── lib/                    # Utility modules
-│   ├── Sequencer.lua       # Time-based event sequences (build / compose / play)
+│   ├── Sequence.lua        # Time-keyed segments (build / compose / pure reads: steps, times, at, toXY)
 │   ├── Lookup.lua          # Bezier/breakpoint table reader (mirrors the PhraseLookup UGen)
-│   ├── Voices.lua          # 1/0/-1 voice state over a Sequencer (note-on / sustain / note-off)
+│   ├── Tracker.lua         # seq:tracker{}: 1/0/-1 event state over a Sequence (start / sustain / end)
 │   ├── PhraseLang.lua      # Phrase strings: each character -> a generated event, read by phase or index
 │   ├── SvgScore.lua        # Drawn score (svg-parse-to-data export) -> per-note facts for an instrument definition + player
 │   ├── ScalePlayer.lua     # Pitch-scale helper
@@ -594,16 +594,16 @@ lua-lib/
 
 **Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.
 
-### Sequencer and SuperCollider conventions
+### Sequence and SuperCollider conventions
 
 Two conventions worth knowing before writing cue code against these modules:
 
--   **`Sequencer` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. **What `_dur` means depends on which way you built the sequence.** With `fromSteps`, durations are primary and times are *derived* by accumulating them — `_dur` is the organizing quantity, every event has one, and that's what makes the result loop and concatenate flush. With `from_array` or explicit times, onsets are primary and already imply each event's length (a segment runs to the next event's start by default), so `_dur` there is optional: an override, plus a terminator on the **last** event, which has no next start to measure against and is what defines where the sequence *ends*. Either way an event is a spawned object carrying its own duration in its payload (possibly a whole sequence in itself, such as an envelope); `_dur` is what the sequencer needs to lay events out, not necessarily how long the spawned thing runs. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
+-   **`Sequence` event keys beginning with `_` are metadata** (`_dur`, `_ease`); everything else is your payload and is never touched. **What `_dur` means depends on which way you built the sequence.** With `Sequence.steps`, durations are primary and times are *derived* by accumulating them — `_dur` is the organizing quantity, every event has one, and that's what makes the result loop and concatenate flush. With `Sequence.times` (explicit times), onsets are primary and already imply each event's length (a segment runs to the next event's start by default), so `_dur` there is optional: an override, plus a terminator on the **last** event, which has no next start to measure against and is what defines where the sequence *ends*. Either way an event is a spawned object carrying its own duration in its payload (possibly a whole sequence in itself, such as an envelope); `_dur` is what the sequencer needs to lay events out, not necessarily how long the spawned thing runs. Use `Sequencer.payload(event)` or skip `_` keys when splatting an event out as OSC. A `Sequencer` is data; a `Cursor` (`seq:cursor{...}`) is a playhead over it, so one sequence can feed several readers independently.
 -   **Send SuperCollider messages through `lib.sc`**, not by hand. `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs, Janitor registration, ordered OSC address prefixes, and pooled buffers for table-valued args. Hand-writing `/sc/NN/s_new` and `/b_setn` bypasses the buffer pool and its async-alloc protection. The SynthDef key is **`def`**, not `name`.
 -   **Voices land in the voice group, not group 1.** `spawn` defaults `group` to `sc:voiceGroup()`; group 1 is shared with the boot script's persistent fx synths and is not the app's to clear. `group` also takes a name from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...) — passing `1` puts the voice back in with the fx. `before`/`after` place a voice relative to another node (by node ID or `spawn_persistent` key) instead, overriding `group`; `sc_lib.order` repositions an already-running node the same way via `/n_order`, with no rebuild. Note the app frees its voice group on a clean quit but *not* on a cue change — a cue's voices keep sounding until it kills them, which lets transitions overlap.
 -   **A curve goes through a `d.phrase` stage built with `sc_lib.phrase{...}`**, never as hand-written `xBuf`/`yBuf` pairs and never on another synth's control (`phrase` is the only SynthDef with curve buffers): `d.phrase("env", sc_lib.phrase{ x = {...}, y = {...} }, { to = "src.freq" })`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `Phrase` handles both. Controls of the `phrase` def itself (`modDepth`, `loop`, ...) can ride on the spec and are lifted into the stage args by `d.phrase`. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md` and `docs/phrase-param-design.md`. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
 
-Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequencer.lua` (run standalone with `luajit servers/tests/lua/test_sequencer.lua`).
+Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequence.lua` and `test_tracker.lua` (run standalone with `luajit servers/tests/lua/test_sequence.lua`).
 
 ### SuperCollider: where the code lives, and what runs where
 

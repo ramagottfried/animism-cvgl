@@ -213,7 +213,7 @@ check("explicit key override (non-conforming synths)",
     (exn.envX ~= nil and exn.envY ~= nil), true)
 
 -- opts.interp fills in when the spec (e.g. a plain {x=, y=} table from
--- Sequencer:toXY, which has no opinion on playback interpolation) carries none.
+-- Sequence:toXY, which has no opinion on playback interpolation) carries none.
 local optInterp = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 } }, { interp = 0 })
 check("opts.interp fills in when spec has none", optInterp:expand("a").interp, 0)
 local specWins = sc_lib.phrase({ x = { 0, 1 }, y = { 0, 1 }, interp = 1 }, { interp = 0 })

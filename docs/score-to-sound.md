@@ -1,6 +1,8 @@
 # score-to-sound.md — from a drawn score to synth parameters
 
-The layer between `lib/Voices.lua` and `lib/sc.lua`. `Voices` says *which events are sounding
+The layer between `lib/Tracker.lua` and `lib/sc.lua`. (Written against `Voices`, since replaced by
+`lib.Tracker`: wherever this document says `Voices`, read `Tracker`; `seq:voices{}` is now
+`seq:tracker{}`, `Sequencer:from_array` is now `Sequence.times(SvgModules.toTimes(...))`.) The Tracker says *which events are sounding
 right now*; `sc_lib` says *how to spawn and drive a synth*. This document says how a `hairpin`
 drawn across five notes becomes an amplitude — and, first, what a cue and its **instrument
 definitions** have to write to make that happen.
@@ -462,7 +464,7 @@ still open — `svg-parse-to-data/PLAN.md` P1.
 ### 2.6 The player
 
 `score:player{ orch, trace, curveSamples, catchUp, loop }` wraps a
-`Sequencer:from_array(score, "time")` and its `:voices{}`. `orch` is the instrument table (§1.1);
+`Sequence.times(SvgModules.toTimes(score))` and its `:tracker{}`. `orch` is the instrument table (§1.1);
 `:player{}` validates it, then calls `score:resolve(orch)` — public, so the level functions can be
 read with no player (`SvgScore.new(stream, { bpm = })` for a stream that is not a file, as
 the test does). `player:tick(event, analysis, output, state, scoreTime, pieceTime, source)` mirrors

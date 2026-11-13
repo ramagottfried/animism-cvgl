@@ -10,7 +10,7 @@
 --   * 1-BASED INDICES THROUGHOUT, diverging from the UGen's 0-based ones.
 --     `stepIndex` in the result table is 1-based: segment `i` runs between
 --     points `i` and `i+1` in `x`/`y` (or Bezier control block `i`), so
---     `y[r.stepIndex]` works directly the way `Cursor`'s `r.idx` already
+--     `y[r.stepIndex]` works directly the way a Sequence read's `stepIndex` already
 --     does. The UGen's `len==1` case reports stepIndex 0 (0-based "no
 --     segment" sentinel); ported here it is stepIndex 1, since 1 is the
 --     only valid 1-based point index. `len==0`/no-table/Bezier-with-no-
@@ -155,7 +155,7 @@ function Lookup:new(opts)
     return self
 end
 
---- Merge `opts` into this Lookup in place (mirrors `Cursor:set`), then
+--- Merge `opts` into this Lookup in place (mirrors `Sequence:set`), then
 --- re-validate and rebuild the Bezier segment-edge table. Does NOT re-arm warnings
 --- that already fired -- use `:reload()` for that.
 ---
@@ -199,7 +199,7 @@ function Lookup:reload()
     return self
 end
 
---- Structural validation -- assert, never error(), matching Sequencer.lua's
+--- Structural validation -- assert, never error(), matching Sequence.lua's
 --- convention. Anything the UGen can only discover mid-stream (non-monotonic
 --- x, a zero duration sum, a clamped segment count) is handled separately,
 --- via `:_warn`, not here.
@@ -358,8 +358,8 @@ function Lookup:_qStep(i)
 end
 
 --- Public crossing step, for callers that own their own segment search and
---- want only the admission rule. `Sequencer`'s Cursor uses this: it walks
---- its own event index, then asks a bare burst-mode `Lookup` which indices
+--- want only the admission rule. The old `Sequencer` Cursor used this: it walked
+--- its own event index, then asked a bare burst-mode `Lookup` which indices
 --- were stepped over, rather than restating the direction filter.
 ---
 --- Returns the reused `crossed` array (empty on a one-segment advance).
@@ -718,7 +718,7 @@ end
 --- Evaluate at `phase`, resolved fresh every call: Bezier first (wins over
 --- everything, including `interp`), then XY, else a zeroed fallback.
 ---
---- Returns a table REUSED between calls (like `Cursor.result`) --
+--- Returns a table REUSED between calls (like `Sequence:at`'s result) --
 --- `y` (the value -- named `val` until 2026-09-13, so a trajectory reads as
 --- the `x`/`y` pair it is), `relPhase` (local phase within the active
 --- segment, clamped 0..1),

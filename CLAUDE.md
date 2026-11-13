@@ -138,7 +138,8 @@ that needs editing to use.
 Two other suites are standalone and are **not** run by `cvgl_tests`:
 
 ```bash
-luajit servers/tests/lua/test_sequencer.lua   # lib.Sequencer
+luajit servers/tests/lua/test_sequence.lua    # lib.Sequence
+luajit servers/tests/lua/test_tracker.lua     # lib.Tracker
 luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
@@ -147,7 +148,7 @@ luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_control
 **Use `luajit`, not `lua`, for those three.** The engine's scripting layer *is* LuaJIT, and the
 library targets it — so LuaJIT-isms are legitimate, not portability bugs. Substituting a plain
 `lua` 5.2+ binary makes suites die partway through on things like the global `unpack`
-(`Sequencer:repeatN`), which reads as a library fault when it is only the wrong interpreter.
+(`Sequence:repeatN`), which reads as a library fault when it is only the wrong interpreter.
 `lua-lib/lib/examples/*.lua` are runnable the same way and have the same requirement.
 
 `test_cue_args.lua` reads the cue *source*, so unlike the runtime check in `lib.sc` it also sees
@@ -523,34 +524,35 @@ globals (normalized 0-1 over the **window**, not the screen) from whatever tick 
 clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
 there, not from `/mouse/*`.
 
-Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequencer.lua` for
+Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequence.lua` / `Tracker.lua` for
 time-based event sequences, `sc.lua` for SuperCollider helpers, etc.); input device mappings live
 in `lua-lib/keyboard/` and `lua-lib/midi/`. Runnable, engine-free usage examples are in
 `lua-lib/lib/examples/`, and `CHANGELOG.md` records API changes to these modules — check it
 before relying on a signature, since several have changed in breaking ways.
 
-Two `Sequencer` conventions: event keys beginning with `_` are metadata (`_dur`, `_ease`) and
-everything else is your payload; and a `Sequencer` is data while a `Cursor` (`seq:cursor{...}`) is
-a playhead over it, so one sequence can feed several readers independently.
+Two `Sequence` conventions: event keys beginning with `_` are metadata (`_dur`, `_ease`) and
+everything else is your payload; and a `Sequence` is data (`seq:at(t)` is a pure read) while a
+`Tracker` (`seq:tracker{...}`) is the one object with memory, reporting each event as it starts (1),
+sustains (0) and ends (-1), so one sequence can feed several trackers independently.
 
 `_dur` means different things in the two construction modes — check which one you're in before
-adding it. With `fromSteps`, durations are primary and times are *derived* by accumulating them, so
-every event carries a `_dur` and that's what makes the result loop/concat flush. With `from_array`
-or explicit times, onsets are primary and already imply each event's length (a segment runs to the
+adding it. With `Sequence.steps`, durations are primary and times are *derived* by accumulating them, so
+every event carries a `_dur` and that's what makes the result loop/concat flush. With `Sequence.times`
+(explicit times), onsets are primary and already imply each event's length (a segment runs to the
 next event's start by default), so `_dur` is **optional** there — an override, plus a terminator on
 the **last** event. That terminator is what guarantees the playhead actually *reaches* the final
-event: without it `duration()` stops on that event's own onset, so a looping cursor wraps there and
+event: without it `duration()` stops on that event's own onset, so a looping tracker wraps there and
 never plays it (events at 0/1/2 with no `_dur` give `duration() == 2`, and t=2 is already back on
 event 1). `concat()` has the same shortfall. Don't add `_dur` to every event when building from
 known onsets — just close the sequence.
 
-**`Sequencer` is not restricted to note events.** It holds time→value data, and how it's *read*
-decides what it is: discretely it's a note sequence; with `seq:cursor{ interp = true }` it is a
-breakpoint-function evaluator. `Sequencer:toXY` is the same equivalence in the other direction. So a
+**`Sequence` is not restricted to note events.** It holds time→value data, and how it's *read*
+decides what it is: discretely it's a note sequence; with `interp` set (`seq:set{ interp = true }`) `seq:at` is a
+breakpoint-function evaluator. `Sequence:toXY` is the same equivalence in the other direction. So a
 breakpoint curve authored elsewhere (e.g. an SVG-composed BPF from `svg-parse-to-data`) can arrive
-as a `Sequencer` and drive control-rate parameters, without going near `lib.sc`.
+as a `Sequence` and drive control-rate parameters, without going near `lib.sc`.
 
-**Coupling to watch — `POOL_SLOT_FRAMES`.** `Sequencer.lua` hardcodes `128` to mirror
+**Coupling to watch — `POOL_SLOT_FRAMES`.** `Sequence.lua` hardcodes `128` to mirror
 `ServerFramework.scd`'s `makeEnvBufPool` `bufSize` default, deliberately (it takes no dependency on
 `lib.sc`). That default is **adjustable in the SC setup**, so raising `bufSize` there without
 updating this constant leaves `toXY` rejecting sizes the server would happily accept.
@@ -582,7 +584,7 @@ Rules when writing cue code:
   stored as `extra` and lifted into the stage args, checked against the `phrase` manifest (an
   explicit arg wins). `x`/`y` (under `.env`) are `lib.vector`-metatabled arrays
   (`p.env.y = p.env.y * 0.8` works); beyond that only `:expand`, `:resample(n, ease)` and
-  `:reverse()` — anything richer belongs in `lib.Sequencer`. See `docs/phrase-param-design.md`.
+  `:reverse()` — anything richer belongs in `lib.Sequence`. See `docs/phrase-param-design.md`.
   A score's exported curve is `sc_lib.phrase{ bezier = "<page>~<stave>~<name>" }` instead: a Bezier
   buffer the boot script's `~curves` loaded, resolved by name at spawn to the `phrase` def's `bezierBuf`; an
   unknown name refuses a spawn, and in a chain is a dangling connection (that bezier dropped, the rest built). `docs/score-curve-buffers-plan.md`.

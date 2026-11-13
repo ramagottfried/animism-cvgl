@@ -8,6 +8,20 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-13 — `Sequencer`, `Voices` and their tests removed; `Sequence` + `Tracker` replace them
+
+`lib/Sequencer.lua` and `lib/Voices.lua` (and `test_sequencer.lua`, `test_voices.lua`) are gone,
+replaced by `lib/Sequence.lua` (data and pure reads: `Sequence.steps`, `Sequence.times`, `seq:at`,
+`seq:set`, `seq:toXY`, the combinators) and `lib/Tracker.lua` (`seq:tracker{}`: events with state
+1/0/-1). `Cursor` and `from_array` are gone with them. Callers were moved in steps 1-3
+(commit 1b7a22b); the docs now name the new modules. Tests: `test_sequence.lua`, `test_tracker.lua`.
+See `docs/sequence-redesign-plan.md`.
+
+Also: `sc_lib` keeps live chain bus claims when `/sc/chainBusPool` repeats with identical
+geometry (60841c0).
+
+---
+
 ## 2026-11-07 — Voices/SvgScore: event/onset vocabulary, one `curves` table, a fuller trace; `PhraseLang` split out
 
 The export reads `{ {time=, events={ {type="note", ...}, ... }}, ... }`, so the code now calls each

@@ -1,6 +1,10 @@
 # Voice state over a Sequencer — note-on / sustain / note-off
 
-**Status:** landed as `lua-lib/lib/Voices.lua`, used by `lua-lib/lib/SvgScore.lua`
+> **Superseded:** `Sequencer`, `Cursor` and `Voices` were removed and replaced by `lib.Sequence` and
+> `lib.Tracker` (`seq:tracker{}`; see `docs/sequence-redesign-plan.md` and the header of
+> `lua-lib/lib/Tracker.lua`). This document is kept as the history of the design.
+
+**Status:** landed as `lua-lib/lib/Voices.lua` (since replaced by `lib/Tracker.lua`), used by `lua-lib/lib/SvgScore.lua`
 (see "As built" at the end). The text below is the design as written; where it says
 "member", the code says "event" (see "As built").
 

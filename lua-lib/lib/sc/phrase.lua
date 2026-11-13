@@ -39,7 +39,7 @@ local lib_vector = require("lib.vector")
 --     p.env.y = p.env.y * 0.8
 --     p.env.y = vec.clip(p.env.y, 0, 1)
 --
--- Anything richer than elementwise belongs in lib.Sequencer, not here.
+-- Anything richer than elementwise belongs in lib.Sequence, not here.
 -- See docs/phrase-param-design.md for the full constructor-shape spec.
 -- ===========================================================================
 
@@ -123,7 +123,7 @@ end
 ---        that do not name their curve controls xBuf / yBuf;
 ---        { interp = 0|1|boolean } to set the `phrase` def's stepped/linear flag
 ---        when `spec` itself carries none (e.g. a plain {x=, y=} table from
----        Sequencer:toXY, which has no opinion on playback interpolation) --
+---        Sequence:toXY, which has no opinion on playback interpolation) --
 ---        `spec.interp` always wins if both are given.
 --- @return PhraseSpec
 function M.phrase(spec, opts)
