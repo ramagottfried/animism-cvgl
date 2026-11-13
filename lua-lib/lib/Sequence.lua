@@ -295,7 +295,7 @@ end
 ---   phase     0..1 through the whole sequence (through the loop length when
 ---             loop is a number)
 --- Before the first segment: first segment, 0, 0. Past the end (loop off):
---- last segment, 1, 1. Nil only for an empty sequence.
+--- last segment, 1, 1. An empty sequence gives nil, 0, 0.
 ---
 --- `opts` takes the keys of :set and replaces those settings for this read only.
 ---@param t number
@@ -304,7 +304,7 @@ end
 function Sequence:at(t, opts)
     local sorted = self.sortedTimes
     local n = #sorted
-    if n == 0 then return nil end
+    if n == 0 then return nil, 0, 0 end
 
     local function setting(k)
         if opts and opts[k] ~= nil then return opts[k] end
@@ -502,6 +502,7 @@ end
 function Sequence:repeatN(n)
     local copies = {}
     for i = 1, n do copies[i] = self end
+    ---@diagnostic disable-next-line: deprecated -- LuaJIT: unpack is the global
     return Sequence.concat(unpack(copies))
 end
 

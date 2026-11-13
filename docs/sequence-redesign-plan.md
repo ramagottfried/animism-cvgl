@@ -198,7 +198,7 @@ local segment, relPhase, phase = seq:at(t)
   are `idx`, `delta` and `t` (nothing outside the tests reads them).
 - Outside the sequence it holds the nearest end: before the first segment, the first segment with
   both phases 0; after the end with `loop` off, the last segment with both phases 1.
-- Nil only for an empty sequence.
+- An empty sequence gives `nil, 0, 0`: the segment is nil, the phases stay numbers.
 
 ## Two readers of one sequence (agreed 2026-11-13)
 
