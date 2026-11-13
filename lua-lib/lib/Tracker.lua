@@ -440,6 +440,10 @@ function Tracker:at(t)
         if pos < 0 then pos = 0 end
         self.cycleStart = cs
         self.prev, self.incl, self.underway = 0, true, false
+        -- A backward tick wraps forward only when the loop was shortened to
+        -- below the position. That is a jump, not travel: nothing was crossed.
+        -- ("reverse" still picks up the notes the new position lies inside.)
+        if rev then hi, hiIncl, hiUnderway = pos, false, true end
     end
 
     -- Ended and sustaining: the events already sounding.

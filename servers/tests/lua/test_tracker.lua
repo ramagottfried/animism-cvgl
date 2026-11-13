@@ -568,6 +568,28 @@ do
     check("backward=reset still gives a- a+ (rev block)", tick(r13, 1.5), "a- a+")
 end
 
+print("\n=== loop shortened under a backward tick ===")
+do
+    -- At pos 5.2 of a 6 loop, the loop becomes 4: the tick wraps at once (pos 1.1).
+    -- The tick moved backward, but nothing between 1.1 and 5.2 was crossed.
+    local function shrunk(mode)
+        local s = Sequence.times{ [0] = { n = "a", _dur = 1 }, [1] = { n = "b", _dur = 1.5 },
+            [3] = { n = "c", _dur = 0.75 }, [5] = { n = "d", _dur = 0.75 } }
+        s:set{ loop = 6 }
+        local t = s:tracker{ backward = mode }
+        t:reset(5.2); t:at(5.2)
+        s:set{ loop = 4 }
+        return t
+    end
+    local so = shrunk("onset")
+    check("shrink, onset: only the old note ends",    tick(so, 5.1), "d-")
+    approx("shrink, onset: position wrapped",         so:time(), 1.1)
+    check("shrink, onset: then onsets as usual",      tick(so, 4.9), "b+")
+    local sr = shrunk("reverse")
+    check("shrink, reverse: note under the position starts", tick(sr, 5.1), "d- b+")
+    check("shrink, reverse: and sustains",            tick(sr, 5.05), "b=")
+end
+
 print("\n=== backward = onset ===")
 do
     local function on(seq, o) o = o or {}; o.backward = "onset"; return seq:tracker(o) end

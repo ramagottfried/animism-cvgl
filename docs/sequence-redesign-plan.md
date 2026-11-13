@@ -324,10 +324,12 @@ Each event: `state` (1, 0, -1), `t0`, `t1`, `dur`, `phase`, `data`, `stash`.
     note at the cycle start; "lv" lets it ring into the cycle below.
   - After `reset(t)`, notes under way at `t` are picked up by a forward or equal tick only.
 
-- "reverse", still open:
-  - Open (undecided 2026-11-13): with "lv", scrubbing backward into the first cycle can start an
-    event ringing over from "the cycle before 0", which forward playback from 0 never sounds.
-    It follows from the loop being endless both ways; it could be suppressed for cycles below 0.
+- "reverse" with "lv", decided 2026-11-13 (kept as is, may be revisited): scrubbing backward into
+  the first cycle can start an event ringing over from "the cycle before 0", which forward
+  playback from 0 never sounds. It follows from the loop being endless both ways; suppressing it
+  would be a special case for cycles below 0. Example: tzara-spaces-falling `scrub-loop-cue.lua`.
+- A backward tick on which the loop is shortened to below the position wraps at once and counts
+  as a jump: nothing is reported as crossed ("reverse" picks up the notes under the new position).
 
 - The event list is `_events`, not `events`, so the library reads only underscore keys. With
   `events`, a single-event segment with its own payload list called `events` would be misread.
