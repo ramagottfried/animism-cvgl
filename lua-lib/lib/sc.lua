@@ -15,7 +15,7 @@ local M = {}
 -- edits. Clearing every submodule too keeps that working for an edit to any of
 -- them, and keeps the "fresh state on reload" semantics (warn-once tables, the
 -- manifest, the send map) the single file had.
-for _, name in ipairs({ "core", "param", "args", "sends", "nodes", "chain", "defs", "rbj" }) do
+for _, name in ipairs({ "core", "param", "args", "sends", "nodes", "chain", "defs", "rbj", "patch" }) do
     package.loaded["lib.sc." .. name] = nil
 end
 
@@ -25,6 +25,7 @@ local args = require("lib.sc.args")
 local sends = require("lib.sc.sends")
 local nodes = require("lib.sc.nodes")
 local chain = require("lib.sc.chain")
+local patch = require("lib.sc.patch")
 
 --- Spawns a SuperCollider synth with automatic buffer allocation.
 --- Use this for control-rate buffers (envelopes, sequences) attached to a synth.
@@ -87,6 +88,24 @@ M.node = nodes.node
 -- chain
 M.chain = chain.chain
 M.bus = chain.bus
+
+--- PROTOTYPE. A chain written as expressions: a stage's output is a value, and
+--- using it makes the connection. `p.<def>([name], [inlet signals...], [args])`;
+--- a control given a signal is mapped from it; `*` `+` `-` between signals and
+--- numbers make the maths stages; `p:stages(out, "mainPre")` is the stage list
+--- for `sc_lib.chain`. See lib/sc/patch.lua.
+---
+--- ```lua
+--- local p = sc_lib.patch()
+--- local t     = p.phraseDriver{ loop = 1, dur = 4 }
+--- local car   = p.phrase(t, sc_lib.phrase(110))
+--- local index = p.phrase(t, sc_lib.phrase{ y = { 1, 8 } })
+--- local modHz = car * 2
+--- local mod   = p.fbSine{ freq = modHz }
+--- local out   = p.fbSine{ freq = car + mod * (modHz * index) }
+--- sc_lib.chain(output, { key = "fm", stages = p:stages(out, "mainPre") })
+--- ```
+M.patch = patch.new
 
 return M
 

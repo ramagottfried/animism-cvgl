@@ -127,3 +127,42 @@
 ---@field freeAllInGroup 13
 ---@field freeGroup 14
 ---@field freeSelfResumeNext 15
+
+--- A stage output in a sc_lib.patch() (lib/sc/patch.lua): pass it to a stage as
+--- an inlet, give it to a control to map it, or combine it with `*` `+` `-` `/`.
+---@class SynthSignal
+---@field name? string  the stage's name (nil for a sum)
+---@operator mul(SynthSignal|number): SynthSignal
+---@operator add(SynthSignal|number): SynthSignal
+---@operator sub(SynthSignal|number): SynthSignal
+---@operator div(number): SynthSignal
+---@operator unm: SynthSignal
+local SynthSignal = {}
+
+--- Cables to a `~sends` bus or to a stage of the same chain by name. Returns the signal.
+---@param ... SynthTarget
+---@return SynthSignal
+function SynthSignal:to(...) end
+
+--- A named output of the stage: `t:out("done")` is phraseDriver's `doneOut`.
+---@param key string
+---@return SynthSignal
+function SynthSignal:out(key) end
+
+--- Channel k (0-based) only, as one channel.
+---@param k integer
+---@return SynthSignal
+function SynthSignal:ch(k) end
+
+--- What sc_lib.patch() returns. `p.<def>([name], [inlet signals...], [args])`
+--- adds a stage and returns its output.
+---@class SynthPatch
+---@field [SynthDefName] fun(...: string|SynthSignal|table): SynthSignal
+local SynthPatch = {}
+
+--- The stage list for `sc_lib.chain{ stages = ... }`; `p:stages(out, "mainPre")`
+--- first cables `out` to "mainPre".
+---@param sig? SynthSignal
+---@param ... SynthTarget
+---@return SynthStage[]
+function SynthPatch:stages(sig, ...) end

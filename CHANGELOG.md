@@ -8,6 +8,27 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-13 — `sc_lib.patch` (prototype): a chain written as expressions; lib lists are vectors
+
+`sc_lib.patch()` is a second way to write a chain's stages, for patches where values feed
+controls (FM, envelopes scaling envelopes). A stage's output is a Lua value and using it makes the
+connection: `p.<def>([name], [inlet signals...], [args])`, a control given a signal is mapped from
+it, `*` `+` `-` `/` between signals and numbers make `mul` / `scaleOffset` stages (signal + signal
+makes none: the reader gets a cable from each). `p:stages(out, "mainPre")` returns the ordinary
+stage list for `sc_lib.chain`, so the planner is unchanged and the list mixes with `d.<def>`
+stages. Prototype: the `p.<def>` args do not autocomplete yet (needs `writeSynthTypes`). See
+`lua-lib/lib/sc/patch.lua`.
+
+`lib.table` / `lib.vector`: every list these return (`aseq`, `nfill`, `mapFn`, `concat`,
+`flatten`, `sort`, `sortIDX`, `getByKey`, `nrand`, and so `mtof` etc. of a list) carries the vector
+metatable, so `lib.aseq(0, 7) / 7` works. The comparison metamethods are gone: Lua turns the
+result of `==` `<` `<=` into one boolean, so they always read as true. `==` on lists is identity
+again; element-wise comparison is `lib.eq`, `ne`, `lt`, `le`, `gt`, `ge` (a number broadcasts).
+The element-wise functions are annotated generic (number in, number out), which clears the
+"number[] to number" warning on `lib.mtof(midi)`.
+
+---
+
 ## 2026-11-13 — `Tracker`: `backward = "reverse"` and `"onset"` (scrubbing)
 
 `seq:tracker{ backward = "reverse" }` lets time run either way. An event sounds exactly while
