@@ -823,6 +823,34 @@ bool test_supercollider_chain_buses()
   if (mgr.poolChainBusFor(7010, "link1").first != 200)
     fail("the pool must be usable straight after a clear, from the base again");
 
+  // --- a repeated identical config keeps live claims -----------------------
+  // The boot script re-sends /sc/chainBusPool in answer to /getBuffers, after
+  // the first cue may already hold buses.
+  auto live = mgr.poolChainBusFor(7020, "link1");
+  int liveInUse = mgr.chainBusesInUse();
+  MapOSC repeat;
+  repeat.addMessage("/sc/chainBusPool", 200, 2, 3);
+  mgr.processInputBundle(repeat);
+  if (mgr.chainBusesInUse() != liveInUse)
+    fail("an identical /sc/chainBusPool must not clear live claims");
+  if (mgr.poolChainBusFor(7020, "link1").first != live.first)
+    fail("a live chain's bus changed after a repeated /sc/chainBusPool");
+  if (mgr.poolChainBusFor(7021, "link1").first == live.first)
+    fail("a repeated /sc/chainBusPool let a second chain share a live bus");
+
+  // different geometry does reconfigure and clear
+  MapOSC regeo;
+  regeo.addMessage("/sc/chainBusPool", 300, 2, 4);
+  mgr.processInputBundle(regeo);
+  if (mgr.chainBusesInUse() != 0)
+    fail("a different /sc/chainBusPool must clear claims");
+  if (mgr.poolChainBusFor(7022, "link1").first != 300)
+    fail("a reconfigured pool should start from its new base");
+  mgr.clearAllNodes();
+  MapOSC back;
+  back.addMessage("/sc/chainBusPool", 200, 2, 3);
+  mgr.processInputBundle(back);
+
   // --- a nonsense pool is refused, not half-applied ------------------------
   MapOSC bad;
   bad.addMessage("/sc/chainBusPool", 200, 0, 8);

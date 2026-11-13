@@ -508,6 +508,13 @@ void SuperColliderManager::configureChainBusPool(int base, int width, int count)
     return;
   }
 
+  // The boot script re-sends /sc/chainBusPool in answer to /getBuffers, which can
+  // arrive after a chain has already claimed buses. Identical geometry changes
+  // nothing, so keep the claims; reset() owns clearing them.
+  if (base == m_chainBusBase && width == m_chainBusWidth && count == m_chainBusCount &&
+      static_cast<int>(m_chainBusSlotOwner.size()) == count)
+    return;
+
   m_chainBusBase = base;
   m_chainBusWidth = width;
   m_chainBusCount = count;
