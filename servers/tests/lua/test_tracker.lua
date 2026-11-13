@@ -419,9 +419,154 @@ check("backward=reset explicit",               tick(bs:tracker{ backward = "rese
 print("\n=== invalid options ===")
 check("eventWrap ring is not accepted",        (pcall(bs.tracker, bs, { eventWrap = "ring" })), false)
 check("eventWrap junk raises",                 (pcall(bs.tracker, bs, { eventWrap = "x" })), false)
-check("backward reverse raises (planned)",     (pcall(bs.tracker, bs, { backward = "reverse" })), false)
+check("backward reverse is accepted",        (pcall(bs.tracker, bs, { backward = "reverse" })), true)
 check("backward junk raises",                  (pcall(bs.tracker, bs, { backward = 1 })), false)
 check("eventWrap=cut ok",                      (pcall(bs.tracker, bs, { eventWrap = "cut" })), true)
+
+print("\n=== backward = reverse ===")
+do
+    local function rv(seq, o) o = o or {}; o.backward = "reverse"; return seq:tracker(o) end
+    local one = Sequence.times{ [1] = { n = "a", _dur = 2 } }
+
+    -- 1. sounding window t0 <= position < t1, backward
+    local r1 = rv(one)
+    tick(r1, 2)
+    check("rev: forward end at t1",                  tick(r1, 3), "a-")
+    local l = r1:at(2.9)
+    check("rev: backward below t1 starts",           fmt(l), "a+")
+    approx("rev: phase falls going backward (2.9)",  l[1].phase, 0.95)
+    check("rev: backward inside sustains",           tick(r1, 2), "a=")
+    check("rev: landing exactly on t0 still sounds", tick(r1, 1), "a=")
+    approx("rev: phase 0 at t0",                     r1:at(1)[1].phase, 0)
+    l = r1:at(0.9)
+    check("rev: first tick below t0 ends",           fmt(l), "a-")
+    approx("rev: phase on backward -1 is 0",         l[1].phase, 0)
+    check("rev: nothing after the end",              tick(r1, 0.5), "")
+
+    -- 3/4. turnaround and dir
+    local r3 = rv(one)
+    local f = r3:at(1.5)[1]
+    check("rev: dir after forward tick",             f.dir, 1)
+    local g = r3:at(2)[1]
+    check("rev: forward->forward same object",       rawequal(f, g), true)
+    f.stash.k = 1
+    local b = r3:at(1.8)
+    check("rev: turnaround forward->backward list",  fmt(b), "a=")
+    check("rev: turnaround same object",             rawequal(b[1], f), true)
+    check("rev: turnaround same stash",              rawequal(b[1].stash, f.stash) and b[1].stash.k, 1)
+    check("rev: dir after backward tick",            b[1].dir, -1)
+    local eq = r3:at(1.8)
+    check("rev: equal tick keeps dir -1",            eq[1].dir, -1)
+    check("rev: equal tick same object",             rawequal(eq[1], f), true)
+    local b2 = r3:at(1.6)
+    check("rev: backward->backward same object",     rawequal(b2[1], f), true)
+    local f2 = r3:at(1.7)
+    check("rev: turnaround backward->forward list",  fmt(f2), "a=")
+    check("rev: bw->fw same object",                 rawequal(f2[1], f), true)
+    check("rev: bw->fw same stash",                  f2[1].stash.k, 1)
+    check("rev: dir 1 after forward turn",           f2[1].dir, 1)
+    check("rev: equal tick keeps dir 1",             r3:at(1.7)[1].dir, 1)
+
+    -- 5. points
+    local qs = Sequence.times{ [3] = { n = "q" } }
+    local r5 = rv(qs)
+    check("rev: point first tick",                   tick(r5, 3.5), "q+")
+    check("rev: point ends",                         tick(r5, 3.6), "q-")
+    local l5 = r5:at(2.5)
+    check("rev: point reported crossing backward",   fmt(l5), "q+")
+    approx("rev: point phase 1 going backward",      l5[1].phase, 1)
+    check("rev: point dir -1",                       l5[1].dir, -1)
+    check("rev: point ends next tick backward",      tick(r5, 2.4), "q-")
+    local r5b = rv(qs)
+    check("rev: point landed on going forward",      tick(r5b, 3), "q+")
+    check("rev: landed point not re-reported backward", tick(r5b, 2.5), "q-")
+    check("rev: ...and stays quiet",                 tick(r5b, 2.4), "")
+    local r5c = rv(qs)
+    tick(r5c, 3.5); tick(r5c, 3.2)
+    check("rev: point landed on going backward",     tick(r5c, 3), "q+")
+    check("rev: landed backward, then forward not re-reported", tick(r5c, 3.1), "q-")
+    check("rev: ...and stays quiet (fw)",            tick(r5c, 3.2), "")
+
+    -- 6. order of new events on a backward tick
+    local os_ = Sequence.times{ [0] = { n = "a", _dur = 1 }, [1] = { n = "b", _dur = 2 }, [2] = { n = "c", _dur = 3 } }
+    local r6 = rv(os_)
+    r6:reset(6)
+    check("rev: new events latest end first",        tick(r6, 0.5), "c+ b+ a+")
+    local ms = Sequence.times{ [0] = { n = "a", _dur = 1 }, [1] = { n = "b", _dur = 2 }, [0.25] = { n = "d", _dur = 10 } }
+    local r6b = rv(ms)
+    r6b:reset(2.5)
+    tick(r6b, 2.5)
+    check("rev: list order ended, sustaining, new",  tick(r6b, 0.5), "b- d= a+")
+
+    -- 7. catchUp mirrored
+    local xs = Sequence.times{ [1] = { n = "x", _dur = 1 } }
+    local r7 = rv(xs)
+    r7:reset(5)
+    local l7 = r7:at(0.5)
+    check("rev: catchUp default reports jumped-over", fmt(l7), "x+")
+    approx("rev: caught-up phase 0",                 l7[1].phase, 0)
+    check("rev: caught-up ends next tick",           tick(r7, 0.4), "x-")
+    local r7b = rv(xs, { catchUp = false })
+    r7b:reset(5)
+    check("rev: catchUp=false skips jumped-over",    tick(r7b, 0.5), "")
+    local r7c = rv(xs, { catchUp = false })
+    r7c:reset(5)
+    check("rev: catchUp=false reports landed-inside", tick(r7c, 1.5), "x+")
+    local r7d = rv(xs, { catchUp = 0.5 })
+    r7d:reset(5)
+    check("rev: catchUp=0.5 within limit",           tick(r7d, 0.5), "x+")
+    local r7e = rv(xs, { catchUp = 0.5 })
+    r7e:reset(5)
+    check("rev: catchUp=0.5 beyond limit",           tick(r7e, 0.4), "")
+
+    -- 8. loop, eventWrap cut
+    local lseq = Sequence.times{ [0] = { n = "a", _dur = 1 }, [3] = { n = "b", _dur = 2 } }
+    local r8 = rv(lseq, { loop = 4 })
+    tick(r8, 0.5)
+    local l8 = r8:at(-0.5)
+    check("rev cut: backward past cycle start",      fmt(l8), "a- b+")
+    approx("rev cut: time() wraps to 3.5",           r8:time(), 3.5)
+    approx("rev cut: b phase 0.25",                  l8[2].phase, 0.25)
+    check("rev cut: further back",                   tick(r8, -1.5), "b-")
+    approx("rev cut: time() 2.5",                    r8:time(), 2.5)
+    check("rev cut: forward again into negative cycle", tick(r8, -0.5), "b+")
+    check("rev cut: forward wrap out of negative cycle", tick(r8, 0.5), "b- a+")
+
+    -- 9. loop, eventWrap lv
+    local r9 = rv(lseq, { loop = 4, eventWrap = "lv" })
+    tick(r9, 3.5); tick(r9, 4.5); tick(r9, 5.5)
+    local l9 = r9:at(4.5)
+    check("rev lv: ring-over re-entered backward",   fmt(l9), "a+ b+")
+    approx("rev lv: b phase 0.75",                   l9[2].phase, 0.75)
+    local l9b = r9:at(3.5)
+    check("rev lv: b keeps sounding across the wrap", fmt(l9b), "a- b=")
+    check("rev lv: same object across the wrap",     rawequal(l9[2], l9b[2]), true)
+    check("rev lv: b ends below its t0",             tick(r9, 2.5), "b-")
+
+    -- 10. never-ticked tracker, first tick negative
+    local r10 = rv(lseq, { loop = 4 })
+    r10:at(-0.5)
+    approx("rev: fresh first tick -0.5 wraps",       r10:time(), 3.5)
+
+    -- 11. pre-roll does not wrap
+    local r11 = rv(lseq, { loop = 4 })
+    r11:reset(-1)
+    r11:at(-2)
+    approx("rev: pre-roll backward stays negative",  r11:time(), -2)
+    r11:at(-1.5)
+    approx("rev: pre-roll forward stays negative",   r11:time(), -1.5)
+
+    -- 12. reset is silent
+    local r12 = rv(one)
+    tick(r12, 2)
+    r12:reset(5)
+    check("rev: reset reports nothing ended",        tick(r12, 5.5), "")
+
+    -- 13. other modes untouched
+    local r13 = one:tracker{ backward = "reset" }
+    tick(r13, 2)
+    check("backward=reset still gives a- a+ (rev block)", tick(r13, 1.5), "a- a+")
+end
 
 print(string.format("\n%d checks, %d failed", total, fails))
 print(fails == 0 and "ALL PASS" or ("" .. fails .. " FAILURE(S)"))

@@ -27,12 +27,25 @@
 --                partway into the next cycle by the ordinary rule; nothing is
 --                clipped. If it starts again while the old one rings, they are
 --                two separate event objects.
---   backward   "reset" | "error"      a tick earlier than the last one.
+--   backward   "reset" | "error" | "reverse"   a tick earlier than the last one.
 --                "reset" (default): everything sounding ends (-1, in the same
 --                list), then the tracker acts as reset(t).
 --                "error": raises and changes no state. Equal ticks are not
 --                backward. reset(t) itself is explicit, never subject to this.
---                ("reverse" is planned as a later step; for now it is an error.)
+--                "reverse": time may run either way (scrubbing). An event
+--                sounds exactly while t0 <= position < t1, whichever way the
+--                position got there: going backward it starts (1) when time
+--                drops below t1 and ends (-1) when time drops below t0, its
+--                phase falling toward 0. Events sounding at a turnaround stay
+--                sounding (same object, same stash). A point is reported when
+--                time crosses it, in either direction. catchUp is mirrored: an
+--                event jumped over whole is reported if it is no further
+--                behind than the limit, and ends on the next tick. In a loop,
+--                moving backward past a cycle start enters the previous cycle
+--                at its end, below time 0 as well. Every reported event has
+--                `dir`: 1 if the last movement of time was forward, -1 if
+--                backward. A jump is still reset(t): a big backward tick is
+--                played as reverse, like a big forward tick is played forward.
 --
 -- Spans are computed once, at creation and in :rebuild(); a tick never reads
 -- `_dur`. Time is sequence time: the tracker does no rate or offset conversion.
@@ -65,7 +78,7 @@ end
 
 --- Creates a tracker. Use seq:tracker(opts).
 ---@param seq table a Sequence
----@param opts? {loop?: boolean|number, catchUp?: boolean|number, span?: function, eventWrap?: "cut"|"lv", backward?: "reset"|"error"}
+---@param opts? {loop?: boolean|number, catchUp?: boolean|number, span?: function, eventWrap?: "cut"|"lv", backward?: "reset"|"error"|"reverse"}
 function Tracker.new(seq, opts)
     opts = opts or {}
     local self = setmetatable({}, Tracker)
@@ -76,11 +89,11 @@ function Tracker.new(seq, opts)
     if self.eventWrap ~= "cut" and self.eventWrap ~= "lv" then
         error("eventWrap must be \"cut\" or \"lv\"")
     end
-    -- "reverse" is planned (a later step); not implemented, so it is an error now.
     self.backward = opts.backward == nil and "reset" or opts.backward
-    if self.backward ~= "reset" and self.backward ~= "error" then
-        error("backward must be \"reset\" or \"error\"")
+    if self.backward ~= "reset" and self.backward ~= "error" and self.backward ~= "reverse" then
+        error("backward must be \"reset\", \"error\" or \"reverse\"")
     end
+    self.dir = 1                             -- last movement of time: 1 forward, -1 backward
     local c = opts.catchUp
     if c == nil or c == true then self.limit = math.huge
     elseif c == false then self.limit = 0
@@ -124,6 +137,17 @@ end
 function Tracker:rebuild()
     local entries = buildEntries(self)
     self.entries = entries
+    -- The same entries by end time, for the backward scan.
+    local byEnd, maxT1 = {}, -math.huge
+    for i, e in ipairs(entries) do
+        byEnd[i] = e
+        if e.t1 > maxT1 then maxT1 = e.t1 end
+    end
+    table.sort(byEnd, function(a, b)
+        if a.t1 ~= b.t1 then return a.t1 < b.t1 end
+        return a.order < b.order
+    end)
+    self.byEnd, self.maxT1 = byEnd, maxT1
     for _, r in ipairs(self.sounding) do
         local found
         for _, e in ipairs(entries) do
@@ -189,9 +213,12 @@ local function newRecord(self, e, base, u, clip)
     local p = u - base
     local ev = {
         state = 1, t0 = e.t0, t1 = e.t1, dur = e.t1 - e.t0,
-        phase = phaseOf(e.t0, e.t1, p), data = e.data, stash = {},
+        phase = phaseOf(e.t0, e.t1, p), data = e.data, stash = {}, dir = self.dir,
     }
-    return { ev = ev, base = base, t1 = e.t1, tEnd = tEnd, segT = e.segT }
+    -- late: reported while the position is outside its span (a point, or an
+    -- event jumped over). With backward = "reverse" it ends on the next tick.
+    local late = not (e.t0 <= p and p < tEnd)
+    return { ev = ev, base = base, t1 = e.t1, tEnd = tEnd, segT = e.segT, late = late }
 end
 
 --- Collects events starting in the window from `a` to `b` (position space, one
@@ -229,6 +256,58 @@ function Tracker:_scan(a, b, incl, underway, exclHi, base, clip, u, out)
     end
 end
 
+--- The backward counterpart of _scan: time moved down from `hi` to `lo`
+--- (position space, one cycle whose start is `base`). Collects, latest end
+--- first, the events whose end was passed (end in (lo, hi]) and the points
+--- crossed (t0 in [lo, hi)). `incl`: include a point at hi. `underway`: also
+--- events sounding at hi. `clip`: events end no later than this. `maxT0`:
+--- events starting at or after it are outside the loop. An event is reported
+--- iff it sounds at this tick's position or is at most `limit` behind it.
+function Tracker:_scanBack(lo, hi, incl, underway, base, clip, maxT0, u, out)
+    local es = self.byEnd
+    local limit = self.limit
+    local p = u - base
+    local start = #es
+    if not underway and not (clip and clip <= hi) then
+        local a, b = 0, #es                  -- last entry with t1 <= hi
+        while a < b do
+            local mid = math.floor((a + b + 1) / 2)
+            if es[mid].t1 <= hi then a = mid else b = mid - 1 end
+        end
+        start = a
+    end
+    for i = start, 1, -1 do
+        local e = es[i]
+        if e.t1 < lo then break end
+        if not (maxT0 and e.t0 >= maxT0) then
+            local tEnd = (clip and clip < e.t1) and clip or e.t1
+            local hit
+            if e.t1 > e.t0 then
+                hit = tEnd > lo and (tEnd <= hi or (underway and e.t0 <= hi))
+            else
+                hit = e.t0 >= lo and (e.t0 < hi or (incl and e.t0 == hi))
+            end
+            if hit and (p >= e.t0 or e.t0 - p <= limit) then
+                out[#out + 1] = newRecord(self, e, base, u, clip)
+            end
+        end
+    end
+end
+
+--- _scanBack for the cycle starting at `base`, plus (eventWrap = "lv") the
+--- events of earlier cycles that ring past the loop length `L` into this one.
+function Tracker:_scanBackAll(lo, hi, incl, underway, base, L, u, out)
+    local lv = self.eventWrap == "lv"
+    self:_scanBack(lo, hi, incl, underway, base, (L and not lv) and L or nil, L, u, out)
+    if lv and L then
+        local j = 1
+        while j * L < self.maxT1 do
+            self:_scanBack(lo + j * L, hi + j * L, false, false, base - j * L, nil, L, u, out)
+            j = j + 1
+        end
+    end
+end
+
 --- One tick. `t` is sequence time (growing, if the tracker loops).
 ---@param t number
 ---@return table[] events: ended (-1), then sustaining (0), then new (1)
@@ -237,8 +316,15 @@ function Tracker:at(t)
     local old = self.sounding
     local u = t
 
-    -- A tick earlier than the last one is a reset to that time (or an error).
-    if self.lastU ~= nil and u < self.lastU then
+    -- A tick earlier than the last one is a reset to that time, an error, or
+    -- (backward = "reverse") time running backward.
+    local rmode = self.backward == "reverse"
+    local rev = false
+    if rmode and self.lastU ~= nil and u ~= self.lastU then
+        rev = u < self.lastU
+        self.dir = rev and -1 or 1
+    end
+    if not rev and self.lastU ~= nil and u < self.lastU then
         if self.backward == "error" then
             error(("Tracker: tick %g is earlier than the last tick %g (backward = \"error\")")
                 :format(u, self.lastU))
@@ -262,7 +348,19 @@ function Tracker:at(t)
     local wrapped, wrapLen = false, nil
     local lv = self.eventWrap == "lv"
     local L = self.length
-    if L and pos >= L then
+    local hi, hiIncl, hiUnderway = self.prev, self.incl, self.underway
+    if rev and L and pos < 0 and hi >= 0 then
+        -- Backward past the cycle start: into the previous cycle, from its end.
+        wrapped, wrapLen = true, 0
+        -- head of the cycle that held the previous tick, down to its start
+        self:_scanBackAll(0, hi, hiIncl, hiUnderway, cs, L, u, new)
+        self.length = live                   -- boundary: the new length takes over
+        L = live
+        cs = cs + math.floor(pos / L) * L    -- skipped whole cycles are not replayed
+        pos = u - cs
+        self.cycleStart = cs
+        hi, hiIncl, hiUnderway = L, false, false
+    elseif L and pos >= L then
         wrapped, wrapLen = true, L
         -- tail of the cycle that held the previous tick, up to the loop end
         self:_scan(self.prev, L, self.incl, self.underway, true, cs,
@@ -282,10 +380,14 @@ function Tracker:at(t)
     for _, r in ipairs(old) do
         local ev = r.ev
         local cut = wrapped and not lv
-        if cut or (u - r.base) >= r.tEnd then
-            local p = cut and wrapLen or (u - r.base)
-            if p > r.t1 then p = r.t1 end
-            ev.phase = phaseOf(ev.t0, ev.t1, p)
+        local rp = u - r.base
+        ev.dir = self.dir
+        if cut or rp >= r.tEnd or (rmode and (r.late or rp < ev.t0)) then
+            if not (rmode and r.late) then   -- a late event keeps the phase it was reported with
+                local p = cut and wrapLen or rp
+                if p > r.t1 then p = r.t1 end
+                ev.phase = phaseOf(ev.t0, ev.t1, p)
+            end
             ev.state = -1
             ended[#ended + 1] = ev
         else
@@ -296,7 +398,11 @@ function Tracker:at(t)
     end
 
     -- New: events that started since the last tick.
-    self:_scan(self.prev, pos, self.incl, self.underway, false, cs, nil, u, new)
+    if rev then
+        self:_scanBackAll(pos, hi, hiIncl, hiUnderway, cs, L, u, new)
+    else
+        self:_scan(self.prev, pos, self.incl, self.underway, false, cs, nil, u, new)
+    end
 
     local sounding = {}
     local out = ended

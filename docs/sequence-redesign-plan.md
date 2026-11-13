@@ -263,7 +263,7 @@ local tracker = seq:tracker{
   catchUp = true|false|number,   -- default true
   span    = function(event, t0, segment) return t0, t1 end,   -- default: the _dur rule
   eventWrap = "cut"|"lv",        -- default "cut"; lv = laissez vibrer (events ring across a loop wrap)
-  backward  = "reset"|"error",   -- default "reset"; a tick earlier than the last one
+  backward  = "reset"|"error"|"reverse",   -- default "reset"; a tick earlier than the last one
 }
 
 tracker:at(t)        --> list of events: ended, then sustaining, then new
@@ -290,7 +290,30 @@ Each event: `state` (1, 0, -1), `t0`, `t1`, `dur`, `phase`, `data`, `stash`.
   sounding event at a wrap and clips spans to the loop length; "lv" (laissez vibrer) lets an event
   keep its written span and end partway into the next cycle, as a separate object from any restart.
   `backward = "reset"|"error"` (default "reset"): a tick earlier than the last resets, or raises
-  with state unchanged. "reverse" is planned as a later step; `reset(t)` is never subject to it.
+  with state unchanged. `reset(t)` is never subject to it.
+
+- Tracker `backward = "reverse"` (2026-11-13): time may run either way, for scrubbing. Without it
+  a tracker cannot be scrubbed backward: "reset" stops and restarts every held event on each tick.
+  - An event sounds exactly while `t0 <= position < t1`, whichever way the position got there.
+    Going backward it starts (1) when time drops below `t1` and ends (-1) when time drops below
+    `t0`; its phase falls toward 0.
+  - Events sounding at a turnaround stay sounding: same object, same stash, no -1.
+  - A point is reported when time crosses it, in either direction, and ends on the next tick.
+  - `e.dir` is 1 or -1: the direction of the last movement of time. The tracker derives it from
+    the ticks; the cue does not set it. Equal ticks keep the direction.
+  - `catchUp` is mirrored: an event jumped over whole in one backward tick is reported if it is
+    no further behind than the limit, and ends on the next tick.
+  - Loops: moving backward past a cycle start enters the previous cycle at its end, below time 0
+    as well (the loop is endless both ways). "cut" ends everything sounding there and enters
+    events clipped at the loop end; "lv" lets an event ringing over from the previous cycle be
+    entered partway into the cycle and keep sounding back across the wrap.
+  - Negative time reached by `reset(t)` (pre-roll) does not wrap; only crossing a cycle start
+    backward does.
+  - A jump is still `reset(t)`. A big backward tick is played as reverse, the same way a big
+    forward tick is played forward.
+  - Open (undecided 2026-11-13): with "lv", scrubbing backward into the first cycle can start an
+    event ringing over from "the cycle before 0", which forward playback from 0 never sounds.
+    It follows from the loop being endless both ways; it could be suppressed for cycles below 0.
 
 - The event list is `_events`, not `events`, so the library reads only underscore keys. With
   `events`, a single-event segment with its own payload list called `events` would be misread.
