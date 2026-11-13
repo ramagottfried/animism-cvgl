@@ -8,7 +8,7 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
-## 2026-11-13 — `Tracker`: `backward = "reverse"` (scrubbing)
+## 2026-11-13 — `Tracker`: `backward = "reverse"` and `"onset"` (scrubbing)
 
 `seq:tracker{ backward = "reverse" }` lets time run either way. An event sounds exactly while
 `t0 <= position < t1`: going backward it starts when time drops below `t1` and ends when time
@@ -16,6 +16,10 @@ drops below `t0`, with its phase falling. Events sounding at a turnaround stay t
 Each event has `dir` (1 or -1), the direction time last moved. In a loop, moving backward past a
 cycle start enters the previous cycle at its end, below time 0 as well. The default is still
 "reset". See `docs/sequence-redesign-plan.md`.
+
+`backward = "onset"` is a second scrubbing mode: going backward a note starts when time crosses
+its `t0` (not its end) and sounds from there down to `t0 - dur`, so the onset rhythm is the same
+in both directions. A note that is turned around unwinds and ends back at its onset.
 
 ---
 

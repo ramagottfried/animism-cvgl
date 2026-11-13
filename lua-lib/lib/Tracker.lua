@@ -27,7 +27,7 @@
 --                partway into the next cycle by the ordinary rule; nothing is
 --                clipped. If it starts again while the old one rings, they are
 --                two separate event objects.
---   backward   "reset" | "error" | "reverse"   a tick earlier than the last one.
+--   backward   "reset" | "error" | "reverse" | "onset"   a tick earlier than the last one.
 --                "reset" (default): everything sounding ends (-1, in the same
 --                list), then the tracker acts as reset(t).
 --                "error": raises and changes no state. Equal ticks are not
@@ -46,6 +46,21 @@
 --                `dir`: 1 if the last movement of time was forward, -1 if
 --                backward. A jump is still reset(t): a big backward tick is
 --                played as reverse, like a big forward tick is played forward.
+--                "onset": time may run either way, and the onsets stay the
+--                attacks. Going backward a note starts (1) when time crosses
+--                its t0, as it does going forward, and lasts its duration of
+--                travel: it sounds from t0 down to t0 - dur, its phase rising
+--                0..1. (With "reverse" the end of a note becomes its start, so
+--                the backward rhythm is the rhythm of the note ends; with
+--                "onset" it is the rhythm of the onsets, and a note sounds
+--                below its written start.) A note belongs to the direction it
+--                started in: if time turns around it unwinds (phase falling)
+--                and ends when time is back at its onset, where crossing the
+--                onset the other way starts it afresh as a new object. Points,
+--                catchUp, loops and `dir` are as for "reverse"; "cut" ends a
+--                backward note at the cycle start, "lv" lets it ring into the
+--                cycle below. After reset(t), notes already under way at t are
+--                picked up by a forward or equal tick, not by a backward one.
 --
 -- Spans are computed once, at creation and in :rebuild(); a tick never reads
 -- `_dur`. Time is sequence time: the tracker does no rate or offset conversion.
@@ -78,7 +93,7 @@ end
 
 --- Creates a tracker. Use seq:tracker(opts).
 ---@param seq table a Sequence
----@param opts? {loop?: boolean|number, catchUp?: boolean|number, span?: function, eventWrap?: "cut"|"lv", backward?: "reset"|"error"|"reverse"}
+---@param opts? {loop?: boolean|number, catchUp?: boolean|number, span?: function, eventWrap?: "cut"|"lv", backward?: "reset"|"error"|"reverse"|"onset"}
 function Tracker.new(seq, opts)
     opts = opts or {}
     local self = setmetatable({}, Tracker)
@@ -90,8 +105,9 @@ function Tracker.new(seq, opts)
         error("eventWrap must be \"cut\" or \"lv\"")
     end
     self.backward = opts.backward == nil and "reset" or opts.backward
-    if self.backward ~= "reset" and self.backward ~= "error" and self.backward ~= "reverse" then
-        error("backward must be \"reset\", \"error\" or \"reverse\"")
+    if self.backward ~= "reset" and self.backward ~= "error" and self.backward ~= "reverse"
+        and self.backward ~= "onset" then
+        error("backward must be \"reset\", \"error\", \"reverse\" or \"onset\"")
     end
     self.dir = 1                             -- last movement of time: 1 forward, -1 backward
     local c = opts.catchUp
@@ -155,9 +171,11 @@ function Tracker:rebuild()
         end
         if found then
             r.t1, r.tEnd = found.t1, found.t1
+            if r.s == -1 then r.mEnd = found.t0 - (found.t1 - found.t0) end
             r.ev.t0, r.ev.t1, r.ev.dur = found.t0, found.t1, found.t1 - found.t0
         else
             r.tEnd = -math.huge              -- gone: ends on the next tick
+            if r.s == -1 then r.mEnd = math.huge end
         end
     end
     return self
@@ -208,9 +226,23 @@ end
 -- Tick
 -- ---------------------------------------------------------------------------
 
-local function newRecord(self, e, base, u, clip)
+--- `s` = -1 (backward = "onset" only): a note started by a backward crossing of
+--- its onset. It sounds from t0 down to `mEnd` = t0 - dur (no lower than `clipLo`).
+local function newRecord(self, e, base, u, clip, s, clipLo)
     local tEnd = (clip and clip < e.t1) and clip or e.t1
     local p = u - base
+    if s == -1 then
+        local dur = e.t1 - e.t0
+        local mEnd = e.t0 - dur
+        if clipLo and clipLo > mEnd then mEnd = clipLo end
+        local ev = {
+            state = 1, t0 = e.t0, t1 = e.t1, dur = dur,
+            phase = dur > 0 and clamp01((e.t0 - p) / dur) or 1,
+            data = e.data, stash = {}, dir = self.dir,
+        }
+        return { ev = ev, base = base, t1 = e.t1, tEnd = tEnd, segT = e.segT, s = -1,
+                 mEnd = mEnd, late = not (mEnd < p and p <= e.t0) }
+    end
     local ev = {
         state = 1, t0 = e.t0, t1 = e.t1, dur = e.t1 - e.t0,
         phase = phaseOf(e.t0, e.t1, p), data = e.data, stash = {}, dir = self.dir,
@@ -294,6 +326,34 @@ function Tracker:_scanBack(lo, hi, incl, underway, base, clip, maxT0, u, out)
     end
 end
 
+--- backward = "onset": time moved down from `hi` to `lo`. Collects, latest
+--- onset first, the events whose onset was crossed (t0 in [lo, hi), or
+--- [lo, hi] with `incl`) as backward notes. `clipLo`: they end no lower than
+--- this. An event is reported iff it still sounds at this tick's position or
+--- its end is at most `limit` behind it.
+function Tracker:_scanOnsetsBack(lo, hi, incl, base, clipLo, maxT0, u, out)
+    local es = self.entries
+    local limit = self.limit
+    local p = u - base
+    local a, b = 0, #es                      -- last entry with t0 < hi (<= hi when inclusive)
+    while a < b do
+        local mid = math.floor((a + b + 1) / 2)
+        local t0 = es[mid].t0
+        if t0 < hi or (incl and t0 == hi) then a = mid else b = mid - 1 end
+    end
+    for i = a, 1, -1 do
+        local e = es[i]
+        if e.t0 < lo then break end
+        if not (maxT0 and e.t0 >= maxT0) then
+            local mEnd = e.t0 - (e.t1 - e.t0)
+            if clipLo and clipLo > mEnd then mEnd = clipLo end
+            if p > mEnd or mEnd - p <= limit then
+                out[#out + 1] = newRecord(self, e, base, u, nil, -1, clipLo)
+            end
+        end
+    end
+end
+
 --- _scanBack for the cycle starting at `base`, plus (eventWrap = "lv") the
 --- events of earlier cycles that ring past the loop length `L` into this one.
 function Tracker:_scanBackAll(lo, hi, incl, underway, base, L, u, out)
@@ -318,10 +378,12 @@ function Tracker:at(t)
 
     -- A tick earlier than the last one is a reset to that time, an error, or
     -- (backward = "reverse") time running backward.
-    local rmode = self.backward == "reverse"
-    local rev = false
+    local onset = self.backward == "onset"
+    local rmode = self.backward == "reverse" or onset
+    local rev, fwd = false, false
     if rmode and self.lastU ~= nil and u ~= self.lastU then
         rev = u < self.lastU
+        fwd = not rev
         self.dir = rev and -1 or 1
     end
     if not rev and self.lastU ~= nil and u < self.lastU then
@@ -353,7 +415,11 @@ function Tracker:at(t)
         -- Backward past the cycle start: into the previous cycle, from its end.
         wrapped, wrapLen = true, 0
         -- head of the cycle that held the previous tick, down to its start
-        self:_scanBackAll(0, hi, hiIncl, hiUnderway, cs, L, u, new)
+        if onset then
+            self:_scanOnsetsBack(0, hi, hiIncl, cs, (not lv) and 0 or nil, L, u, new)
+        else
+            self:_scanBackAll(0, hi, hiIncl, hiUnderway, cs, L, u, new)
+        end
         self.length = live                   -- boundary: the new length takes over
         L = live
         cs = cs + math.floor(pos / L) * L    -- skipped whole cycles are not replayed
@@ -382,14 +448,31 @@ function Tracker:at(t)
         local cut = wrapped and not lv
         local rp = u - r.base
         ev.dir = self.dir
-        if cut or rp >= r.tEnd or (rmode and (r.late or rp < ev.t0)) then
+        local back = r.s == -1               -- a backward note (backward = "onset")
+        local over
+        if back then
+            -- ran out below, unwound past its onset, or a forward tick reached the onset
+            over = r.late or rp <= r.mEnd or rp > ev.t0 or (fwd and rp == ev.t0)
+        else
+            over = rp >= r.tEnd or (rmode and (r.late or rp < ev.t0))
+                or (onset and rev and rp == ev.t0)  -- a backward tick reached the onset
+        end
+        if cut or over then
             if not (rmode and r.late) then   -- a late event keeps the phase it was reported with
                 local p = cut and wrapLen or rp
-                if p > r.t1 then p = r.t1 end
-                ev.phase = phaseOf(ev.t0, ev.t1, p)
+                if back then
+                    ev.phase = ev.dur > 0 and clamp01((ev.t0 - p) / ev.dur) or 1
+                else
+                    if p > r.t1 then p = r.t1 end
+                    ev.phase = phaseOf(ev.t0, ev.t1, p)
+                end
             end
             ev.state = -1
             ended[#ended + 1] = ev
+        elseif back then
+            ev.state = 0
+            ev.phase = clamp01((ev.t0 - rp) / ev.dur)
+            sustaining[#sustaining + 1] = r
         else
             ev.state = 0
             ev.phase = phaseOf(ev.t0, ev.t1, u - r.base)
@@ -398,7 +481,9 @@ function Tracker:at(t)
     end
 
     -- New: events that started since the last tick.
-    if rev then
+    if rev and onset then
+        self:_scanOnsetsBack(pos, hi, hiIncl, cs, nil, L, u, new)
+    elseif rev then
         self:_scanBackAll(pos, hi, hiIncl, hiUnderway, cs, L, u, new)
     else
         self:_scan(self.prev, pos, self.incl, self.underway, false, cs, nil, u, new)

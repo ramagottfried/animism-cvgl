@@ -263,7 +263,7 @@ local tracker = seq:tracker{
   catchUp = true|false|number,   -- default true
   span    = function(event, t0, segment) return t0, t1 end,   -- default: the _dur rule
   eventWrap = "cut"|"lv",        -- default "cut"; lv = laissez vibrer (events ring across a loop wrap)
-  backward  = "reset"|"error"|"reverse",   -- default "reset"; a tick earlier than the last one
+  backward  = "reset"|"error"|"reverse"|"onset",   -- default "reset"; a tick earlier than the last one
 }
 
 tracker:at(t)        --> list of events: ended, then sustaining, then new
@@ -311,6 +311,20 @@ Each event: `state` (1, 0, -1), `t0`, `t1`, `dur`, `phase`, `data`, `stash`.
     backward does.
   - A jump is still `reset(t)`. A big backward tick is played as reverse, the same way a big
     forward tick is played forward.
+- Tracker `backward = "onset"` (2026-11-13): the second scrubbing mode. With "reverse" a note is
+  entered through its end going backward, so the backward rhythm is the rhythm of the note ends.
+  With "onset" the onsets stay the attacks in both directions.
+  - Going backward a note starts when time crosses its `t0` and lasts its duration of travel: it
+    sounds from `t0` down to `t0 - dur`, phase rising 0..1. It sounds below its written start, so
+    what sounds at a position depends on the direction.
+  - A note belongs to the direction it started in. If time turns around it unwinds (phase
+    falling) and ends when time is back at its onset; crossing the onset the other way starts it
+    afresh as a new object.
+  - Points, `catchUp`, `dir` and the loop wrap below 0 are as for "reverse". "cut" ends a backward
+    note at the cycle start; "lv" lets it ring into the cycle below.
+  - After `reset(t)`, notes under way at `t` are picked up by a forward or equal tick only.
+
+- "reverse", still open:
   - Open (undecided 2026-11-13): with "lv", scrubbing backward into the first cycle can start an
     event ringing over from "the cycle before 0", which forward playback from 0 never sounds.
     It follows from the loop being endless both ways; it could be suppressed for cycles below 0.

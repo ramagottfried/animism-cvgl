@@ -568,6 +568,205 @@ do
     check("backward=reset still gives a- a+ (rev block)", tick(r13, 1.5), "a- a+")
 end
 
+print("\n=== backward = onset ===")
+do
+    local function on(seq, o) o = o or {}; o.backward = "onset"; return seq:tracker(o) end
+    local function newOf(list, n)
+        for _, e in ipairs(list) do if e.state == 1 and e.data.n == n then return e end end
+    end
+
+    -- 1. forward ticks as in the default mode
+    local one = Sequence.times{ [1] = { n = "a", _dur = 2 } }
+    local o1 = on(one)
+    check("onset: forward start at t0",              tick(o1, 1), "a+")
+    check("onset: forward sustain",                  tick(o1, 2), "a=")
+    check("onset: forward end at t1",                tick(o1, 3), "a-")
+
+    -- 2/3. backward note sounds from t0 down to t0 - dur
+    local s3 = Sequence.times{ [3] = { n = "a", _dur = 2 } }
+    local o2 = on(s3)
+    o2:reset(5)
+    check("onset: tick above the note",              tick(o2, 5), "")
+    check("onset: coming down through written span does not start", tick(o2, 4.5), "")
+    local l = o2:at(2.5)
+    check("onset: crossing t0 downward starts",      fmt(l), "a+")
+    approx("onset: phase 0.25 at 2.5",               l[1].phase, 0.25)
+    check("onset: dir -1",                           l[1].dir, -1)
+    l = o2:at(2)
+    check("onset: sustains",                         fmt(l), "a=")
+    approx("onset: phase 0.5 at 2",                  l[1].phase, 0.5)
+    l = o2:at(1)
+    check("onset: ends at t0 - dur",                 fmt(l), "a-")
+    approx("onset: phase 1 on backward end",         l[1].phase, 1)
+    check("onset: quiet afterwards",                 tick(o2, 0.5), "")
+    local o2b = on(s3)
+    o2b:reset(5)
+    local lb = o2b:at(3)
+    check("onset: landing exactly on t0 starts",     fmt(lb), "a+")
+    approx("onset: phase 0 landing on t0",           lb[1].phase, 0)
+    check("onset: still sounding above t0 - dur",      tick(o2b, 1.5), "a=")
+
+    -- 4. turnaround of a forward note
+    local o4 = on(one)
+    tick(o4, 0.5)
+    local f = o4:at(2)[1]
+    check("onset: forward start",                    fmt({ f }), "a+")
+    local b = o4:at(1.5)
+    check("onset: turnaround fw->bw list",           fmt(b), "a=")
+    check("onset: turnaround same object",           rawequal(b[1], f), true)
+    approx("onset: turnaround phase falls (1.5)",    b[1].phase, 0.25)
+    check("onset: turnaround dir -1",                b[1].dir, -1)
+    b = o4:at(0.8)
+    check("onset: passing t0 ends and restarts",     fmt(b), "a- a+")
+    check("onset: ended is the old object",          rawequal(b[1], f), true)
+    check("onset: new one is a different object",    rawequal(b[2], f), false)
+    check("onset: new one has a fresh stash",        rawequal(b[2].stash, f.stash), false)
+
+    -- 4b. a forward note exactly reaching t0 on the way back
+    local o4b = on(one)
+    tick(o4b, 2)
+    check("onset: backward tick landing on t0 ends+starts", tick(o4b, 1), "a- a+")
+
+    -- 5. turnaround of a backward note
+    local o5 = on(s3)
+    o5:reset(3.5)
+    local g = o5:at(2.5)[1]
+    local h = o5:at(2.8)
+    check("onset: turnaround bw->fw list",           fmt(h), "a=")
+    check("onset: bw->fw same object",               rawequal(h[1], g), true)
+    approx("onset: bw->fw phase falls (2.8)",        h[1].phase, 0.1)
+    check("onset: bw->fw dir 1",                     h[1].dir, 1)
+    h = o5:at(3.2)
+    check("onset: forward past t0 ends and restarts", fmt(h), "a- a+")
+    check("onset: old backward object ends",         rawequal(h[1], g), true)
+    check("onset: new forward object differs",       rawequal(h[2], g), false)
+    check("onset: forward note then runs its span",  tick(o5, 4), "a=")
+
+    -- 6. dir
+    local o6 = on(one)
+    check("onset: dir after forward tick",           o6:at(1.5)[1].dir, 1)
+    check("onset: equal tick keeps dir 1",           o6:at(1.5)[1].dir, 1)
+    o6:at(1.2)
+    check("onset: dir after backward tick",          o6:at(1.1)[1].dir, -1)
+    check("onset: equal tick keeps dir -1",          o6:at(1.1)[1].dir, -1)
+
+    -- 7. points
+    local qs = Sequence.times{ [3] = { n = "q" } }
+    local o7 = on(qs)
+    tick(o7, 3.5)
+    check("onset: point ends",                       tick(o7, 3.6), "q-")
+    local l7 = o7:at(2.5)
+    check("onset: point reported crossing backward", fmt(l7), "q+")
+    approx("onset: point phase 1",                   l7[1].phase, 1)
+    check("onset: point ends next tick",             tick(o7, 2.4), "q-")
+    local o7b = on(qs)
+    check("onset: point landed on going forward",    tick(o7b, 3), "q+")
+    check("onset: landed point not re-reported backward", tick(o7b, 2.5), "q-")
+    check("onset: ...and stays quiet",               tick(o7b, 2.4), "")
+    local o7c = on(qs)
+    tick(o7c, 3.5); tick(o7c, 3.2)
+    check("onset: point landed on going backward",   tick(o7c, 3), "q+")
+    check("onset: landed backward, not re-reported forward", tick(o7c, 3.1), "q-")
+    check("onset: ...and stays quiet (fw)",          tick(o7c, 3.2), "")
+
+    -- 8. order of new events on a backward tick
+    local os_ = Sequence.times{ [0] = { n = "a", _dur = 1 }, [1] = { n = "b", _dur = 2 }, [2] = { n = "c", _dur = 3 } }
+    local o8 = on(os_)
+    o8:reset(6)
+    check("onset: new events latest onset first",    tick(o8, -0.5), "c+ b+ a+")
+    local ms = Sequence.times{ [0] = { n = "a", _dur = 1 }, [1] = { n = "b", _dur = 2 }, [0.25] = { n = "d", _dur = 10 } }
+    local o8b = on(ms)
+    o8b:reset(2.5)
+    tick(o8b, 2.5)
+    check("onset: list order ended, sustaining, new", tick(o8b, 0.5), "b- d= b+")
+
+    -- 9. catchUp
+    local xs = Sequence.times{ [1] = { n = "x", _dur = 1 } }
+    local o9 = on(xs)
+    o9:reset(5)
+    check("onset: catchUp default reports jumped-over", tick(o9, -0.5), "x+")
+    check("onset: caught-up ends next tick",         tick(o9, -0.6), "x-")
+    local o9b = on(xs, { catchUp = false })
+    o9b:reset(5)
+    check("onset: catchUp=false skips jumped-over",  tick(o9b, -0.5), "")
+    local o9c = on(xs, { catchUp = false })
+    o9c:reset(5)
+    check("onset: catchUp=false reports landed-inside", tick(o9c, 0.5), "x+")
+
+    -- 10. loop, eventWrap cut
+    local lseq = Sequence.times{ [0] = { n = "a", _dur = 1 }, [3] = { n = "b", _dur = 2 } }
+    local o10 = on(lseq, { loop = 4 })
+    check("onset cut: forward start",                tick(o10, 0.5), "a+")
+    local l10 = o10:at(-1.5)
+    approx("onset cut: time() 2.5",                  o10:time(), 2.5)
+    local nb = newOf(l10, "b")
+    check("onset cut: b is a new event",             nb ~= nil, true)
+    if nb then approx("onset cut: b phase 0.25",     nb.phase, 0.25) end
+    local l10b = o10:at(-0.5)
+    -- the backward a (onset 0 crossed on the way down, caught up) also ends here
+    local bs = {}
+    for _, e in ipairs(l10b) do if e.data.n == "b" then bs[#bs + 1] = e end end
+    check("onset cut: forward turn gives b- b+",     fmt(bs), "b- b+")
+    check("onset cut: backward b and forward b differ", rawequal(bs[1], bs[2]), false)
+    approx("onset cut: time() 3.5",                  o10:time(), 3.5)
+
+    -- 11. loop, eventWrap lv
+    local o11 = on(lseq, { loop = 4, eventWrap = "lv" })
+    tick(o11, 5.5)
+    local l11 = o11:at(3.5)
+    local na = newOf(l11, "a")
+    check("onset lv: a started rings into the cycle below", na ~= nil, true)
+    if na then approx("onset lv: a phase 0.5",       na.phase, 0.5) end
+    check("onset lv: next tick gives a- b+",         tick(o11, 2.5), "a- b+")
+
+    -- 12. reset
+    local o12 = on(one)
+    o12:reset(2)
+    check("onset: equal tick after reset picks up",  tick(o12, 2), "a+")
+    local o12b = on(one)
+    o12b:reset(2)
+    check("onset: backward tick after reset does not", tick(o12b, 1.5), "")
+    check("onset: ...until the onset is crossed",    tick(o12b, 0.9), "a+")
+
+    -- 13. random walk: every start gets exactly one end
+    math.randomseed(3)
+    local rs = Sequence.times{
+        [0] = { n = "a", _dur = 3 }, [1] = { n = "b", _dur = 2 }, [2.5] = { n = "c", _dur = 4 },
+        [4] = { n = "d", _dur = 1.5 }, [5] = { n = "e", _dur = 3 }, [3] = { n = "p" },
+    }
+    local o13 = on(rs)
+    local live, seen, viol = {}, {}, 0
+    local function account(list)
+        for _, e in ipairs(list) do
+            if e.state == 1 then
+                if seen[e] then viol = viol + 1 end
+                seen[e] = true; live[e] = true
+            elseif e.state == 0 then
+                if not live[e] then viol = viol + 1 end
+            else
+                if not live[e] then viol = viol + 1 end
+                live[e] = nil
+            end
+        end
+    end
+    local pos = 3
+    for _ = 1, 2000 do
+        local r = math.random()
+        if r < 0.1 then
+            -- hold
+        else
+            pos = pos + (math.random() * 2 - 1) * 0.3
+            if math.random() < 0.3 then pos = math.floor(pos * 2 + 0.5) / 2 end
+        end
+        if pos < -1 then pos = -1 elseif pos > 10 then pos = 10 end
+        account(o13:at(pos))
+    end
+    account(o13:allOff())
+    local left = 0
+    for _ in pairs(live) do left = left + 1 end
+    check("onset: random walk start/end pairing violations", viol + left, 0)
+end
+
 print(string.format("\n%d checks, %d failed", total, fails))
 print(fails == 0 and "ALL PASS" or ("" .. fails .. " FAILURE(S)"))
 os.exit(fails == 0 and 0 or 1)
