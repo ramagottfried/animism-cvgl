@@ -8,6 +8,33 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-14 — control maths bodies: `clip`, `min`, `max`, `abs`, `log`, `round`, `linexp`, `change`
+
+Eight new bodies in the SuperCollider repo, usable as `d.<def>` or `p.<def>`: `clip` (lo..hi,
+defaults 0..1, no DC blocker), `min` / `max` (two inlets, or the inlet against `val`), `abs`, `log`
+(natural, floored so 0 gives -46 and not -inf), `round` (to `step`; `floor = 1` snaps down),
+`linexp` (0..1 onto lo..hi exponentially) and `change` (a trigger when the inlet changes). Listed
+in `docs/sc-patch.md` section 3. Needs an SC boot.
+
+## 2026-11-14 — `sc_lib.patch`: `%` and `^`; new bodies `mod`, `pow`, `exp`, `powCurve`
+
+`a % b` and `a ^ b` build a `mod` / `pow` stage, with a signal or a number on either side (a
+number goes in the stage's `num`/`den` or `base`/`exp` control). The bodies are new in the
+SuperCollider repo, with `exp` (e to the inlet, as `p.exp(a)`) and `powCurve`
+(`in ** exp(curve)`, a one-control transfer function for a 0..1 signal). None of them can put inf
+or NaN on a bus: see the arithmetic table in `docs/sc-patch.md`. Needs an SC boot.
+
+## 2026-11-14 — `sc_lib.patch`: `/` by a signal, `p:print()`
+
+`a / b` between two signals now builds a `div` stage, and `2 / a` a `div` stage with `num = 2`
+(both were errors). `div` is a new body in the SuperCollider repo (`synths/div.scd`):
+`(in + num) / in2`, 0 where the denominator is exactly 0. A project needs an SC boot for the def
+and for `p.div` in its `synth_types.lua`. `a / 0` with the number 0 is an error.
+
+`p:print()` prints what a patch compiled to, one line per stage in spawn order, written as
+`name = def(inlets){ args }  -> targets` with mapped controls and sums shown as the signals they
+come from; `tostring(p)` returns the text. See `docs/sc-patch.md` section 9.
+
 ## 2026-11-13 — `sc_lib.patch` (prototype): a chain written as expressions; lib lists are vectors
 
 `sc_lib.patch()` is a second way to write a chain's stages, for patches where values feed

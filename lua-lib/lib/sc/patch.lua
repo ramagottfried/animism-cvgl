@@ -22,6 +22,8 @@
 --                 signal is MAPPED from it; the rest are sent as numbers.
 --   a * b         two signals: a `mul` stage. A signal and a number: a
 --                 `scaleOffset` stage (also for / number, + number, - number, -a).
+--   a / b         two signals, or a number over a signal: a `div` stage.
+--   a % b, a ^ b  a `mod` / `pow` stage, for signals and numbers on either side.
 --   a + b         two signals: no stage. Whatever reads the sum gets a cable from
 --                 each, and a destination hears the sum of its cables (chain.lua).
 --   sig:to("mainPre", "rev")   cables to a ~sends bus, or to a stage of the same
@@ -30,6 +32,7 @@
 --   sig:ch(0)                  channel 0 only (the "0->" prefix of a `to` entry).
 --   p:stages([sig, target...]) the stage list, for sc_lib.chain; the optional
 --                 arguments are a last `sig:to(target...)`.
+--   p:print()     what the patch compiled to, one line per stage (also tostring(p)).
 --
 -- Nothing here plans or spawns: the result is the same stage tables lib.sc.defs
 -- makes, with `to` filled in, in the order they were created. A signal exists
@@ -42,6 +45,7 @@
 -- fail with a message about arithmetic on nil.
 
 local defs = require("lib.sc.defs")
+local sc_phrase = require("lib.sc.phrase")
 
 local M = {}
 
@@ -196,10 +200,38 @@ Signal.__sub = function(a, b)
     return scale_offset(b, -1, a, 2)
 end
 
+-- A two-inlet stage with `sig` on in2 alone. div, mod and pow each have a
+-- control that is added to the first inlet, so with nothing cabled there that
+-- control IS the first operand: `2 / a` is div{ num = 2 } with `a` on in2.
+local function second_inlet(def, args, sig, level)
+    local out = add_stage(sig.patch, def, level + 1, args)
+    connect(sig, out.name .. ".in2", level + 1)
+    return out
+end
+
 Signal.__div = function(a, b)
-    if is_signal(a) and type(b) == "number" then return scale_offset(a, 1 / b, 0, 2) end
-    error("patch: `/` is a signal divided by a number. There is no stage that divides "
-        .. "by a signal.", 2)
+    local a_sig, b_sig = operands(a, b, "/", 2)
+    if not b_sig then
+        if b == 0 then error("patch: a signal divided by the number 0", 2) end
+        return scale_offset(a, 1 / b, 0, 2)
+    end
+    if a_sig then return add_stage(a.patch, "div", 2, a, b) end
+    return second_inlet("div", { num = a }, b, 2)
+end
+
+Signal.__mod = function(a, b)
+    local a_sig, b_sig = operands(a, b, "%", 2)
+    if a_sig and b_sig then return add_stage(a.patch, "mod", 2, a, b) end
+    if b_sig then return second_inlet("mod", { num = a }, b, 2) end
+    if b == 0 then error("patch: a signal modulo the number 0", 2) end
+    return add_stage(a.patch, "mod", 2, a, { den = b })
+end
+
+Signal.__pow = function(a, b)
+    local a_sig, b_sig = operands(a, b, "^", 2)
+    if a_sig and b_sig then return add_stage(a.patch, "pow", 2, a, b) end
+    if b_sig then return second_inlet("pow", { base = a }, b, 2) end
+    return add_stage(a.patch, "pow", 2, a, { exp = b })
 end
 
 --- Cables from this signal to each target: a `~sends` bus, or a stage of the same
@@ -233,6 +265,94 @@ end
 
 local Patch = {}
 
+-- A plain (unmapped) arg as p:print() shows it.
+local function show_value(v)
+    if type(v) == "string" then return ("%q"):format(v) end
+    if sc_phrase.is_phrase(v) then return "phrase{...}" end
+    if type(v) ~= "table" then return tostring(v) end
+    if #v == 0 then return next(v) == nil and "{}" or "{...}" end
+    local parts = {}
+    for i, x in ipairs(v) do
+        if i > 6 then parts[i] = "..." break end
+        parts[i] = show_value(x)
+    end
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+-- The patch as text, one line per stage in spawn order, each written the way it
+-- was made: `name = def(inlets){ args }`, with a mapped control showing the
+-- signal it is mapped from, then `-> targets` for cables that leave the patch.
+-- The stage tables only say where an output GOES, so this turns every `to`
+-- entry round into an input of the stage it names.
+local function describe(patch)
+    local index, width = {}, 0
+    for i, s in ipairs(patch.list) do
+        index[s.name] = i
+        width = math.max(width, #s.name)
+    end
+    local inlets, maps, leaves = {}, {}, {}
+    local function add(t, i, k, text)
+        t[i] = t[i] or {}
+        t[i][k] = t[i][k] or {}
+        table.insert(t[i][k], text)
+    end
+    local function cable(i, key, entry)
+        local ch, target = entry:match("^(%d+)%->(.*)$")
+        target = target or entry
+        local suffix = (key and (":" .. key) or "") .. (ch and ("[" .. ch .. "]") or "")
+        local head, tail = target:match("^([^.]+)%.(.+)$")
+        local j = index[head or target]
+        if not j then
+            add(leaves, i, 1, (suffix ~= "" and (suffix .. ": ") or "") .. target)
+            return
+        end
+        local label = patch.list[i].name .. suffix
+        local n = (tail == nil or tail == "in") and 1 or tonumber(tail:match("^in(%d+)$"))
+        if n then add(inlets, j, n, label) else add(maps, j, tail, label) end
+    end
+    for i, s in ipairs(patch.list) do
+        for k, v in pairs(s.to or {}) do
+            if type(k) == "string" then
+                for _, entry in ipairs(v) do cable(i, k, entry) end
+            end
+        end
+        for _, entry in ipairs(s.to or {}) do cable(i, nil, entry) end
+    end
+
+    local lines = { ("patch: %d stage%s"):format(#patch.list, #patch.list == 1 and "" or "s") }
+    for j, s in ipairs(patch.list) do
+        local ins, last = {}, 0
+        for n in pairs(inlets[j] or {}) do last = math.max(last, n) end
+        for n = 1, last do
+            ins[n] = inlets[j][n] and table.concat(inlets[j][n], " + ") or "_"
+        end
+        local seen, keys = {}, {}
+        for k in pairs(s.args or {}) do seen[k] = true; keys[#keys + 1] = k end
+        for k in pairs(maps[j] or {}) do
+            if not seen[k] then keys[#keys + 1] = k end
+        end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        local args = {}
+        for i, k in ipairs(keys) do
+            local from = maps[j] and maps[j][k]
+            args[i] = tostring(k) .. " = " .. (from and table.concat(from, " + ") or show_value(s.args[k]))
+        end
+        local text = s.def
+        if last > 0 or #args == 0 then text = text .. "(" .. table.concat(ins, ", ") .. ")" end
+        if #args > 0 then text = text .. "{ " .. table.concat(args, ", ") .. " }" end
+        if leaves[j] then text = text .. "  -> " .. table.concat(leaves[j][1], ", ") end
+        lines[#lines + 1] = ("  %-" .. width .. "s = %s"):format(s.name, text)
+    end
+    return table.concat(lines, "\n")
+end
+
+--- Prints what the patch compiled to, one line per stage in spawn order:
+--- `name = def(inlets){ args }  -> targets`. Returns the patch.
+function Patch:print()
+    print(describe(self))
+    return self
+end
+
 --- The stage list, for `sc_lib.chain{ stages = ... }`, in the order the stages
 --- were made. `p:stages(out, "mainPre")` first cables `out` to "mainPre".
 function Patch:stages(sig, ...)
@@ -257,6 +377,7 @@ local patch_meta = {
         if Patch[key] then return Patch[key] end
         return function(...) return add_stage(patch, key, 2, ...) end
     end,
+    __tostring = describe,
 }
 
 --- A new, empty patch. `prefix` goes in front of the generated stage names

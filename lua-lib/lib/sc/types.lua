@@ -129,13 +129,15 @@
 ---@field freeSelfResumeNext 15
 
 --- A stage output in a sc_lib.patch() (lib/sc/patch.lua): pass it to a stage as
---- an inlet, give it to a control to map it, or combine it with `*` `+` `-` `/`.
+--- an inlet, give it to a control to map it, or combine it with `*` `+` `-` `/` `%` `^`.
 ---@class SynthSignal: SynthInlet
 ---@field name? string  the stage's name (nil for a sum)
 ---@operator mul(SynthSignal|number): SynthSignal
 ---@operator add(SynthSignal|number): SynthSignal
 ---@operator sub(SynthSignal|number): SynthSignal
----@operator div(number): SynthSignal
+---@operator div(SynthSignal|number): SynthSignal
+---@operator mod(SynthSignal|number): SynthSignal
+---@operator pow(SynthSignal|number): SynthSignal
 ---@operator unm: SynthSignal
 local SynthSignal = {}
 
@@ -175,3 +177,8 @@ local SynthPatch = {}
 ---@param ... SynthTarget
 ---@return SynthStage[]
 function SynthPatch:stages(sig, ...) end
+
+--- Prints what the patch compiled to, one line per stage in spawn order:
+--- `name = def(inlets){ args }  -> targets`. `tostring(p)` gives the same text.
+---@return SynthPatch
+function SynthPatch:print() end

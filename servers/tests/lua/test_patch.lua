@@ -24,11 +24,12 @@ function printc(color, msg) printed[#printed + 1] = color .. ": " .. msg end
 local sc_sends = require("lib.sc.sends")
 sc_sends.set_send_map({
     sends = { { name = "main" } },
-    out_widths = { drv = 1, env = 1, mul = 1, scaleOffset = 1, osc = 1, lpf = 1 },
-    in_widths = { drv = {}, env = { 1 }, mul = { 1, 1 }, scaleOffset = { 1 }, osc = { 1 }, lpf = { 1 } },
+    out_widths = { drv = 1, env = 1, mul = 1, div = 1, mod = 1, pow = 1, scaleOffset = 1, osc = 1, lpf = 1 },
+    in_widths = { drv = {}, env = { 1 }, mul = { 1, 1 }, div = { 1, 1 }, mod = { 1, 1 }, pow = { 1, 1 }, scaleOffset = { 1 }, osc = { 1 }, lpf = { 1 } },
     def_controls = {
         drv = { "out", "doneOut", "dur" }, env = { "in", "out", "offset" },
-        mul = { "in", "in2", "out" }, scaleOffset = { "in", "out", "scale", "offset", "scaleLag" },
+        mul = { "in", "in2", "out" }, div = { "in", "in2", "num", "out" },
+        mod = { "in", "in2", "num", "den", "out" }, pow = { "in", "in2", "base", "exp", "out" }, scaleOffset = { "in", "out", "scale", "offset", "scaleLag" },
         osc = { "in", "out", "freq", "amp" }, lpf = { "in", "out", "cutoff" },
     },
     link_copy_widths = { 1 }, link_fade_widths = { 1 },
@@ -136,13 +137,61 @@ do
     check("a stage with no cables has no `to`", wires(p:stages(), "o3"), "-")
 end
 
+-- 3b. division by a signal, and the printout
+do
+    local p = patch.new()
+    local t = p.drv{ dur = 4 }
+    local a, b = p.env("a", t), p.env("b", t)
+    local q = a / b
+    check("signal / signal is a div stage", q.name, "div1")
+    check("  numerator to in, denominator to in2", wires(p:stages(), "a") .. " ; " .. wires(p:stages(), "b"),
+        "div1 ; div1.in2")
+    local r = 1 / a
+    check("number / signal: num, and in2 only", r.name .. " num=" .. p:stages()[5].args.num .. " ; " .. wires(p:stages(), "a"),
+        "div2 num=1 ; div1, div2.in2")
+    local o = p.osc("car", { freq = q + r * 2, amp = t:out("done") })
+    o:ch(0):to("main")
+    check("planner accepts the divisions", plans(p:stages()), true)
+    check("printout", "\n" .. tostring(p), [[
+
+patch: 7 stages
+  drv1         = drv{ dur = 4 }
+  a            = env(drv1)
+  b            = env(drv1)
+  div1         = div(a, b)
+  div2         = div(_, a){ num = 1 }
+  scaleOffset1 = scaleOffset(div2){ offset = 0, scale = 2, scaleLag = 0 }
+  car          = osc{ amp = drv1:done, freq = div1 + scaleOffset1 }  -> [0]: main]])
+end
+
+-- 3c. % and ^
+do
+    local p = patch.new()
+    local a, b = p.env("a"), p.env("b")
+    local m = { a % b, a % 1, 3 % a, a ^ b, a ^ 2, 2 ^ a }
+    p.osc("car", { freq = m[1] + m[2] + m[3] + m[4] + m[5] + m[6] }):to("main")
+    check("% and ^ plan", plans(p:stages()), true)
+    check("% and ^ printout", "\n" .. tostring(p), [[
+
+patch: 9 stages
+  a    = env()
+  b    = env()
+  mod1 = mod(a, b)
+  mod2 = mod(a){ den = 1 }
+  mod3 = mod(_, a){ num = 3 }
+  pow1 = pow(a, b)
+  pow2 = pow(a){ exp = 2 }
+  pow3 = pow(_, a){ base = 2 }
+  car  = osc{ freq = mod1 + mod2 + mod3 + pow1 + pow2 + pow3 }  -> main]])
+    check("signal % 0", fails_with(function() return a % 0 end, "modulo the number 0"), true)
+end
+
 -- 4. mistakes are errors at the call
 do
     local p, q = patch.new(), patch.new()
     local a, b = p.env("a"), q.env("b")
     check("two patches cannot be combined", fails_with(function() return a * b end, "different sc_lib.patch"), true)
-    check("signal / signal", fails_with(function() return a / a end, "divided by a number"), true)
-    check("number / signal", fails_with(function() return 1 / a end, "divided by a number"), true)
+    check("signal / 0", fails_with(function() return a / 0 end, "divided by the number 0"), true)
     check("the same cable twice", fails_with(function() return p.mul(a + a) end, "twice"), true)
     check("a nil inlet (a typo'd variable)", fails_with(function() return p.mul(a, nil, {}) end, "argument 2 is nil"), true)
     check("sig:to takes strings", fails_with(function() a:to(a) end, "a target is a string"), true)

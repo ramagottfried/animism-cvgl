@@ -71,7 +71,35 @@ p.phrase(t, sc_lib.phrase{ ... })    -- a phrase object is the phrase def's whol
 | `a * 2`, `a / 2`, `a + 10`, `a - 10`, `-a`, `10 - a` | one `scaleOffset` stage |
 | `a + b` (two signals) | **no stage**: whatever reads the sum gets a cable from each, and a destination hears the sum of its cables |
 | `a - b` (two signals) | `b` through a `scaleOffset` of -1, then summed with `a` |
-| `2 / a`, `a / b` | error: there is no stage that divides by a signal |
+| `a / b` (two signals) | one `div` stage |
+| `2 / a` | one `div` stage with `num = 2` and `a` on its second inlet |
+| `a % b`, `a % 1`, `1 % a` | one `mod` stage; a number goes in its `den` (right) or `num` (left) control |
+| `a ^ b`, `a ^ 2`, `2 ^ a` | one `pow` stage; a number goes in its `exp` (right) or `base` (left) control |
+
+`div` gives 0 where the denominator is exactly 0, `mod` gives 0 for a divisor of 0, and `pow`
+keeps the sign of a negative base (`-(|a| ^ b)`) and gives 0 for `0 ^ negative`, so nothing
+downstream sees inf or NaN from these. `%` takes the sign of the divisor, as in Lua: `-0.25 % 1`
+is 0.75.
+
+Functions are stages, not operators:
+
+| You write | What it is |
+|---|---|
+| `p.exp(a)`, `p.log(a)` | e to the `a`; the natural log (floored, never -inf) |
+| `p.abs(a)` | absolute value |
+| `p.min(a, b)`, `p.max(a, b)` | the smaller / larger of two signals; `p.max(a, { val = 0 })` against a number |
+| `p.clip(a, { lo = 0, hi = 1 })` | `a` held inside lo..hi |
+| `p.round(a, { step = 1 })` | `a` snapped to a multiple of `step`; `floor = 1` snaps down |
+| `p.linexp(a, { lo = 20, hi = 20000 })` | a 0..1 signal mapped exponentially onto lo..hi |
+| `p.change(a)` | a trigger whenever `a` changes value |
+| `p.mtof(a)`, `p.ftom(a)`, `p.dbtoa(a)`, `p.atodb(a)` | unit conversions |
+
+`p.slew(a, { up = t, down = t })` is the exponential smoother (a lag), despite its name.
+`p.powCurve(a, { curve = x })` is the transfer function `a ^ exp(x)` in one stage: 0 leaves a
+0..1 signal alone, positive `curve` rises late, negative rises early, and `curve` can be mapped.
+
+Lua's precedence applies: `^` binds tighter than unary minus and `*`, and is right-associative,
+so `-a ^ 2` is `-(a ^ 2)` and `a ^ b ^ c` is `a ^ (b ^ c)`.
 
 So several signals into **one** inlet is `a + b`; one signal into **each** inlet is
 `p.mul(a, b)`.
@@ -196,7 +224,33 @@ that can land at its position, because the name and the inlets are optional. `in
 `in` (`in` is a Lua keyword). A project whose `synth_types.lua` predates this shows
 "undefined field" on every `p.<def>` until SC next rewrites the file.
 
-## 9. Limits
+## 9. Seeing what was built
+
+`p:print()` prints the patch, one line per stage in the order they are spawned. Each line is
+written the way a stage is made, `name = def(inlets){ args }`: a mapped control shows the signal
+it is mapped from, a sum shows as `a + b`, and `-> target` is a cable that leaves the patch.
+`tostring(p)` returns the same text. The FM example prints:
+
+```
+patch: 10 stages
+  phraseDriver1 = phraseDriver{ dur = 11, loop = 1 }
+  phrase1       = phrase(phraseDriver1){ val = phrase{...} }
+  phrase2       = phrase(phraseDriver1){ val = phrase{...} }
+  phrase3       = phrase(phraseDriver1){ val = phrase{...} }
+  mul1          = mul(phrase1, phrase2)
+  fbSine1       = fbSine{ freq = mul1 }
+  mul2          = mul(mul1, phrase3)
+  mul3          = mul(fbSine1, mul2)
+  fbSine2       = fbSine{ amp = 0.2, freq = phrase1 + mul3 }
+  panStereo1    = panStereo(fbSine2){ pos = 0 }  -> mainPre
+```
+
+It is where to look for the generated names (`mul2`, `fbSine1`) and for how many stages the
+arithmetic made. An inlet with no cable while a later one has one shows as `_`
+(`div(_, a){ num = 1 }` is `1 / a`). A named output is `drv1:done`, one channel is `osc1[0]`.
+Stages written in the stage list form are not in the printout: a cable to one shows as a target.
+
+## 10. Limits
 
 - A feedback loop cannot be written: a signal exists only after its stage is made, so nothing
   can read a later stage. (The stage list form has the same rule.)
