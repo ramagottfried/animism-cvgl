@@ -261,9 +261,23 @@ if(BUILD_LEGACY_APPS)
 endif()
 
 
+# --- Build stamp ---
+# Regenerated on every build, so lua_core and lua_cli relink each time and the line they print
+# at boot always describes the build that just ran. Only those two compile it.
+set(BUILD_STAMP_CPP "${CMAKE_BINARY_DIR}/generated/BuildStamp.cpp")
+add_custom_target(build_stamp
+        COMMAND ${CMAKE_COMMAND}
+                -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+                -DOUTPUT=${BUILD_STAMP_CPP}
+                -P ${PROJECT_SOURCE_DIR}/scripts/write_build_stamp.cmake
+        BYPRODUCTS ${BUILD_STAMP_CPP}
+        COMMENT "Stamping build"
+)
+
 # --- Build 'lua_core' (The New Lua-driven Server) ---
 set(APP_DIR "servers/lua_core")
 add_executable(lua_core
+        ${BUILD_STAMP_CPP}
         "${APP_DIR}/cvgl_lua_main.cpp"
         "${APP_DIR}/cvgl_lua_MainProcess.cpp"
         "${APP_DIR}/ConfigLoader.cpp"
@@ -271,6 +285,7 @@ add_executable(lua_core
 )
 target_include_directories(lua_core PRIVATE "${APP_DIR}")
 target_link_libraries(lua_core PRIVATE libcvgl)
+add_dependencies(lua_core build_stamp)
 
 # --- Asset Copying for lua_core ---
 # This ensures all necessary files are in the build directory at runtime.
@@ -291,12 +306,14 @@ add_dependencies(lua_core update_config_json)
 # --- Build 'lua_cli' (windowless cue runner with a stdin REPL) ---
 # See docs/lua-cli-plan.md. ConfigLoader lives in servers/lua_core, not libcvgl.
 add_executable(lua_cli
+        ${BUILD_STAMP_CPP}
         "servers/lua_cli/lua_cli_main.cpp"
         "servers/lua_cli/LuaCliProcess.cpp"
         "servers/lua_core/ConfigLoader.cpp"
 )
 target_include_directories(lua_cli PRIVATE "servers/lua_cli" "servers/lua_core")
 target_link_libraries(lua_cli PRIVATE libcvgl)
+add_dependencies(lua_cli build_stamp)
 
 # --- Build Test Suite ---
 # This creates a separate executable for running tests on our library components.

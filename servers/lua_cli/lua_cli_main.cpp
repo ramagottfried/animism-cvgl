@@ -1,12 +1,15 @@
 // in servers/lua_cli/lua_cli_main.cpp
 
 #include "LuaCliProcess.hpp"
+#include "BuildStamp.hpp"
 #include <filesystem>
 #include <iostream>
 namespace fs = std::filesystem;
 
 int main(int argc, char *argv[])
 {
+  std::cout << "[build] lua_cli " << cvgl::buildStamp() << std::endl;
+
   LuaCliProcess::installSignalHandlers();
 
   LuaCliProcess app;

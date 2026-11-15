@@ -1,6 +1,7 @@
 // in servers/lua_core/cvgl_lua_main.cpp
 
 #include "cvgl_lua_MainProcess.hpp"
+#include "BuildStamp.hpp"
 #include <filesystem>
 #include <iostream>
 namespace fs = std::filesystem;
@@ -11,6 +12,8 @@ int main(int argc, char *argv[]) {
   // Before anything is constructed, so a Ctrl-C during a slow camera open is
   // caught too -- it flips the flag, init finishes, and run() falls straight
   // through to stop().
+  std::cout << "[build] lua_core " << cvgl::buildStamp() << std::endl;
+
   cvgl_lua_MainProcess::installSignalHandlers();
 
   cvgl_lua_MainProcess app;

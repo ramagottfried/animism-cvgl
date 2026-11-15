@@ -108,6 +108,10 @@ folder, an app strip in the repo) for a project, resolved the same way; `--cpp` 
 claude in the repo for engine work instead, with the project in nvim's second tab (session
 `<name>-cpp`). `bin/` is for typed commands and is meant to be on `PATH`.
 
+Both apps print `[build] <target> <hash>[+dirty], built <time>` as their first line. The stamp is
+rewritten on every `cmake --build` (so `lua_core` and `lua_cli` always relink), which makes the
+time "the binary matches the source as of then".
+
 Not done: a compile-time default (target_compile_definitions ANIMISM_SOURCE_DIR="${PROJECT_SOURCE_DIR}" on lua_core and lua_cli) so rebasePath finds the repo even when the binary is run directly without the launcher. Skipped because the launcher is the entry point and sets ANIMISM_ROOT.
 
 Hardware discovery (device IDs/names change across machines/reboots — always re-probe rather than guessing):

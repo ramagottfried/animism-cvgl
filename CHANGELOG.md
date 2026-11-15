@@ -8,6 +8,26 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `lua_core` and `lua_cli` print which build they are
+
+The first line either app prints is now
+
+```
+[build] lua_core 9951f7f+dirty, built 2026-11-15 20:08:23
+```
+
+- The hash is `HEAD` when the build ran. `+dirty` means tracked files differed from that commit;
+  untracked files are ignored.
+- The time is when the build last ran, not when a source last changed: the stamp is rewritten on
+  every `cmake --build`, so the binary matches the source tree as of that moment. Compare it with
+  the clock to tell whether you are running what you just edited.
+- Cost: both apps relink on every build, also when nothing else changed. `libcvgl`, `cvgl_tests`
+  and the probes do not.
+- Pieces: `scripts/write_build_stamp.cmake` (run by the `build_stamp` target) writes
+  `build/generated/BuildStamp.cpp`; `include/BuildStamp.hpp` declares `cvgl::buildStamp()`.
+
+---
+
 ## 2026-11-15 — Dead code removed; CV processors need no CMake entry
 
 - `CMakeLists.txt` no longer lists `src/cv/processors/*.cpp` by hand. The list repeated what
