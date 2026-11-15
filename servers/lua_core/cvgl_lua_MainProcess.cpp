@@ -598,13 +598,7 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
   // Ensure we don't flash stale geometry (e.g. Canny edges) from a previous cue.
   if (m_show_runner)
   {
-    // Helper to push empty geometry and signal swap
-    auto clearStaleGeometry = [this]()
-    {
-      std::unique_lock<std::mutex> lock(m_analysis_lock);
-      m_analysis_results_back = AnalysisResults{};
-      m_new_analysis_ready_to_swap = true;
-    };
+    auto clearStaleGeometry = [this]() { m_analysis_results.publish(AnalysisResults{}); };
 
     // 1. If we are in the middle of a cue switch (Init hasn't run yet)
     if (m_show_runner->isNewCue())
@@ -634,14 +628,7 @@ void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
 
   results_for_gl.data = data; // This is a shallow copy of the shared_ptr's data
 
-  // Handoff to the main thread's back buffer
-  {
-    // Lock ONLY for the duration of the move operation.
-    std::unique_lock<std::mutex> lock(m_analysis_lock);
-    m_analysis_results_back = std::move(results_for_gl);
-  }
-
-  m_new_analysis_ready_to_swap = true;
+  m_analysis_results.publish(std::move(results_for_gl));
 }
 
 void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
@@ -707,16 +694,10 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
   // Centralized OSC processing for the frame-driven bundle
   sendOSCBundle(output_bundle);
 
-  // --- Handoff to GUI (Producer) ---
-  {
-    // Create a combined bundle for the GUI: Raw Analysis Data + Lua Output
-    MapOSC gui_bundle = data.getOSC();
-    gui_bundle.merge(output_bundle);
-
-    std::unique_lock<std::mutex> lock(m_bundle_lock);
-    m_unified_bundle_back = std::move(gui_bundle);
-  }
-  m_new_bundle_ready_to_swap = true;
+  // The inspector shows the raw analysis data and the Lua output together.
+  MapOSC gui_bundle = data.getOSC();
+  gui_bundle.merge(output_bundle);
+  m_inspector_bundle.publish(std::move(gui_bundle));
 }
 
 // --- Rendering ---
@@ -773,7 +754,7 @@ void cvgl_lua_MainProcess::draw()
   }
 
   m_gui.beginFrame();
-  m_gui.drawInspector(m_unified_bundle_front);
+  m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.render();
 
   context.drawAndPoll();
@@ -788,8 +769,8 @@ void cvgl_lua_MainProcess::updateGeometryStaleness()
 
   auto cueStartTime = m_show_runner->getCueStartTime();
   auto epochTime = std::chrono::time_point<std::chrono::system_clock>{};
-  m_geometry_is_stale = (m_analysis_results_front.data.frame_time == epochTime ||
-                         m_analysis_results_front.data.frame_time < cueStartTime);
+  m_geometry_is_stale = (m_analysis_results.front().data.frame_time == epochTime ||
+                         m_analysis_results.front().data.frame_time < cueStartTime);
 }
 
 // Moves what the camera and analysis threads produced into the front buffers the GL thread
@@ -798,19 +779,8 @@ void cvgl_lua_MainProcess::takeNewFrame()
 {
   cvglCV::swapFrameBuffers(); // takes m_frame_lock itself
 
-  if (m_new_analysis_ready_to_swap.exchange(false))
-  {
-    std::unique_lock<std::mutex> lock(m_analysis_lock);
-    std::swap(m_analysis_results_front, m_analysis_results_back);
-  }
-
-  // The bundle the inspector displays.
-  if (m_new_bundle_ready_to_swap.exchange(false))
-  {
-    std::unique_lock<std::mutex> lock(m_bundle_lock);
-    using std::swap;
-    swap(m_unified_bundle_front, m_unified_bundle_back);
-  }
+  m_analysis_results.takeLatest();
+  m_inspector_bundle.takeLatest();
 
   if (m_geometry_is_stale)
   {
@@ -819,7 +789,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
   }
   else
   {
-    m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
+    m_scene->updateFromAnalysis(m_analysis_results.front(), m_resize);
   }
 
   m_scene->applyLuaGeometry();

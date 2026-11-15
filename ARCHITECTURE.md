@@ -158,9 +158,10 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
     *   **Scope:** Swapping `m_frame_back` to `m_frame_front`.
     *   **Purpose:** Ensures the GUI always displays a complete, tearing-free image.
 
-3.  **`m_analysis_lock` (Result Sync):**
-    *   **Scope:** `processMapping` / `processGeometry`
-    *   **Purpose:** Protects the `AnalysisData` structure when results return from the worker thread.
+3.  **`SwapBuffer` (Result Sync):**
+    *   **Scope:** `processGeometry` / `processMapping` publish; `takeNewFrame` takes.
+    *   **Mechanism:** `SwapBuffer<T>` (`include/SwapBuffer.hpp`): a front and a back value, a mutex held only for the move or swap, and a "ready" flag. `m_analysis_results` carries the geometry, `m_inspector_bundle` the bundle the inspector shows.
+    *   **Purpose:** Hands the worker thread's results to the GL thread, which reads the front value without a lock.
 
 ### c. Performance: The "Zero-Copy" Move
 To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) wherever possible.

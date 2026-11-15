@@ -491,8 +491,8 @@ what matters most when making changes:
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks:
 `m_cv_lock` (try_to_lock gatekeeper — only one camera's frame processed at a time, others
-dropped), `m_frame_lock` (front/back buffer swap for tear-free display), `m_analysis_lock`
-(protects `AnalysisData` when a worker thread's result comes back). Buffers are `std::move`d into
+dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
+(`include/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Buffers are `std::move`d into
 the worker (zero-copy) except in `ProcessorDifference`, which needs the previous frame's data and
 so explicitly `clone()`s — don't "optimize" that clone away without understanding why it's there.
 

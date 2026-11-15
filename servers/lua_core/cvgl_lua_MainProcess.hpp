@@ -10,6 +10,7 @@
 #include "CueRunner.h"
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
+#include "SwapBuffer.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
@@ -95,15 +96,9 @@ private:
 
   std::atomic<bool> m_has_received_first_frame = {false};
 
-  AnalysisResults m_analysis_results_front; // For GL thread (Geometry)
-  AnalysisResults m_analysis_results_back;  // For Analysis thread (Geometry)
-  std::mutex m_analysis_lock;               // Dedicated mutex for the analysis results buffers.
-  std::atomic<bool> m_new_analysis_ready_to_swap = {false};
-
-  MapOSC m_unified_bundle_front; // For GL thread
-  MapOSC m_unified_bundle_back;  // For Analysis thread
-  std::mutex m_bundle_lock;      // Dedicated mutex for the bundle
-  std::atomic<bool> m_new_bundle_ready_to_swap = {false};
+  // Written by the analysis threads, taken by the GL thread once per draw (takeNewFrame).
+  SwapBuffer<AnalysisResults> m_analysis_results; // contour geometry for the scene
+  SwapBuffer<MapOSC> m_inspector_bundle;          // analysis data + Lua output, for the inspector
 
   // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> getParameters() override;

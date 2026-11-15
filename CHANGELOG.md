@@ -8,6 +8,24 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `SwapBuffer<T>` replaces two hand-rolled front/back hand-offs
+
+Engine-internal, no intended behavior change. `cvgl_lua_MainProcess` carried the same four
+members twice (front value, back value, mutex, atomic "ready" flag), once for the analysis
+results and once for the bundle the inspector shows, with the lock/move/flag sequence written out
+at each of the five places that touched them.
+
+- New `include/SwapBuffer.hpp`: `publish(value)` from the producer thread, `takeLatest()` once
+  per frame on the consumer thread, `front()` to read. The header comment states which thread
+  may call what.
+- `m_analysis_results` (`SwapBuffer<AnalysisResults>`) and `m_inspector_bundle`
+  (`SwapBuffer<MapOSC>`, was `m_unified_bundle_front`/`_back`) replace the eight members;
+  `m_analysis_lock` and `m_bundle_lock` are gone.
+- Not converted: `cvglCV`'s display-frame pair (`m_frame_front`/`m_frame_back`). Its back buffer
+  is written in place by the camera thread under `m_frame_lock`, which is a different shape.
+
+---
+
 ## 2026-11-15 — `cvgl_lua_MainProcess::init` and `draw` read as a list of steps
 
 Engine-internal, no intended behavior change. The two longest functions of the app class are now
