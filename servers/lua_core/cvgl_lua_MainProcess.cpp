@@ -39,29 +39,63 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 {
   m_project_root = projectRoot;
 
-  // 1. Load Configuration
   AppConfig appConfig;
   if (!ConfigLoader::load(configPath, projectRoot, appConfig))
   {
     return false;
   }
 
-  // 2. Apply Config
   m_osc_send_ip = appConfig.osc_send_ip;
   m_osc_send_port = appConfig.osc_send_port;
   m_scsynth_ip = appConfig.scsynth_ip;
   m_scsynth_port = appConfig.scsynth_port;
   m_shader_dir_path = appConfig.shader_dir_path;
 
-  // Initialize UDP with the primary/general destination
+  // The order of these steps matters; each one says what it needs from the ones before it.
+  openSockets(appConfig);
+  connectSuperCollider(appConfig);
+  createCueRunner(appConfig);
+  startCamerasAndWindow(appConfig);
+
+  m_scene = std::make_unique<cvglScene>();
+  if (!m_scene->init(m_shader_dir_path))
+    return false;
+
+  initGui(appConfig);
+  initMainParamHandlers();
+
+  // Only now start reading. The socket has been bound since openSockets, so anything that
+  // arrived during setup was buffered by the kernel and nothing is lost by listening late.
+  //
+  // receivedBundle -> setMainParams does an unguarded lookup in m_params, which
+  // initMainParamHandlers is still inserting into (and rehashing) until the line above.
+  // Starting the reader earlier is a data race that crashes in unordered_map::find -- rare
+  // until scsynth was actually registered for /notify, which made it reply during setup.
+  //
+  // m_params is build-once-then-read-only, so no lock is needed as long as this ordering
+  // holds. Do not move this call earlier.
+  cvglUDPServer::start();
+
+  return true;
+}
+
+// Binds the receive socket and opens both send sockets. Does not start the receive loop;
+// init() does that last.
+void cvgl_lua_MainProcess::openSockets(const AppConfig &appConfig)
+{
+  // The primary/general destination (sclang).
   cvglUDPServer::init(appConfig.osc_receive_port, m_osc_send_port, m_osc_send_ip);
 
   // scsynth is a different destination from the general send socket, and it
   // carries the bulk of the traffic, so give it its own persistent connected
   // socket rather than building one per message.
   cvglUDPServer::openSCSendSocket(m_scsynth_ip, m_scsynth_port);
+}
 
-  // Inject UDP server dependency into SC Manager.
+// Needs the sockets open. Must run before the cue runner: the default cue's init() spawns
+// synths into the voice group this clears.
+void cvgl_lua_MainProcess::connectSuperCollider(const AppConfig &appConfig)
+{
   // setSCAddress must come first: /notify is addressed to scsynth, which is a
   // different process from the UDP server's general destination (sclang).
   m_sc_manager.setUDP(this);
@@ -69,25 +103,24 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_sc_manager.setVoiceGroup(appConfig.sc_voice_group);
   m_sc_manager.init(); // Sync state with scsynth on startup
 
-  // Clears the voice group (and registers for /notify) before anything can
-  // spawn into it. The default cue's init() runs further down and spawns
-  // synths, so this cannot wait until after it.
+  // Clears the voice group and registers for /notify.
   m_sc_manager.reset();
+}
 
-  // Prepare MIDI devices list
+// Creates the cue runner, loads its MIDI and keyboard maps, and starts the default cue.
+void cvgl_lua_MainProcess::createCueRunner(const AppConfig &appConfig)
+{
   std::vector<std::string> devices;
   for (const auto &[dev, path] : appConfig.midi_mappings)
   {
     devices.push_back(dev);
   }
 
-  // 3. Create Show Runner
   m_show_runner = std::make_unique<CueRunner>(
       &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
-      0, // Pass 0 to avoid starting the cue before sender is ready
+      0, // No start cue here: it is started below, once the OSC sender is wired.
       appConfig.clock_rate, devices);
 
-  // Load mappings
   for (const auto &[dev, path] : appConfig.midi_mappings)
   {
     std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
@@ -100,31 +133,26 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     m_show_runner->loadKeyboardMap(appConfig.keyboard_map_path);
   }
 
-  // Wire up OSC sender
-  m_show_runner->setOSCSender(
-      [this](MapOSC &bundle)
-      {
-        // Centralized OSC processing for event-driven sources (MIDI, OSC, Timer)
-        this->sendOSCBundle(bundle);
-      });
+  // What a cue outputs on a MIDI, OSC or timer tick leaves through here.
+  m_show_runner->setOSCSender([this](MapOSC &bundle) { this->sendOSCBundle(bundle); });
 
-  // 3.5 Trigger default cue manually now that the sender is wired
   if (appConfig.default_cue > 0)
   {
     MapOSC startCue;
     startCue.addMessage("/cue", appConfig.default_cue);
     m_show_runner->oscToLua(startCue);
   }
+}
 
-  // 4. Setup Cameras
-  if (!CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers))
-  {
-    // warning? factory handles it.
-  }
+// Creates the cameras, sizes the window to the first one found (1280x720 with none), and
+// starts them. A camera's id is its index in the config, which is what /use/camera takes.
+void cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
+{
+  // A camera that fails to open is reported by the factory and left without a device.
+  CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers);
 
-  // Register callbacks and setup window
   bool window_is_setup = false;
-  int id_counter = 0; // << this is the camera id used in the /use/camera OSC message
+  int id_counter = 0;
   for (auto &cam : m_camera_providers)
   {
     if (cam && cam->hasCamera())
@@ -148,66 +176,34 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   {
     std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
     context.setupWindow(1280, 720);
-    window_is_setup = true;
     installInputCallbacks();
   }
+}
 
-  m_scene = std::make_unique<cvglScene>();
-  if (!m_scene->init(m_shader_dir_path))
-    return false;
-
-  // NOTE: the UDP receive loop is deliberately NOT started here -- see the end
-  // of this function. The socket is already bound (cvglUDPServer::init above),
-  // so anything arriving during setup is buffered by the kernel and read once
-  // the loop starts. Nothing is lost by listening late.
-
+// Needs the window. Must run on the main thread.
+void cvgl_lua_MainProcess::initGui(const AppConfig &appConfig)
+{
   m_gui.init(context.getWindow());
-
-  m_gui.init(context.getWindow());
-
-  // Populate Config Info for GUI
   m_gui.setConfig(appConfig);
-
-  // Register GUI Controllables (Must be done in Main Thread)
   m_gui.setCV(this);
 
-  // Custom GUI Camera List
-  // Sync Camera Status to GUI (Send only runtime info, GUI handles names)
+  // Runtime status only; the GUI takes the camera names from the config.
   std::vector<cvglGUI::CameraRuntimeParams> camStatuses;
   for (size_t i = 0; i < m_camera_providers.size(); ++i)
   {
     cvglGUI::CameraRuntimeParams st;
     st.id = (int)i;
 
-    bool hasProvidor = (m_camera_providers[i] != nullptr);
-    if (hasProvidor)
+    if (const auto &cam = m_camera_providers[i])
     {
-      st.found = m_camera_providers[i]->hasCamera();
-      st.width = m_camera_providers[i]->getWidth();
-      st.height = m_camera_providers[i]->getHeight();
+      st.found = cam->hasCamera();
+      st.width = cam->getWidth();
+      st.height = cam->getHeight();
       st.active = st.found;
-    }
-    else
-    {
-      st.found = false;
     }
     camStatuses.push_back(st);
   }
   m_gui.updateCameraStatus(camStatuses);
-
-  initMainParamHandlers();
-
-  // Only now start reading. receivedBundle -> setMainParams does an unguarded
-  // lookup in m_params, which initMainParamHandlers is still inserting
-  // into (and rehashing) until the line above. Starting the reader earlier is a
-  // data race that crashes in unordered_map::find -- rare until scsynth was
-  // actually registered for /notify, which made it reply during setup.
-  //
-  // m_params is build-once-then-read-only, so no lock is needed as long
-  // as this ordering holds. Do not move this call earlier.
-  cvglUDPServer::start();
-
-  return true;
 }
 
 // --- Parameter & State Management ---
@@ -728,84 +724,34 @@ void cvgl_lua_MainProcess::draw()
 {
   if (m_camera_providers.empty())
   {
-    // Headless/Dummy mode: Trigger mapping loop manually
-    // Create a dummy AnalysisData
-    auto dummyData = std::make_shared<AnalysisData>();
-    // Call processMapping with the data
-    processMapping(*dummyData);
+    // No camera means no analysis thread to call processMapping, so the cue's "frame" tick is
+    // driven from here with empty analysis data.
+    AnalysisData emptyData;
+    processMapping(emptyData);
   }
 
   if (!m_has_received_first_frame.load())
   {
-    if (!m_new_frame.load() && !m_camera_providers.empty())
-    { // Check providers to avoid blocking in headless
+    const bool stillWaiting = !m_new_frame.load() && !m_camera_providers.empty();
+    if (stillWaiting)
+    {
       context.bindDefaultFramebuffer();
       context.clear();
       context.drawAndPoll(); // Just clear, swap, and wait for VSync.
       return;
     }
-    else
-    {
-      // The first frame has arrived! Transition to the main rendering state.
-      m_has_received_first_frame = true;
-    }
+    m_has_received_first_frame = true;
   }
 
-  // CHECK STALENESS ON EVERY DRAW CALL, not just when there's a new frame.
-  // This prevents flash on draw calls that happen between frame arrivals.
-  if (m_show_runner)
-  {
-    auto cueStartTime = m_show_runner->getCueStartTime();
-    auto epochTime = std::chrono::time_point<std::chrono::system_clock>{};
-    m_geometry_is_stale = (m_analysis_results_front.data.frame_time == epochTime ||
-                           m_analysis_results_front.data.frame_time < cueStartTime);
-  }
+  // Checked on every draw, not only when a frame arrives, so a draw between two frames cannot
+  // flash the previous cue's geometry.
+  updateGeometryStaleness();
 
   if (m_new_frame.exchange(false))
-  {
-    // 1. Swap video frame buffer (already correctly locked).
-    {
-      std::unique_lock<std::mutex> lock(m_gl_lock);
-      cvglCV::swapFrameBuffers();
-    }
+    takeNewFrame();
 
-    // 2. Swap analysis results buffer (now correctly locked).
-    if (m_new_analysis_ready_to_swap.exchange(false))
-    {
-      // Lock ONLY for the duration of the swap operation.
-      std::unique_lock<std::mutex> lock(m_analysis_lock);
-      std::swap(m_analysis_results_front, m_analysis_results_back);
-    }
-
-    // 2b. Swap OSC Bundle for GUI (Consumer)
-    if (m_new_bundle_ready_to_swap.exchange(false))
-    {
-      std::unique_lock<std::mutex> lock(m_bundle_lock);
-      // std::swap is explicit for MapOSC if we want, or just assignment if swap not specialized?
-      // MapOSC has unordered_map member, default std::swap should move the map efficiently.
-      using std::swap;
-      swap(m_unified_bundle_front, m_unified_bundle_back);
-    }
-
-    // 3. Update geometry based on staleness (already checked above)
-    if (m_geometry_is_stale)
-    {
-      // Clear stale geometry - don't render old analysis with new cue settings
-      m_scene->clearDynamic();
-      m_scene->uploadAllDynamic();
-    }
-    else
-    {
-      m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
-    }
-
-    // Apply any pending Lua-driven geometry updates
-    m_scene->applyLuaGeometry();
-  }
-
-  // --- ALWAYS RENDER A FRAME ---
-  // This part now runs every single loop, ensuring a smooth display
-  // even if the camera stutters. It uses the last-known good data.
+  // From here on a frame is rendered every loop from the last good data, so the display stays
+  // smooth when the camera stutters.
 
   if (!context.isActive())
   {
@@ -814,81 +760,103 @@ void cvgl_lua_MainProcess::draw()
     return;
   }
 
-  // NOTE: m_scene check moved inside generic render block below to prevent skipping GUI
-
   context.bindDefaultFramebuffer();
   context.clear();
 
-  if (m_draw_black)
-  {
-    // Skip scene rendering, but continue to GUI
-  }
-  else if (m_scene)
+  // m_draw_black skips the scene only; the GUI below is always drawn.
+  if (!m_draw_black && m_scene)
   {
     if (m_draw_frame)
-    {
-      // --- NO LOCK NEEDED FOR TEXTURE UPDATE ---
-      // We are reading from the front buffer, which is now local to this thread.
-      const cv::UMat &display_frame = cvglCV::getDisplayFrame();
-      if (!display_frame.empty())
-      {
-        // static int draw_count = 0;
-        // if(draw_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Uploading Texture " <<
-        // display_frame.size() << std::endl;
-        m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
-      }
-      else
-      {
-        // static int empty_count = 0;
-        // if(empty_count++ % 60 == 0) std::cout << "[DEBUG] Draw: Display Frame Empty!" <<
-        // std::endl;
-      }
+      uploadFrameTextures();
 
-      // Handle mask texture based on geometry freshness
-      if (!m_geometry_is_stale)
-      {
-        // Geometry is fresh - re-enable mask if we disabled it due to staleness
-        if (m_mask_disabled_for_staleness)
-        {
-          m_scene->setEnabled(cvglScene::object::Mask, true);
-          m_mask_disabled_for_staleness = false;
-        }
-
-        // Update mask texture if mask is enabled
-        if (m_scene->isMaskEnabled())
-        {
-          cv::UMat mask_frame_local;
-          cvglCV::getMaskFrame(mask_frame_local);
-          if (!mask_frame_local.empty())
-          {
-            m_scene->setTexture(cvglScene::object::Mask, mask_frame_local.getMat(cv::ACCESS_READ));
-          }
-        }
-      }
-      else
-      {
-        // Geometry is stale - temporarily disable mask to prevent flash
-        if (m_scene->isMaskEnabled())
-        {
-          m_scene->setEnabled(cvglScene::object::Mask, false);
-          m_mask_disabled_for_staleness = true;
-        }
-      }
-    }
-
-    if (m_scene)
-    {
-      m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
-    }
-
-  } // End of !m_draw_black
+    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+  }
 
   m_gui.beginFrame();
   m_gui.drawInspector(m_unified_bundle_front);
   m_gui.render();
 
   context.drawAndPoll();
-  // m_new_frame = false;
+}
+
+// Analysis older than the current cue (or never produced) must not be drawn with the new cue's
+// settings.
+void cvgl_lua_MainProcess::updateGeometryStaleness()
+{
+  if (!m_show_runner)
+    return;
+
+  auto cueStartTime = m_show_runner->getCueStartTime();
+  auto epochTime = std::chrono::time_point<std::chrono::system_clock>{};
+  m_geometry_is_stale = (m_analysis_results_front.data.frame_time == epochTime ||
+                         m_analysis_results_front.data.frame_time < cueStartTime);
+}
+
+// Moves what the camera and analysis threads produced into the front buffers the GL thread
+// reads, then rebuilds the scene geometry from it.
+void cvgl_lua_MainProcess::takeNewFrame()
+{
+  cvglCV::swapFrameBuffers(); // takes m_frame_lock itself
+
+  if (m_new_analysis_ready_to_swap.exchange(false))
+  {
+    std::unique_lock<std::mutex> lock(m_analysis_lock);
+    std::swap(m_analysis_results_front, m_analysis_results_back);
+  }
+
+  // The bundle the inspector displays.
+  if (m_new_bundle_ready_to_swap.exchange(false))
+  {
+    std::unique_lock<std::mutex> lock(m_bundle_lock);
+    using std::swap;
+    swap(m_unified_bundle_front, m_unified_bundle_back);
+  }
+
+  if (m_geometry_is_stale)
+  {
+    m_scene->clearDynamic();
+    m_scene->uploadAllDynamic();
+  }
+  else
+  {
+    m_scene->updateFromAnalysis(m_analysis_results_front, m_resize);
+  }
+
+  m_scene->applyLuaGeometry();
+}
+
+// Uploads the camera frame and, while the geometry is fresh, the mask. No lock: the display
+// frame is the front buffer, which only the GL thread touches.
+void cvgl_lua_MainProcess::uploadFrameTextures()
+{
+  const cv::UMat &display_frame = cvglCV::getDisplayFrame();
+  if (!display_frame.empty())
+    m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
+
+  if (m_geometry_is_stale)
+  {
+    // Hide the mask until fresh geometry arrives, to prevent a flash of the old one.
+    if (m_scene->isMaskEnabled())
+    {
+      m_scene->setEnabled(cvglScene::object::Mask, false);
+      m_mask_disabled_for_staleness = true;
+    }
+    return;
+  }
+
+  if (m_mask_disabled_for_staleness)
+  {
+    m_scene->setEnabled(cvglScene::object::Mask, true);
+    m_mask_disabled_for_staleness = false;
+  }
+
+  if (m_scene->isMaskEnabled())
+  {
+    cv::UMat mask_frame_local;
+    cvglCV::getMaskFrame(mask_frame_local);
+    if (!mask_frame_local.empty())
+      m_scene->setTexture(cvglScene::object::Mask, mask_frame_local.getMat(cv::ACCESS_READ));
+  }
 }
 
 // --- Input Handling ---

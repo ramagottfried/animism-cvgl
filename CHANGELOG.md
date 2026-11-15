@@ -8,6 +8,22 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `cvgl_lua_MainProcess::init` and `draw` read as a list of steps
+
+Engine-internal, no intended behavior change. The two longest functions of the app class are now
+short bodies that call named steps, with the code moved rather than rewritten.
+
+- `init()` (177 lines) calls `openSockets`, `connectSuperCollider`, `createCueRunner`,
+  `startCamerasAndWindow`, `initGui`, then `initMainParamHandlers` and `cvglUDPServer::start()`.
+  Each step's comment says what it needs from the ones before it.
+- `draw()` (192 lines) calls `updateGeometryStaleness`, `takeNewFrame` (buffer swaps and scene
+  geometry) and `uploadFrameTextures` (camera frame and mask).
+- Removed along the way: `m_gl_lock`, which was locked at one site on one thread around
+  `cvglCV::swapFrameBuffers()` (that function takes `m_frame_lock` itself); a second
+  `m_gui.init()` call, which the GUI's own guard already ignored; and commented-out debug prints.
+
+---
+
 ## 2026-11-15 — `lua_core` and `lua_cli` print which build they are
 
 The first line either app prints is now

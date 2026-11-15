@@ -42,8 +42,18 @@ public:
   cvglContext context;
 
 private:
-  // --- Core Lifecycle & Setup Methods ---
+  // --- Setup: the steps of init(), in the order it runs them ---
+  void openSockets(const AppConfig &appConfig);
+  void connectSuperCollider(const AppConfig &appConfig);
+  void createCueRunner(const AppConfig &appConfig);
+  void startCamerasAndWindow(const AppConfig &appConfig);
+  void initGui(const AppConfig &appConfig);
+
+  // --- One pass of the main loop, and its steps ---
   void draw();
+  void updateGeometryStaleness();
+  void takeNewFrame();
+  void uploadFrameTextures();
 
   // --- Input Handling (Event-driven) ---
   void onKey(int key, int scancode, int action, int mods);
@@ -125,7 +135,7 @@ private:
   std::unique_ptr<cvglScene> m_scene;
 
   // --- State & Configuration ---
-  std::mutex m_gl_lock, m_osc_lock, m_cv_lock;
+  std::mutex m_osc_lock, m_cv_lock;
   std::string m_shader_dir_path;
   std::string m_project_root;
 
