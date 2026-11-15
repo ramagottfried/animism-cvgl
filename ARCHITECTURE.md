@@ -68,6 +68,7 @@ The architecture is built on several key software engineering principles:
 * **Key Interactions:**
     * **`createShader()`:** Knows the file paths for its vertex and fragment shaders.
     * **`createAttributes()`:** Knows the structure of the uniform data its shader requires and provides a factory to create it.
+    * **`createMesh()` / `drawMode()`:** The mesh type its vertex layout expects and the primitive it is drawn with. The defaults (`cvglStandardObject`, `GL_TRIANGLES`) suit most shaders; `LineExtrudeShaderSpec` overrides both. `Attributes::setColor()` is the matching hook for a drawable's default color, a no-op for a shader that has none. Between them the scene never branches on a shader's name.
     * **`setupUniforms()`:** This is the most critical method. It knows the exact names and data types of its uniforms. It takes a generic `Attributes*` pointer, safely casts it to its own concrete `Attributes` type, and makes the specific `shader->set...()` calls.
     * **`bindParameters(attributes)`:** Returns the OSC-controllable parameters for one drawable's attribute block (e.g., `color`, `width`), as ordinary `Parameter`s built with the `param::` functions. Addresses are leaf names; the scene adds the drawable's prefix.
 
@@ -260,9 +261,18 @@ This flow describes how a parameter change is processed.
 The architecture is designed to be easily extensible. To add a completely new shader with new controllable parameters, you only need to:
 
 1.  Create a new `MyNewShaderSpec` class in `StandardShaderSpecs.hpp`, inheriting from `ShaderSpec`.
-2.  Implement its `createShader`, `createAttributes`, `setupUniforms`, and `bindParameters` methods.
+2.  Implement its `createShader`, `createAttributes`, `setupUniforms`, and `bindParameters` methods; override `createMesh`/`drawMode` only if it does not draw a standard triangle mesh, and `Attributes::setColor` if it has a color.
 3.  Add it to the `m_shader_specs` map in `cvglScene::defineShaderSpecs`.
-4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`, giving it an OSC prefix if its name is not the address you want.
+4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`, giving it an OSC prefix if its name is not the address you want:
+
+    ```cpp
+    registerDrawable({.name = object::AutoHull,
+                      .shader = LineExtrudeShaderSpec::tag::Name,
+                      .color = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f),
+                      .enabled = true,
+                      .draw_order = 10,
+                      .osc_prefix = "hull"});
+    ```
 
 The rest of the system (`MainProcess`, `Renderer`, OSC handling) will automatically discover and use the new shader without any further modification.
 

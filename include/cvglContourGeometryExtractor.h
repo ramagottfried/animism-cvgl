@@ -1,22 +1,26 @@
 #pragma once
 
-#include "cvglAnalysisData.hpp"
 #include "Drawable.hpp"
-#include "IControllable.hpp"
-#include <unordered_map>
-#include <vector>
+#include "cvglAnalysisData.hpp"
 #include <string>
+#include <unordered_map>
+
+// How convexity defects are drawn. Sizes are in pixels of the analysed image.
+struct DefectStyle
+{
+  float line_width = 1.0f;
+  float dot_radius = 3.0f;
+  float min_depth = 5.0f; // defects shallower than this are not drawn
+};
 
 /**
  * @class cvglContourGeometryExtractor
- * @brief Single-pass geometry extractor for analysis contours, hulls, and defects.
+ * @brief Fills the meshes of the analysis drawables (contours, hulls, min rects, defects) from
+ * one frame's AnalysisData, in a single pass over the contours. A disabled drawable is skipped.
  */
 class cvglContourGeometryExtractor
 {
 public:
-    cvglContourGeometryExtractor() = default;
-    ~cvglContourGeometryExtractor() = default;
-
-    // Build geometry for all enabled analysis features in a single pass.
-    void build(const AnalysisData& data, std::unordered_map<std::string, Drawable>& drawables, float resize_factor, float line_width, float dot_radius, float min_depth);
+  void build(const AnalysisData &data, std::unordered_map<std::string, Drawable> &drawables,
+             float resize_factor, const DefectStyle &defects);
 };

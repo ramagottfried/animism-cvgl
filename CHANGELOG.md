@@ -8,6 +8,42 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — Drawables: registered by one struct, shader choices live in the `ShaderSpec`
+
+Engine-internal, with one visible change:
+
+- **The mask overlay now starts translucent magenta** (`1, 0, 1, 0.8`) instead of opaque white.
+  That default was always written at its registration and silently dropped, because the scene's
+  color setter only knew the solid and line shaders. A cue that enables the mask and wants white
+  must send `/mask/color`.
+- `cvglScene::registerDrawable` takes a `DrawableConfig` in place of eight positional arguments:
+
+  ```cpp
+  // before
+  registerDrawable(object::AutoHull, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
+                   {1.0, 0.0, 1.0, 1.0}, true, false, 10, "hull");
+  // after
+  registerDrawable({.name = object::AutoHull,
+                    .shader = LineExtrudeShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f),
+                    .enabled = true,
+                    .draw_order = 10,
+                    .osc_prefix = "hull"});
+  ```
+
+  The `DrawingStyle` argument is gone: it was stored and never read, and `LINE` only ever meant
+  "uses the line-extrude shader". A drawable naming an unknown shader is now reported at startup.
+- The scene no longer branches on a shader's name. `ShaderSpec::createMesh()` and `drawMode()` say
+  which mesh type and primitive a shader draws with, and `Attributes::setColor()` takes a
+  drawable's default color; only `LineExtrudeShaderSpec` overrides the first two.
+- Removed `cvglScene::setColor` and `cvglScene::setLineWidth`, which nothing called. Color and
+  line width are set as before, through each drawable's parameters (`/hull/color`, `/hull/width`).
+- Draw order: the mask overlay and `auto_contour` were both 5, so which drew on top was left to
+  chance. The mask stays at 5, `auto_contour` is 6 and `textured_contour` moves from 6 to 7, which
+  keeps it above the plain contour as before.
+- `cvglContourGeometryExtractor::build` takes a `DefectStyle` (line width, dot radius, minimum
+  depth) in place of three positional floats.
+
 ## 2026-11-15 — `LuaShowRunner` is now `CueRunner`, with one tick path
 
 Engine-internal; nothing a cue sees is meant to change.

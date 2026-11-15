@@ -4,6 +4,7 @@
 #include "ParameterHelpers.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
+#include "cvglLineObject.h"
 #include <glm/glm.hpp>
 
 /**
@@ -39,6 +40,10 @@ public:
   struct Attributes : public ShaderSpec::Attributes
   {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    void setColor(const glm::vec4 &c) override
+    {
+      color = c;
+    }
   };
 
   const char *getName() const override
@@ -218,6 +223,10 @@ public:
   struct Attributes : public ShaderSpec::Attributes
   {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    void setColor(const glm::vec4 &c) override
+    {
+      color = c;
+    }
     float width = 1.0f;
   };
 
@@ -235,6 +244,17 @@ public:
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
     return std::make_unique<Attributes>();
+  }
+
+  // Lines are extruded into a strip in the vertex shader, from cvglLineObject's layout.
+  std::unique_ptr<cvglObjectBase> createMesh() const override
+  {
+    return std::make_unique<cvglLineObject>();
+  }
+
+  GLenum drawMode() const override
+  {
+    return GL_TRIANGLE_STRIP;
   }
 
   void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
@@ -282,6 +302,10 @@ public:
   struct Attributes : public ShaderSpec::Attributes
   {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    void setColor(const glm::vec4 &c) override
+    {
+      color = c;
+    }
     float invert{0.0f}; // 0.0 = normal, 1.0 = inverted
   };
 

@@ -46,16 +46,10 @@ public:
   std::vector<Parameter> getParameters() override;
 
   // --- Drawable Management ---
-  // osc_prefix is the address prefix of the drawable's parameters; empty means its name.
-  void registerDrawable(const std::string &name, DrawingStyle style, const std::string &shader_name,
-                        const std::vector<float> &default_color = {1, 1, 1, 1},
-                        bool enabled_by_default = false, bool is_static = false,
-                        int draw_order = 0, const std::string &osc_prefix = "");
+  void registerDrawable(const DrawableConfig &config);
 
   // --- Property Setters ---
   void setEnabled(const std::string &name, bool is_enabled);
-  void setColor(const std::string &name, const std::vector<float> &color);
-  void setLineWidth(const std::string &name, float width);
   bool isMaskEnabled() const;  // Query if mask is enabled
 
   void setTexture(const std::string &name, const cv::Mat &mat);
@@ -98,9 +92,7 @@ private:
   cvglContourGeometryExtractor m_geometry_extractor;
 
   // Defect parameters
-  float m_defect_line_width = 1.0f; // in pixels
-  float m_defect_dot_radius = 3.0f; // in pixels
-  float m_defect_min_depth = 5.0f;
+  DefectStyle m_defect;
 
   // Pending Lua geometry state
   std::vector<cv::Point2f> m_lua_shape_points;

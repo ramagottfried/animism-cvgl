@@ -31,30 +31,66 @@ bool cvglScene::init(const std::string &shader_dir_path)
   }
 
   // 5. Register all default drawable objects.
-  registerDrawable(object::Frame, DrawingStyle::FILLED, ScreenShaderSpec::tag::Name, {1, 1, 1, 1},
-                   true, true, 0);
-  registerDrawable(object::TexturedContour, DrawingStyle::FILLED, ScreenShaderSpec::tag::Name,
-                   {1, 1, 1, 1}, false, false, 6);
-  registerDrawable(object::AutoContour, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1., 0.5, 1.0, 0.2}, false, false, 5, "contour");
-  registerDrawable(object::AutoHull, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {1.0, 0.0, 1.0, 1.0}, true, false, 10, "hull");
-  registerDrawable(object::AutoHullFilled, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 0.0, 1.0, 0.3}, true, false, 9, "hull/filled"); // Draw filled hull behind outline (order 9 < 10)
-  registerDrawable(object::AutoMinRect, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.9}, true, false, 11, "minrect");
-  registerDrawable(object::LuaShape, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {1.0, 1.0, 0.0, 1.0}, true, false, 15);
-  registerDrawable(object::LuaBezier, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {0.0, 1.0, 1.0, 1.0}, true, false, 16);
-  registerDrawable(object::DefectLines, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.5}, true, false, 20, "defect/line");
-  registerDrawable(object::DefectDots, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.5}, true, false, 21, "defect/dot");
-
-  // Mask overlay for threshold/canny visualization (textured fullscreen quad)
-  registerDrawable(object::Mask, DrawingStyle::FILLED, MaskOverlayShaderSpec::tag::Name,
-                   {1.0, 0.0, 1.0, 0.8}, false, true, 5); // draw after frame, before contours
+  registerDrawable({.name = object::Frame,
+                    .shader = ScreenShaderSpec::tag::Name,
+                    .enabled = true,
+                    .is_static = true,
+                    .draw_order = 0});
+  // Threshold/canny mask as a fullscreen overlay: after the frame, before the contours.
+  registerDrawable({.name = object::Mask,
+                    .shader = MaskOverlayShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.8f),
+                    .is_static = true,
+                    .draw_order = 5});
+  registerDrawable({.name = object::AutoContour,
+                    .shader = SolidShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 0.5f, 1.0f, 0.2f),
+                    .draw_order = 6,
+                    .osc_prefix = "contour"});
+  registerDrawable({.name = object::TexturedContour,
+                    .shader = ScreenShaderSpec::tag::Name,
+                    .draw_order = 7});
+  // The filled hull draws behind its outline.
+  registerDrawable({.name = object::AutoHullFilled,
+                    .shader = SolidShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.3f),
+                    .enabled = true,
+                    .draw_order = 9,
+                    .osc_prefix = "hull/filled"});
+  registerDrawable({.name = object::AutoHull,
+                    .shader = LineExtrudeShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f),
+                    .enabled = true,
+                    .draw_order = 10,
+                    .osc_prefix = "hull"});
+  registerDrawable({.name = object::AutoMinRect,
+                    .shader = LineExtrudeShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.9f),
+                    .enabled = true,
+                    .draw_order = 11,
+                    .osc_prefix = "minrect"});
+  registerDrawable({.name = object::LuaShape,
+                    .shader = LineExtrudeShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f),
+                    .enabled = true,
+                    .draw_order = 15});
+  registerDrawable({.name = object::LuaBezier,
+                    .shader = LineExtrudeShaderSpec::tag::Name,
+                    .color = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f),
+                    .enabled = true,
+                    .draw_order = 16});
+  registerDrawable({.name = object::DefectLines,
+                    .shader = SolidShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f),
+                    .enabled = true,
+                    .draw_order = 20,
+                    .osc_prefix = "defect/line"});
+  registerDrawable({.name = object::DefectDots,
+                    .shader = SolidShaderSpec::tag::Name,
+                    .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f),
+                    .enabled = true,
+                    .draw_order = 21,
+                    .osc_prefix = "defect/dot"});
 
   // 6. Create geometry for static objects
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
@@ -119,43 +155,30 @@ bool cvglScene::loadShaders(const std::string &shader_dir_path)
   return true;
 }
 
-void cvglScene::registerDrawable(const std::string &name, DrawingStyle style,
-                                 const std::string &shader_name,
-                                 const std::vector<float> &default_color, bool enabled_by_default,
-                                 bool is_static, int draw_order, const std::string &osc_prefix)
+void cvglScene::registerDrawable(const DrawableConfig &config)
 {
-  Drawable &d = m_drawables[name];
-  d.name = name;
-  d.osc_prefix = osc_prefix.empty() ? name : osc_prefix;
-  d.style = style;
-  d.enabled = enabled_by_default;
-  d.is_static = is_static;
-  d.draw_order = draw_order;
-  d.shader_name = shader_name;
-  d.draw_mode = (style == DrawingStyle::LINE) ? GL_LINES : GL_TRIANGLES;
+  Drawable &d = m_drawables[config.name];
+  d.name = config.name;
+  d.osc_prefix = config.osc_prefix.empty() ? config.name : config.osc_prefix;
+  d.enabled = config.enabled;
+  d.is_static = config.is_static;
+  d.draw_order = config.draw_order;
+  d.shader_name = config.shader;
 
-  // Use the spec to create the correct attributes struct
-  if (m_shader_specs.count(shader_name))
+  const auto spec = m_shader_specs.find(config.shader);
+  if (spec == m_shader_specs.end())
   {
-    const auto &spec = m_shader_specs.at(shader_name);
-    d.attributes = spec->createAttributes();
-
-    // Set default color if the attributes struct supports it
-    if (default_color.size() == 4)
-    {
-      // Use the public setColor method to handle this polymorphically but directly.
-      setColor(name, default_color);
-    }
-  }
-
-  if (shader_name == LineExtrudeShaderSpec::tag::Name)
-  {
-    d.mesh = std::make_unique<cvglLineObject>();
-    d.draw_mode = GL_TRIANGLE_STRIP;
+    std::cerr << "[cvglScene] drawable '" << config.name << "' names unknown shader '"
+              << config.shader << "'" << std::endl;
+    d.mesh = std::make_unique<cvglStandardObject>();
   }
   else
   {
-    d.mesh = std::make_unique<cvglStandardObject>();
+    d.attributes = spec->second->createAttributes();
+    d.mesh = spec->second->createMesh();
+    d.draw_mode = spec->second->drawMode();
+    if (config.color)
+      d.attributes->setColor(*config.color);
   }
 
   m_draw_order_dirty = true;
@@ -165,37 +188,6 @@ void cvglScene::setEnabled(const std::string &name, bool is_enabled)
 {
   if (m_drawables.count(name))
     m_drawables[name].enabled = is_enabled;
-}
-
-void cvglScene::setColor(const std::string &name, const std::vector<float> &color)
-{
-  if (m_drawables.count(name) && color.size() == 4)
-  {
-    Drawable &d = m_drawables.at(name);
-    glm::vec4 new_color = {color[0], color[1], color[2], color[3]};
-
-    // Based on the shader name, we know the concrete attribute type.
-    if (d.shader_name == SolidShaderSpec::tag::Name)
-    {
-      static_cast<SolidShaderSpec::Attributes *>(d.attributes.get())->color = new_color;
-    }
-    else if (d.shader_name == LineExtrudeShaderSpec::tag::Name)
-    {
-      static_cast<LineExtrudeShaderSpec::Attributes *>(d.attributes.get())->color = new_color;
-    }
-  }
-}
-
-void cvglScene::setLineWidth(const std::string &name, float width)
-{
-  if (m_drawables.count(name))
-  {
-    Drawable &d = m_drawables.at(name);
-    if (d.shader_name == LineExtrudeShaderSpec::tag::Name)
-    {
-      static_cast<LineExtrudeShaderSpec::Attributes *>(d.attributes.get())->width = width;
-    }
-  }
 }
 
 bool cvglScene::isMaskEnabled() const
@@ -256,7 +248,7 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
   m_cached_half_h = half_h;
   m_cached_resize_factor = resize_factor;
 
-  m_geometry_extractor.build(results.data, m_drawables, resize_factor, m_defect_line_width, m_defect_dot_radius, m_defect_min_depth);
+  m_geometry_extractor.build(results.data, m_drawables, resize_factor, m_defect);
 
   uploadAllDynamic();
 }
@@ -327,11 +319,11 @@ std::vector<Parameter> cvglScene::getParameters()
 
   // Parameters that belong to the scene rather than to one drawable.
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
-                                      m_defect_line_width, 0.f, 10.f));
+                                      m_defect.line_width, 0.f, 10.f));
   final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",
-                                      m_defect_dot_radius, 0.f, 20.f));
+                                      m_defect.dot_radius, 0.f, 20.f));
   final_params.push_back(param::Float("/defect/min_depth", "Minimum depth threshold for defects.",
-                                      m_defect_min_depth, 0.f, 20.f));
+                                      m_defect.min_depth, 0.f, 20.f));
 
   // Lua Drawables
   final_params.push_back(param::Raw(
