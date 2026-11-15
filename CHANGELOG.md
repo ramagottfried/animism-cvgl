@@ -8,6 +8,26 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — cue output with no destination is reported
+
+With `osc.scsynth_port` set, a cue's output goes to scsynth (`/sc/...`) or to the general
+destination (`/sclang/...`, prefix stripped), and anything else was discarded without a word. It
+is still discarded, but `lua_core` and `lua_cli` now print one yellow line per address:
+
+```
+[osc] /max/foo has no destination: not /sc/, not /sclang/, not an engine parameter. Dropped (reported once per address).
+```
+
+Engine parameters a cue sets (`/hull/color`, `/contour/*`, ...) are consumed by `lua_core` itself
+and are not reported. `lua_cli` has no engine parameters, so there a cue's visual parameters are
+reported, once each. Projects without `scsynth_port` are unchanged: the whole bundle goes to the
+general destination.
+
+Routing that output somewhere (Max, a WFS server) is not built. The proposed `config.json` shape
+is recorded in `docs/osc-routing-plan.md` item 1.
+
+---
+
 ## 2026-11-15 — `cvglGUI::drawInspector` reads as a list of steps
 
 Engine-internal, no intended behavior change. The 595-line function is now 26 lines that call

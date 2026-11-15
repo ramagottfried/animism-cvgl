@@ -4,6 +4,8 @@
 
 #include <filesystem>
 #include <iostream>
+#include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -95,7 +97,24 @@ void startDefaultCue(CueRunner &runner, const AppConfig &config)
   runner.oscToLua(startCue);
 }
 
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort)
+// Called from several threads (frame, timer, MIDI), hence the lock.
+static void warnUnroutedOnce(const std::string &addr)
+{
+  static std::mutex lock;
+  static std::unordered_set<std::string> reported;
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    if (!reported.insert(addr).second)
+      return;
+  }
+  std::cerr << "\033[1;33m[osc] " << addr
+            << " has no destination: not /sc/, not /sclang/, not an engine parameter. Dropped "
+               "(reported once per address).\033[0m"
+            << std::endl;
+}
+
+void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort,
+                   const std::function<bool(const std::string &)> &handledLocally)
 {
   if (bundle.getMap().empty())
     return;
@@ -117,6 +136,8 @@ void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle,
   {
     if (addr.rfind(prefix + "/", 0) == 0)
       sclang_bundle[addr.substr(prefix.size())] = val;
+    else if (addr.rfind("/sc/", 0) != 0 && !(handledLocally && handledLocally(addr)))
+      warnUnroutedOnce(addr);
   }
 
   if (!sclang_bundle.getMap().empty())

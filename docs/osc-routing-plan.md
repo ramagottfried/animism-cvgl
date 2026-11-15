@@ -25,7 +25,7 @@ Only `proj/sc-dev` sets `scsynth_port`; every other project leaves it at the `-1
 
 | | item | status |
 |---|---|---|
-| 1 | Dropped general-destination messages when scsynth is configured | **Deferred** — see note; not urgent, but revisit |
+| 1 | Dropped general-destination messages when scsynth is configured | **Warned since 2026-11-15**; routing deferred until a consumer exists — see note |
 | 2 | `/sclang/` rewrite only happens when scsynth is configured | Study |
 | 3 | `/sclang/` keys copied but not erased | Blocks item 1 |
 | 4 | `recvfrom` result stored in `size_t` | Small fix, worth doing |
@@ -61,6 +61,43 @@ destination, and nothing currently listens for it. The addresses with no local h
 **Open question before changing anything:** whether the echo to Max is wanted at all, and in what
 form. Keeping stripped `/x` flowing to Max may well be deliberate — Max may want to see the same
 messages sclang gets. Decide that first; the fix follows from the answer, not the other way round.
+
+**2026-11-15: the drop is now reported, and the routing has a proposed shape.** The answer to the
+question above: the other output would be Max or a WFS server, and nothing uses it today. So
+nothing is routed yet, but the drop is no longer silent. `cue_app::sendCueOutput`
+(`servers/lua_core/CueAppSetup.cpp`, where this code now lives) prints one yellow `[osc]` line per
+address that is not `/sc/`, not `/sclang/` and not an engine parameter. `lua_core` passes a
+predicate over `m_params` so that `/hull/color` and the like, which `setMainParams` consumes
+without removing, are not reported. `lua_cli` has no engine parameters, so a cue's visual
+parameters are reported there, once each.
+
+**Proposed, not agreed: named destinations in `config.json`.** When a Max patch or a WFS server
+becomes a real consumer, replace the hardcoded `/sclang` prefix with a table of destinations, each
+an address prefix mapped to an ip and port, with `/sclang` as one entry among them:
+
+```json
+"osc": {
+  "destinations": {
+    "sclang": { "ip": "127.0.0.1", "port": 57200 },
+    "max":    { "ip": "127.0.0.1", "port": 7400 },
+    "wfs":    { "ip": "192.168.1.20", "port": 58100 }
+  }
+}
+```
+
+A cue would then write `/max/foo` or `/wfs/source/1/xy`, and the prefix would be stripped on the
+way out as `/sclang` is now. To settle when this is designed:
+
+- whether `send_ip` / `send_port` stay as a default destination or go away (the project is
+  pre-release, so going away is allowed);
+- whether an address with no matching prefix is an error, a warning as now, or goes to a default;
+- whether one message may reach several destinations (the "Max sees what sclang gets" case above);
+- one persistent connected socket per destination, for the reason scsynth has its own;
+- items 2 and 3 below fall out of it: the prefix would be honoured whether or not scsynth is
+  configured, and a routed message would be removed from the bundle.
+
+This is a config API change, so it is to be designed with a real consumer in hand, not built ahead
+of one.
 
 ## 2. `/sclang/` rewriting only happens when scsynth is configured
 

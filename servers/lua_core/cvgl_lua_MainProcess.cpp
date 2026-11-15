@@ -577,7 +577,9 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
   // We assume setMainParams is internally thread-safe or its effects are non-critical.
   setMainParams(bundle);
 
-  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port);
+  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port,
+                         [this](const std::string &addr)
+                         { return m_params.handlers(addr) != nullptr; });
 }
 
 void cvgl_lua_MainProcess::processMapping(AnalysisData data)

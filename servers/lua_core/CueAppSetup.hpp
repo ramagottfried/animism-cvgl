@@ -55,8 +55,10 @@ void startDefaultCue(CueRunner &runner, const AppConfig &config);
 
 // Sends a cue's output. With a scsynth port configured, the /sc/ messages go to scsynth
 // (removed from `bundle` on the way) and the /sclang/ messages go to the general destination
-// with that prefix stripped; anything else is not sent. With no scsynth port, the whole bundle
-// goes to the general destination.
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort);
+// with that prefix stripped; anything else is not sent, and is reported once per address unless
+// `handledLocally` says the app itself consumed it (an engine parameter). With no scsynth port,
+// the whole bundle goes to the general destination.
+void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort,
+                   const std::function<bool(const std::string &)> &handledLocally = {});
 
 } // namespace cue_app
