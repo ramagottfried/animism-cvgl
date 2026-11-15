@@ -759,222 +759,231 @@ int SuperColliderManager::allocBuffer(int ownerNodeID)
 
 void SuperColliderManager::processInputBundle(const MapOSC &bundle)
 {
-  // bundle.print(); // Debug removed
+  using Handler = void (SuperColliderManager::*)(const OSCAtomVector &);
+  static constexpr std::pair<const char *, Handler> handlers[] = {
+      {"/sc/reset", &SuperColliderManager::onServerReset},
+      {"/sc/groups", &SuperColliderManager::onGroupList},
+      {"/sc/chainBusPool", &SuperColliderManager::onChainBusPool},
+      {"/n_end", &SuperColliderManager::onNodeEndMessage},
+      {"/g_queryTree.reply", &SuperColliderManager::onQueryTreeReply},
+      {"/fail", &SuperColliderManager::onServerFail},
+      {"/sampleMap", &SuperColliderManager::onSampleMap},
+      {"/envBufMap", &SuperColliderManager::onEnvBufMap},
+  };
+
+  const auto &messages = bundle.getMap();
+  for (const auto &[address, handler] : handlers)
+  {
+    auto it = messages.find(address);
+    if (it != messages.end())
+      (this->*handler)(it->second);
+  }
+}
 
   // Handle SC server reset notification
-  if (bundle.addressExists("/sc/reset"))
+void SuperColliderManager::onServerReset(const OSCAtomVector &args)
+{
+  // The boot script sends its sclang port, then every group the app may
+  // empty. Taking the list from here rather than from config.json is the
+  // point: the boot script ASSIGNS those IDs, so a number mirrored on this
+  // side is a number that must match and will therefore eventually not.
+  // config.json's osc.voice_group survives only as what we start with, and
+  // gets corrected the moment the server says otherwise -- the same shape as
+  // /getBuffers re-sending when the app started second.
+  std::vector<int> groups;
+  for (size_t i = 1; i < args.size(); ++i)
   {
-    // The boot script sends its sclang port, then every group the app may
-    // empty. Taking the list from here rather than from config.json is the
-    // point: the boot script ASSIGNS those IDs, so a number mirrored on this
-    // side is a number that must match and will therefore eventually not.
-    // config.json's osc.voice_group survives only as what we start with, and
-    // gets corrected the moment the server says otherwise -- the same shape as
-    // /getBuffers re-sending when the app started second.
-    const auto &args = bundle.getMap().at("/sc/reset");
-    std::vector<int> groups;
-    for (size_t i = 1; i < args.size(); ++i)
-    {
-      if (args[i].typetag() == 'i')
-        groups.push_back(args[i].getInt());
-    }
-    if (!groups.empty())
-    {
-      setClearGroups(groups);
-      std::cout << "[SuperColliderManager] /sc/reset: clearable group(s)";
-      for (int g : groups)
-        std::cout << " " << g;
-      std::cout << " (from the boot script)" << std::endl;
-    }
-    reset();
-    // The clear just freed every voice the running cue made; the runner
-    // re-enters the cue once the pools are back (takeCueReloadAfterReset).
-    m_resetPendingNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                               std::chrono::steady_clock::now().time_since_epoch())
-                               .count());
+    if (args[i].typetag() == 'i')
+      groups.push_back(args[i].getInt());
   }
+  if (!groups.empty())
+  {
+    setClearGroups(groups);
+    std::cout << "[SuperColliderManager] /sc/reset: clearable group(s)";
+    for (int g : groups)
+      std::cout << " " << g;
+    std::cout << " (from the boot script)" << std::endl;
+  }
+  reset();
+  // The clear just freed every voice the running cue made; the runner
+  // re-enters the cue once the pools are back (takeCueReloadAfterReset).
+  m_resetPendingNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count());
+}
 
   // Every named group from the boot script's ~groups, as (name, id) pairs --
   // separate from /sc/reset's clearable-groups list because most of these
   // (fx, decode, master) hold persistent nodes reset() must never empty.
   // lib/sc.lua resolves spawn/order's `group` param through this map via
   // sc:groupID(name).
-  if (bundle.addressExists("/sc/groups"))
+void SuperColliderManager::onGroupList(const OSCAtomVector &args)
+{
+  std::unordered_map<std::string, int> groups;
+  for (size_t i = 0; i + 1 < args.size(); i += 2)
   {
-    const auto &args = bundle.getMap().at("/sc/groups");
-    std::unordered_map<std::string, int> groups;
-    for (size_t i = 0; i + 1 < args.size(); i += 2)
-    {
-      if (args[i].typetag() == 's' && args[i + 1].typetag() == 'i')
-        groups[args[i].get<std::string>()] = args[i + 1].getInt();
-    }
-    if (!groups.empty())
-    {
-      setGroupIDs(groups);
-      std::cout << "[SuperColliderManager] /sc/groups: " << groups.size()
-                << " named group(s) from the boot script" << std::endl;
-    }
+    if (args[i].typetag() == 's' && args[i + 1].typetag() == 'i')
+      groups[args[i].get<std::string>()] = args[i + 1].getInt();
   }
+  if (!groups.empty())
+  {
+    setGroupIDs(groups);
+    std::cout << "[SuperColliderManager] /sc/groups: " << groups.size()
+              << " named group(s) from the boot script" << std::endl;
+  }
+}
 
   // The three numbers the chain-bus allocator is: base, width, count. Derived
   // by the boot script (above everything ~sends claimed) rather than mirrored
   // in config.json, for the same reason /sc/reset carries the group list --
   // a number restated on this side is a number that must match and eventually
   // will not.
-  if (bundle.addressExists("/sc/chainBusPool"))
+void SuperColliderManager::onChainBusPool(const OSCAtomVector &args)
+{
+  if (args.size() >= 3 && args[0].typetag() == 'i' && args[1].typetag() == 'i' &&
+      args[2].typetag() == 'i')
   {
-    const auto &args = bundle.getMap().at("/sc/chainBusPool");
-    if (args.size() >= 3 && args[0].typetag() == 'i' && args[1].typetag() == 'i' &&
-        args[2].typetag() == 'i')
-    {
-      configureChainBusPool(args[0].getInt(), args[1].getInt(), args[2].getInt());
-    }
-    else
-    {
-      std::cerr << "[SuperColliderManager] /sc/chainBusPool: expected 3 integers (base, width, "
-                   "count), got "
-                << args.size() << " argument(s) -- ignoring." << std::endl;
-    }
+    configureChainBusPool(args[0].getInt(), args[1].getInt(), args[2].getInt());
   }
+  else
+  {
+    std::cerr << "[SuperColliderManager] /sc/chainBusPool: expected 3 integers (base, width, "
+                 "count), got "
+              << args.size() << " argument(s) -- ignoring." << std::endl;
+  }
+}
 
   // Inspect input for SuperCollider notifications
-  if (bundle.addressExists("/n_end"))
+void SuperColliderManager::onNodeEndMessage(const OSCAtomVector &args)
+{
+  if (args.size() > 0)
   {
-    const auto &args = bundle.getMap().at("/n_end");
+    int nodeID = 0;
+    char type = args[0].typetag();
 
-    if (args.size() > 0)
+    if (type == 'i' || type == 'h')
+      nodeID = args[0].getInt();
+    else if (type == 'f' || type == 'd')
+      nodeID = (int)args[0].getFloat();
+
+    if (nodeID > 0)
     {
-      int nodeID = 0;
-      char type = args[0].typetag();
-
-      if (type == 'i' || type == 'h')
-        nodeID = args[0].getInt();
-      else if (type == 'f' || type == 'd')
-        nodeID = (int)args[0].getFloat();
-
-      if (nodeID > 0)
+      if (!m_reportedNodeEnd)
       {
-        if (!m_reportedNodeEnd)
-        {
-          m_reportedNodeEnd = true;
-          std::cout << "\033[1;32m[SuperColliderManager] Receiving /n_end from scsynth -- node "
-                       "reclamation is event-driven.\033[0m"
-                    << std::endl;
-        }
-        // Don't lock here! onNodeEnd handles its own locking.
-        onNodeEnd(nodeID);
+        m_reportedNodeEnd = true;
+        std::cout << "\033[1;32m[SuperColliderManager] Receiving /n_end from scsynth -- node "
+                     "reclamation is event-driven.\033[0m"
+                  << std::endl;
       }
+      // Don't lock here! onNodeEnd handles its own locking.
+      onNodeEnd(nodeID);
     }
   }
+}
 
   // Leak sweep reply: /g_queryTree.reply flag, then depth-first entries of
   // (nodeID, numChildren); numChildren == -1 is a synth followed by its defName.
   // NOTE: scsynth sends this as ONE UDP packet, so a very large tree can exceed
   // the datagram size limit and never arrive; not engineered around here.
-  if (bundle.addressExists("/g_queryTree.reply"))
+void SuperColliderManager::onQueryTreeReply(const OSCAtomVector &args)
+{
+  auto asInt = [](const auto &a) -> int
   {
-    // A lambda so an early return leaves only the sweep, not the bundle handler.
-    [&]()
+    char t = a.typetag();
+    if (t == 'i' || t == 'h')
+      return a.getInt();
+    if (t == 'f' || t == 'd')
+      return (int)a.getFloat();
+    return 0;
+  };
+
+  // Every group states its child count, so the reply proves its own
+  // completeness: entries seen must equal 1 (the root) plus the sum of those
+  // counts, with nothing left over. A short or malformed tree would be missing
+  // LIVE nodes, and reclaiming those is the very bug this sweep replaced -- so
+  // anything that does not add up reclaims nothing.
+  std::unordered_set<int> live;
+  size_t i = 1;
+  long entries = 0, expected = 1;
+  bool wellFormed = true;
+  while (i + 1 < args.size())
+  {
+    int id = asInt(args[i]);
+    int n = asInt(args[i + 1]);
+    i += 2;
+    entries++;
+    live.insert(id);
+    if (n == -1)
     {
-      const auto &args = bundle.getMap().at("/g_queryTree.reply");
-      auto asInt = [](const auto &a) -> int
+      if (i >= args.size() || args[i].typetag() != 's')
       {
-        char t = a.typetag();
-        if (t == 'i' || t == 'h')
-          return a.getInt();
-        if (t == 'f' || t == 'd')
-          return (int)a.getFloat();
-        return 0;
-      };
-
-      // Every group states its child count, so the reply proves its own
-      // completeness: entries seen must equal 1 (the root) plus the sum of those
-      // counts, with nothing left over. A short or malformed tree would be missing
-      // LIVE nodes, and reclaiming those is the very bug this sweep replaced -- so
-      // anything that does not add up reclaims nothing.
-      std::unordered_set<int> live;
-      size_t i = 1;
-      long entries = 0, expected = 1;
-      bool wellFormed = true;
-      while (i + 1 < args.size())
-      {
-        int id = asInt(args[i]);
-        int n = asInt(args[i + 1]);
-        i += 2;
-        entries++;
-        live.insert(id);
-        if (n == -1)
-        {
-          if (i >= args.size() || args[i].typetag() != 's')
-          {
-            wellFormed = false;
-            break;
-          }
-          i += 1; // defName
-        }
-        else if (n >= 0)
-          expected += n;
-        else
-        {
-          wellFormed = false;
-          break;
-        }
+        wellFormed = false;
+        break;
       }
-      if (!wellFormed || i != args.size() || entries != expected || !live.count(0))
-      {
-        std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: /g_queryTree.reply did not add "
-                     "up ("
-                  << entries << " of " << expected << " nodes), so nothing was reclaimed.\033[0m"
-                  << std::endl;
-        return;
-      }
-
-      struct Leak
-      {
-        int id;
-        std::string type;
-        double age;
-      };
-      std::vector<Leak> leaks;
-      const auto now = std::chrono::steady_clock::now();
-      const int64_t sentNs = m_lastSweepSendNs.load(std::memory_order_relaxed);
-      const auto sentAt = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(sentNs));
-      {
-        std::lock_guard<std::mutex> lock(managerMutex);
-        for (int id = m_minId; id <= m_maxId; id++)
-        {
-          size_t k = id - m_minId;
-          if (!idAllocationMap[k] || live.count(id))
-            continue;
-          // Too young: its /s_new may not have reached the server yet.
-          if (sentAt - m_idAllocTime[k] <= std::chrono::seconds(2))
-            continue;
-          leaks.push_back(
-              {id, m_idType[k], std::chrono::duration<double>(now - m_idAllocTime[k]).count()});
-        }
-      }
-
-      for (const auto &l : leaks)
-        onNodeEnd(l.id);
-
-      if (!leaks.empty())
-      {
-        std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: reclaimed " << leaks.size()
-                  << " IDs the server no longer has -- ";
-        const size_t cap = 10;
-        for (size_t k = 0; k < leaks.size() && k < cap; k++)
-        {
-          if (k)
-            std::cerr << ", ";
-          std::cerr << leaks[k].id << " (" << (leaks[k].type.empty() ? "?" : leaks[k].type) << ", "
-                    << std::fixed << std::setprecision(1) << leaks[k].age << " s)";
-        }
-        if (leaks.size() > cap)
-          std::cerr << ", +" << (leaks.size() - cap) << " more";
-        std::cerr << "\033[0m" << std::endl;
-      }
-    }();
+      i += 1; // defName
+    }
+    else if (n >= 0)
+      expected += n;
+    else
+    {
+      wellFormed = false;
+      break;
+    }
   }
+  if (!wellFormed || i != args.size() || entries != expected || !live.count(0))
+  {
+    std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: /g_queryTree.reply did not add "
+                 "up ("
+              << entries << " of " << expected << " nodes), so nothing was reclaimed.\033[0m"
+              << std::endl;
+    return;
+  }
+
+  struct Leak
+  {
+    int id;
+    std::string type;
+    double age;
+  };
+  std::vector<Leak> leaks;
+  const auto now = std::chrono::steady_clock::now();
+  const int64_t sentNs = m_lastSweepSendNs.load(std::memory_order_relaxed);
+  const auto sentAt = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(sentNs));
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (int id = m_minId; id <= m_maxId; id++)
+    {
+      size_t k = id - m_minId;
+      if (!idAllocationMap[k] || live.count(id))
+        continue;
+      // Too young: its /s_new may not have reached the server yet.
+      if (sentAt - m_idAllocTime[k] <= std::chrono::seconds(2))
+        continue;
+      leaks.push_back(
+          {id, m_idType[k], std::chrono::duration<double>(now - m_idAllocTime[k]).count()});
+    }
+  }
+
+  for (const auto &l : leaks)
+    onNodeEnd(l.id);
+
+  if (!leaks.empty())
+  {
+    std::cerr << "\033[1;33m[SuperColliderManager] leak sweep: reclaimed " << leaks.size()
+              << " IDs the server no longer has -- ";
+    const size_t cap = 10;
+    for (size_t k = 0; k < leaks.size() && k < cap; k++)
+    {
+      if (k)
+        std::cerr << ", ";
+      std::cerr << leaks[k].id << " (" << (leaks[k].type.empty() ? "?" : leaks[k].type) << ", "
+                << std::fixed << std::setprecision(1) << leaks[k].age << " s)";
+    }
+    if (leaks.size() > cap)
+      std::cerr << ", +" << (leaks.size() - cap) << " more";
+    std::cerr << "\033[0m" << std::endl;
+  }
+}
 
   // Reported, never repaired. The app used to answer a failed clear by creating
   // the group itself, at a hardcoded position -- `/g_new 1500 0 1` -- which was
@@ -986,92 +995,75 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
   // So a missing group means every spawn fails, loudly, which is what wants
   // looking at: it is a hand-run m.freeAll or a server that came up without a
   // boot script, and re-running ~bootServer.() is the fix.
-  if (bundle.addressExists("/fail"))
-  {
-    const auto &args = bundle.getMap().at("/fail");
-    std::string cmd =
-        (args.size() > 0 && args[0].typetag() == 's') ? args[0].get<std::string>() : "";
-    std::string why =
-        (args.size() > 1 && args[1].typetag() == 's') ? args[1].get<std::string>() : "";
+void SuperColliderManager::onServerFail(const OSCAtomVector &args)
+{
+  std::string cmd =
+      (args.size() > 0 && args[0].typetag() == 's') ? args[0].get<std::string>() : "";
+  std::string why =
+      (args.size() > 1 && args[1].typetag() == 's') ? args[1].get<std::string>() : "";
 
-    reportSCFailure(cmd, why);
+  reportSCFailure(cmd, why);
+}
+
+void SuperColliderManager::onSampleMap(const OSCAtomVector &args)
+{
+  if (args.size() >= 2)
+  {
+    std::string bufName = args[0].get<std::string>();
+    int bufId = args[1].getInt();
+    std::lock_guard<std::mutex> lock(managerMutex);
+    bufferNameMap[bufName] = bufId;
+
+    // The map is re-sent on every /getBuffers and after SampleManager.add, so
+    // the same bufnum arrives again: insert it once.
+    auto pos = std::lower_bound(bufferIndexMap.begin(), bufferIndexMap.end(), bufId);
+    if (pos == bufferIndexMap.end() || *pos != bufId)
+      bufferIndexMap.insert(pos, bufId);
+
+    // std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID "
+    // << bufId << std::endl;
   }
+}
 
-  if (bundle.addressExists("/n_go"))
+void SuperColliderManager::onEnvBufMap(const OSCAtomVector &args)
+{
+  if (args.size() >= 2)
   {
-    const auto &args = bundle.getMap().at("/n_go");
-    if (args.size() > 0)
+    int index = args[0].getInt();
+    int bufId = args[1].getInt();
+    std::lock_guard<std::mutex> lock(managerMutex);
+
+    // First mapping to arrive means the server is up: re-arm the "not mapped"
+    // warning so a later restart says so again, and confirm it once.
+    if (envBufIdMap.empty())
     {
-      int nodeID = args[0].getInt();
-      // Mark as active? Or just log?
-      // For now, if it's in our dynamic range, we ensure it's marked used.
-      // If it's static (2000), we just ignore it as it's outside our pool.
-      // std::cout << "[SuperColliderManager] /n_go detected for Node " << nodeID << std::endl;
+      m_warnedPoolUnmapped = false;
+      std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool mapping arriving "
+                   "from scsynth.\033[0m"
+                << std::endl;
     }
-  }
 
-  if (bundle.addressExists("/sampleMap"))
-  {
-    const auto &args = bundle.getMap().at("/sampleMap");
-    if (args.size() >= 2)
+    envBufIdMap[index] = bufId;
+
+    // Announce completion once, with what was missed while waiting. Either
+    // boot order lands here: the server pushes the map when it boots, and
+    // /getBuffers makes it re-send if the app started second.
+    if (!m_poolMappingReported && static_cast<int>(envBufIdMap.size()) >= m_poolSize)
     {
-      std::string bufName = args[0].get<std::string>();
-      int bufId = args[1].getInt();
-      std::lock_guard<std::mutex> lock(managerMutex);
-      bufferNameMap[bufName] = bufId;
-
-      // The map is re-sent on every /getBuffers and after SampleManager.add, so
-      // the same bufnum arrives again: insert it once.
-      auto pos = std::lower_bound(bufferIndexMap.begin(), bufferIndexMap.end(), bufId);
-      if (pos == bufferIndexMap.end() || *pos != bufId)
-        bufferIndexMap.insert(pos, bufId);
-
-      // std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID "
-      // << bufId << std::endl;
-    }
-  }
-
-  if (bundle.addressExists("/envBufMap"))
-  {
-    const auto &args = bundle.getMap().at("/envBufMap");
-    if (args.size() >= 2)
-    {
-      int index = args[0].getInt();
-      int bufId = args[1].getInt();
-      std::lock_guard<std::mutex> lock(managerMutex);
-
-      // First mapping to arrive means the server is up: re-arm the "not mapped"
-      // warning so a later restart says so again, and confirm it once.
-      if (envBufIdMap.empty())
+      m_poolMappingReported = true;
+      std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool ready: "
+                << envBufIdMap.size() << " slots mapped";
+      if (m_droppedBufferArgs > 0)
       {
-        m_warnedPoolUnmapped = false;
-        std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool mapping arriving "
-                     "from scsynth.\033[0m"
-                  << std::endl;
+        std::cout << " (" << m_droppedBufferArgs
+                  << " buffer args were dropped while waiting for the server)";
       }
-
-      envBufIdMap[index] = bufId;
-
-      // Announce completion once, with what was missed while waiting. Either
-      // boot order lands here: the server pushes the map when it boots, and
-      // /getBuffers makes it re-send if the app started second.
-      if (!m_poolMappingReported && static_cast<int>(envBufIdMap.size()) >= m_poolSize)
-      {
-        m_poolMappingReported = true;
-        std::cout << "\033[1;32m[SuperColliderManager] Envelope buffer pool ready: "
-                  << envBufIdMap.size() << " slots mapped";
-        if (m_droppedBufferArgs > 0)
-        {
-          std::cout << " (" << m_droppedBufferArgs
-                    << " buffer args were dropped while waiting for the server)";
-        }
-        std::cout << ".\033[0m" << std::endl;
-        m_droppedBufferArgs = 0;
-      }
-
-      // std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum "
-      // << bufId << std::endl;
+      std::cout << ".\033[0m" << std::endl;
+      m_droppedBufferArgs = 0;
     }
+
+    // std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum "
+    // << bufId << std::endl;
   }
 }
 

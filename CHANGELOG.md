@@ -8,6 +8,19 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `SuperColliderManager::processInputBundle`: one handler per address
+
+Engine-internal, no behavior change. The 300-line function of consecutive
+`if (bundle.addressExists(...))` blocks is now a table of address -> member function, run in the
+same order as before, with each block moved unchanged into its handler: `onServerReset`
+(`/sc/reset`), `onGroupList` (`/sc/groups`), `onChainBusPool`, `onNodeEndMessage` (`/n_end`, which
+calls `onNodeEnd`), `onQueryTreeReply`, `onServerFail` (`/fail`), `onSampleMap`, `onEnvBufMap`.
+Handling a new message from scsynth or the boot script is one handler plus one table row. The
+`/n_go` block is gone: it read a node ID and did nothing with it. `/n_go` is still stripped before
+a bundle reaches a cue.
+
+---
+
 ## 2026-11-15 — CV processors: one `analyzeAsync`, in the base class
 
 Engine-internal, no behavior change. Each of the eight processors carried its own copy of

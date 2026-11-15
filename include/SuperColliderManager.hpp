@@ -24,6 +24,16 @@
 class SuperColliderManager
 {
 private:
+  // One handler per address scsynth or the boot script sends; see processInputBundle.
+  void onServerReset(const OSCAtomVector &args);
+  void onGroupList(const OSCAtomVector &args);
+  void onChainBusPool(const OSCAtomVector &args);
+  void onNodeEndMessage(const OSCAtomVector &args);
+  void onQueryTreeReply(const OSCAtomVector &args);
+  void onServerFail(const OSCAtomVector &args);
+  void onSampleMap(const OSCAtomVector &args);
+  void onEnvBufMap(const OSCAtomVector &args);
+
   // Partitioned ID range (avoiding conflicts with sclang/scsynth defaults)
   int m_minId = 4000;
   int m_maxId = 10000;
