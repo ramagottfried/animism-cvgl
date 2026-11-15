@@ -84,9 +84,8 @@ Shaders in `src/shaders/` are embedded into a generated `include/EmbeddedShaders
 shader file changes — no manual step needed, but if you add a *new* shader file, re-run `cmake -B build` so the glob picks it up.
 
 New `.cpp` files under `src/` are picked up by `GLOB_RECURSE` but CMake must be re-run
-(`cmake -B build`) to detect them; new CV processors additionally need an explicit
-`list(APPEND CORE_SOURCES ...)` entry in `CMakeLists.txt` (see the block listing
-`src/cv/processors/*.cpp`).
+(`cmake -B build`) to detect them. That covers CV processors too (`src/cv/processors/*.cpp`);
+there is no separate list to add them to.
 
 ## Running
 

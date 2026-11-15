@@ -122,20 +122,15 @@ private:
   std::string m_scsynth_ip = "127.0.0.1";
   int m_scsynth_port = -1;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
-  std::unique_ptr<cvglRenderer> m_renderer; // The renderer now manages everything
   std::unique_ptr<cvglScene> m_scene;
 
   // --- State & Configuration ---
-
-  AnalysisData m_data;
-  cvglProfile m_profile;
   std::mutex m_gl_lock, m_osc_lock, m_cv_lock;
   std::string m_shader_dir_path;
   std::string m_project_root;
 
   // --- Runtime Parameters ---
   std::atomic<bool> m_new_frame = false;
-  bool objects_initialized = false;
 
   std::atomic<int> m_use_camera_id{0};
 
@@ -150,9 +145,6 @@ private:
   float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;
   glm::vec4 m_vignette_xyr_aspect;
   float m_vignette_fadeSize = 0.5f;
-
-  glm::vec2 m_drawRange_y = glm::vec2(0.0f, 1.0f);
-  glm::vec2 m_drawRange_x = glm::vec2(0.0f, 1.0f);
 
   // --- ImGui State ---
   cvglGUI m_gui; // The new GUI manager

@@ -8,6 +8,18 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — Dead code removed; CV processors need no CMake entry
+
+- `CMakeLists.txt` no longer lists `src/cv/processors/*.cpp` by hand. The list repeated what
+  `GLOB_RECURSE "src/*.cpp"` already collects (and named Canny twice). A new processor is picked up
+  like any other source: add the file, re-run `cmake -B build`.
+- Deleted `include/RendererTags.h` (nothing included it), two commented-out blocks at the end of
+  `src/lua/LuaWrapper.cpp` (a table template and `table2bundle`), and six members of
+  `cvgl_lua_MainProcess` that nothing read or wrote: `m_renderer`, `m_data`, `m_profile`,
+  `objects_initialized`, `m_drawRange_x`, `m_drawRange_y`.
+
+---
+
 ## 2026-11-15 — `SuperColliderManager::processInputBundle`: one handler per address
 
 Engine-internal, no behavior change. The 300-line function of consecutive

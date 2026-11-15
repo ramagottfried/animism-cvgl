@@ -66,19 +66,6 @@ file(GLOB_RECURSE CORE_SOURCES
     "src/*.cpp"
     "src/ui/*.cpp" # Ensure UI sources are picked up (glob recursive usually handles this, but being explicit doesn't hurt if src structure changes)
 )
-# Explicitly add new processors to ensure they are picked up
-list(APPEND CORE_SOURCES 
-    "src/cv/processors/ICVProcessor.cpp"
-    "src/cv/processors/ProcessorBasic.cpp"
-    "src/cv/processors/ProcessorDifference.cpp"
-    "src/cv/processors/ProcessorCanny.cpp"
-    "src/cv/processors/ProcessorCanny.cpp"
-    "src/cv/processors/ProcessorDenseFlow.cpp"
-    "src/cv/processors/ProcessorTextureSynthesis.cpp"
-    "src/cv/processors/ProcessorGraphSeg.cpp"
-    "src/cv/processors/ProcessorSEEDS.cpp"
-    "src/cv/processors/ProcessorTextureEnergy.cpp"
-)
 # GLAD is now included via target_link_libraries below
 # Note: Utility_FFI.cpp is included via glob
 
