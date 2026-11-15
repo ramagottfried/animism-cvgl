@@ -10,7 +10,8 @@
 #include <string>
 
 // Windowless cue runner: config -> OSC/SuperCollider -> CueRunner, with a stdin REPL.
-// Mirrors cvgl_lua_MainProcess::init minus cameras, GL and the GUI.
+// Shares its startup and OSC routing with lua_core through CueAppSetup.hpp; it has no
+// cameras, GL or GUI.
 class LuaCliProcess : public cvglUDPServer
 {
 public:

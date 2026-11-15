@@ -281,6 +281,7 @@ add_executable(lua_core
         "${APP_DIR}/cvgl_lua_main.cpp"
         "${APP_DIR}/cvgl_lua_MainProcess.cpp"
         "${APP_DIR}/ConfigLoader.cpp"
+        "${APP_DIR}/CueAppSetup.cpp"
         "${APP_DIR}/CameraFactory.cpp"
 )
 target_include_directories(lua_core PRIVATE "${APP_DIR}")
@@ -304,12 +305,13 @@ add_custom_target(update_config_json ALL
 add_dependencies(lua_core update_config_json)
 
 # --- Build 'lua_cli' (windowless cue runner with a stdin REPL) ---
-# See docs/lua-cli-plan.md. ConfigLoader lives in servers/lua_core, not libcvgl.
+# See docs/lua-cli-plan.md. ConfigLoader and CueAppSetup live in servers/lua_core, not libcvgl.
 add_executable(lua_cli
         ${BUILD_STAMP_CPP}
         "servers/lua_cli/lua_cli_main.cpp"
         "servers/lua_cli/LuaCliProcess.cpp"
         "servers/lua_core/ConfigLoader.cpp"
+        "servers/lua_core/CueAppSetup.cpp"
 )
 target_include_directories(lua_cli PRIVATE "servers/lua_cli" "servers/lua_core")
 target_link_libraries(lua_cli PRIVATE libcvgl)

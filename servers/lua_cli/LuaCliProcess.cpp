@@ -4,6 +4,7 @@
 
 #include "AppConfig.hpp"
 #include "ConfigLoader.hpp"
+#include "CueAppSetup.hpp"
 #include "KeyboardParser.h"
 
 #include <GLFW/glfw3.h>
@@ -57,20 +58,8 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
 
   m_scsynth_port = appConfig.scsynth_port;
 
-  cvglUDPServer::init(appConfig.osc_receive_port, appConfig.osc_send_port, appConfig.osc_send_ip);
-  cvglUDPServer::openSCSendSocket(appConfig.scsynth_ip, appConfig.scsynth_port);
-
-  // setSCAddress must come first: /notify is addressed to scsynth, not the general destination.
-  m_sc_manager.setUDP(this);
-  m_sc_manager.setSCAddress(appConfig.scsynth_ip, appConfig.scsynth_port);
-  m_sc_manager.setVoiceGroup(appConfig.sc_voice_group);
-  m_sc_manager.init();
-  // Clears the voice group before the default cue's init() can spawn into it.
-  m_sc_manager.reset();
-
-  std::vector<std::string> devices;
-  for (const auto &[dev, path] : appConfig.midi_mappings)
-    devices.push_back(dev);
+  cue_app::openSockets(*this, appConfig);
+  cue_app::connectSuperCollider(m_sc_manager, *this, appConfig);
 
   if (appConfig.clock_rate == 0)
   {
@@ -79,26 +68,10 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
               << std::endl;
   }
 
-  m_show_runner = std::make_unique<CueRunner>(
-      &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
-      0, // the cue starts below, once the sender is wired
-      appConfig.clock_rate, devices);
-
-  for (const auto &[dev, path] : appConfig.midi_mappings)
-  {
-    std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
-    m_show_runner->loadMidiMap(dev, path);
-  }
-  // No loadKeyboardMap: there is no window to deliver key events.
-
-  m_show_runner->setOSCSender([this](MapOSC &bundle) { this->sendOSCBundle(bundle); });
-
-  if (appConfig.default_cue > 0)
-  {
-    MapOSC startCue;
-    startCue.addMessage("/cue", appConfig.default_cue);
-    m_show_runner->oscToLua(startCue);
-  }
+  m_show_runner = cue_app::createCueRunner(
+      m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
+      cue_app::KeyboardMap::Skip);
+  cue_app::startDefaultCue(*m_show_runner, appConfig);
 
   cvglUDPServer::start();
   return true;
@@ -119,36 +92,7 @@ void LuaCliProcess::receivedBundle(MapOSC &b)
 
 void LuaCliProcess::sendOSCBundle(MapOSC &bundle)
 {
-  if (bundle.getMap().empty())
-    return;
-
-  if (m_scsynth_port > 0)
-  {
-    std::vector<char> scsynth_buffer;
-    // processSCMessages removes the /sc/ messages from the bundle.
-    if (m_sc_manager.processSCMessages(bundle, scsynth_buffer) > 0)
-      cvglUDPServer::sendRawBufferToSC(scsynth_buffer.data(), scsynth_buffer.size());
-
-    MapOSC sclang_bundle;
-    bool has_sclang_msgs = false;
-    for (const auto &[addr, val] : bundle.getMap())
-    {
-      if (addr.rfind("/sclang/", 0) == 0)
-      {
-        has_sclang_msgs = true;
-        sclang_bundle[addr.substr(sizeof("/sclang") - 1)] = val;
-      }
-    }
-    if (has_sclang_msgs)
-    {
-      sclang_bundle.setTimetag(bundle.getTimetag());
-      cvglUDPServer::sendBundle(sclang_bundle);
-    }
-  }
-  else
-  {
-    cvglUDPServer::sendBundle(bundle);
-  }
+  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port);
 }
 
 static void goToCue(CueRunner &runner, int cue)

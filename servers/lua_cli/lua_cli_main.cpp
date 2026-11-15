@@ -1,10 +1,9 @@
 // in servers/lua_cli/lua_cli_main.cpp
 
-#include "LuaCliProcess.hpp"
 #include "BuildStamp.hpp"
-#include <filesystem>
+#include "CueAppSetup.hpp"
+#include "LuaCliProcess.hpp"
 #include <iostream>
-namespace fs = std::filesystem;
 
 int main(int argc, char *argv[])
 {
@@ -14,28 +13,8 @@ int main(int argc, char *argv[])
 
   LuaCliProcess app;
 
-  std::string project_root = "";
-  std::string config_path = "config.json";
-
-  if (argc > 1)
-  {
-    fs::path p(argv[1]);
-    if (fs::exists(p) && fs::is_directory(p))
-    {
-      project_root = p.string();
-      config_path = (p / "config.json").string();
-      std::cout << "Using project directory: " << project_root << std::endl;
-    }
-    else
-    {
-      config_path = p.string();
-      if (p.has_parent_path())
-        project_root = p.parent_path().string();
-      std::cout << "Using config file: " << config_path << std::endl;
-    }
-  }
-
-  if (!app.init(project_root, config_path))
+  const cue_app::ProjectPaths paths = cue_app::projectPathsFromArgs(argc, argv);
+  if (!app.init(paths.project_root, paths.config_path))
   {
     std::cerr << "Application failed to initialize. Exiting." << std::endl;
     return -1;

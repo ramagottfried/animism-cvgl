@@ -3,6 +3,7 @@
 #include "cvgl_lua_MainProcess.hpp"
 
 #include "ConfigLoader.hpp"
+#include "CueAppSetup.hpp"
 #include "json.hpp"
 
 // Core CVGL includes
@@ -45,16 +46,17 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     return false;
   }
 
-  m_osc_send_ip = appConfig.osc_send_ip;
-  m_osc_send_port = appConfig.osc_send_port;
-  m_scsynth_ip = appConfig.scsynth_ip;
   m_scsynth_port = appConfig.scsynth_port;
   m_shader_dir_path = appConfig.shader_dir_path;
 
   // The order of these steps matters; each one says what it needs from the ones before it.
-  openSockets(appConfig);
-  connectSuperCollider(appConfig);
-  createCueRunner(appConfig);
+  // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
+  cue_app::openSockets(*this, appConfig);
+  cue_app::connectSuperCollider(m_sc_manager, *this, appConfig);
+  m_show_runner = cue_app::createCueRunner(
+      m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
+      cue_app::KeyboardMap::Load);
+  cue_app::startDefaultCue(*m_show_runner, appConfig);
   startCamerasAndWindow(appConfig);
 
   m_scene = std::make_unique<cvglScene>();
@@ -77,71 +79,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   cvglUDPServer::start();
 
   return true;
-}
-
-// Binds the receive socket and opens both send sockets. Does not start the receive loop;
-// init() does that last.
-void cvgl_lua_MainProcess::openSockets(const AppConfig &appConfig)
-{
-  // The primary/general destination (sclang).
-  cvglUDPServer::init(appConfig.osc_receive_port, m_osc_send_port, m_osc_send_ip);
-
-  // scsynth is a different destination from the general send socket, and it
-  // carries the bulk of the traffic, so give it its own persistent connected
-  // socket rather than building one per message.
-  cvglUDPServer::openSCSendSocket(m_scsynth_ip, m_scsynth_port);
-}
-
-// Needs the sockets open. Must run before the cue runner: the default cue's init() spawns
-// synths into the voice group this clears.
-void cvgl_lua_MainProcess::connectSuperCollider(const AppConfig &appConfig)
-{
-  // setSCAddress must come first: /notify is addressed to scsynth, which is a
-  // different process from the UDP server's general destination (sclang).
-  m_sc_manager.setUDP(this);
-  m_sc_manager.setSCAddress(m_scsynth_ip, m_scsynth_port);
-  m_sc_manager.setVoiceGroup(appConfig.sc_voice_group);
-  m_sc_manager.init(); // Sync state with scsynth on startup
-
-  // Clears the voice group and registers for /notify.
-  m_sc_manager.reset();
-}
-
-// Creates the cue runner, loads its MIDI and keyboard maps, and starts the default cue.
-void cvgl_lua_MainProcess::createCueRunner(const AppConfig &appConfig)
-{
-  std::vector<std::string> devices;
-  for (const auto &[dev, path] : appConfig.midi_mappings)
-  {
-    devices.push_back(dev);
-  }
-
-  m_show_runner = std::make_unique<CueRunner>(
-      &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
-      0, // No start cue here: it is started below, once the OSC sender is wired.
-      appConfig.clock_rate, devices);
-
-  for (const auto &[dev, path] : appConfig.midi_mappings)
-  {
-    std::cout << "Loading MIDI mapping for " << dev << " from " << path << std::endl;
-    m_show_runner->loadMidiMap(dev, path);
-  }
-
-  if (!appConfig.keyboard_map_path.empty())
-  {
-    std::cout << "Loading keyboard mapping from " << appConfig.keyboard_map_path << std::endl;
-    m_show_runner->loadKeyboardMap(appConfig.keyboard_map_path);
-  }
-
-  // What a cue outputs on a MIDI, OSC or timer tick leaves through here.
-  m_show_runner->setOSCSender([this](MapOSC &bundle) { this->sendOSCBundle(bundle); });
-
-  if (appConfig.default_cue > 0)
-  {
-    MapOSC startCue;
-    startCue.addMessage("/cue", appConfig.default_cue);
-    m_show_runner->oscToLua(startCue);
-  }
 }
 
 // Creates the cameras, sizes the window to the first one found (1280x720 with none), and
@@ -640,46 +577,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
   // We assume setMainParams is internally thread-safe or its effects are non-critical.
   setMainParams(bundle);
 
-  // --- 1. Handle special scsynth messages ---
-  // If scsynth_port is configured, process and send /sc/ messages to it.
-  if (m_scsynth_port > 0)
-  {
-    std::vector<char> scsynth_buffer;
-    // processSCMessages modifies the bundle, removing /sc/ messages.
-    if (m_sc_manager.processSCMessages(bundle, scsynth_buffer) > 0)
-    {
-      cvglUDPServer::sendRawBufferToSC(scsynth_buffer.data(), scsynth_buffer.size());
-    }
-
-    // `bundle` now contains everything that was not for scsynth.
-
-    // --- 2. Handle general destination messages (sclang, Max, etc.) ---
-    MapOSC sclang_bundle;
-    bool has_sclang_msgs = false;
-
-    for (const auto &[addr, val] : bundle.getMap())
-    {
-      if (addr.rfind("/sclang/", 0) == 0)
-      {
-        has_sclang_msgs = true;
-        cout << "[DEBUG] Routing to sclang: " << addr << " " << addr.substr(sizeof("/sclang") - 1)
-             << endl;
-        sclang_bundle[addr.substr(sizeof("/sclang") - 1)] = val;
-      }
-    }
-
-    if (has_sclang_msgs)
-    {
-      sclang_bundle.setTimetag(bundle.getTimetag());
-      cvglUDPServer::sendBundle(sclang_bundle);
-      cout << "[DEBUG] sent bundle?" << endl;
-    }
-  }
-  else
-  {
-    // If no specific scsynth port is configured, send everything to the general destination.
-    cvglUDPServer::sendBundle(bundle);
-  }
+  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port);
 }
 
 void cvgl_lua_MainProcess::processMapping(AnalysisData data)

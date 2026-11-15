@@ -8,6 +8,31 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `lua_core` and `lua_cli` share their startup and OSC routing
+
+`LuaCliProcess::init` repeated `cvgl_lua_MainProcess`'s socket, SuperCollider and cue-runner
+setup nearly line for line, both apps carried the same `sendOSCBundle` body, and the two
+`main`s parsed `argv` identically. That code now exists once, in
+`servers/lua_core/CueAppSetup.{hpp,cpp}` (namespace `cue_app`), compiled into both targets the
+way `ConfigLoader` is:
+
+- `projectPathsFromArgs` (project folder or config file from `argv[1]`)
+- `openSockets`, `connectSuperCollider`, `createCueRunner`, `startDefaultCue`
+- `sendCueOutput` (`/sc/` to scsynth, `/sclang/` to the general destination)
+
+They are free functions taking the UDP server, the `SuperColliderManager` and the `CueRunner`
+as arguments; neither app class changed what it owns or inherits. The one difference between
+the apps at this level, that `lua_cli` loads no keyboard map, is the `KeyboardMap::Load` /
+`Skip` argument to `createCueRunner`.
+
+One visible change: `lua_core` no longer prints `[DEBUG] Routing to sclang: ...` and
+`[DEBUG] sent bundle?` for every `/sclang/` message a cue sends. `lua_cli` never printed them.
+
+Removed from `cvgl_lua_MainProcess`: `m_osc_send_ip`, `m_osc_send_port`, `m_scsynth_ip`, which
+only carried config values from `init` to the setup steps.
+
+---
+
 ## 2026-11-15 — `SwapBuffer<T>` replaces two hand-rolled front/back hand-offs
 
 Engine-internal, no intended behavior change. `cvgl_lua_MainProcess` carried the same four

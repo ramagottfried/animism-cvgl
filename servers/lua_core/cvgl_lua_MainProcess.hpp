@@ -44,9 +44,6 @@ public:
 
 private:
   // --- Setup: the steps of init(), in the order it runs them ---
-  void openSockets(const AppConfig &appConfig);
-  void connectSuperCollider(const AppConfig &appConfig);
-  void createCueRunner(const AppConfig &appConfig);
   void startCamerasAndWindow(const AppConfig &appConfig);
   void initGui(const AppConfig &appConfig);
 
@@ -122,9 +119,6 @@ private:
 
   // --- Core Components ---
   std::unique_ptr<CueRunner> m_show_runner;
-  std::string m_osc_send_ip = "127.0.0.1";
-  int m_osc_send_port = 9999;
-  std::string m_scsynth_ip = "127.0.0.1";
   int m_scsynth_port = -1;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglScene> m_scene;
