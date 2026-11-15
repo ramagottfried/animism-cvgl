@@ -17,6 +17,8 @@ Open items are collected in [Future improvements](#future-improvements) at the e
   `src/lua/LuaWrapper.cpp` (a table template and `table2bundle`), and six members of
   `cvgl_lua_MainProcess` that nothing read or wrote: `m_renderer`, `m_data`, `m_profile`,
   `objects_initialized`, `m_drawRange_x`, `m_drawRange_y`.
+- Deleted `ICVProcessor::getPixStats` and its eight overrides. Nothing called it: pixel stats are
+  filled on the analysis worker by each processor's `AnalysisJob::stats` callback.
 
 ---
 

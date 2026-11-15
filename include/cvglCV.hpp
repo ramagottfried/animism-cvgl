@@ -68,7 +68,6 @@ public:
 
   virtual void stop();
 
-  // getStats methods removed (replaced by ICVProcessor::getPixStats)
 
   // setters
   std::vector<Parameter> getParameters() override;

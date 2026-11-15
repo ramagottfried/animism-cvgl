@@ -85,35 +85,6 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     setMask(output);
 }
 
-void ProcessorBasic::getPixStats(AnalysisData& data) {
-    if (m_src_color_sized.empty()) return;
-
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    // Use shared feature computation
-    // Note: m_src_color_sized is modified in place for color conversion, which mimics original behavior
-    // but we might want to be careful if multiple calls happen? 
-    // Original code: if (cm) cvtColor(m_src_color_sized, m_src_color_sized, ...);
-    // So yes, it modifies the member variable.
-    
-    // However, computeFeatureLayers takes UMat& color_src.
-    // If we pass m_src_color_sized directly, it will be modified.
-    // Is this safe? getPixStats is called mainly for debugging/snapshots.
-    // The original code DID modify m_src_color_sized in process() anyway (until I moved it).
-    // Wait, I moved it to the analysis worker (colorStats).
-    // If I call it here, I should probably work on a clone if I don't want to mess up the next frame?
-    // Actually, getPixStats is synchronous.
-    
-    // Let's pass a clone to avoid side effects on the member variable state
-    cv::UMat color_clone = m_src_color_sized.clone();
-    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
-    
-    measureStats(data, layers, names);
-}
-
-
-
 ICVProcessor::AnalysisJob ProcessorBasic::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

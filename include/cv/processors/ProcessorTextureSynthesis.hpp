@@ -12,7 +12,6 @@ public:
     ~ProcessorTextureSynthesis() override = default;
 
     void process(const cv::UMat& input, cv::UMat& output) override;
-    void getPixStats(AnalysisData& data) override;
     std::string getName() const override { 
         return m_model_loaded ? "TextureSynthesis (ONNX) ✓" : "TextureSynthesis (ONNX) ✗ NO MODEL"; 
     }

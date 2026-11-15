@@ -100,19 +100,6 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     setMask(output);
 }
 
-void ProcessorDifference::getPixStats(AnalysisData& data) {
-    if (m_resized.empty()) return;
-
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    // Use shared feature computation (on a clone to preserve state)
-    cv::UMat color_clone = m_resized.clone();
-    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
-    
-    measureStats(data, layers, names);
-}
-
 ICVProcessor::AnalysisJob ProcessorDifference::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

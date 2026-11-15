@@ -28,12 +28,6 @@ public:
     virtual void process(const cv::UMat& input, cv::UMat& output) = 0;
 
     /**
-     * @brief Calculate pixel statistics for the detected contours.
-     * @param data The AnalysisData structure containing contour information to be populated.
-     */
-    virtual void getPixStats(AnalysisData& data) = 0;
-
-    /**
      * @brief Get the unique name of this processor (e.g. "Basic", "Difference").
      */
     virtual std::string getName() const = 0;

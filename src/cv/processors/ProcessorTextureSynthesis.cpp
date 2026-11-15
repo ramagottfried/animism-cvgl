@@ -244,18 +244,6 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
     }
 }
 
-void ProcessorTextureSynthesis::getPixStats(AnalysisData& data) {
-    if (m_last_output.empty()) return;
-    
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    layers.push_back(m_last_output);
-    names.push_back("synthesis");
-    
-    measureStats(data, layers, names);
-}
-
 ICVProcessor::AnalysisJob ProcessorTextureSynthesis::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

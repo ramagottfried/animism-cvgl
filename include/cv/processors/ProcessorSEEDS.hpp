@@ -11,7 +11,6 @@ public:
     ~ProcessorSEEDS() override = default;
 
     void process(const cv::UMat& input, cv::UMat& output) override;
-    void getPixStats(AnalysisData& data) override;
     
     std::string getName() const override { return "SEEDS Superpixels"; }
 

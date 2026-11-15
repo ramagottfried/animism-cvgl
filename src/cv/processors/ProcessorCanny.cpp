@@ -66,31 +66,6 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
     output = m_threshold_output;
 }
 
-void ProcessorCanny::getPixStats(AnalysisData& data) {
-    if (m_resized.empty()) return;
-
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    // RGB Channels
-    std::vector<cv::UMat> channels;
-    cv::split(m_resized, channels);
-    
-    // Assuming RGB input
-    names = {"r", "g", "b"};
-    for(auto& c : channels) {
-        layers.push_back(c);
-    }
-    
-    // Edge layer (intensity)
-    if (!m_edge_output.empty()) {
-        layers.push_back(m_edge_output);
-        names.push_back("edge");
-    }
-    
-    measureStats(data, layers, names);
-}
-
 ICVProcessor::AnalysisJob ProcessorCanny::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

@@ -554,48 +554,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     }
 }
 
-void ProcessorSEEDS::getPixStats(AnalysisData& data) 
-{
-    if (m_cached_labels.empty()) return;
-
-    data.layer_names = m_cached_names;
-    data.pix_channel_stats.assign(data.ncontours, std::vector<PixStats>(m_cached_names.size()));
-    
-    for (int i = 0; i < (int)data.ncontours; i++) 
-    {
-        int c_idx = data.contour_idx[i];
-        if (data.contours[c_idx].empty()) continue;
-        
-        cv::Point pt = data.contours[c_idx].at<cv::Point>(0);
-        pt.x = std::clamp(pt.x, 0, m_cached_labels.cols - 1);
-        pt.y = std::clamp(pt.y, 0, m_cached_labels.rows - 1);
-        
-        int lbl = m_cached_labels.at<int>(pt.y, pt.x);
-        if (lbl >= 0 && lbl < (int)m_cached_parent.size()) 
-        {
-            int p_lbl = m_cached_parent[lbl];
-            const auto& s = m_cached_stats[p_lbl];
-            for (size_t c = 0; c < m_cached_names.size(); c++) 
-            {
-                auto& ps = data.pix_channel_stats[i][c];
-                ps.count = s.count;
-                ps.sum = s.sum[c];
-                ps.dev_sum = s.sq_sum[c];
-                ps.min = s.min_val[c];
-                ps.max = s.max_val[c];
-                
-                if (ps.count > 0) 
-                {
-                    ps.mean = ps.sum / ps.count;
-                    double mean_sq = ps.dev_sum / ps.count;
-                    ps.variance = mean_sq - (ps.mean * ps.mean);
-                    if(ps.variance < 0) ps.variance = 0;
-                }
-            }
-        }
-    }
-}
-
 ICVProcessor::AnalysisJob ProcessorSEEDS::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

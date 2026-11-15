@@ -151,18 +151,6 @@ void ProcessorGraphSeg::process(const UMat& input, UMat& output) {
     }
 }
 
-void ProcessorGraphSeg::getPixStats(AnalysisData& data) {
-    if (m_color_src.empty()) return;
-
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    cv::UMat color_clone = m_color_src.clone();
-    computeFeatureLayers(color_clone, m_color_mode.load(), layers, names);
-    
-    measureStats(data, layers, names);
-}
-
 ICVProcessor::AnalysisJob ProcessorGraphSeg::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};

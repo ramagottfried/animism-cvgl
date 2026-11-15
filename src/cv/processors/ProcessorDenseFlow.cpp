@@ -124,37 +124,6 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     setMask(m_display_output);
 }
 
-void ProcessorDenseFlow::getPixStats(AnalysisData& data) {
-    if (m_flow.empty()) return;
-
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    
-    // Split flow into x, y
-    std::vector<cv::UMat> flow_vec;
-    split(m_flow, flow_vec);
-    
-    layers.push_back(flow_vec[0]);
-    names.push_back("flow_x");
-    
-    layers.push_back(flow_vec[1]);
-    names.push_back("flow_y");
-    
-    // Also calculate magnitude for stats? 
-    // Usually helpful.
-    cv::UMat mag, angle;
-    cartToPolar(flow_vec[0], flow_vec[1], mag, angle, true);
-    layers.push_back(mag);
-    names.push_back("magnitude");
-    
-    if (!m_sob.empty()) {
-        layers.push_back(m_sob);
-        names.push_back("sobel");
-    }
-    
-    measureStats(data, layers, names);
-}
-
 ICVProcessor::AnalysisJob ProcessorDenseFlow::takeAnalysisJob()
 {
     if (m_threshold_output.empty()) return {};
