@@ -8,6 +8,23 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — screen shader: edge mask exposed, with a feather
+
+The screen shader's `drawRange` crop now works in `lua_core` and is in the ImGui panel and on
+OSC, per drawable that uses the `screen` spec (`/frame/...`):
+
+- `drawRange/x left right` and `drawRange/y top bottom` are cut positions in 0-1 image
+  coordinates (0 = left / top), default `0 1` (uncut). Outside the range is black. Use them for
+  projector edge trims, curtains and swipes.
+- `drawRange/feather` softens every cut inward from the cut line, default 0 (hard edge).
+
+It had no effect before because the shader gated it on `is_video_frame`, which was always true
+and never set. That uniform and attribute are removed. `vignette/xyr`'s getter now returns three
+values, so the panel no longer shows a 4th slider that did nothing (the aspect is always taken
+from the window). The vignette's feather is `vignette/fadeSize`.
+
+---
+
 ## 2026-11-14 — control maths bodies: `clip`, `min`, `max`, `abs`, `log`, `round`, `linexp`, `change`
 
 Eight new bodies in the SuperCollider repo, usable as `d.<def>` or `p.<def>`: `clip` (lo..hi,

@@ -103,7 +103,6 @@ public:
     inline static constexpr const char *Name = "screen";
     struct uniform
     {
-      inline static constexpr const char *IsVideo = "is_video_frame";
       inline static constexpr const char *Contrast = "contrast";
       inline static constexpr const char *Brightness = "brightness";
       inline static constexpr const char *Saturation = "saturation";
@@ -112,6 +111,7 @@ public:
       inline static constexpr const char *VignetteFade = "vignette_fadeSize";
       inline static constexpr const char *DrawRangeY = "drawRange_y";
       inline static constexpr const char *DrawRangeX = "drawRange_x";
+      inline static constexpr const char *DrawRangeFeather = "drawRange_feather";
       inline static constexpr const char *Texture = "framebuffer_tex";
     };
   };
@@ -119,7 +119,6 @@ public:
   // Defines the data contract for this specific shader.
   struct Attributes : public ShaderSpec::Attributes
   {
-    bool is_video_frame = true;
     float contrast = 1.f;
     float brightness = 0.f;
     float saturation = 1.f;
@@ -128,6 +127,7 @@ public:
     float vignette_fadeSize = 0.5f;
     glm::vec2 drawRange_y{0.0f, 1.0f};
     glm::vec2 drawRange_x{0.0f, 1.0f};
+    float drawRange_feather = 0.0f;
   };
 
   const char *getName() const override
@@ -151,7 +151,6 @@ public:
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
     {
-      shader->setBool(tag::uniform::IsVideo, attrs->is_video_frame);
       shader->setFloat(tag::uniform::Contrast, attrs->contrast);
       shader->setFloat(tag::uniform::Brightness, attrs->brightness);
       shader->setFloat(tag::uniform::Saturation, attrs->saturation);
@@ -167,6 +166,7 @@ public:
       shader->setFloat(tag::uniform::VignetteFade, attrs->vignette_fadeSize);
       shader->setVec2(tag::uniform::DrawRangeY, attrs->drawRange_y);
       shader->setVec2(tag::uniform::DrawRangeX, attrs->drawRange_x);
+      shader->setFloat(tag::uniform::DrawRangeFeather, attrs->drawRange_feather);
       shader->setInt(tag::uniform::Texture, 0);
     }
   }
@@ -237,8 +237,8 @@ public:
           [](void *attrs_untyped) {
             return [attrs_untyped]() -> std::vector<float> {
               if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                return {attrs->vignette_xyr_aspect.x, attrs->vignette_xyr_aspect.y, attrs->vignette_xyr_aspect.z, attrs->vignette_xyr_aspect.w};
-              return {0.5f, 0.5f, 1.0f, 0.0f};
+                return {attrs->vignette_xyr_aspect.x, attrs->vignette_xyr_aspect.y, attrs->vignette_xyr_aspect.z};
+              return {0.5f, 0.5f, 1.0f};
             };
           }});
 
@@ -253,6 +253,50 @@ public:
                     ParamType::FLOAT,
                     [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->vignette_fadeSize : 0.5f; }; },
                     nullptr, 0.0f, 2.0f});
+
+    // Edge mask: (left, right) and (top, bottom) cut positions in 0-1 image coordinates.
+    auto drawRangeDef = [](const char *address, const char *description,
+                           glm::vec2 Attributes::*member)
+    {
+      return ShaderParameterDef{
+          address, description,
+          [member](void *attrs_untyped)
+          {
+            return [attrs_untyped, member](const OSCAtomVector &v)
+            {
+              if (auto *attrs = static_cast<Attributes *>(attrs_untyped); attrs && v.size() >= 2)
+                attrs->*member = {v.template get<float>(0), v.template get<float>(1)};
+            };
+          },
+          ParamType::FLOAT_ARRAY, nullptr,
+          [member](void *attrs_untyped)
+          {
+            return [attrs_untyped, member]() -> std::vector<float>
+            {
+              if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                return {(attrs->*member).x, (attrs->*member).y};
+              return {0.0f, 1.0f};
+            };
+          },
+          0.0f, 1.0f};
+    };
+    defs.push_back(drawRangeDef("drawRange/x", "Visible range left, right (0-1).",
+                                &Attributes::drawRange_x));
+    defs.push_back(drawRangeDef("drawRange/y", "Visible range top, bottom (0-1).",
+                                &Attributes::drawRange_y));
+
+    defs.push_back({"drawRange/feather", "Soft edge width inward from each cut (0 = hard).",
+                    [](void *attrs_untyped)
+                    {
+                      return [attrs_untyped](const OSCAtomVector &v)
+                      {
+                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
+                          attrs->drawRange_feather = v.getFloat();
+                      };
+                    },
+                    ParamType::FLOAT,
+                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->drawRange_feather : 0.f; }; },
+                    nullptr, 0.0f, 0.5f});
 
     return defs;
   }

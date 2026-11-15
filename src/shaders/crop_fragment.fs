@@ -4,7 +4,6 @@ in vec2 Texcoord;
 out vec4 screen_outColor;
 
 uniform sampler2D framebuffer_tex;
-uniform bool is_video_frame;
 uniform float alpha_power; // <-- alpha curve control
 
 uniform vec4 vignette_xyr_aspect;
@@ -22,6 +21,7 @@ uniform float gamma;
 
 uniform vec2 drawRange_y;
 uniform vec2 drawRange_x;
+uniform float drawRange_feather;
 
 // make crop params, startxy, endxy 0-1
 
@@ -76,13 +76,15 @@ void main()
 
     vec4 outSamp = tex_samp; // mix(tex_samp, bw_noise_mult, noise_mix);
 
-    if (!is_video_frame)
-    {
-        if( Texcoord.y < drawRange_y.x || Texcoord.y > drawRange_y.y || Texcoord.x < drawRange_x.x || Texcoord.x > drawRange_x.y )
-        {
-            outSamp = vec4(0,0,0,1);
-        }
-    }
+    // Edge mask: x = (left, right), y = (top, bottom), 0-1 image coordinates.
+    // The feather fades inward from each cut, so 0 is a hard edge.
+    vec4 edgeDist = vec4(Texcoord.x - drawRange_x.x, drawRange_x.y - Texcoord.x,
+                         Texcoord.y - drawRange_y.x, drawRange_y.y - Texcoord.y);
+    vec4 edgeFade = (drawRange_feather > 0.0)
+                        ? smoothstep(vec4(0.0), vec4(drawRange_feather), edgeDist)
+                        : step(vec4(0.0), edgeDist);
+    float edgeMask = edgeFade.x * edgeFade.y * edgeFade.z * edgeFade.w;
+    outSamp = mix(vec4(0, 0, 0, 1), outSamp, edgeMask);
 
     // Vignette Logic - Applied to both video frames and processed output if configured
     // r < -0.5: Disabled (Passthrough)
