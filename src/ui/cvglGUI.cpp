@@ -211,598 +211,648 @@ void cvglGUI::render()
     }
 }
 
+// Window-move request set by keepInspectorOnScreen(), applied by placeInspectorWindow() next frame.
+static ImVec2 target_pos = ImVec2(-1, -1);
+
+// Sets the inspector's default and pending position/size; must be called before Begin.
+void cvglGUI::placeInspectorWindow()
+{
+    // Initial Default Position
+    ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(400, 600), ImGuiCond_FirstUseEver);
+    
+    // Dynamic Constraint: "Keep on screen"
+    // If we detected clipping last frame, apply correction this frame.
+    if (target_pos.x >= 0) {
+        ImGui::SetNextWindowPos(target_pos, ImGuiCond_Always);
+        target_pos = ImVec2(-1, -1); // Reset
+    }
+}
+
+// Records the inspector's bounds after a display resize; must be called between Begin and End.
+void cvglGUI::keepInspectorOnScreen()
+{
+    ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+
+    // Check bounds for NEXT frame
+    ImVec2 winPos = ImGui::GetWindowPos();
+    ImVec2 winSize = ImGui::GetWindowSize();
+    // ImVec2 displaySize = ImGui::GetIO().DisplaySize; // already declared above (line 99)
+    
+    // Only enforce constraints if the DISPLAY size changes (window resize/monitor switch)
+    // OR if it's the very first run.
+    // This prevents fighting the user if they move the window themselves.
+    bool displayResized = (displaySize.x != m_last_display_size.x || displaySize.y != m_last_display_size.y);
+    
+    if (displayResized && m_last_display_size.x != -1) {
+         bool clipped = false;
+         float newX = winPos.x;
+         float newY = winPos.y;
+
+         // Stick to Right Edge if clipped
+         if (winPos.x + winSize.x > displaySize.x) {
+             newX = std::max(0.0f, displaySize.x - winSize.x);
+             clipped = true;
+         }
+         // Stick to Bottom Edge if clipped
+         if (winPos.y + winSize.y > displaySize.y) {
+             newY = std::max(0.0f, displaySize.y - winSize.y);
+             clipped = true;
+         }
+         // Stick to Left/Top if off-screen (Rescue)
+         if (winPos.x < 0) { newX = 20; clipped = true; }
+         if (winPos.y < 0) { newY = 20; clipped = true; }
+
+         if (clipped) {
+             target_pos = ImVec2(newX, newY);
+         }
+    }
+    
+    // Update state
+    m_last_display_size = displaySize;
+}
+
+// Draws the widgets for a list of parameters.
+void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
+{
+    for (const Parameter* pp : params) {
+        const Parameter& p = *pp;
+        // Write-only parameters have nothing to show
+        if (!p.get) continue;
+
+        // Use address as unique ID label
+        // User requested using OSC names for display labels
+        std::string label = p.address + "##" + p.address;
+        
+        if (p.type == ParamType::FLOAT) {
+            float val = std::get<float>(p.get());
+            if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
+                OSCAtomVector args;
+                args.appendValue(val);
+                p.set(args);
+            }
+        } else if (p.type == ParamType::INT) {
+            int val = std::get<int>(p.get());
+
+            // Special Handling for Camera Selection: Show Name
+            if (p.address == "/use/camera") {
+                std::string camName = "Unknown";
+                bool found = false;
+                if (!m_parsed_cameras.empty()) {
+                    for(const auto& c : m_parsed_cameras) {
+                        if (c.id == val) { camName = c.name; found = true; break; }
+                    }
+                }
+                
+                // Construct format string: "Value [Name]"
+                char fmtBuf[64];
+                snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
+
+                // 1. Draw Slider with custom format
+                if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
+                     OSCAtomVector args;
+                     args.appendValue(val);
+                     p.set(args);
+                }
+            } 
+            else {
+                // Standard Int Slider
+                if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
+                     OSCAtomVector args;
+                     args.appendValue(val);
+                     p.set(args);
+                }
+            }
+        } else if (p.type == ParamType::BOOLEAN) {
+            bool bVal = std::get<bool>(p.get());
+            if (ImGui::Checkbox(label.c_str(), &bVal)) {
+                 OSCAtomVector args;
+                 args.appendValue(bVal ? 1.0f : 0.0f);
+                 p.set(args);
+            }
+        } else if (p.type == ParamType::STRING) {
+            // Special Handling for Processor Selection: dropdown of names
+            if (p.address == "/use/preprocess" && m_cv) {
+                std::string current = std::get<std::string>(p.get());
+                if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
+                    std::vector<std::string> names{"none"};
+                    const auto& keys = m_cv->getProcessorKeys();
+                    names.insert(names.end(), keys.begin(), keys.end());
+                    for (const auto& name : names) {
+                        if (ImGui::Selectable(name.c_str(), name == current)) {
+                            OSCAtomVector args;
+                            args.appendValue(name);
+                            p.set(args);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            } else {
+                std::string& buf = m_string_buffers[p.address];
+                
+                // Sync buffer from source if we are NOT currently editing it
+                bool is_active = (m_active_string_param_addr == p.address);
+                if (!is_active) {
+                    buf = std::get<std::string>(p.get());
+                }
+                
+                // Use EnterReturnsTrue to confirm value
+                // We attach a "##" label to InputText so it doesn't show the label twice (param label is usually enough?)
+                // Actually SliderXXX shows label. InputText needs label.
+                if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    OSCAtomVector args;
+                    args.appendValue(buf);
+                    p.set(args);
+                }
+                
+                // Track Active State to prevent overwriting while typing
+                if (ImGui::IsItemActive()) {
+                     m_active_string_param_addr = p.address;
+                } else if (m_active_string_param_addr == p.address) {
+                    // Only clear if we were the one active
+                     m_active_string_param_addr = "";
+                }
+            }
+        } else if (p.type == ParamType::COLOR) {
+            std::vector<float> vec = std::get<std::vector<float>>(p.get());
+            if (vec.size() >= 3) {
+                float col[4] = {vec[0], vec[1], vec[2], vec.size() > 3 ? vec[3] : 1.0f};
+                if (ImGui::ColorEdit4(label.c_str(), col, ImGuiColorEditFlags_Float)) {
+                    OSCAtomVector args;
+                    args.appendValue(col[0]);
+                    args.appendValue(col[1]);
+                    args.appendValue(col[2]);
+                    args.appendValue(col[3]);
+                    p.set(args);
+                }
+            }
+        } else if (p.type == ParamType::FLOAT_ARRAY) {
+            std::vector<float> vec = std::get<std::vector<float>>(p.get());
+            if (vec.size() == 2) {
+                float arr[2] = {vec[0], vec[1]};
+                if (ImGui::SliderFloat2(label.c_str(), arr, p.min_val, p.max_val)) {
+                    OSCAtomVector args;
+                    args.appendValue(arr[0]); args.appendValue(arr[1]);
+                    p.set(args);
+                }
+            } else if (vec.size() == 3) {
+                float arr[3] = {vec[0], vec[1], vec[2]};
+                if (ImGui::SliderFloat3(label.c_str(), arr, p.min_val, p.max_val)) {
+                    OSCAtomVector args;
+                    args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]);
+                    p.set(args);
+                }
+            } else if (vec.size() == 4) {
+                float arr[4] = {vec[0], vec[1], vec[2], vec[3]};
+                if (ImGui::SliderFloat4(label.c_str(), arr, p.min_val, p.max_val)) {
+                    OSCAtomVector args;
+                    args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]); args.appendValue(arr[3]);
+                    p.set(args);
+                }
+            }
+        }
+        
+        if (ImGui::IsItemHovered() && !p.description.empty()) {
+            ImGui::SetTooltip("%s (%s)", p.description.c_str(), p.address.c_str());
+        }
+    }
+}
+
+// Draws the "Configuration" header: ports, cameras and the custom config callback.
+void cvglGUI::drawConfigurationSection()
+{
+    if (ImGui::CollapsingHeader("Configuration", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Text("OSC In: %d", m_config.osc_receive_port);
+        ImGui::Text("OSC Out: %s:%d", m_config.osc_send_ip.c_str(), m_config.osc_send_port);
+        ImGui::Text("SC Out: %s:%d", m_config.scsynth_ip.c_str(), m_config.scsynth_port);
+        
+        ImGui::Separator();
+        // Start Camera List (Populated via callback for live status)
+
+        ImGui::Separator();
+        // Start Camera List (Built-in)
+        ImGui::TextDisabled("Cameras:");
+         for (const auto& cam : m_camera_statuses) {
+            if (cam.found) {
+                // White for active/found
+                ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "%d: %s (%dx%d)", 
+                    cam.id, cam.name.c_str(), cam.width, cam.height);
+            } else {
+                // Gray for missing
+                ImGui::TextDisabled("%d: %s (Not Found)", cam.id, cam.name.c_str());
+            }
+        }
+
+        if (m_custom_config_draw) {
+            ImGui::Separator();
+            m_custom_config_draw();
+        }
+    }
+}
+
+// Draws one header per registered parameter section name.
+void cvglGUI::drawParameterSections()
+{
+    // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
+    // Sections sharing a name are drawn under one header, in first-appearance order.
+    if (m_registry) {
+        std::vector<std::string> header_order;
+        for (const auto& section : m_registry->sections()) {
+            if (std::find(header_order.begin(), header_order.end(), section.name) ==
+                header_order.end()) {
+                header_order.push_back(section.name);
+            }
+        }
+
+        for (const auto& header : header_order) {
+            if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+                continue;
+
+            if (header == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
+                ICVProcessor* proc = m_cv->getActiveProcessor();
+                ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
+            }
+
+            std::vector<const Parameter*> params;
+            for (const auto& section : m_registry->sections()) {
+                if (section.name != header) continue;
+                if (section.visible && !section.visible()) continue;
+                for (const auto& p : section.params) params.push_back(&p);
+            }
+            std::sort(params.begin(), params.end(), [](const Parameter* a, const Parameter* b) {
+                return a->address < b->address;
+            });
+            drawParameterWidgets(params);
+        }
+    }
+}
+
+// Draws the Separator, the label/plot option checkboxes and the frame-time line.
+void cvglGUI::drawPlotControls()
+{
+    ImGui::Separator();
+
+    // --- Controls ---
+    ImGui::Checkbox("Show Object Labels", &m_show_labels);
+    ImGui::SameLine();
+    ImGui::Checkbox("Auto-Fit Y-Range", &m_autofit_y);
+    ImGui::SameLine();
+    ImGui::Checkbox("Lua Indices (+1)", &m_use_lua_indices);
+    ImGui::Separator();
+    
+    float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
+    ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", frame_time_ms, ImGui::GetIO().Framerate);
+}
+
+// Returns the persistent object IDs in the bundle's /ids message, or an empty vector.
+std::vector<int> cvglGUI::extractObjectIds(MapOSC& bundle)
+{
+    std::vector<int> current_ids;
+    if (bundle.addressExists("/ids")) {
+        const OSCAtomVector& idVal = bundle.getMessage("/ids");
+        for(size_t i=0; i<idVal.size(); ++i) {
+            if (idVal.typetag(i) == 'i') current_ids.push_back(idVal[i].getInt());
+            else if (idVal.typetag(i) == 'f') current_ids.push_back((int)idVal[i].getFloat()); // Just in case
+        }
+    }
+    return current_ids;
+}
+
+// Draws object ID labels over the background at each /center or /centroid position.
+void cvglGUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_ids)
+{
+    if (m_show_labels && !current_ids.empty()) {
+        // Try to find center or centroid
+        const OSCAtomVector* xVal = nullptr;
+        const OSCAtomVector* yVal = nullptr;
+        
+        if (bundle.addressExists("/center/x") && bundle.addressExists("/center/y")) {
+            xVal = &bundle.getMessage("/center/x");
+            yVal = &bundle.getMessage("/center/y");
+        } else if (bundle.addressExists("/centroid/x") && bundle.addressExists("/centroid/y")) {
+            xVal = &bundle.getMessage("/centroid/x");
+            yVal = &bundle.getMessage("/centroid/y");
+        }
+        
+        if (xVal && yVal && xVal->size() == current_ids.size() && yVal->size() == current_ids.size()) {
+            ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+            ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+            
+            for(size_t i = 0; i < current_ids.size(); ++i) {
+                 float x = (*xVal)[i].getFloat();
+                 float y = 1.0f - (*yVal)[i].getFloat();
+                 
+                 // Assume normalized [0,1]. Flip Y if needed? Usually ImGui Y is top-down. 
+                 // CV usually is top-down too. 
+                 // But if X/Y are not normalized, this will be wrong. 
+                 // Given getPlotRange assumes 0-1 for center/x, we assume normalized.
+                 
+                 float screenX = x * displaySize.x;
+                 float screenY = y * displaySize.y;
+                 
+                 int id = current_ids[i];
+                 if (m_use_lua_indices) id += 1; // Lua 1-based indexing
+                 char label[32];
+                 snprintf(label, sizeof(label), "ID: %d", id);
+                 
+                 drawList->AddText(ImGui::GetFont(), 24.0f, ImVec2(screenX, screenY), IM_COL32(255, 255, 0, 255), label);
+            }
+        }
+    }
+}
+
+// Feeds monitored addresses into the plot history and drops stale plots; runs every frame.
+void cvglGUI::updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_ids)
+{
+    for(const auto& addr : m_monitored_addresses) {
+        if (bundle.addressExists(addr)) {
+             const OSCAtomVector& val = bundle.getMessage(addr.c_str());
+             
+             // Heuristic: If sizes match, use ID mapping
+             bool use_ids = (!current_ids.empty() && val.size() == current_ids.size());
+
+             for(size_t i=0; i < val.size(); ++i) {
+                 char t = val.typetag(i);
+                 if (t == 'f' || t == 'd' || t == 'i') {
+                     
+                     // Generate Key: Use ID if available, else Index
+                     std::string suffix;
+                     int objID = -1;
+                     
+                     if (use_ids) {
+                         objID = current_ids[i];
+                         int displayID = objID + (m_use_lua_indices ? 1 : 0);
+                         suffix = "[ID:" + std::to_string(displayID) + "]";
+                     } else {
+                         // If no ID, we can treat index as a pseudo-ID for sorting if we wanted, 
+                         // but let's keep it clean.
+                         // Also offset index if using Lua mode?
+                         int displayIndex = (int)i + (m_use_lua_indices ? 1 : 0);
+                         suffix = (val.size() == 1) ? "" : ("[" + std::to_string(displayIndex) + "]");
+                         objID = (int)i; // Fallback to index as ID
+                     }
+                     
+                     std::string key = addr + suffix;
+                     float v = val[i].getFloat();
+                     updatePlotData(key, v, 0.0f, 1.0f, objID, addr);
+                 }
+             }
+        }
+    }
+    
+    // --- Cleanup Stale Plots ---
+    // Moved here so it runs every frame regardless of table visibility
+    for(auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
+          auto& [key, pd] = *it;
+          
+          // Cleanup stale plots (not updated for > 5 frames)
+          if (m_frame_count > pd.last_update_frame + 5) {
+              it = m_plot_history.erase(it);
+              continue;
+          }
+          ++it;
+     }
+}
+
+// Draws the "Raw OSC Data" header and its table with Plot/Stop buttons.
+void cvglGUI::drawRawOscTable(MapOSC& bundle)
+{
+    if(ImGui::CollapsingHeader("Raw OSC Data")) {
+        // Use 3 columns: Address, Plot Controls, Value
+        if (ImGui::BeginTable("OSC Table", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Plot", ImGuiTableColumnFlags_WidthFixed, 50.0f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+
+            // Sort keys for stable display
+            std::vector<std::string> keys;
+            auto& map = bundle.getMap();
+            for(const auto& [addr, val] : map) {
+                keys.push_back(addr);
+            }
+            std::sort(keys.begin(), keys.end());
+
+            if (keys.empty()) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextDisabled("No OSC data in bundle...");
+            }
+
+            for (const auto& addr : keys) {
+                const auto& val = map.at(addr);
+                ImGui::TableNextRow();
+                
+                // --- Column 0: Address ---
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%s", addr.c_str());
+
+                // --- Column 1: Plot Controls ---
+                ImGui::TableSetColumnIndex(1);
+                bool is_monitored = m_monitored_addresses.count(addr);
+                if (is_monitored) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.7f, 0.2f, 1.0f));
+                    if (ImGui::SmallButton(("Stop##" + addr).c_str())) {
+                        m_monitored_addresses.erase(addr);
+                        // Cleanup plots: remove exact match or array children (Index or ID style)
+                        for (auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
+                            // Match "addr" OR "addr[..."
+                            bool match = (it->first == addr) || 
+                                         (it->first.size() > addr.size() && it->first.substr(0, addr.size()) == addr && it->first[addr.size()] == '[');
+                            
+                            if (match) {
+                                it = m_plot_history.erase(it);
+                            } else {
+                                ++it;
+                            }
+                        }
+                    }
+                    ImGui::PopStyleColor();
+                } else {
+                    if (ImGui::SmallButton(("Plot##" + addr).c_str())) {
+                        m_monitored_addresses.insert(addr);
+                    }
+                }
+
+                // --- Column 2: Value Display ---
+                ImGui::TableSetColumnIndex(2);
+                std::string valStr;
+                if (val.size() > 0) {
+                    for(size_t i=0; i < std::min((size_t)8, val.size()); ++i) {
+                        if (i > 0) valStr += ", ";
+                        char t = val.typetag(i);
+                        if (t == 'f' || t == 'd') valStr += std::to_string(val[i].getFloat());
+                        else if (t == 'i' || t == 'h') valStr += std::to_string(val[i].getInt());
+                        else if (t == 's') valStr += val[i].get<std::string>();
+                        else if (t == 'T') valStr += "True";
+                        else if (t == 'F') valStr += "False";
+                        else valStr += "?";
+                    }
+                    if (val.size() > 8) valStr += " ...";
+                } else {
+                    valStr = "(empty)";
+                }
+                ImGui::Text("%s", valStr.c_str());
+
+                // --- Logic Updated: Removed plot update from here as it's done above ---
+            }
+            ImGui::EndTable();
+        }
+    }
+}
+
+// Draws the "Live Plots" header and one plot per entry in the plot history.
+void cvglGUI::drawLivePlots()
+{
+    if(ImGui::CollapsingHeader("Live Plots")) {
+         // Iterate through active plots in sorted order (by ID)
+         std::vector<std::string> plotKeys;
+         for(auto& [key, pd] : m_plot_history) {
+             plotKeys.push_back(key);
+         }
+
+         // Custom Sort: Base Address asc, then ID asc (using stored metadata)
+         std::sort(plotKeys.begin(), plotKeys.end(), [this](const std::string& a, const std::string& b) {
+             const auto& pdA = m_plot_history.at(a);
+             const auto& pdB = m_plot_history.at(b);
+             
+             // 1. Compare cached Base Address
+             if (pdA.baseAddress != pdB.baseAddress) {
+                 return pdA.baseAddress < pdB.baseAddress;
+             }
+             
+             // 2. Same base, compare stored objectIDs
+             return pdA.objectID < pdB.objectID;
+         });
+
+         for(const auto& key : plotKeys) {
+              PlotData& pd = m_plot_history[key];
+              
+              float scaleMin = 0.0f;
+              float scaleMax = 1.0f;
+
+              if (m_autofit_y) {
+                  // Dynamic Mode: Scan the circular buffer for current min/max
+                  // This allows zooming in on small signals and adapting to changes
+                  float localMin = FLT_MAX;
+                  float localMax = -FLT_MAX;
+                  
+                  for(int i=0; i<PLOT_HISTORY_SIZE; ++i) {
+                      float v = pd.values[i];
+                      if (v < localMin) localMin = v;
+                      if (v > localMax) localMax = v;
+                  }
+                  
+                  // Add 10% padding
+                  float range = localMax - localMin;
+                  if (range < 0.001f) range = 0.1f; // Prevent flat line zoom-in to infinity
+                  
+                  scaleMin = localMin - range * 0.1f;
+                  scaleMax = localMax + range * 0.1f;
+              } else {
+                  // Stable Mode: Latch to the Preset Range, but Expand if signal goes outside.
+                  scaleMin = pd.min; // Preset Min
+                  scaleMax = pd.max; // Preset Max
+                  
+                  // Expand if history exceeds preset
+                  if (pd.global_min < scaleMin) scaleMin = pd.global_min;
+                  if (pd.global_max > scaleMax) scaleMax = pd.global_max;
+                  
+                  // Safety padding if range is zero
+                  if (scaleMax - scaleMin < 0.001f) { scaleMax += 0.5f; scaleMin -= 0.5f; }
+              }
+
+              float currentVal = pd.values[(pd.offset - 1 + PLOT_HISTORY_SIZE) % PLOT_HISTORY_SIZE];
+
+              // Construct label with stats
+              // Refactored to display stats on a second line to prevent truncation
+              ImGui::Text("%s", key.c_str());
+              
+              // Use a slightly dimmed color for stats
+              ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(180, 180, 180, 255));
+              ImGui::Text("Cur: %.3f | Min: %.3f | Max: %.3f", currentVal, pd.global_min, pd.global_max);
+              ImGui::PopStyleColor();
+
+              // Plot with hidden label "##Key" so it doesn't duplicate the text
+              std::string hiddenLabel = "##" + key;
+              ImGui::PlotLines(hiddenLabel.c_str(), pd.values, PLOT_HISTORY_SIZE, pd.offset,
+                               nullptr, scaleMin, scaleMax, ImVec2(0, 80.0f));
+         }
+         
+         if (m_plot_history.empty()) {
+             ImGui::TextDisabled("No active plots. Click 'Plot' in the table above.");
+         }
+    }
+}
+
+// Draws the "OSC Log" header with its freeze/clear/filter controls and table.
+void cvglGUI::drawOscLog()
+{
+    if (ImGui::CollapsingHeader("OSC Log")) {
+        ImGui::Checkbox("Freeze", &m_freeze_log);
+        ImGui::SameLine();
+        if (ImGui::Button("Clear")) {
+            std::lock_guard<std::mutex> lock(m_log_mutex);
+            m_osc_log.clear();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150);
+        ImGui::InputText("Filter", m_log_filter, sizeof(m_log_filter));
+
+        if (ImGui::BeginTable("OSCLogTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 200))) {
+            ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+            ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch); // Stretch
+            ImGui::TableSetupColumn("Args", ImGuiTableColumnFlags_WidthStretch);    // Stretch
+            ImGui::TableHeadersRow();
+
+            std::lock_guard<std::mutex> lock(m_log_mutex);
+            std::string filterStr = m_log_filter;
+
+            for (const auto& item : m_osc_log) {
+                if (!filterStr.empty() && item.address.find(filterStr) == std::string::npos) {
+                    continue;
+                }
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%s", item.timestamp.c_str());
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::Text("%s", item.address.c_str());
+
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%s", item.args.c_str());
+            }
+            ImGui::EndTable();
+        }
+    }
+}
+
 void cvglGUI::drawInspector(MapOSC& bundle)
 {
     if (!m_initialized || !m_show_inspector) return;
 
-    // --- OSC Data Inspector ---
-    {
+    placeInspectorWindow();
+    ImGui::Begin("Analysis Inspector", &m_show_inspector);
+    keepInspectorOnScreen();
 
-        // 0. Window Constraints & Recovery
-        ImGuiIO& io = ImGui::GetIO();
-        ImVec2 displaySize = io.DisplaySize;
-        
-        // Initial Default Position
-        ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(400, 600), ImGuiCond_FirstUseEver);
-        
-        // Dynamic Constraint: "Keep on screen"
-        // If we detected clipping last frame, apply correction this frame.
-        static ImVec2 target_pos = ImVec2(-1, -1);
-        if (target_pos.x >= 0) {
-            ImGui::SetNextWindowPos(target_pos, ImGuiCond_Always);
-            target_pos = ImVec2(-1, -1); // Reset
-        }
+    // --- Parameter Sections ---
+    ImGui::SeparatorText("Parameters");
 
-        ImGui::Begin("Analysis Inspector", &m_show_inspector);
+    drawConfigurationSection();
+    drawParameterSections();
+    drawPlotControls();
 
-        // Check bounds for NEXT frame
-        ImVec2 winPos = ImGui::GetWindowPos();
-        ImVec2 winSize = ImGui::GetWindowSize();
-        // ImVec2 displaySize = ImGui::GetIO().DisplaySize; // already declared above (line 99)
-        
-        // Only enforce constraints if the DISPLAY size changes (window resize/monitor switch)
-        // OR if it's the very first run.
-        // This prevents fighting the user if they move the window themselves.
-        bool displayResized = (displaySize.x != m_last_display_size.x || displaySize.y != m_last_display_size.y);
-        
-        if (displayResized && m_last_display_size.x != -1) {
-             bool clipped = false;
-             float newX = winPos.x;
-             float newY = winPos.y;
+    // Data update (independent of UI visibility); labels draw between the ID extract and the update
+    std::vector<int> current_ids = extractObjectIds(bundle);
+    drawObjectLabels(bundle, current_ids);
+    updateMonitoredData(bundle, current_ids);
 
-             // Stick to Right Edge if clipped
-             if (winPos.x + winSize.x > displaySize.x) {
-                 newX = std::max(0.0f, displaySize.x - winSize.x);
-                 clipped = true;
-             }
-             // Stick to Bottom Edge if clipped
-             if (winPos.y + winSize.y > displaySize.y) {
-                 newY = std::max(0.0f, displaySize.y - winSize.y);
-                 clipped = true;
-             }
-             // Stick to Left/Top if off-screen (Rescue)
-             if (winPos.x < 0) { newX = 20; clipped = true; }
-             if (winPos.y < 0) { newY = 20; clipped = true; }
+    drawRawOscTable(bundle);
+    drawLivePlots();
+    drawOscLog();
 
-             if (clipped) {
-                 target_pos = ImVec2(newX, newY);
-             }
-        }
-        
-        // Update state
-        m_last_display_size = displaySize;
-
-        // --- Parameter Sections ---
-        ImGui::SeparatorText("Parameters");
-        
-        auto drawParams = [this](const std::vector<const Parameter*>& params) {
-            for (const Parameter* pp : params) {
-                const Parameter& p = *pp;
-                // Write-only parameters have nothing to show
-                if (!p.get) continue;
-
-                // Use address as unique ID label
-                // User requested using OSC names for display labels
-                std::string label = p.address + "##" + p.address;
-                
-                if (p.type == ParamType::FLOAT) {
-                    float val = std::get<float>(p.get());
-                    if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
-                        OSCAtomVector args;
-                        args.appendValue(val);
-                        p.set(args);
-                    }
-                } else if (p.type == ParamType::INT) {
-                    int val = std::get<int>(p.get());
-
-                    // Special Handling for Camera Selection: Show Name
-                    if (p.address == "/use/camera") {
-                        std::string camName = "Unknown";
-                        bool found = false;
-                        if (!m_parsed_cameras.empty()) {
-                            for(const auto& c : m_parsed_cameras) {
-                                if (c.id == val) { camName = c.name; found = true; break; }
-                            }
-                        }
-                        
-                        // Construct format string: "Value [Name]"
-                        char fmtBuf[64];
-                        snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
-
-                        // 1. Draw Slider with custom format
-                        if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
-                             OSCAtomVector args;
-                             args.appendValue(val);
-                             p.set(args);
-                        }
-                    } 
-                    else {
-                        // Standard Int Slider
-                        if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
-                             OSCAtomVector args;
-                             args.appendValue(val);
-                             p.set(args);
-                        }
-                    }
-                } else if (p.type == ParamType::BOOLEAN) {
-                    bool bVal = std::get<bool>(p.get());
-                    if (ImGui::Checkbox(label.c_str(), &bVal)) {
-                         OSCAtomVector args;
-                         args.appendValue(bVal ? 1.0f : 0.0f);
-                         p.set(args);
-                    }
-                } else if (p.type == ParamType::STRING) {
-                    // Special Handling for Processor Selection: dropdown of names
-                    if (p.address == "/use/preprocess" && m_cv) {
-                        std::string current = std::get<std::string>(p.get());
-                        if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
-                            std::vector<std::string> names{"none"};
-                            const auto& keys = m_cv->getProcessorKeys();
-                            names.insert(names.end(), keys.begin(), keys.end());
-                            for (const auto& name : names) {
-                                if (ImGui::Selectable(name.c_str(), name == current)) {
-                                    OSCAtomVector args;
-                                    args.appendValue(name);
-                                    p.set(args);
-                                }
-                            }
-                            ImGui::EndCombo();
-                        }
-                    } else {
-                        std::string& buf = m_string_buffers[p.address];
-                        
-                        // Sync buffer from source if we are NOT currently editing it
-                        bool is_active = (m_active_string_param_addr == p.address);
-                        if (!is_active) {
-                            buf = std::get<std::string>(p.get());
-                        }
-                        
-                        // Use EnterReturnsTrue to confirm value
-                        // We attach a "##" label to InputText so it doesn't show the label twice (param label is usually enough?)
-                        // Actually SliderXXX shows label. InputText needs label.
-                        if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
-                            OSCAtomVector args;
-                            args.appendValue(buf);
-                            p.set(args);
-                        }
-                        
-                        // Track Active State to prevent overwriting while typing
-                        if (ImGui::IsItemActive()) {
-                             m_active_string_param_addr = p.address;
-                        } else if (m_active_string_param_addr == p.address) {
-                            // Only clear if we were the one active
-                             m_active_string_param_addr = "";
-                        }
-                    }
-                } else if (p.type == ParamType::COLOR) {
-                    std::vector<float> vec = std::get<std::vector<float>>(p.get());
-                    if (vec.size() >= 3) {
-                        float col[4] = {vec[0], vec[1], vec[2], vec.size() > 3 ? vec[3] : 1.0f};
-                        if (ImGui::ColorEdit4(label.c_str(), col, ImGuiColorEditFlags_Float)) {
-                            OSCAtomVector args;
-                            args.appendValue(col[0]);
-                            args.appendValue(col[1]);
-                            args.appendValue(col[2]);
-                            args.appendValue(col[3]);
-                            p.set(args);
-                        }
-                    }
-                } else if (p.type == ParamType::FLOAT_ARRAY) {
-                    std::vector<float> vec = std::get<std::vector<float>>(p.get());
-                    if (vec.size() == 2) {
-                        float arr[2] = {vec[0], vec[1]};
-                        if (ImGui::SliderFloat2(label.c_str(), arr, p.min_val, p.max_val)) {
-                            OSCAtomVector args;
-                            args.appendValue(arr[0]); args.appendValue(arr[1]);
-                            p.set(args);
-                        }
-                    } else if (vec.size() == 3) {
-                        float arr[3] = {vec[0], vec[1], vec[2]};
-                        if (ImGui::SliderFloat3(label.c_str(), arr, p.min_val, p.max_val)) {
-                            OSCAtomVector args;
-                            args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]);
-                            p.set(args);
-                        }
-                    } else if (vec.size() == 4) {
-                        float arr[4] = {vec[0], vec[1], vec[2], vec[3]};
-                        if (ImGui::SliderFloat4(label.c_str(), arr, p.min_val, p.max_val)) {
-                            OSCAtomVector args;
-                            args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]); args.appendValue(arr[3]);
-                            p.set(args);
-                        }
-                    }
-                }
-                
-                if (ImGui::IsItemHovered() && !p.description.empty()) {
-                    ImGui::SetTooltip("%s (%s)", p.description.c_str(), p.address.c_str());
-                }
-            }
-        };
-
-        // 1. Configuration & Info
-        if (ImGui::CollapsingHeader("Configuration", ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::Text("OSC In: %d", m_config.osc_receive_port);
-            ImGui::Text("OSC Out: %s:%d", m_config.osc_send_ip.c_str(), m_config.osc_send_port);
-            ImGui::Text("SC Out: %s:%d", m_config.scsynth_ip.c_str(), m_config.scsynth_port);
-            
-            ImGui::Separator();
-            // Start Camera List (Populated via callback for live status)
-
-            ImGui::Separator();
-            // Start Camera List (Built-in)
-            ImGui::TextDisabled("Cameras:");
-             for (const auto& cam : m_camera_statuses) {
-                if (cam.found) {
-                    // White for active/found
-                    ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), "%d: %s (%dx%d)", 
-                        cam.id, cam.name.c_str(), cam.width, cam.height);
-                } else {
-                    // Gray for missing
-                    ImGui::TextDisabled("%d: %s (Not Found)", cam.id, cam.name.c_str());
-                }
-            }
-
-            if (m_custom_config_draw) {
-                ImGui::Separator();
-                m_custom_config_draw();
-            }
-        }
-
-        // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
-        // Sections sharing a name are drawn under one header, in first-appearance order.
-        if (m_registry) {
-            std::vector<std::string> header_order;
-            for (const auto& section : m_registry->sections()) {
-                if (std::find(header_order.begin(), header_order.end(), section.name) ==
-                    header_order.end()) {
-                    header_order.push_back(section.name);
-                }
-            }
-
-            for (const auto& header : header_order) {
-                if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
-                    continue;
-
-                if (header == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
-                    ICVProcessor* proc = m_cv->getActiveProcessor();
-                    ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
-                }
-
-                std::vector<const Parameter*> params;
-                for (const auto& section : m_registry->sections()) {
-                    if (section.name != header) continue;
-                    if (section.visible && !section.visible()) continue;
-                    for (const auto& p : section.params) params.push_back(&p);
-                }
-                std::sort(params.begin(), params.end(), [](const Parameter* a, const Parameter* b) {
-                    return a->address < b->address;
-                });
-                drawParams(params);
-            }
-        }
-
-        ImGui::Separator();
-
-        // --- Controls ---
-        ImGui::Checkbox("Show Object Labels", &m_show_labels);
-        ImGui::SameLine();
-        ImGui::Checkbox("Auto-Fit Y-Range", &m_autofit_y);
-        ImGui::SameLine();
-        ImGui::Checkbox("Lua Indices (+1)", &m_use_lua_indices);
-        ImGui::Separator();
-        
-        float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
-        ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", frame_time_ms, ImGui::GetIO().Framerate);
-
-        // --- Data Update Loop (Independent of UI visibility) ---
-        
-        // 1. Extract IDs if present for mapping indices to persistent IDs
-        std::vector<int> current_ids;
-        if (bundle.addressExists("/ids")) {
-            const OSCAtomVector& idVal = bundle.getMessage("/ids");
-            for(size_t i=0; i<idVal.size(); ++i) {
-                if (idVal.typetag(i) == 'i') current_ids.push_back(idVal[i].getInt());
-                else if (idVal.typetag(i) == 'f') current_ids.push_back((int)idVal[i].getFloat()); // Just in case
-            }
-        }
-        
-        // --- Object Labels Overlay ---
-        if (m_show_labels && !current_ids.empty()) {
-            // Try to find center or centroid
-            const OSCAtomVector* xVal = nullptr;
-            const OSCAtomVector* yVal = nullptr;
-            
-            if (bundle.addressExists("/center/x") && bundle.addressExists("/center/y")) {
-                xVal = &bundle.getMessage("/center/x");
-                yVal = &bundle.getMessage("/center/y");
-            } else if (bundle.addressExists("/centroid/x") && bundle.addressExists("/centroid/y")) {
-                xVal = &bundle.getMessage("/centroid/x");
-                yVal = &bundle.getMessage("/centroid/y");
-            }
-            
-            if (xVal && yVal && xVal->size() == current_ids.size() && yVal->size() == current_ids.size()) {
-                ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-                ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-                
-                for(size_t i = 0; i < current_ids.size(); ++i) {
-                     float x = (*xVal)[i].getFloat();
-                     float y = 1.0f - (*yVal)[i].getFloat();
-                     
-                     // Assume normalized [0,1]. Flip Y if needed? Usually ImGui Y is top-down. 
-                     // CV usually is top-down too. 
-                     // But if X/Y are not normalized, this will be wrong. 
-                     // Given getPlotRange assumes 0-1 for center/x, we assume normalized.
-                     
-                     float screenX = x * displaySize.x;
-                     float screenY = y * displaySize.y;
-                     
-                     int id = current_ids[i];
-                     if (m_use_lua_indices) id += 1; // Lua 1-based indexing
-                     char label[32];
-                     snprintf(label, sizeof(label), "ID: %d", id);
-                     
-                     drawList->AddText(ImGui::GetFont(), 24.0f, ImVec2(screenX, screenY), IM_COL32(255, 255, 0, 255), label);
-                }
-            }
-        }
-
-        // 2. Iterate over monitored addresses
-        for(const auto& addr : m_monitored_addresses) {
-            if (bundle.addressExists(addr)) {
-                 const OSCAtomVector& val = bundle.getMessage(addr.c_str());
-                 
-                 // Heuristic: If sizes match, use ID mapping
-                 bool use_ids = (!current_ids.empty() && val.size() == current_ids.size());
-
-                 for(size_t i=0; i < val.size(); ++i) {
-                     char t = val.typetag(i);
-                     if (t == 'f' || t == 'd' || t == 'i') {
-                         
-                         // Generate Key: Use ID if available, else Index
-                         std::string suffix;
-                         int objID = -1;
-                         
-                         if (use_ids) {
-                             objID = current_ids[i];
-                             int displayID = objID + (m_use_lua_indices ? 1 : 0);
-                             suffix = "[ID:" + std::to_string(displayID) + "]";
-                         } else {
-                             // If no ID, we can treat index as a pseudo-ID for sorting if we wanted, 
-                             // but let's keep it clean.
-                             // Also offset index if using Lua mode?
-                             int displayIndex = (int)i + (m_use_lua_indices ? 1 : 0);
-                             suffix = (val.size() == 1) ? "" : ("[" + std::to_string(displayIndex) + "]");
-                             objID = (int)i; // Fallback to index as ID
-                         }
-                         
-                         std::string key = addr + suffix;
-                         float v = val[i].getFloat();
-                         updatePlotData(key, v, 0.0f, 1.0f, objID, addr);
-                     }
-                 }
-            }
-        }
-        
-        // --- Cleanup Stale Plots ---
-        // Moved here so it runs every frame regardless of table visibility
-        for(auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
-              auto& [key, pd] = *it;
-              
-              // Cleanup stale plots (not updated for > 5 frames)
-              if (m_frame_count > pd.last_update_frame + 5) {
-                  it = m_plot_history.erase(it);
-                  continue;
-              }
-              ++it;
-         }
-
-        if(ImGui::CollapsingHeader("Raw OSC Data")) {
-            // Use 3 columns: Address, Plot Controls, Value
-            if (ImGui::BeginTable("OSC Table", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
-                ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Plot", ImGuiTableColumnFlags_WidthFixed, 50.0f);
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableHeadersRow();
-
-                // Sort keys for stable display
-                std::vector<std::string> keys;
-                auto& map = bundle.getMap();
-                for(const auto& [addr, val] : map) {
-                    keys.push_back(addr);
-                }
-                std::sort(keys.begin(), keys.end());
-
-                if (keys.empty()) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextDisabled("No OSC data in bundle...");
-                }
-
-                for (const auto& addr : keys) {
-                    const auto& val = map.at(addr);
-                    ImGui::TableNextRow();
-                    
-                    // --- Column 0: Address ---
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%s", addr.c_str());
-
-                    // --- Column 1: Plot Controls ---
-                    ImGui::TableSetColumnIndex(1);
-                    bool is_monitored = m_monitored_addresses.count(addr);
-                    if (is_monitored) {
-                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.7f, 0.2f, 1.0f));
-                        if (ImGui::SmallButton(("Stop##" + addr).c_str())) {
-                            m_monitored_addresses.erase(addr);
-                            // Cleanup plots: remove exact match or array children (Index or ID style)
-                            for (auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
-                                // Match "addr" OR "addr[..."
-                                bool match = (it->first == addr) || 
-                                             (it->first.size() > addr.size() && it->first.substr(0, addr.size()) == addr && it->first[addr.size()] == '[');
-                                
-                                if (match) {
-                                    it = m_plot_history.erase(it);
-                                } else {
-                                    ++it;
-                                }
-                            }
-                        }
-                        ImGui::PopStyleColor();
-                    } else {
-                        if (ImGui::SmallButton(("Plot##" + addr).c_str())) {
-                            m_monitored_addresses.insert(addr);
-                        }
-                    }
-
-                    // --- Column 2: Value Display ---
-                    ImGui::TableSetColumnIndex(2);
-                    std::string valStr;
-                    if (val.size() > 0) {
-                        for(size_t i=0; i < std::min((size_t)8, val.size()); ++i) {
-                            if (i > 0) valStr += ", ";
-                            char t = val.typetag(i);
-                            if (t == 'f' || t == 'd') valStr += std::to_string(val[i].getFloat());
-                            else if (t == 'i' || t == 'h') valStr += std::to_string(val[i].getInt());
-                            else if (t == 's') valStr += val[i].get<std::string>();
-                            else if (t == 'T') valStr += "True";
-                            else if (t == 'F') valStr += "False";
-                            else valStr += "?";
-                        }
-                        if (val.size() > 8) valStr += " ...";
-                    } else {
-                        valStr = "(empty)";
-                    }
-                    ImGui::Text("%s", valStr.c_str());
-
-                    // --- Logic Updated: Removed plot update from here as it's done above ---
-                }
-                ImGui::EndTable();
-            }
-        }
-        
-        // --- 2. Live Plots ---
-        if(ImGui::CollapsingHeader("Live Plots")) {
-             // Iterate through active plots in sorted order (by ID)
-             std::vector<std::string> plotKeys;
-             for(auto& [key, pd] : m_plot_history) {
-                 plotKeys.push_back(key);
-             }
-
-             // Custom Sort: Base Address asc, then ID asc (using stored metadata)
-             std::sort(plotKeys.begin(), plotKeys.end(), [this](const std::string& a, const std::string& b) {
-                 const auto& pdA = m_plot_history.at(a);
-                 const auto& pdB = m_plot_history.at(b);
-                 
-                 // 1. Compare cached Base Address
-                 if (pdA.baseAddress != pdB.baseAddress) {
-                     return pdA.baseAddress < pdB.baseAddress;
-                 }
-                 
-                 // 2. Same base, compare stored objectIDs
-                 return pdA.objectID < pdB.objectID;
-             });
-
-             for(const auto& key : plotKeys) {
-                  PlotData& pd = m_plot_history[key];
-                  
-                  float scaleMin = 0.0f;
-                  float scaleMax = 1.0f;
-
-                  if (m_autofit_y) {
-                      // Dynamic Mode: Scan the circular buffer for current min/max
-                      // This allows zooming in on small signals and adapting to changes
-                      float localMin = FLT_MAX;
-                      float localMax = -FLT_MAX;
-                      
-                      for(int i=0; i<PLOT_HISTORY_SIZE; ++i) {
-                          float v = pd.values[i];
-                          if (v < localMin) localMin = v;
-                          if (v > localMax) localMax = v;
-                      }
-                      
-                      // Add 10% padding
-                      float range = localMax - localMin;
-                      if (range < 0.001f) range = 0.1f; // Prevent flat line zoom-in to infinity
-                      
-                      scaleMin = localMin - range * 0.1f;
-                      scaleMax = localMax + range * 0.1f;
-                  } else {
-                      // Stable Mode: Latch to the Preset Range, but Expand if signal goes outside.
-                      scaleMin = pd.min; // Preset Min
-                      scaleMax = pd.max; // Preset Max
-                      
-                      // Expand if history exceeds preset
-                      if (pd.global_min < scaleMin) scaleMin = pd.global_min;
-                      if (pd.global_max > scaleMax) scaleMax = pd.global_max;
-                      
-                      // Safety padding if range is zero
-                      if (scaleMax - scaleMin < 0.001f) { scaleMax += 0.5f; scaleMin -= 0.5f; }
-                  }
-
-                  float currentVal = pd.values[(pd.offset - 1 + PLOT_HISTORY_SIZE) % PLOT_HISTORY_SIZE];
-
-                  // Construct label with stats
-                  // Refactored to display stats on a second line to prevent truncation
-                  ImGui::Text("%s", key.c_str());
-                  
-                  // Use a slightly dimmed color for stats
-                  ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(180, 180, 180, 255));
-                  ImGui::Text("Cur: %.3f | Min: %.3f | Max: %.3f", currentVal, pd.global_min, pd.global_max);
-                  ImGui::PopStyleColor();
-
-                  // Plot with hidden label "##Key" so it doesn't duplicate the text
-                  std::string hiddenLabel = "##" + key;
-                  ImGui::PlotLines(hiddenLabel.c_str(), pd.values, PLOT_HISTORY_SIZE, pd.offset,
-                                   nullptr, scaleMin, scaleMax, ImVec2(0, 80.0f));
-             }
-             
-             if (m_plot_history.empty()) {
-                 ImGui::TextDisabled("No active plots. Click 'Plot' in the table above.");
-             }
-        }
-
-        // --- OSC Log Section ---
-        if (ImGui::CollapsingHeader("OSC Log")) {
-            ImGui::Checkbox("Freeze", &m_freeze_log);
-            ImGui::SameLine();
-            if (ImGui::Button("Clear")) {
-                std::lock_guard<std::mutex> lock(m_log_mutex);
-                m_osc_log.clear();
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(150);
-            ImGui::InputText("Filter", m_log_filter, sizeof(m_log_filter));
-
-            if (ImGui::BeginTable("OSCLogTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 200))) {
-                ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-                ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch); // Stretch
-                ImGui::TableSetupColumn("Args", ImGuiTableColumnFlags_WidthStretch);    // Stretch
-                ImGui::TableHeadersRow();
-
-                std::lock_guard<std::mutex> lock(m_log_mutex);
-                std::string filterStr = m_log_filter;
-
-                for (const auto& item : m_osc_log) {
-                    if (!filterStr.empty() && item.address.find(filterStr) == std::string::npos) {
-                        continue;
-                    }
-
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%s", item.timestamp.c_str());
-
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::Text("%s", item.address.c_str());
-
-                    ImGui::TableSetColumnIndex(2);
-                    ImGui::Text("%s", item.args.c_str());
-                }
-                ImGui::EndTable();
-            }
-        }
-
-        ImGui::End();
-    }
+    ImGui::End();
 }
 
 // Helper to determine stable plot ranges based on OSC address

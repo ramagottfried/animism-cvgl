@@ -14,6 +14,7 @@
 
 // Forward declarations
 struct GLFWwindow;
+struct Parameter;
 
 class cvglGUI
 {
@@ -85,6 +86,20 @@ public:
     void setMirrorX(bool mirror) { m_mirror_x = mirror; }
 
 private:
+    // The steps of drawInspector(), in call order
+    void placeInspectorWindow();
+    void keepInspectorOnScreen();
+    void drawConfigurationSection();
+    void drawParameterSections();
+    void drawParameterWidgets(const std::vector<const Parameter*>& params);
+    void drawPlotControls();
+    std::vector<int> extractObjectIds(MapOSC& bundle);
+    void drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_ids);
+    void updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_ids);
+    void drawRawOscTable(MapOSC& bundle);
+    void drawLivePlots();
+    void drawOscLog();
+
     bool m_initialized = false;
     GLFWwindow* m_window = nullptr;
 

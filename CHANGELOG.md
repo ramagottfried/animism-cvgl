@@ -8,6 +8,21 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `cvglGUI::drawInspector` reads as a list of steps
+
+Engine-internal, no intended behavior change. The 595-line function is now 26 lines that call
+twelve private methods in the order the code already ran: `placeInspectorWindow`,
+`keepInspectorOnScreen`, `drawConfigurationSection`, `drawParameterSections` (which calls
+`drawParameterWidgets`, formerly a lambda), `drawPlotControls`, `extractObjectIds`,
+`drawObjectLabels`, `updateMonitoredData`, `drawRawOscTable`, `drawLivePlots`, `drawOscLog`.
+
+The code was moved, not rewritten or reformatted. Two things are not verbatim: the object-ID
+list is returned by `extractObjectIds` and passed to the two functions that read it, and the
+function-local `static ImVec2 target_pos` became a file-scope static, because it is written
+after `ImGui::Begin` and read before it on the next frame.
+
+---
+
 ## 2026-11-15 — `lua_core` and `lua_cli` share their startup and OSC routing
 
 `LuaCliProcess::init` repeated `cvgl_lua_MainProcess`'s socket, SuperCollider and cue-runner
