@@ -23,41 +23,6 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
 
     data.pix_channel_stats.assign(num_contours, std::vector<PixStats>(layers.size()));
 
-    // Map the UMats to Mats once for pixel access
-    // Parallelize per contour? Or iterate ROI?
-    // Following old logic: iterate ROI of each contour.
-    
-    // We iterate contours, which is generally efficient enough unless we have huge single blobs.
-    // The previous implementation iterated ROI and checked mask for every pixel.
-    
-    // Let's iterate over contours for clarity and direct access via points if possible?
-    // Actually, the old implementation used `cv::Rect roi = boundRect` and checked mask. 
-    // We don't have the mask here readily available unless passed.
-    // Wait, `AnalysisData` stores `contours`.
-    
-    // BUT: accessing pixels by Point in contour is sparse. We need the filled body.
-    // We typically used `drawContours` to a mask or used the bounding box with `pointPolygonTest` (slow).
-    // The old implementation passed `mask` and `roi` to `getStatsTemplate`.
-    
-    // CRITICAL: We need the mask for stats!
-    // The old `getStats` took `mask` and `roi` as arguments.
-    // Here we only have `AnalysisData` which has vector<Point> contours.
-    // We MUST regenerate the mask for each contour or one big mask?
-    // Efficient approach:
-    // 1. Draw all contours to a single mask ID map?
-    // 2. Or draw each contour to a small ROI mask.
-    
-    // To match previous behavior and correctness:
-    // We need to iterate pixels *inside* the contour.
-    
-    // Let's adopt the strategy:
-    // For each contour:
-    //   1. Get bounding rect.
-    //   2. Create small mask for this contour in the ROI.
-    //   3. Iterate ROI in source layers, check mask.
-    
-
-
     // 0. Pre-calculation & Allocation
     // ---------------------------------------------------------
     struct LayerInfo {
