@@ -155,50 +155,38 @@ void ProcessorDenseFlow::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
-void ProcessorDenseFlow::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
+ICVProcessor::AnalysisJob ProcessorDenseFlow::takeAnalysisJob()
 {
-    if (m_threshold_output.empty() || !m_main_pool) return;
-    
-    // Optimization: MOVE data instead of cloning.
-    // m_prev_frame maintains history, so moving these results is safe.
-    cv::UMat threshold_clone = std::move(m_threshold_output);
+    if (m_threshold_output.empty()) return {};
+
     cv::UMat flow = std::move(m_flow);
     cv::UMat sob = std::move(m_sob);
-    
-    m_main_pool->enqueue([this, threshold_clone, flow, sob, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
-        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
-        
+
+    return {std::move(m_threshold_output), [this, flow, sob](AnalysisData &data) mutable {
         if (!flow.empty()) {
             std::vector<cv::UMat> layers;
             std::vector<std::string> names;
-            
+
             std::vector<cv::UMat> flow_vec;
             cv::split(flow, flow_vec);
-            
+
             layers.push_back(flow_vec[0]);
             names.push_back("flow_x");
-            
+
             layers.push_back(flow_vec[1]);
             names.push_back("flow_y");
-            
+
             cv::UMat mag, angle;
             cv::cartToPolar(flow_vec[0], flow_vec[1], mag, angle, true);
             layers.push_back(mag);
             names.push_back("magnitude");
-            
+
             if (!sob.empty()) {
                 layers.push_back(sob);
                 names.push_back("sobel");
             }
-            
+
             measureStats(data, layers, names);
         }
-        
-        if (onComplete) onComplete(data);
-    });
+    }};
 }

@@ -123,9 +123,9 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
       |
       +-> [triggerAnalysis()]
            |
-           +-> [analyzeAsync()]
+           +-> [ICVProcessor::analyzeAsync()] (one implementation, in the base class)
                 |
-                +-> std::move(data) -> Transfers ownership (Zero-Copy)
+                +-> [takeAnalysisJob()] -> the processor hands over its buffers (Zero-Copy move)
                 |
                 +-> [ThreadPool Enqueue] -> Returns immediately
                                |
@@ -134,8 +134,17 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                        |
                        +-> [analyzeContour()] (Heavy work: Find Contours, Moments)
                        |
+                       +-> [job.stats] -> the processor's pixel stats
+                       |
                        +-> [onComplete] -> Callback
 ```
+
+A processor's whole part in this is `takeAnalysisJob()`, which returns an `AnalysisJob`: the
+threshold image contours are found in, and a `stats` callback that fills per-contour pixel
+statistics on the worker. Processors whose stats are "color channels + Sobel of one image" build
+that callback with `colorStats(image, color_mode)`; the others (Canny, DenseFlow,
+TextureSynthesis, SEEDS) write their own. An empty threshold returns an empty job and must leave
+the processor's other buffers untouched, so a skipped frame costs nothing.
 
 ### b. Thread Safety Strategy
 The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads.
@@ -157,12 +166,16 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
 To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) wherever possible.
 
 *   **Standard Strategy (`std::move`):**
-    In `analyzeAsync`, we use `std::move(m_threshold_output)` to transfer the buffer's pointer to the worker thread. This is instantaneous (~0ms) vs Cloning (~14ms).
-    *   *Used by:* `ProcessorBasic`, `ProcessorCanny`, `ProcessorDenseFlow`.
+    In `takeAnalysisJob`, we use `std::move(m_threshold_output)` to transfer the buffer's pointer to the worker thread. This is instantaneous (~0ms) vs Cloning (~14ms).
+    *   *Used by:* every processor except `ProcessorTextureSynthesis`, which hands over a
+        `clone()` of its threshold, and `ProcessorSEEDS`, which moves the threshold but copies its
+        cached label/stat tables.
 
 *   **Exception (`clone`):**
-    `ProcessorDifference` requires the **Previous Frame** for its history. Moving the source buffer would invalidate this history.
-    *   *Strategy:* We explicitly `clone()` for `ProcessorDifference`. It is slightly slower but algorithmically correct.
+    `ProcessorDifference` requires the **Previous Frame** for its history, so `process()` keeps
+    `m_prev_frame = m_resized.clone()`. That clone is what lets `takeAnalysisJob` move `m_resized`
+    to the worker afterwards without losing the history. It is slightly slower but algorithmically
+    correct.
 
 ### d. Processor Selection
 `cvglCV`'s constructor builds every processor at boot, each under a short key (`basic`, `difference`,

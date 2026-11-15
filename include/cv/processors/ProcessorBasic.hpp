@@ -15,12 +15,6 @@ public:
     std::string getName() const override { return "Standard"; }
 
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
 
     
     std::vector<Parameter> getParameters() override
@@ -54,6 +48,7 @@ public:
 
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     void setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size);
     
     // Parameters

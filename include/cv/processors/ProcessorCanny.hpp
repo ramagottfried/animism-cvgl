@@ -16,12 +16,6 @@ public:
     std::string getName() const override { return "Canny"; }
 
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
         
     std::vector<Parameter> getParameters() override {
         return {
@@ -48,6 +42,7 @@ public:
 
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     // output for contour analysis
     cv::UMat m_threshold_output;
 

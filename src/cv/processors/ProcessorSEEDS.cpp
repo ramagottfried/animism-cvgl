@@ -596,24 +596,16 @@ void ProcessorSEEDS::getPixStats(AnalysisData& data)
     }
 }
 
-void ProcessorSEEDS::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
+ICVProcessor::AnalysisJob ProcessorSEEDS::takeAnalysisJob()
 {
-    if (m_threshold_output.empty() || !m_main_pool) return;
-    
-    cv::UMat threshold_clone = std::move(m_threshold_output);
+    if (m_threshold_output.empty()) return {};
+
     cv::Mat labels_mat = m_cached_labels;
     std::vector<SpStats> stats = m_cached_stats;
     std::vector<int> parent = m_cached_parent;
     std::vector<std::string> names = m_cached_names;
-    
-    m_main_pool->enqueue([this, threshold_clone, labels_mat, stats, parent, names, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
-        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
-        
+
+    return {std::move(m_threshold_output), [this, labels_mat, stats, parent, names](AnalysisData &data) mutable {
         data.layer_names = names;
         data.pix_channel_stats.assign(data.ncontours, std::vector<PixStats>(names.size()));
         
@@ -650,7 +642,5 @@ void ProcessorSEEDS::analyzeAsync(
                 }
             }
         }
-        
-        if (onComplete) onComplete(data);
-    });
+    }};
 }

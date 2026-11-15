@@ -91,6 +91,7 @@ public:
     }
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     cv::dnn::Net m_net;
     std::string m_model_path = "models/mobilenet_v3_features.onnx"; // relative = under $ANIMISM_ROOT; set via UI
     std::string m_layer_name;
@@ -116,12 +117,6 @@ private:
     std::atomic<int> m_combine_mode{0};   // 0=max, 1=mean, 2=argmax
     std::atomic<float> m_blur_sigma{0.0f}; // spatial smoothing
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
 
     // Internal buffers
     cv::UMat m_resized;

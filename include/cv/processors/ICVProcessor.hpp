@@ -74,19 +74,18 @@ protected:
 
 public:
     /**
-     * @brief Async analysis - processor owns the analysis logic.
-     * Delegates to thread pool and invokes callback on completion.
+     * @brief Analyze the frame last handed to process(), on the main thread pool.
+     *
+     * Takes the processor's job (takeAnalysisJob), then on a worker: finds contours in the job's
+     * threshold image, runs the job's stats callback, and calls onComplete with the result.
+     * Does nothing when there is no pool or no threshold image.
      */
-    /**
-     * @brief Async analysis - processor owns the analysis logic.
-     * Delegates to internal thread pool and invokes callback on completion.
-     */
-    virtual void analyzeAsync(
+    void analyzeAsync(
         std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,
         bool parents_only,
-        std::function<void(AnalysisData)> onComplete) = 0;
+        std::function<void(AnalysisData)> onComplete);
 
     /**
      * @brief "Slow Path" analysis running on worker thread.
@@ -111,6 +110,28 @@ public:
     void resetTracking();
 
 protected:
+    /**
+     * @brief What one frame's analysis needs, handed from the processor to the worker thread.
+     */
+    struct AnalysisJob {
+        cv::UMat threshold;                        // contours are found in this; empty = nothing to do
+        std::function<void(AnalysisData &)> stats; // fills pixel stats, runs on the worker
+    };
+
+    /**
+     * @brief Hand over this frame's buffers. Called on the thread that calls analyzeAsync.
+     *
+     * Return an empty job (`{}`) when there is no threshold image, WITHOUT moving any other
+     * member out: a skipped frame must leave the processor's buffers as they were.
+     */
+    virtual AnalysisJob takeAnalysisJob() = 0;
+
+    /**
+     * @brief The usual stats callback: color channels + Sobel of color_src (computeFeatureLayers),
+     * measured per contour. A no-op when color_src is empty.
+     */
+    std::function<void(AnalysisData &)> colorStats(cv::UMat color_src, int color_mode);
+
     /**
      * @brief Shared analysis logic - derived classes can call this.
      * Performs findContours, hull, defects, etc.

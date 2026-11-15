@@ -16,12 +16,6 @@ public:
 
     void reset() override;
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
 
     std::vector<Parameter> getParameters() override{
         return {
@@ -55,6 +49,7 @@ public:
 
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     cv::Ptr<cv::DISOpticalFlow> m_dense_flow;
     
     cv::UMat m_prev_frame;

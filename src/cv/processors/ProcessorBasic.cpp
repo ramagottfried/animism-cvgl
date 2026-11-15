@@ -48,7 +48,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
 
 
 
-    // Color conversion and Sobel moved to analyzeAsync for performance
+    // Color conversion and Sobel moved to the analysis worker (colorStats) for performance
     
     if (m_invert.load()) {
         bitwise_not(src_gray, src_gray);
@@ -101,7 +101,7 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
     // If we pass m_src_color_sized directly, it will be modified.
     // Is this safe? getPixStats is called mainly for debugging/snapshots.
     // The original code DID modify m_src_color_sized in process() anyway (until I moved it).
-    // Wait, I moved it to analyzeAsync.
+    // Wait, I moved it to the analysis worker (colorStats).
     // If I call it here, I should probably work on a clone if I don't want to mess up the next frame?
     // Actually, getPixStats is synchronous.
     
@@ -114,35 +114,8 @@ void ProcessorBasic::getPixStats(AnalysisData& data) {
 
 
 
-void ProcessorBasic::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
+ICVProcessor::AnalysisJob ProcessorBasic::takeAnalysisJob()
 {
-    if (m_threshold_output.empty() || !m_main_pool) return;
-    
-    // Optimization: MOVE data instead of cloning to save bandwidth.
-    cv::UMat threshold_clone = std::move(m_threshold_output);
-    cv::UMat color_src = std::move(m_src_color_sized);
-    
-    int mode = m_color_mode.load(); // atomic int copy
-
-    // Enqueue to thread pool
-    m_main_pool->enqueue([this, threshold_clone, color_src, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
-        // 1. Geometry Analysis
-        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
-        
-        // 2. Pixel Stats
-        if (!color_src.empty()) {
-            std::vector<cv::UMat> layers;
-            std::vector<std::string> names;
-            
-            computeFeatureLayers(color_src, mode, layers, names);
-            measureStats(data, layers, names);
-        }
-        
-        if (onComplete) onComplete(data);
-    });
+    if (m_threshold_output.empty()) return {};
+    return {std::move(m_threshold_output), colorStats(std::move(m_src_color_sized), m_color_mode.load())};
 }

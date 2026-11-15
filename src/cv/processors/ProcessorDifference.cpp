@@ -67,7 +67,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
         bitwise_not(gray, gray);
     }
     
-    // Color Space Conversion and Sobel moved to analyzeAsync
+    // Color Space Conversion and Sobel moved to the analysis worker (colorStats)
     
     // Blur
     int k = m_gauss_ksize.load();
@@ -113,32 +113,8 @@ void ProcessorDifference::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
-void ProcessorDifference::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
+ICVProcessor::AnalysisJob ProcessorDifference::takeAnalysisJob()
 {
-    if (m_threshold_output.empty() || !m_main_pool) return;
-    
-    // Optimization: MOVE data instead of cloning to save bandwidth.
-    cv::UMat threshold_clone = std::move(m_threshold_output);
-    cv::UMat color_src = std::move(m_resized);
-    
-    int mode = m_color_mode.load();
-    
-    m_main_pool->enqueue([this, threshold_clone, color_src, mode, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
-        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
-        
-        if (!color_src.empty()) {
-            std::vector<cv::UMat> layers;
-            std::vector<std::string> names;
-            
-            computeFeatureLayers(color_src, mode, layers, names);
-            measureStats(data, layers, names);
-        }
-        
-        if (onComplete) onComplete(data);
-    });
+    if (m_threshold_output.empty()) return {};
+    return {std::move(m_threshold_output), colorStats(std::move(m_resized), m_color_mode.load())};
 }

@@ -91,43 +91,31 @@ void ProcessorCanny::getPixStats(AnalysisData& data) {
     measureStats(data, layers, names);
 }
 
-void ProcessorCanny::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
+ICVProcessor::AnalysisJob ProcessorCanny::takeAnalysisJob()
 {
-    if (m_threshold_output.empty() || !m_main_pool) return;
-    
-    // Optimization: MOVE data instead of cloning.
-    // Canny is stateless per frame, so moving these is safe.
-    cv::UMat threshold_clone = std::move(m_threshold_output);
+    if (m_threshold_output.empty()) return {};
+
     cv::UMat color_src = std::move(m_resized);
     cv::UMat edge = std::move(m_edge_output);
-    
-    m_main_pool->enqueue([this, threshold_clone, color_src, edge, timestamp, minsize, maxsize, parents_only, onComplete]() mutable {
-        AnalysisData data = analyzeContour(threshold_clone, timestamp, minsize, maxsize, parents_only);
-        
+
+    return {std::move(m_threshold_output), [this, color_src, edge](AnalysisData &data) mutable {
         if (!color_src.empty()) {
             std::vector<cv::UMat> layers;
             std::vector<std::string> names;
-            
+
             std::vector<cv::UMat> channels;
             cv::split(color_src, channels);
-            
+
             names = {"r", "g", "b"};
             for(const auto& c : channels) layers.push_back(c);
-            
+
             if (!edge.empty()) {
                 layers.push_back(edge);
                 names.push_back("edge");
             }
-            
+
             measureStats(data, layers, names);
         }
-        
-        if (onComplete) onComplete(data);
-    });
+    }};
 }
 

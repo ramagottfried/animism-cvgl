@@ -15,12 +15,6 @@ public:
     
     std::string getName() const override { return "SEEDS Superpixels"; }
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
         
     std::vector<Parameter> getParameters() override;
 
@@ -33,6 +27,7 @@ public:
     };
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     cv::UMat m_threshold_output;
     cv::UMat m_color_src;
     

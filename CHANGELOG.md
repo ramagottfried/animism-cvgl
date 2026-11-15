@@ -8,6 +8,35 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — CV processors: one `analyzeAsync`, in the base class
+
+Engine-internal, no behavior change. Each of the eight processors carried its own copy of
+`analyzeAsync`: check the pool, move buffers into locals, enqueue, find contours, fill stats, call
+back. `ICVProcessor::analyzeAsync` is now the only one, and a processor supplies what differs:
+
+```cpp
+struct AnalysisJob {
+  cv::UMat threshold;                        // contours are found in this; empty = nothing to do
+  std::function<void(AnalysisData &)> stats; // fills pixel stats, runs on the worker
+};
+virtual AnalysisJob takeAnalysisJob() = 0;
+
+// ProcessorBasic, whole implementation
+ICVProcessor::AnalysisJob ProcessorBasic::takeAnalysisJob()
+{
+    if (m_threshold_output.empty()) return {};
+    return {std::move(m_threshold_output), colorStats(std::move(m_src_color_sized), m_color_mode.load())};
+}
+```
+
+`colorStats` is the shared "color channels + Sobel" callback (Basic, Difference, GraphSeg,
+TextureEnergy). Canny, DenseFlow, TextureSynthesis and SEEDS keep their own stats code, moved into
+the callback as it was. Which buffers are moved, cloned or copied is unchanged per processor. A
+new processor implements `process`, `takeAnalysisJob` and its parameters, and nothing about
+threading. See `ARCHITECTURE.md` §3a.
+
+---
+
 ## 2026-11-15 — Drawables: registered by one struct, shader choices live in the `ShaderSpec`
 
 Engine-internal, with one visible change:

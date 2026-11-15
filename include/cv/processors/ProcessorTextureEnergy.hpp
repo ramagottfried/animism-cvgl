@@ -14,16 +14,11 @@ public:
     
     std::string getName() const override { return "Texture Energy"; }
 
-    virtual void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete) override;
         
     std::vector<Parameter> getParameters() override;
 
 private:
+    AnalysisJob takeAnalysisJob() override;
     // Internal Output
     cv::UMat m_threshold_output;
     cv::UMat m_color_src;

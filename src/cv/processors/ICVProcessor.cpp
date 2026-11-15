@@ -267,6 +267,37 @@ AnalysisData ICVProcessor::analyzeContour(
     return data;
 }
 
+void ICVProcessor::analyzeAsync(
+    std::chrono::time_point<std::chrono::system_clock> timestamp,
+    float minsize,
+    float maxsize,
+    bool parents_only,
+    std::function<void(AnalysisData)> onComplete)
+{
+    if (!m_main_pool) return;
+
+    AnalysisJob job = takeAnalysisJob();
+    if (job.threshold.empty()) return;
+
+    m_main_pool->enqueue([this, job = std::move(job), timestamp, minsize, maxsize, parents_only,
+                          onComplete = std::move(onComplete)]() mutable {
+        AnalysisData data = analyzeContour(job.threshold, timestamp, minsize, maxsize, parents_only);
+        if (job.stats) job.stats(data);
+        if (onComplete) onComplete(data);
+    });
+}
+
+std::function<void(AnalysisData &)> ICVProcessor::colorStats(cv::UMat color_src, int color_mode)
+{
+    return [this, color_src = std::move(color_src), color_mode](AnalysisData &data) mutable {
+        if (color_src.empty()) return;
+        std::vector<cv::UMat> layers;
+        std::vector<std::string> names;
+        computeFeatureLayers(color_src, color_mode, layers, names);
+        measureStats(data, layers, names);
+    };
+}
+
 void ICVProcessor::setThreadPools(ThreadPool* main_pool, ThreadPool* contour_pool)
 {
     m_main_pool = main_pool;
