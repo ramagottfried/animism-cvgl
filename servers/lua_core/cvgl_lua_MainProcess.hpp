@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "LuaShowRunner.h"
+#include "CueRunner.h"
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
@@ -116,7 +116,7 @@ private:
   SuperColliderManager m_sc_manager;
 
   // --- Core Components ---
-  std::unique_ptr<LuaShowRunner> m_show_runner;
+  std::unique_ptr<CueRunner> m_show_runner;
   std::string m_osc_send_ip = "127.0.0.1";
   int m_osc_send_port = 9999;
   std::string m_scsynth_ip = "127.0.0.1";

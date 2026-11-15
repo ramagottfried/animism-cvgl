@@ -8,6 +8,36 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — `LuaShowRunner` is now `CueRunner`, with one tick path
+
+Engine-internal; nothing a cue sees is meant to change.
+
+- The class that runs cues is `CueRunner` (`include/CueRunner.h`, `src/lua/CueRunner.cpp`). The old
+  name described neither half of it: it runs cues, and Lua is how. Re-run `cmake -B build` once,
+  since the source files moved.
+- The six entry points (`frameDataToLua`, `oscToLua`, `keyToLua`, `mouseToLua`, the MIDI callback,
+  the timer thread) each repeated the same lock / snapshot / fill / tick / send sequence. They now
+  build their event and call one private `runTick(event, [analysis,] source)`:
+
+  ```cpp
+  MapOSC output;
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    output = runTick(event, "key");
+  }
+  sendOutput(output);
+  ```
+
+  A tick that is not a frame used to copy the analysis twice (snapshot to a local, local to the
+  member Lua reads); it is copied once.
+- Switching cue is one function, `enterCue(n)`, in place of seven copies of the same four lines
+  across the OSC, MIDI, keyboard and startup paths.
+- A MIDI map action must now be exactly `/cue <n>`, `/cue +<n>` or `/cue -<n>`. Before, a bare
+  `/cue` threw `std::out_of_range` on the MIDI thread, and anything else beginning `/cue` went to
+  `std::stoi`; both are now ignored. A non-numeric value after `/cue ` still throws.
+- Removed, all unused: `m_tickCallback`, `m_package_paths`, `m_lib_watch_ids`, `m_dirty_lock`,
+  `m_dirty_modules`, and the declared-but-never-defined `resolveModuleFromPath`.
+
 ## 2026-11-15 — OSC parameters: one way to declare them, one registry
 
 Engine-internal; no OSC address, range or default is meant to change, with the exceptions listed

@@ -82,7 +82,7 @@ and `PhraseLookup`'s loop-0 clamp holds the edge value, as `sliceCurve` does tod
 | watcher | watches | does |
 |---|---|---|
 | svg-parse-to-data `watch.js` (chokidar, `awaitWriteFinish` 300 ms) | `.svg` add/change, recursive | re-exports; `animism-dev --svg` runs it with `--notation=lua`: `<base>.json`, `<base>.lua`, `<base>-sequence.lua`, in that order (`export_all.js`) |
-| `LuaShowRunner` (efsw, recursive on `cue_directory`) | `.lua` **modified** only | whole cue reload; `.wav` and new files trigger nothing |
+| `CueRunner` (efsw, recursive on `cue_directory`) | `.lua` **modified** only | whole cue reload; `.wav` and new files trigger nothing |
 | `~bodyWatcher` (SkipJack 0.1 s, content hash, `lib/BodyWatcher.scd`) | `synths/<body>.scd` named by `~synthDefs` only | rebuilds the def, rewrites `synth_controls.lua` |
 
 Nothing watches a folder of audio files, and `SampleManager` has no reload: re-adding a known name is

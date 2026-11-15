@@ -82,7 +82,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   }
 
   // 3. Create Show Runner
-  m_show_runner = std::make_unique<LuaShowRunner>(
+  m_show_runner = std::make_unique<CueRunner>(
       &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
       0, // Pass 0 to avoid starting the cue before sender is ready
       appConfig.clock_rate, devices);
@@ -932,7 +932,7 @@ void cvgl_lua_MainProcess::installInputCallbacks()
   normalizedCursor(px, py, nx, ny);
   Utility_FFI::setMousePosition(nx, ny);
 
-  // Companion to the cue-nav list LuaShowRunner prints: between them they are
+  // Companion to the cue-nav list CueRunner prints: between them they are
   // the complete set of keys a cue will never see. Each layer prints what it
   // claims, so neither has to know about the other's map.
   std::string claimed;

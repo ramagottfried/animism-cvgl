@@ -7,8 +7,8 @@ This document outlines the architecture of the rendering engine, focusing on the
 The architecture is built on several key software engineering principles:
 
 ***Separation of Concerns:** Each class has a single, well-defined responsibility.
-    *   `cvgl_lua_MainProcess`: Handles application lifecycle and owns the `LuaShowRunner`.
-    *   `LuaShowRunner`: The central engine that coordinates the `cvglScene`, Lua scripting, audio, and input.
+    *   `cvgl_lua_MainProcess`: Handles application lifecycle and owns the `CueRunner`.
+    *   `CueRunner`: The central engine that coordinates the `cvglScene`, Lua scripting, audio, and input.
     *   `cvglScene`: Manages the state of all renderable objects and acts as a high-level API.
     *   `cvglRenderer`: A stateless "worker" responsible only for executing OpenGL draw commands.
     *   `SuperColliderManager`: Manages the SuperCollider server state, including ID allocation and resource cleanup.
@@ -26,17 +26,17 @@ The architecture is built on several key software engineering principles:
 
 ### a. `cvgl_lua_MainProcess` - The Application Controller
 
-* **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `LuaShowRunner`, and the main loop.
+* **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `CueRunner`, and the main loop.
 * **Key Interactions:**
-    * **Owns** the `LuaShowRunner`, `cvglContext`, and `cvglScene`.
-    *   Forwards GLFW input events to the `LuaShowRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
-    *   In the draw loop, it delegates the logic to `LuaShowRunner::processFrame()`.
+    * **Owns** the `CueRunner`, `cvglContext`, and `cvglScene`.
+    *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
+    *   Each analysed camera frame is handed to `CueRunner::frameDataToLua()`, and what the cue wrote comes back to be routed (engine parameters, OSC out).
 *   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Esc`, `Cmd+Esc` and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 #### `lua_cli` - the windowless alternative
 
-* `servers/lua_cli/` (`LuaCliProcess`, derived from `cvglUDPServer`) is a second application controller for work with no video: same setup order as `cvgl_lua_MainProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `LuaShowRunner`, default cue, `start()` last) but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `LuaShowRunner`, so they work unchanged. OSC routing mirrors `cvgl_lua_MainProcess` minus `setMainParams`.
-* The main thread is a stdin REPL: `<int>`, `n`, `p`, `r`, `h`, `q`, `.<key> ...` (a press and a release per name, through `keyToLua`, so a cue's `"key"` handlers work without a window), and any other line goes to `LuaShowRunner::evalLua`, which evaluates it under `m_luaLock` with `output` and `state` set as globals and sends what was written to `output` after releasing the lock. Shutdown is SIGINT/SIGTERM (no `SA_RESTART`, so `getline` returns) or EOF, then the same `stop()` sequence as `lua_core`. Start it with `CVGL_BIN=lua_cli launch_animism.sh`. Usage: `docs/lua-cli.md`; design: `docs/lua-cli-plan.md`.
+* `servers/lua_cli/` (`LuaCliProcess`, derived from `cvglUDPServer`) is a second application controller for work with no video: same setup order as `cvgl_lua_MainProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last) but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. OSC routing mirrors `cvgl_lua_MainProcess` minus `setMainParams`.
+* The main thread is a stdin REPL: `<int>`, `n`, `p`, `r`, `h`, `q`, `.<key> ...` (a press and a release per name, through `keyToLua`, so a cue's `"key"` handlers work without a window), and any other line goes to `CueRunner::evalLua`, which evaluates it under `m_luaLock` with `output` and `state` set as globals and sends what was written to `output` after releasing the lock. Shutdown is SIGINT/SIGTERM (no `SA_RESTART`, so `getline` returns) or EOF, then the same `stop()` sequence as `lua_core`. Start it with `CVGL_BIN=lua_cli launch_animism.sh`. Usage: `docs/lua-cli.md`; design: `docs/lua-cli-plan.md`.
 
 ### b. `cvglScene` - The World Model
 
@@ -79,10 +79,13 @@ The architecture is built on several key software engineering principles:
     *   `cvglStandardObject` implements `update()` to handle batches of polygons, perform triangulation using `earcut`, and manage both vertex and index buffers.
     *   `cvglLineObject` implements `update()` to handle batches of polygons (usually just one for a single hull) and generate the extruded vertices required by the `line_extrude.vs` shader.
 
-### f. `LuaShowRunner` - The Engine
-* **Responsibility:** To drive the show logic by executing Lua scripts, handling input (MIDI, OSC, keyboard, mouse), and managing the "Cue" lifecycle.
+### f. `CueRunner` - The Engine
+* **Responsibility:** To run the show's cues: it owns the Lua state, loads and hot-reloads cue files, and turns every input into one call of the current cue's `update()`.
 * **Key Interactions:**
-    * **`driveCueTick()`:** The central heartbeat. It prepares a "Bundle" of inputs (Analysis, OSC, MIDI), calls the current Lua cue's `update()` function, and then processes the output commands (e.g., sending OSC to SuperCollider or updating the `Scene`).
+    * **Entry points, one per input:** `frameDataToLua` (camera frame), `oscToLua`, `keyToLua`, `mouseToLua`, `processMidiMessage` (the MIDI callback) and `timerLoop` (the clock thread). They are called from different threads. Each builds its event, takes `m_luaLock`, and calls the one private tick path, `runTick(event, [analysis,] source)`; what the cue wrote is sent with `sendOutput` after the lock is released (the frame path returns it to its caller instead).
+    * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot.
+    * **`driveCueTick()`:** The cue lifecycle for one tick: hot reload if a file changed, re-enter the cue after a SuperCollider boot, hold the first cue until the server has answered, then `init()` once after a cue change and `update()`.
+    * **`enterCue()`:** The one way to switch cue (OSC `/cue`, MIDI map action, keyboard map, startup default): sets the cue number, clears `state`, restarts the cue clock and loads the cue; its `init()` runs on the next tick.
     * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.
     * **Hot Reloading:** Watches the filesystem and automatically reloads Lua cues when they change.
 
@@ -357,10 +360,10 @@ Run this tool to list all available video capture devices compatible with OpenCV
 
 ### c. Cue System Architecture
 
-The cue system is managed by `LuaShowRunner` with an embedded `CueManager`:
+The cue system is managed by `CueRunner` with an embedded `CueManager`:
 
 ```
-[LuaShowRunner] 
+[CueRunner] 
  |
  +-> [Embedded CueManager (Lua)]
  |    |
@@ -382,7 +385,7 @@ The cue system is managed by `LuaShowRunner` with an embedded `CueManager`:
  +-> [File Watcher]
       |
       +-> Watches cue_directory for changes
-      +-> Triggers m_cue_needs_reload flag
+      +-> Triggers m_cueNeedsReload flag
 ```
 
 **Cue Order File (`set-cue-order.lua`):**
@@ -539,7 +542,7 @@ return {
 ```
 
 **Key concepts:**
-- One `MidiParser` per device: `LuaShowRunner` keeps a parser per config key, and every `MidiMessage` carries the key of the port it came from, so two controllers using the same channel/CC do not collide. A device with no map still delivers the raw fields.
+- One `MidiParser` per device: `CueRunner` keeps a parser per config key, and every `MidiMessage` carries the key of the port it came from, so two controllers using the same channel/CC do not collide. A device with no map still delivers the raw fields.
 - Every event carries `/midi/device` (the config key). Other fields: `/midi/type` (`"cc"`, `"note"`, `"nrpn"` or `"rpn"`), `/midi/channel`, `/midi/raw`, `/midi/normalized`, and for CC `/midi/cc`, `/midi/value`; for notes `/midi/note`, `/midi/velocity`, `/midi/on`. When the control is mapped: `/midi/name`, and for CC `/midi/control_type`.
 - `bits = 14` (default 7) pairs CC n (MSB, n must be 0..31) with CC n+32 (LSB). The MSB is held and produces no event and no cue tick; the LSB produces one event as CC n with `/midi/value` 0..16383, `/midi/normalized` = value/16383, and `/midi/raw` of the LSB message. Before any MSB has been seen the MSB is taken as 0. Invalid `bits`, n >= 32, or a map that also defines CC n+32 are reported in red at load (the latter drops the n+32 entry).
 - `nrpn` and `rpn` sub-tables (beside `cc` and `note`) are keyed by parameter number 0..16383 (`(MSB << 7) | LSB`) and take the same fields as `cc`, including `bits`. The parser tracks CC 99/98 (NRPN) and 101/100 (RPN) per channel (no event) and turns Data Entry CC 6 (MSB) / CC 38 (LSB) into one event with `/midi/type` `"nrpn"` or `"rpn"`, `/midi/nrpn` or `/midi/rpn` (the parameter number), `/midi/value`, `/midi/normalized` and, when mapped, `/midi/name` and `/midi/control_type`. 7-bit parameters emit on CC 6; 14-bit ones hold CC 6 and emit on CC 38. Unmapped parameters still emit, as 7-bit. A 127/127 selection is null (CC 6/38 are plain CCs). A `cc` entry on 98..101 keeps that CC plain on its channel; `nrpn`/`rpn` entries together with a `cc` entry on 6, 38 or the select CCs refuse the whole map at load (red). CC 96/97 (increment/decrement) are not handled.
@@ -698,9 +701,9 @@ static scan of the cues caught `fOffset`/`fScale`/`aOffset`/`aScale` (the synth 
 runtime check would never reach. See `docs/sc-sequencing-plan.md` item 7.
 
 **Regenerating the manifest reloads the cue by itself.** `proj/<name>/` *is* the watched cue
-directory (`config.json` `cue_directory`, watched recursively by `LuaShowRunner`), and
+directory (`config.json` `cue_directory`, watched recursively by `CueRunner`), and
 `handleFileAction` accepts any modified `.lua` in it — so `~writeControls.()` writing
-`synth_controls.lua` sets `m_cue_needs_reload`, the cue reloads, it clears
+`synth_controls.lua` sets `m_cueNeedsReload`, the cue reloads, it clears
 `package.loaded["lib.sc"]`, and `lib.sc` re-reads the manifest. Confirmed on macOS: efsw's FSEvents
 backend tests its Add/Modified/Delete flags as independent `if`s
 (`extern/efsw/src/efsw/WatcherFSEvents.cpp:74-96`), so an in-place truncate-write raises

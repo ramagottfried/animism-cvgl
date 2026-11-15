@@ -79,7 +79,7 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
               << std::endl;
   }
 
-  m_show_runner = std::make_unique<LuaShowRunner>(
+  m_show_runner = std::make_unique<CueRunner>(
       &m_sc_manager, appConfig.package_paths, appConfig.cue_directory, appConfig.cue_order_file,
       0, // the cue starts below, once the sender is wired
       appConfig.clock_rate, devices);
@@ -151,7 +151,7 @@ void LuaCliProcess::sendOSCBundle(MapOSC &bundle)
   }
 }
 
-static void goToCue(LuaShowRunner &runner, int cue)
+static void goToCue(CueRunner &runner, int cue)
 {
   MapOSC b;
   b.addMessage("/cue", cue);
@@ -160,7 +160,7 @@ static void goToCue(LuaShowRunner &runner, int cue)
 
 // ".a g space": each name is a press then a release, as the window would deliver them. Names
 // are keyboard_map.lua's; an uppercase letter adds shift.
-static void pressKeys(LuaShowRunner &runner, const std::string &names)
+static void pressKeys(CueRunner &runner, const std::string &names)
 {
   std::istringstream in(names);
   std::string name;

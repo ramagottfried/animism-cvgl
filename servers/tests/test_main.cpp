@@ -13,7 +13,7 @@ using json = nlohmann::json;
 #include "cvglVideoPlayer.hpp"
 
 // Include the Lua and FFI components
-#include "LuaShowRunner.h"
+#include "CueRunner.h"
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
@@ -266,11 +266,11 @@ bool test_video_player_atomics()
   return true;
 }
 
-// --- Test for LuaShowRunner ---
+// --- Test for CueRunner ---
 // This test verifies the full stateful cueing system.
 bool test_lua_show_runner()
 {
-  std::cout << "\n--- Running Test: LuaShowRunner State and Cueing ---" << std::endl;
+  std::cout << "\n--- Running Test: CueRunner State and Cueing ---" << std::endl;
 
   // 1. Load configuration
   std::ifstream f("test_config.json");
@@ -308,7 +308,7 @@ bool test_lua_show_runner()
   SuperColliderManager scm;
 
   // 2. Create the show runner
-  LuaShowRunner showRunner(&scm, lua_paths, cue_dir, cue_order, default_cue, 0, {});
+  CueRunner showRunner(&scm, lua_paths, cue_dir, cue_order, default_cue, 0, {});
 
   // 3. Run the test logic...
   std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;

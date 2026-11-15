@@ -20,7 +20,7 @@ and compiling `servers/lua_core/ConfigLoader.cpp` (it lives there, not in `libcv
 Linking `libcvgl` still pulls in GLFW/OpenCV as libraries; nothing opens a window or a
 camera.
 
-Why this works without copying much: MIDI input is owned by `LuaShowRunner`
+Why this works without copying much: MIDI input is owned by `CueRunner`
 (`openPorts` + `processMidiMessage`), as are the timer thread, the file watcher and the
 Janitor. What `cvgl_lua_MainProcess` adds for SC is setup order plus ~60 lines of OSC
 plumbing (`receivedBundle`, `sendOSCBundle`).
@@ -30,7 +30,7 @@ plumbing (`receivedBundle`, `sendOSCBundle`).
 1. `ConfigLoader::load` (same argv handling as `cvgl_lua_main.cpp`: project dir or config file).
 2. `cvglUDPServer::init(receive, send, sendIP)`, `openSCSendSocket(scsynth ip, port)`.
 3. `SuperColliderManager`: `setUDP`, `setSCAddress`, `setVoiceGroup`, `init()`, `reset()`.
-4. `LuaShowRunner` (default cue 0, `clock_rate`, MIDI device names), `loadMidiMap` per
+4. `CueRunner` (default cue 0, `clock_rate`, MIDI device names), `loadMidiMap` per
    device, `loadKeyboardMap` is skipped (no key events without a window), `setOSCSender`.
 5. Default cue via `oscToLua({"/cue", default_cue})`.
 6. `cvglUDPServer::start()` last.
@@ -59,7 +59,7 @@ warning: no timer means nothing ticks except OSC/MIDI input.
 | empty        | nothing                                                        |
 | anything else| evaluated as Lua                                               |
 
-Lua eval, a new public `LuaShowRunner::evalLua(const std::string&)`, under `m_luaLock`:
+Lua eval, a new public `CueRunner::evalLua(const std::string&)`, under `m_luaLock`:
 compile `"return " .. line` first, and fall back to `line` as a statement if that fails
 to compile (the `lua` REPL's rule). Results are printed with `tostring`, tab-separated.
 Errors are printed with a traceback, and the process keeps running. During the call,

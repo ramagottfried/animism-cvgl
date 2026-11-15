@@ -451,7 +451,7 @@ what matters most when making changes:
 - **`libcvgl`** (built from all of `src/`) is the reusable engine core — rendering, CV, Lua/FFI
   bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers.
 - **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
-  (`cvgl_lua_MainProcess`) and wires config → cameras → `LuaShowRunner`.
+  (`cvgl_lua_MainProcess`) and wires config → cameras → `CueRunner`.
 - **`servers/{animism,zhdk,basic}/`** are legacy hardcoded C++ show implementations (pre-Lua
   architecture), excluded from the default build. Useful only as historical reference for how a
   show used to be wired directly in C++ instead of via cues.
@@ -460,7 +460,7 @@ what matters most when making changes:
   happens, as opposed to engine (`src/`/`include/`) changes.
 
 ### Core objects (see `ARCHITECTURE.md` §1-2 for full detail)
-- `LuaShowRunner` — the engine: drives the cue lifecycle (`driveCueTick`), hot-reloads cue files
+- `CueRunner` — the engine: drives the cue lifecycle (`driveCueTick`), hot-reloads cue files
   via `efsw` filesystem watching, and routes MIDI/OSC/keyboard/timer events into the currently
   loaded cue's `update()`.
 - `cvglScene` — owns all `Drawable`s, `ShaderSpec`s, and shader programs; single source of truth
@@ -515,7 +515,7 @@ file change. `source` tells you why `update` fired (`"frame"` ~60fps visual upda
 key/click presses and releases). `cueTime` resets per-cue, `pieceTime` is monotonic since app start.
 `set-cue-order.lua` in a project dir lists cue names by index and is itself hot-reloadable. The old
 `engine/`/`cues/` folders under `lua-lib/` are deprecated — the cue manager is embedded in C++ now
-(`LuaShowRunner`), and cues live in `proj/`.
+(`CueRunner`), and cues live in `proj/`.
 
 Keyboard/mouse specifics (detail in `ARCHITECTURE.md` §7d and §8a): keys claimed for cue navigation
 by `lua-lib/keyboard/keyboard_map.lua`, and the window's `Cmd` chords, are **eaten** and never reach

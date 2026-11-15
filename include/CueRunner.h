@@ -14,25 +14,35 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
-class SuperColliderManager; // Forward declaration
+class SuperColliderManager;
 
-class LuaShowRunner
+// Runs the show's cues: owns the Lua state, loads and hot-reloads cue files, and turns every
+// input (camera frame, OSC, MIDI, key, mouse, timer) into one call of the current cue's update().
+//
+// Entry points are called from several threads (render, OSC, MIDI, timer, file watcher); each
+// takes m_luaLock for the tick and sends the cue's output after releasing it.
+class CueRunner
 {
 public:
-  // The public API remains clean and simple.
-  explicit LuaShowRunner(SuperColliderManager *scManager,
-                         const std::vector<std::string> &packagePaths,
-                         const std::string &cueDirectory, const std::string &cueOrderFile,
-                         int defaultCueNumber, int defaultClockRate = 0,
-                         const std::vector<std::string> &midiDevices = {});
-  ~LuaShowRunner();
+  explicit CueRunner(SuperColliderManager *scManager, const std::vector<std::string> &packagePaths,
+                     const std::string &cueDirectory, const std::string &cueOrderFile,
+                     int defaultCueNumber, int defaultClockRate = 0,
+                     const std::vector<std::string> &midiDevices = {});
+  ~CueRunner();
 
-  void frameDataToLua(AnalysisData &data, MapOSC &osc_bundle);
+  // A camera frame's analysis as a "frame" tick. What the cue wrote is returned in `output`
+  // instead of being sent, because the caller routes it (engine parameters as well as OSC out).
+  // A frame captured before the current cue started is dropped and `output` left untouched.
+  void frameDataToLua(AnalysisData &data, MapOSC &output);
 
+  // An incoming OSC bundle as an "osc" tick. A "/cue" message switches cue first, and the
+  // bundle is merged into the cue's `state` afterwards.
   void oscToLua(const MapOSC &inputBundle);
 
   // Load MIDI mapping from Lua file for one device (the config key it was opened under)
@@ -77,7 +87,6 @@ public:
   bool isNewCue() const;
 
   // Check if there are pending CV settings from cue init
-  // Check if there are pending CV settings from cue init
   bool hasPendingCVSettings();
   // Consume and return pending CV settings (thread-safe)
   MapOSC consumePendingCVSettings();
@@ -97,8 +106,7 @@ private:
   class CueFileWatcher : public efsw::FileWatchListener
   {
   public:
-    // Explicitly bind this listener to its parent LuaShowRunner.
-    explicit CueFileWatcher(LuaShowRunner *runner) : m_runner(runner)
+    explicit CueFileWatcher(CueRunner *runner) : m_runner(runner)
     {
     }
 
@@ -108,43 +116,45 @@ private:
                           std::string oldFilename) override;
 
   private:
-    LuaShowRunner *m_runner;
+    CueRunner *m_runner;
   };
 
-  std::unique_ptr<efsw::FileWatcher> m_file_watcher;
-  std::unique_ptr<CueFileWatcher> m_cue_file_listener;
-  efsw::WatchID m_cue_watch_id;
-  std::atomic<bool> m_cue_needs_reload = false;
-  std::string m_cue_directory;
-  std::string m_cue_order_file;
+  std::unique_ptr<efsw::FileWatcher> m_fileWatcher;
+  std::unique_ptr<CueFileWatcher> m_cueFileListener;
+  efsw::WatchID m_cueWatchId;
+  std::atomic<bool> m_cueNeedsReload = false;
+  std::string m_cueDirectory;
+  std::string m_cueOrderFile;
 
-  // Library watching
-  std::vector<std::string> m_package_paths;
-  std::vector<efsw::WatchID> m_lib_watch_ids;
-
-  std::mutex m_dirty_lock;
-  std::vector<std::string> m_dirty_modules;
-
-  // --- Private Helper Methods ---
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   // callClose false: the old cue's voices are already gone (an SC boot cleared
   // them), so its close() has nothing to end and would only warn about unknown keys.
   void loadCue(int cueNumber, bool callClose = true);
-  std::string resolveModuleFromPath(const std::string &filepath);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
                      MapOSC &stateCache, double cueTime, double pieceTime,
                      const std::string &source);
   void driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output, const std::string &source);
+
+  // The one tick path every entry point goes through. Copies `event` and `data` into the tick
+  // storage below, runs driveCueTick, and returns what the cue wrote. Caller holds m_luaLock.
+  MapOSC runTick(const MapOSC &event, const AnalysisData &data, const char *source);
+  // The same against the latest frame's analysis, for ticks that are not a frame.
+  MapOSC runTick(const MapOSC &event, const char *source);
+
+  // Switch to another cue: its init runs on the next tick, with cueTime and `state` starting
+  // over. Caller holds m_luaLock.
+  void enterCue(int cueNumber);
+
   void processMidiMessage(const MidiMessage &msg);
+  // A MIDI map's action string: "/cue +1", "/cue -1" or "/cue 5". Caller holds m_luaLock.
+  void applyMidiAction(const std::string &action);
   void unref(int ref);
   template <typename T> void pushObjectToLua(T &obj, const char *metatableName);
 
-  // The ShowRunner now OWNS the LuaWrapper directly.
   std::unique_ptr<LuaWrapper> m_luaWrapper;
 
-  // State variables remain the same
   int m_cueManagerRef = LUA_NOREF;
   std::atomic<int> m_cueInitFunctionRef = LUA_NOREF;
   std::atomic<int> m_cueUpdateFunctionRef = LUA_NOREF;
@@ -172,19 +182,17 @@ private:
   // Keyboard parser
   KeyboardParser m_keyboardParser;
 
-  // Safe Shared Storage for Lua Callbacks
-  // These members prevent "dangling pointer" crashes if Lua code improperly retains
-  // references to arguments (event, output, data) across frames.
-  MapOSC m_sharedSafeEvent;
-  MapOSC m_sharedSafeOutput;
-  // Note: AnalysisData can be large, but we need a stable copy for Lua safety.
-  AnalysisData m_sharedSafeAnalysisData;
+  // What a tick hands to Lua (event, output, analysis). Members rather than locals so that a
+  // cue which wrongly keeps a reference past its update() reads stale data, not freed stack.
+  // Guarded by m_luaLock.
+  MapOSC m_tickEvent;
+  MapOSC m_tickOutput;
+  AnalysisData m_tickAnalysis;
 
   // Threading and Timing
   mutable std::recursive_mutex m_luaLock; // Protects Lua state
   std::thread m_timerThread;
   std::function<void(MapOSC &)> m_oscSender;
-  std::function<void()> m_tickCallback;
   std::atomic<bool> m_timerRunning = false;
   int m_clockRate = 0; // 0 = disabled
 

@@ -1,4 +1,4 @@
-#include "LuaShowRunner.h"
+#include "CueRunner.h"
 #include "CVAnalysis_FFI.h"
 #include "MapOSC_FFI.h"
 #include "MidiManager.h"
@@ -6,6 +6,8 @@
 #include "SuperColliderManager_FFI.h"
 #include "Utility_FFI.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -49,9 +51,9 @@ end
 return CueManager
 )lua";
 
-void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const std::string &dir,
-                                                     const std::string &filename,
-                                                     efsw::Action action, std::string oldFilename)
+void CueRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const std::string &dir,
+                                                 const std::string &filename, efsw::Action action,
+                                                 std::string oldFilename)
 {
   // We only care about files being modified.
   if (action != efsw::Actions::Modified)
@@ -76,18 +78,16 @@ void LuaShowRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, cons
   // This function runs on the watcher's thread.
   // We just set the atomic flag to signal the main thread.
   std::cout << "Watcher detected modification: " << filename << std::endl;
-  m_runner->m_cue_needs_reload = true;
+  m_runner->m_cueNeedsReload = true;
 }
 
-// The constructor creates the wrapper and initializes the entire system.
-LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
-                             const std::vector<std::string> &packagePaths,
-                             const std::string &cueDirectory, const std::string &cueOrderFile,
-                             int defaultCueNumber, int defaultClockRate,
-                             const std::vector<std::string> &midiDevices)
-    : m_luaWrapper(std::make_unique<LuaWrapper>()), // Create the owned LuaWrapper
-      m_scManager(scManager), m_cue_directory(cueDirectory), m_cue_order_file(cueOrderFile),
-      m_package_paths(packagePaths), m_clockRate(defaultClockRate)
+CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::string> &packagePaths,
+                     const std::string &cueDirectory, const std::string &cueOrderFile,
+                     int defaultCueNumber, int defaultClockRate,
+                     const std::vector<std::string> &midiDevices)
+    : m_cueDirectory(cueDirectory), m_cueOrderFile(cueOrderFile),
+      m_luaWrapper(std::make_unique<LuaWrapper>()), m_clockRate(defaultClockRate),
+      m_scManager(scManager)
 {
   m_pieceStartTime = sys_clock_t::now();
   m_cueStartTime = m_pieceStartTime;
@@ -112,12 +112,10 @@ LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
     m_midiManager.setHandler([this](const MidiMessage &msg) { processMidiMessage(msg); });
   }
 
-  // Now, call our own private helper to set up the cue system.
   bool success = initializeCueSystem(packagePaths, defaultCueNumber);
   if (!success)
   {
-    std::cerr << "\033[1;31mFATAL: LuaShowRunner failed to initialize cue system.\033[0m"
-              << std::endl;
+    std::cerr << "\033[1;31mFATAL: CueRunner failed to initialize cue system.\033[0m" << std::endl;
   }
 
   if (m_clockRate > 0)
@@ -125,20 +123,20 @@ LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
     startTimer(m_clockRate);
   }
 
-  if (!m_cue_directory.empty())
+  if (!m_cueDirectory.empty())
   {
-    std::cout << "Starting event-driven file watcher for: " << m_cue_directory << std::endl;
+    std::cout << "Starting event-driven file watcher for: " << m_cueDirectory << std::endl;
 
     // 1. Create the watcher and our listener.
-    m_file_watcher = std::make_unique<efsw::FileWatcher>();
-    m_cue_file_listener = std::make_unique<CueFileWatcher>(this);
+    m_fileWatcher = std::make_unique<efsw::FileWatcher>();
+    m_cueFileListener = std::make_unique<CueFileWatcher>(this);
 
     // 2. Add cue directory to watch
-    m_cue_watch_id =
-        m_file_watcher->addWatch(m_cue_directory, m_cue_file_listener.get(), true /* recursive */);
+    m_cueWatchId =
+        m_fileWatcher->addWatch(m_cueDirectory, m_cueFileListener.get(), true /* recursive */);
 
     // 3. Start watching. This spawns its own thread.
-    m_file_watcher->watch();
+    m_fileWatcher->watch();
   }
   else
   {
@@ -146,28 +144,27 @@ LuaShowRunner::LuaShowRunner(SuperColliderManager *scManager,
   }
 }
 
-LuaShowRunner::~LuaShowRunner()
+CueRunner::~CueRunner()
 {
   stopTimer();
 
-  if (m_file_watcher && m_cue_watch_id > 0)
+  if (m_fileWatcher && m_cueWatchId > 0)
   {
-    m_file_watcher->removeWatch(m_cue_watch_id);
+    m_fileWatcher->removeWatch(m_cueWatchId);
   }
   // Use exchange to atomically get the value and reset the member to LUA_NOREF.
   unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
   unref(m_cueCloseFunctionRef.exchange(LUA_NOREF));
-  // m_luaWrapper is a unique_ptr and will be destroyed automatically.
 }
 
-void LuaShowRunner::loadMidiMap(const std::string &device, const std::string &luaFilePath)
+void CueRunner::loadMidiMap(const std::string &device, const std::string &luaFilePath)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   m_midiParsers[device].loadFromLua(m_luaWrapper.get(), luaFilePath);
 }
 
-void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
+void CueRunner::loadKeyboardMap(const std::string &luaFilePath)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   m_keyboardParser.loadFromLua(m_luaWrapper.get(), luaFilePath);
@@ -182,67 +179,50 @@ void LuaShowRunner::loadKeyboardMap(const std::string &luaFilePath)
   }
 }
 
-bool LuaShowRunner::processKeyPress(int glfwKey, int mods)
+bool CueRunner::processKeyPress(int glfwKey, int mods)
 {
-  auto action = m_keyboardParser.processKey(glfwKey, mods);
-  if (!action.has_value())
+  const auto action = m_keyboardParser.processKey(glfwKey, mods);
+  if (!action)
     return false;
 
-  const auto &act = action.value();
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  const int current = m_currentCueNumber.load();
 
-  if (act.action == "cue" && act.intValue.has_value())
+  if (action->action == "cue" && action->intValue)
   {
-    int newCue = act.intValue.value();
-    std::cout << "Keyboard: Setting cue to " << newCue << std::endl;
-    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-    m_currentCueNumber.store(newCue);
-    m_isNewCue.store(true);
-    m_cueStartTime = sys_clock_t::now();
-    m_stateCache.clear();
-    loadCue(newCue);
-    return true;
+    std::cout << "Keyboard: Setting cue to " << *action->intValue << std::endl;
+    enterCue(*action->intValue);
   }
-  else if (act.action == "cue_next")
+  else if (action->action == "cue_next")
   {
-    int newCue = m_currentCueNumber.load() + 1;
-    std::cout << "Keyboard: Cue next -> " << newCue << std::endl;
-    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-    m_currentCueNumber.store(newCue);
-    m_isNewCue.store(true);
-    m_cueStartTime = sys_clock_t::now();
-    m_stateCache.clear();
-    loadCue(newCue);
-    return true;
+    std::cout << "Keyboard: Cue next -> " << current + 1 << std::endl;
+    enterCue(current + 1);
   }
-  else if (act.action == "cue_prev")
+  else if (action->action == "cue_prev")
   {
-    int newCue = std::max(1, m_currentCueNumber.load() - 1);
+    const int newCue = std::max(1, current - 1);
     std::cout << "Keyboard: Cue prev -> " << newCue << std::endl;
-    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-    m_currentCueNumber.store(newCue);
-    m_isNewCue.store(true);
-    m_cueStartTime = sys_clock_t::now();
-    m_stateCache.clear();
-    loadCue(newCue);
-    return true;
+    enterCue(newCue);
   }
-  else if (act.action == "reload_cue")
+  else if (action->action == "reload_cue")
   {
     std::cout << "Keyboard: Reloading current cue" << std::endl;
-    reloadCue();
-    return true;
+    loadCue(current);
   }
-
-  return false;
+  else
+  {
+    return false;
+  }
+  return true;
 }
 
-void LuaShowRunner::reloadCue()
+void CueRunner::reloadCue()
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
   loadCue(m_currentCueNumber.load());
 }
 
-bool LuaShowRunner::evalLua(const std::string &code)
+bool CueRunner::evalLua(const std::string &code)
 {
   bool ok = false;
   MapOSC toSend;
@@ -307,7 +287,7 @@ bool LuaShowRunner::evalLua(const std::string &code)
   return ok;
 }
 
-bool LuaShowRunner::isReservedKey(int glfwKey) const
+bool CueRunner::isReservedKey(int glfwKey) const
 {
   return m_keyboardParser.isReserved(glfwKey);
 }
@@ -327,107 +307,67 @@ void addModifiers(MapOSC &bundle, const std::string &prefix, int mods)
 }
 } // namespace
 
-void LuaShowRunner::keyToLua(int glfwKey, int action, int mods)
+void CueRunner::keyToLua(int glfwKey, int action, int mods)
 {
-  MapOSC toSend;
+  MapOSC event;
+  event.addMessage("/key/code", glfwKey);
+  event.addMessage("/key/name", KeyboardParser::glfwKeyToName(glfwKey));
+  event.addMessage("/key/state", action == GLFW_PRESS ? 1 : 0);
+  addModifiers(event, "/key", mods);
+
+  MapOSC output;
   {
     std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-
-    MapOSC key_event;
-    key_event.addMessage("/key/code", glfwKey);
-    key_event.addMessage("/key/name", KeyboardParser::glfwKeyToName(glfwKey));
-    key_event.addMessage("/key/state", action == GLFW_PRESS ? 1 : 0);
-    addModifiers(key_event, "/key", mods);
-
-    // Snapshot of the latest analysis data (lock-free), same as the MIDI path:
-    // a cue reacting to a keystroke still wants the current frame's CV data.
-    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-    AnalysisData localData = *analysisSnapshot;
-    // Use shared members to prevent dangling pointers in Lua
-    m_sharedSafeEvent = key_event;
-    m_sharedSafeOutput.clear();
-    m_sharedSafeAnalysisData = localData;
-
-    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "key");
-
-    if (!m_sharedSafeOutput.getMap().empty())
-      toSend = m_sharedSafeOutput;
+    output = runTick(event, "key");
   }
-
-  sendOutput(toSend);
+  sendOutput(output);
 }
 
-void LuaShowRunner::mouseToLua(int button, int action, int mods, double nx, double ny, double px,
-                               double py)
+void CueRunner::mouseToLua(int button, int action, int mods, double nx, double ny, double px,
+                           double py)
 {
-  MapOSC toSend;
+  MapOSC event;
+  event.addMessage("/mouse/button", button);
+  switch (button)
   {
-    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-
-    MapOSC mouse_event;
-    mouse_event.addMessage("/mouse/button", button);
-    switch (button)
-    {
-    case GLFW_MOUSE_BUTTON_LEFT:
-      mouse_event.addMessage("/mouse/name", std::string("left"));
-      break;
-    case GLFW_MOUSE_BUTTON_RIGHT:
-      mouse_event.addMessage("/mouse/name", std::string("right"));
-      break;
-    case GLFW_MOUSE_BUTTON_MIDDLE:
-      mouse_event.addMessage("/mouse/name", std::string("middle"));
-      break;
-    default:
-      mouse_event.addMessage("/mouse/name", "button_" + std::to_string(button));
-      break;
-    }
-    mouse_event.addMessage("/mouse/state", action == GLFW_PRESS ? 1 : 0);
-    // Normalized is what mapping code almost always wants; pixels are kept
-    // alongside for anything addressing the camera image directly.
-    mouse_event.addMessage("/mouse/x", (float)nx);
-    mouse_event.addMessage("/mouse/y", (float)ny);
-    mouse_event.addMessage("/mouse/px", (float)px);
-    mouse_event.addMessage("/mouse/py", (float)py);
-    addModifiers(mouse_event, "/mouse", mods);
-
-    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-    AnalysisData localData = *analysisSnapshot;
-    m_sharedSafeEvent = mouse_event;
-    m_sharedSafeOutput.clear();
-    m_sharedSafeAnalysisData = localData;
-
-    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "mouse");
-
-    if (!m_sharedSafeOutput.getMap().empty())
-      toSend = m_sharedSafeOutput;
+  case GLFW_MOUSE_BUTTON_LEFT:
+    event.addMessage("/mouse/name", std::string("left"));
+    break;
+  case GLFW_MOUSE_BUTTON_RIGHT:
+    event.addMessage("/mouse/name", std::string("right"));
+    break;
+  case GLFW_MOUSE_BUTTON_MIDDLE:
+    event.addMessage("/mouse/name", std::string("middle"));
+    break;
+  default:
+    event.addMessage("/mouse/name", "button_" + std::to_string(button));
+    break;
   }
+  event.addMessage("/mouse/state", action == GLFW_PRESS ? 1 : 0);
+  // Normalized is what mapping code almost always wants; pixels are kept
+  // alongside for anything addressing the camera image directly.
+  event.addMessage("/mouse/x", (float)nx);
+  event.addMessage("/mouse/y", (float)ny);
+  event.addMessage("/mouse/px", (float)px);
+  event.addMessage("/mouse/py", (float)py);
+  addModifiers(event, "/mouse", mods);
 
-  sendOutput(toSend);
-}
-
-// --- Public API Methods ---
-
-LuaShowRunner::timepoint_t LuaShowRunner::getCueStartTime() const
-{
-  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-  return m_cueStartTime;
-}
-
-bool LuaShowRunner::isNewCue() const
-{
-  return m_isNewCue.load();
-}
-
-// --- Public API Methods ---
-
-void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
-{
-  MapOSC toSend;
+  MapOSC output;
   {
     std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+    output = runTick(event, "mouse");
+  }
+  sendOutput(output);
+}
 
-    // Parse MIDI bytes to named values bundle
-    // A device with no map gets an empty parser so raw fields still flow
+void CueRunner::processMidiMessage(const MidiMessage &msg)
+{
+  MapOSC output;
+  {
+    // Held for the parse as well: loadMidiMap fills m_midiParsers under this lock.
+    std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+
+    // A device with no map gets an empty parser so raw fields still flow.
     static thread_local MidiParser emptyParser;
     auto parserIt = m_midiParsers.find(msg.device);
     MidiParser &parser = parserIt != m_midiParsers.end() ? parserIt->second : emptyParser;
@@ -435,111 +375,63 @@ void LuaShowRunner::processMidiMessage(const MidiMessage &msg)
     if (!parsed)
       return; // e.g. the MSB of a 14-bit CC: wait for its LSB
 
-    MapOSC midi_event = std::move(parsed->event);
-    midi_event.addMessage("/midi/device", msg.device);
+    MapOSC event = std::move(parsed->event);
+    event.addMessage("/midi/device", msg.device);
 
-    // Check for action (e.g., "/cue +1")
-    const std::string &action = parsed->action;
-    if (!action.empty())
-    {
-      // Parse action as OSC-style command
-      // For now, handle /cue specially
-      if (action.find("/cue") == 0)
-      {
-        // Parse value after /cue
-        std::string valueStr = action.substr(5); // Skip "/cue "
-        if (!valueStr.empty())
-        {
-          int delta = 0;
-          if (valueStr[0] == '+' || valueStr[0] == '-')
-          {
-            // Relative: +1 or -1
-            delta = std::stoi(valueStr);
-            int newCue = m_currentCueNumber.load() + delta;
-            if (newCue >= 1)
-            {
-              std::cout << "MIDI action: cue " << m_currentCueNumber.load() << " -> " << newCue
-                        << std::endl;
-              m_currentCueNumber.store(newCue);
-              m_isNewCue.store(true);
-              m_cueStartTime = sys_clock_t::now();
-              m_stateCache.clear();
-              loadCue(newCue);
-            }
-          }
-          else
-          {
-            // Absolute: "5"
-            int newCue = std::stoi(valueStr);
-            std::cout << "MIDI action: cue = " << newCue << std::endl;
-            m_currentCueNumber.store(newCue);
-            m_isNewCue.store(true);
-            m_cueStartTime = sys_clock_t::now();
-            m_stateCache.clear();
-            loadCue(newCue);
-          }
-        }
-      }
-    }
-
-    // Get a snapshot of the latest analysis data (lock-free)
-    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-    AnalysisData localData = *analysisSnapshot;
-    // Use shared members to prevent dangling pointers in Lua
-    m_sharedSafeEvent = midi_event; // Copy constructed/assigned
-    m_sharedSafeOutput.clear();
-    m_sharedSafeAnalysisData = localData;
-
-    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "midi");
-
-    if (!m_sharedSafeOutput.getMap().empty())
-      toSend = m_sharedSafeOutput;
+    applyMidiAction(parsed->action);
+    output = runTick(event, "midi");
   }
-
-  sendOutput(toSend);
+  sendOutput(output);
 }
 
-void LuaShowRunner::oscToLua(const MapOSC &inputBundle)
+void CueRunner::applyMidiAction(const std::string &action)
 {
-  MapOSC toSend;
+  const std::string prefix = "/cue ";
+  if (action.compare(0, prefix.size(), prefix) != 0 || action.size() == prefix.size())
+    return;
+
+  const std::string value = action.substr(prefix.size());
+  const int current = m_currentCueNumber.load();
+  if (value[0] == '+' || value[0] == '-')
+  {
+    const int newCue = current + std::stoi(value);
+    if (newCue < 1)
+      return;
+    std::cout << "MIDI action: cue " << current << " -> " << newCue << std::endl;
+    enterCue(newCue);
+  }
+  else
+  {
+    const int newCue = std::stoi(value);
+    std::cout << "MIDI action: cue = " << newCue << std::endl;
+    enterCue(newCue);
+  }
+}
+
+void CueRunner::oscToLua(const MapOSC &inputBundle)
+{
+  MapOSC output;
   {
     std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
     if (inputBundle.addressExists("/cue"))
     {
-      int newCueNumber = inputBundle.at("/cue").getInt();
-      if (newCueNumber != m_currentCueNumber.load())
+      const int newCue = inputBundle.at("/cue").getInt();
+      const int current = m_currentCueNumber.load();
+      if (newCue != current)
       {
-        std::cout << "Setting new Lua cue: " << newCueNumber << " (was "
-                  << m_currentCueNumber.load() << ")" << std::endl;
-        m_currentCueNumber.store(newCueNumber);
-        m_isNewCue.store(true);
-        m_cueStartTime = sys_clock_t::now();
-        m_stateCache.clear();
-        loadCue(newCueNumber);
+        std::cout << "Setting new Lua cue: " << newCue << " (was " << current << ")" << std::endl;
+        enterCue(newCue);
       }
     }
 
-    // Get a snapshot of the latest analysis data (lock-free)
-    auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-    AnalysisData localData = *analysisSnapshot;
-    // Use shared members
-    m_sharedSafeEvent = inputBundle;
-    m_sharedSafeOutput.clear();
-    m_sharedSafeAnalysisData = localData;
-
-    driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "osc");
-
-    if (!m_sharedSafeOutput.getMap().empty())
-      toSend = m_sharedSafeOutput;
-
+    output = runTick(inputBundle, "osc");
     m_stateCache.merge(inputBundle);
   }
-
-  sendOutput(toSend);
+  sendOutput(output);
 }
 
-void LuaShowRunner::frameDataToLua(AnalysisData &data, MapOSC &output_bundle)
+void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
 {
   // The Janitor normally rides the timer thread, but a project with
   // clock_rate: 0 has no timer at all -- without this, a lost /n_end would
@@ -549,33 +441,56 @@ void LuaShowRunner::frameDataToLua(AnalysisData &data, MapOSC &output_bundle)
 
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  // Cross-Cue Consistency Check:
-  // If this frame was captured BEFORE the current cue started loading, it contains
-  // analysis data from the PREVIOUS cue configuration. We must drop it to prevent
-  // "wrong analysis frame" glitches.
+  // A frame captured before the current cue started loading was analysed under
+  // the previous cue's CV settings, so the new cue must not see it.
   if (data.frame_time < m_cueStartTime)
-  {
-    // Optional: debug print?
-    // std::cout << "Dropping stale analysis frame." << std::endl;
     return;
-  }
 
-  // Cache the analysis data atomically for timer/osc/midi threads (lock-free access)
+  // The latest analysis, for the ticks that are not a frame (lock-free read).
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
 
-  // Drive "frame" event (includes hot reload, init check, time calc)
-  m_sharedSafeEvent.clear(); // empty frame event
-  m_sharedSafeOutput.clear();
-  m_sharedSafeAnalysisData = data; // Copy current frame data to safe storage
-
-  driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "frame");
-
-  // Copy output back to the caller's bundle
-  output_bundle = m_sharedSafeOutput;
+  output = runTick(MapOSC{}, data, "frame");
 }
 
-bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packagePaths,
-                                        int defaultCueNumber)
+MapOSC CueRunner::runTick(const MapOSC &event, const AnalysisData &data, const char *source)
+{
+  m_tickEvent = event;
+  m_tickAnalysis = data;
+  m_tickOutput.clear();
+  driveCueTick(m_tickEvent, m_tickAnalysis, m_tickOutput, source);
+  return m_tickOutput;
+}
+
+MapOSC CueRunner::runTick(const MapOSC &event, const char *source)
+{
+  // The shared_ptr keeps the snapshot alive while it is copied, even if a frame replaces it.
+  const auto latest = std::atomic_load(&m_cachedAnalysisData);
+  return runTick(event, *latest, source);
+}
+
+void CueRunner::enterCue(int cueNumber)
+{
+  m_currentCueNumber.store(cueNumber);
+  m_stateCache.clear();
+  // Set here as well as in loadCue, which puts the old start time back when a load fails:
+  // a switch to a cue that fails to load still restarts the cue clock, only a reload keeps it.
+  m_cueStartTime = sys_clock_t::now();
+  loadCue(cueNumber);
+}
+
+CueRunner::timepoint_t CueRunner::getCueStartTime() const
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  return m_cueStartTime;
+}
+
+bool CueRunner::isNewCue() const
+{
+  return m_isNewCue.load();
+}
+
+bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths,
+                                    int defaultCueNumber)
 {
   m_luaWrapper->getGlobal("package");
   m_luaWrapper->getField("path");
@@ -588,9 +503,9 @@ bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packageP
   }
 
   // Add cue directory for set-cue-order.lua and other project-level scripts
-  if (!m_cue_directory.empty())
+  if (!m_cueDirectory.empty())
   {
-    current_path.append(";" + m_cue_directory + "/?.lua");
+    current_path.append(";" + m_cueDirectory + "/?.lua");
   }
 
   m_luaWrapper->push(current_path);
@@ -598,7 +513,7 @@ bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packageP
   m_luaWrapper->pop(1);
 
   // Set the cue order file global for Lua to use
-  m_luaWrapper->push(m_cue_order_file);
+  m_luaWrapper->push(m_cueOrderFile);
   lua_setglobal(m_luaWrapper->ptr(), "CVGL_CUE_ORDER_FILE");
 
   // Load embedded cue manager script
@@ -617,10 +532,7 @@ bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packageP
     if (defaultCueNumber > 0)
     {
       std::cout << "Loading default startup cue from config: " << defaultCueNumber << std::endl;
-      m_currentCueNumber.store(defaultCueNumber);
-      m_isNewCue.store(true);
-      m_cueStartTime = sys_clock_t::now();
-      loadCue(defaultCueNumber);
+      enterCue(defaultCueNumber);
     }
 
     return true;
@@ -633,15 +545,15 @@ bool LuaShowRunner::initializeCueSystem(const std::vector<std::string> &packageP
   }
 }
 
-void LuaShowRunner::unref(int ref)
-{ // Now takes by value
+void CueRunner::unref(int ref)
+{
   if (ref != LUA_NOREF)
   {
     m_luaWrapper->unref(ref);
   }
 }
 
-void LuaShowRunner::loadCue(int cueNumber, bool callClose)
+void CueRunner::loadCue(int cueNumber, bool callClose)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
@@ -691,51 +603,26 @@ void LuaShowRunner::loadCue(int cueNumber, bool callClose)
     return;
   }
 
-  // Stack: [cue_module_table]
-
+  // Stack: [cue_module_table]. update, init and close are each optional.
   if (m_luaWrapper->isTable())
   {
-    // Get Update
-    m_luaWrapper->getField("update");
-    if (m_luaWrapper->isFunction())
+    auto takeFunction = [this](const char *name, std::atomic<int> &ref)
     {
-      m_cueUpdateFunctionRef = m_luaWrapper->createRef();
-    }
-    else
-    {
-      m_luaWrapper->pop(1);
-    }
-
-    // Get Init
-    m_luaWrapper->getField("init");
-    if (m_luaWrapper->isFunction())
-    {
-      m_cueInitFunctionRef = m_luaWrapper->createRef();
-    }
-    else
-    {
-      m_luaWrapper->pop(1);
-    }
-
-    // Get Close (optional)
-    m_luaWrapper->getField("close");
-    if (m_luaWrapper->isFunction())
-    {
-      m_cueCloseFunctionRef = m_luaWrapper->createRef();
-    }
-    else
-    {
-      m_luaWrapper->pop(1);
-    }
+      m_luaWrapper->getField(name);
+      if (m_luaWrapper->isFunction())
+        ref = m_luaWrapper->createRef();
+      else
+        m_luaWrapper->pop(1);
+    };
+    takeFunction("update", m_cueUpdateFunctionRef);
+    takeFunction("init", m_cueInitFunctionRef);
+    takeFunction("close", m_cueCloseFunctionRef);
   }
 
-  // Pop the cue module table
   m_luaWrapper->pop(1);
-
-  // Reset timestamps (moved to start of function)
 }
 
-template <typename T> void LuaShowRunner::pushObjectToLua(T &obj, const char *metatableName)
+template <typename T> void CueRunner::pushObjectToLua(T &obj, const char *metatableName)
 {
   void *userdata = m_luaWrapper->newUserdata(sizeof(T *));
   *static_cast<T **>(userdata) = &obj;
@@ -743,8 +630,8 @@ template <typename T> void LuaShowRunner::pushObjectToLua(T &obj, const char *me
   m_luaWrapper->setMetatableOnUserdata();
 }
 
-void LuaShowRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
-                                double pieceTime)
+void CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
+                            double pieceTime)
 {
   if (initFnRef == LUA_NOREF)
     return;
@@ -763,8 +650,8 @@ void LuaShowRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &sta
   }
 }
 
-void LuaShowRunner::callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache,
-                                 double pieceTime)
+void CueRunner::callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache,
+                             double pieceTime)
 {
   if (closeFnRef == LUA_NOREF)
     return;
@@ -775,9 +662,9 @@ void LuaShowRunner::callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &s
   m_luaWrapper->pcall(3, 0);
 }
 
-void LuaShowRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data,
-                                  MapOSC &output_bundle, MapOSC &stateCache, double cueTime,
-                                  double pieceTime, const std::string &source)
+void CueRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data,
+                              MapOSC &output_bundle, MapOSC &stateCache, double cueTime,
+                              double pieceTime, const std::string &source)
 {
   if (updateFnRef == LUA_NOREF)
     return;
@@ -789,14 +676,14 @@ void LuaShowRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &
   m_luaWrapper->push(cueTime);
   m_luaWrapper->push(pieceTime);
   m_luaWrapper->push(source);
-  m_luaWrapper->pcall(7, 0); // Now 7 arguments
+  m_luaWrapper->pcall(7, 0);
 }
 
-void LuaShowRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
-                                 const std::string &source)
+void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
+                             const std::string &source)
 {
   // 1. Hot reload check (file watcher triggered)
-  if (m_cue_needs_reload.exchange(false))
+  if (m_cueNeedsReload.exchange(false))
   {
     std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
     loadCue(m_currentCueNumber.load());
@@ -841,8 +728,7 @@ void LuaShowRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &outp
                 pieceTime.count(), source);
 }
 
-std::optional<std::vector<float>> LuaShowRunner::getTableColor(const char *key,
-                                                               int tableIndex) const
+std::optional<std::vector<float>> CueRunner::getTableColor(const char *key, int tableIndex) const
 {
   m_luaWrapper->getField(key, tableIndex);
   if (!m_luaWrapper->isTable())
@@ -865,8 +751,8 @@ std::optional<std::vector<float>> LuaShowRunner::getTableColor(const char *key,
   return color_vec;
 }
 
-std::optional<std::vector<cv::Point2f>> LuaShowRunner::getTablePoints(const char *key,
-                                                                      int tableIndex) const
+std::optional<std::vector<cv::Point2f>> CueRunner::getTablePoints(const char *key,
+                                                                  int tableIndex) const
 {
   m_luaWrapper->getField(key, tableIndex);
   if (!m_luaWrapper->isTable())
@@ -881,7 +767,6 @@ std::optional<std::vector<cv::Point2f>> LuaShowRunner::getTablePoints(const char
   {
     if (m_luaWrapper->isTable(-1))
     {
-      // Now we can use our own new methods recursively!
       auto x = m_luaWrapper->getTableDouble("x", -1);
       auto y = m_luaWrapper->getTableDouble("y", -1);
       if (x && y)
@@ -895,18 +780,18 @@ std::optional<std::vector<cv::Point2f>> LuaShowRunner::getTablePoints(const char
   return points_vec;
 }
 
-void LuaShowRunner::startTimer(int rate)
+void CueRunner::startTimer(int rate)
 {
   stopTimer();
   if (rate <= 0)
     return;
   m_clockRate = rate;
   m_timerRunning = true;
-  m_timerThread = std::thread(&LuaShowRunner::timerLoop, this);
+  m_timerThread = std::thread(&CueRunner::timerLoop, this);
   std::cout << "Lua Timer started at " << rate << " Hz" << std::endl;
 }
 
-void LuaShowRunner::stopTimer()
+void CueRunner::stopTimer()
 {
   m_timerRunning = false;
   if (m_timerThread.joinable())
@@ -915,7 +800,7 @@ void LuaShowRunner::stopTimer()
   }
 }
 
-void LuaShowRunner::maybeRunJanitor()
+void CueRunner::maybeRunJanitor()
 {
   if (!m_scManager)
     return;
@@ -935,45 +820,28 @@ void LuaShowRunner::maybeRunJanitor()
   m_scManager->tick();
 }
 
-void LuaShowRunner::sendOutput(MapOSC &bundle)
+void CueRunner::sendOutput(MapOSC &bundle)
 {
   if (m_oscSender && !bundle.getMap().empty())
     m_oscSender(bundle);
 }
 
-void LuaShowRunner::timerLoop()
+void CueRunner::timerLoop()
 {
   double interval = 1.0 / m_clockRate;
   while (m_timerRunning)
   {
     auto start = std::chrono::steady_clock::now();
 
-    // Copied out under the lock, sent after releasing it: m_sharedSafeOutput is
-    // shared with the frame/midi/osc paths, so it cannot be read unlocked.
-    MapOSC toSend;
-
+    MapOSC output;
     {
       std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-
-      // Get a snapshot of the latest analysis data (lock-free)
-      auto analysisSnapshot = std::atomic_load(&m_cachedAnalysisData);
-      AnalysisData localData = *analysisSnapshot;
-
-      // Use shared members to prevent dangling pointers from stack
-      m_sharedSafeEvent.clear();
-      m_sharedSafeOutput.clear();
-      m_sharedSafeAnalysisData = localData;
-
-      // Drive tick (includes hot reload, init check, time calc, update)
-      driveCueTick(m_sharedSafeEvent, m_sharedSafeAnalysisData, m_sharedSafeOutput, "timer");
-
-      if (!m_sharedSafeOutput.getMap().empty())
-        toSend = m_sharedSafeOutput;
+      output = runTick(MapOSC{}, "timer");
     }
 
     // Outside the Lua lock: a UDP syscall and the SC resource sweep held here
     // would stall the frame thread, which is where CV-driven events originate.
-    sendOutput(toSend);
+    sendOutput(output);
     maybeRunJanitor();
 
     auto end = std::chrono::steady_clock::now();
@@ -1001,13 +869,13 @@ void LuaShowRunner::timerLoop()
   }
 }
 
-bool LuaShowRunner::hasPendingCVSettings()
+bool CueRunner::hasPendingCVSettings()
 {
   std::lock_guard<std::mutex> lock(m_pendingCVLock);
   return !m_pendingCVSettings.getMap().empty();
 }
 
-MapOSC LuaShowRunner::consumePendingCVSettings()
+MapOSC CueRunner::consumePendingCVSettings()
 {
   std::lock_guard<std::mutex> lock(m_pendingCVLock);
   MapOSC result = std::move(m_pendingCVSettings);

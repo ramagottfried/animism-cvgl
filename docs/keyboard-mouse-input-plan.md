@@ -32,14 +32,14 @@ things the plan did not anticipate at all:
 
 ## Design
 
-**Mirror the existing MIDI pattern, don't invent a new one.** `LuaShowRunner::processMidiMessage`
-(`src/lua/LuaShowRunner.cpp:245`) already does exactly this shape: parse the raw input into a
+**Mirror the existing MIDI pattern, don't invent a new one.** `CueRunner::processMidiMessage`
+(`src/lua/CueRunner.cpp:245`) already does exactly this shape: parse the raw input into a
 `MapOSC` (the same address->value bundle real OSC messages use), snapshot `AnalysisData`, call
 `driveCueTick(event, data, output, "midi")`. Keyboard and mouse-click become siblings of this.
 
 ### 1. Keyboard -- discrete event, press + release
 
-- `LuaShowRunner::processKeyPress` (`LuaShowRunner.cpp:175`) currently only fires on `GLFW_PRESS`
+- `CueRunner::processKeyPress` (`CueRunner.cpp:175`) currently only fires on `GLFW_PRESS`
   and only recognizes the 4 reserved actions from `keyboard_map.lua` (`cue`, `cue_next`, `cue_prev`,
   `reload_cue`), returning `false` for anything else -- which is then dropped on the floor.
 - Build a `MapOSC` (`/key/code`, `/key/name`, `/key/mods`, `/key/state`) and call
@@ -57,12 +57,12 @@ things the plan did not anticipate at all:
   forwarding that same press into the cue being replaced wouldn't mean anything.
 - To avoid a cue author silently colliding with a reserved key (binding a performance trigger to `r`
   when `keyboard_map.lua` already claims it for `reload_cue`), print the resolved reserved-key table
-  once at `loadKeyboardMap` time (`LuaShowRunner.cpp:169`) -- e.g.
+  once at `loadKeyboardMap` time (`CueRunner.cpp:169`) -- e.g.
   `Keyboard: 5 reserved keys (1-9=cue N, ==cue_next, -=cue_prev, r=reload_cue)`. One line at boot,
   no runtime cost, no per-keystroke spam. Mirrors the existing `synth_controls.lua` manifest
   pattern (`sc.lua` prints in green which SynthDefs it's checking against on every load) -- same
   problem shape, same fix: make the claimed set visible instead of silently swallowing collisions.
-  *As built:* two lines, one per claiming layer -- `LuaShowRunner` prints the cue-nav map, and
+  *As built:* two lines, one per claiming layer -- `CueRunner` prints the cue-nav map, and
   `MainProcess` prints the window's chords from `kAppShortcuts`. Neither layer needs to know about
   the other's map, and the window's list is generated from the same table the claim test reads, so
   the printed set cannot drift from the enforced one.
@@ -81,7 +81,7 @@ things the plan did not anticipate at all:
 - `glfwSetCursorPosCallback` in `cvgl_lua_MainProcess.cpp`, registered at both window-setup sites
   (camera branch ~line 138, headless/dummy branch ~line 145, alongside the existing
   `glfwSetKeyCallback`). The callback only calls `Utility_FFI::setMousePosition` -- no Lua
-  invocation, no `LuaShowRunner` involvement, no cost regardless of how often it fires.
+  invocation, no `CueRunner` involvement, no cost regardless of how often it fires.
 - No config flag to gate this behind: capture cost is the same nothing whether or not any cue reads
   it, so there's nothing to enable/disable. "Using" mouse data is just a cue choosing to call
   `mouseX()`/`mouseY()`, at whatever cadence it wants -- every frame, every `"timer"` tick at a rate
@@ -90,7 +90,7 @@ things the plan did not anticipate at all:
 
 ### 3. Mouse clicks -- discrete event, mirrors keyboard
 
-- New `LuaShowRunner::mouseToLua(button, action, mods, nx, ny, px, py)`, structurally identical to
+- New `CueRunner::mouseToLua(button, action, mods, nx, ny, px, py)`, structurally identical to
   `processMidiMessage`: build a `MapOSC` (`/mouse/button`, `/mouse/state`, `/mouse/x`, `/mouse/y`),
   call `driveCueTick(event, data, output, "mouse")`.
 - `glfwSetMouseButtonCallback` in `cvgl_lua_MainProcess.cpp` -> new `onMouseButton` (mirrors `onKey`)
@@ -103,7 +103,7 @@ things the plan did not anticipate at all:
 
 ## Files touched
 
-- `include/LuaShowRunner.h`, `src/lua/LuaShowRunner.cpp` -- extended `processKeyPress`, new
+- `include/CueRunner.h`, `src/lua/CueRunner.cpp` -- extended `processKeyPress`, new
   `mouseToLua`, boot-time reserved-key print.
 - `servers/lua_core/cvgl_lua_MainProcess.cpp` / `.hpp` -- cursor-pos + mouse-button GLFW callbacks,
   `onKey` forwards `GLFW_RELEASE`, new `onMouseButton`.
@@ -117,7 +117,7 @@ things the plan did not anticipate at all:
   prototype without the CV pipeline running. Dropped once it turned out `lua_core` already has a
   "Headless/Dummy Mode" (`cvgl_lua_MainProcess.cpp:142-147`) -- with zero cameras configured it
   still creates a window and wires the keyboard callback, just skips CV. Pointing `lua_core` at a
-  camera-less `proj/` dir already gives the real `LuaShowRunner`/cue lifecycle for testing, so a
+  camera-less `proj/` dir already gives the real `CueRunner`/cue lifecycle for testing, so a
   second parallel event system would have duplicated what this plan adds to the real one instead.
 - **Per-keystroke runtime warning for reserved-key collisions.** Would fire every time a reserved
   key is pressed -- noisy. Replaced with the one-time boot print (see above).

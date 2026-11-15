@@ -491,8 +491,8 @@ Lua's `M.configure_pool` (`lib/sc.lua:148`).
 `clock_rate: 1000` is wanted -- sequences composed independently of the CV clock, and pieces that
 run with no camera at all. So the fix is not to slow the clock but to shrink what it holds.
 
-Two things run *inside* `m_luaLock` on every tick (`src/lua/LuaShowRunner.cpp:707-726`), and the
-frame path waits on that same recursive mutex (`src/lua/LuaShowRunner.cpp:352`):
+Two things run *inside* `m_luaLock` on every tick (`src/lua/CueRunner.cpp:707-726`), and the
+frame path waits on that same recursive mutex (`src/lua/CueRunner.cpp:352`):
 
 - `m_oscSender(...)` -- a UDP `sendto` syscall, executed under the lock.
 - `runJanitor()` -- takes its own `managerMutex` and scans every active node, 1000x/s, testing a
@@ -520,7 +520,7 @@ like pure C++ bookkeeping but it is worth a glance.
 ### Related edge case
 
 `runJanitor` is only ever called from `timerLoop`. A project with `clock_rate: 0` disables the timer
-entirely (`src/lua/LuaShowRunner.cpp:122`), so the lost-`/n_end` fallback never runs and any dropped
+entirely (`src/lua/CueRunner.cpp:122`), so the lost-`/n_end` fallback never runs and any dropped
 node-end leaks its ID and buffer reservations for the life of the process. If that config is
 realistic, hang the janitor off the frame path as well.
 

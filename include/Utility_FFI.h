@@ -16,7 +16,7 @@ public:
    * fire faster than the frame rate, and driving a cue tick per movement would
    * spend a Lua call on data nothing may be reading. Storing two atomics costs
    * the same whether or not any cue polls them. Discrete clicks are a different
-   * matter and do dispatch -- see LuaShowRunner::mouseToLua.
+   * matter and do dispatch -- see CueRunner::mouseToLua.
    */
   static void setMousePosition(double x, double y);
 
