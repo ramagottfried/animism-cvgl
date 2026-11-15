@@ -98,24 +98,6 @@ private:
   // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> getParameters() override;
 
-  // Helper for registering separate sections
-  struct LambdaControllable : public IControllable
-  {
-    std::function<std::vector<Parameter>()> param_cb;
-    LambdaControllable(std::function<std::vector<Parameter>()> cb) : param_cb(cb)
-    {
-    }
-    LambdaControllable() = default;
-    std::vector<Parameter> getParameters() override
-    {
-      if (param_cb)
-        return param_cb();
-      return {};
-    }
-  };
-
-  LambdaControllable m_analysis_ctrl; // For "CV Analysis" Section
-
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);
   void setVignette(float x, float y, float r);
@@ -125,9 +107,9 @@ private:
     m_use_camera_id = i;
   }
 
-  // The map that will replace the if/else if chain
-  using ParamHandler = std::function<void(const OSCAtomVector &)>;
-  std::unordered_map<std::string, std::vector<ParamHandler>> m_param_handlers;
+  // Every parameter in the app. Built once by initMainParamHandlers(); OSC dispatch, the GUI and
+  // the printed API listing all read it.
+  ParameterRegistry m_params;
   void initMainParamHandlers();
 
   // SuperCollider Configuration

@@ -47,9 +47,8 @@ public:
     
     // CV Integration
     void setCV(class cvglCV* cv) { m_cv = cv; }
-    void registerControllable(const std::string& name, class IControllable* ctrl) {
-        m_sections.push_back({name, ctrl});
-    }
+    // The registry is read every frame and must outlive the GUI's use of it.
+    void setParameters(const class ParameterRegistry* registry) { m_registry = registry; }
     
     // Custom Callback for inserting app-specific UI into the Config section
     void registerConfigCallback(std::function<void()> cb) { m_custom_config_draw = cb; }
@@ -138,11 +137,7 @@ private:
     char m_log_filter[128] = "";
 
 
-    struct Section {
-        std::string name;
-        class IControllable* ctrl;
-    };
-    std::vector<Section> m_sections;
+    const class ParameterRegistry* m_registry = nullptr;
 
     void updatePlotData(const std::string& key, float value, float minHint = 0.0f, float maxHint = 1.0f, int objectID = -1, const std::string& baseIndetifier = "");
     

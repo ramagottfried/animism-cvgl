@@ -7,6 +7,7 @@
 
 // Core CVGL includes
 #include "IControllable.hpp"
+#include "ParameterHelpers.hpp"
 #include "Utility_FFI.h"
 #include "cvglScene.hpp"
 
@@ -170,28 +171,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // Register GUI Controllables (Must be done in Main Thread)
   m_gui.setCV(this);
 
-  // 1. Register Main Control Params (Setup + Strategy Selection)
-  m_gui.registerControllable("Main", this);
-
-  // 2. Register CV Analysis Params (Tracking, Filtering + Active Processor Params)
-  // Use adapter to access the analysis parameters from cvglCV base + active processor
-  m_analysis_ctrl.param_cb = [this]()
-  {
-    std::vector<Parameter> params = cvglCV::getParameters();
-    // Also include active processor's params
-    if (ICVProcessor *proc = cvglCV::getActiveProcessor())
-    {
-      auto proc_params = proc->getParameters();
-      params.insert(params.end(), proc_params.begin(), proc_params.end());
-    }
-    return params;
-  };
-  m_gui.registerControllable("CV Analysis", &m_analysis_ctrl);
-  if (m_scene)
-  {
-    m_gui.registerControllable("Scene / Shaders", m_scene.get());
-  }
-
   // Custom GUI Camera List
   // Sync Camera Status to GUI (Send only runtime info, GUI handles names)
   std::vector<cvglGUI::CameraRuntimeParams> camStatuses;
@@ -219,12 +198,12 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   initMainParamHandlers();
 
   // Only now start reading. receivedBundle -> setMainParams does an unguarded
-  // find() on m_param_handlers, which initMainParamHandlers is still inserting
+  // lookup in m_params, which initMainParamHandlers is still inserting
   // into (and rehashing) until the line above. Starting the reader earlier is a
   // data race that crashes in unordered_map::find -- rare until scsynth was
   // actually registered for /notify, which made it reply during setup.
   //
-  // m_param_handlers is build-once-then-read-only, so no lock is needed as long
+  // m_params is build-once-then-read-only, so no lock is needed as long
   // as this ordering holds. Do not move this call earlier.
   cvglUDPServer::start();
 
@@ -237,12 +216,11 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
 {
   for (const auto &[addr, val] : b.getMap())
   {
-    // Find the handler in our map (O(1) average time).
-    auto it = m_param_handlers.find(addr);
-    if (it != m_param_handlers.end())
+    // Find the handlers for this address (O(1) average time).
+    if (const auto *handlers = m_params.handlers(addr))
     {
       // If found, call the associated lambda functions.
-      for (const auto &handler : it->second)
+      for (const auto &handler : *handlers)
       {
         handler(val);
       }
@@ -252,99 +230,90 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
 
 std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
 {
-  std::vector<Parameter> params;
-
   // 1. Input Source Control
   float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
-  params.push_back({"/use/camera", "Switch to a different camera source by ID.",
-                    [this](const auto &v) { useCameraID(v.getInt()); }, ParamType::INT, nullptr,
-                    [this]() { return m_use_camera_id.load(); }, 0.0f, max_cam_id});
 
-  params.push_back(
-      {"/video/movie/frame", "Set frame number for the active video player.",
-       [this](const auto &v)
-       {
-         int cam_id = m_use_camera_id.load();
-         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
-         {
-           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
-           {
-             int frame = std::max(0, v.getInt());
-             player->setFrame(static_cast<size_t>(frame));
-           }
-         }
-       },
-       ParamType::INT, nullptr, []() { return 0; }, 0.0f, 10000.0f});
+  // The video player behind the active camera, if there is one.
+  auto activePlayer = [this]() -> std::shared_ptr<cvglVideoPlayer>
+  {
+    int cam_id = m_use_camera_id.load();
+    if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
+    {
+      return std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]);
+    }
+    return nullptr;
+  };
 
-  params.push_back(
-      {"/video/loop", "Set video loop mode (0=once, 1=loop).",
-       [this](const auto &v)
-       {
-         int cam_id = m_use_camera_id.load();
-         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
-         {
-           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
-           {
-             player->setLoop(v.getInt() > 0);
-           }
-         }
-       },
-       ParamType::BOOLEAN, nullptr,
-       [this]()
-       {
-         int cam_id = m_use_camera_id.load();
-         if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size())
-         {
-           if (auto player = std::dynamic_pointer_cast<cvglVideoPlayer>(m_camera_providers[cam_id]))
-           {
-             return player->getLoop() ? 1.0f : 0.0f;
-           }
-         }
-         return 0.0f;
-       },
-       0.0f, 1.0f});
+  std::vector<Parameter> params = {
+      param::Int(
+          "/use/camera", "Switch to a different camera source by ID.",
+          [this] { return m_use_camera_id.load(); }, [this](int v) { useCameraID(v); }, 0.0f,
+          max_cam_id),
 
-  params.push_back({"/camera/flip",
-                    "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
-                    [this](const auto &v)
-                    {
-                      int cam_id = m_use_camera_id.load();
-                      if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
-                          m_camera_providers[cam_id])
-                      {
-                        m_camera_providers[cam_id]->setFlip(v.getInt());
-                      }
-                    },
-                    ParamType::INT, nullptr,
-                    [this]()
-                    {
-                      int cam_id = m_use_camera_id.load();
-                      if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
-                          m_camera_providers[cam_id])
-                      {
-                        return m_camera_providers[cam_id]->getFlip();
-                      }
-                      return 0;
-                    },
-                    0.0f, 3.0f});
+      param::Int(
+          "/video/movie/frame", "Set frame number for the active video player.",
+          []() { return 0; },
+          [activePlayer](int v)
+          {
+            if (auto player = activePlayer())
+            {
+              int frame = std::max(0, v);
+              player->setFrame(static_cast<size_t>(frame));
+            }
+          },
+          0.0f, 10000.0f),
 
-  // 2. Global Toggles
-  params.push_back({"/video/enable", "Enable/disable video frame rendering.",
-                    [this](const auto &v) { m_draw_frame = v.getInt() > 0; }, ParamType::BOOLEAN,
-                    [this]() { return m_draw_frame ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+      param::Bool(
+          "/video/loop", "Set video loop mode (0=once, 1=loop).",
+          [activePlayer]()
+          {
+            if (auto player = activePlayer())
+            {
+              return player->getLoop();
+            }
+            return false;
+          },
+          [activePlayer](bool v)
+          {
+            if (auto player = activePlayer())
+            {
+              player->setLoop(v);
+            }
+          }),
 
-  params.push_back({"/video/black", "Render a black screen.",
-                    [this](const auto &v) { m_draw_black = v.getInt() > 0; }, ParamType::BOOLEAN,
-                    [this]() { return m_draw_black ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+      param::Int(
+          "/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
+          [this]()
+          {
+            int cam_id = m_use_camera_id.load();
+            if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
+                m_camera_providers[cam_id])
+            {
+              return m_camera_providers[cam_id]->getFlip();
+            }
+            return 0;
+          },
+          [this](int v)
+          {
+            int cam_id = m_use_camera_id.load();
+            if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
+                m_camera_providers[cam_id])
+            {
+              m_camera_providers[cam_id]->setFlip(v);
+            }
+          },
+          0.0f, 3.0f),
 
-  params.push_back({"/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
-                    [this](const auto &v) { m_gui.setMirrorX(v.getInt() > 0); }, ParamType::BOOLEAN,
-                    [this]() { return m_gui.m_mirror_x ? 1.0f : 0.0f; }, nullptr, 0.0f, 1.0f});
+      // 2. Global Toggles
+      param::Bool("/video/enable", "Enable/disable video frame rendering.", m_draw_frame),
+      param::Bool("/video/black", "Render a black screen.", m_draw_black),
+      param::Bool(
+          "/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
+          [this] { return m_gui.m_mirror_x; }, [this](bool v) { m_gui.setMirrorX(v); }),
 
-  // 3. Analysis Configuration
-  params.push_back({"/analysis/resize", "Set the CV analysis resize factor.",
-                    [this](const auto &v) { m_resize = v.getFloat(); }, ParamType::FLOAT,
-                    [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
+      // 3. Analysis Configuration
+      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_resize, 0.1f, 1.0f),
+  };
   /*
       // Alias for backwards compatibility
       params.push_back({"/resize_scale", "Set the CV analysis resize factor (alias).",
@@ -361,69 +330,50 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
 
 void cvgl_lua_MainProcess::initMainParamHandlers()
 {
-  // This vector will hold the complete definition for every parameter from all
-  // subsystems.
-  std::vector<Parameter> all_params;
+  // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
+  // all read m_params.
+  m_params.add("Main", this->getParameters()); // Main + strategy selection
+  m_params.add("CV Analysis", cvglCV::getParameters());
 
-  // --- Service Discovery ---
-  // Create a list of all subsystems that provide controllable parameters.
-  std::vector<IControllable *> controllables;
+  // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
+  // active processor's.
+  for (const auto &proc : getProcessors())
+  {
+    if (!proc)
+      continue;
+    ICVProcessor *p = proc.get();
+    m_params.add("CV Analysis", p->getParameters(),
+                 [this, p] { return cvglCV::getActiveProcessor() == p; });
+  }
 
   if (m_scene)
-    controllables.push_back(m_scene.get());
-
-  controllables.push_back(this);             // Main Params + Strategy Params
-  controllables.push_back(&m_analysis_ctrl); // CV Analysis Params
-
-  // Discover all parameters from all subsystems and collect them.
-  for (auto *controllable : controllables)
-  {
-    auto params = controllable->getParameters();
-    all_params.insert(all_params.end(), params.begin(), params.end());
-  }
-
-  // CRITICAL FIX: Ensure ALL processor parameters are registered for OSC dispatch,
-  // even if they are not currently active (and thus not returned by m_analysis_ctrl).
-  {
-    std::vector<Parameter> proc_params = this->getAllProcessorParameters();
-    all_params.insert(all_params.end(), proc_params.begin(), proc_params.end());
-  }
-
-  // Now, build the fast lookup map for the dispatcher from the collected
-  // parameters.
-  for (const auto &p : all_params)
-  {
-    m_param_handlers[p.address].push_back(p.setter);
-  }
+    m_params.add("Scene / Shaders", m_scene->getParameters());
 
   // --- Automatic API Documentation ---
-  // Re-collect full list including inactive processors for documentation purposes
-  // (The GUI/dispatcher only uses active ones to avoid collisions/clutter at runtime)
-  std::vector<Parameter> doc_params;
-  doc_params.insert(doc_params.end(), all_params.begin(), all_params.end());
-
-  // Simplest is to just grab them and sort/unique them for printing.
+  std::vector<const Parameter *> doc_params;
+  for (const auto &section : m_params.sections())
   {
-    std::vector<Parameter> cv_full = this->getAllProcessorParameters();
-    doc_params.insert(doc_params.end(), cv_full.begin(), cv_full.end());
+    for (const auto &p : section.params)
+      doc_params.push_back(&p);
   }
 
   std::cout << "--- Discovered OSC API ---" << std::endl;
   // Sort for a clean, alphabetical printout
   std::sort(doc_params.begin(), doc_params.end(),
-            [](const Parameter &a, const Parameter &b) { return a.address < b.address; });
+            [](const Parameter *a, const Parameter *b) { return a->address < b->address; });
 
   // Unique (simple address check)
-  auto last =
-      std::unique(doc_params.begin(), doc_params.end(),
-                  [](const Parameter &a, const Parameter &b) { return a.address == b.address; });
+  auto last = std::unique(doc_params.begin(), doc_params.end(), [](const Parameter *a, const Parameter *b)
+                          { return a->address == b->address; });
   doc_params.erase(last, doc_params.end());
 
-  for (const auto &p : doc_params)
+  for (const auto *p : doc_params)
   {
-    std::cout << p.address << "\t\t" << p.description << std::endl;
+    std::cout << p->address << "\t\t" << p->description << std::endl;
   }
   std::cout << "--------------------------" << std::endl;
+
+  m_gui.setParameters(&m_params);
 }
 
 // --- Execution Control & Cleanup ---

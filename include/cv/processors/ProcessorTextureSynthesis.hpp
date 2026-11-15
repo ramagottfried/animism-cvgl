@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ICVProcessor.hpp"
+#include "ParameterHelpers.hpp"
 #include <opencv2/dnn.hpp>
 #include <atomic>
 #include <mutex>
@@ -19,108 +20,74 @@ public:
     void reset() override;
 
     std::vector<Parameter> getParameters() override {
-        std::vector<Parameter> params;
+        return {
+            // Model Path
+            param::String(
+                "/model/path", "Path to ONNX model file.", [this]() { return m_model_path; },
+                [this](const std::string &s)
+                {
+                    m_model_path_pending = s;
+                    m_reload_model = true;
+                }),
 
-        // Model Path
-        params.push_back({
-            "/model/path", "Path to ONNX model file.",
-            [this](const auto& v) { 
-                m_model_path_pending = v.template get<std::string>(); 
-                m_reload_model = true;
-            },
-            ParamType::STRING, nullptr, 
-            [this]() { return m_model_path; } // String Getter
-        });
-        
-        // Output Layer Index (Slider)
-        // Access m_layer_names safely requires lock?
-        // Note: m_layer_names only changes on model load.
-        // We will lock to be safe and consistent with m_layer_name update.
-        params.push_back({
-            "/model/layer/index", "Select output layer by index.",
-            [this](const auto& v) { 
-                std::lock_guard<std::mutex> lock(m_net_mutex);
-                int max_layers = m_layer_names.empty() ? 0 : (int)m_layer_names.size() - 1;
-                
-                int idx = v.getInt();
-                if (idx >= 0 && (size_t)idx < m_layer_names.size()) {
-                    m_layer_index = idx;
-                    m_layer_name = m_layer_names[idx];
-                }
-            },
-            ParamType::INT, nullptr, 
-            [this]() { 
-                // Getting size for range might strictly need lock but typically safe (vector ptr read)
-                // But this getter runs every frame for OSC query?
-                // Just return index.
-                return m_layer_index.load(); 
-            }, 
-            0.0f, 100.0f // Max range is dynamic, but we set fixed here for safety. Ideally dynamic logic elsewhere.
-        });
+            // Output Layer Index (Slider)
+            // Access m_layer_names safely requires lock?
+            // Note: m_layer_names only changes on model load.
+            // We will lock to be safe and consistent with m_layer_name update.
+            param::Int(
+                "/model/layer/index", "Select output layer by index.",
+                [this]() { return m_layer_index.load(); },
+                [this](int idx)
+                {
+                    std::lock_guard<std::mutex> lock(m_net_mutex);
+                    if (idx >= 0 && (size_t)idx < m_layer_names.size()) {
+                        m_layer_index = idx;
+                        m_layer_name = m_layer_names[idx];
+                    }
+                },
+                0.0f, 100.0f), // Max range is dynamic, but we set fixed here for safety.
 
-        // Output Layer Name (Read-Only Display mostly)
-        params.push_back({
-            "/model/layer", "Active layer name (updates with slider).",
-            [this](const auto& v) { 
-                std::lock_guard<std::mutex> lock(m_net_mutex);
-                m_layer_name = v.template get<std::string>(); 
-            },
-            ParamType::STRING, nullptr, 
-            [this]() { 
-                std::lock_guard<std::mutex> lock(m_net_mutex);
-                return m_layer_name; 
-            } 
-        });
+            // Output Layer Name (Read-Only Display mostly)
+            param::String(
+                "/model/layer", "Active layer name (updates with slider).",
+                [this]()
+                {
+                    std::lock_guard<std::mutex> lock(m_net_mutex);
+                    return m_layer_name;
+                },
+                [this](const std::string &s)
+                {
+                    std::lock_guard<std::mutex> lock(m_net_mutex);
+                    m_layer_name = s;
+                }),
 
-        // Input Dimensions
-        params.push_back({
-            "/model/width", "Input Width (e.g. 256, 512).",
-            [this](const auto& v) { m_input_width = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_input_width.load(); }, 64.0f, 1024.0f
-        });
+            // Input Dimensions
+            param::Int("/model/width", "Input Width (e.g. 256, 512).", m_input_width, 64.0f,
+                       1024.0f),
+            param::Int("/model/height", "Input Height (e.g. 256, 512).", m_input_height, 64.0f,
+                       1024.0f),
 
-        params.push_back({
-            "/model/height", "Input Height (e.g. 256, 512).",
-            [this](const auto& v) { m_input_height = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_input_height.load(); }, 64.0f, 1024.0f
-        });
-        
-        // Intensity/Scaling
-        params.push_back({
-            "/model/scale", "Scalar multiplier for output visualization.",
-            [this](const auto& v) { m_output_scale = v.getFloat(); },
-            ParamType::FLOAT, [this]() { return m_output_scale.load(); }, nullptr, 0.1f, 10.0f
-        });
-        
-        // Threshold for Contour Detection
-        params.push_back({
-            "/model/threshold", "Threshold for binary output (0=off, 1-255=threshold value).",
-            [this](const auto& v) { m_threshold = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_threshold.load(); }, 0.0f, 255.0f
-        });
+            // Intensity/Scaling
+            param::Float("/model/scale", "Scalar multiplier for output visualization.",
+                         m_output_scale, 0.1f, 10.0f),
 
-        // Channel Selection
-        params.push_back({
-            "/model/channel", "View channel (-1=combined, 0+=specific channel).",
-            [this](const auto& v) { m_channel = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_channel.load(); }, -1.0f, 512.0f
-        });
-        
-        // Combine Mode (when channel == -1)
-        params.push_back({
-            "/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).",
-            [this](const auto& v) { m_combine_mode = v.getInt(); },
-            ParamType::INT, nullptr, [this]() { return m_combine_mode.load(); }, 0.0f, 2.0f
-        });
-        
-        // Spatial Blur
-        params.push_back({
-            "/model/blur", "Spatial blur sigma on feature map (0=off).",
-            [this](const auto& v) { m_blur_sigma = v.getFloat(); },
-            ParamType::FLOAT, [this]() { return m_blur_sigma.load(); }, nullptr, 0.0f, 20.0f
-        });
+            // Threshold for Contour Detection
+            param::Int("/model/threshold",
+                       "Threshold for binary output (0=off, 1-255=threshold value).", m_threshold,
+                       0.0f, 255.0f),
 
-        return params;
+            // Channel Selection
+            param::Int("/model/channel", "View channel (-1=combined, 0+=specific channel).",
+                       m_channel, -1.0f, 512.0f),
+
+            // Combine Mode (when channel == -1)
+            param::Int("/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).", m_combine_mode,
+                       0.0f, 2.0f),
+
+            // Spatial Blur
+            param::Float("/model/blur", "Spatial blur sigma on feature map (0=off).", m_blur_sigma,
+                         0.0f, 20.0f),
+        };
     }
 
 private:

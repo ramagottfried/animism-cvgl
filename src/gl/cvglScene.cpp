@@ -1,4 +1,5 @@
 #include "cvglScene.hpp"
+#include "ParameterHelpers.hpp"
 #include "StandardShaderSpecs.hpp"
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
@@ -35,21 +36,21 @@ bool cvglScene::init(const std::string &shader_dir_path)
   registerDrawable(object::TexturedContour, DrawingStyle::FILLED, ScreenShaderSpec::tag::Name,
                    {1, 1, 1, 1}, false, false, 6);
   registerDrawable(object::AutoContour, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1., 0.5, 1.0, 0.2}, false, false, 5);
+                   {1., 0.5, 1.0, 0.2}, false, false, 5, "contour");
   registerDrawable(object::AutoHull, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {1.0, 0.0, 1.0, 1.0}, true, false, 10);
+                   {1.0, 0.0, 1.0, 1.0}, true, false, 10, "hull");
   registerDrawable(object::AutoHullFilled, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 0.0, 1.0, 0.3}, true, false, 9); // Draw filled hull behind outline (order 9 < 10)
+                   {1.0, 0.0, 1.0, 0.3}, true, false, 9, "hull/filled"); // Draw filled hull behind outline (order 9 < 10)
   registerDrawable(object::AutoMinRect, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.9}, true, false, 11);
+                   {1.0, 1.0, 1.0, 0.9}, true, false, 11, "minrect");
   registerDrawable(object::LuaShape, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {1.0, 1.0, 0.0, 1.0}, true, false, 15);
   registerDrawable(object::LuaBezier, DrawingStyle::LINE, LineExtrudeShaderSpec::tag::Name,
                    {0.0, 1.0, 1.0, 1.0}, true, false, 16);
   registerDrawable(object::DefectLines, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.5}, true, false, 20);
+                   {1.0, 1.0, 1.0, 0.5}, true, false, 20, "defect/line");
   registerDrawable(object::DefectDots, DrawingStyle::FILLED, SolidShaderSpec::tag::Name,
-                   {1.0, 1.0, 1.0, 0.5}, true, false, 21);
+                   {1.0, 1.0, 1.0, 0.5}, true, false, 21, "defect/dot");
 
   // Mask overlay for threshold/canny visualization (textured fullscreen quad)
   registerDrawable(object::Mask, DrawingStyle::FILLED, MaskOverlayShaderSpec::tag::Name,
@@ -121,10 +122,11 @@ bool cvglScene::loadShaders(const std::string &shader_dir_path)
 void cvglScene::registerDrawable(const std::string &name, DrawingStyle style,
                                  const std::string &shader_name,
                                  const std::vector<float> &default_color, bool enabled_by_default,
-                                 bool is_static, int draw_order)
+                                 bool is_static, int draw_order, const std::string &osc_prefix)
 {
   Drawable &d = m_drawables[name];
   d.name = name;
+  d.osc_prefix = osc_prefix.empty() ? name : osc_prefix;
   d.style = style;
   d.enabled = enabled_by_default;
   d.is_static = is_static;
@@ -194,19 +196,6 @@ void cvglScene::setLineWidth(const std::string &name, float width)
       static_cast<LineExtrudeShaderSpec::Attributes *>(d.attributes.get())->width = width;
     }
   }
-}
-
-float cvglScene::getMaskInvert() const
-{
-  if (m_drawables.count(object::Mask))
-  {
-    const Drawable &d = m_drawables.at(object::Mask);
-    if (d.shader_name == MaskOverlayShaderSpec::tag::Name)
-    {
-      return static_cast<MaskOverlayShaderSpec::Attributes *>(d.attributes.get())->invert;
-    }
-  }
-  return 0.0f;
 }
 
 bool cvglScene::isMaskEnabled() const
@@ -306,176 +295,80 @@ std::vector<Parameter> cvglScene::getParameters()
   // Iterate through all drawable objects in the scene
   for (auto &[obj_name, drawable] : m_drawables)
   {
-      if (drawable.mesh) {
-          auto mesh_params = drawable.mesh->getParameters();
-          final_params.insert(final_params.end(), mesh_params.begin(), mesh_params.end());
-      }
-    // Find the shader spec for this drawable
+    if (drawable.mesh)
+    {
+      auto mesh_params = drawable.mesh->getParameters();
+      final_params.insert(final_params.end(), mesh_params.begin(), mesh_params.end());
+    }
+
+    const std::string &prefix = drawable.osc_prefix;
+
+    // Every drawable can be switched on and off. The name is captured, not the map element.
+    final_params.push_back(param::Bool(
+        "/" + prefix + "/enable", "Enable/disable " + prefix + ".",
+        [this, name = obj_name]()
+        {
+          auto it = m_drawables.find(name);
+          return it != m_drawables.end() && it->second.enabled;
+        },
+        [this, name = obj_name](bool v) { this->setEnabled(name, v); }));
+
+    // The shader spec binds its parameters to this drawable's attribute block.
     if (m_shader_specs.count(drawable.shader_name))
     {
       const auto &spec = m_shader_specs.at(drawable.shader_name);
-
-      // Get the parameter definitions from the spec
-      auto param_defs = spec->getShaderParameterDefs();
-
-      // Assemble the final, usable parameters
-      for (const auto &def : param_defs)
+      for (auto &p : spec->bindParameters(*drawable.attributes))
       {
-        // Use the factory to create a setter that captures this specific drawable's attributes
-        // Construct the hierarchical OSC address, using shorter names for auto-objects.
-        std::string base_address = obj_name;
-        if (obj_name == object::AutoContour)
-          base_address = "contour";
-        if (obj_name == object::AutoHull)
-          base_address = "hull";
-        if (obj_name == object::AutoHullFilled)
-          base_address = "hull/filled";
-        if (obj_name == object::AutoMinRect)
-          base_address = "minrect";
-        if (obj_name == object::DefectLines)
-          base_address = "defect/line";
-        if (obj_name == object::DefectDots)
-          base_address = "defect/dot";
-
-        // ... and so on for other auto objects
-
-        std::string address = "/" + base_address + "/" + def.address;
-
-        // Skip manually defined parameters to avoid invalid duplicates without type/getters
-        if (address == "/mask/invert") continue; 
-
-        auto final_setter = def.setter_factory(drawable.attributes.get());
-        Parameter p{address, def.description, final_setter};
-        p.type = def.type;
-        p.min_val = def.min_val;
-        p.max_val = def.max_val;
-
-        if (def.getter_float_factory) {
-            p.getter_float = def.getter_float_factory(drawable.attributes.get());
-        }
-        if (def.getter_float_array_factory) {
-            p.getter_float_array = def.getter_float_array_factory(drawable.attributes.get());
-        }
-
-        final_params.push_back(p);
+        p.address = "/" + prefix + "/" + p.address;
+        final_params.push_back(std::move(p));
       }
     }
   }
 
-  // Add handlers handle that are not tied to a specific shader, but to the object itself
-  // We use [this] capture for getters and setters.
-  
-  final_params.push_back({"/contour/enable", "Enable/disable auto contour.", 
-                          [this](const auto &v) { this->setEnabled(object::AutoContour, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::AutoContour) ? (m_drawables.at(object::AutoContour).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
+  // Parameters that belong to the scene rather than to one drawable.
+  final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
+                                      m_defect_line_width, 0.f, 10.f));
+  final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",
+                                      m_defect_dot_radius, 0.f, 20.f));
+  final_params.push_back(param::Float("/defect/min_depth", "Minimum depth threshold for defects.",
+                                      m_defect_min_depth, 0.f, 20.f));
 
-  final_params.push_back({"/hull/enable", "Enable/disable convex hull.", 
-                          [this](const auto &v) { this->setEnabled(object::AutoHull, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::AutoHull) ? (m_drawables.at(object::AutoHull).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-
-
-  final_params.push_back({"/hull/filled/enable", "Enable/disable filled convex hull.", 
-                          [this](const auto &v) { this->setEnabled(object::AutoHullFilled, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::AutoHullFilled) ? (m_drawables.at(object::AutoHullFilled).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-                          
-  final_params.push_back({"/minrect/enable", "Enable/disable minimum area rectangle.",
-                          [this](const auto &v) { this->setEnabled(object::AutoMinRect, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::AutoMinRect) ? (m_drawables.at(object::AutoMinRect).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-                          
-  final_params.push_back({"/defect/line/enable", "Enable/disable convexity defect lines.",
-                          [this](const auto &v) { this->setEnabled(object::DefectLines, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::DefectLines) ? (m_drawables.at(object::DefectLines).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-
-  final_params.push_back({"/defect/dot/enable", "Enable/disable convexity defect dots.",
-                          [this](const auto &v) { this->setEnabled(object::DefectDots, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::DefectDots) ? (m_drawables.at(object::DefectDots).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-
-  final_params.push_back({"/defect/line/width", "Line width for defects (pixels).", 
-                          [this](const auto &v) { this->m_defect_line_width = v.getFloat(); },
-                          ParamType::FLOAT, [this]() { return this->m_defect_line_width; }, nullptr, 0.f, 10.f});
-
-  final_params.push_back({"/defect/dot/radius", "Dot radius for defects (pixels).", 
-                          [this](const auto &v) { this->m_defect_dot_radius = v.getFloat(); },
-                          ParamType::FLOAT, [this]() { return this->m_defect_dot_radius; }, nullptr, 0.f, 20.f});
-
-  final_params.push_back({"/defect/min_depth", "Minimum depth threshold for defects.", 
-                          [this](const auto &v) { this->m_defect_min_depth = v.getFloat(); },
-                          ParamType::FLOAT, [this]() { return this->m_defect_min_depth; }, nullptr, 0.f, 20.f});
-  
-  final_params.push_back({"/mask/enable", "Enable/disable mask overlay.", 
-                          [this](const auto &v) { this->setEnabled(object::Mask, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::Mask) ? (m_drawables.at(object::Mask).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-                          
-  final_params.push_back({"/mask/invert", "Invert the mask display (0=normal, 1=inverted).",
-                          [this](const auto &v) {
-                               // This needs to set the uniform on the mask attributes
-                               if (m_drawables.count(object::Mask) && m_drawables.at(object::Mask).shader_name == MaskOverlayShaderSpec::tag::Name) {
-                                   auto* attr = static_cast<MaskOverlayShaderSpec::Attributes *>(m_drawables.at(object::Mask).attributes.get());
-                                   attr->invert = v.getInt() > 0 ? 1.0f : 0.0f;
-                               }
-                          },
-                          ParamType::BOOLEAN,
-                          [this]() { return getMaskInvert(); },
-                          nullptr, 0.0f, 1.0f});
-                          
   // Lua Drawables
-  final_params.push_back({"/lua_shape/enable", "Enable/disable lua shape.", 
-                          [this](const auto &v) { this->setEnabled(object::LuaShape, v.getInt() > 0); },
-                          ParamType::BOOLEAN,
-                          [this]() { return m_drawables.count(object::LuaShape) ? (m_drawables.at(object::LuaShape).enabled ? 1.0f : 0.0f) : 0.0f; },
-                          nullptr, 0.0f, 1.0f});
-
-  final_params.push_back({"/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).", 
-                          [this](const auto &v)
-                          {
-                            std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
-                            m_lua_shape_points.clear();
-                            size_t count = v.size();
-                            for (size_t i = 0; i + 1 < count; i += 2)
-                            {
-                              m_lua_shape_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
-                            }
-                            m_lua_shape_dirty = true;
-                          }});
+  final_params.push_back(param::Raw(
+      "/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).",
+      [this](const auto &v)
+      {
+        std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+        m_lua_shape_points.clear();
+        size_t count = v.size();
+        for (size_t i = 0; i + 1 < count; i += 2)
+        {
+          m_lua_shape_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
+        }
+        m_lua_shape_dirty = true;
+      }));
 
   // lua_bezier
-  final_params.push_back({"/lua_bezier/enable", "Enable/disable lua bezier.", [this](const auto &v)
-                          { this->setEnabled(object::LuaBezier, v.getInt() > 0); }});
+  final_params.push_back(param::Raw("/lua_bezier/resolution", "Set bezier curve resolution.",
+                                    [this](const auto &v)
+                                    {
+                                      std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+                                      m_lua_bezier_resolution = v.getInt();
+                                    }));
 
-  final_params.push_back({"/lua_bezier/resolution", "Set bezier curve resolution.",
-                          [this](const auto &v)
-                          {
-                            std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
-                            m_lua_bezier_resolution = v.getInt();
-                          }});
-
-  final_params.push_back({"/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
-                          [this](const auto &v)
-                          {
-                            std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
-                            m_lua_bezier_points.clear();
-                            size_t count = v.size();
-                            for (size_t i = 0; i + 1 < count; i += 2)
-                            {
-                              m_lua_bezier_points.emplace_back(v.template get<float>(i),
-                                                               v.template get<float>(i + 1));
-                            }
-                            m_lua_bezier_dirty = true;
-                          }});
+  final_params.push_back(param::Raw(
+      "/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
+      [this](const auto &v)
+      {
+        std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+        m_lua_bezier_points.clear();
+        size_t count = v.size();
+        for (size_t i = 0; i + 1 < count; i += 2)
+        {
+          m_lua_bezier_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
+        }
+        m_lua_bezier_dirty = true;
+      }));
 
   return final_params;
 }

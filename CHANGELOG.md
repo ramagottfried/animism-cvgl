@@ -8,6 +8,39 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ---
 
+## 2026-11-15 — OSC parameters: one way to declare them, one registry
+
+Engine-internal; no OSC address, range or default is meant to change, with the exceptions listed
+below.
+
+- A parameter is declared with one `param::` call named for its type (`include/ParameterHelpers.hpp`):
+
+  ```cpp
+  // before
+  params.push_back({"/canny/min", "Set Canny min threshold.",
+                    [this](const auto &v) { m_min_thresh = v.getFloat(); }, ParamType::FLOAT,
+                    [this]() { return m_min_thresh.load(); }, nullptr, 0.0f, 255.0f});
+  // after
+  params.push_back(param::Float("/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f));
+  ```
+
+  `Parameter` has one getter (a variant) in place of four typed slots, so its type and its getter
+  cannot disagree.
+- Shader specs declare parameters the same way. `ShaderSpec::getShaderParameterDefs()` and
+  `ShaderParameterDef` (a factory returning a setter over a `void*`) are replaced by
+  `bindParameters(Attributes &)`, which returns ordinary `Parameter`s for one drawable's attributes.
+- A drawable carries its OSC prefix (`Drawable::osc_prefix`, the last argument of
+  `registerDrawable`), and `/<prefix>/enable` is generated for every drawable. Drawables that had
+  no enable address now have one, and every enable appears in the ImGui panel.
+- All parameters are collected once into a `ParameterRegistry`. OSC dispatch, the ImGui panel and
+  the printed API listing read it. Before, the panel rebuilt every parameter every frame, and the
+  shared CV, strategy and active-processor setters were registered twice, so they ran twice per
+  message.
+- A boolean parameter is true for any number above 0 (was: integer part above 0, so `0.5` is now
+  true).
+
+---
+
 ## 2026-11-15 — screen shader: edge mask exposed, with a feather
 
 The screen shader's `drawRange` crop now works in `lua_core` and is in the ImGui panel and on

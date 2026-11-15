@@ -1,4 +1,5 @@
 #include "cv/processors/ProcessorGraphSeg.hpp"
+#include "ParameterHelpers.hpp"
 #include "cvglTheadPool.hpp"
 #include <opencv2/photo.hpp>
 #include <iostream>
@@ -11,67 +12,23 @@ ProcessorGraphSeg::ProcessorGraphSeg() {
 }
 
 std::vector<Parameter> ProcessorGraphSeg::getParameters() {
-    std::vector<Parameter> params;
-    
-    params.push_back({
-        "/analysis/color_mode", 
-        "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-        [this](const auto& v) { m_color_mode = v.getInt(); },
-        ::ParamType::INT,
-        nullptr,
-        [this]() { return m_color_mode.load(); },
-        0.0f, 2.0f
-    });
-    
-    params.push_back({
-        "/seg/scale", "Segmentation scale parameter.", 
-        [this](const auto& v) { m_seg_scale = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_seg_scale.load(); }, nullptr, 10.0f, 1000.0f
-    });
-
-    params.push_back({
-        "/seg/sigma", "Segmentation Gaussian sigma.", 
-        [this](const auto& v) { m_seg_sigma = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_seg_sigma.load(); }, nullptr, 0.1f, 5.0f
-    });
-    
-    params.push_back({
-        "/seg/min_size", "Segmentation minimum component size.", 
-        [this](const auto& v) { m_seg_min_size = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_seg_min_size.load(); }, nullptr, 1.0f, 1000.0f
-    });
-    
-    params.push_back({
-        "/seg/process_res", "Internal resolution for processing (lower = faster).", 
-        [this](const auto& v) { m_process_res = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_process_res.load(); }, 32.0f, 1024.0f
-    });
-    
-    params.push_back({
-        "/filter/radius", "Guided filter radius.", 
-        [this](const auto& v) { m_guided_radius = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_guided_radius.load(); }, 1.0f, 50.0f
-    });
-
-    params.push_back({
-        "/filter/eps", "Guided filter regularization (higher = more smoothing).", 
-        [this](const auto& v) { m_guided_eps = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_guided_eps.load(); }, nullptr, 1.0f, 50000.0f
-    });
-
-    params.push_back({
-        "/temporal/alpha", "Temporal smoothing alpha (0-1). 1=no smoothing.", 
-        [this](const auto& v) { m_temporal_alpha = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_temporal_alpha.load(); }, nullptr, 0.01f, 1.0f
-    });
-    
-    params.push_back({
-        "/unsharp/amount", "Unsharp mask blend amount.", 
-        [this](const auto& v) { m_unsharp_amount = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_unsharp_amount.load(); }, nullptr, 0.0f, 3.0f
-    });
-    
-    return params;
+    return {
+        param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
+                   0.0f, 2.0f),
+        param::Float("/seg/scale", "Segmentation scale parameter.", m_seg_scale, 10.0f, 1000.0f),
+        param::Float("/seg/sigma", "Segmentation Gaussian sigma.", m_seg_sigma, 0.1f, 5.0f),
+        param::Float("/seg/min_size", "Segmentation minimum component size.", m_seg_min_size,
+                     1.0f, 1000.0f),
+        param::Int("/seg/process_res", "Internal resolution for processing (lower = faster).",
+                   m_process_res, 32.0f, 1024.0f),
+        param::Int("/filter/radius", "Guided filter radius.", m_guided_radius, 1.0f, 50.0f),
+        param::Float("/filter/eps", "Guided filter regularization (higher = more smoothing).",
+                     m_guided_eps, 1.0f, 50000.0f),
+        param::Float("/temporal/alpha", "Temporal smoothing alpha (0-1). 1=no smoothing.",
+                     m_temporal_alpha, 0.01f, 1.0f),
+        param::Float("/unsharp/amount", "Unsharp mask blend amount.", m_unsharp_amount, 0.0f,
+                     3.0f),
+    };
 }
 
 void ProcessorGraphSeg::process(const UMat& input, UMat& output) {

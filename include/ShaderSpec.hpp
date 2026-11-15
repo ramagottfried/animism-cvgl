@@ -31,8 +31,9 @@ public:
     virtual std::unique_ptr<cvglShader> createShader(const std::string& base_path) const = 0;
     // Factory method to create the corresponding Attributes data block.
     virtual std::unique_ptr<Attributes> createAttributes() const = 0;
-    // Gets the definitions for all parameters controlled by this shader.
-    virtual std::vector<ShaderParameterDef> getShaderParameterDefs() const { return {}; }
+    // The parameters controlling one drawable's attribute block. Addresses are leaf names (no
+    // leading slash); the scene prefixes them per drawable.
+    virtual std::vector<Parameter> bindParameters(Attributes &attributes) const { return {}; }
     // Sets the specific uniforms for this shader.
     virtual void setupUniforms(cvglShader* shader, Attributes* attributes, const RenderContext& context) const = 0;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ICVProcessor.hpp"
+#include "ParameterHelpers.hpp"
 #include <opencv2/imgproc.hpp>
 #include <atomic>
 
@@ -24,88 +25,30 @@ public:
     
     std::vector<Parameter> getParameters() override
     {
-        std::vector<Parameter> params;
+        auto gauss_sigma_set = [this](int v)
+        {
+            m_gauss_sigma = v;
+            m_gauss_ksize = m_gauss_sigma * 5;
+        };
+        auto gauss_sigma_get = [this]() { return m_gauss_sigma.load(); };
 
-        params.push_back({
-            "/analysis/color_mode", 
-            "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-            [this](const auto& v) { m_color_mode = v.getInt(); },
-            ParamType::INT,
-            nullptr,
-            [this]() { return m_color_mode.load(); },
-            0.0f, 2.0f
-        });
-
-        params.push_back({
-            "/invert", 
-            "Invert the threshold image.", 
-            [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOLEAN,
-            [this]() { return m_invert.load() ? 1.0f : 0.0f; }
-        });
-
-        params.push_back({
-            "/gauss/sigma", 
-            "Set Gaussian blur sigma.", 
-            [this](const auto& v) { 
-                m_gauss_sigma = v.getInt(); 
-                m_gauss_ksize = m_gauss_sigma * 5; 
-            },
-            ParamType::INT,
-            nullptr,
-            [this]() { return m_gauss_sigma.load(); },
-            0.0f, 20.0f
-        });
-        
-        // Alias for backwards compatibility
-        params.push_back({
-            "/gauss_sigma", 
-            "Set Gaussian blur sigma (alias).", 
-            [this](const auto& v) { 
-                m_gauss_sigma = v.getInt(); 
-                m_gauss_ksize = m_gauss_sigma * 5; 
-            },
-            ParamType::INT,
-            nullptr,
-            [this]() { return m_gauss_sigma.load(); },
-            0.0f, 20.0f
-        });
-        
-        params.push_back({
-            "/erosion", 
-            "Set erosion size.", 
-            [this](const auto& v) { 
-                setKernel(m_erosion_size, m_er_element, v.getInt()); 
-            },
-            ParamType::INT,
-            nullptr,
-            [this]() { return m_erosion_size.load(); },
-            0.0f, 10.0f
-        });
-            
-        params.push_back({
-            "/dilation", 
-            "Set dilation size.", 
-            [this](const auto& v) { 
-                 setKernel(m_dilation_size, m_di_element, v.getInt()); 
-            },
-            ParamType::INT,
-            nullptr,
-            [this]() { return m_dilation_size.load(); },
-            0.0f, 10.0f
-        });
-
-        params.push_back({
-            "/thresh", 
-            "Set the threshold value.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); },
-            nullptr,
-            0.0f, 255.0f
-        });
-        
-        return params;
+        return {
+            param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)",
+                       m_color_mode, 0.0f, 2.0f),
+            param::Bool("/invert", "Invert the threshold image.", m_invert),
+            param::Int("/gauss/sigma", "Set Gaussian blur sigma.", gauss_sigma_get,
+                       gauss_sigma_set, 0.0f, 20.0f),
+            // Alias for backwards compatibility
+            param::Int("/gauss_sigma", "Set Gaussian blur sigma (alias).", gauss_sigma_get,
+                       gauss_sigma_set, 0.0f, 20.0f),
+            param::Int(
+                "/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
+                [this](int v) { setKernel(m_erosion_size, m_er_element, v); }, 0.0f, 10.0f),
+            param::Int(
+                "/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
+                [this](int v) { setKernel(m_dilation_size, m_di_element, v); }, 0.0f, 10.0f),
+            param::Float("/thresh", "Set the threshold value.", m_thresh, 0.0f, 255.0f),
+        };
     }
 
 

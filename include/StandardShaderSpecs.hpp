@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EmbeddedShaders.h"
+#include "ParameterHelpers.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
 #include <glm/glm.hpp>
@@ -65,31 +66,10 @@ public:
     }
   }
 
-  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
   {
-    std::vector<ShaderParameterDef> defs;
-    defs.push_back({"color", "Set solid color (RGBA).", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                        {
-                          auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector &>(v));
-                          if (rgba.size() == 4)
-                            attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
-                        }
-                      };
-                    },
-                    ParamType::COLOR,
-                    nullptr,
-                    [](void *attrs_untyped) {
-                      return [attrs_untyped]() -> std::vector<float> {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
-                        return {1.f, 1.f, 1.f, 1.f};
-                      };
-                    }});
-    return defs;
+    auto &a = static_cast<Attributes &>(attributes);
+    return {param::Color("color", "Set solid color (RGBA).", a.color)};
   }
 };
 
@@ -171,134 +151,51 @@ public:
     }
   }
 
-  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
   {
-    std::vector<ShaderParameterDef> defs;
-    defs.push_back({"brightness", "Adjusts screen brightness.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->brightness = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->brightness : 0.f; }; },
-                    nullptr, -1.0f, 1.0f});
-    defs.push_back({"contrast", "Adjusts screen contrast.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->contrast = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->contrast : 1.f; }; },
-                    nullptr, 0.0f, 2.0f});
-    defs.push_back({"saturation", "Adjusts screen saturation.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->saturation = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->saturation : 1.f; }; },
-                    nullptr, 0.0f, 2.0f});
-    defs.push_back({"gamma", "Adjusts screen gamma.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->gamma = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->gamma : 1.f; }; },
-                    nullptr, 0.0f, 3.0f});
-
-    defs.push_back(
-        {"vignette/xyr", "Set vignette position and radius.", [](void *attrs_untyped)
-         {
-           return [attrs_untyped](const OSCAtomVector &v)
-           {
-             // Corrected if-statement syntax
-             if (auto *attrs = static_cast<Attributes *>(attrs_untyped); attrs && v.size() >= 3)
-             {
-               attrs->vignette_xyr_aspect = {v.template get<float>(0), v.template get<float>(1),
-                                             v.template get<float>(2), 0.0f};
-             }
-           };
-         },
-          ParamType::FLOAT_ARRAY,
-          nullptr,
-          [](void *attrs_untyped) {
-            return [attrs_untyped]() -> std::vector<float> {
-              if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                return {attrs->vignette_xyr_aspect.x, attrs->vignette_xyr_aspect.y, attrs->vignette_xyr_aspect.z};
-              return {0.5f, 0.5f, 1.0f};
-            };
-          }});
-
-    defs.push_back({"vignette/fadeSize", "Set vignette fade size.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->vignette_fadeSize = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->vignette_fadeSize : 0.5f; }; },
-                    nullptr, 0.0f, 2.0f});
+    auto &a = static_cast<Attributes &>(attributes);
 
     // Edge mask: (left, right) and (top, bottom) cut positions in 0-1 image coordinates.
-    auto drawRangeDef = [](const char *address, const char *description,
-                           glm::vec2 Attributes::*member)
+    auto drawRange = [&a](const char *address, const char *description,
+                          glm::vec2 Attributes::*member)
     {
-      return ShaderParameterDef{
+      return param::FloatArray(
           address, description,
-          [member](void *attrs_untyped)
+          [&a, member]() -> std::vector<float> { return {(a.*member).x, (a.*member).y}; },
+          [&a, member](const OSCAtomVector &v)
           {
-            return [attrs_untyped, member](const OSCAtomVector &v)
-            {
-              if (auto *attrs = static_cast<Attributes *>(attrs_untyped); attrs && v.size() >= 2)
-                attrs->*member = {v.template get<float>(0), v.template get<float>(1)};
-            };
+            if (v.size() >= 2)
+              a.*member = {v.template get<float>(0), v.template get<float>(1)};
           },
-          ParamType::FLOAT_ARRAY, nullptr,
-          [member](void *attrs_untyped)
-          {
-            return [attrs_untyped, member]() -> std::vector<float>
-            {
-              if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                return {(attrs->*member).x, (attrs->*member).y};
-              return {0.0f, 1.0f};
-            };
-          },
-          0.0f, 1.0f};
+          0.0f, 1.0f);
     };
-    defs.push_back(drawRangeDef("drawRange/x", "Visible range left, right (0-1).",
-                                &Attributes::drawRange_x));
-    defs.push_back(drawRangeDef("drawRange/y", "Visible range top, bottom (0-1).",
-                                &Attributes::drawRange_y));
 
-    defs.push_back({"drawRange/feather", "Soft edge width inward from each cut (0 = hard).",
-                    [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->drawRange_feather = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->drawRange_feather : 0.f; }; },
-                    nullptr, 0.0f, 0.5f});
-
-    return defs;
+    return {
+        param::Float("brightness", "Adjusts screen brightness.", a.brightness, -1.0f, 1.0f),
+        param::Float("contrast", "Adjusts screen contrast.", a.contrast, 0.0f, 2.0f),
+        param::Float("saturation", "Adjusts screen saturation.", a.saturation, 0.0f, 2.0f),
+        param::Float("gamma", "Adjusts screen gamma.", a.gamma, 0.0f, 3.0f),
+        param::FloatArray(
+            "vignette/xyr", "Set vignette position and radius.",
+            [&a]() -> std::vector<float>
+            {
+              return {a.vignette_xyr_aspect.x, a.vignette_xyr_aspect.y, a.vignette_xyr_aspect.z};
+            },
+            [&a](const OSCAtomVector &v)
+            {
+              if (v.size() >= 3)
+              {
+                a.vignette_xyr_aspect = {v.template get<float>(0), v.template get<float>(1),
+                                         v.template get<float>(2), 0.0f};
+              }
+            }),
+        param::Float("vignette/fadeSize", "Set vignette fade size.", a.vignette_fadeSize, 0.0f,
+                     2.0f),
+        drawRange("drawRange/x", "Visible range left, right (0-1).", &Attributes::drawRange_x),
+        drawRange("drawRange/y", "Visible range top, bottom (0-1).", &Attributes::drawRange_y),
+        param::Float("drawRange/feather", "Soft edge width inward from each cut (0 = hard).",
+                     a.drawRange_feather, 0.0f, 0.5f),
+    };
   }
 };
 
@@ -357,42 +254,13 @@ public:
     }
   }
 
-  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
   {
-    std::vector<ShaderParameterDef> defs;
-    defs.push_back({"color", "Set line color (RGBA).", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                        {
-                          auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector &>(v));
-                          if (rgba.size() == 4)
-                            attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
-                        }
-                      };
-                    },
-                    ParamType::COLOR,
-                    nullptr,
-                    [](void *attrs_untyped) {
-                      return [attrs_untyped]() -> std::vector<float> {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
-                        return {1.f, 1.f, 1.f, 1.f};
-                      };
-                    }});
-    defs.push_back({"width", "Set line width.", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          attrs->width = v.getFloat();
-                      };
-                    },
-                    ParamType::FLOAT,
-                    [](void *attrs_untyped) { return [attrs_untyped]() -> float { return static_cast<Attributes*>(attrs_untyped) ? static_cast<Attributes*>(attrs_untyped)->width : 1.0f; }; },
-                    nullptr, 0.5f, 50.0f});
-    return defs;
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Color("color", "Set line color (RGBA).", a.color),
+        param::Float("width", "Set line width.", a.width, 0.5f, 50.0f),
+    };
   }
 };
 
@@ -444,41 +312,12 @@ public:
     }
   }
 
-  std::vector<ShaderParameterDef> getShaderParameterDefs() const override
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
   {
-    std::vector<ShaderParameterDef> defs;
-    defs.push_back({"color", "Set mask overlay color (RGBA).", [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                        {
-                          auto rgba = cvgl::getRGBA(const_cast<OSCAtomVector &>(v));
-                          if (rgba.size() == 4)
-                            attrs->color = glm::vec4(rgba[0], rgba[1], rgba[2], rgba[3]);
-                        }
-                      };
-                    },
-                    ParamType::COLOR,
-                    nullptr,
-                    [](void *attrs_untyped) {
-                      return [attrs_untyped]() -> std::vector<float> {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                          return {attrs->color.r, attrs->color.g, attrs->color.b, attrs->color.a};
-                        return {1.f, 1.f, 1.f, 1.f};
-                      };
-                    }});
-    defs.push_back({"invert", "Invert the mask display (0=normal, 1=inverted).",
-                    [](void *attrs_untyped)
-                    {
-                      return [attrs_untyped](const OSCAtomVector &v)
-                      {
-                        if (auto *attrs = static_cast<Attributes *>(attrs_untyped))
-                        {
-                          attrs->invert = v.getFloat();
-                        }
-                      };
-                    }});
-    return defs;
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Color("color", "Set mask overlay color (RGBA).", a.color),
+        param::Bool("invert", "Invert the mask display (0=normal, 1=inverted).", a.invert),
+    };
   }
 };

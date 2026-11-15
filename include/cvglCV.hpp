@@ -51,6 +51,9 @@ public:
   // Names /use/preprocess accepts, in m_processors order; "none" (passthrough) is not listed.
   const std::vector<std::string>& getProcessorKeys() const { return m_processor_keys; }
 
+  // Every processor, active or not (their parameters are all registered at startup).
+  const std::vector<std::unique_ptr<ICVProcessor>>& getProcessors() const { return m_processors; }
+
 
 
   /**
@@ -70,7 +73,6 @@ public:
   // setters
   std::vector<Parameter> getParameters() override;
   std::vector<Parameter> getStrategyParams();
-  std::vector<Parameter> getAllProcessorParameters();
 
   inline size_t imageSize()
   {

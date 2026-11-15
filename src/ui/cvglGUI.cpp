@@ -276,72 +276,66 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         // --- Parameter Sections ---
         ImGui::SeparatorText("Parameters");
         
-        auto drawParams = [this](const std::vector<Parameter>& params) {
-            for (const auto& p : params) {
+        auto drawParams = [this](const std::vector<const Parameter*>& params) {
+            for (const Parameter* pp : params) {
+                const Parameter& p = *pp;
+                // Write-only parameters have nothing to show
+                if (!p.get) continue;
+
                 // Use address as unique ID label
                 // User requested using OSC names for display labels
                 std::string label = p.address + "##" + p.address;
                 
                 if (p.type == ParamType::FLOAT) {
-                    if (p.getter_float) {
-                        float val = p.getter_float();
-                        if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
-                            OSCAtomVector args;
-                            args.appendValue(val);
-                            p.setter(args);
-                        }
+                    float val = std::get<float>(p.get());
+                    if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
+                        OSCAtomVector args;
+                        args.appendValue(val);
+                        p.set(args);
                     }
                 } else if (p.type == ParamType::INT) {
-                    if (p.getter_int) {
-                        int val = p.getter_int();
+                    int val = std::get<int>(p.get());
+
+                    // Special Handling for Camera Selection: Show Name
+                    if (p.address == "/use/camera") {
+                        std::string camName = "Unknown";
+                        bool found = false;
+                        if (!m_parsed_cameras.empty()) {
+                            for(const auto& c : m_parsed_cameras) {
+                                if (c.id == val) { camName = c.name; found = true; break; }
+                            }
+                        }
                         
-                        // Special Handling for Camera Selection: Show Name
-                        if (p.address == "/use/camera") {
-                            // Debug: Check config size
-                            // static bool printed = false;
-                            // if (!printed) { std::cout << "GUI Config Cameras: " << m_parsed_cameras.size() << std::endl; printed = true; }
+                        // Construct format string: "Value [Name]"
+                        char fmtBuf[64];
+                        snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
 
-                            std::string camName = "Unknown";
-                            bool found = false;
-                            if (!m_parsed_cameras.empty()) {
-                                for(const auto& c : m_parsed_cameras) {
-                                    if (c.id == val) { camName = c.name; found = true; break; }
-                                }
-                            }
-                            
-                            // Construct format string: "Value [Name]"
-                            char fmtBuf[64];
-                            snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
-
-                            // 1. Draw Slider with custom format
-                            if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
-                                 OSCAtomVector args;
-                                 args.appendValue(val);
-                                 p.setter(args);
-                            }
-                        } 
-                        else {
-                            // Standard Int Slider
-                            if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
-                                 OSCAtomVector args;
-                                 args.appendValue(val);
-                                 p.setter(args);
-                            }
+                        // 1. Draw Slider with custom format
+                        if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
+                             OSCAtomVector args;
+                             args.appendValue(val);
+                             p.set(args);
+                        }
+                    } 
+                    else {
+                        // Standard Int Slider
+                        if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
+                             OSCAtomVector args;
+                             args.appendValue(val);
+                             p.set(args);
                         }
                     }
                 } else if (p.type == ParamType::BOOLEAN) {
-                    if (p.getter_float) {
-                        bool bVal = p.getter_float() > 0.5f;
-                        if (ImGui::Checkbox(label.c_str(), &bVal)) {
-                             OSCAtomVector args;
-                             args.appendValue(bVal ? 1.0f : 0.0f);
-                             p.setter(args);
-                        }
+                    bool bVal = std::get<bool>(p.get());
+                    if (ImGui::Checkbox(label.c_str(), &bVal)) {
+                         OSCAtomVector args;
+                         args.appendValue(bVal ? 1.0f : 0.0f);
+                         p.set(args);
                     }
                 } else if (p.type == ParamType::STRING) {
                     // Special Handling for Processor Selection: dropdown of names
-                    if (p.address == "/use/preprocess" && m_cv && p.getter_string) {
-                        std::string current = p.getter_string();
+                    if (p.address == "/use/preprocess" && m_cv) {
+                        std::string current = std::get<std::string>(p.get());
                         if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
                             std::vector<std::string> names{"none"};
                             const auto& keys = m_cv->getProcessorKeys();
@@ -350,18 +344,18 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                                 if (ImGui::Selectable(name.c_str(), name == current)) {
                                     OSCAtomVector args;
                                     args.appendValue(name);
-                                    p.setter(args);
+                                    p.set(args);
                                 }
                             }
                             ImGui::EndCombo();
                         }
-                    } else if (p.getter_string) {
+                    } else {
                         std::string& buf = m_string_buffers[p.address];
                         
                         // Sync buffer from source if we are NOT currently editing it
                         bool is_active = (m_active_string_param_addr == p.address);
                         if (!is_active) {
-                            buf = p.getter_string();
+                            buf = std::get<std::string>(p.get());
                         }
                         
                         // Use EnterReturnsTrue to confirm value
@@ -370,7 +364,7 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                         if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
                             OSCAtomVector args;
                             args.appendValue(buf);
-                            p.setter(args);
+                            p.set(args);
                         }
                         
                         // Track Active State to prevent overwriting while typing
@@ -382,44 +376,40 @@ void cvglGUI::drawInspector(MapOSC& bundle)
                         }
                     }
                 } else if (p.type == ParamType::COLOR) {
-                    if (p.getter_float_array) {
-                        std::vector<float> vec = p.getter_float_array();
-                        if (vec.size() >= 3) {
-                            float col[4] = {vec[0], vec[1], vec[2], vec.size() > 3 ? vec[3] : 1.0f};
-                            if (ImGui::ColorEdit4(label.c_str(), col, ImGuiColorEditFlags_Float)) {
-                                OSCAtomVector args;
-                                args.appendValue(col[0]);
-                                args.appendValue(col[1]);
-                                args.appendValue(col[2]);
-                                args.appendValue(col[3]);
-                                p.setter(args);
-                            }
+                    std::vector<float> vec = std::get<std::vector<float>>(p.get());
+                    if (vec.size() >= 3) {
+                        float col[4] = {vec[0], vec[1], vec[2], vec.size() > 3 ? vec[3] : 1.0f};
+                        if (ImGui::ColorEdit4(label.c_str(), col, ImGuiColorEditFlags_Float)) {
+                            OSCAtomVector args;
+                            args.appendValue(col[0]);
+                            args.appendValue(col[1]);
+                            args.appendValue(col[2]);
+                            args.appendValue(col[3]);
+                            p.set(args);
                         }
                     }
                 } else if (p.type == ParamType::FLOAT_ARRAY) {
-                    if (p.getter_float_array) {
-                        std::vector<float> vec = p.getter_float_array();
-                        if (vec.size() == 2) {
-                            float arr[2] = {vec[0], vec[1]};
-                            if (ImGui::SliderFloat2(label.c_str(), arr, p.min_val, p.max_val)) {
-                                OSCAtomVector args;
-                                args.appendValue(arr[0]); args.appendValue(arr[1]);
-                                p.setter(args);
-                            }
-                        } else if (vec.size() == 3) {
-                            float arr[3] = {vec[0], vec[1], vec[2]};
-                            if (ImGui::SliderFloat3(label.c_str(), arr, p.min_val, p.max_val)) {
-                                OSCAtomVector args;
-                                args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]);
-                                p.setter(args);
-                            }
-                        } else if (vec.size() == 4) {
-                            float arr[4] = {vec[0], vec[1], vec[2], vec[3]};
-                            if (ImGui::SliderFloat4(label.c_str(), arr, p.min_val, p.max_val)) {
-                                OSCAtomVector args;
-                                args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]); args.appendValue(arr[3]);
-                                p.setter(args);
-                            }
+                    std::vector<float> vec = std::get<std::vector<float>>(p.get());
+                    if (vec.size() == 2) {
+                        float arr[2] = {vec[0], vec[1]};
+                        if (ImGui::SliderFloat2(label.c_str(), arr, p.min_val, p.max_val)) {
+                            OSCAtomVector args;
+                            args.appendValue(arr[0]); args.appendValue(arr[1]);
+                            p.set(args);
+                        }
+                    } else if (vec.size() == 3) {
+                        float arr[3] = {vec[0], vec[1], vec[2]};
+                        if (ImGui::SliderFloat3(label.c_str(), arr, p.min_val, p.max_val)) {
+                            OSCAtomVector args;
+                            args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]);
+                            p.set(args);
+                        }
+                    } else if (vec.size() == 4) {
+                        float arr[4] = {vec[0], vec[1], vec[2], vec[3]};
+                        if (ImGui::SliderFloat4(label.c_str(), arr, p.min_val, p.max_val)) {
+                            OSCAtomVector args;
+                            args.appendValue(arr[0]); args.appendValue(arr[1]); args.appendValue(arr[2]); args.appendValue(arr[3]);
+                            p.set(args);
                         }
                     }
                 }
@@ -460,28 +450,36 @@ void cvglGUI::drawInspector(MapOSC& bundle)
         }
 
         // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
-        for (const auto& section : m_sections) {
-            
-            if (section.name == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
-                if (ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                    ICVProcessor* proc = m_cv->getActiveProcessor();
-                    ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
-                    
-                    auto params = section.ctrl->getParameters();
-                    std::sort(params.begin(), params.end(), [](const Parameter& a, const Parameter& b) {
-                        return a.address < b.address;
-                    });
-                    drawParams(params);
+        // Sections sharing a name are drawn under one header, in first-appearance order.
+        if (m_registry) {
+            std::vector<std::string> header_order;
+            for (const auto& section : m_registry->sections()) {
+                if (std::find(header_order.begin(), header_order.end(), section.name) ==
+                    header_order.end()) {
+                    header_order.push_back(section.name);
                 }
             }
-            else if (section.ctrl && ImGui::CollapsingHeader(section.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                auto params = section.ctrl->getParameters();
-                std::sort(params.begin(), params.end(), [](const Parameter& a, const Parameter& b) {
-                    return a.address < b.address;
+
+            for (const auto& header : header_order) {
+                if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+                    continue;
+
+                if (header == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
+                    ICVProcessor* proc = m_cv->getActiveProcessor();
+                    ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
+                }
+
+                std::vector<const Parameter*> params;
+                for (const auto& section : m_registry->sections()) {
+                    if (section.name != header) continue;
+                    if (section.visible && !section.visible()) continue;
+                    for (const auto& p : section.params) params.push_back(&p);
+                }
+                std::sort(params.begin(), params.end(), [](const Parameter* a, const Parameter* b) {
+                    return a->address < b->address;
                 });
                 drawParams(params);
             }
-
         }
 
         ImGui::Separator();

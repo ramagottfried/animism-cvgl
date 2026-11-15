@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ICVProcessor.hpp"
+#include "ParameterHelpers.hpp"
 #include <opencv2/imgproc.hpp>
 #include <atomic>
 
@@ -23,70 +24,27 @@ public:
         std::function<void(AnalysisData)> onComplete) override;
         
     std::vector<Parameter> getParameters() override {
-        std::vector<Parameter> params;
-        
+        return {
+            param::Bool("/invert", "Invert input.", m_invert),
+            param::Float("/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f),
+            param::Float("/canny/max", "Set Canny max threshold.", m_max_thresh, 0.0f, 255.0f),
 
-        params.push_back({
-            "/invert", "Invert input.", 
-            [this](const auto& v) { m_invert = v.getInt() > 0; },
-            ParamType::BOOLEAN,
-            [this]() { return m_invert.load() ? 1.0f : 0.0f; }
-        });
-
-        params.push_back({
-            "/canny/min", "Set Canny min threshold.", 
-            [this](const auto& v) { m_min_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return m_min_thresh.load(); }, nullptr, 0.0f, 255.0f
-        });
-            
-        params.push_back({
-            "/canny/max", "Set Canny max threshold.", 
-            [this](const auto& v) { m_max_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return m_max_thresh.load(); }, 
-            nullptr, 
-            0.0f, 255.0f
-        });
-
-        // Separate Horizontal and Vertical Edge Masks
-        params.push_back({
-            "/canny/edge_mask/h", "Set horizontal pixels to trim (Left/Right).", 
-            [this](const auto& v) { m_edge_mask_h = v.getInt(); },
-            ParamType::INT,
-            nullptr, 
-            [this]() { return m_edge_mask_h.load(); }, 
-            0.0f, 400.0f
-        });
-
-        params.push_back({
-            "/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).", 
-            [this](const auto& v) { m_edge_mask_v = v.getInt(); },
-            ParamType::INT,
-            nullptr, 
-            [this]() { return m_edge_mask_v.load(); }, 
-            0.0f, 400.0f
-        });
-
-        params.push_back({
-            "/gauss/sigma", "Set Gaussian blur sigma.", 
-            [this](const auto& v) { 
-                m_gauss_sigma = v.getInt(); 
-                m_gauss_ksize = m_gauss_sigma * 5; 
-            },
-            ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
-        });
-
-        params.push_back({
-            "/thresh", "Set post-Canny threshold.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 255.0f
-        });
-        
-        return params;
+            // Separate Horizontal and Vertical Edge Masks
+            param::Int("/canny/edge_mask/h", "Set horizontal pixels to trim (Left/Right).",
+                       m_edge_mask_h, 0.0f, 400.0f),
+            param::Int("/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).",
+                       m_edge_mask_v, 0.0f, 400.0f),
+            param::Int(
+                "/gauss/sigma", "Set Gaussian blur sigma.", [this] { return m_gauss_sigma.load(); },
+                [this](int v)
+                {
+                    m_gauss_sigma = v;
+                    m_gauss_ksize = m_gauss_sigma * 5;
+                },
+                0.0f, 20.0f),
+            param::Float("/thresh", "Set post-Canny threshold.", m_thresh, 0.0f, 255.0f),
+        };
     }
-
 
 
 private:

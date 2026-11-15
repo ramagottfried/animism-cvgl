@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ICVProcessor.hpp"
+#include "ParameterHelpers.hpp"
 #include <opencv2/video/tracking.hpp>
 #include <atomic>
 
@@ -23,51 +24,32 @@ public:
         std::function<void(AnalysisData)> onComplete) override;
 
     std::vector<Parameter> getParameters() override{
-        std::vector<Parameter> params;
-        
-        params.push_back({
-            "/flow/preset", "DIS Preset (0: Ultrafast, 1: Fast, 2: Medium).", 
-            [this](const auto& v) { 
-                int p = v.getInt();
-                if(p < 0) p = 0; if(p > 2) p = 2;
-                m_preset = p;
-            },
-            ParamType::INT, nullptr, [this]() { return m_preset.load(); }, 0.0f, 2.0f
-        });
-
-        params.push_back({
-            "/gauss/sigma", "Set Gaussian blur sigma.", 
-            [this](const auto& v) { 
-                m_gauss_sigma = v.getInt(); 
-                m_gauss_ksize = m_gauss_sigma * 5; 
-            },
-            ParamType::INT, nullptr, [this]() { return m_gauss_sigma.load(); }, 0.0f, 20.0f
-        });
-
-        params.push_back({
-            "/erosion", "Set erosion size.", 
-            [this](const auto& v) { 
-                setKernel(m_erosion_size, m_er_element, v.getInt()); 
-            },
-            ParamType::INT, nullptr, [this]() { return m_erosion_size.load(); }, 0.0f, 10.0f
-        });
-            
-        params.push_back({
-            "/dilation", "Set dilation size.", 
-            [this](const auto& v) { 
-                setKernel(m_dilation_size, m_di_element, v.getInt()); 
-            },
-            ParamType::INT, nullptr, [this]() { return m_dilation_size.load(); }, 0.0f, 10.0f
-        });
-
-        params.push_back({
-            "/thresh", "Set Flow Magnitude Threshold.", 
-            [this](const auto& v) { m_thresh = v.getFloat(); },
-            ParamType::FLOAT,
-            [this]() { return (float)m_thresh.load(); }, nullptr, 0.0f, 50.0f
-        });
-
-        return params;
+        return {
+            param::Int(
+                "/flow/preset", "DIS Preset (0: Ultrafast, 1: Fast, 2: Medium).",
+                [this] { return m_preset.load(); },
+                [this](int p)
+                {
+                    if(p < 0) p = 0; if(p > 2) p = 2;
+                    m_preset = p;
+                },
+                0.0f, 2.0f),
+            param::Int(
+                "/gauss/sigma", "Set Gaussian blur sigma.", [this] { return m_gauss_sigma.load(); },
+                [this](int v)
+                {
+                    m_gauss_sigma = v;
+                    m_gauss_ksize = m_gauss_sigma * 5;
+                },
+                0.0f, 20.0f),
+            param::Int(
+                "/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
+                [this](int v) { setKernel(m_erosion_size, m_er_element, v); }, 0.0f, 10.0f),
+            param::Int(
+                "/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
+                [this](int v) { setKernel(m_dilation_size, m_di_element, v); }, 0.0f, 10.0f),
+            param::Float("/thresh", "Set Flow Magnitude Threshold.", m_thresh, 0.0f, 50.0f),
+        };
     }
 
 

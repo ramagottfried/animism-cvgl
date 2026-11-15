@@ -18,7 +18,7 @@ The architecture is built on several key software engineering principles:
 
 * **Polymorphism:** A common base class, `cvglObjectBase`, provides a unified interface for different types of geometry (e.g., standard triangulated meshes, extruded lines). This allows the `Scene` and `Renderer` to handle them without needing to know the specific concrete type.
 
-* **Service Discovery:** The `IControllable` and `ParameterDef` pattern creates a self-documenting system where subsystems can "advertise" their controllable parameters. This decouples the `MainProcess` from the implementation details of the `Scene` and `cvglCV` modules.
+* **Service Discovery:** The `IControllable` / `Parameter` pattern (collected once into a `ParameterRegistry`) creates a self-documenting system where subsystems can "advertise" their controllable parameters. This decouples the `MainProcess` from the implementation details of the `Scene` and `cvglCV` modules.
 
 * **Audio State Consistency:** The `SuperColliderManager` maintains synchronization between the C++ application and the SuperCollider server. It employs a "Janitor" system to reclaim node IDs and buffer reservations even if the `/n_end` notification from scsynth is lost.
 
@@ -46,7 +46,7 @@ The architecture is built on several key software engineering principles:
     * **`init()`:** Creates the `Renderer`, defines the `ShaderSpec`s, loads the shaders, and registers all the `Drawable` objects that will exist in the world (e.g., `frame`, `auto_contour`, `auto_hull`).
     * **`updateFromAnalysis()`:** Encapsulates the logic for updating the scene based on CV data. It clears old dynamic geometry, loops through analysis results, calls `updateGeometry` on the appropriate `Drawable` objects, and finally calls `uploadAllDynamic()`.
     * **`render()`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order and passes them to the `Renderer`.
-    * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by querying the `ShaderSpec`s and adding its own object-level controls (like `/contour/enable`).
+    * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by asking each drawable's `ShaderSpec` to `bindParameters()` to that drawable's attributes, prefixing the result with the drawable's `osc_prefix`, generating `/<prefix>/enable` for every drawable, and adding the scene's own controls (like `/defect/min_depth`).
 
 ### c. `cvglRenderer` - The Stateless Worker
 
@@ -69,7 +69,7 @@ The architecture is built on several key software engineering principles:
     * **`createShader()`:** Knows the file paths for its vertex and fragment shaders.
     * **`createAttributes()`:** Knows the structure of the uniform data its shader requires and provides a factory to create it.
     * **`setupUniforms()`:** This is the most critical method. It knows the exact names and data types of its uniforms. It takes a generic `Attributes*` pointer, safely casts it to its own concrete `Attributes` type, and makes the specific `shader->set...()` calls.
-    * **`getParameterDefs()`:** Advertises the OSC-controllable parameters for its shader (e.g., `color`, `width`), providing the address fragment, description, and the "setter factory" logic.
+    * **`bindParameters(attributes)`:** Returns the OSC-controllable parameters for one drawable's attribute block (e.g., `color`, `width`), as ordinary `Parameter`s built with the `param::` functions. Addresses are leaf names; the scene adds the drawable's prefix.
 
 ### e. The `cvglObject` Hierarchy - The Geometry Containers
 
@@ -175,42 +175,39 @@ against `$ANIMISM_ROOT`.
 
 ### a. Data Flow: Parameter Discovery (Startup)
 
-This flow shows how controllable parameters are collected at startup:
+A parameter is a `Parameter` (`include/IControllable.hpp`): an address, a description, a type,
+one setter taking the OSC message and one getter for the GUI. They are written with the `param::`
+functions in `include/ParameterHelpers.hpp`, one call per parameter, named for its type:
+
+```cpp
+param::Float("/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f);   // a variable
+param::Int("/use/camera", "...", [this] { return id(); }, [this](int v) { use(v); }); // get + set
+```
+
+Parameters are collected once at startup into one `ParameterRegistry`, which OSC dispatch, the
+ImGui panel and the printed API listing all read:
 
 ```
-[MainProcess::initMainParamHandlers()]
+[MainProcess::initMainParamHandlers()]  -> builds m_params (ParameterRegistry), one section per owner
  |
- +--> Create list of IControllable subsystems:
- |     - m_scene (cvglScene)
- |     - this (cvglCV via inheritance)
- |
- +--> for each IControllable:
+ +--> "Main"            <- MainProcess::getParameters()   (/use/camera, /use/preprocess, ...)
+ +--> "CV Analysis"     <- cvglCV::getParameters()        (/track_radius, /min_size, ...)
+ +--> "CV Analysis"     <- each processor's getParameters(), visible only while it is active
+ +--> "Scene / Shaders" <- cvglScene::getParameters()
        |
-       +--> [getParameters()]
-            |
-            +-- [cvglCV::getParameters()]
-            |    |
-            |    +--> Returns: /use/preprocess, /threshold, /size/min, /gauss/sigma, etc.
-            |
-            +-- [cvglScene::getParameters()]
-                 |
-                 +--> for each Drawable in m_drawables:
-                 |     |
-                 |     +--> Find its ShaderSpec (e.g., LineExtrudeShaderSpec)
-                 |     |
-                 |     +--> [spec->getParameterDefs()]
-                 |          |
-                 |          +--> Returns: { "color", "width", ... } with setter factories
-                 |     |
-                 |     +--> Build full address: "/" + obj_name + "/" + param
-                 |          e.g., "/hull/color", "/hull/width"
-                 |
-                 +--> Add object-level params: /contour/enable, /hull/enable, etc.
- |
- +--> All params collected into m_param_handlers (unordered_map<address, setter>)
+       +--> for each Drawable in m_drawables:
+       |     +--> [spec->bindParameters(*drawable.attributes)]  -> { "color", "width", ... }
+       |     +--> prefix each: "/" + drawable.osc_prefix + "/" + leaf   e.g. "/hull/width"
+       |     +--> generate "/" + drawable.osc_prefix + "/enable"
+       |
+       +--> the scene's own params: /defect/min_depth, /lua_shape/points, ...
 ```
 
-**Result:** A single O(1) lookup dispatches any OSC address to its handler.
+Sections sharing a name are drawn under one GUI header. Parameters sharing an address all receive
+a message to it, whether their section is visible or not: `/thresh` is declared by several
+processors, so one message sets it on each and the value carries over when the processor changes.
+
+**Result:** A single O(1) lookup (`m_params.handlers(address)`) dispatches any OSC address.
 
 ### b. Data Flow: Rendering a Frame
 
@@ -245,17 +242,12 @@ This flow describes how a parameter change is processed.
 ```
 [MainProcess::receivedBundle()]
  |
- +-> Finds "/hull/width" in `m_param_handlers` map.
+ +-> m_params.handlers("/hull/width") -> the setters registered for that address.
  |
- +-> Executes the associated `final_setter` lambda.
+ +-> Runs each one.
       |
-      | // This lambda was created during init and has captured the necessary pointers.
-      | // It executes the logic defined inside the `LineExtrudeShaderSpec`.
-      |
-      +-> [setter_factory logic]
-           |
-           | 1. `attrs_untyped` (a void*) is cast to `LineExtrudeShaderSpec::Attributes*`.
-           | 2. The `width` member of that specific Attributes object is set to the new float value.
+      | // Built at init by LineExtrudeShaderSpec::bindParameters for the hull drawable's
+      | // attribute block, so it writes that drawable's `width` directly.
 ```
 
 ---
@@ -265,9 +257,9 @@ This flow describes how a parameter change is processed.
 The architecture is designed to be easily extensible. To add a completely new shader with new controllable parameters, you only need to:
 
 1.  Create a new `MyNewShaderSpec` class in `StandardShaderSpecs.hpp`, inheriting from `ShaderSpec`.
-2.  Implement its `createShader`, `createAttributes`, `setupUniforms`, and `getParameterDefs` methods.
+2.  Implement its `createShader`, `createAttributes`, `setupUniforms`, and `bindParameters` methods.
 3.  Add it to the `m_shader_specs` map in `cvglScene::defineShaderSpecs`.
-4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`.
+4.  Register a `Drawable` that uses its `tag::Name` in `cvglScene::init`, giving it an OSC prefix if its name is not the address you want.
 
 The rest of the system (`MainProcess`, `Renderer`, OSC handling) will automatically discover and use the new shader without any further modification.
 

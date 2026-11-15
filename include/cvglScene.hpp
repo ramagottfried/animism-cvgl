@@ -46,16 +46,16 @@ public:
   std::vector<Parameter> getParameters() override;
 
   // --- Drawable Management ---
+  // osc_prefix is the address prefix of the drawable's parameters; empty means its name.
   void registerDrawable(const std::string &name, DrawingStyle style, const std::string &shader_name,
                         const std::vector<float> &default_color = {1, 1, 1, 1},
                         bool enabled_by_default = false, bool is_static = false,
-                        int draw_order = 0);
+                        int draw_order = 0, const std::string &osc_prefix = "");
 
   // --- Property Setters ---
   void setEnabled(const std::string &name, bool is_enabled);
   void setColor(const std::string &name, const std::vector<float> &color);
   void setLineWidth(const std::string &name, float width);
-  float getMaskInvert() const; // Query current mask invert state
   bool isMaskEnabled() const;  // Query if mask is enabled
 
   void setTexture(const std::string &name, const cv::Mat &mat);

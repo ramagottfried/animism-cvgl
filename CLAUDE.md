@@ -469,7 +469,7 @@ what matters most when making changes:
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
 - `ShaderSpec` hierarchy (`include/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
-  `getParameterDefs()`. Adding a new shader = adding a new `ShaderSpec` subclass + registering it
+  `bindParameters()`. Adding a new shader = adding a new `ShaderSpec` subclass + registering it
   in `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
   needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it).
 - `SuperColliderManager` — owns SC node/buffer ID pools, exposed to Lua via FFI (`sc:nextID()`,
@@ -480,9 +480,10 @@ what matters most when making changes:
   cue code uses, `allocBuffer` (fresh bufnum, async `/b_alloc`) only for buffers over 128 frames;
   and a node that will never exist server-side gets no `/n_end`, so an abandoned spawn must call
   `sc:releaseNode(id)` or leak — persistent nodes especially, being untracked by the Janitor.
-- `IControllable` / `ParameterDef` — the pattern subsystems (`cvglScene`, `cvglCV`) implement to
-  self-advertise their OSC-controllable parameters at startup, collected into one
-  `unordered_map<address, setter>` for O(1) OSC dispatch.
+- `IControllable` / `Parameter` — the pattern subsystems (`cvglScene`, `cvglCV`, processors)
+  implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
+  (`include/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
+  that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks:

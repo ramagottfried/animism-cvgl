@@ -6,6 +6,7 @@
 // #include "opencv2/video/tracking.hpp" // Now in ProcessorDenseFlow
 
 #include "cvglCV.hpp"
+#include "ParameterHelpers.hpp"
 // #include "cvglMainProcess.hpp"
 #include <chrono>
 #include <cstdio>
@@ -64,11 +65,13 @@ cvglCV::cvglCV()
 
 std::vector<Parameter> cvglCV::getStrategyParams()
 {
-  std::vector<Parameter> params;
-  params.push_back(
-      {"/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
-      [this](const auto &m) {
-        std::string key = m.template get<std::string>();
+  return {param::String(
+      "/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
+      [this]() -> std::string {
+        int i = m_use_preprocess.load();
+        return i < 0 ? "none" : m_processor_keys[i];
+      },
+      [this](const std::string &key) {
         if (key == "none") {
           m_use_preprocess = -1;
           m_active_processor = nullptr;
@@ -85,15 +88,7 @@ std::vector<Parameter> cvglCV::getStrategyParams()
         for (const auto& k : m_processor_keys) known += ", " + k;
         std::cerr << "\033[1;31m[cvglCV] /use/preprocess: no processor \"" << key
                   << "\". Known: " << known << "\033[0m" << std::endl;
-      },
-      ::ParamType::STRING,
-      nullptr,
-      [this]() -> std::string {
-        int i = m_use_preprocess.load();
-        return i < 0 ? "none" : m_processor_keys[i];
-      }
-      });
-  return params;
+      })};
 }
 
 
@@ -194,75 +189,22 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
 
 std::vector<Parameter> cvglCV::getParameters()
 {
-    std::vector<Parameter> params;
-    
     // Tracking Parameters - now synchronized to processors
-    params.push_back(Parameter("/track_radius", "Tracking search radius (normalized 0-1)",
-        [this](const auto &m) { 
-            float val = m.getFloat();
-            m_track_radius = val; 
-            // Propagate to all processors (or just active)
-            for(auto& p : m_processors) p->setTrackRadius(val);
-        },
-        ::ParamType::FLOAT, 
-        [this](){ return (float)m_track_radius; }, // Getter Float
-        nullptr, // Getter Int
-        0.0f, 1.0f));
-
-    params.push_back(Parameter("/min_size", "Minimum contour size",
-        [this](const auto &m) { m_minsize = m.getFloat(); },
-        ::ParamType::FLOAT, 
-        [this](){ return m_minsize.load(); }, // Getter Float
-        nullptr, // Getter Int
-        0.0f, 1.0f));
-
-    params.push_back(Parameter("/max_size", "Maximum contour size",
-        [this](const auto &m) { m_maxsize = m.getFloat(); },
-        ::ParamType::FLOAT, 
-        [this](){ return m_maxsize.load(); }, // Getter Float
-        nullptr, // Getter Int
-        0.0f, 1.0f));
-
-    params.push_back(Parameter("/parents_only", "Only track parent contours",
-        [this](const auto &m) { m_parents_only = (bool)m.getFloat(); },
-        ::ParamType::BOOLEAN, 
-        [this](){ return (float)m_parents_only.load(); }, // Getter Float (used for Bool)
-        nullptr, // Getter Int
-        0.0f, 1.0f));
-
-    params.push_back(Parameter("/track/reset", "Reset tracking history and IDs.",
-        [this](const auto &m) { 
-            if (m.getInt() > 0) {
-                 for(auto& p : m_processors) p->resetTracking();
-            }
-        },
-        ::ParamType::TRIGGER, 
-        [](){ return 0.0f; }, 
-        nullptr, 
-        0.0f, 1.0f));
-        
-    return params;
-}
-
-std::vector<Parameter> cvglCV::getAllProcessorParameters()
-{
-    std::vector<Parameter> params;
-    // Base params
-    std::vector<Parameter> base = getParameters();
-    params.insert(params.end(), base.begin(), base.end());
-    
-    // Strategy params
-    std::vector<Parameter> strat = getStrategyParams();
-    params.insert(params.end(), strat.begin(), strat.end());
-
-    // All Processor params
-    for(const auto& proc : m_processors) {
-        if(proc) {
-            std::vector<Parameter> proc_params = proc->getParameters();
-            params.insert(params.end(), proc_params.begin(), proc_params.end());
-        }
-    }
-    return params;
+    return {
+        param::Float("/track_radius", "Tracking search radius (normalized 0-1)",
+            [this]() { return (float)m_track_radius; },
+            [this](float val) {
+                m_track_radius = val;
+                // Propagate to all processors (or just active)
+                for(auto& p : m_processors) p->setTrackRadius(val);
+            },
+            0.0f, 1.0f),
+        param::Float("/min_size", "Minimum contour size", m_minsize, 0.0f, 1.0f),
+        param::Float("/max_size", "Maximum contour size", m_maxsize, 0.0f, 1.0f),
+        param::Bool("/parents_only", "Only track parent contours", m_parents_only),
+        param::Trigger("/track/reset", "Reset tracking history and IDs.",
+            [this]() { for(auto& p : m_processors) p->resetTracking(); }),
+    };
 }
 
 void cvglCV::stop() {

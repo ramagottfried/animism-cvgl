@@ -1,83 +1,101 @@
 #pragma once
 
 #include "MapOSC.hpp" // For OSCAtomVector
-#include <string>
-#include <vector>
 #include <functional>
+#include <string>
+#include <unordered_map>
+#include <variant>
+#include <vector>
 
 /**
- * @struct Parameter
- * @brief Describes a single, OSC-controllable parameter, linking its
- * address, a description, and the function to set its value.
+ * What kind of control a parameter is. Decides the GUI widget; several kinds share one value
+ * type (COLOR and FLOAT_ARRAY are both a list of floats).
  */
-enum class ParamType {
-    FLOAT,
-    INT,
-    BOOLEAN,
-    TRIGGER,
-    STRING,
-    COLOR,
-    FLOAT_ARRAY
+enum class ParamType
+{
+  FLOAT,
+  INT,
+  BOOLEAN,
+  TRIGGER,
+  STRING,
+  COLOR,
+  FLOAT_ARRAY
 };
 
-struct Parameter {
-    std::string address;
-    std::string description;
-    std::function<void(const OSCAtomVector&)> setter;
-    
-    // UI Metadata
-    ParamType type = ParamType::FLOAT;
-    std::function<float()> getter_float; // For FLOAT/BOOL
-    std::function<int()> getter_int;     // For INT
-    std::function<std::string()> getter_string; // For STRING
-    std::function<std::vector<float>()> getter_float_array; // For COLOR and FLOAT_ARRAY
-    
-    float min_val = 0.0f;
-    float max_val = 1.0f;
-
-    Parameter() = default;
-
-    // Legacy/Numerics Constructor
-    Parameter(std::string a, std::string d, std::function<void(const OSCAtomVector&)> s,
-              ParamType t = ParamType::FLOAT,
-              std::function<float()> gf = nullptr,
-              std::function<int()> gi = nullptr,
-              float min = 0.0f,
-              float max = 1.0f)
-        : address(a), description(d), setter(s), type(t), getter_float(gf), getter_int(gi), min_val(min), max_val(max) {}
-
-    // String Constructor
-    Parameter(std::string a, std::string d, std::function<void(const OSCAtomVector&)> s,
-              ParamType t,
-              std::function<float()> gf,
-              std::function<std::string()> gs)
-        : address(a), description(d), setter(s), type(t), getter_float(gf), getter_string(gs) {}
-};
+using ParamValue = std::variant<float, int, bool, std::string, std::vector<float>>;
+using ParamSetter = std::function<void(const OSCAtomVector &)>;
+using ParamGetter = std::function<ParamValue()>;
 
 /**
- * @struct ShaderParameterDef
- * @brief Describes the blueprint of an OSC-controllable parameter for a shader, using factories instead of live getters.
+ * One OSC-controllable parameter: its address, how to set it from an OSC message, and how to
+ * read it back for the GUI.
+ *
+ * Build these with the `param::` functions in ParameterHelpers.hpp rather than by hand; they
+ * keep `type`, `get` and `set` consistent with each other.
  */
-struct ShaderParameterDef {
-    std::string address;
-    std::string description;
-    std::function<std::function<void(const OSCAtomVector&)>(void*)> setter_factory;
-
-    // UI Metadata
-    ParamType type = ParamType::FLOAT;
-    std::function<std::function<float()>(void*)> getter_float_factory = nullptr;
-    std::function<std::function<std::vector<float>()>(void*)> getter_float_array_factory = nullptr;
-
-    float min_val = 0.0f;
-    float max_val = 1.0f;
+struct Parameter
+{
+  std::string address;
+  std::string description;
+  ParamType type = ParamType::FLOAT;
+  ParamSetter set;
+  ParamGetter get; // empty: write-only, not shown in the GUI
+  float min_val = 0.0f;
+  float max_val = 1.0f;
 };
 
 /**
  * @class IControllable
  * @brief An interface for classes that can provide a list of their controllable parameters.
  */
-class IControllable {
+class IControllable
+{
 public:
-    virtual ~IControllable() = default;
-    virtual std::vector<Parameter> getParameters() = 0;
+  virtual ~IControllable() = default;
+  virtual std::vector<Parameter> getParameters() = 0;
+};
+
+/**
+ * Every parameter in the app, collected once at startup. OSC dispatch, the GUI and the printed
+ * API listing all read this one list.
+ *
+ * Parameters are grouped into sections. Several sections may share a `name`: the GUI shows them
+ * under one header, which is how the active CV processor's parameters appear beside the shared
+ * CV ones. Several parameters may share an address: a message to it reaches all of them, hidden
+ * sections included, which is how one `/thresh` sets every processor's threshold.
+ */
+class ParameterRegistry
+{
+public:
+  struct Section
+  {
+    std::string name;
+    std::vector<Parameter> params;
+    std::function<bool()> visible; // empty: always shown
+  };
+
+  void add(std::string name, std::vector<Parameter> params, std::function<bool()> visible = {})
+  {
+    for (const auto &p : params)
+    {
+      m_handlers[p.address].push_back(p.set);
+    }
+    m_sections.push_back({std::move(name), std::move(params), std::move(visible)});
+  }
+
+  const std::vector<Section> &sections() const
+  {
+    return m_sections;
+  }
+
+  // The setters registered for an address, or nullptr when nothing claims it.
+  const std::vector<ParamSetter> *handlers(const std::string &address) const
+  {
+    auto it = m_handlers.find(address);
+    return it == m_handlers.end() ? nullptr : &it->second;
+  }
+
+private:
+  std::vector<Section> m_sections;
+  std::unordered_map<std::string, std::vector<ParamSetter>> m_handlers;
 };

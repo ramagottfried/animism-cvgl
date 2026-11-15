@@ -25,6 +25,7 @@ struct Drawable {
     bool is_static = false;
     int draw_order = 0;
     std::string shader_name;
+    std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
 
     Drawable() : mesh(nullptr), texture(std::make_unique<cvglTexture>()) {}
 };

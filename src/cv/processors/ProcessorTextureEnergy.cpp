@@ -1,4 +1,5 @@
 #include "cv/processors/ProcessorTextureEnergy.hpp"
+#include "ParameterHelpers.hpp"
 #include "cvglTheadPool.hpp"
 #include <iostream>
 
@@ -9,50 +10,18 @@ ProcessorTextureEnergy::ProcessorTextureEnergy() {
 }
 
 std::vector<Parameter> ProcessorTextureEnergy::getParameters() {
-    std::vector<Parameter> params;
-    
-    params.push_back({
-        "/analysis/color_mode", 
-        "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-        [this](const auto& v) { m_color_mode = v.getInt(); },
-        ::ParamType::INT,
-        nullptr,
-        [this]() { return m_color_mode.load(); },
-        0.0f, 2.0f
-    });
-    
-    params.push_back({
-        "/texture/sigma", "Gaussian sigma for texture scale (small=fine, large=coarse).", 
-        [this](const auto& v) { m_sigma = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_sigma.load(); }, nullptr, 1.0f, 100.0f
-    });
-
-    params.push_back({
-        "/thresh", "Variance threshold for texture detection.", 
-        [this](const auto& v) { m_thresh = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_thresh.load(); }, nullptr, 0.0f, 255.0f
-    });
-    
-    params.push_back({
-        "/invert", "Invert the threshold (0=texture regions, 1=smooth regions).", 
-        [this](const auto& v) { m_invert = v.getInt() > 0; },
-        ::ParamType::BOOLEAN,
-        [this]() { return m_invert.load() ? 1.0f : 0.0f; }
-    });
-    
-    params.push_back({
-        "/erosion", "Erosion size.", 
-        [this](const auto& v) { m_erosion_size = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_erosion_size.load(); }, 0.0f, 10.0f
-    });
-    
-    params.push_back({
-        "/dilation", "Dilation size.", 
-        [this](const auto& v) { m_dilation_size = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_dilation_size.load(); }, 0.0f, 10.0f
-    });
-    
-    return params;
+    return {
+        param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
+                   0.0f, 2.0f),
+        param::Float("/texture/sigma", "Gaussian sigma for texture scale (small=fine, large=coarse).",
+                     m_sigma, 1.0f, 100.0f),
+        param::Float("/thresh", "Variance threshold for texture detection.", m_thresh, 0.0f,
+                     255.0f),
+        param::Bool("/invert", "Invert the threshold (0=texture regions, 1=smooth regions).",
+                    m_invert),
+        param::Int("/erosion", "Erosion size.", m_erosion_size, 0.0f, 10.0f),
+        param::Int("/dilation", "Dilation size.", m_dilation_size, 0.0f, 10.0f),
+    };
 }
 
 void ProcessorTextureEnergy::process(const UMat& input, UMat& output) {

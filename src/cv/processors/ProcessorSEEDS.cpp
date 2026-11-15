@@ -1,4 +1,5 @@
 #include "cv/processors/ProcessorSEEDS.hpp"
+#include "ParameterHelpers.hpp"
 #include "cvglTheadPool.hpp"
 #include <iostream>
 
@@ -9,56 +10,25 @@ ProcessorSEEDS::ProcessorSEEDS() {
 }
 
 std::vector<Parameter> ProcessorSEEDS::getParameters() {
-    std::vector<Parameter> params;
-    
-    params.push_back({
-        "/analysis/color_mode", 
-        "Set color space (0=BGR, 1=HLS, 2=Lab)", 
-        [this](const auto& v) { m_color_mode = v.getInt(); },
-        ::ParamType::INT,
-        nullptr,
-        [this]() { return m_color_mode.load(); },
-        0.0f, 2.0f
-    });
-    
-    params.push_back({
-        "/seeds/num_superpixels", "Target number of superpixels.", 
-        [this](const auto& v) { m_num_superpixels = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_num_superpixels.load(); }, 10.0f, 2000.0f
-    });
+    return {
+        param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
+                   0.0f, 2.0f),
+        param::Int("/seeds/num_superpixels", "Target number of superpixels.", m_num_superpixels,
+                   10.0f, 2000.0f),
+        param::Int("/seeds/num_levels", "Number of block levels (higher = better but slower).",
+                   m_num_levels, 1.0f, 10.0f),
+        param::Int("/seeds/iterations", "Number of pixel-level iterations.", m_num_iterations,
+                   1.0f, 20.0f),
 
-    params.push_back({
-        "/seeds/num_levels", "Number of block levels (higher = better but slower).", 
-        [this](const auto& v) { m_num_levels = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_num_levels.load(); }, 1.0f, 10.0f
-    });
-    
-    params.push_back({
-        "/seeds/iterations", "Number of pixel-level iterations.", 
-        [this](const auto& v) { m_num_iterations = v.getInt(); },
-        ::ParamType::INT, nullptr, [this]() { return m_num_iterations.load(); }, 1.0f, 20.0f
-    });
-    
-    // RAG Parameters
-    params.push_back({
-        "/seeds/merge_thresh", "Euclidean distance threshold to merge adjacent superpixels.", 
-        [this](const auto& v) { m_merge_thresh = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_merge_thresh.load(); }, nullptr, 0.0f, 255.0f
-    });
-    
-    params.push_back({
-        "/seeds/weight_color", "Weight of color distance in merging.", 
-        [this](const auto& v) { m_weight_color = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_weight_color.load(); }, nullptr, 0.0f, 10.0f
-    });
-    
-    params.push_back({
-        "/seeds/weight_texture", "Weight of directional texture (GOH) in merging.", 
-        [this](const auto& v) { m_weight_texture = v.getFloat(); },
-        ::ParamType::FLOAT, [this]() { return m_weight_texture.load(); }, nullptr, 0.0f, 10.0f
-    });
-    
-    return params;
+        // RAG Parameters
+        param::Float("/seeds/merge_thresh",
+                     "Euclidean distance threshold to merge adjacent superpixels.", m_merge_thresh,
+                     0.0f, 255.0f),
+        param::Float("/seeds/weight_color", "Weight of color distance in merging.", m_weight_color,
+                     0.0f, 10.0f),
+        param::Float("/seeds/weight_texture", "Weight of directional texture (GOH) in merging.",
+                     m_weight_texture, 0.0f, 10.0f),
+    };
 }
 
 void ProcessorSEEDS::process(const UMat& input, UMat& output) 
