@@ -1,0 +1,106 @@
+# App status protocol (`/anim/*`)
+
+Status: design, 2026-11-16. Nothing here is implemented yet.
+
+The anim app (`lua_core`, and `lua_cli` where it applies) reports its own state (current cue,
+cue list, MIDI devices, cameras) to any app that listens. The first listener is the inspector
+console (`SuperCollider/tools/synth-inspector/console`), which shows it in an App screen plus a
+one-line header. Other apps will listen later, which is why the prefix names the **sender**.
+
+Facts below about the current code come from an audit of it on 2026-11-16 (file:line as of that
+day). The send/receive cleanup in `docs/osc-routing-plan.md` is on hold; this design is kept out
+of its way (see "Relation to osc-routing-plan").
+
+## Cue control: the existing `/cue n`, unchanged
+
+A listener changes cue by sending plain `/cue n` (int32) to the app's `osc.receive_port`, the
+same message zhdk, `cvgl_main` and `lua_cli` send. Step +1/−1 is computed by the listener from
+the last `/anim/cue/current`. No new control message, nothing new in `CueRunner`'s cue
+switching.
+
+How `/cue` behaves today (`CueRunner::oscToLua`, `src/lua/CueRunner.cpp:411-432`), and so what a
+listener must respect:
+
+- It is not intercepted before Lua: `/cue` also reaches the new cue's `update()` as an event and
+  is merged into `state`.
+- A value equal to the current cue does nothing to the cue (the tick still runs).
+- **Only send an int that is in `/anim/cue/list`.** A float is truncated; a string or a missing
+  argument reads as 0. Cue 0 or a number with no cue closes the running cue and leaves none
+  loaded (`loadCue` has already called `close()` and dropped the refs, `:572-590`). Keyboard and
+  MIDI guard `< 1`; the OSC path does not. A guard in the app is a separate, small fix (see Open).
+
+## Transport
+
+- **Destinations:** `osc.status`, a list of names from `osc.destinations` (see "Agreed
+  2026-11-16: named destinations" in `docs/osc-routing-plan.md`), e.g. `"status": ["console"]`
+  with `"console": { "ip": "127.0.0.1", "port": 7773 }`. Every status message goes to every listed
+  destination, on that destination's socket. Absent or `[]` = no status sent.
+- **Not cue output:** status is sent directly to those sockets, never through the cue output
+  routing (`sendCueOutput`), `setMainParams`, or the `/sc/` handling.
+- **The console listens on 7773** for the app; 7772 stays sclang's. It learns the app's
+  receive port from `/anim/hello`.
+- **Inbound `/anim/*`** is removed from the bundle by the receive callback, after
+  `stripSCInternalMessages` and before `setMainParams`/`oscToLua`, so it never fires a cue tick
+  or reaches `state`. Both servers duplicate the receive sequence
+  (`cvgl_lua_MainProcess.cpp:436-457`, `LuaCliProcess.cpp:81-90`), so the handler is one shared
+  function in `cue_app` that both call. A test like `test_main.cpp:867-915` (`/sc/groups`) checks
+  it.
+- **One address per device/camera.** Outbound `MapOSC` overwrites a second message to the same
+  address, inbound keeps the first, and message order inside a bundle is unspecified. So nothing
+  here relies on order or repeats an address.
+
+## App -> listeners
+
+| address | args | sent |
+|---|---|---|
+| `/anim/hello` | `receivePort:i mode:s projectDir:s` | at startup, then once a second (heartbeat) |
+| `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after a reload, in a snapshot |
+| `/anim/cue/current` | `number:i name:s loaded:i reloaded:i` | every time a cue is loaded, in a snapshot |
+| `/anim/midi/<device>` | `open:i mapPath:s` | when ports are opened, in a snapshot |
+| `/anim/camera/<id>` | `name:s type:s found:i active:i w:i h:i` | when `updateCameraStatus` reports a change, in a snapshot |
+| `/anim/bye` | none | on clean shutdown |
+
+- `loaded` = 0 when the cue's Lua failed to load (or the number has no cue). `reloaded` = 1 when
+  the load was a hot reload or the keyboard's reload, not a cue change.
+- `/anim/cue/current` is sent from the end of `CueRunner::loadCue`, which every path goes
+  through: `/cue`, keyboard, MIDI action, default cue at startup, file-watcher reload. That runs
+  under `m_luaLock`; sending there is fine because the status sender is a bare `sendto` on its
+  own socket (the close output is already sent under the lock today, `CueRunner.cpp:580-583`).
+- "Connected", on the listener side, = a packet from the app in the last 3 s.
+
+## Listeners -> app
+
+| address | args | effect |
+|---|---|---|
+| `/anim/query` | none | the app sends one snapshot bundle (everything above except `/anim/bye`) to **every** status destination |
+| `/cue` | `n:i` | the existing cue switch, above |
+
+The reply goes to all destinations, not to the asker, because the receive loop does not record
+who sent a packet (`recvfrom(..., NULL, NULL)`, `cvglUDPServer.cpp:579`). The snapshot is small
+and only sent on request, so the other listeners getting it too costs nothing.
+
+## App changes this needs
+
+1. Named destinations (`docs/osc-routing-plan.md`), which provide `osc.status` and the sockets.
+2. A status sender over those sockets (`send(MapOSC)` to each listed destination), owned by the
+   main process, plus a 1 Hz heartbeat for `/anim/hello`.
+3. `CueRunner`: a status callback, called at the end of `loadCue` with number, name, loaded,
+   reloaded. Cue names for `/anim/cue/list` come from the Lua `CueManager`.
+4. `MidiManager::openPorts` reports **per device** (open or not found, which port matched)
+   instead of one bool (`include/MidiManager.h:33`). The map path comes from `config.midi`.
+5. Cameras: from what `updateCameraStatus` receives (`CameraRuntimeParams`: id, width, height,
+   active, found) plus name/type from the `cameras` config.
+6. A shared `/anim/*` receive handler (removes the keys, answers `/anim/query`), called by both
+   servers.
+
+## Relation to osc-routing-plan
+
+This builds on that plan's named destinations (agreed 2026-11-16, to be built first). Its other
+open items still affect all inbound OSC, status included: `recvfrom`'s -1 read into a `size_t`
+(item 4), and `MapOSC::inputOSC` not bounds-checking bundle element sizes, so a malformed packet
+can throw on the listener thread.
+
+## Open
+
+- Range guard on OSC `/cue`: logged as item 9 of `docs/osc-routing-plan.md`, not scheduled.
+- One console at a time is assumed.
