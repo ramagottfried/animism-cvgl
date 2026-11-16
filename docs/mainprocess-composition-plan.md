@@ -179,6 +179,10 @@ each `ICVProcessor::getParameters` in `src/cv/processors/`, and `cvglScene::getP
 the `ShaderSpec::bindParameters` implementations in `include/StandardShaderSpecs.hpp`. Output: a
 table appended to this document, one row per parameter, with file and line for each C and D.
 
+Step 5a was run 2026-11-16. The table is in `docs/mainprocess-param-audit.md`, a separate file
+rather than appended here: 120 registrations, A=56, B=52, C=12, D=0. Eleven of the C rows take a
+mutex on both sides; `/model/path` (`ProcessorTextureSynthesis`) is the one unguarded.
+
 **Step 5b depends on the audit.** Two candidate designs:
 
 - *Apply on the GL thread.* `setMainParams` appends to a locked queue; `draw()` drains it before
