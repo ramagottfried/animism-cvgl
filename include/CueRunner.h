@@ -103,18 +103,17 @@ public:
   }
 
   // Called at the end of every loadCue with the cue number, its name from the cue order ("" if
-  // none), whether its Lua loaded, and whether this was a reload (hot reload, keyboard reload,
-  // re-entry after an SC boot) rather than a cue change. Runs under the Lua lock, on whichever
+  // none) and whether its Lua loaded. Runs under the Lua lock, on whichever
   // thread loaded the cue, so it must be quick and must not call back into the runner except
   // cueNames(). Set it before the first cue loads.
   using StatusCallback =
-      std::function<void(int number, const std::string &name, bool loaded, bool reloaded)>;
+      std::function<void(int number, const std::string &name, bool loaded)>;
   void setStatusCallback(StatusCallback cb)
   {
     m_statusCallback = std::move(cb);
   }
 
-  // The cue order file's names, index 0 = cue 1. Re-reads the file.
+  // The cue order's names as last read (at startup and by every cue load), index 0 = cue 1.
   std::vector<std::string> cueNames();
 
   // What MidiManager::openPorts found for each configured device, in config order.
@@ -150,8 +149,9 @@ private:
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   // callClose false: the old cue's voices are already gone (an SC boot cleared
   // them), so its close() has nothing to end and would only warn about unknown keys.
-  void loadCue(int cueNumber, bool callClose = true, bool reloaded = false);
-  void reportCueLoaded(int cueNumber, bool loaded, bool reloaded);
+  void loadCue(int cueNumber, bool callClose = true);
+  void reportCueLoaded(int cueNumber, bool loaded);
+  void callCueManager(const char *method); // a no-argument CueManager method; hold m_luaLock once threads run
   std::string cueNameAt(int cueNumber);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);

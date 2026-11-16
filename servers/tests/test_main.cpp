@@ -1402,7 +1402,7 @@ static bool test_anim_status()
   {
     cue_app::StatusSender off({}, sink);
     off.sendCueList({"a"});
-    off.sendCueCurrent(1, "a", true, false);
+    off.sendCueCurrent(1, "a", true);
     off.sendSnapshot();
     MapOSC b;
     b.addMessage("/anim/query");
@@ -1415,14 +1415,16 @@ static bool test_anim_status()
   cue_app::StatusSender st({"console", "other"}, sink);
   st.setIdentity(8888, "/proj/x");
   st.sendCueList({"intro", "outro"});
-  st.sendCueCurrent(2, "outro", true, false);
-  st.sendMidi("EC4", true, "/proj/x/midi/ec4.lua");
-  st.sendMidi("Gone", false, "/proj/x/midi/gone.lua");
+  st.sendCueList({"intro", "outro"}); // unchanged: not repeated
+  st.sendCueCurrent(2, "outro", true);
+  st.sendMidi("EC4", true, "Faderfox EC4 Port 1", "/proj/x/midi/ec4.lua");
+  st.sendMidi("Gone", false, "", "/proj/x/midi/gone.lua");
   st.sendCamera(0, "OpenCV 0", "cv", true, true, 1280, 720);
-  st.sendCamera(0, "OpenCV 0", "cv", true, true, 1280, 720); // unchanged: not repeated
 
   check(countFor("console") == 5 && countFor("other") == 5,
-        "each event (and no repeated camera) goes to every status destination");
+        "each event (and no repeated cue list) goes to every status destination");
+  st.sendCueList({"intro", "middle", "outro"});
+  check(countFor("console") == 6, "a changed cue list is sent");
 
   // Message contents, found by address in the last bundle sent to "console".
   auto lastTo = [&sent](const std::string &dest, const std::string &addr) -> const OSCAtomVector *
@@ -1433,15 +1435,21 @@ static bool test_anim_status()
     return nullptr;
   };
   const OSCAtomVector *cur = lastTo("console", "/anim/cue/current");
-  check(cur && cur->size() == 4 && cur->getInt() == 2 && cur->get<std::string>(1) == "outro" &&
-            cur->get<int32_t>(2) == 1 && cur->get<int32_t>(3) == 0,
-        "/anim/cue/current is number name loaded reloaded");
+  check(cur && cur->size() == 3 && cur->getInt() == 2 && cur->get<std::string>(1) == "outro" &&
+            cur->get<int32_t>(2) == 1,
+        "/anim/cue/current is number name loaded");
   const OSCAtomVector *list = lastTo("console", "/anim/cue/list");
-  check(list && list->size() == 2 && list->get<std::string>(1) == "outro",
+  check(list && list->size() == 3 && list->get<std::string>(2) == "outro",
         "/anim/cue/list has one name per cue");
+  const OSCAtomVector *ec4 = lastTo("console", "/anim/midi/EC4");
+  check(ec4 && ec4->size() == 3 && ec4->getInt() == 1 &&
+            ec4->get<std::string>(1) == "Faderfox EC4 Port 1" &&
+            ec4->get<std::string>(2) == "/proj/x/midi/ec4.lua",
+        "/anim/midi/<device> is open port mapPath");
   const OSCAtomVector *gone = lastTo("console", "/anim/midi/Gone");
-  check(gone && gone->getInt() == 0 && gone->get<std::string>(1) == "/proj/x/midi/gone.lua",
-        "a missing MIDI device is reported closed with its map path");
+  check(gone && gone->getInt() == 0 && gone->get<std::string>(1).empty() &&
+            gone->get<std::string>(2) == "/proj/x/midi/gone.lua",
+        "a missing MIDI device is reported closed, no port, with its map path");
 
   // One address per device/camera in a snapshot, and every serialized size is sane.
   MapOSC snap = st.buildSnapshot();
@@ -1485,6 +1493,9 @@ static bool test_anim_status()
     hb.start();
     hb.stop();
     hb.stop();
+    // Nothing after the bye: a late cue load or query must not look like the app came back.
+    hb.sendCueCurrent(3, "late", true);
+    hb.sendSnapshot();
   }
   int hellos = 0, byes = 0;
   for (const auto &s : sent)
@@ -1493,6 +1504,8 @@ static bool test_anim_status()
     byes += s.second.addressExists("/anim/bye");
   }
   check(hellos >= 1 && byes == 1, "heartbeat sends hello at once and bye exactly once");
+  check(!sent.empty() && sent.back().second.addressExists("/anim/bye"),
+        "nothing is sent after the bye");
 
   // Camera names and types from the cameras config, with the GUI's fallback names.
   auto labels = cue_app::cameraLabelsFromConfig(json::parse(
@@ -1506,7 +1519,7 @@ static bool test_anim_status()
   return ok;
 }
 
-// The runner's status callback: one call per loadCue, with loaded/reloaded set.
+// The runner's status callback: one call per loadCue, with loaded set.
 static bool test_cue_status_callback()
 {
   std::cout << "\n--- Testing CueRunner status callback ---" << std::endl;
@@ -1524,33 +1537,33 @@ static bool test_cue_status_callback()
   {
     int number;
     std::string name;
-    bool loaded, reloaded;
+    bool loaded;
   };
   std::vector<Call> calls;
 
   SuperColliderManager scm;
   CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "set-cue-order", 0, 0, {});
-  runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded, bool reloaded)
-                           { calls.push_back({n, name, loaded, reloaded}); });
+  runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded)
+                           { calls.push_back({n, name, loaded}); });
 
-  check(runner.cueNames() == std::vector<std::string>{"cue_1"}, "cueNames lists the order file");
+  check(runner.cueNames() == std::vector<std::string>{"cue_1"},
+        "cueNames lists the order file before any cue loads");
 
   MapOSC go;
   go.addMessage("/cue", 1);
   runner.oscToLua(go);
   check(calls.size() == 1 && calls[0].number == 1 && calls[0].name == "cue_1" &&
-            calls[0].loaded && !calls[0].reloaded,
-        "a cue change reports the cue as loaded, not reloaded");
+            calls[0].loaded,
+        "a cue change reports the cue as loaded");
 
   runner.reloadCue();
-  check(calls.size() == 2 && calls[1].number == 1 && calls[1].loaded && calls[1].reloaded,
-        "a reload reports reloaded");
+  check(calls.size() == 2 && calls[1].number == 1 && calls[1].loaded,
+        "a reload reports the cue again");
 
   MapOSC missing;
   missing.addMessage("/cue", 9);
   runner.oscToLua(missing);
-  check(calls.size() == 3 && calls[2].number == 9 && calls[2].name.empty() && !calls[2].loaded &&
-            !calls[2].reloaded,
+  check(calls.size() == 3 && calls[2].number == 9 && calls[2].name.empty() && !calls[2].loaded,
         "a cue number with no cue reports loaded 0 and an empty name");
 
   if (ok)

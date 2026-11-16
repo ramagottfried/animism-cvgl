@@ -105,20 +105,21 @@ std::unique_ptr<StatusSender> createStatusSender(cvglUDPServer &udp, const AppCo
 void wireStatus(StatusSender &status, CueRunner &runner, const AppConfig &config)
 {
   runner.setStatusCallback(
-      [&status, &runner](int number, const std::string &name, bool loaded, bool reloaded)
+      [&status, &runner](int number, const std::string &name, bool loaded)
       {
-        status.sendCueCurrent(number, name, loaded, reloaded);
-        // A reload re-reads the cue order file, which may have changed. runner holds its Lua
+        status.sendCueCurrent(number, name, loaded);
+        // Every load re-reads the cue order file (saving it reloads the current cue), so offer
+        // the list each time; the sender only sends it when it changed. runner holds its Lua
         // lock here and cueNames() takes it again (recursive).
-        if (reloaded)
-          status.sendCueList(runner.cueNames());
+        status.sendCueList(runner.cueNames());
       });
 
   status.sendCueList(runner.cueNames());
   for (const auto &r : runner.midiResults())
   {
     auto path = config.midi_mappings.find(r.device);
-    status.sendMidi(r.device, r.open, path != config.midi_mappings.end() ? path->second : "");
+    status.sendMidi(r.device, r.open, r.port,
+                    path != config.midi_mappings.end() ? path->second : "");
   }
 }
 

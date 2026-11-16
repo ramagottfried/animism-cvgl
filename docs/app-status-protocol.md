@@ -57,14 +57,19 @@ listener must respect:
 | address | args | sent |
 |---|---|---|
 | `/anim/hello` | `receivePort:i projectDir:s` | at startup, then once a second (heartbeat) |
-| `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after a reload, in a snapshot |
-| `/anim/cue/current` | `number:i name:s loaded:i reloaded:i` | every time a cue is loaded, in a snapshot |
-| `/anim/midi/<device>` | `open:i mapPath:s` | when ports are opened, in a snapshot |
-| `/anim/camera/<id>` | `name:s type:s found:i active:i w:i h:i` | when `updateCameraStatus` reports a change, in a snapshot |
+| `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after any cue load that changed it, in a snapshot |
+| `/anim/cue/current` | `number:i name:s loaded:i` | every time a cue is loaded, in a snapshot |
+| `/anim/midi/<device>` | `open:i port:s mapPath:s` | when ports are opened (startup), in a snapshot |
+| `/anim/camera/<id>` | `name:s type:s found:i active:i w:i h:i` | at startup, in a snapshot |
 | `/anim/bye` | none | on clean shutdown |
 
-- `loaded` = 0 when the cue's Lua failed to load (or the number has no cue). `reloaded` = 1 when
-  the load was a hot reload or the keyboard's reload, not a cue change.
+- `loaded` = 0 when the cue's Lua failed to load (or the number has no cue). A reload (file
+  watcher, keyboard) is a new `/anim/cue/current` with the same number; there is no flag for it.
+- The cue order file is re-read on every cue load, and saving it (it sits in the watched cue
+  directory) reloads the current cue, so an edited order reaches listeners as soon as it is saved.
+- `port` is the system MIDI port the device's config name matched as a substring, "" when none did.
+- `<device>` is the `midi` config key as is: keep keys to letters, digits, `-` and `_`. A space or
+  `/` makes an invalid or misleading OSC address.
 - `/anim/cue/current` is sent from the end of `CueRunner::loadCue`, which every path goes
   through: `/cue`, keyboard, MIDI action, default cue at startup, file-watcher reload. That runs
   under `m_luaLock`; sending there is fine because the status sender is a bare `sendto` on its
@@ -87,8 +92,8 @@ and only sent on request, so the other listeners getting it too costs nothing.
 1. Named destinations (`docs/osc-routing-plan.md`), which provide `osc.status` and the sockets.
 2. A status sender over those sockets (`send(MapOSC)` to each listed destination), owned by the
    main process, plus a 1 Hz heartbeat for `/anim/hello`.
-3. `CueRunner`: a status callback, called at the end of `loadCue` with number, name, loaded,
-   reloaded. Cue names for `/anim/cue/list` come from the Lua `CueManager`.
+3. `CueRunner`: a status callback, called at the end of `loadCue` with number, name, loaded.
+   Cue names for `/anim/cue/list` come from the Lua `CueManager`.
 4. `MidiManager::openPorts` reports **per device** (open or not found, which port matched)
    instead of one bool (`include/MidiManager.h:33`). The map path comes from `config.midi`.
 5. Cameras: from what `updateCameraStatus` receives (`CameraRuntimeParams`: id, width, height,
@@ -104,19 +109,19 @@ and only sent on request, so the other listeners getting it too costs nothing.
 - In `/anim/hello`, `projectDir` is the project root argument.
 - The heartbeat is a thread inside `StatusSender`: hello at `start()`, then every second.
   `/anim/bye` is sent from `stop()`, called from each process's `stop()`; a crash or `kill -9` sends none.
-- `reloaded` = 1 for the file watcher, the keyboard's reload, `CueRunner::reloadCue` and the
-  re-entry after an SC boot (`/sc/reset`). `/anim/cue/list` is re-sent on each reloaded load, since
-  that re-reads the cue order file. A cue number with no cue (or Lua that failed) reports `loaded` 0;
-  `name` is the order file's entry, or "" when there is none.
-- Cue names come from two small read-only helpers added to the embedded `CueManager` Lua
-  (`name_at`, `names`); `load_cue` is unchanged.
+  Nothing is sent after the bye (the sender closes under the same lock), so a query or cue load
+  still in flight during shutdown cannot make the app look connected again.
+- Every load sends `/anim/cue/current`, then offers the cue list; the sender sends the list only
+  when it differs from the last one sent. A cue number with no cue (or Lua that failed) reports
+  `loaded` 0; `name` is the order file's entry, or "" when there is none.
+- The embedded `CueManager` Lua reads the order file in `load_order`, which `load_cue` calls first
+  (the same read it did inline before) and `CueRunner` calls once at startup, so the list is known
+  before the first cue loads. `name_at` and `names` only read the stored order.
 - MIDI: `MidiManager::openPorts` returns a `PortResult` (device, open, matched port) per requested
-  device. `mapPath` is the `ui.midi` path from config, as rebased by `ConfigLoader`. The matched
-  port name is not part of `/anim/midi/<device>` (the spec has only `open`, `mapPath`). The device
-  name is used as is in the address; a config key with `/` or spaces would make an odd address.
+  device. `mapPath` is the `ui.midi` path from config, as rebased by `ConfigLoader`.
 - Cameras: `updateCameraStatus` has one call site (`initGui`, once at startup), so camera status
   is sent there and in a snapshot; nothing re-sends later, because nothing else reports
-  changes. `StatusSender::sendCamera` drops a repeat of an unchanged state. `name`/`type` follow
+  changes. `name`/`type` follow
   the GUI's fallback naming. `lua_cli` has no cameras, so its snapshot has none.
 - `handleAnimMessages` returns false when nothing is left in the bundle, and the callers return,
   as they do for `stripSCInternalMessages`.

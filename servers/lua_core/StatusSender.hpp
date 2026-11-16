@@ -42,12 +42,18 @@ public:
 
   // Sends hello now, then once a second on a thread. No-op when not enabled or already started.
   void start();
-  // Stops the heartbeat and sends /anim/bye, once. Does nothing if start() was not called.
+  // Stops the heartbeat and sends /anim/bye, once. Nothing is sent after it: a query or a cue load
+  // still in flight while the process shuts down must not make a listener think the app is back.
+  // Does nothing if start() was not called.
   void stop();
 
+  // Sent only when the names differ from the last list sent. Call it after every cue load: the
+  // cue order file is re-read on every load, and saving it reloads the current cue.
   void sendCueList(const std::vector<std::string> &names);
-  void sendCueCurrent(int number, const std::string &name, bool loaded, bool reloaded);
-  void sendMidi(const std::string &device, bool open, const std::string &mapPath);
+  void sendCueCurrent(int number, const std::string &name, bool loaded);
+  // `port` is the system port name the device's substring matched, "" when none did.
+  void sendMidi(const std::string &device, bool open, const std::string &port,
+                const std::string &mapPath);
   void sendCamera(int id, const std::string &name, const std::string &type, bool found,
                   bool active, int width, int height);
 
@@ -62,7 +68,7 @@ private:
   struct Midi
   {
     bool open = false;
-    std::string mapPath;
+    std::string port, mapPath;
   };
   struct Camera
   {
@@ -74,7 +80,7 @@ private:
   {
     int number = 0;
     std::string name;
-    bool loaded = false, reloaded = false;
+    bool loaded = false;
   };
 
   static void putHello(MapOSC &b, int port, const std::string &dir);
@@ -85,6 +91,7 @@ private:
 
   void sendHello();
   void sendAll(const MapOSC &b);
+  void sendAllLocked(const MapOSC &b); // m_sendMutex held
   void heartbeatLoop();
 
   std::vector<std::string> m_destinations;
@@ -105,6 +112,9 @@ private:
   std::thread m_thread;
   bool m_started = false;
   bool m_stopRequested = false;
+
+  std::mutex m_sendMutex; // orders every send against stop()'s bye
+  bool m_closed = false;  // set by stop(), after the bye
 };
 
 // Removes every "/anim/*" message from `b`. On "/anim/query" sends one snapshot to every status

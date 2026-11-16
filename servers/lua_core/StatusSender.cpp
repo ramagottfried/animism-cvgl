@@ -27,7 +27,13 @@ void StatusSender::setIdentity(int receivePort, const std::string &projectDir)
 
 void StatusSender::sendAll(const MapOSC &b)
 {
-  if (!m_sink)
+  std::lock_guard<std::mutex> lock(m_sendMutex);
+  sendAllLocked(b);
+}
+
+void StatusSender::sendAllLocked(const MapOSC &b)
+{
+  if (!m_sink || m_closed)
     return;
   for (const auto &name : m_destinations)
     m_sink(name, b);
@@ -49,12 +55,12 @@ void StatusSender::putCueList(MapOSC &b, const std::vector<std::string> &names)
 
 void StatusSender::putCueCurrent(MapOSC &b, const Current &c)
 {
-  b.addMessage("/anim/cue/current", c.number, c.name, c.loaded ? 1 : 0, c.reloaded ? 1 : 0);
+  b.addMessage("/anim/cue/current", c.number, c.name, c.loaded ? 1 : 0);
 }
 
 void StatusSender::putMidi(MapOSC &b, const std::string &device, const Midi &m)
 {
-  b.addMessage("/anim/midi/" + device, m.open ? 1 : 0, m.mapPath);
+  b.addMessage("/anim/midi/" + device, m.open ? 1 : 0, m.port, m.mapPath);
 }
 
 void StatusSender::putCamera(MapOSC &b, int id, const Camera &c)
@@ -71,6 +77,8 @@ void StatusSender::sendCueList(const std::vector<std::string> &names)
     return;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_haveCueList && m_cueNames == names)
+      return;
     m_cueNames = names;
     m_haveCueList = true;
   }
@@ -79,11 +87,11 @@ void StatusSender::sendCueList(const std::vector<std::string> &names)
   sendAll(b);
 }
 
-void StatusSender::sendCueCurrent(int number, const std::string &name, bool loaded, bool reloaded)
+void StatusSender::sendCueCurrent(int number, const std::string &name, bool loaded)
 {
   if (!enabled())
     return;
-  Current c{number, name, loaded, reloaded};
+  Current c{number, name, loaded};
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current = c;
@@ -94,11 +102,12 @@ void StatusSender::sendCueCurrent(int number, const std::string &name, bool load
   sendAll(b);
 }
 
-void StatusSender::sendMidi(const std::string &device, bool open, const std::string &mapPath)
+void StatusSender::sendMidi(const std::string &device, bool open, const std::string &port,
+                            const std::string &mapPath)
 {
   if (!enabled())
     return;
-  Midi m{open, mapPath};
+  Midi m{open, port, mapPath};
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_midi[device] = m;
@@ -116,12 +125,6 @@ void StatusSender::sendCamera(int id, const std::string &name, const std::string
   Camera c{name, type, found, active, width, height};
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    // Only a change is sent.
-    auto it = m_cameras.find(id);
-    if (it != m_cameras.end() && it->second.name == c.name && it->second.type == c.type &&
-        it->second.found == c.found && it->second.active == c.active &&
-        it->second.width == c.width && it->second.height == c.height)
-      return;
     m_cameras[id] = c;
   }
   MapOSC b;
@@ -201,9 +204,12 @@ void StatusSender::stop()
   if (m_thread.joinable())
     m_thread.join();
 
+  // The bye and the close under one lock, so no other send can land after the bye.
   MapOSC b;
   b.addMessage("/anim/bye");
-  sendAll(b);
+  std::lock_guard<std::mutex> lock(m_sendMutex);
+  sendAllLocked(b);
+  m_closed = true;
 }
 
 // --- shared receive handler and config ---
