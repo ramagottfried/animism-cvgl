@@ -6,6 +6,18 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-16 — `lua_core` and `lua_cli` own the CV engine and UDP server instead of inheriting
+
+`cvgl_lua_MainProcess` no longer derives from `cvglCV` and `cvglUDPServer`; it holds them as its
+first two members, `m_udp` and `m_cv`, so they are still destroyed last. `LuaCliProcess` likewise
+holds `m_udp`. The virtual hooks are gone: `cvglCV::processGeometry` / `processMapping` became
+`setGeometryCallback` / `setMappingCallback`, and `cvglUDPServer::receivedBundle` is gone in favour
+of `setReceiveCallback`. Each app wires its callbacks in `init()`, so every thread that enters it is
+visible in one place. `cvglCV`'s frame buffers and `m_lock` are now private. The app's own
+parameter list is `mainParameters()` (it was an override of `getParameters()`). The legacy servers
+(`-DBUILD_LEGACY_APPS=ON`, already not building) still override the removed virtuals and were left
+as reference. Plan: `docs/mainprocess-composition-plan.md` stage 3.
+
 ## 2026-11-16 — `cvglUDPServer::setReceiveCallback`
 
 `cvglUDPServer` can hand a received bundle to a `std::function` set with `setReceiveCallback`,

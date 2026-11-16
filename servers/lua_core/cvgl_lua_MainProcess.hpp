@@ -23,13 +23,17 @@
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
 
-class cvgl_lua_MainProcess : public cvglCV, public cvglUDPServer
+class cvgl_lua_MainProcess
 {
+  // Declared first: destroyed last, as the base classes used to be.
+  cvglUDPServer m_udp;
+  cvglCV m_cv;
+
 public:
   // --- Public API ---
   bool init(const std::string &projectRoot, const std::string &configPath);
   void run();
-  void stop() override;
+  void stop();
   ~cvgl_lua_MainProcess();
 
   // Ctrl-C / SIGTERM. The handler only flips an atomic; the run loop polls it,
@@ -78,14 +82,14 @@ private:
 
   // --- Thread Callbacks & Processing ---
 
-  void receivedBundle(MapOSC &b) override;
+  void receivedBundle(MapOSC &b);
 
   void processFrame(cv::UMat &frame, int camera_id);
 
-  // overrides for processes receiving data from analysis thread
-  void processMapping(AnalysisData data) override;
+  // receive data from the analysis threads, wired through cvglCV callbacks in init()
+  void processMapping(AnalysisData data);
   void sendOSCBundle(MapOSC &bundle);
-  void processGeometry(AnalysisData &data) override;
+  void processGeometry(AnalysisData &data);
 
   void analysisToGL(const AnalysisResults &analysis);
 
@@ -98,7 +102,7 @@ private:
   SwapBuffer<MapOSC> m_inspector_bundle;          // analysis data + Lua output, for the inspector
 
   // Implementation of IControllable (For "Main" Section)
-  std::vector<Parameter> getParameters() override;
+  std::vector<Parameter> mainParameters();
 
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);

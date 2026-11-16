@@ -592,7 +592,8 @@ void cvglUDPServer::loop()
         */
         MapOSC o;
         o.inputOSC(read, buf.data());
-        receivedBundle(o);
+        if (m_receive_callback)
+          m_receive_callback(o);
       }
     }
   }

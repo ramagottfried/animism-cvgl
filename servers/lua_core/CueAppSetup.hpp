@@ -28,8 +28,8 @@ struct ProjectPaths
 ProjectPaths projectPathsFromArgs(int argc, char *argv[]);
 
 // Binds the receive socket and opens both send sockets: the general destination (sclang) and
-// scsynth. Does not start the receive loop; the app calls cvglUDPServer::start() when it is
-// ready to handle a bundle.
+// scsynth. Does not start the receive loop; the app sets the receive callback and calls
+// start() when it is ready to handle a bundle.
 void openSockets(cvglUDPServer &udp, const AppConfig &config);
 
 // Needs the sockets open. Syncs the manager with scsynth, clears the voice group and registers

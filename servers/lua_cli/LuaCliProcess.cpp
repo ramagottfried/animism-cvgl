@@ -58,8 +58,8 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
 
   m_scsynth_port = appConfig.scsynth_port;
 
-  cue_app::openSockets(*this, appConfig);
-  cue_app::connectSuperCollider(m_sc_manager, *this, appConfig);
+  cue_app::openSockets(m_udp, appConfig);
+  cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
 
   if (appConfig.clock_rate == 0)
   {
@@ -73,7 +73,8 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
       cue_app::KeyboardMap::Skip);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
 
-  cvglUDPServer::start();
+  m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
+  m_udp.start();
   return true;
 }
 
@@ -92,7 +93,7 @@ void LuaCliProcess::receivedBundle(MapOSC &b)
 
 void LuaCliProcess::sendOSCBundle(MapOSC &bundle)
 {
-  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port);
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, m_scsynth_port);
 }
 
 static void goToCue(CueRunner &runner, int cue)
@@ -202,6 +203,6 @@ void LuaCliProcess::stop()
   m_sc_manager.freeVoiceGroup();
   // From the listener socket, so scsynth matches it against the registration.
   m_sc_manager.registerForNotifications(false);
-  cvglUDPServer::close();
+  m_udp.close();
   m_show_runner.reset();
 }

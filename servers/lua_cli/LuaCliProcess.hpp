@@ -12,7 +12,7 @@
 // Windowless cue runner: config -> OSC/SuperCollider -> CueRunner, with a stdin REPL.
 // Shares its startup and OSC routing with lua_core through CueAppSetup.hpp; it has no
 // cameras, GL or GUI.
-class LuaCliProcess : public cvglUDPServer
+class LuaCliProcess
 {
 public:
   ~LuaCliProcess();
@@ -24,9 +24,11 @@ public:
   static void installSignalHandlers();
   static bool shutdownRequested();
 
-  void receivedBundle(MapOSC &b) override;
+  void receivedBundle(MapOSC &b);
 
 private:
+  cvglUDPServer m_udp;
+
   void sendOSCBundle(MapOSC &bundle);
   bool handleCommand(const std::string &line);
 

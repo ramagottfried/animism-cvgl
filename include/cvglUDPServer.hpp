@@ -70,14 +70,6 @@ public:
     m_receive_callback = std::move(callback);
   }
 
-  // What the listener thread calls. A subclass that overrides it receives the bundle itself and
-  // the callback is not used.
-  virtual void receivedBundle(MapOSC &b)
-  {
-    if (m_receive_callback)
-      m_receive_callback(b);
-  }
-
 private:
   std::function<void(MapOSC &)> m_receive_callback;
   void openSendSocket();

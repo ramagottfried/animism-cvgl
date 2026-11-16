@@ -28,14 +28,15 @@ The architecture is built on several key software engineering principles:
 
 * **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `CueRunner`, and the main loop.
 * **Key Interactions:**
-    * **Owns** the `CueRunner`, `cvglContext`, and `cvglScene`.
+    * **Owns** the `CueRunner`, `cvglContext`, and `cvglScene`, and holds the UDP server and the CV engine as members (`m_udp`, `m_cv`, declared first so they are destroyed last). It inherits from nothing.
+    *   Every thread that enters it is wired in `init()`: `m_cv.setGeometryCallback` / `setMappingCallback` (analysis threads, set before the cameras start) and `m_udp.setReceiveCallback` (the listener thread, set immediately before `m_udp.start()`).
     *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   Each analysed camera frame is handed to `CueRunner::frameDataToLua()`, and what the cue wrote comes back to be routed (engine parameters, OSC out).
 *   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Esc`, `Cmd+Esc` and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 #### `lua_cli` - the windowless alternative
 
-* `servers/lua_cli/` (`LuaCliProcess`, derived from `cvglUDPServer`) is a second application controller for work with no video: the same setup steps as `cvgl_lua_MainProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last), which both apps call from `servers/lua_core/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` just skips `setMainParams`.
+* `servers/lua_cli/` (`LuaCliProcess`, holding a `cvglUDPServer m_udp` and receiving through its callback) is a second application controller for work with no video: the same setup steps as `cvgl_lua_MainProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last), which both apps call from `servers/lua_core/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` just skips `setMainParams`.
 * The main thread is a stdin REPL: `<int>`, `n`, `p`, `r`, `h`, `q`, `.<key> ...` (a press and a release per name, through `keyToLua`, so a cue's `"key"` handlers work without a window), and any other line goes to `CueRunner::evalLua`, which evaluates it under `m_luaLock` with `output` and `state` set as globals and sends what was written to `output` after releasing the lock. Shutdown is SIGINT/SIGTERM (no `SA_RESTART`, so `getline` returns) or EOF, then the same `stop()` sequence as `lua_core`. Start it with `CVGL_BIN=lua_cli launch_animism.sh`. Usage: `docs/lua-cli.md`; design: `docs/lua-cli-plan.md`.
 
 ### b. `cvglScene` - The World Model
@@ -159,7 +160,7 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
     *   **Purpose:** Ensures the GUI always displays a complete, tearing-free image.
 
 3.  **`SwapBuffer` (Result Sync):**
-    *   **Scope:** `processGeometry` / `processMapping` publish; `takeNewFrame` takes.
+    *   **Scope:** `processGeometry` / `processMapping` (the app's handlers for `cvglCV`'s geometry and mapping callbacks) publish; `takeNewFrame` takes.
     *   **Mechanism:** `SwapBuffer<T>` (`include/SwapBuffer.hpp`): a front and a back value, a mutex held only for the move or swap, and a "ready" flag. `m_analysis_results` carries the geometry, `m_inspector_bundle` the bundle the inspector shows.
     *   **Purpose:** Hands the worker thread's results to the GL thread, which reads the front value without a lock.
 
@@ -208,7 +209,7 @@ ImGui panel and the printed API listing all read:
 ```
 [MainProcess::initMainParamHandlers()]  -> builds m_params (ParameterRegistry), one section per owner
  |
- +--> "Main"            <- MainProcess::getParameters()   (/use/camera, /use/preprocess, ...)
+ +--> "Main"            <- MainProcess::mainParameters()  (/use/camera, /use/preprocess, ...)
  +--> "CV Analysis"     <- cvglCV::getParameters()        (/track_radius, /min_size, ...)
  +--> "CV Analysis"     <- each processor's getParameters(), visible only while it is active
  +--> "Scene / Shaders" <- cvglScene::getParameters()

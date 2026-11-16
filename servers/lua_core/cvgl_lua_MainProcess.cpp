@@ -51,12 +51,15 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   // The order of these steps matters; each one says what it needs from the ones before it.
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
-  cue_app::openSockets(*this, appConfig);
-  cue_app::connectSuperCollider(m_sc_manager, *this, appConfig);
+  cue_app::openSockets(m_udp, appConfig);
+  cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
   m_show_runner = cue_app::createCueRunner(
       m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
+  // Before the cameras start: analysis threads call these.
+  m_cv.setGeometryCallback([this](AnalysisData &data) { processGeometry(data); });
+  m_cv.setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
   startCamerasAndWindow(appConfig);
 
   m_scene = std::make_unique<cvglScene>();
@@ -76,7 +79,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   //
   // m_params is build-once-then-read-only, so no lock is needed as long as this ordering
   // holds. Do not move this call earlier.
-  cvglUDPServer::start();
+  m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
+  m_udp.start();
 
   return true;
 }
@@ -122,7 +126,7 @@ void cvgl_lua_MainProcess::initGui(const AppConfig &appConfig)
 {
   m_gui.init(context.getWindow());
   m_gui.setConfig(appConfig);
-  m_gui.setCV(this);
+  m_gui.setCV(&m_cv);
 
   // Runtime status only; the GUI takes the camera names from the config.
   std::vector<cvglGUI::CameraRuntimeParams> camStatuses;
@@ -161,7 +165,7 @@ void cvgl_lua_MainProcess::setMainParams(MapOSC &b)
   }
 }
 
-std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
+std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
 {
   // 1. Input Source Control
   float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
@@ -245,7 +249,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
           [this] { return m_gui.m_mirror_x; }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
-      param::Float("/analysis/resize", "Set the CV analysis resize factor.", resizeFactor(), 0.1f, 1.0f),
+      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(), 0.1f, 1.0f),
   };
   /*
       // Alias for backwards compatibility
@@ -255,7 +259,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
                         [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
   */
   // 4. Strategy Selection (from Base)
-  std::vector<Parameter> strat = cvglCV::getStrategyParams();
+  std::vector<Parameter> strat = m_cv.getStrategyParams();
   params.insert(params.end(), strat.begin(), strat.end());
 
   return params;
@@ -265,18 +269,18 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
 {
   // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
   // all read m_params.
-  m_params.add("Main", this->getParameters()); // Main + strategy selection
-  m_params.add("CV Analysis", cvglCV::getParameters());
+  m_params.add("Main", this->mainParameters()); // Main + strategy selection
+  m_params.add("CV Analysis", m_cv.getParameters());
 
   // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
   // active processor's.
-  for (const auto &proc : getProcessors())
+  for (const auto &proc : m_cv.getProcessors())
   {
     if (!proc)
       continue;
     ICVProcessor *p = proc.get();
     m_params.add("CV Analysis", p->getParameters(),
-                 [this, p] { return cvglCV::getActiveProcessor() == p; });
+                 [this, p] { return m_cv.getActiveProcessor() == p; });
   }
 
   if (m_scene)
@@ -388,7 +392,7 @@ void cvgl_lua_MainProcess::stop()
   m_sc_manager.registerForNotifications(false);
 
   // Set the base shutdown flag so processors check it before queueing work
-  cvglCV::stop();
+  m_cv.stop();
 
   for (auto &cam : m_camera_providers)
   {
@@ -398,7 +402,7 @@ void cvgl_lua_MainProcess::stop()
       cam->setProcessFrameCallback(nullptr);
     }
   }
-  cvglUDPServer::close();
+  m_udp.close();
   m_gui.shutdown();
 }
 
@@ -424,7 +428,7 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
   // They might try to call processMapping, which accesses m_show_runner.
   // m_show_runner is still alive here (destroyed after this body).
 
-  shutdownWorkers();
+  m_cv.shutdownWorkers();
 }
 
 // --- Thread Callbacks & Processing ---
@@ -479,7 +483,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     }
 
     // 4. Preprocess and Analyze (the frame gate lives in cvglCV)
-    if (cvglCV::submitFrame(processed_display_frame, frame_timestamp, m_contour_analysis))
+    if (m_cv.submitFrame(processed_display_frame, frame_timestamp, m_contour_analysis))
     {
       m_new_frame = true;
     }
@@ -543,7 +547,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
   // We assume setMainParams is internally thread-safe or its effects are non-critical.
   setMainParams(bundle);
 
-  cue_app::sendCueOutput(m_sc_manager, *this, bundle, m_scsynth_port,
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, m_scsynth_port,
                          [this](const std::string &addr)
                          { return m_params.handlers(addr) != nullptr; });
 }
@@ -643,7 +647,7 @@ void cvgl_lua_MainProcess::updateGeometryStaleness()
 // reads, then rebuilds the scene geometry from it.
 void cvgl_lua_MainProcess::takeNewFrame()
 {
-  cvglCV::swapFrameBuffers(); // takes m_frame_lock itself
+  m_cv.swapFrameBuffers(); // takes m_frame_lock itself
 
   m_analysis_results.takeLatest();
   m_inspector_bundle.takeLatest();
@@ -655,7 +659,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
   }
   else
   {
-    m_scene->updateFromAnalysis(m_analysis_results.front(), resizeFactor());
+    m_scene->updateFromAnalysis(m_analysis_results.front(), m_cv.resizeFactor());
   }
 
   m_scene->applyLuaGeometry();
@@ -665,7 +669,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
 // frame is the front buffer, which only the GL thread touches.
 void cvgl_lua_MainProcess::uploadFrameTextures()
 {
-  const cv::UMat &display_frame = cvglCV::getDisplayFrame();
+  const cv::UMat &display_frame = m_cv.getDisplayFrame();
   if (!display_frame.empty())
     m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
 
@@ -689,7 +693,7 @@ void cvgl_lua_MainProcess::uploadFrameTextures()
   if (m_scene->isMaskEnabled())
   {
     cv::UMat mask_frame_local;
-    cvglCV::getMaskFrame(mask_frame_local);
+    m_cv.getMaskFrame(mask_frame_local);
     if (!mask_frame_local.empty())
       m_scene->setTexture(cvglScene::object::Mask, mask_frame_local.getMat(cv::ACCESS_READ));
   }
@@ -891,7 +895,7 @@ void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filena
 {
   // Capture from the thread-safe display buffer.
   // The camera_id parameter is now ignored to guarantee safety.
-  const cv::UMat &display_frame = cvglCV::getDisplayFrame();
+  const cv::UMat &display_frame = m_cv.getDisplayFrame();
   if (!display_frame.empty())
   {
     cv::imwrite(filename, display_frame.getMat(cv::ACCESS_READ));

@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -21,12 +22,6 @@ class cvglCV : public IControllable
 public:
   cvglCV(); // Defined in cpp
 
-  cv::UMat m_frame_back, m_frame_front;
-  cv::UMat m_mask_frame;
-  // src_color_sized, sob removed (handled by Processor internally)
-
-  // Mutex for swapping/accessing buffers
-  mutable std::mutex m_lock;
   // Preprocess: Returns Analysis Threshold
   cv::UMat preprocess(const cv::UMat &input_frame);
 
@@ -72,11 +67,17 @@ public:
       called from worker thread, when m_data has been set
    */
 
-  // overridden in MainProcess where the data is used for Lua and OSC
-  virtual void processMapping(AnalysisData data){}
+  // Called on an analysis thread with each frame's contour geometry. Fast path, for display.
+  void setGeometryCallback(std::function<void(AnalysisData &)> callback)
+  {
+    m_geometry_callback = std::move(callback);
+  }
 
-  // overridden in MainProcess where the GL objects are located
-  virtual void processGeometry(AnalysisData &data){}
+  // Called on an analysis thread after tracking, with the same frame's data. For Lua and OSC.
+  void setMappingCallback(std::function<void(AnalysisData)> callback)
+  {
+    m_mapping_callback = std::move(callback);
+  }
 
   virtual void stop();
 
@@ -123,5 +124,14 @@ protected:
   std::atomic<bool> m_shutting_down{false};
 
 private:
+  cv::UMat m_frame_back, m_frame_front;
+  cv::UMat m_mask_frame;
+  // src_color_sized, sob removed (handled by Processor internally)
+
+  // Mutex for swapping/accessing buffers
+  mutable std::mutex m_lock;
+
+  std::function<void(AnalysisData &)> m_geometry_callback;
+  std::function<void(AnalysisData)> m_mapping_callback;
   std::mutex m_submit_lock;
 };

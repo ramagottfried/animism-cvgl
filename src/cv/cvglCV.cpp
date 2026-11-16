@@ -164,7 +164,7 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
                 // 1. Fast path: Geometry for Visualization/GL
                 // This runs on the calling thread (worker thread from analyzeAsync)
                 if (m_shutting_down) return;
-                processGeometry(data);
+                if (m_geometry_callback) m_geometry_callback(data);
 
                 // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
                 // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
@@ -173,7 +173,7 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
                 m_thread_pool->enqueue([this, proc, d = std::move(data)]() mutable {
                     if (m_shutting_down) return;
                     proc->analysisThread(d); 
-                    processMapping(d);
+                    if (m_mapping_callback) m_mapping_callback(d);
                 });
             }
         );
@@ -181,8 +181,8 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         // Pass-through mode: Clear analysis data
         AnalysisData emptyData;
         emptyData.frame_time = timestamp;
-        processGeometry(emptyData);
-        processMapping(emptyData);
+        if (m_geometry_callback) m_geometry_callback(emptyData);
+        if (m_mapping_callback) m_mapping_callback(emptyData);
     }
 }
 
