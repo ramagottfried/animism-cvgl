@@ -48,6 +48,27 @@ function CueManager:load_cue(index)
   return nil
 end
 
+-- Names for the status protocol (/anim/cue/list, /anim/cue/current). Read only; load_cue is
+-- what loads cues.
+function CueManager:name_at(index)
+  local name = self.cue_order and self.cue_order[index]
+  return name and tostring(name) or ""
+end
+
+function CueManager:names()
+  local order_file = CVGL_CUE_ORDER_FILE or "set-cue-order"
+  package.loaded[order_file] = nil
+  local ok, order = pcall(require, order_file)
+  if ok and type(order) == "table" then
+    self.cue_order = order
+  end
+  local out = {}
+  for i = 1, #(self.cue_order or {}) do
+    out[i] = tostring(self.cue_order[i])
+  end
+  return out
+end
+
 return CueManager
 )lua";
 
@@ -107,7 +128,7 @@ CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::str
   // Configure MIDI devices directly in the manager
   if (!midiDevices.empty())
   {
-    m_midiManager.openPorts(midiDevices);
+    m_midiResults = m_midiManager.openPorts(midiDevices);
     // Register direct callback for low-latency MIDI processing
     m_midiManager.setHandler([this](const MidiMessage &msg) { processMidiMessage(msg); });
   }
@@ -207,7 +228,7 @@ bool CueRunner::processKeyPress(int glfwKey, int mods)
   else if (action->action == "reload_cue")
   {
     std::cout << "Keyboard: Reloading current cue" << std::endl;
-    loadCue(current);
+    loadCue(current, true, true);
   }
   else
   {
@@ -219,7 +240,7 @@ bool CueRunner::processKeyPress(int glfwKey, int mods)
 void CueRunner::reloadCue()
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-  loadCue(m_currentCueNumber.load());
+  loadCue(m_currentCueNumber.load(), true, true);
 }
 
 bool CueRunner::evalLua(const std::string &code)
@@ -553,7 +574,49 @@ void CueRunner::unref(int ref)
   }
 }
 
-void CueRunner::loadCue(int cueNumber, bool callClose)
+std::string CueRunner::cueNameAt(int cueNumber)
+{
+  lua_State *L = m_luaWrapper->ptr();
+  std::string name;
+  m_luaWrapper->getRef(m_cueManagerRef);
+  lua_getfield(L, -1, "name_at");
+  lua_pushvalue(L, -2);
+  lua_pushinteger(L, cueNumber);
+  if (lua_pcall(L, 2, 1, 0) == 0)
+  {
+    if (lua_isstring(L, -1))
+      name = lua_tostring(L, -1);
+  }
+  lua_pop(L, 2); // the result (or the error) and the CueManager table
+  return name;
+}
+
+std::vector<std::string> CueRunner::cueNames()
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  std::vector<std::string> names;
+  if (m_cueManagerRef == LUA_NOREF)
+    return names;
+
+  lua_State *L = m_luaWrapper->ptr();
+  m_luaWrapper->getRef(m_cueManagerRef);
+  lua_getfield(L, -1, "names");
+  lua_pushvalue(L, -2);
+  if (lua_pcall(L, 1, 1, 0) == 0 && lua_istable(L, -1))
+  {
+    const int n = (int)lua_objlen(L, -1);
+    for (int i = 1; i <= n; ++i)
+    {
+      lua_rawgeti(L, -1, i);
+      names.push_back(lua_isstring(L, -1) ? lua_tostring(L, -1) : "");
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 2); // the result (or the error) and the CueManager table
+  return names;
+}
+
+void CueRunner::loadCue(int cueNumber, bool callClose, bool reloaded)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
@@ -600,11 +663,13 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
     // Cue loading failed - restore old timestamp so geometry isn't marked stale
     m_cueStartTime = oldCueStartTime;
     m_isNewCue = false;
+    reportCueLoaded(cueNumber, false, reloaded);
     return;
   }
 
   // Stack: [cue_module_table]. update, init and close are each optional.
-  if (m_luaWrapper->isTable())
+  const bool loaded = m_luaWrapper->isTable();
+  if (loaded)
   {
     auto takeFunction = [this](const char *name, std::atomic<int> &ref)
     {
@@ -620,6 +685,14 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
   }
 
   m_luaWrapper->pop(1);
+  reportCueLoaded(cueNumber, loaded, reloaded);
+}
+
+// The end of every loadCue, under m_luaLock.
+void CueRunner::reportCueLoaded(int cueNumber, bool loaded, bool reloaded)
+{
+  if (m_statusCallback)
+    m_statusCallback(cueNumber, cueNameAt(cueNumber), loaded, reloaded);
 }
 
 template <typename T> void CueRunner::pushObjectToLua(T &obj, const char *metatableName)
@@ -686,7 +759,7 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
   if (m_cueNeedsReload.exchange(false))
   {
     std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
-    loadCue(m_currentCueNumber.load());
+    loadCue(m_currentCueNumber.load(), true, true);
     m_cueStartTime = sys_clock_t::now();
   }
 
@@ -697,7 +770,7 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
   {
     std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
               << " (its voices were cleared)" << std::endl;
-    loadCue(m_currentCueNumber.load(), false);
+    loadCue(m_currentCueNumber.load(), false, true);
     m_cueStartTime = sys_clock_t::now();
   }
 

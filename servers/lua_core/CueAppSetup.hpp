@@ -4,6 +4,7 @@
 #include "AppConfig.hpp"
 #include "CueRunner.h"
 #include "MapOSC.hpp"
+#include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglUDPServer.hpp"
 
@@ -51,6 +52,19 @@ std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppCo
 // Starts the config's default cue, if it names one. Separate from createCueRunner so the app
 // can store the runner first: a cue's init() output goes through `sender` straight away.
 void startDefaultCue(CueRunner &runner, const AppConfig &config);
+
+// The status sender for `osc.status` (docs/app-status-protocol.md): each message goes to every
+// named destination on that destination's own socket (cvglUDPServer::sendBundleToDestination).
+// It must be destroyed before `udp`. Call start() on it once
+// the receive loop is running.
+std::unique_ptr<StatusSender> createStatusSender(cvglUDPServer &udp, const AppConfig &config,
+                                                 const std::string &projectDir);
+
+// Hooks the runner's cue loads up to `status` and reports what is known at startup: the cue list
+// and each MIDI device (open or not, with its map path from `config.midi_mappings`). Call it
+// after createCueRunner and before startDefaultCue, so the first /anim/cue/current is sent.
+// `status` must outlive `runner`.
+void wireStatus(StatusSender &status, CueRunner &runner, const AppConfig &config);
 
 // Sends a cue's output (docs/osc-routing-plan.md, osc_routing::routeCueOutput): "/<name>/x" for
 // a configured destination goes there as "/x" with the bundle's timetag; "/sc/*" goes to the

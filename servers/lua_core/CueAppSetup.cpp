@@ -92,6 +92,36 @@ std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppCo
   return runner;
 }
 
+std::unique_ptr<StatusSender> createStatusSender(cvglUDPServer &udp, const AppConfig &config,
+                                                 const std::string &projectDir)
+{
+  auto status = std::make_unique<StatusSender>(
+      config.osc_status, [&udp](const std::string &destination, const MapOSC &bundle)
+      { udp.sendBundleToDestination(destination, bundle); });
+  status->setIdentity(config.osc_receive_port, projectDir);
+  return status;
+}
+
+void wireStatus(StatusSender &status, CueRunner &runner, const AppConfig &config)
+{
+  runner.setStatusCallback(
+      [&status, &runner](int number, const std::string &name, bool loaded, bool reloaded)
+      {
+        status.sendCueCurrent(number, name, loaded, reloaded);
+        // A reload re-reads the cue order file, which may have changed. runner holds its Lua
+        // lock here and cueNames() takes it again (recursive).
+        if (reloaded)
+          status.sendCueList(runner.cueNames());
+      });
+
+  status.sendCueList(runner.cueNames());
+  for (const auto &r : runner.midiResults())
+  {
+    auto path = config.midi_mappings.find(r.device);
+    status.sendMidi(r.device, r.open, path != config.midi_mappings.end() ? path->second : "");
+  }
+}
+
 void startDefaultCue(CueRunner &runner, const AppConfig &config)
 {
   if (config.default_cue <= 0)

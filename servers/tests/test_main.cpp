@@ -16,6 +16,7 @@ using json = nlohmann::json;
 // Include the Lua and FFI components
 #include "CueRunner.h"
 #include "ConfigLoader.hpp"
+#include "StatusSender.hpp"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
 #include "SuperColliderManager.hpp"
@@ -1372,6 +1373,191 @@ static bool test_osc_config()
   return ok;
 }
 
+// --- /anim/* status protocol (docs/app-status-protocol.md) ---
+
+static bool test_anim_status()
+{
+  std::cout << "\n--- Testing /anim status messages ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  std::vector<std::pair<std::string, MapOSC>> sent;
+  auto sink = [&sent](const std::string &dest, const MapOSC &b) { sent.emplace_back(dest, b); };
+  auto countFor = [&sent](const std::string &dest)
+  {
+    int n = 0;
+    for (const auto &s : sent)
+      n += s.first == dest;
+    return n;
+  };
+
+  // No status destinations: nothing is sent, and /anim is still stripped.
+  {
+    cue_app::StatusSender off({}, sink);
+    off.sendCueList({"a"});
+    off.sendCueCurrent(1, "a", true, false);
+    off.sendSnapshot();
+    MapOSC b;
+    b.addMessage("/anim/query");
+    b.addMessage("/myCue/hit", 1);
+    check(cue_app::handleAnimMessages(b, off), "show data left: handler reports non-empty");
+    check(!b.addressExists("/anim/query"), "/anim/query is stripped with no destinations");
+    check(sent.empty(), "no destinations: nothing sent");
+  }
+
+  cue_app::StatusSender st({"console", "other"}, sink);
+  st.setIdentity(8888, "/proj/x");
+  st.sendCueList({"intro", "outro"});
+  st.sendCueCurrent(2, "outro", true, false);
+  st.sendMidi("EC4", true, "/proj/x/midi/ec4.lua");
+  st.sendMidi("Gone", false, "/proj/x/midi/gone.lua");
+  st.sendCamera(0, "OpenCV 0", "cv", true, true, 1280, 720);
+  st.sendCamera(0, "OpenCV 0", "cv", true, true, 1280, 720); // unchanged: not repeated
+
+  check(countFor("console") == 5 && countFor("other") == 5,
+        "each event (and no repeated camera) goes to every status destination");
+
+  // Message contents, found by address in the last bundle sent to "console".
+  auto lastTo = [&sent](const std::string &dest, const std::string &addr) -> const OSCAtomVector *
+  {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it)
+      if (it->first == dest && it->second.addressExists(addr))
+        return &it->second.at(addr);
+    return nullptr;
+  };
+  const OSCAtomVector *cur = lastTo("console", "/anim/cue/current");
+  check(cur && cur->size() == 4 && cur->getInt() == 2 && cur->get<std::string>(1) == "outro" &&
+            cur->get<int32_t>(2) == 1 && cur->get<int32_t>(3) == 0,
+        "/anim/cue/current is number name loaded reloaded");
+  const OSCAtomVector *list = lastTo("console", "/anim/cue/list");
+  check(list && list->size() == 2 && list->get<std::string>(1) == "outro",
+        "/anim/cue/list has one name per cue");
+  const OSCAtomVector *gone = lastTo("console", "/anim/midi/Gone");
+  check(gone && gone->getInt() == 0 && gone->get<std::string>(1) == "/proj/x/midi/gone.lua",
+        "a missing MIDI device is reported closed with its map path");
+
+  // One address per device/camera in a snapshot, and every serialized size is sane.
+  MapOSC snap = st.buildSnapshot();
+  check(snap.addressExists("/anim/hello") && snap.addressExists("/anim/cue/list") &&
+            snap.addressExists("/anim/cue/current") && snap.addressExists("/anim/midi/EC4") &&
+            snap.addressExists("/anim/midi/Gone") && snap.addressExists("/anim/camera/0"),
+        "snapshot holds hello, cue list, current cue, each MIDI device and camera");
+  check(!snap.addressExists("/anim/bye"), "snapshot has no bye");
+  const OSCAtomVector *hello = lastTo("console", "/anim/hello");
+  check(hello == nullptr, "hello is sent by the heartbeat, not by the other events");
+  const OSCAtomVector *h2 = snap.addressExists("/anim/hello") ? &snap.at("/anim/hello") : nullptr;
+  check(h2 && h2->getInt() == 8888 && h2->get<std::string>(1) == "/proj/x" && h2->size() == 2,
+        "/anim/hello is receivePort projectDir");
+  check(snap.getSerializedSizeInBytes() > 8, "snapshot serializes");
+
+  // The receive handler: /anim keys are stripped, show data survives, /anim/query answers once to
+  // every destination.
+  sent.clear();
+  MapOSC in;
+  in.addMessage("/anim/query");
+  in.addMessage("/anim/hello", 1, "x", "y"); // an inbound /anim key is stripped, not stored
+  in.addMessage("/myCue/hit", 1);
+  bool left = cue_app::handleAnimMessages(in, st);
+  check(left, "a bundle with show data left reports non-empty");
+  check(!in.addressExists("/anim/query") && !in.addressExists("/anim/hello"),
+        "/anim/* must not reach the cue tick");
+  check(in.addressExists("/myCue/hit"), "stripping must leave show data alone");
+  check(sent.size() == 2 && countFor("console") == 1 && countFor("other") == 1,
+        "/anim/query sends one snapshot to every status destination");
+
+  sent.clear();
+  MapOSC only;
+  only.addMessage("/anim/query");
+  check(!cue_app::handleAnimMessages(only, st), "a bundle of only /anim is empty afterwards");
+
+  // Heartbeat: hello right away, bye once on stop.
+  sent.clear();
+  {
+    cue_app::StatusSender hb({"console"}, sink);
+    hb.setIdentity(1, "/p");
+    hb.start();
+    hb.stop();
+    hb.stop();
+  }
+  int hellos = 0, byes = 0;
+  for (const auto &s : sent)
+  {
+    hellos += s.second.addressExists("/anim/hello");
+    byes += s.second.addressExists("/anim/bye");
+  }
+  check(hellos >= 1 && byes == 1, "heartbeat sends hello at once and bye exactly once");
+
+  // Camera names and types from the cameras config, with the GUI's fallback names.
+  auto labels = cue_app::cameraLabelsFromConfig(json::parse(
+      R"([{"type":"cv","id":2},{"type":"movie","path":"a/b/clip.mov"},{"type":"decklink","id":1,"name":"Rig"}])"));
+  check(labels.size() == 3 && labels[0].name == "OpenCV 2" && labels[0].type == "cv" &&
+            labels[1].name == "clip.mov" && labels[2].name == "Rig",
+        "camera labels follow the config, with fallback names");
+
+  if (ok)
+    std::cout << "OK: /anim status messages." << std::endl;
+  return ok;
+}
+
+// The runner's status callback: one call per loadCue, with loaded/reloaded set.
+static bool test_cue_status_callback()
+{
+  std::cout << "\n--- Testing CueRunner status callback ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  struct Call
+  {
+    int number;
+    std::string name;
+    bool loaded, reloaded;
+  };
+  std::vector<Call> calls;
+
+  SuperColliderManager scm;
+  CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "set-cue-order", 0, 0, {});
+  runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded, bool reloaded)
+                           { calls.push_back({n, name, loaded, reloaded}); });
+
+  check(runner.cueNames() == std::vector<std::string>{"cue_1"}, "cueNames lists the order file");
+
+  MapOSC go;
+  go.addMessage("/cue", 1);
+  runner.oscToLua(go);
+  check(calls.size() == 1 && calls[0].number == 1 && calls[0].name == "cue_1" &&
+            calls[0].loaded && !calls[0].reloaded,
+        "a cue change reports the cue as loaded, not reloaded");
+
+  runner.reloadCue();
+  check(calls.size() == 2 && calls[1].number == 1 && calls[1].loaded && calls[1].reloaded,
+        "a reload reports reloaded");
+
+  MapOSC missing;
+  missing.addMessage("/cue", 9);
+  runner.oscToLua(missing);
+  check(calls.size() == 3 && calls[2].number == 9 && calls[2].name.empty() && !calls[2].loaded &&
+            !calls[2].reloaded,
+        "a cue number with no cue reports loaded 0 and an empty name");
+
+  if (ok)
+    std::cout << "OK: CueRunner status callback." << std::endl;
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -1396,6 +1582,8 @@ int main()
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
   all_tests_passed &= test_osc_routing();                // Named destinations: routing
   all_tests_passed &= test_osc_config();                 // Named destinations: config
+  all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
+  all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

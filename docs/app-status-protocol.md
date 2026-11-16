@@ -1,6 +1,9 @@
 # App status protocol (`/anim/*`)
 
-Status: design, 2026-11-16. Nothing here is implemented yet.
+Status: implemented, 2026-11-16 (`servers/lua_core/StatusSender.{hpp,cpp}`, wired in
+`CueAppSetup.cpp`, `cvgl_lua_MainProcess.cpp`, `LuaCliProcess.cpp`). Tests in `servers/tests/test_main.cpp`
+(`test_anim_status`, `test_cue_status_callback`). Deviations from the design are listed under
+"As implemented".
 
 The anim app (`lua_core`, and `lua_cli` where it applies) reports its own state (current cue,
 cue list, MIDI devices, cameras) to any app that listens. The first listener is the inspector
@@ -53,7 +56,7 @@ listener must respect:
 
 | address | args | sent |
 |---|---|---|
-| `/anim/hello` | `receivePort:i mode:s projectDir:s` | at startup, then once a second (heartbeat) |
+| `/anim/hello` | `receivePort:i projectDir:s` | at startup, then once a second (heartbeat) |
 | `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after a reload, in a snapshot |
 | `/anim/cue/current` | `number:i name:s loaded:i reloaded:i` | every time a cue is loaded, in a snapshot |
 | `/anim/midi/<device>` | `open:i mapPath:s` | when ports are opened, in a snapshot |
@@ -92,6 +95,31 @@ and only sent on request, so the other listeners getting it too costs nothing.
    active, found) plus name/type from the `cameras` config.
 6. A shared `/anim/*` receive handler (removes the keys, answers `/anim/query`), called by both
    servers.
+
+## As implemented
+
+- `StatusSender` takes a sink function (the app passes `cvglUDPServer::sendBundleToDestination`), so
+  it is testable without sockets. Each event is its own one-address bundle. It remembers the last
+  state of each kind for the snapshot.
+- In `/anim/hello`, `projectDir` is the project root argument.
+- The heartbeat is a thread inside `StatusSender`: hello at `start()`, then every second.
+  `/anim/bye` is sent from `stop()`, called from each process's `stop()`; a crash or `kill -9` sends none.
+- `reloaded` = 1 for the file watcher, the keyboard's reload, `CueRunner::reloadCue` and the
+  re-entry after an SC boot (`/sc/reset`). `/anim/cue/list` is re-sent on each reloaded load, since
+  that re-reads the cue order file. A cue number with no cue (or Lua that failed) reports `loaded` 0;
+  `name` is the order file's entry, or "" when there is none.
+- Cue names come from two small read-only helpers added to the embedded `CueManager` Lua
+  (`name_at`, `names`); `load_cue` is unchanged.
+- MIDI: `MidiManager::openPorts` returns a `PortResult` (device, open, matched port) per requested
+  device. `mapPath` is the `ui.midi` path from config, as rebased by `ConfigLoader`. The matched
+  port name is not part of `/anim/midi/<device>` (the spec has only `open`, `mapPath`). The device
+  name is used as is in the address; a config key with `/` or spaces would make an odd address.
+- Cameras: `updateCameraStatus` has one call site (`initGui`, once at startup), so camera status
+  is sent there and in a snapshot; nothing re-sends later, because nothing else reports
+  changes. `StatusSender::sendCamera` drops a repeat of an unchanged state. `name`/`type` follow
+  the GUI's fallback naming. `lua_cli` has no cameras, so its snapshot has none.
+- `handleAnimMessages` returns false when nothing is left in the bundle, and the callers return,
+  as they do for `stripSCInternalMessages`.
 
 ## Relation to osc-routing-plan
 

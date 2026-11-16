@@ -102,6 +102,27 @@ public:
     m_oscSender = sender;
   }
 
+  // Called at the end of every loadCue with the cue number, its name from the cue order ("" if
+  // none), whether its Lua loaded, and whether this was a reload (hot reload, keyboard reload,
+  // re-entry after an SC boot) rather than a cue change. Runs under the Lua lock, on whichever
+  // thread loaded the cue, so it must be quick and must not call back into the runner except
+  // cueNames(). Set it before the first cue loads.
+  using StatusCallback =
+      std::function<void(int number, const std::string &name, bool loaded, bool reloaded)>;
+  void setStatusCallback(StatusCallback cb)
+  {
+    m_statusCallback = std::move(cb);
+  }
+
+  // The cue order file's names, index 0 = cue 1. Re-reads the file.
+  std::vector<std::string> cueNames();
+
+  // What MidiManager::openPorts found for each configured device, in config order.
+  const std::vector<MidiManager::PortResult> &midiResults() const
+  {
+    return m_midiResults;
+  }
+
 private:
   class CueFileWatcher : public efsw::FileWatchListener
   {
@@ -129,7 +150,9 @@ private:
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   // callClose false: the old cue's voices are already gone (an SC boot cleared
   // them), so its close() has nothing to end and would only warn about unknown keys.
-  void loadCue(int cueNumber, bool callClose = true);
+  void loadCue(int cueNumber, bool callClose = true, bool reloaded = false);
+  void reportCueLoaded(int cueNumber, bool loaded, bool reloaded);
+  std::string cueNameAt(int cueNumber);
   void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
@@ -177,6 +200,7 @@ private:
 
   // Integrated MIDI Manager and Parser
   MidiManager m_midiManager;
+  std::vector<MidiManager::PortResult> m_midiResults;
   std::unordered_map<std::string, MidiParser> m_midiParsers; // keyed by device
 
   // Keyboard parser
@@ -193,6 +217,7 @@ private:
   mutable std::recursive_mutex m_luaLock; // Protects Lua state
   std::thread m_timerThread;
   std::function<void(MapOSC &)> m_oscSender;
+  StatusCallback m_statusCallback;
   std::atomic<bool> m_timerRunning = false;
   int m_clockRate = 0; // 0 = disabled
 

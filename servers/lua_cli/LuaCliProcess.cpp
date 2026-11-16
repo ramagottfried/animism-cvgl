@@ -58,6 +58,7 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
 
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
+  m_status = cue_app::createStatusSender(m_udp, appConfig, projectRoot);
 
   if (appConfig.clock_rate == 0)
   {
@@ -69,10 +70,12 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
   m_show_runner = cue_app::createCueRunner(
       m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Skip);
+  cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
 
   m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
   m_udp.start();
+  m_status->start();
   return true;
 }
 
@@ -82,6 +85,10 @@ void LuaCliProcess::receivedBundle(MapOSC &b)
 
   // scsynth's /n_go and /n_end chatter is not for cues.
   if (!m_sc_manager.stripSCInternalMessages(b))
+    return;
+
+  // /anim/* is for the app itself (docs/app-status-protocol.md), never for a cue.
+  if (!cue_app::handleAnimMessages(b, *m_status))
     return;
 
   m_show_runner->oscToLua(b);
@@ -199,6 +206,7 @@ void LuaCliProcess::stop()
   m_sc_manager.freeVoiceGroup();
   // From the listener socket, so scsynth matches it against the registration.
   m_sc_manager.registerForNotifications(false);
+  m_status->stop(); // /anim/bye
   m_udp.close();
   m_show_runner.reset();
 }

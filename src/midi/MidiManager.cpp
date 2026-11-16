@@ -43,9 +43,10 @@ std::vector<std::string> MidiManager::listPorts()
   return portNames;
 }
 
-bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
+std::vector<MidiManager::PortResult>
+MidiManager::openPorts(const std::vector<std::string> &deviceNames)
 {
-  bool anyOpened = false;
+  std::vector<PortResult> results;
 
   // First, list all available ports to match against
   // We need a temporary object to query the system
@@ -56,6 +57,8 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
   {
     int portIndex = -1;
     std::string foundName;
+    PortResult result;
+    result.device = name;
 
     for (unsigned int i = 0; i < nPorts; i++)
     {
@@ -74,6 +77,7 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
       }
     }
 
+    result.port = foundName;
     if (portIndex >= 0)
     {
       try
@@ -86,7 +90,7 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
         m_inputs.push_back(std::move(midiIn));
         m_contexts.push_back(std::move(ctx));
         std::cout << "MidiManager: Opened port: " << foundName << std::endl;
-        anyOpened = true;
+        result.open = true;
       }
       catch (RtMidiError &error)
       {
@@ -97,8 +101,9 @@ bool MidiManager::openPorts(const std::vector<std::string> &deviceNames)
     {
       std::cerr << "\033[1;31mMidiManager: Device not found: " << name << "\033[0m" << std::endl;
     }
+    results.push_back(result);
   }
-  return anyOpened;
+  return results;
 }
 
 void MidiManager::closePorts()

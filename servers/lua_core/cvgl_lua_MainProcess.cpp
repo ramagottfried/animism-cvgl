@@ -52,9 +52,11 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
+  m_status = cue_app::createStatusSender(m_udp, appConfig, projectRoot);
   m_show_runner = cue_app::createCueRunner(
       m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
+  cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
   // Before the cameras start: analysis threads call these.
   m_cv.setGeometryCallback([this](AnalysisData &data) { processGeometry(data); });
@@ -80,6 +82,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // holds. Do not move this call earlier.
   m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
   m_udp.start();
+  m_status->start();
 
   return true;
 }
@@ -144,6 +147,15 @@ void cvgl_lua_MainProcess::initGui(const AppConfig &appConfig)
     camStatuses.push_back(st);
   }
   m_gui.updateCameraStatus(camStatuses);
+
+  // The same status to /anim/camera/<id>; names and types come from the config.
+  const auto labels = cue_app::cameraLabelsFromConfig(appConfig.camera_configs);
+  for (const auto &st : camStatuses)
+  {
+    const cue_app::CameraLabel label =
+        (size_t)st.id < labels.size() ? labels[st.id] : cue_app::CameraLabel{};
+    m_status->sendCamera(st.id, label.name, label.type, st.found, st.active, st.width, st.height);
+  }
 }
 
 // --- Parameter & State Management ---
@@ -390,6 +402,10 @@ void cvgl_lua_MainProcess::stop()
   // registered" and leaks the login until the server restarts.
   m_sc_manager.registerForNotifications(false);
 
+  // Tell status listeners we are going (/anim/bye).
+  if (m_status)
+    m_status->stop();
+
   // Set the base shutdown flag so processors check it before queueing work
   m_cv.stop();
 
@@ -442,6 +458,11 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   // driving a full cue tick (and an AnalysisData copy) per message, and
   // polluting the state cache, for messages no cue should ever see.
   if (!m_sc_manager.stripSCInternalMessages(b))
+    return;
+
+  // 2b. /anim/* is for the app itself (docs/app-status-protocol.md): removed here so it never
+  // fires a cue tick or reaches state, and /anim/query is answered.
+  if (!cue_app::handleAnimMessages(b, *m_status))
     return;
 
   // 3. Process System Parameters immediately (e.g. /thresh, /size/min)

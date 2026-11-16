@@ -28,9 +28,17 @@ public:
   // List available ports (for discovery)
   static std::vector<std::string> listPorts();
 
-  // Open ports based on a list of names (substring match)
-  // Returns true if at least one port was opened
-  bool openPorts(const std::vector<std::string> &deviceNames);
+  // What openPorts found for one requested device name.
+  struct PortResult
+  {
+    std::string device; // the requested name (config key)
+    bool open = false;  // false: not found, or found but failed to open
+    std::string port;   // the system port name that matched; empty when none matched
+  };
+
+  // Open ports based on a list of names (substring match). One result per requested name,
+  // in order.
+  std::vector<PortResult> openPorts(const std::vector<std::string> &deviceNames);
 
   // Close all open ports
   void closePorts();
