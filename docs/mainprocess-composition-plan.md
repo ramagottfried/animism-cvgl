@@ -228,7 +228,12 @@ flash risks hiding or worsening it.
   three `set...Callback` calls in its `init`, about ten lines per server, untestable without
   their hardware.
 
-**Decided 2026-11-16: (a).** Keep the virtuals until the old pieces are confirmed ported.
+**Decided 2026-11-16: (b), remove the virtuals** (first answered (a), then changed the same day).
+The legacy servers already fail to build with 89 errors unrelated to these hooks, so keeping the
+virtuals kept nothing compiling. Their source stays in the repo as reference for porting, the
+shader effects in particular. Stage 2 landed under (a), so `cvglUDPServer::receivedBundle` is
+still virtual; stage 3 deletes it together with `cvglCV::processGeometry` / `processMapping`, and
+the call sites call the callbacks directly.
 
 Recommended: (a), because the legacy classes were said to stay until ported, and the cost is
 confined to two headers. Whichever is chosen, whoever implements stage 2 should first check
