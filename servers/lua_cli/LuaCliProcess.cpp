@@ -80,8 +80,6 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
 
 void LuaCliProcess::receivedBundle(MapOSC &b)
 {
-  std::unique_lock<std::mutex> lock(m_osc_lock);
-
   m_sc_manager.processInputBundle(b);
 
   // scsynth's /n_go and /n_end chatter is not for cues.

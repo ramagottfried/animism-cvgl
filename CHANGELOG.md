@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-16 — `m_osc_lock` removed from `lua_core` and `lua_cli`
+
+The apps' `m_osc_lock` (around `receivedBundle` and the frame's Lua tick) duplicated
+`CueRunner::m_luaLock`, which `oscToLua` and `frameDataToLua` already take around their whole Lua
+section, as the key, mouse, MIDI and timer paths always relied on. No behaviour change except that
+the OSC listener and an analysis thread no longer wait on each other outside Lua. Plan:
+`docs/mainprocess-composition-plan.md` stage 4.
+
 ## 2026-11-16 — `lua_core` and `lua_cli` own the CV engine and UDP server instead of inheriting
 
 `cvgl_lua_MainProcess` no longer derives from `cvglCV` and `cvglUDPServer`; it holds them as its

@@ -435,8 +435,6 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
 
 void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
 {
-  std::unique_lock<std::mutex> lock(m_osc_lock);
-
   // 1. Inspect input for SuperCollider notifications
   m_sc_manager.processInputBundle(b);
 
@@ -556,10 +554,7 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
 {
   MapOSC output_bundle;
 
-  {
-    std::unique_lock<std::mutex> lock(m_osc_lock);
-    m_show_runner->frameDataToLua(const_cast<AnalysisData &>(data), output_bundle);
-  }
+  m_show_runner->frameDataToLua(const_cast<AnalysisData &>(data), output_bundle);
 
   // Centralized OSC processing for the frame-driven bundle
   sendOSCBundle(output_bundle);

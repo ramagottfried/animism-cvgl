@@ -1,7 +1,7 @@
 # `cvgl_lua_MainProcess`: composition instead of double inheritance
 
-Status: **stages 1 and 3 landed 2026-11-16, as written; stage 2 landed in part (see its "As
-built" note), its remainder done in stage 3**; stages 4 and 5 not started (design 2026-11-15). Stages 1 to 4 are specified to be implemented as
+Status: **stages 1, 3 and 4 landed 2026-11-16, as written; stage 2 landed in part (see its "As
+built" note), its remainder done in stage 3**; stage 5b not started (design 2026-11-15). Stages 1 to 4 are specified to be implemented as
 written; stage 5 has a decision outstanding and must not be started before it is made.
 
 Line numbers refer to commit `74f23ff`.
