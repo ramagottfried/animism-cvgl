@@ -321,7 +321,9 @@ add_dependencies(lua_cli build_stamp)
 # This creates a separate executable for running tests on our library components.
 add_executable(cvgl_tests
         "servers/tests/test_main.cpp"
+        "servers/lua_core/ConfigLoader.cpp"
 )
+target_include_directories(cvgl_tests PRIVATE "servers/lua_core")
 
 # --- Build MIDI Discovery Tool ---
 add_executable(midi_probe

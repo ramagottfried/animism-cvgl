@@ -423,8 +423,8 @@ void cvglGUI::drawConfigurationSection()
 {
     if (ImGui::CollapsingHeader("Configuration", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::Text("OSC In: %d", m_config.osc_receive_port);
-        ImGui::Text("OSC Out: %s:%d", m_config.osc_send_ip.c_str(), m_config.osc_send_port);
-        ImGui::Text("SC Out: %s:%d", m_config.scsynth_ip.c_str(), m_config.scsynth_port);
+        for (const auto& [name, dest] : m_config.osc_destinations)
+            ImGui::Text("OSC Out %s: %s:%d", name.c_str(), dest.ip.c_str(), dest.port);
         
         ImGui::Separator();
         // Start Camera List (Populated via callback for live status)

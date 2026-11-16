@@ -1,13 +1,17 @@
 
 #pragma once
 
+#include <atomic>
 #include <fstream>
 #include <functional>
 #include <iostream>
 
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 // #include "OdotBundle.hpp"
 #include "MapOSC.hpp"
 
@@ -22,46 +26,38 @@ class cvglUDPServer
 {
 public:
   cvglUDPServer();
-  cvglUDPServer(int receivePort, int sendPort, std::string sendIP);
-
   ~cvglUDPServer();
 
-  void init(int receivePort, int sendPort, std::string sendIP);
+  // Binds the receive socket. Destinations are opened separately, any number of them, before
+  // start().
+  void init(int receivePort);
   void loop();
   void start();
   void close();
 
-  void sendBundle(const MapOSC &b);
-  void sendBundleTo(const MapOSC &b, const std::string &ip, int port);
-  void sendBundleFromListener(const MapOSC &b);
+  /**
+   * Opens a named destination: one persistent socket CONNECTED to ip:port. Worth doing
+   * explicitly: an unconnected sendto() re-resolves the route on every call, which measures
+   * ~110us/send on loopback versus ~10us on a connected socket that is reused. Reuse alone only
+   * gets to ~82us -- both properties are needed. Returns false (and says why) if it could not
+   * be opened. Call before start(); the table is not locked afterwards.
+   */
+  bool openDestination(const std::string &name, const std::string &ip, int port);
+  bool hasDestination(const std::string &name) const;
+  bool destinationAddress(const std::string &name, std::string &ip, int &port) const;
+
+  // Fire-and-forget over the destination's connected socket; a name not open is a no-op.
+  void sendBundleToDestination(const std::string &name, const MapOSC &b);
+  void sendRawBufferToDestination(const std::string &name, const char *data, size_t size);
 
   /**
-   * Sends from the LISTENER socket to an explicit address. Use this for any
-   * message whose reply must come back to us: scsynth replies to the source
-   * address of the request, and the listener socket is the only one we read.
+   * Sends from the LISTENER socket. Use this for any message whose reply must come back to us:
+   * scsynth and sclang reply to the source address of the request, and the listener socket is
+   * the only one we read. The ToDestination form looks the address up by name (no-op if not
+   * open); the To form takes an explicit dotted-quad address.
    */
+  void sendBundleFromListenerToDestination(const std::string &name, const MapOSC &b);
   void sendBundleFromListenerTo(const MapOSC &b, const std::string &ip, int port);
-  void sendRawBuffer(const char *data, size_t size);
-  void sendRawBufferTo(const char *data, size_t size, const std::string &ip, int port);
-
-  /**
-   * Opens a persistent socket CONNECTED to scsynth. Worth doing explicitly:
-   * an unconnected sendto() re-resolves the route on every call, which
-   * measures ~110us/send on loopback versus ~10us on a connected socket that
-   * is reused. Reuse alone only gets to ~82us -- both properties are needed.
-   *
-   * scsynth is a different destination from the general send socket (which is
-   * connected to sclang/Max), so it needs its own.
-   */
-  void openSCSendSocket(const std::string &ip, int port);
-
-  /**
-   * Sends to scsynth over the persistent connected socket. Fire-and-forget
-   * traffic only (/s_new, /n_set, /b_setn). Anything expecting a reply must go
-   * through sendRawBufferFromListenerTo instead -- scsynth replies to the
-   * source address, and the listener socket is the only one we read.
-   */
-  void sendRawBufferToSC(const char *data, size_t size);
   void sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port);
 
   // Called on the listener thread for every bundle received. Set before start().
@@ -72,24 +68,17 @@ public:
 
 private:
   std::function<void(MapOSC &)> m_receive_callback;
-  void openSendSocket();
-  void resizeSendBuffer();
   void openReceiveSocket();
 
-  // Persistent connected socket for scsynth. Kept separate from m_fd, which is
-  // connected to the general destination.
-  int m_sc_fd = -1;
-  std::string m_sc_send_ip = "127.0.0.1";
-  int m_sc_send_port = -1;
-  bool m_warnedSCUnreachable = false;
-  int64_t m_lastSCSendErrorNs = 0;
-
-  struct addrinfo m_send_addr, m_recv_addr;
-
-  int m_fd = -1;
-  int m_send_port = 7777;
-  std::string m_send_ip_addr = "127.0.0.1";
-  size_t m_max_buf_size = 0;
+  struct Destination
+  {
+    int fd = -1;
+    std::string ip;
+    int port = -1;
+    std::atomic<bool> warnedUnreachable{false};
+    std::atomic<int64_t> lastErrorNs{0};
+  };
+  std::map<std::string, std::unique_ptr<Destination>> m_destinations;
 
   int m_recv_fd = -1;
   int m_recv_port = 8888;
@@ -101,5 +90,4 @@ private:
   std::mutex m_mutex;
   // OdotBundle m_state_bundle;
 
-  std::vector<char> m_overflowMessage;
 };

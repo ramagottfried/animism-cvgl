@@ -319,10 +319,10 @@ The main configuration file defines all runtime settings:
 {
   "osc": {
     "receive_port": 8888,
-    "send_port": 57120,
-    "send_ip": "127.0.0.1",
-    "scsynth_ip": "127.0.0.1",
-    "scsynth_port": 9999,
+    "destinations": {
+      "scsynth": { "ip": "127.0.0.1", "port": 9999 },
+      "sclang":  { "ip": "127.0.0.1", "port": 57120 }
+    },
     "voice_group": 1500
   },
   "lua": {
@@ -347,8 +347,9 @@ The main configuration file defines all runtime settings:
 
 **Key sections:**
 - **`osc`**: Network communication settings.
-    - `receive_port`, `send_port`, `send_ip`: the general destination — sclang, or Max. `send_port` must match sclang's `NetAddr.langPort`, which shifts to 57121, 57122… when more than one sclang is running.
-    - `scsynth_ip`, `scsynth_port`: the audio server, a *different* process from the general destination. `-1` disables SuperCollider handling. `/notify` and node/buffer traffic go here; `/getBuffers` goes to sclang.
+    - `receive_port`: where the app listens.
+    - `destinations`: name -> `{ip, port}`, each optional, each one persistent connected socket. A cue's `/<name>/x` is sent to that destination as `/x` (timetag kept) and removed from the bundle; no prefix or an unknown one is warned once and dropped (no default destination). `scsynth` is reserved and keeps the `/sc/` prefix: the audio server, `/notify` and node/buffer traffic. `sclang` is where `/getBuffers` goes (from the listener socket, so the reply reaches `receive_port`); its port must match sclang's `NetAddr.langPort`, which shifts to 57121, 57122… when more than one sclang is running. The old `send_ip`/`send_port`/`scsynth_*`/`sc_*` keys are an error. Design: `docs/osc-routing-plan.md`.
+    - `status`: list of destination names for the `/anim/*` status messages (parsed and validated; nothing sends yet, `docs/app-status-protocol.md`).
     - `voice_group`: node ID of the group dynamic voices are spawned into and the only group the app clears (default 1500). Must match the group the SC boot script creates, and must not collide with a synth node ID.
 - **`lua`**:
     - `package_paths`: List of paths to search for Lua modules (replaces standard `package.path`).
@@ -687,7 +688,7 @@ assumptions measured in `tests/sc/`.
 Things that cost real debugging time. Each one produced silence or wrong sound with no error, which
 is why they are written down rather than left to be rediscovered.
 
-**`osc.send_port` must match `NetAddr.langPort`, and langPort moves.** sclang takes the next free
+**`osc.destinations.sclang.port` must match `NetAddr.langPort`, and langPort moves.** sclang takes the next free
 port from 57120, so a second instance — the VS Code extension running alongside the IDE, say — lands
 on 57121 and a third on 57122. `config.json` hardcodes one number, so with several instances running
 the app can be talking to a *different* sclang than the one you are typing into. `/getBuffers` goes
@@ -961,7 +962,7 @@ Move these parameters to be instance-specific within `cvglVideoPlayer`.
 
 ### b. Learn sclang's port instead of hardcoding it
 
-**Problem.** `osc.send_port` must match `NetAddr.langPort`, which is not stable: sclang binds the
+**Problem.** `osc.destinations.sclang.port` must match `NetAddr.langPort`, which is not stable: sclang binds the
 first free UDP port from 57120 up, so the IDE takes 57120 and every VS Code window with the
 SuperCollider extension shifts the next instance along. Which sclang owns the running server then
 depends on the order things were opened in, and pointing at the wrong one fails as *silence* —
@@ -978,7 +979,7 @@ whichever editor window's sclang happens to be authoritative.
 
 Cheap, because `cvglUDPServer::sendBundleFromListenerTo(bundle, ip, port)` already exists — no socket
 reopening and no threading changes. The general send socket stays pointed wherever `config.json`
-says; only the sclang-directed message uses the learned address, with `osc.send_port` as the
+says; only the sclang-directed message uses the learned address, with `osc.destinations.sclang.port` as the
 fallback for the case where the app starts before the server. `processInputBundle` already has a
 commented-out block reaching for this.
 
@@ -991,7 +992,7 @@ no client left to change them. For a slow texture that may survive the ~20s of a
 anything rhythmic it will not, and it will still be sounding when the relaunched app starts spawning
 over the top of it.
 
-**Sketch.** A heartbeat rather than a restructuring. The app sends `/heartbeat` to `osc.send_port`
+**Sketch.** A heartbeat rather than a restructuring. The app sends `/heartbeat` to `osc.destinations.sclang.port`
 about once a second; a `SkipJack` in the boot script watches for it and, after ~2s of silence, fades
 the voice group out over a second and `/g_freeAll`s it. A crash then degrades to silence instead of
 a stuck drone.

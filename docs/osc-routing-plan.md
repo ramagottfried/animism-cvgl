@@ -7,34 +7,81 @@ listener loop, on 2026-08-08. Nothing here is currently breaking the show; this 
 Everything below was confirmed by reading the code, not by running the app. Where a claim is a
 hypothesis rather than something the source states outright, it says so.
 
-## Context: three destinations, two sockets, one listener
+## Context: named destinations, one listener
 
-- **General destination** (`osc.send_ip` / `send_port`) — sclang, or Max. Persistent *connected*
-  socket `m_fd`, opened in `openSendSocket()`.
-- **scsynth** (`osc.scsynth_ip` / `scsynth_port`, `-1` = disabled) — its own persistent connected
-  socket `m_sc_fd`, because it carries the bulk of the traffic and re-resolving the route per send
-  measured ~110µs vs ~10µs (`cvglUDPServer.hpp:46-55`).
+*(As of 2026-11-16; the sections below describing the old keys and sockets are the study that led
+here.)*
+
+- **Named destinations** (`osc.destinations`) — each one persistent *connected* socket, opened at
+  startup; `scsynth` (bulk traffic: re-resolving the route per send measured ~110µs vs ~10µs) and
+  `sclang` are the two the app itself uses.
 - **The listener socket** `m_recv_fd` — doubles as a *sender* for anything whose reply must come
   back to us, since scsynth replies to the source address and this is the only socket we read.
   `/notify` and `/getBuffers` go out this way.
 
-Only `proj/sc-dev` sets `scsynth_port`; every other project leaves it at the `-1` default
-(`include/AppConfig.hpp:14`), which is why several items below are latent rather than active.
+Only `proj/sc-dev`, `sc-basic`, `svg-score-player` and `basic-test` configure `scsynth`, which is
+why several items below are latent rather than active.
 
 ## Order of work
 
 | | item | status |
 |---|---|---|
-| 1 | Dropped general-destination messages when scsynth is configured | **Warned since 2026-11-15**; routing deferred until a consumer exists — see note |
-| 2 | `/sclang/` rewrite only happens when scsynth is configured | Study |
-| 3 | `/sclang/` keys copied but not erased | Blocks item 1 |
+| 1 | Dropped general-destination messages when scsynth is configured | **Agreed 2026-11-16: named destinations**, see below |
+| 2 | `/sclang/` rewrite only happens when scsynth is configured | Fixed by named destinations |
+| 3 | `/sclang/` keys copied but not erased | Fixed by named destinations |
 | 4 | `recvfrom` result stored in `size_t` | Small fix, worth doing |
 | 5 | Receive loop gated on the *send* socket's buffer size | Study |
 | 6 | `processSCMessages` early-returns before removing keys | Small fix |
 | 7 | Misleading `/error` on any general-destination send failure | Small fix |
 | 8 | Assorted minor | Housekeeping |
+| 9 | OSC `/cue` has no range check; a bad value leaves no cue loaded | Logged 2026-11-16, small fix |
 
 ---
+
+## Agreed 2026-11-16: named destinations
+
+Taken off hold for this part only (items 1-3); items 4-9 stay on hold. The consumer that made
+it concrete is the `/anim/*` status protocol (`docs/app-status-protocol.md`): the app now sends
+to the inspector console as well as to sclang and scsynth.
+
+```json
+"osc": {
+  "receive_port": 8888,
+  "destinations": {
+    "scsynth": { "ip": "127.0.0.1", "port": 9999 },
+    "sclang":  { "ip": "127.0.0.1", "port": 57200 },
+    "console": { "ip": "127.0.0.1", "port": 7773 }
+  },
+  "status": [ "console" ],
+  "voice_group": 1500
+}
+```
+
+- **Every destination is optional and named.** Each gets one persistent connected socket,
+  opened at startup (the reason scsynth already has its own, `cvglUDPServer.hpp:46-55`, now
+  applies to all). `ip` must be a dotted quad or a resolvable host; `port` an int.
+- **Routing a cue's output:** an address `/<name>/x` whose `<name>` is a configured destination
+  goes to that destination as `/x`, with the bundle's timetag, and is **removed** from the bundle.
+  This happens whether or not scsynth is configured (items 2 and 3).
+- **`scsynth` is reserved and keeps the `/sc/` prefix** (the one exception to prefix = name):
+  `/sc/*` goes through `processSCMessages` exactly as now (sort by `/sc/NNNNN/`, `/sc/sc_timetag`,
+  one raw bundle). No Lua change. No `scsynth` destination = `/sc/*` is warned and dropped like
+  any other unrouted address.
+- **`sclang` is the destination the boot handshake uses:** `/getBuffers` is sent to it from the
+  listener socket so sclang replies to `receive_port`, as now. `/notify` and the other scsynth
+  queries likewise go to `scsynth` from the listener socket.
+- **No prefix, or an unknown one: warn and drop**, one yellow `[osc]` line per address
+  (`warnUnroutedOnce`), except engine parameters `setMainParams` consumed (`handledLocally`).
+  There is no default destination. A cue that wants sclang writes `/sclang/x`.
+- **One prefix, one destination.** No message is sent to several destinations; `status` is the
+  only fan-out, and it is not cue output.
+- **`status`:** a list of destination names that receive the app's `/anim/*` status messages.
+  Absent or `[]` = no status sent. A name not in `destinations` is a config error.
+- **The old keys are errors**, each naming its replacement: `send_ip`/`send_port` ->
+  `destinations.sclang`, `scsynth_ip`/`scsynth_port`/`sc_ip`/`sc_port` ->
+  `destinations.scsynth`. The app exits with the message rather than run with a silently
+  different routing. Every `config.json` in the repo is migrated in the same change.
+- `voice_group` and `receive_port` are unchanged.
 
 ## 1. Non-`/sc/`, non-`/sclang/` messages are dropped when scsynth is configured
 
@@ -177,6 +224,19 @@ including the ICMP alternating-failure subtlety, and is the model to copy.
   `m_show_runner`, `m_gui`, `m_sc_manager`. Safe today only because `main` always calls `app.stop()`
   (`cvgl_lua_main.cpp:49`) and the one early `return -1` happens before `cvglUDPServer::start()`. A
   `close()` at the top of the derived destructor makes that structural rather than incidental.
+
+## 9. OSC `/cue` has no range check
+
+Logged 2026-11-16 from the OSC audit for `docs/app-status-protocol.md`; not scheduled.
+`CueRunner::oscToLua` (`src/lua/CueRunner.cpp:417-424`) calls `getInt()` on `/cue`'s first
+argument and `enterCue`s anything that differs from the current cue. A float is truncated; a
+string or missing argument reads as 0 (`OSCAtomVector::get` returns `T{}`). For 0 or a number
+with no cue, `loadCue` has already called the old cue's `close()` and dropped its three function
+refs (`:572-590`) before `CueManager:load_cue` returns nil, so `m_currentCueNumber` points at
+nothing and no `update()` runs until a valid `/cue` arrives. Keyboard (`:203`) and MIDI (`:398`)
+reject `< 1`; OSC does not, and none of the three checks the upper bound. Fix: on the OSC path,
+ignore a non-int argument and a number outside the loaded cue list, with one warning line.
+Matters once more than one app can send `/cue` (the `/anim` listeners).
 
 ## Not a defect: startup `/getBuffers` count
 

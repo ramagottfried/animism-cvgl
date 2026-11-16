@@ -175,8 +175,8 @@ private:
 
   cvglUDPServer *m_udp = nullptr;
 
-  // scsynth's own address. Distinct from the UDP server's general destination,
-  // which is sclang -- /notify must reach scsynth, /getBuffers must reach sclang.
+  // scsynth's own address (the "scsynth" destination). /notify must reach scsynth, /getBuffers
+  // goes to the "sclang" destination.
   std::string m_sc_ip = "127.0.0.1";
   int m_sc_port = -1;
 

@@ -6,6 +6,99 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
+// The osc section. Prints a FATAL line naming the fix and returns false on anything wrong:
+// the app must not run with routing different from what the file says.
+bool ConfigLoader::parseOsc(const json& osc, AppConfig& out) {
+    if (!osc.is_object()) {
+        std::cerr << "FATAL: \"osc\" must be an object" << std::endl;
+        return false;
+    }
+
+    // Replaced keys are errors, not fallbacks (docs/osc-routing-plan.md).
+    static const std::pair<const char*, const char*> oldKeys[] = {
+        {"send_ip", "destinations.sclang"},   {"send_port", "destinations.sclang"},
+        {"scsynth_ip", "destinations.scsynth"}, {"scsynth_port", "destinations.scsynth"},
+        {"sc_ip", "destinations.scsynth"},    {"sc_port", "destinations.scsynth"},
+    };
+    bool bad = false;
+    for (const auto& [key, replacement] : oldKeys) {
+        if (osc.contains(key)) {
+            std::cerr << "FATAL: osc." << key << " is no longer supported; use osc." << replacement
+                      << " ({\"ip\": ..., \"port\": ...}) instead" << std::endl;
+            bad = true;
+        }
+    }
+    if (bad) return false;
+
+    out.osc_receive_port = osc.value("receive_port", 8888);
+
+    if (osc.contains("destinations")) {
+        const json& dests = osc["destinations"];
+        if (!dests.is_object()) {
+            std::cerr << "FATAL: osc.destinations must be an object of name -> {ip, port}" << std::endl;
+            return false;
+        }
+        for (const auto& [name, d] : dests.items()) {
+            if (!d.is_object()) {
+                std::cerr << "FATAL: osc.destinations." << name << " must be an object {ip, port}" << std::endl;
+                return false;
+            }
+            // "/sc/" always means scsynth, and a name is matched as one address segment.
+            if (name.empty() || name == "sc" || name.find('/') != std::string::npos) {
+                std::cerr << "FATAL: osc.destinations." << name
+                          << ": a destination name must be one non-empty address segment, not \"sc\" "
+                             "(/sc/ is scsynth's prefix; name that destination \"scsynth\")" << std::endl;
+                return false;
+            }
+            AppConfig::OscDestination dest;
+            if (d.contains("ip")) {
+                if (!d["ip"].is_string() || d["ip"].get<std::string>().empty()) {
+                    std::cerr << "FATAL: osc.destinations." << name << ".ip must be a non-empty string" << std::endl;
+                    return false;
+                }
+                dest.ip = d["ip"].get<std::string>();
+            }
+            if (!d.contains("port") || !d["port"].is_number_integer() || d["port"].get<int>() <= 0 ||
+                d["port"].get<int>() > 65535) {
+                std::cerr << "FATAL: osc.destinations." << name << ".port must be an integer 1-65535" << std::endl;
+                return false;
+            }
+            dest.port = d["port"].get<int>();
+            out.osc_destinations[name] = dest;
+        }
+    }
+
+    if (osc.contains("status")) {
+        const json& st = osc["status"];
+        if (!st.is_array()) {
+            std::cerr << "FATAL: osc.status must be a list of destination names" << std::endl;
+            return false;
+        }
+        for (const auto& el : st) {
+            if (!el.is_string()) {
+                std::cerr << "FATAL: osc.status must contain only destination names (strings)" << std::endl;
+                return false;
+            }
+            const std::string name = el.get<std::string>();
+            if (!out.osc_destinations.count(name)) {
+                std::cerr << "FATAL: osc.status names \"" << name
+                          << "\", which is not in osc.destinations" << std::endl;
+                return false;
+            }
+            out.osc_status.push_back(name);
+        }
+    }
+
+    // Deliberately still read, and deliberately no longer written in any
+    // shipped config: the SC boot script assigns this ID (~groups pins
+    // \source) and sends the clearable list with /sc/reset, which corrects
+    // whatever we started with. Mirroring it here made it a number that had
+    // to match on both sides. Kept as the value used before that message
+    // arrives, and as an override for a server booted without a script.
+    out.sc_voice_group = osc.value("voice_group", 1500);
+    return true;
+}
+
 bool ConfigLoader::load(const std::string& configPath, const std::string& projectRoot, AppConfig& outConfig) {
     std::ifstream f(configPath);
     if (!f.is_open()) {
@@ -23,19 +116,12 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
 
     // OSC
     if (config.contains("osc")) {
-        outConfig.osc_receive_port = config["osc"].value("receive_port", 8888);
-        outConfig.osc_send_port = config["osc"].value("send_port", 9999);
-        outConfig.osc_send_ip = config["osc"].value("send_ip", "127.0.0.1");
-        // Special port for scsynth, with backward compatibility for "sc_port"
-        outConfig.scsynth_port = config["osc"].value("scsynth_port", config["osc"].value("sc_port", -1));
-        outConfig.scsynth_ip = config["osc"].value("scsynth_ip", config["osc"].value("sc_ip", "127.0.0.1"));
-        // Deliberately still read, and deliberately no longer written in any
-        // shipped config: the SC boot script assigns this ID (~groups pins
-        // \source) and sends the clearable list with /sc/reset, which corrects
-        // whatever we started with. Mirroring it here made it a number that had
-        // to match on both sides. Kept as the value used before that message
-        // arrives, and as an override for a server booted without a script.
-        outConfig.sc_voice_group = config["osc"].value("voice_group", 1500);
+        try {
+            if (!parseOsc(config["osc"], outConfig)) return false;
+        } catch (json::exception& e) {
+            std::cerr << "FATAL: bad \"osc\" section in " << configPath << ": " << e.what() << std::endl;
+            return false;
+        }
     }
 
     // Lua

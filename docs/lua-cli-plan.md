@@ -43,8 +43,9 @@ warning: no timer means nothing ticks except OSC/MIDI input.
 - **receive:** `processInputBundle` → `stripSCInternalMessages` (return if false) →
   `oscToLua`. No `setMainParams` and no GUI log.
 - **send:** same routing as `cvgl_lua_MainProcess::sendOSCBundle` minus `setMainParams`:
-  `/sc/...` → `processSCMessages` → `sendRawBufferToSC`; `/sclang/...` re-addressed to the
-  general destination; with `scsynth_port <= 0`, everything to the general destination.
+  `/sc/...` → `processSCMessages` → the `scsynth` destination; `/<name>/...` to that named
+  destination with the prefix stripped; anything else warned and dropped (named destinations,
+  `docs/osc-routing-plan.md`).
 
 ### REPL (main thread, stdin)
 

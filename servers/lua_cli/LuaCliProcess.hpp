@@ -34,6 +34,5 @@ private:
 
   SuperColliderManager m_sc_manager;
   std::unique_ptr<CueRunner> m_show_runner;
-  int m_scsynth_port = 0;
   bool m_stopped = false;
 };

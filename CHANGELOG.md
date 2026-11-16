@@ -6,6 +6,17 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-16 — named OSC destinations; `send_*`/`scsynth_*` config keys removed
+
+`osc.destinations` maps a name to `{ip, port}`; each is one persistent socket. A cue's `/<name>/x`
+goes to that destination as `/x` (with the bundle's timetag) and is removed from the bundle, whether
+or not scsynth is configured. `scsynth` is reserved and keeps `/sc/`; `sclang` is where
+`/getBuffers` goes. No prefix, or an unknown one, is warned once and dropped: there is no default
+destination, so a cue that wanted sclang writes `/sclang/x`. `osc.status` (destination names) is
+parsed and validated, and nothing sends status yet. `send_ip`, `send_port`, `scsynth_ip`,
+`scsynth_port`, `sc_ip`, `sc_port` are now a startup error naming the replacement; every shipped
+config is migrated. Design: `docs/osc-routing-plan.md`.
+
 ## 2026-11-16 — `m_osc_lock` removed from `lua_core` and `lua_cli`
 
 The apps' `m_osc_lock` (around `receivedBundle` and the frame's Lua tick) duplicated

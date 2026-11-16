@@ -1,6 +1,7 @@
 #include "json.hpp"
 #include <cassert> // For assertions
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -14,7 +15,9 @@ using json = nlohmann::json;
 
 // Include the Lua and FFI components
 #include "CueRunner.h"
+#include "ConfigLoader.hpp"
 #include "MapOSC.hpp"
+#include "OscRouting.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglHelperFunctions.hpp"
@@ -1213,6 +1216,162 @@ bool test_manual_bundle_construction()
   return success;
 }
 
+// --- Named OSC destinations (docs/osc-routing-plan.md) ---
+
+static bool test_osc_routing()
+{
+  std::cout << "\n--- Testing OSC routing to named destinations ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  auto has = [](std::initializer_list<const char *> names)
+  {
+    std::vector<std::string> v(names.begin(), names.end());
+    return [v](const std::string &n) { return std::find(v.begin(), v.end(), n) != v.end(); };
+  };
+  auto find = [](osc_routing::Result &r, const std::string &name) -> MapOSC *
+  {
+    auto it = r.perDestination.find(name);
+    return it == r.perDestination.end() ? nullptr : &it->second;
+  };
+
+  // Both configured: sclang and max routed and removed, /sc/ left for processSCMessages.
+  {
+    MapOSC b;
+    b.setTimetag(12345);
+    b.addMessage("/sclang/vca/gain", 0.5f);
+    b.addMessage("/sclang/filter/cutoff", 800.f);
+    b.addMessage("/max/hello", 1);
+    b.addMessage("/sc/00100/s_new", 1);
+    b.addMessage("/bare", 1);
+    b.addMessage("/nope/x", 1);
+    b.addMessage("/hull/color", 1);
+    auto r = osc_routing::routeCueOutput(b, has({"scsynth", "sclang", "max"}),
+                                         [](const std::string &a) { return a == "/hull/color"; });
+    check(r.perDestination.size() == 2, "two destinations receive messages");
+    MapOSC *sc = find(r, "sclang");
+    check(sc && sc->getMap().count("/vca/gain") && sc->getMap().count("/filter/cutoff") &&
+              sc->getMap().size() == 2,
+          "sclang gets /vca/gain and /filter/cutoff, prefix stripped");
+    check(sc && sc->getTimetag() == 12345, "sclang bundle keeps the timetag");
+    MapOSC *mx = find(r, "max");
+    check(mx && mx->getMap().count("/hello") && mx->getTimetag() == 12345, "max gets /hello");
+    check(!find(r, "scsynth"), "scsynth never gets a per-destination bundle");
+    check(!b.getMap().count("/sclang/vca/gain") && !b.getMap().count("/max/hello"),
+          "routed messages are removed from the bundle");
+    check(b.getMap().count("/sc/00100/s_new") == 1, "/sc/ stays for processSCMessages");
+    check(r.unrouted.size() == 2 && r.unrouted[0] == "/bare" && r.unrouted[1] == "/nope/x",
+          "no prefix and unknown prefix are unrouted; engine parameter is not");
+  }
+
+  // No scsynth: /sc/ is unrouted; /sclang/ routes exactly the same.
+  {
+    MapOSC b;
+    b.addMessage("/sclang/x", 1);
+    b.addMessage("/sc/00100/s_new", 1);
+    auto r = osc_routing::routeCueOutput(b, has({"sclang"}));
+    check(find(r, "sclang") && find(r, "sclang")->getMap().count("/x"), "sclang routes without scsynth");
+    check(r.unrouted.size() == 1 && r.unrouted[0] == "/sc/00100/s_new", "/sc/ without scsynth is unrouted");
+  }
+
+  // Nothing configured: everything unrouted, bundle untouched, no default destination.
+  {
+    MapOSC b;
+    b.addMessage("/sclang/x", 1);
+    b.addMessage("/y", 1);
+    auto r = osc_routing::routeCueOutput(b, has({}));
+    check(r.perDestination.empty() && r.unrouted.size() == 2 && b.getMap().size() == 2,
+          "no destinations: nothing sent, everything reported");
+  }
+
+  // Edge addresses: "/sclang" alone and "/sclang/" have no remainder to send.
+  {
+    MapOSC b;
+    b.addMessage("/sclang", 1);
+    b.addMessage("/scsynth/x", 1);
+    auto r = osc_routing::routeCueOutput(b, has({"scsynth", "sclang"}));
+    check(r.perDestination.empty() && r.unrouted.size() == 2,
+          "/sclang alone and /scsynth/x (reserved name, prefix is /sc/) are unrouted");
+  }
+
+  std::cout << (ok ? "OK: OSC routing." : "OSC routing FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_osc_config()
+{
+  std::cout << "\n--- Testing osc config parsing ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  // Parse a config whose "osc" section is `oscJson`; the FATAL line the loader prints for a
+  // bad one is expected output here.
+  auto load = [&](const std::string &oscJson, AppConfig &out)
+  {
+    const std::string path = (std::filesystem::temp_directory_path() / "cvgl_test_osc_config.json").string();
+    std::ofstream(path) << "{\"osc\": " << oscJson << "}";
+    return ConfigLoader::load(path, "", out);
+  };
+
+  {
+    AppConfig c;
+    check(load(R"({"receive_port": 8000, "voice_group": 1600, "destinations": {
+        "scsynth": {"ip": "10.0.0.2", "port": 9999}, "sclang": {"port": 57200}},
+        "status": ["sclang"]})",
+               c),
+          "valid config loads");
+    check(c.osc_receive_port == 8000 && c.sc_voice_group == 1600, "receive_port, voice_group");
+    check(c.osc_destinations.size() == 2, "two destinations");
+    check(c.osc_destinations["scsynth"].ip == "10.0.0.2" && c.osc_destinations["scsynth"].port == 9999,
+          "scsynth ip and port");
+    check(c.osc_destinations["sclang"].ip == "127.0.0.1" && c.osc_destinations["sclang"].port == 57200,
+          "ip defaults to 127.0.0.1");
+    check(c.osc_status.size() == 1 && c.osc_status[0] == "sclang", "status stored");
+  }
+  {
+    AppConfig c;
+    check(load("{}", c) && c.osc_destinations.empty() && c.osc_status.empty(),
+          "no destinations is valid");
+  }
+  for (const char *old : {"\"send_ip\": \"127.0.0.1\"", "\"send_port\": 1", "\"scsynth_ip\": \"x\"",
+                          "\"scsynth_port\": 1", "\"sc_ip\": \"x\"", "\"sc_port\": 1"})
+  {
+    AppConfig c;
+    check(!load(std::string("{") + old + "}", c), (std::string("old key rejected: ") + old).c_str());
+  }
+  {
+    AppConfig c;
+    check(!load(R"({"destinations": {"sclang": {"port": 1}}, "status": ["console"]})", c),
+          "status naming an unknown destination is an error");
+  }
+  {
+    AppConfig c;
+    check(!load(R"({"destinations": {"sclang": {"port": "x"}}})", c), "non-int port is an error");
+    check(!load(R"({"destinations": {"sclang": {"ip": 5, "port": 1}}})", c), "non-string ip is an error");
+    check(!load(R"({"destinations": [1]})", c), "destinations must be an object");
+    check(!load(R"({"destinations": {"sclang": {}}})", c), "missing port is an error");
+    check(!load(R"({"status": "sclang"})", c), "status must be a list");
+    check(!load(R"({"destinations": {"sc": {"port": 1}}})", c), "\"sc\" is not a destination name");
+    check(!load(R"({"destinations": {"a/b": {"port": 1}}})", c), "a name is one address segment");
+  }
+
+  std::cout << (ok ? "OK: osc config." : "osc config FAILED.") << std::endl;
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -1235,6 +1394,8 @@ int main()
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
   all_tests_passed &= test_midi_parser();                // Verify per-device MIDI parsing, 14-bit CC
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
+  all_tests_passed &= test_osc_routing();                // Named destinations: routing
+  all_tests_passed &= test_osc_config();                 // Named destinations: config
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

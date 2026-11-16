@@ -46,7 +46,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     return false;
   }
 
-  m_scsynth_port = appConfig.scsynth_port;
   m_shader_dir_path = appConfig.shader_dir_path;
 
   // The order of these steps matters; each one says what it needs from the ones before it.
@@ -545,7 +544,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
   // We assume setMainParams is internally thread-safe or its effects are non-critical.
   setMainParams(bundle);
 
-  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, m_scsynth_port,
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle,
                          [this](const std::string &addr)
                          { return m_params.handlers(addr) != nullptr; });
 }

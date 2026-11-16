@@ -123,7 +123,6 @@ private:
 
   // --- Core Components ---
   std::unique_ptr<CueRunner> m_show_runner;
-  int m_scsynth_port = -1;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglScene> m_scene;
 

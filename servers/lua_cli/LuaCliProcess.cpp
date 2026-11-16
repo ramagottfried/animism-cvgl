@@ -56,8 +56,6 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
   if (!ConfigLoader::load(configPath, projectRoot, appConfig))
     return false;
 
-  m_scsynth_port = appConfig.scsynth_port;
-
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
 
@@ -91,7 +89,7 @@ void LuaCliProcess::receivedBundle(MapOSC &b)
 
 void LuaCliProcess::sendOSCBundle(MapOSC &bundle)
 {
-  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, m_scsynth_port);
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle);
 }
 
 static void goToCue(CueRunner &runner, int cue)

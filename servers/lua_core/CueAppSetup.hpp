@@ -27,8 +27,7 @@ struct ProjectPaths
 // project root). With no argument: config.json in the working directory.
 ProjectPaths projectPathsFromArgs(int argc, char *argv[]);
 
-// Binds the receive socket and opens both send sockets: the general destination (sclang) and
-// scsynth. Does not start the receive loop; the app sets the receive callback and calls
+// Binds the receive socket and opens one send socket per `osc.destinations` entry. Does not start the receive loop; the app sets the receive callback and calls
 // start() when it is ready to handle a bundle.
 void openSockets(cvglUDPServer &udp, const AppConfig &config);
 
@@ -53,12 +52,12 @@ std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppCo
 // can store the runner first: a cue's init() output goes through `sender` straight away.
 void startDefaultCue(CueRunner &runner, const AppConfig &config);
 
-// Sends a cue's output. With a scsynth port configured, the /sc/ messages go to scsynth
-// (removed from `bundle` on the way) and the /sclang/ messages go to the general destination
-// with that prefix stripped; anything else is not sent, and is reported once per address unless
-// `handledLocally` says the app itself consumed it (an engine parameter). With no scsynth port,
-// the whole bundle goes to the general destination.
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort,
+// Sends a cue's output (docs/osc-routing-plan.md, osc_routing::routeCueOutput): "/<name>/x" for
+// a configured destination goes there as "/x" with the bundle's timetag; "/sc/*" goes to the
+// "scsynth" destination through processSCMessages; anything else is not sent, and is reported
+// once per address unless `handledLocally` says the app itself consumed it (an engine
+// parameter). There is no default destination.
+void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle,
                    const std::function<bool(const std::string &)> &handledLocally = {});
 
 } // namespace cue_app

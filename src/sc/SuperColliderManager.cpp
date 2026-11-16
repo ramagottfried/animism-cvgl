@@ -36,10 +36,8 @@ void SuperColliderManager::init()
   if (!m_udp)
     return;
 
-  // These two go to DIFFERENT processes and used to be sent as one bundle to
-  // the UDP server's general destination -- which is sclang. /getBuffers is
-  // handled there, but /notify has to reach scsynth, so registration silently
-  // never happened and /n_end never arrived.
+  // These two go to DIFFERENT processes: /getBuffers to the "sclang" destination (no-op if none
+  // is configured), /notify to scsynth.
   //
   // /notify must also be sent FROM THE LISTENER SOCKET: scsynth registers the
   // source address of the request and sends notifications back to it, and the
@@ -47,7 +45,7 @@ void SuperColliderManager::init()
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/getBuffers", 1);
-  m_udp->sendBundleFromListener(bundle);
+  m_udp->sendBundleFromListenerToDestination("sclang", bundle);
 
   // Registration is left to reset(), which the host calls immediately after
   // this and which must register anyway (it is also the /sc/reset path, where
@@ -394,7 +392,8 @@ bool SuperColliderManager::readyForFirstCueInit()
   if (pending == 0)
     return true;
 
-  bool ready = m_sc_port <= 0; // no server configured: nothing to wait for
+  // no server or no sclang configured: nothing will answer /getBuffers, nothing to wait for
+  bool ready = m_sc_port <= 0 || (m_udp && !m_udp->hasDestination("sclang"));
   if (!ready)
   {
     std::lock_guard<std::mutex> lock(managerMutex);
@@ -474,7 +473,7 @@ void SuperColliderManager::requestBufferMapIfUnmapped()
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/getBuffers", 1);
-  m_udp->sendBundleFromListener(bundle);
+  m_udp->sendBundleFromListenerToDestination("sclang", bundle);
 }
 
 void SuperColliderManager::configurePool(int size)
@@ -562,7 +561,7 @@ std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std
       std::cerr << "\033[1;33m[SuperColliderManager] Chain bus pool not configured -- chains are "
                    "being skipped. It arrives with /sc/reset at server boot, and again in answer "
                    "to /getBuffers. If this never clears, check that the boot script sets "
-                   "~chainBusPool from packChainBusPool, and that osc.send_port matches sclang's "
+                   "~chainBusPool from packChainBusPool, and that osc.destinations.sclang.port matches sclang's "
                    "NetAddr.langPort.\033[0m"
                 << std::endl;
     }
@@ -662,7 +661,7 @@ std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::
       std::cerr << "\033[1;33m[SuperColliderManager] Envelope buffer pool not mapped yet -- "
                    "spawns that need buffers are being skipped. Re-requesting /getBuffers from "
                    "sclang every "
-                   "2s; if this never clears, check that osc.send_port matches sclang's "
+                   "2s; if this never clears, check that osc.destinations.sclang.port matches sclang's "
                    "NetAddr.langPort.\033[0m"
                 << std::endl;
     }

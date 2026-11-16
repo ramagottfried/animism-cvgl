@@ -1,10 +1,10 @@
 {
   "osc": {
     "receive_port": 8888,
-    "send_ip": "127.0.0.1",
-    "send_port": 57200, 
-    "scsynth_ip": "127.0.0.1",
-    "scsynth_port": 9999
+    "destinations": {
+      "scsynth": { "ip": "127.0.0.1", "port": 9999 },
+      "sclang":  { "ip": "127.0.0.1", "port": 57200 }
+    }
   },
   "lua": {
     "package_paths": [

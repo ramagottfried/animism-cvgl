@@ -1,5 +1,6 @@
 #pragma once
 #include "json.hpp"
+#include <map>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -9,10 +10,19 @@
 struct AppConfig {
     // OSC Settings
     int osc_receive_port = 8888;
-    int osc_send_port = 9999; // General purpose OSC send port (e.g., sclang, Max/MSP)
-    std::string osc_send_ip = "127.0.0.1";
-    int scsynth_port = -1;    // Special purpose port for scsynth, -1 means disabled
-    std::string scsynth_ip = "127.0.0.1";
+
+    // Named send destinations (docs/osc-routing-plan.md). Each is one persistent connected
+    // socket. "scsynth" is reserved (cue output /sc/*, /notify); "sclang" is where /getBuffers
+    // goes. Any destination may be absent; there is no default.
+    struct OscDestination {
+        std::string ip = "127.0.0.1";
+        int port = -1;
+    };
+    std::map<std::string, OscDestination> osc_destinations;
+
+    // Names of destinations that receive the app's /anim/* status messages. Validated against
+    // osc_destinations at load; nothing sends status yet (docs/app-status-protocol.md).
+    std::vector<std::string> osc_status;
 
     // Node ID of the group every dynamic voice is spawned into, and the only
     // group the app is allowed to clear at startup. Must not collide with a

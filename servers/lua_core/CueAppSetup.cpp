@@ -2,6 +2,8 @@
 
 #include "CueAppSetup.hpp"
 
+#include "OscRouting.hpp"
+
 #include <filesystem>
 #include <iostream>
 #include <mutex>
@@ -38,19 +40,22 @@ ProjectPaths projectPathsFromArgs(int argc, char *argv[])
 
 void openSockets(cvglUDPServer &udp, const AppConfig &config)
 {
-  udp.init(config.osc_receive_port, config.osc_send_port, config.osc_send_ip);
+  udp.init(config.osc_receive_port);
 
-  // scsynth carries the bulk of the traffic, so it gets its own persistent connected socket
-  // rather than one built per message.
-  udp.openSCSendSocket(config.scsynth_ip, config.scsynth_port);
+  // One persistent connected socket per destination; scsynth carries the bulk of the traffic,
+  // which is why none is built per message.
+  for (const auto &[name, dest] : config.osc_destinations)
+    udp.openDestination(name, dest.ip, dest.port);
 }
 
 void connectSuperCollider(SuperColliderManager &sc, cvglUDPServer &udp, const AppConfig &config)
 {
-  // setSCAddress must come first: /notify is addressed to scsynth, which is a different
-  // process from the UDP server's general destination (sclang).
+  // setSCAddress must come first: /notify is addressed to scsynth, a different process from
+  // sclang, which /getBuffers goes to.
   sc.setUDP(&udp);
-  sc.setSCAddress(config.scsynth_ip, config.scsynth_port);
+  auto scsynth = config.osc_destinations.find("scsynth");
+  if (scsynth != config.osc_destinations.end())
+    sc.setSCAddress(scsynth->second.ip, scsynth->second.port);
   sc.setVoiceGroup(config.sc_voice_group);
   sc.init();
 
@@ -108,42 +113,33 @@ static void warnUnroutedOnce(const std::string &addr)
       return;
   }
   std::cerr << "\033[1;33m[osc] " << addr
-            << " has no destination: not /sc/, not /sclang/, not an engine parameter. Dropped "
-               "(reported once per address).\033[0m"
+            << " has no destination: no configured /<destination>/ prefix, not /sc/ with a "
+               "scsynth destination, not an engine parameter. Dropped (reported once per "
+               "address).\033[0m"
             << std::endl;
 }
 
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle, int scsynthPort,
+void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle,
                    const std::function<bool(const std::string &)> &handledLocally)
 {
   if (bundle.getMap().empty())
     return;
 
-  if (scsynthPort <= 0)
-  {
-    udp.sendBundle(bundle);
-    return;
-  }
+  auto routed = osc_routing::routeCueOutput(
+      bundle, [&udp](const std::string &name) { return udp.hasDestination(name); }, handledLocally);
+
+  for (const auto &addr : routed.unrouted)
+    warnUnroutedOnce(addr);
+
+  for (const auto &[name, b] : routed.perDestination)
+    udp.sendBundleToDestination(name, b);
 
   // processSCMessages removes the /sc/ messages from the bundle.
-  std::vector<char> scsynth_buffer;
-  if (sc.processSCMessages(bundle, scsynth_buffer) > 0)
-    udp.sendRawBufferToSC(scsynth_buffer.data(), scsynth_buffer.size());
-
-  const std::string prefix = "/sclang";
-  MapOSC sclang_bundle;
-  for (const auto &[addr, val] : bundle.getMap())
+  if (udp.hasDestination("scsynth"))
   {
-    if (addr.rfind(prefix + "/", 0) == 0)
-      sclang_bundle[addr.substr(prefix.size())] = val;
-    else if (addr.rfind("/sc/", 0) != 0 && !(handledLocally && handledLocally(addr)))
-      warnUnroutedOnce(addr);
-  }
-
-  if (!sclang_bundle.getMap().empty())
-  {
-    sclang_bundle.setTimetag(bundle.getTimetag());
-    udp.sendBundle(sclang_bundle);
+    std::vector<char> scsynth_buffer;
+    if (sc.processSCMessages(bundle, scsynth_buffer) > 0)
+      udp.sendRawBufferToDestination("scsynth", scsynth_buffer.data(), scsynth_buffer.size());
   }
 }
 
