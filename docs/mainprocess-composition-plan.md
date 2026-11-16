@@ -107,6 +107,18 @@ void setReceiveCallback(std::function<void(MapOSC &)> callback);
   `start()`, each passing a lambda that calls its existing `receivedBundle`, which stops being an
   override. They still inherit at this stage.
 
+As built (2026-11-16): the last bullet cannot be done while the apps still inherit. A method
+named `receivedBundle` with that signature overrides the base virtual whether or not it says
+`override`, so the listener would dispatch straight to it and the callback would never run. Stage 2
+therefore lands only the `cvglUDPServer` half; the two `setReceiveCallback` calls move to stage 3,
+where the base is gone and the apps' `receivedBundle` keeps its name as an ordinary method. Set the
+callback immediately before `start()` (`cvgl_lua_MainProcess.cpp` end of `init()`,
+`LuaCliProcess.cpp` end of `init()`).
+
+The legacy servers did not build before this stage (`cvglObject` has no `getSize`/`getVertex`,
+in `servers/{zhdk,animism}/cues/MirrorTriangles.hpp`), so "compile unchanged" under D1 means "no
+new errors", checked by comparing the error list before and after.
+
 ### Stage 3: the two bases become members
 
 `cvglCV` gains:
@@ -216,18 +228,27 @@ flash risks hiding or worsening it.
   three `set...Callback` calls in its `init`, about ten lines per server, untestable without
   their hardware.
 
+**Decided 2026-11-16: (a).** Keep the virtuals until the old pieces are confirmed ported.
+
 Recommended: (a), because the legacy classes were said to stay until ported, and the cost is
 confined to two headers. Whichever is chosen, whoever implements stage 2 should first check
 whether `-DBUILD_LEGACY_APPS=ON` builds at all before the change, so that an existing failure is
 not attributed to it.
 
-**D2. Stage 5's direction**, after the audit.
+**D2. Stage 5's direction**, after the audit. Open. Stated 2026-11-16: the goal is the fastest and most
+reliable system possible, since this is for real-time performance; the leaning is towards
+improving rather than only patching the one hazard, but **no timing regression is acceptable**.
+Any 5b design therefore has to show, with a measurement, that parameter latency and the
+cue-switch settings-before-first-frame ordering are no worse than today.
+
+**D3. A shared base class for `lua_core` and `lua_cli`: not decided.** `CueAppSetup`
+(2026-11-15) shares the startup code as free functions in `cue_app`, chosen during implementation
+because a base class would have added a third base to a class whose problem was having two. That
+was not a discussed decision. Once stage 3 removes both bases the objection no longer holds, so
+it can be reconsidered then; there is no objection to keeping them separate either.
 
 ## Decided against
 
-- **A shared base class for `lua_core` and `lua_cli`.** Rejected when `CueAppSetup` was written
-  (2026-11-15): it would add a third base to a class whose problem is having two. Free functions
-  in `cue_app` do the sharing.
 - **Moving `cvglCV`'s frame pair onto `SwapBuffer`.** Its back buffer is written in place under
   `m_frame_lock` and swapped on a flag, a different shape from `SwapBuffer`'s publish/take. Stage 1
   hides the pair behind `submitFrame` instead.

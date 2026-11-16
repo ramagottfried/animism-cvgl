@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-16 — `cvglUDPServer::setReceiveCallback`
+
+`cvglUDPServer` can hand a received bundle to a `std::function` set with `setReceiveCallback`,
+called on the listener thread; set it before `start()`. The `receivedBundle` virtual stays and its
+default body now calls the callback, so a subclass that overrides it is unaffected. Nothing uses
+the callback yet: `lua_core` and `lua_cli` still override `receivedBundle` and move to the callback
+when they stop inheriting from the server (`docs/mainprocess-composition-plan.md` stage 3).
+
 ## 2026-11-16 — frame gate and analysis shutdown move into `cvglCV`
 
 `cvglCV::submitFrame(frame, timestamp, analyze)` now owns the try-lock that admits one frame at a

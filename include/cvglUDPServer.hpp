@@ -2,6 +2,7 @@
 #pragma once
 
 #include <fstream>
+#include <functional>
 #include <iostream>
 
 #include <mutex>
@@ -63,11 +64,22 @@ public:
   void sendRawBufferToSC(const char *data, size_t size);
   void sendRawBufferFromListenerTo(const char *data, size_t size, const std::string &ip, int port);
 
+  // Called on the listener thread for every bundle received. Set before start().
+  void setReceiveCallback(std::function<void(MapOSC &)> callback)
+  {
+    m_receive_callback = std::move(callback);
+  }
+
+  // What the listener thread calls. A subclass that overrides it receives the bundle itself and
+  // the callback is not used.
   virtual void receivedBundle(MapOSC &b)
   {
+    if (m_receive_callback)
+      m_receive_callback(b);
   }
 
 private:
+  std::function<void(MapOSC &)> m_receive_callback;
   void openSendSocket();
   void resizeSendBuffer();
   void openReceiveSocket();
