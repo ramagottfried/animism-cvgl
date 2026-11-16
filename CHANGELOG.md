@@ -6,6 +6,17 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-16 — frame gate and analysis shutdown move into `cvglCV`
+
+`cvglCV::submitFrame(frame, timestamp, analyze)` now owns the try-lock that admits one frame at a
+time, the preprocess, the display back-buffer write and the analysis queueing; it returns false when
+a frame is dropped. `cvglCV::shutdownWorkers()` stops the analysis thread pools, and
+`cvglCV::resizeFactor()` exposes the analysis resize factor. `lua_core`'s `processFrame` calls them
+instead of reaching into `cvglCV`'s members, and its `m_cv_lock` is gone (now the private
+`m_submit_lock`). One ordering change: `m_new_frame` is set after analysis is queued rather than
+before the frame-ready signal; the GL thread reads it once per draw, so the worst case is the same
+one-draw delay. No behavior change otherwise.
+
 ---
 
 ## 2026-11-15 — cue output with no destination is reported

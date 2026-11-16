@@ -117,7 +117,7 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
 ```
 [Camera Thread (DeckLink/Webcam)]
  |
- +-> [processFrame()] (Protected by m_cv_lock)
+ +-> [processFrame()] (Protected by cvglCV's m_submit_lock)
       |
       +-> [Preprocess] (Resize, Gray, Threshold) -> Updates UI textures
       |
@@ -149,7 +149,7 @@ the processor's other buffers untouched, so a skipped frame costs nothing.
 ### b. Thread Safety Strategy
 The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads.
 
-1.  **`m_cv_lock` (The Gatekeeper):**
+1.  **`m_submit_lock` (The Gatekeeper, in `cvglCV::submitFrame`):**
     *   **Scope:** `processFrame()`
     *   **Mechanism:** `std::try_to_lock`
     *   **Purpose:** Enforces that **only one camera** can effect the CV state at a time. If the engine is busy (or a second camera thread tries to enter), the frame is dropped prevents Race Conditions and Segfaults.

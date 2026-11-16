@@ -245,7 +245,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::getParameters()
           [this] { return m_gui.m_mirror_x; }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
-      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_resize, 0.1f, 1.0f),
+      param::Float("/analysis/resize", "Set the CV analysis resize factor.", resizeFactor(), 0.1f, 1.0f),
   };
   /*
       // Alias for backwards compatibility
@@ -424,22 +424,7 @@ cvgl_lua_MainProcess::~cvgl_lua_MainProcess()
   // They might try to call processMapping, which accesses m_show_runner.
   // m_show_runner is still alive here (destroyed after this body).
 
-  // Nullify thread pools in processors so they don't use dangling pointers to the pool
-  // while we are destroying it.
-  for (auto &p : m_processors)
-  {
-    if (p)
-      p->setThreadPools(nullptr, nullptr);
-  }
-
-  if (m_thread_pool)
-  {
-    m_thread_pool.reset(); // Destructor joins threads
-  }
-  if (m_contour_thread_pool)
-  {
-    m_contour_thread_pool.reset();
-  }
+  shutdownWorkers();
 }
 
 // --- Thread Callbacks & Processing ---
@@ -493,29 +478,10 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       setMainParams(cvSettings);
     }
 
-    // 4. Preprocess and Analyze (Protected by CV Mutex)
-    // using try_to_lock ensures we simply drop frames if the CV engine is busy,
-    // rather than blocking the camera driver or causing race conditions.
-    std::unique_lock<std::mutex> cv_lock(m_cv_lock, std::try_to_lock);
-    if (cv_lock.owns_lock())
+    // 4. Preprocess and Analyze (the frame gate lives in cvglCV)
+    if (cvglCV::submitFrame(processed_display_frame, frame_timestamp, m_contour_analysis))
     {
-      cvglCV::preprocess(processed_display_frame);
-
-      // 5. Update Back Buffer (Locked - fast)
-      // We do this inside the CV lock to ensure the displayed frame matches analysis input
-      if (!processed_display_frame.empty())
-      {
-        std::unique_lock<std::mutex> lock(m_frame_lock);
-        m_frame_back = processed_display_frame;
-      }
-
       m_new_frame = true;
-      signalFrameReady();
-
-      if (m_contour_analysis)
-      {
-        triggerAnalysis(frame_timestamp);
-      }
     }
     else
     {
@@ -689,7 +655,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
   }
   else
   {
-    m_scene->updateFromAnalysis(m_analysis_results.front(), m_resize);
+    m_scene->updateFromAnalysis(m_analysis_results.front(), resizeFactor());
   }
 
   m_scene->applyLuaGeometry();

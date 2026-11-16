@@ -213,6 +213,55 @@ void cvglCV::stop() {
 
 
 
+bool cvglCV::submitFrame(cv::UMat processed_display_frame,
+                         std::chrono::system_clock::time_point frame_timestamp, bool analyze)
+{
+  // Preprocess and Analyze (Protected by the submit lock)
+  // using try_to_lock ensures we simply drop frames if the CV engine is busy,
+  // rather than blocking the camera driver or causing race conditions.
+  std::unique_lock<std::mutex> cv_lock(m_submit_lock, std::try_to_lock);
+  if (!cv_lock.owns_lock())
+    return false;
+
+  cvglCV::preprocess(processed_display_frame);
+
+  // Update Back Buffer (Locked - fast)
+  // We do this inside the CV lock to ensure the displayed frame matches analysis input
+  if (!processed_display_frame.empty())
+  {
+    std::unique_lock<std::mutex> lock(m_frame_lock);
+    m_frame_back = processed_display_frame;
+  }
+
+  signalFrameReady();
+
+  if (analyze)
+  {
+    triggerAnalysis(frame_timestamp);
+  }
+  return true;
+}
+
+void cvglCV::shutdownWorkers()
+{
+  // Nullify thread pools in processors so they don't use dangling pointers to the pool
+  // while we are destroying it.
+  for (auto &p : m_processors)
+  {
+    if (p)
+      p->setThreadPools(nullptr, nullptr);
+  }
+
+  if (m_thread_pool)
+  {
+    m_thread_pool.reset(); // Destructor joins threads
+  }
+  if (m_contour_thread_pool)
+  {
+    m_contour_thread_pool.reset();
+  }
+}
+
 void cvglCV::swapFrameBuffers()
 {
   // This is called by the GL thread.

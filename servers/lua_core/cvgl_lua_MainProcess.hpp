@@ -124,7 +124,7 @@ private:
   std::unique_ptr<cvglScene> m_scene;
 
   // --- State & Configuration ---
-  std::mutex m_osc_lock, m_cv_lock;
+  std::mutex m_osc_lock;
   std::string m_shader_dir_path;
   std::string m_project_root;
 

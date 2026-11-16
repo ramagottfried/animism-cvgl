@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -53,6 +54,17 @@ public:
 
   // Every processor, active or not (their parameters are all registered at startup).
   const std::vector<std::unique_ptr<ICVProcessor>>& getProcessors() const { return m_processors; }
+
+  // Preprocesses `frame`, stores it as the next display frame and, if `analyze`, queues analysis.
+  // Returns false without doing anything when the previous frame is still in preprocess: only one
+  // frame is taken at a time and the others are dropped, never queued.
+  bool submitFrame(cv::UMat frame, std::chrono::system_clock::time_point timestamp, bool analyze);
+
+  // Stops and joins the analysis threads. Call after the cameras have stopped and before anything
+  // the result callbacks touch is destroyed.
+  void shutdownWorkers();
+
+  std::atomic<float> &resizeFactor() { return m_resize; }
 
 
 
@@ -111,4 +123,5 @@ protected:
   std::atomic<bool> m_shutting_down{false};
 
 private:
+  std::mutex m_submit_lock;
 };
