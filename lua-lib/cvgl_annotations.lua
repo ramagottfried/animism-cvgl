@@ -201,7 +201,7 @@ function SuperColliderManager:clearAllNodes() end
 function SuperColliderManager:clearPersistentID(key) end
 
 ---Get the buffer ID for a given name.
----@param name string  sample buffer name; unknown names return 0 (the silent null buffer)
+---@param name SampleBufferName|string  sample buffer name (completed from the project's generated sample_types.lua); unknown names return 0 (the silent null buffer)
 ---@return integer
 function SuperColliderManager:getSampleBufferIdByName(name) end
 
