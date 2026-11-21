@@ -6,6 +6,32 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-21 (b) — Lua sees analysis by processor generation, not by cue start
+
+`CueRunner::frameDataToLua` used to drop every frame captured before the current cue started
+(also after a hot reload, an SC-reset re-entry and the first cue's release), so a cue's `update`
+missed the frames in flight across a switch whether or not anything about the analysis changed.
+The drop never reached the snapshot the other ticks read, so `"timer"`, `"midi"`, `"osc"`,
+`"key"` and `"mouse"` ticks went on seeing the previous cue's analysis anyway. Now Lua follows the
+same rule as the overlay (entry below): a frame is stale only if a different processor has been
+selected since it was preprocessed. A stale frame runs no `"frame"` tick, and a non-frame tick reads
+empty analysis (`analysis:num_contours() == 0`) from a processor change until the new processor's
+first frame. A cue change that keeps the processor now drops nothing. `CueRunner::setProcessorGeneration`
+supplies the current generation (`lua_core` only; unset, every analysis counts as current).
+
+`cvglCV::submitFrame` now loads the active processor once and passes it to both `preprocess` and
+`triggerAnalysis`; a `/use/preprocess` from another thread between the two used to analyse what the
+newly selected processor had left over (its last threshold, for TextureSynthesis), only to discard
+the result.
+
+Removed: `src/lua/ffi/cvgl_api_definitions.lua`, an unloaded `ffi.cdef` sketch whose
+`analysis:get_num_contours()`-style names never existed, and the unreferenced
+`servers/tests/lua/test_script.lua`. The bindings are the Lua C API (CLAUDE.md corrected); the
+methods are `num_contours`, `centroid_x(i)`, `contour_points(i)`, ... as in
+`lua-lib/cvgl_annotations.lua`. `proj/basic-test` and the `cvgl_tests` fixture cue called the
+`get_` names (the fixture threw on every frame without failing the suite); they now call the real
+ones. Detail: `docs/lua-core-health-check.md`.
+
 ## 2026-11-21 — the CV overlay no longer blanks on a cue change
 
 `lua_core` used to hide the contour geometry and mask on every cue change, for 35-100 ms with a
@@ -4407,6 +4433,16 @@ Roughly in priority order within each group. Items resolved by the
    already uses, and the OSC-plumbing precedent from this session (sclang pushing a fact
    to the relay unprompted, e.g. `/inspector/routingSvgPath`) is the same shape a meter
    feed would take.
+
+### Open after the 2026-11-21 CV-staleness work
+
+22. **Revisit empty analysis after a processor change if it causes trouble.** Non-frame ticks now
+   read empty analysis from a `/use/preprocess` change until the new processor's first frame
+   (option (a)). The alternative, (b), only skips the stale frame tick and lets non-frame ticks keep
+   reading the last analysis, stale or not. Chosen on reasoning; not yet heard in a show that
+   switches processors mid-cue. `docs/lua-core-health-check.md`.
+23. **Should `cvgl_tests` fail when a fixture cue throws?** The fixture cue threw on every frame
+   tick for as long as its stale `get_num_contours` call existed, and the suite still passed.
 
 ### Resolved
 

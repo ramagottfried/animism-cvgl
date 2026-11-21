@@ -56,6 +56,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_show_runner = cue_app::createCueRunner(
       m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
+  // Before the first cue: its ticks already read analysis through this.
+  m_show_runner->setProcessorGeneration([this] { return m_cv.processorGeneration(); });
   cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
   // Before the cameras start: analysis threads call these.
@@ -487,9 +489,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     // private space).
     cv::UMat processed_display_frame = frame;
 
-    // 2. Capture timestamp FIRST, before any processing that could race with cue switch, so
-    // CueRunner::frameDataToLua can tell frames captured before the switch, even if the pending
-    // settings are consumed afterward.
+    // 2. Capture timestamp (AnalysisData::frame_time).
     auto frame_timestamp = std::chrono::system_clock::now();
 
     // 3. Apply any pending CV settings from cue init before preprocessing
@@ -559,8 +559,9 @@ void cvgl_lua_MainProcess::draw()
   if (m_camera_providers.empty())
   {
     // No camera means no analysis thread to call processMapping, so the cue's "frame" tick is
-    // driven from here with empty analysis data.
+    // driven from here with empty analysis data, stamped current as passthrough results are.
     AnalysisData emptyData;
+    emptyData.processor_generation = m_cv.processorGeneration();
     processMapping(emptyData);
   }
 

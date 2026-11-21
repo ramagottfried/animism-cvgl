@@ -38,7 +38,8 @@ public:
 
   // A camera frame's analysis as a "frame" tick. What the cue wrote is returned in `output`
   // instead of being sent, because the caller routes it (engine parameters as well as OSC out).
-  // A frame captured before the current cue started is dropped and `output` left untouched.
+  // Analysis a deselected CV processor made is dropped and `output` left untouched (see
+  // setProcessorGeneration).
   void frameDataToLua(AnalysisData &data, MapOSC &output);
 
   // An incoming OSC bundle as an "osc" tick. A "/cue" message switches cue first, and the
@@ -97,6 +98,12 @@ public:
   {
     m_oscSender = sender;
   }
+
+  // The current cvglCV::processorGeneration(). Analysis stamped with another generation was made
+  // by a deselected processor: its frame tick is skipped, and the other ticks read empty analysis
+  // instead of it until the new processor's first frame. Unset (lua_cli, tests), every analysis
+  // is current. Takes the Lua lock, so it is safe once the timer is running.
+  void setProcessorGeneration(std::function<uint64_t()> current);
 
   // Called at the end of every loadCue with the cue number, its name from the cue order ("" if
   // none) and whether its Lua loaded. Runs under the Lua lock, on whichever
@@ -242,4 +249,7 @@ private:
    * syscall delays every other thread that needs to drive a cue tick.
    */
   void sendOutput(MapOSC &bundle);
+  // Under m_luaLock, like every read of m_processorGeneration.
+  bool isStale(const AnalysisData &data) const;
+  std::function<uint64_t()> m_processorGeneration;
 };

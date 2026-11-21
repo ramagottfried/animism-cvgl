@@ -56,7 +56,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         local sine_wave = (math.sin(cueTime * ((2 * math.pi) / 10.0)) + 1) / 2
         outputBundle:add("/filter/cutoff", sine_wave * 5000 + 200)
 
-        local num_contours = analysis:get_num_contours()
+        local num_contours = analysis:num_contours()
         if num_contours > 5 then
             outputBundle:add("/hull/color", 1, 0, 0, 1) -- Red
         else

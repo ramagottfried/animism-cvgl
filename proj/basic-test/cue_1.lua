@@ -28,7 +28,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         local sine_wave = (math.sin(cueTime * ((2 * math.pi) / 10.0)) + 1) / 2
         outputBundle:add("/filter/cutoff", sine_wave * 5000 + 200)
 
-        local num_contours = analysis:get_num_contours()
+        local num_contours = analysis:num_contours()
 
         -- --- Declarative control of C++ managed 'hull' ---
         if num_contours > 5 then
@@ -50,8 +50,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             local points_table = {}
             for i = 1, num_contours do
                 -- Flatten the points into the table: {x1, y1, x2, y2, ...}
-                table.insert(points_table, analysis:get_centroid_x(i))
-                table.insert(points_table, analysis:get_centroid_y(i))
+                table.insert(points_table, analysis:centroid_x(i))
+                table.insert(points_table, analysis:centroid_y(i))
             end
 
             outputBundle:add("/lua_shape/points", points_table)
@@ -83,9 +83,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                     stateBundle:add(line_name .. "_registered", true)
                 end
 
-                -- NOTE: This assumes the get_contour_points function has been added to the FFI.
-                -- If not, this will error.
-                local points = analysis:get_contour_points(i)
+                local points = analysis:contour_points(i)
                 if points and #points > 0 then
                     local flat_points = {}
                     for _, p in ipairs(points) do

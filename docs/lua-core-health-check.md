@@ -132,14 +132,31 @@ hides the new processor's first frame. The cue-based checks in `processGeometry`
 `m_luaLock` (a cue load could stall the render). When settings apply is unchanged: a cue's `init`
 CV settings still reach the processor before the first frame analysed for it.
 
-Still open, out of this fix's scope:
+Follow-ups, fixed the same day:
 
-- `CueRunner::frameDataToLua` drops every frame captured before the cue started, so a cue's
-  `update` also misses the frames in flight across a switch, processor change or not.
-- `submitFrame` reads the active processor twice (in `preprocess` and again in
-  `triggerAnalysis`); a `/use/preprocess` landing between the two analyses a frame the new
-  processor never processed. The display blanks that result (it carries the old generation);
-  Lua still gets it.
+- **Lua frame ticks** — `CueRunner::frameDataToLua` dropped every frame captured before the cue
+  started, so a cue's `update` missed the frames in flight across any switch (also on hot reload,
+  SC-reset re-entry and the first cue's release). And the drop did not reach the snapshot the
+  timer/MIDI/OSC/key/mouse ticks read, so those still saw the previous cue's analysis. Now the
+  same generation rule as the display: a stale frame runs no tick, and a non-frame tick reads empty
+  analysis while the snapshot is stale (`CueRunner::isStale`, wired by `lua_core` with
+  `setProcessorGeneration`; unset in `lua_cli` and the tests). Checked at read time rather than by
+  emptying the snapshot when a stale frame arrives, because a switch with no frame in flight would
+  leave the old processor's last frame in place until the new one's first.
+  **Revisit if it causes trouble:** this is option (a) of two; (b) skips the stale frame tick only
+  and leaves non-frame ticks reading the last analysis, stale or not. Chosen on reasoning, not yet
+  heard against a show that switches processors mid-cue.
+- **Processor read twice** — `submitFrame` read the active processor in `preprocess` and again in
+  `triggerAnalysis`, so a `/use/preprocess` from another thread (OSC, GUI, a cue's output) between
+  the two analysed whatever the new processor had left over: nothing for most (they move their
+  threshold out), its last threshold for TextureSynthesis (it clones). The result always carried
+  the old generation, so it was discarded, but the analysis ran. Now loaded once and passed to both.
+- **Dead Lua API file** — `src/lua/ffi/cvgl_api_definitions.lua` (an `ffi.cdef` sketch that
+  nothing loaded, with `analysis:get_num_contours()`-style names that never existed) is deleted,
+  with the unreferenced `servers/tests/lua/test_script.lua`; the test fixture and
+  `proj/basic-test` cues now call the real methods (`num_contours`, `centroid_x`, ...). The fixture
+  had thrown on every frame tick without failing `cvgl_tests`. Not decided: whether `cvgl_tests`
+  should fail when a fixture cue throws.
 
 Not an issue: no overlay for 2-3 s after launch. The first cue is held until scsynth answers
 `/getBuffers` (2 s timeout, `SuperColliderManager::readyForFirstCueInit`), by design.

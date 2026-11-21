@@ -326,8 +326,7 @@ bool test_lua_show_runner()
 
   // 5. Simulate the main application loop
   AnalysisData dummyAnalysisData;
-  dummyAnalysisData.frame_time =
-      std::chrono::system_clock::now(); // Fix: Prevent staleness check failure
+  dummyAnalysisData.frame_time = std::chrono::system_clock::now();
   bool success = true;
 
   // --- Frame 0 (Init frame) ---
@@ -383,7 +382,7 @@ bool test_lua_show_runner()
   showRunner.oscToLua(updateBundle);
 
   MapOSC outputBundle_frame1;
-  dummyAnalysisData.frame_time = std::chrono::system_clock::now(); // Update time for next frame
+  dummyAnalysisData.frame_time = std::chrono::system_clock::now();
   showRunner.frameDataToLua(dummyAnalysisData, outputBundle_frame1);
   std::cout << "Frame 1 Output: ";
   outputBundle_frame1.print();
@@ -410,6 +409,30 @@ bool test_lua_show_runner()
   else
   {
     std::cout << "OK (Frame 1): /filter/cutoff is present, as expected." << std::endl;
+  }
+
+  // --- Processor generation: a deselected processor's analysis is not a frame tick ---
+  showRunner.setProcessorGeneration([] { return uint64_t{2}; });
+  dummyAnalysisData.processor_generation = 1;
+  MapOSC outputBundle_stale;
+  showRunner.frameDataToLua(dummyAnalysisData, outputBundle_stale);
+  if (outputBundle_stale.addressExists("/filter/cutoff"))
+  {
+    std::cerr << "FAILED (stale frame): a generation-1 frame ran a tick at generation 2."
+              << std::endl;
+    success = false;
+  }
+  dummyAnalysisData.processor_generation = 2;
+  MapOSC outputBundle_current;
+  showRunner.frameDataToLua(dummyAnalysisData, outputBundle_current);
+  if (!outputBundle_current.addressExists("/filter/cutoff"))
+  {
+    std::cerr << "FAILED (current frame): a generation-2 frame ran no tick." << std::endl;
+    success = false;
+  }
+  else
+  {
+    std::cout << "OK: stale-generation frame skipped, current one ticked." << std::endl;
   }
 
   return success;

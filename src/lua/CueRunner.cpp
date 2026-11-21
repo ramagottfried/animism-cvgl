@@ -461,9 +461,8 @@ void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
 
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
-  // A frame captured before the current cue started loading was analysed under
-  // the previous cue's CV settings, so the new cue must not see it.
-  if (data.frame_time < m_cueStartTime)
+  // Made by a processor that has since been deselected: not this cue's to see.
+  if (isStale(data))
     return;
 
   // The latest analysis, for the ticks that are not a frame (lock-free read).
@@ -485,7 +484,22 @@ MapOSC CueRunner::runTick(const MapOSC &event, const char *source)
 {
   // The shared_ptr keeps the snapshot alive while it is copied, even if a frame replaces it.
   const auto latest = std::atomic_load(&m_cachedAnalysisData);
+  // After a processor change the cache still holds the old processor's last frame until the new
+  // one's first arrives; a tick in between sees no analysis rather than that.
+  if (isStale(*latest))
+    return runTick(event, AnalysisData{}, source);
   return runTick(event, *latest, source);
+}
+
+void CueRunner::setProcessorGeneration(std::function<uint64_t()> current)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  m_processorGeneration = std::move(current);
+}
+
+bool CueRunner::isStale(const AnalysisData &data) const
+{
+  return m_processorGeneration && data.processor_generation != m_processorGeneration();
 }
 
 void CueRunner::enterCue(int cueNumber)

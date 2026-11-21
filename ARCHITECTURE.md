@@ -85,7 +85,7 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To run the show's cues: it owns the Lua state, loads and hot-reloads cue files, and turns every input into one call of the current cue's `update()`.
 * **Key Interactions:**
     * **Entry points, one per input:** `frameDataToLua` (camera frame), `oscToLua`, `keyToLua`, `mouseToLua`, `processMidiMessage` (the MIDI callback) and `timerLoop` (the clock thread). They are called from different threads. Each builds its event, takes `m_luaLock`, and calls the one private tick path, `runTick(event, [analysis,] source)`; what the cue wrote is sent with `sendOutput` after the lock is released (the frame path returns it to its caller instead).
-    * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot.
+    * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot. Analysis a deselected CV processor made (its `processor_generation` is not the current one, §3d; `lua_core` wires this with `setProcessorGeneration`) runs no frame tick, and the other ticks read empty analysis in its place until the new processor's first frame. Nothing else drops a frame: a cue change, hot reload or pending CV settings do not.
     * **`driveCueTick()`:** The cue lifecycle for one tick: hot reload if a file changed, re-enter the cue after a SuperCollider boot, hold the first cue until the server has answered, then `init()` once after a cue change and `update()`.
     * **`enterCue()`:** The one way to switch cue (OSC `/cue`, MIDI map action, keyboard map, startup default): sets the cue number, clears `state`, restarts the cue clock and loads the cue; its `init()` runs on the next tick.
     * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.
@@ -188,10 +188,11 @@ ones and leaves the active processor unchanged. The list order only sets the GUI
 choice survives reordering or adding processors.
 
 A real change (not re-selecting the current processor) bumps `cvglCV::processorGeneration()`.
-`submitFrame` reads the generation before `preprocess` loads the processor and stamps it on the
-result (`AnalysisData::processor_generation`); the GL thread treats geometry whose generation is not
-the current one as stale, clearing it and hiding the mask until the new processor's first result.
-That is the only thing that hides geometry: a cue change that keeps the processor does not. The TextureSynthesis model path is relative, resolved
+`submitFrame` reads the generation, then loads the processor once and hands it to both `preprocess`
+and `triggerAnalysis`, and stamps the generation on the result (`AnalysisData::processor_generation`);
+the GL thread treats geometry whose generation is not the current one as stale, clearing it and
+hiding the mask until the new processor's first result, and `CueRunner` skips such a frame's tick
+(§2). That is the only thing that hides geometry: a cue change that keeps the processor does not. The TextureSynthesis model path is relative, resolved
 against `$ANIMISM_ROOT`.
 
 ---

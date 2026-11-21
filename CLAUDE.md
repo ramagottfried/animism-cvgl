@@ -502,13 +502,15 @@ CV processors (`src/cv/processors/`, `ICVProcessor` base) are the pluggable anal
 `ProcessorTextureSynthesis` runs a MobileNetV3 ONNX model (`models/mobilenet_v3_features.onnx`,
 exported via `scripts/export_mobilenet.py`) for texture/channel-based segmentation.
 
-### C++ ↔ Lua FFI bridge (`src/lua/ffi/`)
-LuaJIT FFI, not a binding-generator: each `*_FFI.cpp`/`.h` pair (`CVAnalysis_FFI`, `MapOSC_FFI`,
-`SuperColliderManager_FFI`, `Utility_FFI`) hand-declares a C struct layout via `ffi.cdef` and
-attaches an `ffi.metatype` with OO-style methods on the Lua side
-(`src/lua/ffi/cvgl_api_definitions.lua` shows the pattern for `AnalysisData`). When changing a C++
-struct that's exposed this way, the Lua-side `ffi.cdef` layout must be updated to match by hand —
-there's no code generation keeping them in sync.
+### C++ ↔ Lua bridge (`src/lua/ffi/`)
+Despite the folder name, this is the **Lua C API, not LuaJIT FFI** — there is no `ffi.cdef`
+anywhere. `CVAnalysis_FFI`, `MapOSC_FFI` and `SuperColliderManager_FFI` each register a metatable
+(`luaL_newmetatable`, e.g. `"cvgl.AnalysisData"`) whose `__index` is a table of C functions; the
+object reaches Lua as userdata holding a pointer to the C++ object, so a method reads the live struct
+and nothing on the Lua side mirrors its layout. `Utility_FFI` registers plain globals (`printc`,
+`mouseX`, `ntom`, ...). Exposing a new field means a C function plus a row in that file's method
+table — e.g. `analysis:num_contours()`, `analysis:centroid_x(i)` (1-based) — and an entry in
+`lua-lib/cvgl_annotations.lua` for the types.
 
 ### Cue system (see `ARCHITECTURE.md` §6-7)
 Cues are plain Lua tables with `init(outputBundle, stateBundle, pieceTime)` and

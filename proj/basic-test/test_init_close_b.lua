@@ -42,7 +42,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- Magenta hull for test cue B
 
 
-        --print(analysis:get_num_contours() )
+        --print(analysis:num_contours() )
 
     end
 end

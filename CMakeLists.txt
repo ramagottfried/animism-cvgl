@@ -364,7 +364,6 @@ add_custom_command(TARGET cvgl_tests POST_BUILD
 )
 
 # 2. Copy the entire directory of test scripts.
-#    The test runner loads the main script from "servers/tests/lua/test_script.lua".
 add_custom_command(TARGET cvgl_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${PROJECT_SOURCE_DIR}/servers/tests/lua"      # Source directory

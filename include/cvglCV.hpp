@@ -22,15 +22,16 @@ class cvglCV : public IControllable
 public:
   cvglCV(); // Defined in cpp
 
-  // Preprocess: Returns Analysis Threshold
-  cv::UMat preprocess(const cv::UMat &input_frame);
+  // Preprocess: Returns Analysis Threshold. `proc` nullptr is passthrough.
+  cv::UMat preprocess(const cv::UMat &input_frame, ICVProcessor *proc);
 
   // Update: accept timestamp to track frame origin time
   // void analyzeContour(cv::UMat threshold_img, std::chrono::time_point<std::chrono::system_clock> timestamp); // Deprecated
   
-  // `generation` is stamped on the result as AnalysisData::processor_generation.
+  // `generation` is stamped on the result as AnalysisData::processor_generation. `proc` is the
+  // processor that preprocessed the frame (nullptr: passthrough, empty result).
   void triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                       uint64_t generation);
+                       uint64_t generation, ICVProcessor *proc);
 
   // Frame Buffer Management
   void swapFrameBuffers();

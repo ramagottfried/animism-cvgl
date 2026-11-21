@@ -98,7 +98,7 @@ void cvglCV::selectProcessor(int index, ICVProcessor* proc)
 }
 
 
-cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
+cv::UMat cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc)
 {
     // 1. Resize input centrally
     float scale = m_resize.load();
@@ -110,9 +110,6 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
     } else {
         resized_input = input_frame;
     }
-
-    // Need a local handle to ensure thread safety
-    ICVProcessor* proc = m_active_processor;
 
     cv::UMat output;
     
@@ -136,9 +133,9 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 
 
 void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                             uint64_t generation)
+                             uint64_t generation, ICVProcessor *proc)
 {
-    if (ICVProcessor* proc = getActiveProcessor()) {
+    if (proc) {
         // Check congestion BEFORE enqueueing analysis work
         // analyzeAsync will enqueue to m_thread_pool, so check queue size first
         // Allow up to 4 pending items (since we have 4 threads)
@@ -233,9 +230,11 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
   if (!cv_lock.owns_lock())
     return false;
 
-  // Before preprocess loads the processor: see m_processor_generation.
+  // The generation before the processor: see m_processor_generation. Loaded once, so the analysis
+  // runs on the processor that preprocessed this frame even if /use/preprocess lands in between.
   const uint64_t generation = m_processor_generation.load();
-  cvglCV::preprocess(processed_display_frame);
+  ICVProcessor *proc = m_active_processor.load();
+  cvglCV::preprocess(processed_display_frame, proc);
 
   // Update Back Buffer (Locked - fast)
   // We do this inside the CV lock to ensure the displayed frame matches analysis input
@@ -249,7 +248,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
 
   if (analyze)
   {
-    triggerAnalysis(frame_timestamp, generation);
+    triggerAnalysis(frame_timestamp, generation, proc);
   }
   return true;
 }

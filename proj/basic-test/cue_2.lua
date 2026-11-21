@@ -113,7 +113,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
              end
         end
 
-        local num_contours = analysis:get_num_contours()
+        local num_contours = analysis:num_contours()
 
         -- --- Declarative control of C++ managed 'auto_hull' ---
         -- This simply changes the color of the hull based on the number of contours.
