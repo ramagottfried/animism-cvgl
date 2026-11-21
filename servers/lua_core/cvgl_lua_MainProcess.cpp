@@ -487,9 +487,9 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     // private space).
     cv::UMat processed_display_frame = frame;
 
-    // 2. Capture timestamp FIRST, before any processing that could race with cue switch.
-    // This ensures frames captured before a cue switch are correctly identified as stale,
-    // even if the pending settings are consumed afterward.
+    // 2. Capture timestamp FIRST, before any processing that could race with cue switch, so
+    // CueRunner::frameDataToLua can tell frames captured before the switch, even if the pending
+    // settings are consumed afterward.
     auto frame_timestamp = std::chrono::system_clock::now();
 
     // 3. Apply any pending CV settings from cue init before preprocessing
@@ -515,44 +515,12 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
   }
 }
 
+// Every result is published, including one a deselected processor made: the GL thread decides
+// staleness against the processor generation (updateGeometryStaleness).
 void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
 {
   AnalysisResults results_for_gl;
-
-  // Cross-Cue Consistency Check (Visuals):
-  // Ensure we don't flash stale geometry (e.g. Canny edges) from a previous cue.
-  if (m_show_runner)
-  {
-    auto clearStaleGeometry = [this]() { m_analysis_results.publish(AnalysisResults{}); };
-
-    // 1. If we are in the middle of a cue switch (Init hasn't run yet)
-    if (m_show_runner->isNewCue())
-    {
-      clearStaleGeometry();
-      return;
-    }
-
-    // 2. If Init ran, but new CV settings (e.g. Canny/Basic) haven't been applied yet
-    if (m_show_runner->hasPendingCVSettings())
-    {
-      clearStaleGeometry();
-      return;
-    }
-
-    // 3. If settings are applied, but this specific frame was captured BEFORE the switch
-    auto cueStartTime = m_show_runner->getCueStartTime();
-    if (data.frame_time < cueStartTime)
-    {
-      clearStaleGeometry();
-      return;
-    }
-  }
-
-  // No more geometry processing loops!
-  // All vectors (contours, hullP_vec, defects_vec, minRect_vec) are taken directly from data.
-
-  results_for_gl.data = data; // This is a shallow copy of the shared_ptr's data
-
+  results_for_gl.data = data;
   m_analysis_results.publish(std::move(results_for_gl));
 }
 
@@ -609,12 +577,12 @@ void cvgl_lua_MainProcess::draw()
     m_has_received_first_frame = true;
   }
 
-  // Checked on every draw, not only when a frame arrives, so a draw between two frames cannot
-  // flash the previous cue's geometry.
-  updateGeometryStaleness();
-
+  // takeNewFrame decides staleness from the result it takes. Between camera frames it is still
+  // checked, so a processor change hides the mask at the next draw.
   if (m_new_frame.exchange(false))
     takeNewFrame();
+  else
+    updateGeometryStaleness();
 
   // From here on a frame is rendered every loop from the last good data, so the display stays
   // smooth when the camera stutters.
@@ -645,17 +613,12 @@ void cvgl_lua_MainProcess::draw()
   context.drawAndPoll();
 }
 
-// Analysis older than the current cue (or never produced) must not be drawn with the new cue's
-// settings.
+// Geometry a deselected processor made (or none yet: generation 0) is not drawn. Other CV
+// parameter and cue changes keep it: they tune the running processor.
 void cvgl_lua_MainProcess::updateGeometryStaleness()
 {
-  if (!m_show_runner)
-    return;
-
-  auto cueStartTime = m_show_runner->getCueStartTime();
-  auto epochTime = std::chrono::time_point<std::chrono::system_clock>{};
-  m_geometry_is_stale = (m_analysis_results.front().data.frame_time == epochTime ||
-                         m_analysis_results.front().data.frame_time < cueStartTime);
+  m_geometry_is_stale =
+      m_analysis_results.front().data.processor_generation != m_cv.processorGeneration();
 }
 
 // Moves what the camera and analysis threads produced into the front buffers the GL thread
@@ -667,6 +630,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
   m_analysis_results.takeLatest();
   m_inspector_bundle.takeLatest();
 
+  updateGeometryStaleness();
   if (m_geometry_is_stale)
   {
     m_scene->clearDynamic();

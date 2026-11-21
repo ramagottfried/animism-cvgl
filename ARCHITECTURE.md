@@ -185,7 +185,13 @@ To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) where
 front means switching mid-performance never stalls on construction, e.g. the ONNX model load.
 `/use/preprocess` selects one by key, or `"none"` for passthrough; an unknown key prints the known
 ones and leaves the active processor unchanged. The list order only sets the GUI dropdown, so a cue's
-choice survives reordering or adding processors. The TextureSynthesis model path is relative, resolved
+choice survives reordering or adding processors.
+
+A real change (not re-selecting the current processor) bumps `cvglCV::processorGeneration()`.
+`submitFrame` reads the generation before `preprocess` loads the processor and stamps it on the
+result (`AnalysisData::processor_generation`); the GL thread treats geometry whose generation is not
+the current one as stale, clearing it and hiding the mask until the new processor's first result.
+That is the only thing that hides geometry: a cue change that keeps the processor does not. The TextureSynthesis model path is relative, resolved
 against `$ANIMISM_ROOT`.
 
 ---

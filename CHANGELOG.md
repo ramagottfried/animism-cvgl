@@ -6,6 +6,22 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-21 — the CV overlay no longer blanks on a cue change
+
+`lua_core` used to hide the contour geometry and mask on every cue change, for 35-100 ms with a
+live camera, even when both cues ran the same processor: results were dropped while the new cue
+was loading or its CV settings were pending, and anything captured before the cue started was
+treated as stale. Now geometry is hidden only when `/use/preprocess` actually selects a different
+processor, until that processor's first result arrives. `cvglCV` counts processor changes
+(`processorGeneration()`), each result carries the count it was made under
+(`AnalysisData::processor_generation`), and the GL thread compares the two; re-sending the current
+processor is not a change. Other CV parameters, `/analysis/resize` and `/camera/flip` never blank.
+The first fresh result after a switch is no longer drawn as stale (the flag was computed before
+the new result was taken). `CueRunner::isNewCue()` and `getCueStartTime()` are removed (no callers
+left), so the render no longer takes `m_luaLock` per draw. A cue's `update` still skips frames
+captured before the cue started (`frameDataToLua`), unchanged. Cause and measurements:
+`docs/lua-core-health-check.md`, "Overlay flashes between cues".
+
 ## 2026-11-16 — named OSC destinations; `send_*`/`scsynth_*` config keys removed
 
 `osc.destinations` maps a name to `{ip, port}`; each is one persistent socket. A cue's `/<name>/x`

@@ -73,14 +73,12 @@ std::vector<Parameter> cvglCV::getStrategyParams()
       },
       [this](const std::string &key) {
         if (key == "none") {
-          m_use_preprocess = -1;
-          m_active_processor = nullptr;
+          selectProcessor(-1, nullptr);
           return;
         }
         for (size_t i = 0; i < m_processor_keys.size(); ++i) {
           if (m_processor_keys[i] == key) {
-            m_use_preprocess = (int)i;
-            m_active_processor = m_processors[i].get();
+            selectProcessor((int)i, m_processors[i].get());
             return;
           }
         }
@@ -89,6 +87,14 @@ std::vector<Parameter> cvglCV::getStrategyParams()
         std::cerr << "\033[1;31m[cvglCV] /use/preprocess: no processor \"" << key
                   << "\". Known: " << known << "\033[0m" << std::endl;
       })};
+}
+
+// Re-selecting the current processor (a cue that sends the same /use/preprocess) is not a change.
+void cvglCV::selectProcessor(int index, ICVProcessor* proc)
+{
+  m_use_preprocess = index;
+  if (m_active_processor.exchange(proc) != proc)
+    m_processor_generation.fetch_add(1);
 }
 
 
@@ -129,7 +135,8 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame)
 }
 
 
-void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp)
+void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
+                             uint64_t generation)
 {
     if (ICVProcessor* proc = getActiveProcessor()) {
         // Check congestion BEFORE enqueueing analysis work
@@ -160,7 +167,9 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
             m_minsize,
             m_maxsize,
             m_parents_only,
-            [this, proc](AnalysisData data) {
+            [this, proc, generation](AnalysisData data) {
+                data.processor_generation = generation;
+
                 // 1. Fast path: Geometry for Visualization/GL
                 // This runs on the calling thread (worker thread from analyzeAsync)
                 if (m_shutting_down) return;
@@ -181,6 +190,7 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         // Pass-through mode: Clear analysis data
         AnalysisData emptyData;
         emptyData.frame_time = timestamp;
+        emptyData.processor_generation = generation;
         if (m_geometry_callback) m_geometry_callback(emptyData);
         if (m_mapping_callback) m_mapping_callback(emptyData);
     }
@@ -223,6 +233,8 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
   if (!cv_lock.owns_lock())
     return false;
 
+  // Before preprocess loads the processor: see m_processor_generation.
+  const uint64_t generation = m_processor_generation.load();
   cvglCV::preprocess(processed_display_frame);
 
   // Update Back Buffer (Locked - fast)
@@ -237,7 +249,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
 
   if (analyze)
   {
-    triggerAnalysis(frame_timestamp);
+    triggerAnalysis(frame_timestamp, generation);
   }
   return true;
 }

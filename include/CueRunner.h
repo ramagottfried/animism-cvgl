@@ -84,8 +84,6 @@ public:
   std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
                                                          int tableIndex = -1) const;
 
-  bool isNewCue() const;
-
   // Check if there are pending CV settings from cue init
   bool hasPendingCVSettings();
   // Consume and return pending CV settings (thread-safe)
@@ -94,8 +92,6 @@ public:
   using sys_clock_t = std::chrono::system_clock;
   using timepoint_t = std::chrono::time_point<sys_clock_t>;
   using duration_t = std::chrono::duration<double>;
-
-  timepoint_t getCueStartTime() const;
 
   void setOSCSender(std::function<void(MapOSC &)> sender)
   {

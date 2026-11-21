@@ -498,17 +498,6 @@ void CueRunner::enterCue(int cueNumber)
   loadCue(cueNumber);
 }
 
-CueRunner::timepoint_t CueRunner::getCueStartTime() const
-{
-  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-  return m_cueStartTime;
-}
-
-bool CueRunner::isNewCue() const
-{
-  return m_isNewCue.load();
-}
-
 bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths,
                                     int defaultCueNumber)
 {

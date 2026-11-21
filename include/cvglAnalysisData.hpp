@@ -108,6 +108,10 @@ struct AnalysisData
 
   std::chrono::time_point<std::chrono::system_clock> frame_time;
 
+  // cvglCV::processorGeneration() when this frame was preprocessed; 0 = never analysed. A value
+  // other than the current generation means a processor that is no longer selected made it.
+  uint64_t processor_generation = 0;
+
   void initSizeFromIdx()
   {
     size_t n = contour_idx.size();
