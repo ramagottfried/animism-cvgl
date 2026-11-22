@@ -161,25 +161,6 @@ end
 
 --- Spawns a persistent synth that survives cue reloads.
 --- Uses persistentID(key) for name-based node tracking. 
--- @param output (userdata) The MapOSC bundle to write commands to.
--- @param params (table) Configuration:
---    - key (string): Unique identifier for this synth (e.g., "blob_3")
---    - def (string): SynthDef name (required)
---    - group (string|int, optional): Target group -- a name from the boot
---         script's ~groups ("fx", "source", "decode", ...) or a raw group ID.
---         Defaults to the voice group (see sc:voiceGroup()); do NOT pass the
---         raw ID 1, that is where the persistent fx synths live and the app
---         clears its own group at startup. Ignored if before=/after= is given.
---    - before / after (int|string, optional): Place the synth immediately
---         before/after another node, named by its node ID or the `key` it was
---         spawn_persistent'd with. Overrides `group`.
---    - action (int, optional): Add Action (0=head, 1=tail, 2=before, 3=after,
---         4=replace; defaults to 0). Raw escape hatch -- before=/after= is the
---         friendlier way to get 2/3.
---    - args (table, optional): Synth control arguments { freq=440, amp=0.5 }
---    - to (string, optional): a ~sends destination; sets args.out to its bus
---         (the def must offer `out:` at the destination's width).
--- @return node_id (int), is_new (bool)
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params SynthSpawnParams
 ---@return integer|nil node_id
@@ -312,8 +293,6 @@ function M.set(output, key_or_id, args)
 end
 
 --- Terminates a synth immediately (n_free).
--- @param output (userdata) MapOSC bundle
--- @param id (int or string) Node ID or persistent key name
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 function M.kill(output, id)
@@ -343,18 +322,17 @@ end
 -- release never sends `gate`; that is the user's, via set(output, key, { gate = 0 }).
 -- No linkFade recorded for the id (`fade = false`, an unkeyed chain without
 -- fade, a spawn_persistent synth, unknown): kill.
--- @param output (userdata) MapOSC bundle
--- @param id (int or string) Node ID or persistent key name
--- @param fadeTime (float, optional) Fade time in seconds
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param fadeTime? number  seconds; overrides the preset fadeTime
 ---@param curve? number  Env curve of the fade (default -4); overrides the preset fadeCurve
 function M.release(output, id, fadeTime, curve)
     if not id then return end
-    local node_id = id
+    local node_id
     if type(id) == "string" then
         node_id = sc:persistentID(id, false)
+    else
+        node_id = id
     end
     local fades = node_id and fade_nodes[node_id]
     if not fades then
@@ -389,13 +367,6 @@ end
 --- before=/after=/group= on spawn/spawn_persistent, which only place a node
 --- at creation -- this moves one that is already playing, with no rebuild
 --- and no gap in sound.
--- @param output (userdata) MapOSC bundle
--- @param id (int or string) Node ID or persistent key of the node to move.
--- @param opts (table) exactly one of:
---    - before (int|string): move to just before this node ID or persistent key
---    - after  (int|string): move to just after this node ID or persistent key
---    - group  (string|int): move into this group ("fx", "source", ...) -- the
---         HEAD of it by default, or the TAIL if `tail = true` is also given
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param id integer|string  node ID or persistent key
 ---@param opts SynthOrderOpts
@@ -475,10 +446,6 @@ M.done = setmetatable({
 --- leaks until the app quits, exactly as a spawn_persistent voice does:
 --- `sc_lib.kill(output, group_id)` is the answer, and freeing a group frees
 --- every node inside it.
--- @param output (userdata) MapOSC bundle
--- @param params (table) group/before/after/action, same as spawn, plus:
---    - node_id (int, optional): use this ID instead of allocating one
--- @return group_id (int) or nil if before=/after= could not be resolved
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params? SynthGroupParams
 ---@return integer|nil group_id  nil if before=/after= could not be resolved

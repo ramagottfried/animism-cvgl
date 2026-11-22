@@ -29,6 +29,8 @@ local warnings = {}
 printc = function(colour, msg) warnings[#warnings + 1] = msg end
 
 local next_node, ring = 1000, {}
+local next_buf, pool = 200, {}
+---@type cvgl.SuperColliderManager
 sc = {
     timestamp   = function(self, latency) return 0 end,
     nextID      = function(self, tag, durMs) next_node = next_node + 1; return next_node end,
@@ -38,6 +40,13 @@ sc = {
         return ring[key]
     end,
     getEnvBufId = function(self, slot) return 500 + slot end,
+    voiceGroup  = function(self) return 1500 end,
+    poolBufferFor = function(self, node_id, arg_name)
+        local key = tostring(node_id) .. "/" .. arg_name
+        if pool[key] then return pool[key], false end
+        next_buf = next_buf + 1; pool[key] = next_buf
+        return next_buf, true
+    end,
 }
 
 --- A MapOSC-shaped bundle that records rather than sends.
@@ -90,7 +99,16 @@ local before_nontimer = #out3.msgs
 cue3.update(nil, nil, out3, nil, 5.0, 5.0, "frame")
 check("ignores non-timer sources",            #out3.msgs, before_nontimer)
 
-check("spawned via wrapper, no warnings",     #warnings, 0)
+-- basic-test has no generated synth_controls.lua, so lib.sc's "argument names are
+-- NOT being checked" notice is expected here; any other warning is a failure.
+local unexpected = {}
+for _, w in ipairs(warnings) do
+    if not tostring(w):find("no synth_controls.lua", 1, true) then
+        unexpected[#unexpected + 1] = w
+        print("  WARN: " .. tostring(w))
+    end
+end
+check("spawned via wrapper, no warnings",     #unexpected, 0)
 
 -- --- cue_seq_test: state sequence over frame ticks ------------------------
 

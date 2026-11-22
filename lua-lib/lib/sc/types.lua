@@ -85,12 +85,12 @@
 ---@field def SynthDefName
 ---@field key? string                  -- spawn_persistent only
 ---@field node_id? integer
----@field group? string|integer
----@field before? integer|string
----@field after? integer|string
----@field action? integer
----@field args? table
----@field to? SynthBusName|string
+---@field group? string|integer      -- a ~groups name or raw ID; default sc:voiceGroup(). Never 1 (the boot script's fx). Ignored if before/after given
+---@field before? integer|string       -- place just before this node ID or persistent key; overrides group
+---@field after? integer|string        -- place just after this node ID or persistent key; overrides group
+---@field action? integer              -- raw add action (0 head, 1 tail, 2 before, 3 after, 4 replace; default 0)
+---@field args? table                  -- control name -> value
+---@field to? SynthBusName|string      -- a ~sends destination; sets args.out (def must offer out: at its width)
 ---@field buffers? table
 ---@field mapped? table<string, true>  -- controls the caller maps after spawning (sc_lib.chain); not warned as unsent
 --

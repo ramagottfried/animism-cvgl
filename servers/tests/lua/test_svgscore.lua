@@ -1,3 +1,6 @@
+-- The fake pool stands in for the global `sc` (typed as cvgl.SuperColliderManager so
+-- lib code keeps the real type) but carries test-only fields.
+---@diagnostic disable: undefined-field, inject-field
 -- File: servers/tests/lua/test_svgscore.lua
 --
 -- Standalone regression tests for lib.SvgScore's resolver: the expression
@@ -39,6 +42,7 @@ function printc(_, msg) warnings[#warnings + 1] = msg end
 
 local Pool = {}
 Pool.__index = Pool
+---@return cvgl.SuperColliderManager
 local function newPool()
     return setmetatable({ slots = {}, next_id = 100, node = 2000, keys = {}, issued = {} }, Pool)
 end

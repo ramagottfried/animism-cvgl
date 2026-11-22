@@ -1,6 +1,9 @@
 -- The fixtures spawn made-up SynthDef names, which the generated SynthDefName
 -- alias (loaded by the root .luarc.json) rightly does not list.
 ---@diagnostic disable: assign-type-mismatch
+-- The fake pools stand in for the global `sc` (typed as cvgl.SuperColliderManager so
+-- lib code keeps the real type) but carry test-only fields and get methods swapped.
+---@diagnostic disable: undefined-field, inject-field, duplicate-set-field
 -- File: servers/tests/lua/test_sc_lib.lua
 --
 -- Standalone regression tests for lib.sc's Phrase (offset/scale + optional
@@ -43,6 +46,7 @@ function printc(_, msg) print("      [warn] " .. msg) end
 -- Fake pool: hands out one bufnum per (node, arg), exactly like the C++ side.
 local FakePool = {}
 FakePool.__index = FakePool
+---@return cvgl.SuperColliderManager
 local function newPool()
     return setmetatable({ slots = {}, next_id = 100, claims = 0,
         released = {}, chain_slots = {}, chain_next = 0 }, FakePool)
@@ -415,6 +419,7 @@ print("\n=== a synth is not spawned without its buffers ===")
 -- A pool that refuses everything, as when the server is not up yet.
 local DeadPool = {}
 DeadPool.__index = DeadPool
+---@return cvgl.SuperColliderManager
 local function deadPool()
     return setmetatable({ claims = 0, cleared = {}, released = {} }, DeadPool)
 end
@@ -483,6 +488,7 @@ print("\n=== unknown persistent keys are reported, not acted on ===")
 -- sent /n_free -1 to the server.
 local MissPool = {}
 MissPool.__index = MissPool
+---@return cvgl.SuperColliderManager
 local function missPool()
     return setmetatable({}, MissPool)
 end
@@ -951,6 +957,7 @@ printc = real_printc
 print("=== chains: one group, private buses, nothing half-built ===")
 -- ---------------------------------------------------------------------------
 -- Distinct IDs per call, so the group and its stages can be told apart.
+---@return cvgl.SuperColliderManager
 local function chainPool()
     local p = newPool()
     local seq = 7000
@@ -2278,6 +2285,8 @@ do
     local curve_warn = {}
     local pc = printc
     printc = function(_, msg) curve_warn[#curve_warn + 1] = msg end
+
+    ---@return cvgl.SuperColliderManager
 
     local function curvePool(names)
         local p = newPool()
