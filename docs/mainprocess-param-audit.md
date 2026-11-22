@@ -32,7 +32,7 @@ Classes: A = declared `std::atomic`; B = plain scalar / `glm` vector; C = contai
 | `cvglScene::getParameters` (incl. all ShaderSpec params) | 0 | 47 | 2 | 0 | 49 |
 | **total** | **56** | **52** | **12** | **0** | **120** |
 
-Of the 12 C rows, 11 are mutex-guarded on both writer and reader side; 1 is unguarded (`/model/path`). No setter makes a GL call or touches a GL object: D = 0.
+Of the 12 C rows, 11 are mutex-guarded on both writer and reader side; 1 is unguarded (`/model/path`). **Corrected 2026-11-21:** rows 2-3 and 4-6 below are not fully safe; see "Corrections". No setter makes a GL call or touches a GL object: D = 0.
 
 ## Parameter table
 
@@ -118,6 +118,13 @@ There are no D rows.
 9. `src/gl/cvglScene.cpp:352-362`, `/lua_bezier/points` (guarded). Same as row 8 on `m_lua_bezier_points`.
 
 Row counts: rows 4-6 cover 6 parameters, row 7 one, rows 8-9 two, rows 1-3 three: 12 total.
+
+## Corrections (2026-11-21)
+
+Found while drafting step 5b, read at `22c9561`. The classes are unchanged; the "guarded" claims were too strong.
+
+- **Rows 2-3 (`/model/layer/index`, `/model/layer`) are not fully guarded.** The setters read `m_layer_names` and write `m_layer_name` under `m_net_mutex`, but `loadModel` (ProcessorTextureSynthesis.cpp :26-59, called from `process` on the cam thread) reassigns `m_net`, `m_layer_names`, `m_layer_name`, `m_layer_index` and `m_model_path` **without** taking `m_net_mutex`. A layer message arriving while a model loads is a container race. Together with row 1, switching models live can crash. The getter for `/model/path` (GUI) reads `m_model_path` while `loadModel` writes it.
+- **Rows 4-6 (`setKernel`) can leave a lasting mismatch**, not just the one-frame stale read listed under "uncertain". The compare (`target_size_atomic.load() == new_size`) and the store happen outside `m_mutex`, and only the Mat regeneration is inside it. With two writers, thread A stores 3, thread B stores 5, B regenerates the 5-kernel, then A regenerates the 3-kernel: the result is size 5 with the 3 Mat. Resending 5 hits the "unchanged" early return, so the mismatch persists until a different value arrives. The fix is to do the compare, store and regenerate under `m_mutex`, and read the sizes inside the same lock.
 
 ## Not verified / uncertain
 

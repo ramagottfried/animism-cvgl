@@ -1,7 +1,7 @@
 # `cvgl_lua_MainProcess`: composition instead of double inheritance
 
 Status: **stages 1, 3 and 4 landed 2026-11-16, as written; stage 2 landed in part (see its "As
-built" note), its remainder done in stage 3**; stage 5b not started (design 2026-11-15). Stages 1 to 4 are specified to be implemented as
+built" note), its remainder done in stage 3**; stage 5b **paused 2026-11-21** with a draft design and no decision (see "Step 5b draft design"). Stages 1 to 4 are specified to be implemented as
 written; stage 5 has a decision outstanding and must not be started before it is made.
 
 Line numbers refer to commit `74f23ff`.
@@ -194,7 +194,9 @@ table appended to this document, one row per parameter, with file and line for e
 
 Step 5a was run 2026-11-16. The table is in `docs/mainprocess-param-audit.md`, a separate file
 rather than appended here: 120 registrations, A=56, B=52, C=12, D=0. Eleven of the C rows take a
-mutex on both sides; `/model/path` (`ProcessorTextureSynthesis`) is the one unguarded.
+mutex on both sides; `/model/path` (`ProcessorTextureSynthesis`) is the one unguarded. Corrected
+2026-11-21: `/model/layer*` and `setKernel` are not fully safe either; see the audit's
+"Corrections" section.
 
 **Step 5b depends on the audit.** Two candidate designs:
 
@@ -215,6 +217,141 @@ many. Neither is to be built before the audit is read.
 This stage touches the same timing as the open "overlay flashes between cues" issue in
 `docs/lua-core-health-check.md`. Changing when CV settings apply without first understanding that
 flash risks hiding or worsening it.
+
+### Step 5b draft design (proposed 2026-11-21, NOT approved; PAUSED)
+
+**Status at pause (2026-11-21).** Paused because nothing here has been observed and no parameter
+needs the GL thread yet (D=0). The scalar races are invisible in practice: an aligned 4-byte store
+is one instruction, the worst case is a `glm` color half-updated for one frame, and nothing has
+crashed. Resume when the first parameter whose setter must make a GL call is written, because
+then there is a real case to design against.
+
+The direction the discussion reached, not decided: a **hybrid** instead of the all-render queue
+drafted below.
+- A setter that only stores a scalar the renderer reads (uniforms, enable flags, `/video/black`)
+  writes an **atomic** field at once, so timing is unchanged, which meets a strict D2. The
+  reference-binding `param::` helpers refuse a non-atomic field at compile time. Hand-written
+  lambda setters cannot be checked. `glm` vectors become per-component atomics.
+- A setter that does anything else (a GL call, a container, an allocation, several fields that must
+  change together) is tagged **per parameter** to run on the GL thread. A bundle's tagged writes
+  post under one lock and drain once at the top of `draw()`. These have no zero-latency option,
+  since GL calls must run on the GL thread.
+- First user: the Lua shape/bezier points, deleting `m_lua_geometry_lock` and the dirty flags.
+  Today `applyLuaGeometry` runs only from `takeNewFrame`, so a Lua shape waits for the next camera
+  frame (verified). On the queue it would update every draw, which is a visible behaviour change
+  still to be confirmed.
+- With scalars atomic, `Main` needs no split, so the `/analysis/resize` move accepted below is moot.
+- Rejected for now: routing *every* render parameter through the queue (the draft below). It adds
+  the drain-to-read gap to every scalar write on every frame, which a strict D2 does not allow, and
+  each scene parameter belongs to one drawable, so a single write gains nothing for it.
+
+**Independent fixes, not waiting on 5b** (each small, no design decision, do them when one bites):
+1. Lua shapes update only on camera frames (above).
+2. The staleness hiding in `uploadFrameTextures` re-enables a `Mask` that a cue's `/mask/enable 0`
+   disabled during the stale window.
+3. `setKernel` can leave a size/Mat mismatch that persists (audit, "Corrections").
+4. `/model/path` and `/model/layer*` races around `loadModel`; a possible crash when switching
+   models live (audit, "Corrections").
+
+Also found and lower priority: cue-init output applied twice (below), `/track_radius`
+non-atomic, `setVignette` unused.
+
+Read at `22c9561`. Neither candidate above fits as written: the audit splits the parameters by
+**which thread reads them**, and the two halves want different treatment.
+
+**Who writes `setMainParams` today** (verified): UDP listener (`receivedBundle`); camera thread
+(pending cue-init settings, `processFrame`); analysis worker (frame tick, `processMapping`); timer
+and MIDI threads (`CueRunner::sendOutput`); GL thread (key/mouse ticks during `drawAndPoll`'s poll,
+the no-camera frame tick at the top of `draw`, and the GUI, which calls `Parameter::set` directly).
+
+**Render half — apply on the GL thread.** Every parameter only the GL thread reads (the whole
+"Scene / Shaders" section, 49 rows, plus `/video/enable`, `/video/black`, `/video/mirror_gui`).
+
+- `ParameterRegistry::add` takes an apply tag per section (`Caller` default, `Render`). For a
+  `Render` section it stores the real setters in a render-only map and replaces each `p.set` with
+  one that merges `(address, args)` into a pending `MapOSC` under a registry-owned mutex. Because
+  the wrap is in the stored `Parameter`, the GUI routes with no change to its code.
+- **A bundle is posted under one lock.** Wrapping setters alone would post a bundle one address at
+  a time, so a drain could land halfway through it and split it — losing the whole-bundle property
+  this design exists for. So `setMainParams` becomes `m_params.dispatch(bundle)`: the registry
+  calls `Caller` setters directly and merges every `Render` address of the bundle into pending
+  under a single lock acquisition.
+- `ParameterRegistry::applyPendingRender()`, GL thread only: swap the pending bundle out under the
+  lock, then call the real setters. A relaxed atomic "non-empty" flag lets an empty drain skip the
+  lock.
+- **Drain at each read site, not once per frame**: after the no-camera tick and before
+  `takeNewFrame`/`updateGeometryStaleness`, before the `m_draw_black` check, and immediately before
+  `m_scene->render`. A drain on an empty queue costs one atomic load. One drain at the top would
+  delay a write landing during `takeNewFrame`/`uploadFrameTextures` by a frame. Those are probably
+  most of the draw work, but that is unmeasured.
+- Pending writes **coalesce per address** (`MapOSC::merge` overwrites), so the queue is bounded by
+  the number of addresses, whatever the OSC rate. Only the last value per frame could be seen
+  anyway. That makes a Trigger meaningless in a `Render` section: `add` refuses one at startup (none
+  exist today).
+- `Main` is registered as two `add("Main", ...)` calls, one per tag. The GUI already merges
+  same-named sections. The visible cost is that `/analysis/resize` moves below the three display
+  rows in the panel (accepted 2026-11-21).
+- Falls out: `cvglScene::m_lua_geometry_lock` becomes dead, since writer and reader are both on the
+  GL thread, so delete it. The audit's open question about `m_drawables` being looked up off-thread
+  goes away too. Setters stop running after the GL loop ends: a late post sits in the pending bundle
+  and dies with the registry.
+
+**CV half — stays on the writer's thread, no queue.** Readers are the camera and analysis threads.
+A GL-thread queue cannot serve them, and a camera-side queue drained at `submitFrame` would delay a
+write landing mid-preprocess by a whole camera frame, which is a real regression. The cue-switch
+path (pending settings applied before preprocess) is untouched, so its ordering is unchanged
+**by construction**. Instead, fix each hazard where it is:
+
+1. `/model/path` (unguarded string). A small `m_path_lock` guards `m_model_path_pending` and
+   `m_model_path`. `loadModel` reads the ONNX file into locals and swaps `m_net`,
+   `m_layer_names`, `m_layer_name` and `m_layer_index` in under `m_net_mutex`. **This corrects the
+   audit:** rows 2 and 3 (`/model/layer*`) are *not* fully guarded, because the setters read
+   `m_layer_names` under `m_net_mutex` while `loadModel` writes it outside the lock.
+2. `setKernel` (Basic, DenseFlow, Difference). Do the compare, store and regenerate all under
+   `m_mutex`, and have the reader take the sizes inside the same lock. **A second correction to the
+   audit:** two concurrent setters can leave size=5 with the size-3 Mat, and the "unchanged" early
+   return then refuses a repeated 5. That mismatch persists until a different value arrives.
+3. `/track_radius`: `std::atomic<double>` in `cvglCV` and `ICVProcessor`.
+
+Left as they are, deliberately: the `/gauss/sigma` sigma/ksize pair (one frame of a valid
+combination); bundle atomicity on the CV side (it would cost a camera frame of latency).
+
+**Measurement (D2).** Writes from other threads are asynchronous to the draw loop, so what a frame
+shows is "the latest value as of the moment it is sampled". Today that moment is the read (the
+`setupUniforms` call); under this design it is the drain before it. **The added latency is
+therefore the gap from drain to read, on every frame**, a fixed sampling shift rather than an
+occasional dropped frame. It is not zero, so it is a regression under a strict reading of D2. Each
+scene parameter belongs to exactly one drawable, so a single-parameter write gains nothing in
+exchange; only multi-drawable bundles do. Step 1 of implementation is temporary instrumentation in
+`draw()`: per frame, the drain-to-read gap for each drain point, and the render's CPU time. The
+user runs it on a busy cue and reports the distribution; that number decides between this design
+and the atomics fallback. No other path's timing changes. Optional: a ThreadSanitizer build of
+`lua_core`, run before and after, as the reliability evidence.
+
+**Tests:** a headless `cvgl_tests` case on `ParameterRegistry`. A `Render` write is not applied
+until the drain. A `Caller` write is applied immediately. Writes to one address coalesce. A Trigger
+in a `Render` section is refused.
+
+**Considered, not proposed:**
+- *Relaxed atomics in place for every render field.* Zero timing change, and nothing today needs a
+  queue (D=0). Every `ShaderSpec` field must be atomic; the reference-binding `param::` helpers
+  could refuse a plain field at compile time, but a hand-written lambda setter could not be
+  checked. `glm` vectors become per-component atomics, which can show a one-frame component mix as
+  today. A render pass can still mix two bundles. Under review 2026-11-21 as the likelier answer
+  under a strict D2.
+- *Per-frame drain only.* Simpler, but it adds the draw work to the window (see above).
+- *Attaching frame-tick writes to that frame's `AnalysisResults`.* That would give exact
+  geometry/param sync, but geometry is published *before* the tick runs (`triggerAnalysis`), so it
+  would delay the geometry.
+
+**Found while reading, outside 5b (pre-existing, for decision):**
+- Cue-init output is applied **twice**: `callCueInit` merges it into the pending CV settings *and*
+  leaves it in the tick's output, which `sendOutput` applies at once. Values are idempotent, but a
+  Trigger in `init` (`/track/reset`) fires twice.
+- The staleness hiding in `uploadFrameTextures` writes the same `Mask` enabled flag as
+  `/mask/enable`. A cue's `/mask/enable 0` sent while the geometry is stale is undone when it turns
+  fresh. The fix is a separate hidden-for-staleness flag.
+- `cvgl_lua_MainProcess::setVignette` has no callers.
 
 ## Decisions needed
 
