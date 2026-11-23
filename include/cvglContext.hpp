@@ -123,7 +123,7 @@ public:
 
   inline int shouldClose()
   {
-    return (glfwGetKey(m_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) || glfwWindowShouldClose(m_window);
+    return glfwWindowShouldClose(m_window);
   }
 
   void useShader()

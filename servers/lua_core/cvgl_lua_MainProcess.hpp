@@ -2,6 +2,9 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -9,6 +12,7 @@
 
 #include "CueRunner.h"
 #include "MapOSC.hpp"
+#include "SettingsDump.hpp"
 #include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
 #include "SwapBuffer.hpp"
@@ -38,7 +42,7 @@ public:
   ~cvgl_lua_MainProcess();
 
   // Ctrl-C / SIGTERM. The handler only flips an atomic; the run loop polls it,
-  // so an interrupt leaves through stop() like Cmd+Esc does instead of killing
+  // so an interrupt leaves through stop() like Cmd+Q does instead of killing
   // the process mid-frame and orphaning SC voices (§2a).
   static void installSignalHandlers();
   static void requestShutdown();
@@ -118,6 +122,28 @@ private:
   // the printed API listing all read it.
   ParameterRegistry m_params;
   void initMainParamHandlers();
+  // Set at the end of initMainParamHandlers. The cameras start before it, and a frame must not
+  // apply pending cue settings into m_params while it is being filled.
+  std::atomic<bool> m_paramsReady{false};
+
+  // --- Settings dump and log (docs/settings-dump-plan.md). Main thread only, except the atomic.
+  // Written by processFrame: the cue init generation whose settings have been applied.
+  std::atomic<std::uint64_t> m_appliedInitGeneration{0};
+  std::uint64_t m_baselineGeneration = 0; // the one m_baseline was captured for
+  bool m_hasBaseline = false;
+  cue_app::SettingsBaseline m_baseline;
+  std::string m_baselineLabel; // "cue 3 (name), taken 12:34:56"
+  std::string m_settingsLogPath;
+  std::string m_lastLogText;
+  bool m_autosaveOn = true;
+  std::chrono::steady_clock::time_point m_lastAutosave;
+
+  void updateSettingsBaseline();
+  void autosaveSettingsLog();
+  // Header comment + block: what the console and the log file carry.
+  std::string settingsReport();
+  bool writeSettingsLog(const std::string &text, std::string *error = nullptr);
+  void printSettings();
 
   // SuperCollider Configuration
   SuperColliderManager m_sc_manager;

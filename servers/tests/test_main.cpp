@@ -17,6 +17,7 @@ using json = nlohmann::json;
 #include "CueRunner.h"
 #include "ConfigLoader.hpp"
 #include "StatusSender.hpp"
+#include "SettingsDump.hpp"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
 #include "SuperColliderManager.hpp"
@@ -1594,6 +1595,98 @@ static bool test_cue_status_callback()
   return ok;
 }
 
+// --- Settings dump (servers/lua_core/SettingsDump) ---
+
+static Parameter makeSettingParam(const std::string &addr, ParamType type, ParamValue v,
+                                  bool withGetter = true)
+{
+  Parameter p;
+  p.address = addr;
+  p.type = type;
+  p.set = [](const OSCAtomVector &) {};
+  if (withGetter)
+    p.get = [v]() -> ParamValue { return v; };
+  return p;
+}
+
+static bool test_settings_dump()
+{
+  std::cout << "\n--- Testing Settings Dump ---" << std::endl;
+  using namespace cue_app;
+  bool ok = true;
+  auto check = [&ok](bool cond, const char *what)
+  {
+    if (!cond)
+    {
+      std::cerr << "FAILED (settings dump): " << what << std::endl;
+      ok = false;
+    }
+  };
+  auto contains = [](const std::string &hay, const std::string &needle)
+  { return hay.find(needle) != std::string::npos; };
+  auto count = [](const std::string &hay, const std::string &needle)
+  {
+    int n = 0;
+    for (size_t i = hay.find(needle); i != std::string::npos; i = hay.find(needle, i + 1))
+      ++n;
+    return n;
+  };
+
+  bool hiddenVisible = false;
+  ParameterRegistry reg;
+  reg.add("CV Analysis",
+          {makeSettingParam("/threshold", ParamType::INT, 112),
+           makeSettingParam("/use/preprocess", ParamType::STRING, std::string("basic")),
+           makeSettingParam("/nogetter", ParamType::FLOAT, 1.0f, false),
+           makeSettingParam("/fire", ParamType::TRIGGER, 0)});
+  reg.add("Hidden", {makeSettingParam("/hiddenOnly", ParamType::FLOAT, 2.0f),
+                     makeSettingParam("/shared", ParamType::FLOAT, 9.0f)},
+          [&hiddenVisible] { return hiddenVisible; });
+  reg.add("Scene / Shaders",
+          {makeSettingParam("/hull/color", ParamType::COLOR, std::vector<float>{0, 0, 1, 0.5f}),
+           makeSettingParam("/shared", ParamType::FLOAT, 0.1f),
+           makeSettingParam("/flag", ParamType::BOOLEAN, true),
+           makeSettingParam("/label", ParamType::STRING, std::string("a\"b\\c\nd"))});
+
+  auto entries = captureSettings(reg);
+  std::string text = formatSettingsBlock(entries, nullptr);
+  std::cout << text;
+
+  check(!contains(text, "/hiddenOnly"), "hidden section skipped");
+  check(!contains(text, "/nogetter"), "no-getter skipped");
+  check(!contains(text, "/fire"), "trigger skipped");
+  check(count(text, "\"/shared\"") == 1, "shared address once");
+  check(contains(text, "[\"/shared\"] = 0.1,"), "first visible shared wins (hidden is not visible)");
+  check(contains(text, "    -- CV Analysis\n"), "section header");
+  check(contains(text, "    -- Scene / Shaders\n"), "second section header");
+  check(contains(text, "[\"/threshold\"] = 112,"), "int");
+  check(contains(text, "[\"/use/preprocess\"] = \"basic\","), "string");
+  check(contains(text, "[\"/hull/color\"] = { 0, 0, 1, 0.5 },"), "colour as table");
+  check(contains(text, "[\"/flag\"] = true,"), "bool");
+  check(contains(text, "= \"a\\\"b\\\\c\\nd\","), "string escaping");
+  check(formatSettingValue(0.1f) == "0.1", "shortest float");
+  check(!contains(text, "was"), "no baseline -> no marks");
+
+  // Baseline, then change two values and reveal the hidden section.
+  SettingsBaseline base = baselineOf(entries);
+  std::string unchanged = formatSettingsBlock(entries, &base);
+  check(!contains(unchanged, "was"), "unchanged -> no marks");
+
+  ParameterRegistry reg2;
+  reg2.add("CV Analysis",
+           {makeSettingParam("/threshold", ParamType::INT, 100),
+            makeSettingParam("/use/preprocess", ParamType::STRING, std::string("basic"))});
+  reg2.add("New", {makeSettingParam("/brandNew", ParamType::FLOAT, 3.0f)});
+  std::string marked = formatSettingsBlock(captureSettings(reg2), &base);
+  std::cout << marked;
+  check(contains(marked, "[\"/threshold\"] = 100, -- was 112"), "changed value marked");
+  check(count(marked, "was") == 1, "only the changed entry marked");
+  check(!contains(marked, "/brandNew\"] = 3, --"), "entry absent from baseline not marked");
+
+  std::cout << (ok ? "PASSED" : "FAILED") << ": settings dump" << std::endl;
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -1620,6 +1713,7 @@ int main()
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
+  all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

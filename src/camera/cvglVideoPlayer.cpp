@@ -54,11 +54,13 @@ void cvglVideoPlayer::cvCamLoop()
                 bool do_callback = true;
 
                 // This read is now thread-safe.
+                bool seeked = false;
                 long frame_to_set = manual_frame.load();
-                if( frame_to_set >= 0 && frame_to_set <= nFrames )
+                if( frame_to_set >= 0 && frame_to_set < (long)nFrames )
                 {
                     cap.set(cv::CAP_PROP_POS_FRAMES, frame_to_set);
                     manual_frame.store(-1); // Consume the manual frame request
+                    seeked = true;
                 }
 
                 // Create a FRESH UMat for each frame to avoid OpenCL race conditions
@@ -67,17 +69,36 @@ void cvglVideoPlayer::cvCamLoop()
                 _frame.release(); 
                 _frame = cv::UMat();
 
-                if( !cap.read(_frame) )
+                const bool hold = m_hold.load();
+                if( hold && !seeked && !m_heldFrame.empty() )
                 {
-                    if( m_loop )
+                    // Deliver a copy every time: the CV pipeline moves the buffer it is given.
+                    _frame = m_heldFrame.clone();
+                }
+                else
+                {
+                    if( !hold )
+                        m_heldFrame.release();
+
+                    if( !cap.read(_frame) )
                     {
-                        cap.set(cv::CAP_PROP_POS_FRAMES, 0);
-                        if( !cap.read(_frame) ){
-                            do_callback = false;
-                            stop();
+                        if( m_loop )
+                        {
+                            cap.set(cv::CAP_PROP_POS_FRAMES, 0);
+                            if( !cap.read(_frame) ){
+                                do_callback = false;
+                                stop();
+                            }
                         }
+                        else { do_callback = false; }
                     }
-                    else { do_callback = false; }
+
+                    if( do_callback )
+                    {
+                        m_position.store((long)cap.get(cv::CAP_PROP_POS_FRAMES) - 1);
+                        if( hold )
+                            m_heldFrame = _frame.clone();
+                    }
                 }
 
                 if( do_callback && m_processFrameCallback && !m_stop_cv_loop.load() )
@@ -120,18 +141,12 @@ void cvglVideoPlayer::stop()
 // Implementations for getCurrentFrame, getNumFrames, getFrameRate...
 double cvglVideoPlayer::getCurrentFrame()
 {
-    if( cap.isOpened() )
-        return cap.get(cv::CAP_PROP_POS_FRAMES);
-
-    return -1;
+    return (double)m_position.load();
 }
 
 double cvglVideoPlayer::getNumFrames()
 {
-    if( cap.isOpened() )
-        return cap.get(cv::CAP_PROP_FRAME_COUNT);
-
-    return -1;
+    return (double)nFrames;
 }
 
 double cvglVideoPlayer::getFrameRate()

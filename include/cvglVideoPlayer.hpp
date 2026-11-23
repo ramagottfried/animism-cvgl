@@ -20,6 +20,11 @@ public:
     void setLoop(bool loop) { m_loop.store(loop); }
     bool getLoop() { return m_loop.load(); }
 
+    // Hold: the image stops (the player thread keeps delivering the same frame, so analysis
+    // goes on), a seek while held shows the frame sought, releasing continues after it.
+    void setHold(bool hold) { m_hold.store(hold); }
+    bool getHold() const { return m_hold.load(); }
+
     void setFrame(size_t frameNum);
     bool loadFile(const std::string &file);
 
@@ -39,6 +44,9 @@ private:
     std::atomic<long> manual_frame{-1};
 
     std::atomic<bool> m_loop{false};
+    std::atomic<bool> m_hold{false};
+    std::atomic<long> m_position{0}; // index of the frame last delivered
+    cv::UMat m_heldFrame;            // player thread only
     double fps = 0.0, s_per_frame = 0.0;
-    size_t nFrames = 0;
+    size_t nFrames = 0; // set before the thread starts
 };

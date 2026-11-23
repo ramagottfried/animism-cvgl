@@ -6,6 +6,33 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-23 (b) — Settings dump, settings log, `/video/hold`; Esc no longer quits
+
+`lua_core` prints the panel's settings as Lua for a cue's `init`. **Cmd+P** or the panel's
+**Print settings** button prints an `outputBundle:set({ ... })` block to the console, copies it to
+the clipboard and writes the run's log; bare `p` still reaches cues. Only what the panel shows is
+printed (visible sections; no write-only parameters or triggers; a shared address once). A value
+that differs from the baseline, the state once the current cue's `init` settings were applied,
+carries `-- was <old>`, so the marks are what changed during this cue. Each run also keeps
+`<project>/logs/cvgl-settings-YYYYMMDD-HHMMSS.txt`: autosaved every 2 s when the text changed,
+written on print and first thing in `stop()`, so an accidental quit loses nothing. It is not a
+`.lua` file because the cue watcher would reload the cue on every save. Design and rejected
+alternatives: `docs/settings-dump-plan.md`.
+
+- `/video/hold` (bool): the video player keeps delivering the same frame, so CV keeps analysing a
+  still and every setting change shows. A seek while held shows the frame sought; release continues
+  after it. Live cameras are not affected. The seek bound is now `< frames` (it was `<=`).
+- `/video/movie/frame` has a real getter, the index of the last delivered frame, no longer read
+  from `cap` on the caller's thread. It appears in the dump as a moving number with a `-- was` mark.
+- `/model/path` no longer reloads the ONNX model when sent the path already loaded, so replaying
+  settings is harmless.
+- **Esc no longer quits; quit is `Cmd+Q`.** `Cmd+Q`, closing the window, Ctrl-C and SIGTERM do, all
+  through `stop()`. The old `Cmd+Esc` shortcut is removed: on macOS that chord never reaches the
+  key callback (measured), so it had only ever "worked" through the bare-Esc check. The legacy servers
+  (`zhdk`, `basic`, `animism`) lose their Esc quit too. Removed the never-called `processInput`.
+- Fixed: the cameras start before `initMainParamHandlers` builds the parameter registry, so a first
+  frame could apply a cue's pending settings into it mid-build. They now wait on `m_paramsReady`.
+
 ## 2026-11-23 — Builds against OpenCV 5
 
 Homebrew's `opencv` is now 5.x (`lib/cmake/opencv5`). Two source changes: the removed C-API

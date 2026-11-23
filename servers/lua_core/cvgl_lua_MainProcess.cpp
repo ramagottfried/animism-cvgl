@@ -20,6 +20,9 @@
 #include <algorithm>
 #include <csignal>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <unistd.h>
 
 #include <glm/gtx/string_cast.hpp>
@@ -39,6 +42,18 @@ using namespace cvgl;
 bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::string &configPath)
 {
   m_project_root = projectRoot;
+
+  {
+    char stamp[32];
+    std::time_t now = std::time(nullptr);
+    std::tm tm_local{};
+    localtime_r(&now, &tm_local);
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm_local);
+    m_settingsLogPath = (std::filesystem::path(projectRoot) / "logs" /
+                         (std::string("cvgl-settings-") + stamp + ".txt"))
+                            .string();
+    m_lastAutosave = std::chrono::steady_clock::now();
+  }
 
   AppConfig appConfig;
   if (!ConfigLoader::load(configPath, projectRoot, appConfig))
@@ -71,6 +86,12 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
   initGui(appConfig);
   initMainParamHandlers();
+  m_gui.registerConfigCallback(
+      [this]
+      {
+        if (ImGui::Button("Print settings"))
+          printSettings();
+      });
 
   // Only now start reading. The socket has been bound since openSockets, so anything that
   // arrived during setup was buffered by the kernel and nothing is lost by listening late.
@@ -196,13 +217,17 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
 
   std::vector<Parameter> params = {
       param::Int(
-          "/use/camera", "Switch to a different camera source by ID.",
-          [this] { return m_use_camera_id.load(); }, [this](int v) { useCameraID(v); }, 0.0f,
-          max_cam_id),
+          "/use/camera", "Switch to a different camera source by ID.", [this]
+          { return m_use_camera_id.load(); }, [this](int v) { useCameraID(v); }, 0.0f, max_cam_id),
 
       param::Int(
           "/video/movie/frame", "Set frame number for the active video player.",
-          []() { return 0; },
+          [activePlayer]()
+          {
+            if (auto player = activePlayer())
+              return static_cast<int>(player->getCurrentFrame());
+            return 0;
+          },
           [activePlayer](int v)
           {
             if (auto player = activePlayer())
@@ -229,6 +254,20 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
             {
               player->setLoop(v);
             }
+          }),
+
+      param::Bool(
+          "/video/hold", "Hold the current video frame (a seek while held shows the frame sought).",
+          [activePlayer]()
+          {
+            if (auto player = activePlayer())
+              return player->getHold();
+            return false;
+          },
+          [activePlayer](bool v)
+          {
+            if (auto player = activePlayer())
+              player->setHold(v);
           }),
 
       param::Int(
@@ -262,7 +301,8 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
           [this] { return m_gui.m_mirror_x; }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
-      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(), 0.1f, 1.0f),
+      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
+                   0.1f, 1.0f),
   };
   /*
       // Alias for backwards compatibility
@@ -313,8 +353,9 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
             [](const Parameter *a, const Parameter *b) { return a->address < b->address; });
 
   // Unique (simple address check)
-  auto last = std::unique(doc_params.begin(), doc_params.end(), [](const Parameter *a, const Parameter *b)
-                          { return a->address == b->address; });
+  auto last =
+      std::unique(doc_params.begin(), doc_params.end(),
+                  [](const Parameter *a, const Parameter *b) { return a->address == b->address; });
   doc_params.erase(last, doc_params.end());
 
   for (const auto *p : doc_params)
@@ -324,6 +365,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   std::cout << "--------------------------" << std::endl;
 
   m_gui.setParameters(&m_params);
+  m_paramsReady.store(true, std::memory_order_release);
 }
 
 // --- Execution Control & Cleanup ---
@@ -388,6 +430,15 @@ void cvgl_lua_MainProcess::run()
 
 void cvgl_lua_MainProcess::stop()
 {
+  // First, while everything the getters read is still alive.
+  if (m_paramsReady.load(std::memory_order_acquire))
+  {
+    std::string error;
+    if (!writeSettingsLog(settingsReport(), &error))
+      std::cerr << "\033[1;31m[settings] final log write failed: " << error << "\033[0m"
+                << std::endl;
+  }
+
   // Silence what we started. Synths spawned with a doneAction free themselves,
   // but a persistent voice (granubuf with loop = 1, say) runs until something
   // frees it -- so quitting the app used to leave the group playing, with no
@@ -494,10 +545,18 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 
     // 3. Apply any pending CV settings from cue init before preprocessing
     // This ensures new cue's CV params take effect for this frame's analysis
-    if (m_show_runner && m_show_runner->hasPendingCVSettings())
+    // Held back until m_params is built: the settings wait rather than being lost.
+    if (m_show_runner && m_paramsReady.load(std::memory_order_acquire))
     {
-      MapOSC cvSettings = m_show_runner->consumePendingCVSettings();
-      setMainParams(cvSettings);
+      // Read BEFORE consuming: every init up to this number has its settings pending already,
+      // so the baseline is never labelled with a cue whose settings are not yet applied.
+      const std::uint64_t generation = m_show_runner->cueInitGeneration();
+      if (m_show_runner->hasPendingCVSettings())
+      {
+        MapOSC cvSettings = m_show_runner->consumePendingCVSettings();
+        setMainParams(cvSettings);
+      }
+      m_appliedInitGeneration.store(generation, std::memory_order_release);
     }
 
     // 4. Preprocess and Analyze (the frame gate lives in cvglCV)
@@ -533,8 +592,7 @@ void cvgl_lua_MainProcess::sendOSCBundle(MapOSC &bundle)
   // We assume setMainParams is internally thread-safe or its effects are non-critical.
   setMainParams(bundle);
 
-  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle,
-                         [this](const std::string &addr)
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, [this](const std::string &addr)
                          { return m_params.handlers(addr) != nullptr; });
 }
 
@@ -556,6 +614,9 @@ void cvgl_lua_MainProcess::processMapping(AnalysisData data)
 // --- Rendering ---
 void cvgl_lua_MainProcess::draw()
 {
+  updateSettingsBaseline();
+  autosaveSettingsLog();
+
   if (m_camera_providers.empty())
   {
     // No camera means no analysis thread to call processMapping, so the cue's "frame" tick is
@@ -700,7 +761,7 @@ const AppShortcut kAppShortcuts[] = {
     {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=inspector"},
     {GLFW_KEY_F, GLFW_MOD_SUPER, "cmd+f=fullscreen"},
     {GLFW_KEY_W, GLFW_MOD_SUPER, "cmd+w=exit fullscreen"},
-    {GLFW_KEY_ESCAPE, GLFW_MOD_SUPER, "cmd+esc=quit"},
+    {GLFW_KEY_P, GLFW_MOD_SUPER, "cmd+p=print settings"},
 };
 } // namespace
 
@@ -730,6 +791,9 @@ void cvgl_lua_MainProcess::installInputCallbacks()
       claimed += ", ";
     claimed += sc.label;
   }
+  // Not a key event: GLFW's macOS menu turns Cmd+Q into a window-close request. (Cmd+Esc never
+  // reaches the key callback on macOS, measured, so it cannot be a shortcut.)
+  claimed += ", cmd+q=quit";
   std::cout << "\033[1;32mKeyboard reserved by the window: " << claimed << "\033[0m" << std::endl;
 }
 
@@ -811,16 +875,15 @@ bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
   case GLFW_KEY_W:
     context.exitFullScreen();
     return true;
-  case GLFW_KEY_ESCAPE:
-    glfwSetWindowShouldClose(context.getWindow(), true);
+  case GLFW_KEY_P:
+    printSettings();
     return true;
   }
   return false;
 }
 
 void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
-{
-  // Auto-repeat is not trigger data -- holding a key would otherwise flood the
+{  // Auto-repeat is not trigger data -- holding a key would otherwise flood the
   // cue with presses that no finger actually made.
   if (action == GLFW_REPEAT)
     return;
@@ -881,4 +944,119 @@ void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filena
     cv::imwrite(filename, display_frame.getMat(cv::ACCESS_READ));
     std::cout << "Captured frame to " << filename << std::endl;
   }
+}
+
+// --- Settings dump and log ---
+
+namespace
+{
+std::string localClock()
+{
+  char buf[16];
+  std::time_t now = std::time(nullptr);
+  std::tm tm_local{};
+  localtime_r(&now, &tm_local);
+  std::strftime(buf, sizeof(buf), "%H:%M:%S", &tm_local);
+  return buf;
+}
+} // namespace
+
+// Once the camera thread has applied a cue's init settings (m_appliedInitGeneration moved on),
+// every value as it stands is the baseline the `-- was` marks compare against.
+void cvgl_lua_MainProcess::updateSettingsBaseline()
+{
+  if (!m_paramsReady.load(std::memory_order_acquire) || !m_show_runner)
+    return;
+  const std::uint64_t applied = m_appliedInitGeneration.load(std::memory_order_acquire);
+  if (applied == m_baselineGeneration)
+    return;
+
+  m_baseline = cue_app::baselineOf(cue_app::captureSettings(m_params));
+  m_baselineGeneration = applied;
+  m_hasBaseline = true;
+
+  const int cue = m_show_runner->currentCue();
+  const auto names = m_show_runner->cueNames();
+  const std::string name = (cue >= 1 && (size_t)cue <= names.size()) ? names[cue - 1] : "";
+  m_baselineLabel = "cue " + std::to_string(cue) + (name.empty() ? "" : " (" + name + ")") +
+                    ", taken " + localClock();
+}
+
+std::string cvgl_lua_MainProcess::settingsReport()
+{
+  std::string out = "-- vim: ft=lua\n";
+  out += m_hasBaseline ? "-- changes marked against: " + m_baselineLabel + "\n"
+                       : std::string("-- no baseline yet\n");
+  out += cue_app::formatSettingsBlock(cue_app::captureSettings(m_params),
+                                      m_hasBaseline ? &m_baseline : nullptr);
+  return out;
+}
+
+// Written beside the target and renamed over it, so a crash mid-write leaves the previous file.
+bool cvgl_lua_MainProcess::writeSettingsLog(const std::string &text, std::string *error)
+{
+  namespace fs = std::filesystem;
+  try
+  {
+    const fs::path path(m_settingsLogPath);
+    fs::create_directories(path.parent_path());
+    const fs::path tmp = path.string() + ".tmp";
+    {
+      std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+      f << text;
+      f.flush();
+      if (!f)
+        throw std::runtime_error("cannot write " + tmp.string());
+    }
+    fs::rename(tmp, path);
+  }
+  catch (const std::exception &e)
+  {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+  m_lastLogText = text;
+  return true;
+}
+
+void cvgl_lua_MainProcess::autosaveSettingsLog()
+{
+  if (!m_autosaveOn || !m_paramsReady.load(std::memory_order_acquire))
+    return;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - m_lastAutosave < std::chrono::seconds(2))
+    return;
+  m_lastAutosave = now;
+
+  const std::string text = settingsReport();
+  if (text == m_lastLogText)
+    return;
+
+  std::string error;
+  if (!writeSettingsLog(text, &error))
+  {
+    std::cerr << "\033[1;31m[settings] log write failed, autosave off: " << error << "\033[0m"
+              << std::endl;
+    m_autosaveOn = false;
+  }
+}
+
+void cvgl_lua_MainProcess::printSettings()
+{
+  if (!m_paramsReady.load(std::memory_order_acquire))
+    return;
+
+  const std::string report = settingsReport();
+  std::cout << report << std::flush;
+
+  // The clipboard carries the block alone, ready to paste into an init.
+  const auto blockStart = report.find("outputBundle:set(");
+  glfwSetClipboardString(context.getWindow(), report.c_str() + blockStart);
+
+  std::string error;
+  if (writeSettingsLog(report, &error))
+    std::cout << "[settings] copied to clipboard, logged to " << m_settingsLogPath << std::endl;
+  else
+    std::cerr << "\033[1;31m[settings] log write failed: " << error << "\033[0m" << std::endl;
 }

@@ -25,6 +25,13 @@ public:
                 "/model/path", "Path to ONNX model file.", [this]() { return m_model_path; },
                 [this](const std::string &s)
                 {
+                    // Replaying the loaded path (a cue init, the settings dump) must not
+                    // reload the model. m_net_mutex guards m_model_path in loadModel.
+                    {
+                        std::lock_guard<std::mutex> lock(m_net_mutex);
+                        if (s == m_model_path && !m_reload_model)
+                            return;
+                    }
                     m_model_path_pending = s;
                     m_reload_model = true;
                 }),

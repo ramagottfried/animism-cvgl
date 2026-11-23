@@ -32,7 +32,7 @@ The architecture is built on several key software engineering principles:
     *   Every thread that enters it is wired in `init()`: `m_cv.setGeometryCallback` / `setMappingCallback` (analysis threads, set before the cameras start) and `m_udp.setReceiveCallback` (the listener thread, set immediately before `m_udp.start()`).
     *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   Each analysed camera frame is handed to `CueRunner::frameDataToLua()`, and what the cue wrote comes back to be routed (engine parameters, OSC out).
-*   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Esc`, `Cmd+Esc` and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
+*   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Cmd+Q` (GLFW's macOS menu turns it into a window-close request) and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 #### `lua_cli` - the windowless alternative
 
@@ -536,15 +536,25 @@ so a cue never sees a release with no matching press — and it has to work this
 actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
 window-level shortcuts are claimed the same way, and are all `Cmd` chords so the bare letters stay
 available as show triggers: `Cmd+C` (capture frame), `Cmd+A` (inspector), `Cmd+F` / `Cmd+W`
-(fullscreen), `Cmd+Esc` (quit). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue. (Ctrl-C in the
+(fullscreen), `Cmd+P` (print settings: console, clipboard and the run's settings log), `Cmd+Q`
+(quit, through the macOS menu rather than the key callback: `Cmd+Esc` never reaches the key
+callback on macOS, so it cannot be a shortcut). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue. (Ctrl-C in the
 terminal quits by the same path — see §2a — but is a signal, not a key event, so no cue sees it.)
+
+`Cmd+P` and the panel's "Print settings" button print every visible panel parameter as an
+`outputBundle:set({...})` block, copy it to the clipboard and rewrite the run's log,
+`<project>/logs/cvgl-settings-<start time>.txt` (also autosaved every 2 s when it changed, and
+written first thing in `stop()`). A trailing `-- was X` marks a value that differs from the
+baseline, taken on the main thread once the current cue's `init` settings have been applied
+(`CueRunner::cueInitGeneration`, read by `processFrame` before it consumes the pending settings).
+`servers/lua_core/SettingsDump.{hpp,cpp}`; `docs/settings-dump-plan.md`.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
 at the keyboard, each layer prints what it claims, once, at boot:
 
 ```
 Keyboard reserved for cue nav: -=cue_prev, 1=cue 1, ..., ==cue_next, r=reload_cue
-Keyboard reserved by the window: cmd+c=capture frame, cmd+a=inspector, cmd+f=fullscreen, cmd+w=exit fullscreen, cmd+esc=quit
+Keyboard reserved by the window: cmd+c=capture frame, cmd+a=inspector, cmd+f=fullscreen, cmd+w=exit fullscreen, cmd+p=print settings, cmd+q=quit
 ```
 
 Between them that is the complete set of keys a cue will never see, so binding a trigger to a taken

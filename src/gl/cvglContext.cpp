@@ -142,9 +142,6 @@ void cvglContext::setupWindow(int width, int height, std::string name )
         glfwTerminate();
     }
     
-    // Ensure we can capture the escape key being pressed below
-    glfwSetInputMode(m_window, GLFW_STICKY_KEYS, GL_TRUE);
-
     // hide cursor
     glfwSetInputMode(m_window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
 

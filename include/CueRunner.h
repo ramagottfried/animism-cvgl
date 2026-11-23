@@ -89,6 +89,9 @@ public:
   bool hasPendingCVSettings();
   // Consume and return pending CV settings (thread-safe)
   MapOSC consumePendingCVSettings();
+  // Counts cue inits (one per cue load, whether or not the cue has an init). Read it BEFORE
+  // consuming pending settings: every init up to that number has its settings already pending.
+  std::uint64_t cueInitGeneration();
 
   using sys_clock_t = std::chrono::system_clock;
   using timepoint_t = std::chrono::time_point<sys_clock_t>;
@@ -196,6 +199,7 @@ private:
 
   // Pending CV settings from init, applied before next frame analysis
   MapOSC m_pendingCVSettings;
+  std::uint64_t m_initGeneration = 0; // under m_pendingCVLock
   std::mutex m_pendingCVLock;
 
   // Lock-free cache of the latest analysis data for timer/osc threads

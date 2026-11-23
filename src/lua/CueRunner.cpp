@@ -726,8 +726,15 @@ template <typename T> void CueRunner::pushObjectToLua(T &obj, const char *metata
 void CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
                             double pieceTime)
 {
+  // Every cue load starts a new settings baseline (cueInitGeneration), including one with no
+  // init. Bumped under the pending lock, after init has run, so a frame that reads the new
+  // number is guaranteed to find this init's settings pending.
   if (initFnRef == LUA_NOREF)
+  {
+    std::lock_guard<std::mutex> lock(m_pendingCVLock);
+    ++m_initGeneration;
     return;
+  }
   m_luaWrapper->getRef(initFnRef);
   pushObjectToLua(outputBundle, "cvgl.MapOSC");
   pushObjectToLua(stateCache, "cvgl.MapOSC");
@@ -740,6 +747,7 @@ void CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCa
   {
     std::lock_guard<std::mutex> lock(m_pendingCVLock);
     m_pendingCVSettings.merge(outputBundle);
+    ++m_initGeneration;
   }
 }
 
@@ -966,6 +974,12 @@ bool CueRunner::hasPendingCVSettings()
 {
   std::lock_guard<std::mutex> lock(m_pendingCVLock);
   return !m_pendingCVSettings.getMap().empty();
+}
+
+std::uint64_t CueRunner::cueInitGeneration()
+{
+  std::lock_guard<std::mutex> lock(m_pendingCVLock);
+  return m_initGeneration;
 }
 
 MapOSC CueRunner::consumePendingCVSettings()

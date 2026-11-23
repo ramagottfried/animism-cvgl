@@ -6,7 +6,6 @@
 
 class cvglContext;
 
-void processInput(GLFWwindow *window);
 void global_resize_callback( GLFWwindow* win, int w, int h);
 
 void logWindow(GLFWwindow* win, cvglContext* context);
