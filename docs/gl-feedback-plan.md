@@ -2,7 +2,8 @@
 
 Status: **stage 1 landed** (2026-11-23): fade, `/feedback/*`, `/<prefix>/order|feedback`, GL
 readback tests 1-9 green. The manual dev cue (`proj/sc-dev/feedback-test.lua`) is not yet run.
-Stage 2 (flow_repos smear) not started. See "Stage 1 as built" below.
+Stage 2 (flow_repos smear) not started, and redesigned: it is step G1 of
+`docs/compositing-framework-plan.md` (in discussion). See "Stage 1 as built" below.
 
 ## Goal
 
