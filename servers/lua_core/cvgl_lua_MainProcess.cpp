@@ -645,8 +645,9 @@ void cvgl_lua_MainProcess::draw()
 
   // takeNewFrame decides staleness from the result it takes. Between camera frames it is still
   // checked, so a processor change hides the mask at the next draw.
+  bool new_camera_frame = false;
   if (m_new_frame.exchange(false))
-    takeNewFrame();
+    new_camera_frame = takeNewFrame();
   else
     updateGeometryStaleness();
 
@@ -666,6 +667,13 @@ void cvgl_lua_MainProcess::draw()
   // m_draw_black skips the scene only; the GUI below is always drawn.
   if (!m_draw_black && m_scene)
   {
+    // Flow is fed from the camera frame itself, so /video/enable does not affect it.
+    if (new_camera_frame)
+    {
+      const std::chrono::duration<double> seconds = m_cv.displayFrameTime().time_since_epoch();
+      m_scene->newCameraFrame(m_cv.getDisplayFrame(), seconds.count());
+    }
+
     if (m_draw_frame)
       uploadFrameTextures();
 
@@ -694,9 +702,9 @@ void cvgl_lua_MainProcess::updateGeometryStaleness()
 
 // Moves what the camera and analysis threads produced into the front buffers the GL thread
 // reads, then rebuilds the scene geometry from it.
-void cvgl_lua_MainProcess::takeNewFrame()
+bool cvgl_lua_MainProcess::takeNewFrame()
 {
-  m_cv.swapFrameBuffers(); // takes m_frame_lock itself
+  const bool swapped = m_cv.swapFrameBuffers(); // takes m_frame_lock itself
 
   m_analysis_results.takeLatest();
   m_inspector_bundle.takeLatest();
@@ -713,6 +721,7 @@ void cvgl_lua_MainProcess::takeNewFrame()
   }
 
   m_scene->applyLuaGeometry();
+  return swapped;
 }
 
 // Uploads the camera frame and, while the geometry is fresh, the mask. No lock: the display

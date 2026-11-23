@@ -1973,6 +1973,469 @@ static bool test_gl_feedback()
   return ok;
 }
 
+// GPU flow on camera frames and displace in the loop (G1): frames go in through newCameraFrame,
+// then render; the field and the loop buffer are read back.
+static bool test_gl_flow()
+{
+  std::cout << "\n--- Testing GL Flow + Displace ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto num = [](float v)
+  {
+    char b[32];
+    snprintf(b, sizeof b, "%.6g", v);
+    return std::string(b);
+  };
+
+  cvglContext ctx;
+  const int W = 128, H = 128;
+  if (!ctx.setupWindow(W, H, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_flow: no window/GL context available" << std::endl;
+    return true;
+  }
+  cvglScene scene;
+  if (!scene.init(""))
+  {
+    std::cerr << "FAILED (gl flow): scene.init" << std::endl;
+    return false;
+  }
+  using obj = cvglScene::object;
+  // Frame too: it has no texture until put() gives it one, and drawing it empty is a driver
+  // warning that, logged once per process, would hide a later one.
+  for (const char *n : {obj::Frame, obj::Mask, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled,
+                        obj::AutoMinRect, obj::LuaShape, obj::LuaBezier, obj::DefectLines,
+                        obj::DefectDots, obj::TexturedContour})
+    scene.setEnabled(n, false);
+
+  auto params = scene.getParameters();
+  auto setParam = [&params](const std::string &addr, float v)
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+      {
+        OSCAtomVector av;
+        if (p.type == ParamType::INT)
+          av.appendValue(static_cast<int32_t>(v));
+        else
+          av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    std::cerr << "no parameter " << addr << std::endl;
+    assert(false);
+  };
+
+  const glm::mat4 identity(1.0f);
+  auto step = [&](float dt, const glm::mat4 &transform)
+  {
+    ctx.bindDefaultFramebuffer();
+    ctx.clearColor(0, 0, 0, 0);
+    ctx.updateViewport(true);
+    ctx.clear();
+    scene.render(transform, 1.0f, H, ctx.feedbackTargets(), dt);
+    glFinish();
+  };
+  const float DT = 1.0f / 60;
+
+  // An integer luma ramp (r = g = b) with gradient (gx, gy) per pixel, shifted by (ox, oy) pixels
+  // and clamped: the shifted content of the one pattern, exact in 8 bits.
+  auto ramp = [](int w, int h, float ox, float oy, float gx, float gy)
+  {
+    cv::Mat m(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+      {
+        int v = int(std::lround(128 + gx * (x - w / 2 - ox) + gy * (y - h / 2 - oy)));
+        v = std::max(0, std::min(255, v));
+        m.at<cv::Vec3b>(y, x) = cv::Vec3b(v, v, v);
+      }
+    cv::UMat u;
+    m.copyTo(u);
+    return u;
+  };
+  struct V2
+  {
+    float x, y;
+  };
+  auto readField = [&](float fx, float fy)
+  {
+    glBindTexture(GL_TEXTURE_2D, scene.flowFieldTexture());
+    int w = 0, h = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+    std::vector<float> d(size_t(w) * h * 2, 0.0f);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RG, GL_FLOAT, d.data());
+    size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 2;
+    return V2{d[i], d[i + 1]};
+  };
+  auto readFb = [&](float fx, float fy)
+  {
+    glBindTexture(GL_TEXTURE_2D, scene.feedbackTexture());
+    int w = 0, h = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+    std::vector<float> d(size_t(w) * h * 4);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
+    return d[(size_t(fy * h) * w + size_t(fx * w)) * 4];
+  };
+  auto readFbAlpha = [&](float fx, float fy)
+  {
+    glBindTexture(GL_TEXTURE_2D, scene.feedbackTexture());
+    int w = 0, h = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+    std::vector<float> d(size_t(w) * h * 4);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
+    return d[(size_t(fy * h) * w + size_t(fx * w)) * 4 + 3];
+  };
+  auto readScreen = [&](float fx, float fy)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    int w, h;
+    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
+    float p[4] = {-1, -1, -1, -1};
+    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p);
+    return std::array<float, 4>{p[0], p[1], p[2], p[3]};
+  };
+  auto near = [](float a, float b, float rel, float abs_tol = 0.0f)
+  { return std::fabs(a - b) <= std::max(std::fabs(b) * rel, abs_tol); };
+
+  // Loop off for a frame (so the next activation clears and flow forgets), then on, holding what
+  // it is given (scalar 1), displace off, the Frame source off.
+  auto reset = [&]()
+  {
+    scene.setEnabled(obj::Feedback, false);
+    step(DT, identity);
+    setParam("/feedback/displace/amt", 0.0f);
+    setParam("/feedback/scalar", 1.0f);
+    setParam("/feedback/in", 1.0f);
+    setParam("/frame/feedback", 1.0f);
+    setParam("/flow/method", 1);
+    setParam("/flow/radius", 0.05f);
+    setParam("/flow/lambda", 1e-6f);
+    setParam("/flow/height", 270);
+    scene.setEnabled(obj::Frame, false);
+    scene.setEnabled(obj::Feedback, true);
+  };
+  auto put = [&](const cv::Mat &tex, const glm::mat4 &transform)
+  {
+    scene.setTexture(obj::Frame, tex);
+    scene.setEnabled(obj::Frame, true);
+    step(DT, transform);
+    scene.setEnabled(obj::Frame, false);
+  };
+  auto rampTex = [](bool horizontal)
+  {
+    cv::Mat m(128, 128, CV_8UC3);
+    for (int y = 0; y < 128; ++y)
+      for (int x = 0; x < 128; ++x)
+      {
+        int v = 2 * (horizontal ? x : y);
+        m.at<cv::Vec3b>(y, x) = cv::Vec3b(v, v, v);
+      }
+    return m;
+  };
+  // Two frames, `shift` pixels apart, `interval` seconds apart, each rendered: the field is
+  // written on the second render.
+  auto pair = [&](int w, int h, float sx, float sy, float gx, float gy, double t0, double interval)
+  {
+    scene.newCameraFrame(ramp(w, h, 0, 0, gx, gy), t0);
+    step(DT, identity);
+    scene.newCameraFrame(ramp(w, h, sx, sy, gx, gy), t0 + interval);
+    step(DT, identity);
+  };
+
+  // 1. Direction, both methods.
+  for (int method : {0, 1})
+  {
+    reset();
+    setParam("/flow/method", float(method));
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(128, 128, 2, 0, 1, 0, 0.0, 1.0 / 30);
+    V2 f = readField(0.5f, 0.5f);
+    report(method ? "1 direction: normal, right gives x > 0"
+                  : "1 direction: hsflow, right gives x > 0",
+           f.x > 0 && std::fabs(f.y) < 0.1f * f.x, num(f.x) + "," + num(f.y));
+    reset();
+    setParam("/flow/method", float(method));
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(128, 128, 0, 2, 0, 1, 0.0, 1.0 / 30);
+    f = readField(0.5f, 0.5f);
+    report(method ? "1 direction: normal, down gives y > 0"
+                  : "1 direction: hsflow, down gives y > 0",
+           f.y > 0 && std::fabs(f.x) < 0.1f * f.y, num(f.x) + "," + num(f.y));
+  }
+
+  // 2. Normal flow magnitude, and isotropy on a non-square frame.
+  {
+    reset();
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
+    V2 f = readField(0.5f, 0.5f);
+    float want = 4.0f / 320 * 30;
+    report("2 normal magnitude: 4 px at 1/30 s",
+           near(f.x, want, 0.1f) && std::fabs(f.y) < 0.1f * want,
+           "x " + num(f.x) + " want " + num(want) + ", y " + num(f.y));
+    reset();
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(320, 180, 3, 3, 1, 1, 0.0, 1.0 / 30);
+    f = readField(0.5f, 0.5f);
+    float wx = 3.0f / 320 * 30, wy = 3.0f / 180 * 30;
+    report("2 normal isotropic: (3,3) px on 320x180", near(f.x, wx, 0.1f) && near(f.y, wy, 0.1f),
+           "got " + num(f.x) + "," + num(f.y) + " want " + num(wx) + "," + num(wy));
+  }
+
+  // 3. Rate independence.
+  for (int method : {0, 1})
+  {
+    reset();
+    setParam("/flow/method", float(method));
+    setParam("/flow/lambda", 0.5f);
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(128, 128, 2, 0, 1, 0, 0.0, 1.0 / 30);
+    V2 a = readField(0.5f, 0.5f);
+    reset();
+    setParam("/flow/method", float(method));
+    setParam("/flow/lambda", 0.5f);
+    setParam("/feedback/displace/amt", 0.5f);
+    pair(128, 128, 4, 0, 1, 0, 0.0, 1.0 / 15);
+    V2 b = readField(0.5f, 0.5f);
+    report(method ? "3 rate independence: normal" : "3 rate independence: hsflow",
+           a.x > 0 && near(a.x, b.x, 0.1f), "2px/30Hz " + num(a.x) + " vs 4px/15Hz " + num(b.x));
+  }
+
+  // 4. Displace: a ramp in the loop moves along the field.
+  {
+    const int N = 8;
+    // x: the camera moves right, so the loop content moves right: new(c) = old(c - d).
+    for (float amt : {1.0f, -1.0f})
+    {
+      reset();
+      put(rampTex(true), identity);
+      float v0 = readFb(0.5f, 0.5f);
+      float slope = (readFb(0.6f, 0.5f) - readFb(0.4f, 0.5f)) / 0.2f;
+      setParam("/feedback/displace/amt", amt);
+      scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+      step(DT, identity);
+      scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+      for (int i = 0; i < N; ++i)
+        step(DT, identity);
+      float d = amt * (4.0f / 128 * 30) * DT * N;
+      float want = v0 - slope * d;
+      float v = readFb(0.5f, 0.5f);
+      report(amt > 0 ? "4 displace: amt 1 moves the ramp right"
+                     : "4 displace: amt -1 moves it left",
+             near(v - v0, want - v0, 0.1f),
+             "centre " + num(v0) + " -> " + num(v) + " want " + num(want) + " (slope " +
+                 num(slope) + ")");
+    }
+    // y: the camera moves toward its bottom row, so the loop content moves toward the screen's.
+    {
+      reset();
+      put(rampTex(false), identity);
+      float v0 = readFb(0.5f, 0.5f);
+      float slope = (readFb(0.5f, 0.6f) - readFb(0.5f, 0.4f)) / 0.2f;
+      setParam("/feedback/displace/amt", 1.0f);
+      scene.newCameraFrame(ramp(128, 128, 0, 0, 0, 1), 0.0);
+      step(DT, identity);
+      scene.newCameraFrame(ramp(128, 128, 0, 4, 0, 1), 1.0 / 30);
+      for (int i = 0; i < N; ++i)
+        step(DT, identity);
+      float d = (4.0f / 128 * 30) * DT * N; // screen y runs up, so the content moves to -y
+      float want = v0 + slope * d;
+      float v = readFb(0.5f, 0.5f);
+      report("4 displace: down in the camera is down on screen (Y flip)",
+             near(v - v0, want - v0, 0.1f),
+             "centre " + num(v0) + " -> " + num(v) + " want " + num(want) + " (slope " +
+                 num(slope) + ")");
+    }
+    // amt 0: nothing moves.
+    {
+      reset();
+      put(rampTex(true), identity);
+      float v0 = readFb(0.5f, 0.5f);
+      scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+      step(DT, identity);
+      scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+      for (int i = 0; i < N; ++i)
+        step(DT, identity);
+      float v = readFb(0.5f, 0.5f);
+      report("4 displace: amt 0 changes nothing", near(v, v0, 1e-5f, 1e-5f),
+             num(v0) + " -> " + num(v));
+    }
+  }
+
+  // 5. Staleness.
+  {
+    reset();
+    put(rampTex(true), identity);
+    setParam("/feedback/displace/amt", 0.2f);
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(0.3f, identity);
+    scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+    float prev = readFb(0.5f, 0.5f);
+    std::string trace;
+    bool moved[6];
+    for (int i = 0; i < 6; ++i)
+    {
+      step(0.3f, identity);
+      float v = readFb(0.5f, 0.5f);
+      moved[i] = std::fabs(v - prev) > 1e-3f;
+      trace += (moved[i] ? "1" : "0");
+      prev = v;
+    }
+    report("5 stale: moves while the field is within 1 s, then stops",
+           moved[0] && moved[1] && moved[2] && moved[3] && !moved[4] && !moved[5],
+           "moved per 0.3 s step (field written on the first, ages 0 to 0.9 move): " + trace);
+
+    reset();
+    put(rampTex(true), identity);
+    setParam("/feedback/displace/amt", 1.0f);
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(DT, identity);
+    scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.5);
+    float v0 = readFb(0.5f, 0.5f);
+    for (int i = 0; i < 3; ++i)
+      step(DT, identity);
+    float v = readFb(0.5f, 0.5f);
+    report("5 stale: a pair 1.5 s apart writes no field", near(v, v0, 1e-5f, 1e-5f),
+           num(v0) + " -> " + num(v));
+  }
+
+  // 6. Letterbox: the frame fills the middle half of the screen's height.
+  {
+    reset();
+    put(rampTex(true), identity);
+    float in0 = readFb(0.5f, 0.5f), bar0 = readFb(0.5f, 0.1f);
+    float slope = (readFb(0.6f, 0.5f) - readFb(0.4f, 0.5f)) / 0.2f;
+    setParam("/feedback/displace/amt", 1.0f);
+    const glm::mat4 lb = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 0.5f, 1.0f));
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(DT, lb);
+    scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+    for (int i = 0; i < 8; ++i)
+      step(DT, lb);
+    float in1 = readFb(0.5f, 0.5f), bar1 = readFb(0.5f, 0.1f);
+    float d = (4.0f / 128 * 30) * DT * 8;
+    report("6 letterbox: content in the frame area moves, the bar does not",
+           near(in1 - in0, -slope * d, 0.1f) && near(bar1, bar0, 1e-5f, 1e-5f) && bar0 > 0.1f,
+           "inside " + num(in0) + " -> " + num(in1) + " (want " + num(in0 - slope * d) + "), bar " +
+               num(bar0) + " -> " + num(bar1));
+  }
+
+  // 7. Edge: a rightward field empties the left columns.
+  {
+    reset();
+    put(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)), identity);
+    setParam("/feedback/displace/amt", 1.0f);
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(DT, identity);
+    scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+    for (int i = 0; i < 4; ++i)
+      step(DT, identity);
+    float left = readFbAlpha(0.01f, 0.5f), mid = readFbAlpha(0.5f, 0.5f);
+    report("7 edge: left columns empty, not edge-clamped",
+           near(left, 0.0f, 0.0f, 0.01f) && near(mid, 1.0f, 0.0f, 0.01f),
+           "left alpha " + num(left) + ", centre " + num(mid));
+  }
+
+  // 8. Forgetting.
+  {
+    auto movedOver = [&](auto &&body)
+    {
+      float v0 = readFb(0.5f, 0.5f);
+      body();
+      return std::fabs(readFb(0.5f, 0.5f) - v0) > 1e-3f;
+    };
+    // A frame arriving while amt is 0.
+    reset();
+    put(rampTex(true), identity);
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(DT, identity);
+    setParam("/feedback/displace/amt", 1.0f);
+    bool second = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+          step(DT, identity);
+        });
+    bool third = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(128, 128, 8, 0, 1, 0), 2.0 / 30);
+          step(DT, identity);
+        });
+    report("8 forgetting: a frame seen at amt 0 is not paired", !second && third,
+           std::string("next frame moved ") + (second ? "1" : "0") + ", the one after " +
+               (third ? "1" : "0"));
+
+    // A frame of a different size, then a changed /flow/height.
+    reset();
+    put(rampTex(true), identity);
+    setParam("/feedback/displace/amt", 1.0f);
+    scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
+    step(DT, identity);
+    bool pairMoved = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
+          step(DT, identity);
+        });
+    bool resized = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(100, 100, 6, 0, 1, 0), 2.0 / 30);
+          step(DT, identity);
+        });
+    bool resizedNext = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(100, 100, 10, 0, 1, 0), 3.0 / 30);
+          step(DT, identity);
+        });
+    report("8 forgetting: a different frame size writes no field",
+           pairMoved && !resized && resizedNext,
+           std::string("pair ") + (pairMoved ? "1" : "0") + ", resized " + (resized ? "1" : "0") +
+               ", next " + (resizedNext ? "1" : "0"));
+    setParam("/flow/height", 64);
+    bool heightMoved = movedOver(
+        [&]()
+        {
+          scene.newCameraFrame(ramp(100, 100, 14, 0, 1, 0), 4.0 / 30);
+          step(DT, identity);
+        });
+    report("8 forgetting: a changed /flow/height writes no field", !heightMoved,
+           std::string("moved ") + (heightMoved ? "1" : "0"));
+  }
+
+  // 9. The Frame drawable's texture is not touched by flow.
+  {
+    reset();
+    setParam("/frame/feedback", 0.0f); // straight to the screen, so it can be read there
+    setParam("/feedback/displace/amt", 1.0f);
+    scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
+    scene.setEnabled(obj::Frame, true);
+    step(DT, identity);
+    auto before = readScreen(0.5f, 0.5f);
+    pair(128, 128, 4, 0, 1, 0, 0.0, 1.0 / 30);
+    auto after = readScreen(0.5f, 0.5f);
+    report("9 Frame untouched by flow",
+           scene.flowFieldTexture() != 0 && readField(0.5f, 0.5f).x > 0 &&
+               near(after[1], 1.0f, 0.0f, 0.01f) && near(after[0], before[0], 0.0f, 0.01f) &&
+               near(after[1], before[1], 0.0f, 0.01f),
+           "screen " + num(before[0]) + "," + num(before[1]) + " -> " + num(after[0]) + "," +
+               num(after[1]));
+  }
+
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -2001,6 +2464,7 @@ int main()
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
+  all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

@@ -53,6 +53,14 @@ public:
   // The texture the screen pass last read (fb[n]); 0 until the loop has run.
   GLuint feedbackTexture() const;
 
+  // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as setTexture
+  // takes). Feeds the flow pass when the loop is on and displace/amt is not 0, otherwise makes flow
+  // forget its frames. Call from the GL thread before render.
+  void newCameraFrame(const cv::UMat &frame, double captureSeconds);
+
+  // The flow field texture (RG16F, camera texcoords per second); 0 until flow has allocated it.
+  GLuint flowFieldTexture() const;
+
   std::vector<Parameter> getParameters() override;
 
   // --- Drawable Management ---
@@ -106,6 +114,17 @@ private:
   std::unique_ptr<ShaderSpec::Attributes> m_feedback_attrs;
   std::unique_ptr<cvglStandardObject> m_feedback_quad;
   bool m_feedback_was_active = false;
+
+  // GPU flow on camera frames, feeding the loop's displace. The /flow/ parameters live in
+  // m_flow_attrs; the targets are made when a frame arrives, sized by it.
+  std::unique_ptr<ShaderSpec::Attributes> m_flow_attrs;
+  std::unique_ptr<cvglFlowTargets> m_flow;
+  bool m_flow_pending = false; // a frame arrived that render has not consumed
+  bool m_field_valid = false;  // the field holds a result
+  double m_field_time = 0.0;   // scene time the field was written
+  double m_scene_time = 0.0;   // dt summed on every render call
+  void forgetFlow();
+  void runFlowPass();
 
   // Defect parameters
   DefectStyle m_defect;

@@ -362,6 +362,10 @@ public:
       inline static constexpr const char *Previous = "prev_tex";
       inline static constexpr const char *Keep = "keep";
       inline static constexpr const char *In = "feed_in";
+      inline static constexpr const char *Field = "field_tex";
+      inline static constexpr const char *Step = "step_amt";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *VelToScreen = "vel_to_screen";
     };
   };
 
@@ -371,8 +375,12 @@ public:
     float decay = 1.0f;  // seconds for the trails to fall 60 dB
     float scalar = 0.0f; // per-frame multiplier; overrides decay when > 0
     float in = 1.0f;     // how much of the new content enters the loop
-    // Written by the scene each active frame from the above, not a parameter.
+    float amt = 0.0f;    // displacement along the flow field; 1 = at the field's own speed
+    // Written by the scene each active frame from the above, not parameters.
     float k = 1.0f;
+    float step = 0.0f; // amt * dt, or 0 when there is no fresh field
+    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    glm::mat2 vel_to_screen = glm::mat2(1.0f);
   };
 
   // The per-frame multiplier on the previous buffer.
@@ -414,6 +422,10 @@ public:
       shader->setInt(tag::uniform::Previous, 1);
       shader->setFloat(tag::uniform::Keep, attrs->k);
       shader->setFloat(tag::uniform::In, attrs->in);
+      shader->setInt(tag::uniform::Field, 2);
+      shader->setFloat(tag::uniform::Step, attrs->step);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setMat2(tag::uniform::VelToScreen, attrs->vel_to_screen);
     }
   }
 
@@ -426,6 +438,85 @@ public:
         param::Float("scalar", "Per-frame multiplier on the trails; above 0 it overrides decay.",
                      a.scalar, 0.0f, 1.0f),
         param::Float("in", "How much of the new content enters the loop.", a.in, 0.0f, 1.0f),
+        param::Float("displace/amt",
+                     "Displace the trails along the camera flow field (0 = off, also stops flow).",
+                     a.amt, -2.0f, 2.0f),
+    };
+  }
+};
+
+// --- Definition for the "flow" shader (GPU flow between two camera frames) ---
+// Drawn by the scene itself into the field target. Its parameters live under /flow/.
+class FlowShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "flow";
+    struct uniform
+    {
+      inline static constexpr const char *Previous = "prev_tex";
+      inline static constexpr const char *Current = "cur_tex";
+      inline static constexpr const char *Radius = "radius";
+      inline static constexpr const char *Lambda = "lambda";
+      inline static constexpr const char *Method = "method";
+      inline static constexpr const char *Interval = "interval";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    // OSC parameters
+    int method = 0;       // 0 hsflow, 1 normal flow
+    float radius = 0.01f; // gradient offset, fraction of the frame height
+    float lambda = 0.5f;  // regularizer, in contrast^2
+    int height = 270;     // rows the frame is area-resized to (capped at the frame's own)
+    // Written by the scene for each pair, not a parameter.
+    float interval = 1.0f; // seconds between the two frames
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("flow.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::Previous, 0);
+      shader->setInt(tag::uniform::Current, 1);
+      shader->setFloat(tag::uniform::Radius, attrs->radius);
+      shader->setFloat(tag::uniform::Lambda, attrs->lambda);
+      shader->setInt(tag::uniform::Method, attrs->method);
+      shader->setFloat(tag::uniform::Interval, attrs->interval);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Int("method", "Flow method: 0 = hsflow, 1 = normal flow.", a.method, 0, 1),
+        param::Float("radius", "Gradient offset, as a fraction of the frame height.", a.radius,
+                     0.001f, 0.1f),
+        param::Float("lambda", "Regularizer, in contrast squared; damps edges below its root.",
+                     a.lambda, 0.0f, 2.0f),
+        param::Int("height", "Rows the camera frame is resized to for flow (never upscaled).",
+                   a.height, 32, 2160),
     };
   }
 };

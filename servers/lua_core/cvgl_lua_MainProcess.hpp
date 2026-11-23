@@ -59,7 +59,7 @@ private:
   // --- One pass of the main loop, and its steps ---
   void draw();
   void updateGeometryStaleness();
-  void takeNewFrame();
+  bool takeNewFrame(); // true when a new camera frame was swapped in
   void uploadFrameTextures();
 
   // --- Input Handling (Event-driven) ---

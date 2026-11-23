@@ -34,8 +34,11 @@ public:
                        uint64_t generation, ICVProcessor *proc);
 
   // Frame Buffer Management
-  void swapFrameBuffers();
+  // Returns true when a new camera frame was swapped in.
+  bool swapFrameBuffers();
   const cv::UMat &getDisplayFrame() const;
+  // When the display frame was captured (GL thread only, like getDisplayFrame).
+  std::chrono::system_clock::time_point displayFrameTime() const;
   cv::UMat &getCaptureFrame();
   void signalFrameReady();
 
@@ -138,6 +141,8 @@ protected:
 
 private:
   cv::UMat m_frame_back, m_frame_front;
+  // Capture times of the two display buffers; they swap with the frames, under m_frame_lock.
+  std::chrono::system_clock::time_point m_frame_back_time, m_frame_front_time;
   cv::UMat m_mask_frame;
   // src_color_sized, sob removed (handled by Processor internally)
 

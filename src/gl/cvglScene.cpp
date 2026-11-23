@@ -99,6 +99,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .is_static = true,
                     .draw_order = 1});
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
+  m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
   m_feedback_quad = std::make_unique<cvglStandardObject>();
   m_feedback_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
   m_feedback_quad->upload();
@@ -134,6 +135,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     sortDrawables();
   }
   RenderContext context = {aspectRatio, windowHeight};
+  m_scene_time += dt;
 
   Drawable &loop = m_drawables.at(object::Feedback);
   const bool active = loop.enabled && targets;
@@ -145,6 +147,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     {
       // Nothing to render into yet (zero-sized framebuffer): a plain frame.
       m_feedback_was_active = false;
+      forgetFlow();
     }
     else
     {
@@ -153,9 +156,37 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       {
         targets->current().clear();
         targets->previous().clear();
+        m_field_valid = false; // an old field must not move the new trails
       }
       m_feedback_was_active = true;
       targets->swap(); // current() is what this frame writes, previous() last frame's
+
+      // Flow: a camera frame that arrived since the last render gives a new field, then the
+      // displacement for this frame.
+      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+      if (attrs->amt == 0.0f)
+        forgetFlow();
+      else
+        runFlowPass();
+      attrs->step = 0.0f;
+      if (m_field_valid && m_scene_time - m_field_time <= 1.0)
+      {
+        // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D
+        // affine part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
+        const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
+        const glm::vec2 t(transform[3][0], transform[3][1]);
+        if (std::fabs(glm::determinant(L)) > 1e-9f)
+        {
+          const glm::mat2 Li = glm::inverse(L);
+          const glm::vec2 b = -(Li * t);
+          const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
+          const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
+          const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
+          attrs->screen_to_cam = U * A * S;
+          attrs->vel_to_screen = L * glm::mat2(1, 0, 0, -1);
+          attrs->step = attrs->amt * dt;
+        }
+      }
 
       // Pass 1: this frame's flagged drawables, alone, into the layer.
       m_pass_list.clear();
@@ -166,7 +197,6 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
 
       // Pass 2: new content over the faded trails, into fb[n].
-      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
       attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->scalar, dt);
       cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
       const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
@@ -178,6 +208,12 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       glBindTexture(GL_TEXTURE_2D, targets->layer().getTexID());
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, targets->previous().getTexID());
+      // With no field the shader never reads unit 2 (step 0), but the driver checks every sampler
+      // the program declares: texture 0 there is "unloadable" (macOS logs it). Any complete
+      // texture will do.
+      glActiveTexture(GL_TEXTURE2);
+      glBindTexture(GL_TEXTURE_2D,
+                    m_flow ? m_flow->field().getTexID() : targets->layer().getTexID());
       m_feedback_quad->draw(GL_TRIANGLES);
       glActiveTexture(GL_TEXTURE0);
 
@@ -195,6 +231,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
   else
   {
     m_feedback_was_active = false;
+    forgetFlow();
   }
 
   // Inactive: everything straight to the screen, flagged or not. The loop buffer is not drawn.
@@ -211,6 +248,103 @@ GLuint cvglScene::feedbackTexture() const
   return it == m_drawables.end() ? 0 : it->second.external_texture;
 }
 
+GLuint cvglScene::flowFieldTexture() const
+{
+  return m_flow ? m_flow->field().getTexID() : 0;
+}
+
+// Frames and field both: a later pair must not span frames flow did not see.
+void cvglScene::forgetFlow()
+{
+  if (m_flow)
+    m_flow->forget();
+  m_flow_pending = false;
+  m_field_valid = false;
+}
+
+void cvglScene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
+{
+  auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+  auto *fl = static_cast<FlowShaderSpec::Attributes *>(m_flow_attrs.get());
+  const auto loop = m_drawables.find(object::Feedback);
+  const bool wanted =
+      loop != m_drawables.end() && loop->second.enabled && fb->amt != 0.0f && !frame.empty();
+  if (!wanted)
+  {
+    forgetFlow();
+    return;
+  }
+
+  // Flow size: height capped at the frame's own, width to its aspect.
+  const int fh = std::max(1, std::min(fl->height, frame.rows));
+  const int fw = std::max(1, int(std::lround(double(frame.cols) * fh / frame.rows)));
+  if (!m_flow || m_flow->width() != fw || m_flow->height() != fh)
+  {
+    m_flow = std::make_unique<cvglFlowTargets>(fw, fh); // forgets the pair and the field
+    m_field_valid = false;
+  }
+
+  // Resize first (fewer pixels to convert), then to grey. Rows stay unflipped.
+  cv::Mat grey;
+  {
+    cv::UMat small;
+    const cv::UMat *src = &frame;
+    if (frame.cols != fw || frame.rows != fh)
+    {
+      cv::resize(frame, small, cv::Size(fw, fh), 0, 0, cv::INTER_AREA);
+      src = &small;
+    }
+    cv::Mat m = src->getMat(cv::ACCESS_READ);
+    if (m.channels() == 3)
+      cv::cvtColor(m, grey, cv::COLOR_BGR2GRAY);
+    else if (m.channels() == 4)
+      cv::cvtColor(m, grey, cv::COLOR_BGRA2GRAY);
+    else
+      grey = m.clone();
+  }
+  if (grey.type() != CV_8UC1 || !grey.isContinuous())
+  {
+    forgetFlow();
+    return;
+  }
+
+  m_flow->swap(); // textures travel with their times and valid flags
+  m_flow->upload(grey.ptr());
+  m_flow->cur().time = captureSeconds;
+  m_flow->cur().valid = true;
+  m_flow_pending = true;
+}
+
+// Consumes a pending frame: a field from it and the one before, when both are there and close
+// enough in time.
+void cvglScene::runFlowPass()
+{
+  if (!m_flow_pending)
+    return;
+  m_flow_pending = false;
+  auto &cur = m_flow->cur();
+  auto &prev = m_flow->prev();
+  const double interval = cur.time - prev.time;
+  if (!cur.valid || !prev.valid || !(interval > 0.0) || interval > 1.0)
+    return;
+
+  auto *fl = static_cast<FlowShaderSpec::Attributes *>(m_flow_attrs.get());
+  fl->interval = float(interval);
+  cvglShader *shader = m_renderer->getShader(FlowShaderSpec::tag::Name);
+  m_flow->field().bind();
+  glDisable(GL_BLEND); // pass 1's bind() turns it back on
+  shader->use();
+  m_shader_specs.at(FlowShaderSpec::tag::Name)->setupUniforms(shader, fl, RenderContext{});
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, prev.tex);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, cur.tex);
+  m_feedback_quad->draw(GL_TRIANGLES);
+  glActiveTexture(GL_TEXTURE0);
+  m_field_valid = true;
+  m_field_time = m_scene_time;
+}
+
 void cvglScene::defineShaderSpecs()
 {
   // Create and store the blueprint for each shader program.
@@ -219,6 +353,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
   m_shader_specs[MaskOverlayShaderSpec::tag::Name] = std::make_unique<MaskOverlayShaderSpec>();
   m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
+  m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
 
@@ -455,6 +590,14 @@ std::vector<Parameter> cvglScene::getParameters()
     for (auto &p : m_shader_specs.at(FeedbackShaderSpec::tag::Name)->bindParameters(*m_feedback_attrs))
     {
       p.address = "/feedback/" + p.address;
+      final_params.push_back(std::move(p));
+    }
+  }
+  if (m_flow_attrs)
+  {
+    for (auto &p : m_shader_specs.at(FlowShaderSpec::tag::Name)->bindParameters(*m_flow_attrs))
+    {
+      p.address = "/flow/" + p.address;
       final_params.push_back(std::move(p));
     }
   }

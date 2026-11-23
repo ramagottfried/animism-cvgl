@@ -242,6 +242,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
   {
     std::unique_lock<std::mutex> lock(m_frame_lock);
     m_frame_back = processed_display_frame;
+    m_frame_back_time = frame_timestamp;
   }
 
   signalFrameReady();
@@ -273,7 +274,7 @@ void cvglCV::shutdownWorkers()
   }
 }
 
-void cvglCV::swapFrameBuffers()
+bool cvglCV::swapFrameBuffers()
 {
   // This is called by the GL thread.
   // It acquires the lock and, if a new frame is ready, swaps the buffers.
@@ -281,7 +282,15 @@ void cvglCV::swapFrameBuffers()
   if (m_frame_ready_to_swap.exchange(false))
   {
     std::swap(m_frame_front, m_frame_back);
+    std::swap(m_frame_front_time, m_frame_back_time);
+    return true;
   }
+  return false;
+}
+
+std::chrono::system_clock::time_point cvglCV::displayFrameTime() const
+{
+  return m_frame_front_time;
 }
 
 const cv::UMat &cvglCV::getDisplayFrame() const

@@ -274,248 +274,77 @@ uniform sampler2D layer_tex; // this frame's new content, premultiplied
 uniform sampler2D prev_tex;  // the previous frame's loop buffer, premultiplied
 uniform float keep;          // per-frame multiplier on the previous buffer
 uniform float feed_in;       // how much of the new content enters the loop
+uniform sampler2D field_tex; // flow field, camera texcoords per second
+uniform float step_amt;      // amt * dt; 0 = no displacement
+uniform mat3 screen_to_cam;  // screen texcoords -> camera texcoords
+uniform mat2 vel_to_screen;  // camera-space velocity -> screen-space velocity
 
 void main()
 {
     vec4 layer = texture(layer_tex, Texcoord) * feed_in;
-    vec4 prev = texture(prev_tex, Texcoord) * keep;
+
+    // Resample the previous buffer along the field; outside the camera frame nothing moves, and a
+    // read from outside the buffer is transparent rather than edge-clamped.
+    vec2 p = Texcoord;
+    if (step_amt != 0.0)
+    {
+        vec2 u = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
+        if (all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0))))
+            p = Texcoord - step_amt * (vel_to_screen * textureLod(field_tex, u, 0.0).rg);
+    }
+    bool inside = all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)));
+    vec4 prev = inside ? texture(prev_tex, p) * keep : vec4(0.0);
 
     // New content over the faded trails, all four channels.
     FragColor = layer + prev * (1.0 - layer.a);
 }
 )SHADER_CONTENT"},
-  {"flow_repos.fs", R"SHADER_CONTENT(
+  {"flow.fs", R"SHADER_CONTENT(
 #version 330 core
 
 in vec2 Texcoord;
-out vec4 outColor;
+out vec4 FragColor;
 
-uniform sampler2D tex0;
-uniform sampler2D tex1;
-
-
-uniform vec2 hsflow_scale;
-uniform vec2 hsflow_offset;
-uniform float hsflow_lambda;
-
-uniform vec2 repos_amt;
-uniform vec4 repos_scale;
-uniform vec4 repos_bias;
-//uniform vec2 repos_boundmode;
-
-uniform float flow_mix;
-
-uniform float slide_down;
-uniform float slide_up;
-
-uniform float time;
-
-const vec4 luma_coef = vec4(0.299, 0.587, 0.114, 0.);
-
-
-float rand(vec2 co){
-    return fract(sin(dot(co.xy ,vec2(12.9898,78.233))) * 43758.5453);
-}
-
-const float PHI = 1.61803398874989484820459; // Φ = Golden Ratio
-
-float gold_noise(vec2 xy, float seed)
-{
-    return fract(tan(distance(xy*PHI, xy)*seed)*xy.x);
-}
-
-vec4 tp_slide(vec4 input0, vec4 input1)
-{
-    vec4 su, sd, up, down, amount;
-
-    amount.x = input0.x > input1.x ? 1.0 : 0.0;
-    amount.y = input0.y > input1.y ? 1.0 : 0.0;
-    amount.z = input0.z > input1.z ? 1.0 : 0.0;
-    amount.w = input0.w > input1.w ? 1.0 : 0.0;
-
-    float d = max(1.0, abs(slide_down));
-    sd = vec4( 1.0 / d );
-    down = input1 + ((input0 - input1) * sd);
-
-    float u = max(1.0, abs(slide_up));
-    su = vec4( 1.0 / u );
-    up = input1 + ((input0 - input1) * su);
-
-    return mix(down, up, amount);
-}
-
-vec4 ab_hsflow_repos(sampler2D tex0, sampler2D tex1, vec2 texcoord0, vec2 texcoord1)
-{
-/*
-        vec4 a = texture2DRect(tex0, texcoord0);
-        vec4 b = texture2DRect(tex1, texcoord1);
-        vec2 x1 = vec2(offset.x,0.);
-        vec2 y1 = vec2(0.,offset.y);
-
-        //get the difference
-        vec4 curdif = b-a;
-
-        //calculate the gradient
-        vec4 gradx = texture2DRect(tex1, texcoord1+x1)-texture2DRect(tex1, texcoord1-x1);
-        gradx += texture2DRect(tex0, texcoord0+x1)-texture2DRect(tex0, texcoord0-x1);
-        vec4 grady = texture2DRect(tex1, texcoord1+y1)-texture2DRect(tex1, texcoord1-y1);
-        grady += texture2DRect(tex0, texcoord0+y1)-texture2DRect(tex0, texcoord0-y1);
-        vec4 gradmag = sqrt((gradx*gradx)+(grady*grady)+vec4(lambda));
-
-        vec4 vx = curdif*(gradx/gradmag);
-        float vxd = vx.r;//assumes greyscale
-        //format output for flowrepos, out(-x,+x,-y,+y)
-        vec2 xout = vec2(max(vxd,0.),abs(min(vxd,0.)))*scale.x;
-
-        vec4 vy = curdif*(grady/gradmag);
-        float vyd = vy.r;//assumes greyscale
-        //format output for flowrepos, out(-x,+x,-y,+y)
-        vec2 yout = vec2(max(vyd,0.),abs(min(vyd,0.)))*scale.y;
-    */
-    vec4 a = texture( tex0, texcoord0 );
-    vec4 b = texture( tex1, texcoord1 );
-
-    vec2 x1 = vec2( hsflow_offset.x, 0.);
-    vec2 y1 = vec2( 0., hsflow_offset.y);
-
-    vec4 curdif = a - b;
-
-    //calculate the gradient
-    vec4 gradx, grady;
-
-    gradx =  texture(tex1, texcoord1+x1)-texture(tex1, texcoord1-x1);
-    gradx += texture(tex0, texcoord0+x1)-texture(tex0, texcoord0-x1);
-
-    grady =  texture(tex1, texcoord1+y1)-texture(tex1, texcoord1-y1);
-    grady += texture(tex0, texcoord0+y1)-texture(tex0, texcoord0-y1);
-
-    vec4 gradmag = sqrt( (gradx*gradx) + (grady*grady) + vec4(hsflow_lambda) );
-
-    vec4 vx = curdif*(gradx/gradmag);
-
-// editing here, trying to figure out why it's not moving like ab's does
-    float luma = dot(vx, luma_coef);
-
-    float vxd = luma;//vx.r;//assumes greyscale
-
-    //format output for flowrepos, out(-x,+x,-y,+y)
-    vec2 xout = vec2(max(vxd,0.),abs(min(vxd,0.))) * hsflow_scale.x;
-
-    vec4 vy = curdif*(grady/gradmag);
-    float vyd = vy.r;//assumes greyscale
-    //format output for flowrepos, out(-x,+x,-y,+y)
-    vec2 yout = vec2(max(vyd,0.),abs(min(vyd,0.))) * hsflow_scale.y;
-
-    //return vec4(xout.xy,yout.xy);
-
-    vec4 look = vec4(xout.xy,yout.xy);
-
-// repos
-    //vec4 look = texture2DRect(tex1,texcoord1);//sample repos texture
-    vec2 offs = vec2(look.y-look.x,look.w-look.z) * repos_amt;
-    vec2 coord = offs + texcoord0;//relative coordinates
-   //coord = mod(coord,texdim0);
-    vec4 repos = texture(tex0, coord);
-
-   // output texture
-    return repos * repos_scale + repos_bias;
-
-}
-
+uniform sampler2D prev_tex; // I0: the older camera frame, luma
+uniform sampler2D cur_tex;  // I1: the newer camera frame, luma
+uniform float radius;       // gradient offset, fraction of the frame height
+uniform float lambda;       // regularizer, in contrast^2
+uniform int method;         // 0 hsflow, 1 normal flow
+uniform float interval;     // seconds between the two frames
 
 void main()
 {
-    vec2 invCoord = vec2(Texcoord.x, 1.0 - Texcoord.y);
+    ivec2 size = textureSize(cur_tex, 0);
+    float hw = float(size.y) / float(size.x);
+    vec2 ox = vec2(radius * hw, 0.0);
+    vec2 oy = vec2(0.0, radius);
 
-    vec2 texcoord0 = Texcoord;
-    vec2 texcoord1 = invCoord;
+    float c = texture(prev_tex, Texcoord).r - texture(cur_tex, Texcoord).r;
+    // Contrast across the stencil, averaged over the two frames.
+    vec2 g = 0.5 * vec2(
+        (texture(cur_tex, Texcoord + ox).r - texture(cur_tex, Texcoord - ox).r) +
+            (texture(prev_tex, Texcoord + ox).r - texture(prev_tex, Texcoord - ox).r),
+        (texture(cur_tex, Texcoord + oy).r - texture(cur_tex, Texcoord - oy).r) +
+            (texture(prev_tex, Texcoord + oy).r - texture(prev_tex, Texcoord - oy).r));
 
-    vec4 a = texture( tex0, texcoord0 );
-    vec4 b = texture( tex1, texcoord1 );
-
-    // ab_hsflow
-    vec2 x1 = vec2( hsflow_offset.x, 0.);
-    vec2 y1 = vec2( 0., hsflow_offset.y);
-
-    vec4 curdif = a - b;
-
-    //calculate the gradient
-    vec4 gradx, grady;
-
-    gradx =  texture(tex1, texcoord1+x1)-texture(tex1, texcoord1-x1);
-    gradx += texture(tex0, texcoord0+x1)-texture(tex0, texcoord0-x1);
-
-    grady =  texture(tex1, texcoord1+y1)-texture(tex1, texcoord1-y1);
-    grady += texture(tex0, texcoord0+y1)-texture(tex0, texcoord0-y1);
-
-    vec4 gradmag = sqrt( (gradx*gradx) + (grady*grady) + vec4(hsflow_lambda) );
-
-    vec4 vx = curdif * (gradx/gradmag);
-
-    float xluma = dot(vx, luma_coef);
-    float vxd = xluma; //vx.r;//assumes greyscale
-    //format output for flowrepos, out(-x,+x,-y,+y)
-    vec2 xout = vec2( max(vxd,0.), abs(min(vxd,0.)) ) * hsflow_scale.x;
-
-    vec4 vy = curdif*(grady/gradmag);
-
-    float yluma = dot(vy, luma_coef);
-    float vyd = yluma;// vy.r;//assumes greyscale
-
-//format output for flowrepos, out(-x,+x,-y,+y)
-    vec2 yout = vec2( max(vyd,0.), abs(min(vyd,0.)) ) * hsflow_scale.y;
-
-    //return vec4(xout.xy,yout.xy);
-
-    vec4 look = vec4(xout.xy, yout.xy);
-
-    // repos
-    //vec4 look = texture2DRect(tex1,texcoord1);//sample repos texture
-    vec2 offs = vec2(look.y-look.x, look.w-look.z) * repos_amt;
-    vec2 coord = offs + texcoord1;//relative coordinates
-    //coord = mod(coord,texdim0);
-    vec4 repos = texture(tex1, coord);
-
-    // output texture
-    vec4 hsflow =  repos * repos_scale + repos_bias;
-
-    vec4 mix_out = mix(a, hsflow, flow_mix);
-
-
-    outColor = mix(a, hsflow, flow_mix);//mix(a, hsflow, 0.75); ;//hsflow;//hsflow;/// mix(a,b, 0.5);//mix(a, hsflow, 0.75);
-
-    /*
-    if( vignette_xyr_aspect.z == 1 )
+    float den = dot(g, g) + lambda;
+    vec2 d = vec2(0.0);
+    if (method == 0)
     {
-        outColor = tex_samp;
+        if (den > 0.0)
+            d = c * g / sqrt(den);
     }
-    else
+    else if (den > 0.0)
     {
-        float xfade = 0.05;
-        float dx = vignette_xyr_aspect.x - Texcoord.x;
-        float dy = vignette_xyr_aspect.y - (Texcoord.y / vignette_xyr_aspect.w);
-        float dist = sqrt(dx*dx + dy*dy);
-
-        if( dist < vignette_xyr_aspect.z )
-        {
-            outColor = tex_samp;
-        }
-        else if( (dist - vignette_xyr_aspect.z) <= xfade )
-        {
-            float fade = (dist - vignette_xyr_aspect.z) / xfade;
-
-            outColor = tex_samp * vec4(1, 1, 1, 1 - fade * fade * fade);
-
-        }
-        else
-        {
-            outColor = vec4(0,0,0,1);
-        }
+        d = 2.0 * radius * c * g / den;
+        float len = length(d);
+        if (len > radius)
+            d *= radius / len;
     }
-    */
 
+    // d is in frame-height units per interval; the field is camera texcoords per second.
+    FragColor = vec4(vec2(d.x * hw, d.y) / interval, 0.0, 1.0);
 }
-
 )SHADER_CONTENT"},
   {"luma_alpha_color.fs", R"SHADER_CONTENT(
 #version 330 core

@@ -6,6 +6,27 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-23 (d) — Flow-driven displace in the feedback loop (G1)
+
+The trails can be smeared along the camera's motion: optical flow is computed on the GPU from the
+last two camera frames and the previous loop buffer is resampled along it before it fades. Step G1
+of `docs/compositing-framework-plan.md`; the CV analysis pipeline is unchanged.
+
+- `/feedback/displace/amt` (float, -2..2, default 0): displacement along the field (1 moves the trails
+  at the camera's own speed, negative against it). 0 leaves the loop as it was and stops flow: with
+  it at 0, or the loop off, no flow work is done.
+- `/flow/method` (0 hsflow, 1 normal flow), `/flow/radius` (fraction of frame height, default 0.01),
+  `/flow/lambda` (regularizer, default 0.5; normal flow wants it far smaller, about 0.01),
+  `/flow/height` (rows the frame is resized to for flow, default 270, never upscaled).
+- Flow reads the camera frame, not the `Frame` drawable, so `/video/enable` and flow are independent.
+  A field older than 1 s, or from a pair more than 1 s apart, is not used.
+- Engine: `cvglCV::swapFrameBuffers()` returns whether it swapped and the display buffers carry the
+  capture time (`displayFrameTime()`); `cvglScene::newCameraFrame`, `flowFieldTexture()`;
+  `cvglFlowTargets`; `src/shaders/flow.fs` added, `flow_repos.fs` removed (the legacy
+  `servers/animism` app, off by default, loaded it from disk).
+- `cvgl_tests` gains `test_gl_flow` (direction, magnitude, rate independence, displace, staleness,
+  letterbox, edge, forgetting, `Frame` untouched); prints `SKIP` without a display.
+
 ## 2026-11-23 (c) — GL feedback loop (trails), `/<prefix>/order`
 
 Any drawable can be routed through a feedback loop that leaves fading trails; anything not routed

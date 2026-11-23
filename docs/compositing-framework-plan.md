@@ -27,7 +27,7 @@ A framework for many pieces, not one effect:
   isotropic: `radius` texcoords vertically, `radius * h / w` horizontally. It does not depend on
   the flow's working resolution.
 - **G1 parameters accepted** (2026-11-23). `/flow/height` added after, on the question of the
-  hard-coded 270 (proposed). The legacy `servers/animism` show will be ported onto this
+  hard-coded 270, and accepted as specced before the build. The legacy `servers/animism` show will be ported onto this
   framework, so `flow_repos.fs` goes; the 2021 version stays in history for the port.
 - **Per-processor masks to play with**, 1-2 processors at a time (2026-11-23). Every processor
   already makes one mask (`setMask`), but only the active one runs and its mask only reaches the
@@ -218,7 +218,9 @@ submit lock); relations between contour sets.
 
 ## G1 spec
 
-Status: **spec, not built** (2026-11-23). Builds on stage 1 as built (`docs/gl-feedback-plan.md`).
+Status: **landed** (2026-11-23), `cvgl_tests` green including tests 1-9 below; the manual dev-cue
+check on a live camera is not yet done. Builds on stage 1 as built (`docs/gl-feedback-plan.md`).
+See "G1 as built" at the end of this section.
 
 ### What it does
 
@@ -392,6 +394,43 @@ A blur of the field; flow on layers; DIS as a field (G2); choosing a field by na
 
 `CHANGELOG.md`; `ARCHITECTURE.md` (scene and cvglCV summaries in §2, the display buffer's
 capture time); `docs/gl-feedback-plan.md` stage 2 marked landed as G1; this doc's G1 as built.
+
+### G1 as built
+
+Built to the spec. Where the code says more than the spec did:
+- `render` forgets the frames and the field whenever `amt` is 0, even with a frame pending (the
+  spec's "not wanted", checked again at render time as well as on arrival).
+- The field is also forgotten when the loop's targets are reallocated (a window resize), because it
+  sits in stage 1's clear condition. One frame without displacement after a resize.
+- A pair more than 1 s apart writes no field and leaves an earlier field in place; that field is
+  then about as old in scene time, so the 1 s rule stops it.
+- `newCameraFrame` also takes 4-channel 8-bit frames (BGRA to grey); an empty frame counts as not
+  wanted.
+- The field is not cleared on allocation: nothing reads it before a flow pass writes every texel,
+  and `cvglFramebuffer::clear` binds, so clearing in `newCameraFrame` would leave the field's
+  framebuffer and viewport bound ahead of `render`'s inactive path, which draws to whatever is
+  bound.
+- With no field yet, unit 2 gets a placeholder (the layer texture), not texture 0: `feedback.fs`
+  never reads it then, but macOS's GL checks every sampler the program declares and logs texture 0
+  as "unloadable" (seen on the first feedback pass, stage-1 tests included). It logs once per
+  process, so `test_gl_flow` also keeps `Frame` disabled until it has a texture: one harmless
+  warning would hide the next.
+- Test 9 reads the `Frame` drawable back through the screen (drawn unflagged), since the scene has
+  no texture accessor.
+
+Measured (tests 2-4): normal flow, 4 px at 1/30 s on 128 px: 0.3748 against 0.375 texcoords/s;
+(3, 3) px on 320x180: (0.2810, 0.4998) against (0.28125, 0.5). Rate independence exact to the
+printed digits for both methods. Displace over 8 frames: 0.3739 against 0.3752 (amt 1), 0.6259
+against 0.6248 (amt -1); the Y flip as specced.
+
+Observed live (2026-11-23, ImGui only): "getting there". The trails smear more than they follow
+the motion (the liquid look is also wanted, so keep it reachable). `/video/hold` has no effect on a
+camera source. Wanted later: grab the current image and use it as the colour field the flow moves
+(datamosh).
+
+Not tested: a `transform` with a flip or a translation (only identity and a y scale of 0.5). Two GL
+tests in one process print `Error: The GLFW library is not initialized` while the second one
+re-runs `glfwInit` after the first one's `glfwTerminate`; the tests are unaffected.
 
 ## Open decisions
 

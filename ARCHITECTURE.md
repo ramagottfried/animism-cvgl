@@ -48,6 +48,7 @@ The architecture is built on several key software engineering principles:
     * **`init()`:** Creates the `Renderer`, defines the `ShaderSpec`s, loads the shaders, and registers all the `Drawable` objects that will exist in the world (e.g., `frame`, `auto_contour`, `auto_hull`).
     * **`updateFromAnalysis()`:** Encapsulates the logic for updating the scene based on CV data. It clears old dynamic geometry, loops through analysis results, calls `updateGeometry` on the appropriate `Drawable` objects, and finally calls `uploadAllDynamic()`.
     * **`render(transform, aspect, windowHeight, targets, dt)`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order (stable; ties by name; `/<prefix>/order` sets it) and passes them to the `Renderer`. While `/feedback/enable` is on it runs the feedback loop in three passes: drawables flagged `/<prefix>/feedback` into a layer target, a fullscreen `feedback` pass (new content over the previous loop buffer faded by `k`, drawn by the scene itself, not a `Drawable`) into `fb[n]`, then everything unflagged plus the `feedback` drawable (the loop buffer, `composite` shader) to the screen. `k` comes from `/feedback/decay` (seconds to -60 dB, using `dt`) unless `/feedback/scalar` > 0 overrides it. Off, flagged drawables draw straight to the screen. Design: `docs/gl-feedback-plan.md`.
+    * **Flow and displace (G1):** `newCameraFrame(frame, captureSeconds)` (GL thread, before `render`) feeds GPU optical flow while the loop is on and `/feedback/displace/amt` is not 0: the frame is area-resized to `/flow/height` rows, converted to luma and uploaded into a scene-owned `cvglFlowTargets` (two `GL_R8` textures with their capture times, and a `GL_RG16F` field, sized by the camera frame, not the window). The next `render` runs `flow.fs` on the last two frames (hsflow or normal flow, `/flow/*`) when they are within 1 s of each other, writing a field in camera texcoords per second; the interval comes from the capture times, not the GL thread. The `feedback` pass then resamples the previous loop buffer along that field by `amt * dt` (through `transform`, so a letterboxed frame displaces only inside the frame area; a field older than 1 s of scene time, or one from before the loop was off, is not used). Flow reads the camera frame itself, not the `Frame` drawable's texture. Design: `docs/compositing-framework-plan.md`.
     * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by asking each drawable's `ShaderSpec` to `bindParameters()` to that drawable's attributes, prefixing the result with the drawable's `osc_prefix`, generating `/<prefix>/enable` and `/<prefix>/order` for every drawable and `/<prefix>/feedback` for every drawable but `feedback`, and adding the scene's own controls (like `/defect/min_depth`).
 
 ### c. `cvglRenderer` - The Stateless Worker
@@ -158,7 +159,7 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
 
 2.  **`m_frame_lock` (Display Sync):**
     *   **Scope:** Swapping `m_frame_back` to `m_frame_front`.
-    *   **Purpose:** Ensures the GUI always displays a complete, tearing-free image.
+    *   **Purpose:** Ensures the GUI always displays a complete, tearing-free image. Each display buffer carries the frame's capture time (`submitFrame`'s `frame_timestamp`) and the two swap together; `swapFrameBuffers()` returns whether it swapped, `displayFrameTime()` reads the front's (GL thread). `draw()` hands the front frame and its capture time to `cvglScene::newCameraFrame` on a swap.
 
 3.  **`SwapBuffer` (Result Sync):**
     *   **Scope:** `processGeometry` / `processMapping` (the app's handlers for `cvglCV`'s geometry and mapping callbacks) publish; `takeNewFrame` takes.
@@ -249,7 +250,7 @@ This flow describes the sequence of calls to render a single frame.
       |
       +-> [sortDrawables()]
       |
-      +-> (feedback loop on: layer pass and feedback pass into cvglFeedbackTargets, then the screen pass)
+      +-> (feedback loop on: flow pass into the field if a camera frame arrived, layer pass and feedback pass into cvglFeedbackTargets, then the screen pass)
       |
       +-> [cvglRenderer::draw(drawables, specs, transform, context)]
            |
