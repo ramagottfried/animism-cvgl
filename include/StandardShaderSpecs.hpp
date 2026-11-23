@@ -5,6 +5,7 @@
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
 #include "cvglLineObject.h"
+#include <cmath>
 #include <glm/glm.hpp>
 
 /**
@@ -343,5 +344,130 @@ public:
         param::Color("color", "Set mask overlay color (RGBA).", a.color),
         param::Bool("invert", "Invert the mask display (0=normal, 1=inverted).", a.invert),
     };
+  }
+};
+
+// --- Definition for the "feedback" shader (the loop's accumulate pass) ---
+// Drawn by the scene itself, not as a drawable. Its attribute block is owned by the scene and its
+// parameters live under /feedback/.
+class FeedbackShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "feedback";
+    struct uniform
+    {
+      inline static constexpr const char *Layer = "layer_tex";
+      inline static constexpr const char *Previous = "prev_tex";
+      inline static constexpr const char *Keep = "keep";
+      inline static constexpr const char *In = "feed_in";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    // OSC parameters
+    float decay = 1.0f;  // seconds for the trails to fall 60 dB
+    float scalar = 0.0f; // per-frame multiplier; overrides decay when > 0
+    float in = 1.0f;     // how much of the new content enters the loop
+    // Written by the scene each active frame from the above, not a parameter.
+    float k = 1.0f;
+  };
+
+  // The per-frame multiplier on the previous buffer.
+  static float computeK(float decay, float scalar, float dt)
+  {
+    if (scalar > 0.0f)
+      return scalar;
+    if (decay <= 0.0f)
+      return 0.0f;
+    if (dt <= 0.0f)
+      return 1.0f;
+    return std::pow(0.001f, dt / decay);
+  }
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("feedback.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      // The quad fills the target, which already carries the aspect transform.
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::Layer, 0);
+      shader->setInt(tag::uniform::Previous, 1);
+      shader->setFloat(tag::uniform::Keep, attrs->k);
+      shader->setFloat(tag::uniform::In, attrs->in);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Float("decay", "Seconds for the trails to fall to -60 dB (0 = no trails).", a.decay,
+                     0.0f, 60.0f),
+        param::Float("scalar", "Per-frame multiplier on the trails; above 0 it overrides decay.",
+                     a.scalar, 0.0f, 1.0f),
+        param::Float("in", "How much of the new content enters the loop.", a.in, 0.0f, 1.0f),
+    };
+  }
+};
+
+// --- Definition for the "composite" shader (the loop buffer on screen) ---
+class CompositeShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "composite";
+    struct uniform
+    {
+      inline static constexpr const char *Texture = "framebuffer_tex";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("composite.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes * /*attributes*/,
+                     const RenderContext & /*context*/) const override
+  {
+    // What was drawn into the loop already has the aspect transform; do not apply it twice.
+    shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+    shader->setInt(tag::uniform::Texture, 0);
   }
 };

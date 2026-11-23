@@ -4,8 +4,10 @@
 #include "IControllable.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglAnalysisData.hpp"
+#include "cvglFramebuffer.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglShader.hpp"
+#include "cvglStandardObject.h"
 #include "cvglContourGeometryExtractor.h"
 #include <memory>
 #include <mutex>
@@ -35,13 +37,21 @@ public:
     static constexpr const char *LuaBezier = "lua_bezier";
     static constexpr const char *DefectLines = "defect_lines";
     static constexpr const char *DefectDots = "defect_dots";
+    static constexpr const char *Feedback = "feedback";
   };
 
   cvglScene() = default;
 
   bool init(const std::string &shader_dir_path);
 
-  void render(const glm::mat4 &transform, float aspectRatio, int windowHeight);
+  // The caller has bound and cleared the default framebuffer. With the Feedback drawable enabled
+  // and targets non-null the frame is drawn in three passes (layer, feedback, screen); otherwise
+  // straight to the screen and no target is touched. dt is the seconds since the last render.
+  void render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
+              cvglFeedbackTargets *targets, float dt);
+
+  // The texture the screen pass last read (fb[n]); 0 until the loop has run.
+  GLuint feedbackTexture() const;
 
   std::vector<Parameter> getParameters() override;
 
@@ -81,6 +91,7 @@ private:
 
   std::unordered_map<std::string, Drawable> m_drawables;
   std::vector<const Drawable *> m_draw_order_cache;
+  std::vector<const Drawable *> m_pass_list; // scratch: one pass's drawables
   bool m_draw_order_dirty = true;
 
   // Cached render context from last updateFromAnalysis
@@ -90,6 +101,11 @@ private:
 
 
   cvglContourGeometryExtractor m_geometry_extractor;
+
+  // The loop's accumulate pass: its attributes (the /feedback/ parameters) and a fullscreen quad.
+  std::unique_ptr<ShaderSpec::Attributes> m_feedback_attrs;
+  std::unique_ptr<cvglStandardObject> m_feedback_quad;
+  bool m_feedback_was_active = false;
 
   // Defect parameters
   DefectStyle m_defect;

@@ -32,7 +32,12 @@
         spec->setupUniforms(current_shader, d->attributes.get(), context);
 
         // Bind texture if it exists (common to multiple shaders)
-        if(d->texture) d->texture->bind();
+        if(d->external_texture)
+        {
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, d->external_texture);
+        }
+        else if(d->texture) d->texture->bind();
 
          // 4. Draw the mesh
          d->mesh->draw(d->draw_mode);

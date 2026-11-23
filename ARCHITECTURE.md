@@ -32,6 +32,7 @@ The architecture is built on several key software engineering principles:
     *   Every thread that enters it is wired in `init()`: `m_cv.setGeometryCallback` / `setMappingCallback` (analysis threads, set before the cameras start) and `m_udp.setReceiveCallback` (the listener thread, set immediately before `m_udp.start()`).
     *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   Each analysed camera frame is handed to `CueRunner::frameDataToLua()`, and what the cue wrote comes back to be routed (engine parameters, OSC out).
+    *   `cvglContext` owns the window, the default framebuffer and the feedback loop's render targets (`cvglFeedbackTargets`: a `GL_RGBA16F` layer and two `GL_RGBA32F` loop buffers, allocated on first use and resized whenever they no longer match `glfwGetFramebufferSize`, freed before `glfwTerminate`). `draw()` measures `dt` between renders and hands the targets and `dt` to `cvglScene::render`, which owns which drawables enter the loop and its parameters.
 *   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Cmd+Q` (GLFW's macOS menu turns it into a window-close request) and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 #### `lua_cli` - the windowless alternative
@@ -46,8 +47,8 @@ The architecture is built on several key software engineering principles:
     * **Owns** the `cvglRenderer`, all `Drawable` objects, all `ShaderSpec` blueprints, and all `cvglShader` programs.
     * **`init()`:** Creates the `Renderer`, defines the `ShaderSpec`s, loads the shaders, and registers all the `Drawable` objects that will exist in the world (e.g., `frame`, `auto_contour`, `auto_hull`).
     * **`updateFromAnalysis()`:** Encapsulates the logic for updating the scene based on CV data. It clears old dynamic geometry, loops through analysis results, calls `updateGeometry` on the appropriate `Drawable` objects, and finally calls `uploadAllDynamic()`.
-    * **`render()`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order and passes them to the `Renderer`.
-    * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by asking each drawable's `ShaderSpec` to `bindParameters()` to that drawable's attributes, prefixing the result with the drawable's `osc_prefix`, generating `/<prefix>/enable` for every drawable, and adding the scene's own controls (like `/defect/min_depth`).
+    * **`render(transform, aspect, windowHeight, targets, dt)`:** Encapsulates the logic for rendering a frame. It sorts the `Drawable` objects by draw order (stable; ties by name; `/<prefix>/order` sets it) and passes them to the `Renderer`. While `/feedback/enable` is on it runs the feedback loop in three passes: drawables flagged `/<prefix>/feedback` into a layer target, a fullscreen `feedback` pass (new content over the previous loop buffer faded by `k`, drawn by the scene itself, not a `Drawable`) into `fb[n]`, then everything unflagged plus the `feedback` drawable (the loop buffer, `composite` shader) to the screen. `k` comes from `/feedback/decay` (seconds to -60 dB, using `dt`) unless `/feedback/scalar` > 0 overrides it. Off, flagged drawables draw straight to the screen. Design: `docs/gl-feedback-plan.md`.
+    * **`getParameters()`:** Implements the `IControllable` interface. It assembles a complete list of controllable parameters by asking each drawable's `ShaderSpec` to `bindParameters()` to that drawable's attributes, prefixing the result with the drawable's `osc_prefix`, generating `/<prefix>/enable` and `/<prefix>/order` for every drawable and `/<prefix>/feedback` for every drawable but `feedback`, and adding the scene's own controls (like `/defect/min_depth`).
 
 ### c. `cvglRenderer` - The Stateless Worker
 
@@ -60,7 +61,7 @@ The architecture is built on several key software engineering principles:
         3.  Calls `current_shader->use()`.
         4.  Sets common uniforms like the `transform_matrix`.
         5.  Delegates to the expert: `spec->setupUniforms(...)`.
-        6.  Binds the texture (if any).
+        6.  Binds the texture (if any): `external_texture` when non-zero (a GL texture the drawable does not own, such as the feedback loop's ping-ponging buffer), else its own `texture`.
         7.  Calls `mesh->draw()`.
 
 ### d. The `ShaderSpec` Hierarchy - The Experts
@@ -244,9 +245,11 @@ This flow describes the sequence of calls to render a single frame.
  |
  +-> [cvglContext::getRenderContext()] -> returns RenderContext
  |
- +-> [cvglScene::render(transform, context)]
+ +-> [cvglScene::render(transform, context, context.feedbackTargets(), dt)]
       |
       +-> [sortDrawables()]
+      |
+      +-> (feedback loop on: layer pass and feedback pass into cvglFeedbackTargets, then the screen pass)
       |
       +-> [cvglRenderer::draw(drawables, specs, transform, context)]
            |

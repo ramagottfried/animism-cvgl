@@ -92,10 +92,23 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .draw_order = 21,
                     .osc_prefix = "defect/dot"});
 
+  // The loop's switch is this drawable's own /feedback/enable. It draws the loop buffer above the
+  // frame and below everything else, and is never itself routed into the loop.
+  registerDrawable({.name = object::Feedback,
+                    .shader = CompositeShaderSpec::tag::Name,
+                    .is_static = true,
+                    .draw_order = 1});
+  m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
+  m_feedback_quad = std::make_unique<cvglStandardObject>();
+  m_feedback_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
+  m_feedback_quad->upload();
+
   // 6. Create geometry for static objects
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
   updateWithQuad(object::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
   updateWithQuad(object::Mask, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+  // Framebuffer textures are bottom-up like GL's own coordinates: no flip.
+  updateWithQuad(object::Feedback, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
 
   uploadAllStatic();
 
@@ -113,14 +126,89 @@ void cvglScene::uploadAllStatic()
   }
 }
 
-void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int windowHeight)
+void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
+                       cvglFeedbackTargets *targets, float dt)
 {
   if (m_draw_order_dirty)
   {
     sortDrawables();
   }
   RenderContext context = {aspectRatio, windowHeight};
-  m_renderer->draw(m_draw_order_cache, m_shader_specs, transform, context);
+
+  Drawable &loop = m_drawables.at(object::Feedback);
+  const bool active = loop.enabled && targets;
+
+  if (active)
+  {
+    const bool reallocated = targets->prepare();
+    if (!targets->ready())
+    {
+      // Nothing to render into yet (zero-sized framebuffer): a plain frame.
+      m_feedback_was_active = false;
+    }
+    else
+    {
+      // Trails from an earlier activation must not come back.
+      if (reallocated || !m_feedback_was_active)
+      {
+        targets->current().clear();
+        targets->previous().clear();
+      }
+      m_feedback_was_active = true;
+      targets->swap(); // current() is what this frame writes, previous() last frame's
+
+      // Pass 1: this frame's flagged drawables, alone, into the layer.
+      m_pass_list.clear();
+      for (const Drawable *d : m_draw_order_cache)
+        if (d->feedback)
+          m_pass_list.push_back(d);
+      targets->layer().clear();
+      m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+
+      // Pass 2: new content over the faded trails, into fb[n].
+      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+      attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->scalar, dt);
+      cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
+      const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
+      targets->current().bind();
+      glDisable(GL_BLEND);
+      shader->use();
+      spec->setupUniforms(shader, attrs, context);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, targets->layer().getTexID());
+      glActiveTexture(GL_TEXTURE1);
+      glBindTexture(GL_TEXTURE_2D, targets->previous().getTexID());
+      m_feedback_quad->draw(GL_TRIANGLES);
+      glActiveTexture(GL_TEXTURE0);
+
+      // Pass 3: everything unflagged, and the loop buffer, to the screen.
+      loop.external_texture = targets->current().getTexID();
+      targets->bindScreen();
+      m_pass_list.clear();
+      for (const Drawable *d : m_draw_order_cache)
+        if (!d->feedback)
+          m_pass_list.push_back(d);
+      m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+      return;
+    }
+  }
+  else
+  {
+    m_feedback_was_active = false;
+  }
+
+  // Inactive: everything straight to the screen, flagged or not. The loop buffer is not drawn.
+  m_pass_list.clear();
+  for (const Drawable *d : m_draw_order_cache)
+    if (d != &loop)
+      m_pass_list.push_back(d);
+  m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+}
+
+GLuint cvglScene::feedbackTexture() const
+{
+  auto it = m_drawables.find(object::Feedback);
+  return it == m_drawables.end() ? 0 : it->second.external_texture;
 }
 
 void cvglScene::defineShaderSpecs()
@@ -130,6 +218,8 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[ScreenShaderSpec::tag::Name] = std::make_unique<ScreenShaderSpec>();
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
   m_shader_specs[MaskOverlayShaderSpec::tag::Name] = std::make_unique<MaskOverlayShaderSpec>();
+  m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
+  m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
 
 bool cvglScene::loadShaders(const std::string &shader_dir_path)
@@ -275,8 +365,14 @@ void cvglScene::sortDrawables()
   {
     m_draw_order_cache.push_back(&d);
   }
-  std::sort(m_draw_order_cache.begin(), m_draw_order_cache.end(),
-            [](const Drawable *a, const Drawable *b) { return a->draw_order < b->draw_order; });
+  // The map is unordered, so ties break on the name to keep the order deterministic.
+  std::stable_sort(m_draw_order_cache.begin(), m_draw_order_cache.end(),
+                   [](const Drawable *a, const Drawable *b)
+                   {
+                     if (a->draw_order != b->draw_order)
+                       return a->draw_order < b->draw_order;
+                     return a->name < b->name;
+                   });
   m_draw_order_dirty = false;
 }
 
@@ -305,6 +401,42 @@ std::vector<Parameter> cvglScene::getParameters()
         },
         [this, name = obj_name](bool v) { this->setEnabled(name, v); }));
 
+    // Stacking order, on every drawable.
+    final_params.push_back(param::Int(
+        "/" + prefix + "/order", "Draw order of " + prefix + " (higher draws later, on top).",
+        [this, name = obj_name]()
+        {
+          auto it = m_drawables.find(name);
+          return it == m_drawables.end() ? 0 : it->second.draw_order;
+        },
+        [this, name = obj_name](int v)
+        {
+          auto it = m_drawables.find(name);
+          if (it == m_drawables.end())
+            return;
+          it->second.draw_order = v;
+          m_draw_order_dirty = true;
+        },
+        -1000.0f, 1000.0f));
+
+    // Whether it goes through the feedback loop. The loop's own drawable is not routed into itself.
+    if (obj_name != object::Feedback)
+    {
+      final_params.push_back(param::Bool(
+          "/" + prefix + "/feedback", "Draw " + prefix + " through the feedback loop.",
+          [this, name = obj_name]()
+          {
+            auto it = m_drawables.find(name);
+            return it != m_drawables.end() && it->second.feedback;
+          },
+          [this, name = obj_name](bool v)
+          {
+            auto it = m_drawables.find(name);
+            if (it != m_drawables.end())
+              it->second.feedback = v;
+          }));
+    }
+
     // The shader spec binds its parameters to this drawable's attribute block.
     if (m_shader_specs.count(drawable.shader_name))
     {
@@ -318,6 +450,14 @@ std::vector<Parameter> cvglScene::getParameters()
   }
 
   // Parameters that belong to the scene rather than to one drawable.
+  if (m_feedback_attrs)
+  {
+    for (auto &p : m_shader_specs.at(FeedbackShaderSpec::tag::Name)->bindParameters(*m_feedback_attrs))
+    {
+      p.address = "/feedback/" + p.address;
+      final_params.push_back(std::move(p));
+    }
+  }
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));
   final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",

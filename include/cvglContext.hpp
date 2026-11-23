@@ -4,6 +4,8 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <memory>
+#include <string>
 #include <vector>
 
 #define GL_SILENCE_DEPRECATION
@@ -12,6 +14,8 @@
 #include <GLFW/glfw3.h>
 
 #include <glm/glm.hpp>
+
+#include "cvglFramebuffer.hpp"
 
 #define GLM_ENABLE_EXPERIMENTAL 1
 #include <glm/gtx/transform.hpp> // after <glm/glm.hpp>
@@ -31,7 +35,8 @@ public:
   ~cvglContext();
   void resize_callback(int w, int h);
 
-  void setupWindow(int width, int height, std::string name = "cvgl");
+  // False when the window or GLAD cannot be created. visible = false opens a hidden window.
+  bool setupWindow(int width, int height, std::string name = "cvgl", bool visible = true);
   void flip(bool x, bool y);
 
   void set_time_uniform(float t);
@@ -170,6 +175,15 @@ public:
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
 
+  // The feedback loop's render targets, created on first use (no GL allocation until their
+  // prepare()). Null before setupWindow.
+  cvglFeedbackTargets *feedbackTargets()
+  {
+    if (!m_feedback && m_window)
+      m_feedback = std::make_unique<cvglFeedbackTargets>(m_window);
+    return m_feedback.get();
+  }
+
   void bindTextureByID(GLuint tex_id)
   {
     glBindTexture(GL_TEXTURE_2D, tex_id);
@@ -236,6 +250,7 @@ public:
 
 private:
   GLFWwindow *m_window = nullptr;
+  std::unique_ptr<cvglFeedbackTargets> m_feedback; // GL objects: freed before glfwTerminate
 
   std::vector<GLFWmonitor *> monitors;
   int current_monitor_index = -1;

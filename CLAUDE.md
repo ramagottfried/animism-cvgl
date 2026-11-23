@@ -134,6 +134,9 @@ cd build && ./cvgl_tests     # must run from build/ so relative paths (test_conf
 The test binary depends on `test_config.json`, `fixtures/`, `servers/tests/lua/`, and `lua-lib/`
 being copied next to it — CMake `POST_BUILD` steps handle this automatically on every build.
 
+`test_gl_feedback` opens a **hidden** GLFW window and reads GL targets back; with no display (e.g.
+over SSH) it prints `SKIP` and passes.
+
 `test_cv_camera_atomics` / `test_video_player_atomics` are hardware/local-file dependent and are
 commented out of the default run in `main()`; the video test also has a hardcoded local file path
 that needs editing to use.

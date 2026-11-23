@@ -78,7 +78,8 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // Before the cameras start: analysis threads call these.
   m_cv.setGeometryCallback([this](AnalysisData &data) { processGeometry(data); });
   m_cv.setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
-  startCamerasAndWindow(appConfig);
+  if (!startCamerasAndWindow(appConfig))
+    return false;
 
   m_scene = std::make_unique<cvglScene>();
   if (!m_scene->init(m_shader_dir_path))
@@ -112,7 +113,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 
 // Creates the cameras, sizes the window to the first one found (1280x720 with none), and
 // starts them. A camera's id is its index in the config, which is what /use/camera takes.
-void cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
+bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 {
   // A camera that fails to open is reported by the factory and left without a device.
   CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers);
@@ -128,7 +129,8 @@ void cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 
       if (!window_is_setup)
       {
-        context.setupWindow(cam->getWidth(), cam->getHeight());
+        if (!context.setupWindow(cam->getWidth(), cam->getHeight()))
+          return false;
         m_use_camera_id = id_counter;
         window_is_setup = true;
         installInputCallbacks();
@@ -141,9 +143,11 @@ void cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
   if (!window_is_setup)
   {
     std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
-    context.setupWindow(1280, 720);
+    if (!context.setupWindow(1280, 720))
+      return false;
     installInputCallbacks();
   }
+  return true;
 }
 
 // Needs the window. Must run on the main thread.
@@ -665,7 +669,12 @@ void cvgl_lua_MainProcess::draw()
     if (m_draw_frame)
       uploadFrameTextures();
 
-    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight());
+    const double now = glfwGetTime();
+    const float dt = m_last_draw_time < 0.0 ? 0.0f : static_cast<float>(now - m_last_draw_time);
+    m_last_draw_time = now;
+
+    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight(),
+                    context.feedbackTargets(), dt);
   }
 
   m_gui.beginFrame();

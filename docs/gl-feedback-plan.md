@@ -1,7 +1,8 @@
 # GL feedback (trails and flow smear) — plan
 
-Status: **plan, settled for stage 1, not started** (2026-11-23). Stage 1 = fade + GL readback
-tests; stage 2 = flow_repos smear.
+Status: **stage 1 landed** (2026-11-23): fade, `/feedback/*`, `/<prefix>/order|feedback`, GL
+readback tests 1-9 green. The manual dev cue (`proj/sc-dev/feedback-test.lua`) is not yet run.
+Stage 2 (flow_repos smear) not started. See "Stage 1 as built" below.
 
 ## Goal
 
@@ -169,6 +170,29 @@ decay/in/order/frame-in-loop): does it look right, retina sharpness, fullscreen 
    making `repos_amt` frame-rate independent the way `decay` is.
 
 `luma_alpha_color.fs` (luma key into the loop) and `screen_vignette.fs` stay out of scope.
+
+## Stage 1 as built
+
+Gaps the plan left open, settled at implementation:
+- The feedback pass (pass 2) is drawn by `cvglScene` itself with its own fullscreen quad, not a
+  `Drawable` (it reads two textures and must have no OSC params). `k` is a non-parameter field of
+  the scene-owned `FeedbackShaderSpec::Attributes`, written each active frame;
+  `FeedbackShaderSpec::computeK` is the formula above.
+- The context transform is the aspect/letterbox scale, already applied to everything in `L`, so the
+  `feedback` and `composite` specs set `transform_matrix` to identity: the loop buffer is not
+  scaled a second time on screen.
+- Targets are `cvglFeedbackTargets` (in `cvglFramebuffer.hpp`), reached through
+  `cvglContext::feedbackTargets()`; `render` takes a pointer to it (null = inactive). A zero-sized
+  (minimized) framebuffer before the first allocation renders as inactive.
+- The FBOs carry no depth/stencil buffer. The window is 4x MSAA and the targets are not, so edges
+  drawn through the loop may be harder than the same drawable drawn direct — a manual-check item.
+- `src/gl/cvglShaderFramebuffer.cpp` (a one-line include) went with its header.
+
+## Later (open, not blocking)
+
+- `/feedback/in` is one value for the whole loop. Once drawables have blend modes, revisit whether
+  `in` should be per drawable (e.g. the frame entering at 0.1 as motion blur while lines enter at 1).
+  Doing it means scaling each drawable as it is drawn into `L`, not in `feedback.fs`.
 
 ## Decided against
 

@@ -1,83 +1,175 @@
 #pragma once
 
+#define GL_SILENCE_DEPRECATION
 #include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-#include <glm/glm.hpp>
-#include "opencv2/core/utility.hpp"
 
-#include "cvglTexture.hpp"
+#include <memory>
+#include <stdexcept>
 
+// A float RGBA render target: one FBO with one texture, no depth (the scene is 2D, depth test off).
 class cvglFramebuffer
 {
 public:
-    cvglFramebuffer()
+  // internal_format: GL_RGBA16F or GL_RGBA32F.
+  cvglFramebuffer(int width, int height, GLenum internal_format)
+      : m_width(width), m_height(height)
+  {
+    glGenTextures(1, &m_tex);
+    glBindTexture(GL_TEXTURE_2D, m_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal_format, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+    // No mipmaps, so the default minification filter would leave the texture incomplete.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenFramebuffers(1, &m_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_tex, 0);
+    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (!complete)
     {
-        glGenFramebuffers(1, &m_fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER , m_fbo);
-        // could maybe use GL_DRAW_FRAMEBUFFER since we're only writing into it?
-        // was GL_FRAMEBUFFER
-
-        texture = std::unique_ptr<cvglTexture>(new cvglTexture);
-
-        // configure texture for framebuffer
-        texture->bind();
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-
-
-        // render buffer for depth (not sure if we really need this right now but whatever)
-        glGenRenderbuffers(1, &m_rbo);
-        glBindRenderbuffer(GL_RENDERBUFFER, m_rbo);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-        // GL_DEPTH_COMPONENT instead of GL_DEPTH24_STENCIL8..?
-
-        // attach texture to framebuffer
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture->getTexID(), 0);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_rbo);
-        // GL_DEPTH_STENCIL_ATTACHMENT vs GL_DEPTH_ATTACHMENT
-        if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE){
-            throw std::runtime_error("ERROR::FRAMEBUFFER:: Framebuffer is not complete!");
-        }
-
-        // reset to default binding
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glBindRenderbuffer(GL_RENDERBUFFER, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
+      release();
+      throw std::runtime_error("cvglFramebuffer: framebuffer is not complete");
     }
-    
-    ~cvglFramebuffer()
-    {
-        glDeleteRenderbuffers(1, &m_rbo);
-        glDeleteFramebuffers(1, &m_fbo);
-        m_fbo = 0;
-    }
-    
-    void bind()
-    {
-        glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
+  }
 
-        glEnable(GL_BLEND);
-//        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  ~cvglFramebuffer()
+  {
+    release();
+  }
 
-//        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glViewport( 0, 0, width, height);
+  cvglFramebuffer(const cvglFramebuffer &) = delete;
+  cvglFramebuffer &operator=(const cvglFramebuffer &) = delete;
 
-        glEnable(GL_LINE_SMOOTH);
-        glHint(GL_LINE_SMOOTH_HINT,  GL_NICEST);
+  // Draw target for premultiplied content: separate blend keeps the alpha right.
+  void bind()
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 
-    }
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glViewport(0, 0, m_width, m_height);
 
+    glEnable(GL_LINE_SMOOTH);
+    glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
+  }
 
-    inline GLuint getTexID(){ return texture->getTexID(); }
-    
+  // Binds, then clears to transparent black. The caller's clear color is left as it was.
+  void clear()
+  {
+    bind();
+    GLfloat prev[4];
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, prev);
+    glClearColor(0.f, 0.f, 0.f, 0.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(prev[0], prev[1], prev[2], prev[3]);
+  }
+
+  inline GLuint getTexID() const
+  {
+    return m_tex;
+  }
+  inline int getWidth() const
+  {
+    return m_width;
+  }
+  inline int getHeight() const
+  {
+    return m_height;
+  }
+
 private:
-    GLuint m_fbo = 0;
-    GLuint m_rbo = 0;
+  void release()
+  {
+    if (m_fbo)
+      glDeleteFramebuffers(1, &m_fbo);
+    if (m_tex)
+      glDeleteTextures(1, &m_tex);
+    m_fbo = 0;
+    m_tex = 0;
+  }
 
-    std::unique_ptr<cvglTexture> texture;
+  GLuint m_fbo = 0;
+  GLuint m_tex = 0;
+  int m_width;
+  int m_height;
+};
 
-    int width = 1920;
-    int height = 1080;
+// The three targets of the feedback loop, sized to the window's framebuffer. L holds one frame's
+// new content (it never accumulates); fb[n] and fb[n-1] ping-pong and carry the trails, in 32-bit
+// float so that v * k still fades at any brightness and decay setting.
+class cvglFeedbackTargets
+{
+public:
+  explicit cvglFeedbackTargets(GLFWwindow *window) : m_window(window)
+  {
+  }
 
+  // Sizes the targets to glfwGetFramebufferSize: allocates on the first call and reallocates when
+  // the size has changed. Returns true when it did, the new targets being cleared. A zero-sized
+  // framebuffer (minimized) leaves them as they are.
+  bool prepare()
+  {
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(m_window, &w, &h);
+    if (w <= 0 || h <= 0)
+      return false;
+    if (m_layer && m_layer->getWidth() == w && m_layer->getHeight() == h)
+      return false;
+
+    m_layer = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
+    m_fb[0] = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA32F);
+    m_fb[1] = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA32F);
+    m_layer->clear();
+    m_fb[0]->clear();
+    m_fb[1]->clear();
+    return true;
+  }
+
+  // True once prepare() has allocated the targets.
+  bool ready() const
+  {
+    return m_layer != nullptr;
+  }
+
+  cvglFramebuffer &layer()
+  {
+    return *m_layer;
+  }
+  cvglFramebuffer &current()
+  {
+    return *m_fb[m_n];
+  }
+  cvglFramebuffer &previous()
+  {
+    return *m_fb[1 - m_n];
+  }
+  void swap()
+  {
+    m_n = 1 - m_n;
+  }
+
+  // The default framebuffer, with the blend and viewport the rest of the app draws with.
+  void bindScreen()
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(m_window, &w, &h);
+    glViewport(0, 0, w, h);
+  }
+
+private:
+  GLFWwindow *m_window;
+  std::unique_ptr<cvglFramebuffer> m_layer;
+  std::unique_ptr<cvglFramebuffer> m_fb[2];
+  int m_n = 0;
 };

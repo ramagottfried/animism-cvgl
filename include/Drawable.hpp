@@ -26,6 +26,8 @@ struct Drawable {
     int draw_order = 0;
     std::string shader_name;
     std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
+    bool feedback = false;  // drawn into the feedback loop's layer instead of straight to the screen
+    GLuint external_texture = 0; // when non-zero, bound instead of `texture` (an FBO's, which ping-pongs)
 
     Drawable() : mesh(nullptr), texture(std::make_unique<cvglTexture>()) {}
 };

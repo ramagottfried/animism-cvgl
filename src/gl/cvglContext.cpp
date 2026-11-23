@@ -57,7 +57,9 @@ cvglContext::cvglContext()
 
 cvglContext::~cvglContext()
 {
-    
+    // GL objects go before the context does.
+    m_feedback.reset();
+
     if( m_shaderProgram )
         glDeleteProgram(m_shaderProgram);
     
@@ -73,7 +75,7 @@ void context_error_callback(int error, const char* description)
 }
 
 
-void cvglContext::setupWindow(int width, int height, std::string name )
+bool cvglContext::setupWindow(int width, int height, std::string name, bool visible )
 {
     cout << "setting up window " << name << " " << width <<  " " << height << endl;
     
@@ -81,6 +83,7 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     m_wind_w = width;
     m_aspectRatio = (double)width / (double)height;
     
+    glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
     // --- FIX: Request an 8-bit alpha channel for the framebuffer ---
@@ -124,7 +127,8 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     if( m_window == NULL ){
         cout <<"Failed to open GLFW window. If you have an Intel GPU, they are not 3.3 compatible. Try the 2.1 version of the tutorials." << endl;
         glfwTerminate();
-        return;
+        m_window = nullptr;
+        return false;
     }
     
     logWindow( m_window, this );
@@ -140,6 +144,8 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     {
         std::cout << "Failed to initialize GLAD" << std::endl;
         glfwTerminate();
+        m_window = nullptr;
+        return false;
     }
     
     // hide cursor
@@ -166,7 +172,7 @@ void cvglContext::setupWindow(int width, int height, std::string name )
     glfwSwapInterval(1);
     
     cout << "initializing gl with size " << width << " " << height << " " << m_window << endl;
-    
+    return true;
 }
 
 RenderContext cvglContext::getRenderContext() const

@@ -6,6 +6,30 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-23 (c) — GL feedback loop (trails), `/<prefix>/order`
+
+Any drawable can be routed through a feedback loop that leaves fading trails; anything not routed
+draws as before. Stage 1 of `docs/gl-feedback-plan.md` (stage 2, the flow smear, is still to come).
+
+- `/<prefix>/feedback` (bool, every drawable but `feedback`): draw it into the loop instead of
+  straight to the screen. The camera frame can opt in too (`/frame/feedback`).
+- `/feedback/enable` switches the loop. Off, flagged drawables draw straight to the screen, so
+  switching it off never hides anything; on again, the loop starts empty.
+- `/feedback/decay` (s, default 1): time for the trails to fall to -60 dB, frame-rate independent.
+  `0` empties the loop each frame. `/feedback/scalar` (default 0): a raw per-frame multiplier that
+  overrides `decay` when above 0. `/feedback/in` (default 1): how much new content enters the loop;
+  below 1 an opaque frame in the loop motion-blurs instead of covering the trails.
+- `/<prefix>/order` (int, every drawable): settable stacking order. Equal orders now draw in name
+  order instead of an arbitrary one. The loop buffer itself (`/feedback/order`) defaults to 1: above
+  the frame, below everything else.
+- Engine: `cvglFramebuffer` reworked (size and format arguments, float targets, linear filtering);
+  `cvglShaderFramebuffer` deleted. `cvglContext::setupWindow` returns `bool` and takes `visible`;
+  `lua_core` now exits from `init()` when the window or GLAD cannot be created instead of carrying on.
+- `cvgl_tests` gains `test_gl_feedback`, which opens a hidden window and reads the targets back;
+  it prints `SKIP` without a display.
+- `proj/sc-dev/feedback-test.lua`: a manual dev cue (mouse-driven `lua_shape` trail; keys for decay,
+  `in`, frame-in-loop and order). Not in the cue order.
+
 ## 2026-11-23 (b) — Settings dump, settings log, `/video/hold`; Esc no longer quits
 
 `lua_core` prints the panel's settings as Lua for a cue's `init`. **Cmd+P** or the panel's

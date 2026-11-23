@@ -23,6 +23,8 @@ using json = nlohmann::json;
 #include "SuperColliderManager.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglHelperFunctions.hpp"
+#include "cvglContext.hpp"
+#include "cvglScene.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -1687,6 +1689,290 @@ static bool test_settings_dump()
   return ok;
 }
 
+// --- GL feedback loop (needs a window; hidden, SKIPs without a display) ---
+static bool test_gl_feedback()
+{
+  std::cout << "\n--- Testing GL Feedback ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto num = [](float v)
+  {
+    char b[32];
+    snprintf(b, sizeof b, "%.6g", v);
+    return std::string(b);
+  };
+
+  // Declared before the scene so the scene's GL objects are destroyed while the context lives.
+  cvglContext ctx;
+  const int W = 128, H = 128;
+  if (!ctx.setupWindow(W, H, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_feedback: no window/GL context available" << std::endl;
+    return true;
+  }
+  cvglScene scene;
+  if (!scene.init(""))
+  {
+    std::cerr << "FAILED (gl feedback): scene.init" << std::endl;
+    return false;
+  }
+  using obj = cvglScene::object;
+  for (const char *n : {obj::Mask, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled,
+                        obj::AutoMinRect, obj::LuaShape, obj::LuaBezier, obj::DefectLines,
+                        obj::DefectDots, obj::TexturedContour})
+    scene.setEnabled(n, false);
+
+  auto params = scene.getParameters();
+  auto setParam = [&params](const std::string &addr, float v)
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+      {
+        OSCAtomVector av;
+        if (p.type == ParamType::INT)
+          av.appendValue(static_cast<int32_t>(v));
+        else
+          av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    std::cerr << "no parameter " << addr << std::endl;
+    assert(false);
+  };
+
+  auto solid = [&scene](const char *name, int b, int g, int r)
+  { scene.setTexture(name, cv::Mat(16, 16, CV_8UC3, cv::Scalar(b, g, r))); };
+  solid(obj::Frame, 255, 255, 255);
+  solid(obj::TexturedContour, 0, 0, 255); // red
+
+  auto step = [&](float dt)
+  {
+    ctx.bindDefaultFramebuffer();
+    ctx.clearColor(0, 0, 0, 0);
+    ctx.updateViewport(true);
+    ctx.clear();
+    scene.render(glm::mat4(1.0f), 1.0f, H, ctx.feedbackTargets(), dt);
+    glFinish();
+  };
+  struct Px
+  {
+    float v[4];
+    float operator[](int i) const { return v[i]; }
+  };
+  auto readScreen = [&](float fx, float fy)
+  {
+    int w, h;
+    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Px p{{-1, -1, -1, -1}};
+    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
+    return p;
+  };
+  auto texSize = [&](int &w, int &h)
+  {
+    glBindTexture(GL_TEXTURE_2D, scene.feedbackTexture());
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+  };
+  auto readFb = [&](float fx, float fy)
+  {
+    int w, h;
+    texSize(w, h);
+    std::vector<float> data(size_t(w) * h * 4);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, data.data());
+    size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 4;
+    return Px{{data[i], data[i + 1], data[i + 2], data[i + 3]}};
+  };
+  auto near = [](float a, float b, float tol) { return std::fabs(a - b) <= tol; };
+  auto rgba = [&](const Px &p)
+  { return num(p[0]) + "," + num(p[1]) + "," + num(p[2]) + "," + num(p[3]); };
+  // Back to a known state: loop off for a frame (so the next activation clears), frame in the loop.
+  auto reset = [&]()
+  {
+    scene.setEnabled(obj::Feedback, false);
+    step(1.0f / 60);
+    setParam("/feedback/decay", 1.0f);
+    setParam("/feedback/scalar", 0.0f);
+    setParam("/feedback/in", 1.0f);
+    setParam("/frame/feedback", 1.0f);
+    scene.setEnabled(obj::Frame, true);
+    scene.setEnabled(obj::Feedback, true);
+  };
+  // One frame of white into the loop, then the white source off.
+  auto whiteOnce = [&](float dt)
+  {
+    scene.setEnabled(obj::Frame, true);
+    step(dt);
+    scene.setEnabled(obj::Frame, false);
+  };
+
+  // 0. Instrument check: the white Frame alone reads 1.0 at the centre.
+  {
+    scene.setEnabled(obj::Feedback, false);
+    scene.setEnabled(obj::Frame, true);
+    step(1.0f / 60);
+    Px s = readScreen(0.5f, 0.5f);
+    report("0 sanity: white frame on screen", near(s[0], 1.0f, 0.01f) && near(s[3], 1.0f, 0.01f),
+           rgba(s));
+  }
+
+  // 1 + 2. Decay reaches -60 dB at `decay` seconds, at either frame rate, and keeps falling.
+  for (float dt : {1.0f / 60, 1.0f / 120})
+  {
+    reset();
+    setParam("/feedback/decay", 0.5f);
+    whiteOnce(dt);
+    float v0 = readFb(0.5f, 0.5f)[0];
+    int n = int(std::lround(0.5f / dt));
+    for (int i = 0; i < n; ++i)
+      step(dt);
+    float v = readFb(0.5f, 0.5f)[0];
+    report(dt > 0.01f ? "1 decay -60dB at T (60 Hz)" : "1 decay -60dB at T (120 Hz)",
+           near(v0, 1.0f, 0.01f) && near(v, 0.001f, 0.0001f), "start " + num(v0) + " after T " + num(v));
+    for (int i = 0; i < 2 * n; ++i)
+      step(dt);
+    float v3 = readFb(0.5f, 0.5f)[0];
+    report("2 no floor after 3T", v3 < 1e-6f, num(v3));
+  }
+
+  // 3. A slow decay still falls every frame (the half-float stall).
+  {
+    reset();
+    setParam("/feedback/decay", 120.0f);
+    const float dt = 1.0f / 120;
+    whiteOnce(dt);
+    float prev = readFb(0.5f, 0.5f)[0];
+    bool strict = true;
+    float first = prev;
+    for (int i = 0; i < 100; ++i)
+    {
+      step(dt);
+      float v = readFb(0.5f, 0.5f)[0];
+      if (!(v < prev))
+        strict = false;
+      prev = v;
+    }
+    report("3 slow decay strictly decreasing over 100 frames", strict,
+           num(first) + " -> " + num(prev));
+  }
+
+  // 4. Scalar overrides decay; back to 0 and decay rules again.
+  for (float dt : {1.0f / 60, 1.0f / 30})
+  {
+    reset();
+    setParam("/feedback/scalar", 0.5f);
+    whiteOnce(dt);
+    for (int i = 0; i < 3; ++i)
+      step(dt);
+    float v = readFb(0.5f, 0.5f)[0];
+    report(dt > 0.02f ? "4 scalar 0.5 -> 0.125 after 3 frames (30 Hz)"
+                      : "4 scalar 0.5 -> 0.125 after 3 frames (60 Hz)",
+           near(v, 0.125f, 0.002f), num(v));
+    setParam("/feedback/scalar", 0.0f);
+    setParam("/feedback/decay", 0.5f);
+    step(dt);
+    float v2 = readFb(0.5f, 0.5f)[0];
+    float want = v * std::pow(0.001f, dt / 0.5f);
+    report("4 scalar back to 0: decay rules", near(v2, want, want * 0.02f),
+           num(v2) + " want " + num(want));
+  }
+
+  // 5. in = 0.5 into an empty loop.
+  {
+    reset();
+    setParam("/feedback/in", 0.5f);
+    step(1.0f / 60);
+    Px p = readFb(0.5f, 0.5f);
+    report("5 in 0.5 -> 0.5 premultiplied rgb and alpha",
+           near(p[0], 0.5f, 0.01f) && near(p[1], 0.5f, 0.01f) && near(p[2], 0.5f, 0.01f) &&
+               near(p[3], 0.5f, 0.01f),
+           rgba(p));
+  }
+
+  // 6. Partition: the flagged white frame fills the left half, the unflagged red contour the right.
+  scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 1, -1));
+  scene.updateWithQuad(obj::TexturedContour, cv::Rect2f(0, -1, 1, 2));
+  scene.uploadAllStatic();
+  scene.setEnabled(obj::TexturedContour, true);
+  scene.uploadAllDynamic();
+  {
+    reset();
+    setParam("/textured_contour/feedback", 0.0f);
+    step(1.0f / 60);
+    Px fl = readFb(0.25f, 0.5f), fr = readFb(0.75f, 0.5f);
+    Px sl = readScreen(0.25f, 0.5f), sr = readScreen(0.75f, 0.5f);
+    report("6 flagged reaches fb, unflagged does not",
+           near(fl[0], 1.0f, 0.01f) && near(fl[3], 1.0f, 0.01f) && near(fr[3], 0.0f, 0.01f),
+           "fb left " + rgba(fl) + " fb right " + rgba(fr));
+    report("6 screen: flagged via loop, unflagged direct",
+           near(sl[0], 1.0f, 0.02f) && near(sl[2], 1.0f, 0.02f) && near(sr[0], 1.0f, 0.02f) &&
+               near(sr[1], 0.0f, 0.02f) && near(sr[2], 0.0f, 0.02f),
+           "left " + rgba(sl) + " right " + rgba(sr));
+
+    // 7. Off: the flagged frame draws straight to the screen and fb is untouched. On again: fb empty.
+    float before = readFb(0.25f, 0.5f)[0];
+    scene.setEnabled(obj::Feedback, false);
+    step(1.0f / 60);
+    Px ol = readScreen(0.25f, 0.5f);
+    float after = readFb(0.25f, 0.5f)[0];
+    report("7 off: flagged on screen directly, fb untouched",
+           near(ol[0], 1.0f, 0.02f) && near(ol[3], 1.0f, 0.02f) && near(after, before, 1e-6f),
+           "screen " + rgba(ol) + " fb " + num(before) + " -> " + num(after));
+    scene.setEnabled(obj::Frame, false);
+    scene.setEnabled(obj::Feedback, true);
+    step(1.0f / 60);
+    float on = readFb(0.25f, 0.5f)[3];
+    report("7 on again: fb starts empty", near(on, 0.0f, 1e-6f), num(on));
+    scene.setEnabled(obj::Frame, true);
+  }
+
+  // 8. Resize: the targets follow glfwGetFramebufferSize.
+  {
+    reset();
+    step(1.0f / 60);
+    int w0, h0;
+    texSize(w0, h0);
+    glfwSetWindowSize(ctx.getWindow(), W + 64, H + 32);
+    glfwPollEvents();
+    step(1.0f / 60);
+    int fw, fh, w1, h1;
+    glfwGetFramebufferSize(ctx.getWindow(), &fw, &fh);
+    texSize(w1, h1);
+    report("8 resize: targets match framebuffer size", w1 == fw && h1 == fh,
+           std::to_string(w0) + "x" + std::to_string(h0) + " -> " + std::to_string(w1) + "x" +
+               std::to_string(h1) + " (framebuffer " + std::to_string(fw) + "x" +
+               std::to_string(fh) + ")");
+    report("8 resize: size actually changed", w1 != w0 || h1 != h0, "");
+  }
+
+  // 9. Order: two overlapping opaque fullscreen drawables; swapping /order swaps the colour shown.
+  {
+    scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    scene.updateWithQuad(obj::TexturedContour, cv::Rect2f(-1, -1, 2, 2));
+    scene.uploadAllStatic();
+    scene.uploadAllDynamic();
+    scene.setEnabled(obj::Feedback, false);
+    scene.setEnabled(obj::Frame, true);
+    setParam("/frame/order", 0.0f);
+    setParam("/textured_contour/order", 7.0f);
+    step(1.0f / 60);
+    Px a = readScreen(0.5f, 0.5f);
+    setParam("/frame/order", 20.0f);
+    step(1.0f / 60);
+    Px b = readScreen(0.5f, 0.5f);
+    report("9 order swap",
+           near(a[0], 1.0f, 0.02f) && near(a[1], 0.0f, 0.02f) && near(b[1], 1.0f, 0.02f),
+           "contour on top " + rgba(a) + ", frame on top " + rgba(b));
+  }
+
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -1714,6 +2000,7 @@ int main()
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
+  all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

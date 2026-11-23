@@ -92,6 +92,23 @@ void main()
     gl_Position = transform_matrix * vec4(position, 1.0);
 }
 )SHADER_CONTENT"},
+  {"composite.fs", R"SHADER_CONTENT(
+#version 330 core
+
+in vec2 Texcoord;
+out vec4 FragColor;
+
+uniform sampler2D framebuffer_tex; // the loop buffer, premultiplied
+
+void main()
+{
+    vec4 c = texture(framebuffer_tex, Texcoord);
+
+    // The screen blend is SRC_ALPHA / ONE_MINUS_SRC_ALPHA, so hand it straight alpha.
+    vec3 rgb = (c.a > 0.0) ? c.rgb / c.a : vec3(0.0);
+    FragColor = vec4(rgb, c.a);
+}
+)SHADER_CONTENT"},
   {"crop_fragment.fs", R"SHADER_CONTENT(
 #version 330 core
 
@@ -246,6 +263,26 @@ vec4 color_noise = vec4(    rand(Texcoord + fract(time) * floor(time + 1) ),
                             1.0);
 */
 
+)SHADER_CONTENT"},
+  {"feedback.fs", R"SHADER_CONTENT(
+#version 330 core
+
+in vec2 Texcoord;
+out vec4 FragColor;
+
+uniform sampler2D layer_tex; // this frame's new content, premultiplied
+uniform sampler2D prev_tex;  // the previous frame's loop buffer, premultiplied
+uniform float keep;          // per-frame multiplier on the previous buffer
+uniform float feed_in;       // how much of the new content enters the loop
+
+void main()
+{
+    vec4 layer = texture(layer_tex, Texcoord) * feed_in;
+    vec4 prev = texture(prev_tex, Texcoord) * keep;
+
+    // New content over the faded trails, all four channels.
+    FragColor = layer + prev * (1.0 - layer.a);
+}
 )SHADER_CONTENT"},
   {"flow_repos.fs", R"SHADER_CONTENT(
 #version 330 core

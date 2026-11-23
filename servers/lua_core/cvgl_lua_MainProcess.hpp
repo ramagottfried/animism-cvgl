@@ -53,7 +53,7 @@ public:
 
 private:
   // --- Setup: the steps of init(), in the order it runs them ---
-  void startCamerasAndWindow(const AppConfig &appConfig);
+  bool startCamerasAndWindow(const AppConfig &appConfig);
   void initGui(const AppConfig &appConfig);
 
   // --- One pass of the main loop, and its steps ---
@@ -154,6 +154,7 @@ private:
   std::unique_ptr<CueRunner> m_show_runner;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglScene> m_scene;
+  double m_last_draw_time = -1.0; // glfwGetTime() at the last scene render; <0 before the first
 
   // --- State & Configuration ---
   std::string m_shader_dir_path;
