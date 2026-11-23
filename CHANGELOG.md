@@ -6,6 +6,15 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-23 — Builds against OpenCV 5
+
+Homebrew's `opencv` is now 5.x (`lib/cmake/opencv5`). Two source changes: the removed C-API
+header `opencv2/core/types_c.h` is gone from `cvglConvexHull.cpp`, and `ICVProcessor.cpp` includes
+`<opencv2/geometry.hpp>`, where `contourArea`, `arcLength`, `boundingRect` and `moments` moved
+from `imgproc`. An existing build directory caches the old `opencv4` path, so after the upgrade
+delete `build/CMakeCache.txt` and re-run `cmake -B build`. Camera and video capture
+(`test_cv_camera_atomics`, `test_video_player_atomics`) have not been checked on 5.x.
+
 ## 2026-11-21 (b) — Lua sees analysis by processor generation, not by cue start
 
 `CueRunner::frameDataToLua` used to drop every frame captured before the current cue started

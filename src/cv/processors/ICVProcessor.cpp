@@ -1,6 +1,7 @@
 #include "cv/processors/ICVProcessor.hpp"
 #include <iostream>
 #include <opencv2/imgproc.hpp>
+#include <opencv2/geometry.hpp>
 #include "cvglConvexHull.hpp"
 #include "cvglTheadPool.hpp"
 #include "cvglHelperFunctions.hpp"
