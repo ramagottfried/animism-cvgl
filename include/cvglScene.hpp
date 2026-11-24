@@ -132,9 +132,15 @@ private:
   double m_scene_time = 0.0;   // dt summed on every render call
   void forgetFlow();
   void runFlowPass();
-  // The loop is on and displace/amt is not 0 or a mask input names motion.
+  // The mask names set on the scene.
+  struct MaskNames
+  {
+    std::string pregain, fb, combine_a, combine_b;
+  };
+
+  // The loop is on and displace/amt is not 0 or motion is needed (see neededMasks).
   bool flowWanted() const;
-  bool flowWanted(const std::string &pregain_mask, const std::string &fb_mask) const;
+  bool flowWanted(const MaskNames &names) const;
 
   // A mask producer: its shader, attributes (the /<name>/ parameters) and the RG8 target it draws
   // into, at the loop layer's size. The target is made when the pass first runs.
@@ -144,17 +150,24 @@ private:
     std::unique_ptr<ShaderSpec::Attributes> attrs;
     std::unique_ptr<cvglFramebuffer> target;
   };
+  // In execution order: a producer reads only the masks before it.
   std::vector<MaskProducer> m_masks;
   std::unique_ptr<cvglFramebuffer> m_absent_mask; // 1x1 RG8 holding (1, 0): no data
-  // The mask names on pregain and fb: written by their parameters on any thread, read on the GL
-  // thread. A name nothing was made for is warned about once per input and name.
+  // The mask names on pregain, fb and mask_combine's two inputs: written by their parameters on any
+  // thread, read on the GL thread. A name nothing was made for (or, for an input of mask_combine,
+  // not earlier in the table) is warned about once per address and name.
   mutable std::mutex m_mask_names_lock;
-  std::string m_pregain_mask_name;
-  std::string m_fb_mask_name;
+  MaskNames m_mask_names;
   std::set<std::string> m_mask_warned;
+  MaskNames maskNames() const; // a copy, under the lock
   MaskProducer *findMask(const std::string &name);
   const MaskProducer *findMask(const std::string &name) const;
-  void runMaskPass(MaskProducer &mask, cvglFeedbackTargets &targets, bool mapped, bool fresh);
+  int maskIndex(const std::string &name) const; // index in m_masks, -1 if none
+  // Which producers run this frame, by index in m_masks: those named by pregain or fb, and those
+  // a needed producer reads.
+  std::vector<bool> neededMasks(const MaskNames &names) const;
+  void runMaskPass(MaskProducer &mask, const MaskNames &names, cvglFeedbackTargets &targets,
+                   bool mapped, bool fresh);
 
   // Defect parameters
   DefectStyle m_defect;

@@ -5,8 +5,10 @@
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
 #include "cvglLineObject.h"
+#include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
+#include <iostream>
 
 /**
  * @file StandardShaderSpecs.hpp
@@ -607,6 +609,89 @@ public:
         param::Float("fade", "Speed range over which the value rises to 1 (0 = a hard edge).",
                      a.fade, 0.0f, 2.0f),
         param::Float("mix", "Amount of key (0 = value 1 everywhere).", a.mix, 0.0f, 1.0f),
+    };
+  }
+};
+
+// --- Definition for the "mask_combine" shader (mask producer: two masks in, one mask out) ---
+// Drawn by the scene itself into the mask target, which binds the two inputs it resolved on
+// units 0 and 1. Its parameters live under /mask_combine/; the input names (a, b) are the scene's.
+class MaskCombineShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "mask_combine";
+    struct uniform
+    {
+      inline static constexpr const char *A = "a_tex";
+      inline static constexpr const char *B = "b_tex";
+      inline static constexpr const char *AInvert = "a_invert";
+      inline static constexpr const char *BInvert = "b_invert";
+      inline static constexpr const char *Op = "op";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    bool a_invert = false; // a's value as 1 - value; coverage untouched
+    bool b_invert = false;
+    int op = 0; // 0 multiply, 1 min, 2 max
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("mask_combine.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::A, 0);
+      shader->setInt(tag::uniform::B, 1);
+      shader->setBool(tag::uniform::AInvert, attrs->a_invert);
+      shader->setBool(tag::uniform::BInvert, attrs->b_invert);
+      shader->setInt(tag::uniform::Op, attrs->op);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    static const std::vector<std::string> ops{"multiply", "min", "max"};
+    return {
+        param::Bool("a/invert", "a's value as 1 - value (0 = off); coverage untouched.",
+                    a.a_invert),
+        param::Bool("b/invert", "b's value as 1 - value (0 = off); coverage untouched.",
+                    a.b_invert),
+        param::Choice(
+            "op", "How the two values combine where both have data.", ops,
+            [&a]() { return ops[std::clamp(a.op, 0, 2)]; },
+            [&a](const std::string &v)
+            {
+              for (size_t i = 0; i < ops.size(); ++i)
+                if (ops[i] == v)
+                {
+                  a.op = int(i);
+                  return;
+                }
+              std::cerr << "\033[1;33m[mask_combine] /mask_combine/op: unknown op '" << v
+                        << "' (multiply, min, max); unchanged\033[0m" << std::endl;
+            }),
     };
   }
 };

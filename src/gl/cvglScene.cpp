@@ -101,7 +101,8 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .draw_order = 1});
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
-  for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name})
+  for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
+                           MaskCombineShaderSpec::tag::Name})
     m_masks.push_back({name, m_shader_specs.at(name)->createAttributes(), nullptr});
   // No mask: value 1, coverage 0. Also a complete texture for any sampler with nothing to read.
   m_absent_mask = std::make_unique<cvglFramebuffer>(1, 1, GL_RG8);
@@ -178,27 +179,32 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
 
       auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
 
-      // The mask names, as set; one that nothing makes is warned about once per input and name.
-      std::string pregain_name, fb_name;
+      // The mask names, as set; one that nothing makes is warned about once per address and name.
+      const MaskNames names = maskNames();
+      MaskProducer *pregain_mask = findMask(names.pregain);
+      MaskProducer *fb_mask = findMask(names.fb);
+      const int combine_index = maskIndex(MaskCombineShaderSpec::tag::Name);
+      auto warnUnknown = [this](const char *address, const std::string &name, int index, int limit)
       {
-        std::lock_guard<std::mutex> lock(m_mask_names_lock);
-        pregain_name = m_pregain_mask_name;
-        fb_name = m_fb_mask_name;
-      }
-      MaskProducer *pregain_mask = findMask(pregain_name);
-      MaskProducer *fb_mask = findMask(fb_name);
-      auto warnUnknown = [this](const char *input, const std::string &name, bool found)
-      {
-        if (name.empty() || found || !m_mask_warned.insert(std::string(input) + "/" + name).second)
+        // Valid when it names a producer before limit (limit -1: any producer).
+        if (name.empty() || (index >= 0 && (limit < 0 || index < limit)) ||
+            !m_mask_warned.insert(std::string(address) + " " + name).second)
           return;
         std::string known;
         for (const auto &m : m_masks)
           known += (known.empty() ? "" : ", ") + m.name;
-        std::cerr << "\033[1;33m[cvglScene] /feedback/" << input << "/mask: no mask named '" << name
-                  << "' (known: " << known << "); acting as no mask\033[0m" << std::endl;
+        std::cerr << "\033[1;33m[cvglScene] " << address << ": ";
+        if (index < 0)
+          std::cerr << "no mask named '" << name << "' (known: " << known << ")";
+        else
+          std::cerr << "'" << name << "' is not before " << MaskCombineShaderSpec::tag::Name
+                    << " in the mask table";
+        std::cerr << "; acting as no mask\033[0m" << std::endl;
       };
-      warnUnknown("pregain", pregain_name, pregain_mask != nullptr);
-      warnUnknown("fb", fb_name, fb_mask != nullptr);
+      warnUnknown("/feedback/pregain/mask", names.pregain, maskIndex(names.pregain), -1);
+      warnUnknown("/feedback/fb/mask", names.fb, maskIndex(names.fb), -1);
+      warnUnknown("/mask_combine/a", names.combine_a, maskIndex(names.combine_a), combine_index);
+      warnUnknown("/mask_combine/b", names.combine_b, maskIndex(names.combine_b), combine_index);
 
       // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D
       // affine part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
@@ -218,7 +224,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
 
       // Flow: a camera frame that arrived since the last render gives a new field, then the
       // displacement for this frame.
-      if (flowWanted(pregain_name, fb_name))
+      if (flowWanted(names))
         runFlowPass();
       else
         forgetFlow();
@@ -233,11 +239,11 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       targets->layer().clear();
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
 
-      // The masks an input names, each made once.
-      if (pregain_mask)
-        runMaskPass(*pregain_mask, *targets, mapped, fresh);
-      if (fb_mask && fb_mask != pregain_mask)
-        runMaskPass(*fb_mask, *targets, mapped, fresh);
+      // The needed masks, each made once, in table order so a producer's inputs are this frame's.
+      const std::vector<bool> needed = neededMasks(names);
+      for (size_t i = 0; i < m_masks.size(); ++i)
+        if (needed[i])
+          runMaskPass(m_masks[i], names, *targets, mapped, fresh);
 
       // Pass 2: new content over the faded trails, into fb[n].
       attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
@@ -325,10 +331,43 @@ const cvglScene::MaskProducer *cvglScene::findMask(const std::string &name) cons
   return nullptr;
 }
 
+cvglScene::MaskNames cvglScene::maskNames() const
+{
+  std::lock_guard<std::mutex> lock(m_mask_names_lock);
+  return m_mask_names;
+}
+
+int cvglScene::maskIndex(const std::string &name) const
+{
+  for (size_t i = 0; i < m_masks.size(); ++i)
+    if (m_masks[i].name == name)
+      return int(i);
+  return -1;
+}
+
+// One pass backwards marks them: every input is earlier, so by the time the pass reaches a producer
+// every later reader has already marked it.
+std::vector<bool> cvglScene::neededMasks(const MaskNames &names) const
+{
+  std::vector<bool> needed(m_masks.size(), false);
+  for (const std::string *n : {&names.pregain, &names.fb})
+    if (const int i = maskIndex(*n); i >= 0)
+      needed[i] = true;
+  for (int i = int(m_masks.size()) - 1; i >= 0; --i)
+  {
+    if (!needed[i] || m_masks[i].name != MaskCombineShaderSpec::tag::Name)
+      continue;
+    for (const std::string *n : {&names.combine_a, &names.combine_b})
+      if (const int j = maskIndex(*n); j >= 0 && j < i)
+        needed[j] = true;
+  }
+  return needed;
+}
+
 // Draws one mask into its target, at the loop layer's size. Runs after pass 1, so the layer is
 // this frame's.
-void cvglScene::runMaskPass(MaskProducer &mask, cvglFeedbackTargets &targets, bool mapped,
-                            bool fresh)
+void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
+                            cvglFeedbackTargets &targets, bool mapped, bool fresh)
 {
   const int w = targets.layer().getWidth(), h = targets.layer().getHeight();
   if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
@@ -353,30 +392,49 @@ void cvglScene::runMaskPass(MaskProducer &mask, cvglFeedbackTargets &targets, bo
     input = m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID();
   }
 
+  // mask_combine reads two earlier producers' targets, made this frame; anything else has no data.
+  GLuint second = 0;
+  if (mask.name == MaskCombineShaderSpec::tag::Name)
+  {
+    const int self = int(&mask - m_masks.data());
+    auto earlier = [&](const std::string &name)
+    {
+      const int i = maskIndex(name);
+      return i >= 0 && i < self && m_masks[i].target ? m_masks[i].target->getTexID()
+                                                     : m_absent_mask->getTexID();
+    };
+    input = earlier(names.combine_a);
+    second = earlier(names.combine_b);
+  }
+
   cvglShader *shader = m_renderer->getShader(mask.name);
   mask.target->bind();
   glDisable(GL_BLEND); // bind() turns it on
   shader->use();
   m_shader_specs.at(mask.name)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
+  if (second)
+  {
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, second);
+  }
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, input);
   m_feedback_quad->draw(GL_TRIANGLES);
 }
 
-bool cvglScene::flowWanted(const std::string &pregain_mask, const std::string &fb_mask) const
+bool cvglScene::flowWanted(const MaskNames &names) const
 {
   const auto loop = m_drawables.find(object::Feedback);
   if (loop == m_drawables.end() || !loop->second.enabled)
     return false;
   const auto *fb = static_cast<const FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-  const char *motion = MotionShaderSpec::tag::Name;
-  return fb->amt != 0.0f || pregain_mask == motion || fb_mask == motion;
+  const int motion = maskIndex(MotionShaderSpec::tag::Name);
+  return fb->amt != 0.0f || (motion >= 0 && neededMasks(names)[motion]);
 }
 
 bool cvglScene::flowWanted() const
 {
-  std::lock_guard<std::mutex> lock(m_mask_names_lock);
-  return flowWanted(m_pregain_mask_name, m_fb_mask_name);
+  return flowWanted(maskNames());
 }
 
 // Frames and field both: a later pair must not span frames flow did not see.
@@ -506,6 +564,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
   m_shader_specs[MotionShaderSpec::tag::Name] = std::make_unique<MotionShaderSpec>();
+  m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
   m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
 
@@ -767,30 +826,41 @@ std::vector<Parameter> cvglScene::getParameters()
   std::vector<std::string> mask_choices{""};
   for (const auto &m : m_masks)
     mask_choices.push_back(m.name);
-  final_params.push_back(param::Choice(
-      "/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).", mask_choices,
-      [this]()
-      {
-        std::lock_guard<std::mutex> lock(m_mask_names_lock);
-        return m_pregain_mask_name;
-      },
-      [this](const std::string &v)
-      {
-        std::lock_guard<std::mutex> lock(m_mask_names_lock);
-        m_pregain_mask_name = v;
-      }));
-  final_params.push_back(param::Choice(
-      "/feedback/fb/mask", "Name of the mask on fb (\"\" = none).", mask_choices,
-      [this]()
-      {
-        std::lock_guard<std::mutex> lock(m_mask_names_lock);
-        return m_fb_mask_name;
-      },
-      [this](const std::string &v)
-      {
-        std::lock_guard<std::mutex> lock(m_mask_names_lock);
-        m_fb_mask_name = v;
-      }));
+  // mask_combine's inputs: the masks before it.
+  std::vector<std::string> input_choices{""};
+  for (const auto &m : m_masks)
+  {
+    if (m.name == MaskCombineShaderSpec::tag::Name)
+      break;
+    input_choices.push_back(m.name);
+  }
+  auto nameParam = [this](const char *address, const char *description,
+                          const std::vector<std::string> &choices, std::string MaskNames::*field)
+  {
+    return param::Choice(
+        address, description, choices,
+        [this, field]()
+        {
+          std::lock_guard<std::mutex> lock(m_mask_names_lock);
+          return m_mask_names.*field;
+        },
+        [this, field](const std::string &v)
+        {
+          std::lock_guard<std::mutex> lock(m_mask_names_lock);
+          m_mask_names.*field = v;
+        });
+  };
+  final_params.push_back(nameParam("/feedback/pregain/mask",
+                                   "Name of the mask on pregain (\"\" = none).", mask_choices,
+                                   &MaskNames::pregain));
+  final_params.push_back(nameParam("/feedback/fb/mask", "Name of the mask on fb (\"\" = none).",
+                                   mask_choices, &MaskNames::fb));
+  final_params.push_back(nameParam("/mask_combine/a",
+                                   "Name of mask_combine's first mask (\"\" = none).",
+                                   input_choices, &MaskNames::combine_a));
+  final_params.push_back(nameParam("/mask_combine/b",
+                                   "Name of mask_combine's second mask (\"\" = none).",
+                                   input_choices, &MaskNames::combine_b));
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));
   final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",

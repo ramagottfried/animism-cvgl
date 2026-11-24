@@ -311,7 +311,7 @@ Each step is usable on its own.
   experiment reshaped; `motion`, from the G1 flow field), and `feedback`'s `pregain` and `fb`
   reading masks by name. No CV change. See the G2-mask spec. Built 2026-11-24 (G2-mask as built).
 - **G2-combine.** A `mask_combine` producer (two masks, an op), and the mask table made an ordered
-  list with earlier-only reads. See the G2-combine spec. Agreed 2026-11-24.
+  list with earlier-only reads. See the G2-combine spec. Built 2026-11-24 (G2-combine as built).
 - **C1.** Products come out of processors: named products, and the active processor's DIS field and
   mask reach GL. Still one active processor.
 - **G2.** CV products as fields: DIS into `displace`, CV masks into the scene's mask table. DIS
@@ -863,7 +863,7 @@ which led to the G2-combine spec.
 
 ## G2-combine spec
 
-Status: **agreed 2026-11-24; not built.** A third mask producer, `mask_combine`,
+Status: **built 2026-11-24**; see G2-combine as built, below the spec. A third mask producer, `mask_combine`,
 reads two masks and writes one, so either gain can take bright AND moving, bright AND still, and so
 on. It is the first mask that reads masks, so the mask table becomes an ordered list, as W's stage
 list will be.
@@ -1017,6 +1017,20 @@ out = (v, max(a.g, b.g))
   names) and line 51 (the render summary).
 - This doc: G2-combine as built, Staging. Remove the `mask_combine` entry from To explore later.
 
+### G2-combine as built
+
+Built to the spec. Where the code says more than the spec did:
+- The needed set is one helper, `cvglScene::neededMasks(names)`. The render and both `flowWanted`
+  overloads read it, the one `newCameraFrame` calls included, so `motion` reached only through
+  `mask_combine` starts flow at the camera frame as well as at render.
+- The four names are one `MaskNames` struct under `m_mask_names_lock`, copied once per frame.
+- The warning for a `mask_combine` input that names a known mask not before it says so (`'<name>'
+  is not before mask_combine in the mask table`), apart from `no mask named '<name>'`. Both are keyed
+  by address and name.
+- Tests 22-27 sit in `test_gl_flow`, since they need both lumakey's `Frame` and flow's moving pair.
+  Test 25 asserts the bars, where neither input has data, as item 4 says; the trail at the centre is
+  not asserted.
+
 ## To explore later
 
 - **Key erase** (experiment, committed off by default, 2026-11-24: `/feedback/key/erase`). Keyed pixels of the
@@ -1038,8 +1052,6 @@ out = (v, max(a.g, b.g))
   outlast the rest. Not "long trails behind moving things": a mask describes this frame, and the
   place a thing just left is still now. Adding it changes how values between 0 and 1 behave on
   `fb`, so it is a revision of the `fb` mask, not a parameter on top.
-- **`mask_combine`: two masks on one gain** (discussed 2026-11-24, after the G2-mask live check).
-  Now the G2-combine spec.
 - **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
   where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`.
 - **Several video sources** (discussed 2026-11-23). Every configured camera and video file

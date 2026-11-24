@@ -6,6 +6,37 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-24 (d) — `mask_combine`: two masks into one (G2-combine)
+
+A third mask producer reads two masks and writes one, so a gain can take bright AND moving, bright
+AND still, bright OR moving. Step G2-combine of `docs/compositing-framework-plan.md`.
+
+- **Added, `/mask_combine/*`:** `a` and `b` (string, default `""` = none; `lumakey` or `motion`),
+  `a/invert` and `b/invert` (bool, default 0: that input's value as 1 - value; coverage untouched),
+  `op` (`multiply`, the default, `min` or `max`; an unknown string warns and leaves it unchanged).
+  `multiply` and `min` are AND, `max` is OR, an input's `invert` is NOT. No `mix`: each input's own
+  `mix` already fades its key. `mask_combine` joins the choices of `/feedback/pregain/mask` and
+  `/feedback/fb/mask`.
+- **An input with no data takes no part:** where one input's coverage is 0 the result is the other
+  input's value, and the coverage is the greater of the two. So with one input `mask_combine` is that
+  input (with its invert), and `max` does not turn 1 wherever one input has nothing to measure.
+- **The mask table is ordered** (`lumakey`, `motion`, `mask_combine`) and a producer reads only masks
+  before it. An input naming `mask_combine` itself, or an unknown name, warns once and has no data.
+  A producer runs when a gain names it or a needed producer reads it, each once per frame, in table
+  order; `motion` reached only through `mask_combine` still starts flow. The unknown-name warning
+  now names the address (`/feedback/pregain/mask`, `/mask_combine/a`, ...).
+- Engine: `MaskCombineShaderSpec`, `src/shaders/mask_combine.fs`, `cvglScene::neededMasks`.
+- `cvgl_tests`: `test_gl_flow` 22 to 27 cover it.
+- `proj/sc-dev/feedback-test.lua`: `j` pregain mask `mask_combine` on / off (`a` lumakey, `b`
+  motion), `l` op, `p` `b/invert` (bright AND still).
+
+```lua
+outputBundle:add("/mask_combine/a", "lumakey")
+outputBundle:add("/mask_combine/b", "motion")
+outputBundle:add("/mask_combine/op", "min")             -- bright AND moving
+outputBundle:add("/feedback/pregain/mask", "mask_combine")
+```
+
 ## 2026-11-24 (c) — String parameters can declare choices (`param::Choice`)
 
 - `Parameter::choices` and `param::Choice(address, description, choices, get, set)`: a STRING parameter

@@ -12,6 +12,8 @@
 --   i       pregain mask invert                       u       fb mask invert
 --   y       lumakey target black / white              t / g   lumakey tol up / down
 --   z / v   motion tol up / down
+--   j       pregain mask mask_combine on / off (a lumakey, b motion)
+--   l       mask_combine op multiply / min / max      p   mask_combine b invert (bright AND still)
 -- A drawable in the loop shows at /feedback/order, not its own /<prefix>/order.
 -- If a key does nothing, check the claimed-key list printed at boot.
 
@@ -27,7 +29,9 @@ local hold, frozen = true, false
 local method, amt = 2, 1.0
 local key_target, key_tol, key_fade = 0.0, 0.35, 0.1 -- lumakey
 local motion_tol, motion_fade = 0.05, 0.1
-local pregain_mask, fb_mask = "lumakey", "" -- "", "lumakey" or "motion"
+local pregain_mask, fb_mask = "lumakey", "" -- "", "lumakey", "motion" or "mask_combine"
+local OPS = { "multiply", "min", "max" }
+local combine_op, combine_b_invert = 1, false -- mask_combine: index into OPS; a is lumakey, b motion
 local pregain_invert, fb_invert = false, false
 local loop_on_top = false -- /feedback/order 22 (above every drawable) or 1 (its default)
 
@@ -51,6 +55,11 @@ local function sendLoop(out)
     out:add("/lumakey/fade", key_fade)
     out:add("/motion/tol", motion_tol)
     out:add("/motion/fade", motion_fade)
+    out:add("/mask_combine/a", "lumakey")
+    out:add("/mask_combine/b", "motion")
+    out:add("/mask_combine/a/invert", 0)
+    out:add("/mask_combine/b/invert", combine_b_invert and 1 or 0)
+    out:add("/mask_combine/op", OPS[combine_op])
     out:add("/frame/feedback", frame_route)
     out:add("/feedback/order", loop_on_top and 22 or 1)
 end
@@ -105,6 +114,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         elseif key == "g" then key_tol = math.max(key_tol - 0.05, 0)
         elseif key == "z" then motion_tol = math.min(motion_tol + 0.05, 2)
         elseif key == "v" then motion_tol = math.max(motion_tol - 0.05, 0)
+        elseif key == "j" then pregain_mask = toggle(pregain_mask, "mask_combine")
+        elseif key == "l" then combine_op = combine_op % #OPS + 1
+        elseif key == "p" then combine_b_invert = not combine_b_invert
         else return end
         sendLoop(outputBundle)
         printc("green", string.format("decay %.2f%s  pregain %.1f%s  frame route %s  loop %s", decay,
@@ -114,6 +126,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             method, amt, key_target, key_tol, key_fade, motion_tol, motion_fade))
         printc("green", string.format("pregain mask '%s'%s  fb mask '%s'%s", pregain_mask,
             pregain_invert and " (inverted)" or "", fb_mask, fb_invert and " (inverted)" or ""))
+        printc("green", string.format("mask_combine: lumakey %s motion%s", OPS[combine_op],
+            combine_b_invert and " (motion inverted)" or ""))
     end
 end
 

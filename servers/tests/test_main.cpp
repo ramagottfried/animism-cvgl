@@ -2826,6 +2826,203 @@ static bool test_gl_flow()
                  near(m.value, 1.0f, 0.0f, 0.05f) && near(m.coverage, 1.0f, 0.0f, 0.05f),
              "lumakey " + mk(l) + " " + mk(r) + ", motion " + mk(m));
     }
+
+    // Mask tests (G2-combine): mask_combine over lumakey and motion. The Frame is the lumakey's
+    // source, grey(51) (luma 0.2, the target), so lumakey at mix 0.5 reads 0.502 where drawn.
+    auto grey = [](int v) { return cv::Mat(16, 16, CV_8UC3, cv::Scalar(v, v, v)); };
+    auto resetCombine = [&](const char *a, const char *b, const char *op, float lumaMix)
+    {
+      reset();
+      setParam("/lumakey/target", 0.2f);
+      setParam("/lumakey/tol", 0.1f);
+      setParam("/lumakey/fade", 0.1f);
+      setParam("/lumakey/mix", lumaMix);
+      setMotion(0.3f, 0.0f);
+      setParam("/mask_combine/a", a);
+      setParam("/mask_combine/b", b);
+      setParam("/mask_combine/a/invert", 0.0f);
+      setParam("/mask_combine/b/invert", 0.0f);
+      setParam("/mask_combine/op", op);
+      setParam("/feedback/pregain/mask", "mask_combine");
+    };
+    const glm::mat4 leftHalf = glm::translate(glm::mat4(1.0f), glm::vec3(-0.5f, 0.0f, 0.0f)) *
+                               glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+
+    // 22. One input: a lumakey, b "" gives lumakey's value and coverage at a keyed, an unkeyed and
+    // an empty pixel; a/invert flips the value where covered and leaves the coverage.
+    {
+      resetCombine("lumakey", "", "multiply", 1.0f);
+      cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
+      tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
+      scene.setTexture(obj::Frame, tone);
+      scene.setEnabled(obj::Frame, true);
+      step(DT, leftHalf); // keyed at x 0.125, unkeyed at 0.375, empty at 0.75
+      const float xs[3] = {0.125f, 0.375f, 0.75f};
+      bool same = true;
+      std::string detail;
+      for (float x : xs)
+      {
+        Mk l = readMask("lumakey", x, 0.5f), c = readMask("mask_combine", x, 0.5f);
+        same = same && near(c.value, l.value, 0.0f, 0.01f) &&
+               near(c.coverage, l.coverage, 0.0f, 0.01f);
+        detail += " " + mk(l) + "=" + mk(c);
+      }
+      Mk k = readMask("mask_combine", xs[0], 0.5f), u = readMask("mask_combine", xs[1], 0.5f);
+      report("22 one input: mask_combine equals lumakey (keyed 0/1, unkeyed 1/1, empty 1/0)",
+             same && near(k.value, 0.0f, 0.0f, 0.02f) && near(u.value, 1.0f, 0.0f, 0.02f) &&
+                 near(readMask("mask_combine", xs[2], 0.5f).coverage, 0.0f, 0.0f, 0.02f),
+             "lumakey=combine" + detail);
+      setParam("/mask_combine/a/invert", 1.0f);
+      step(DT, leftHalf);
+      Mk ki = readMask("mask_combine", xs[0], 0.5f), ui = readMask("mask_combine", xs[1], 0.5f),
+         ei = readMask("mask_combine", xs[2], 0.5f);
+      report("22 one input, a/invert: value 1 - lumakey's where covered, coverage unchanged",
+             near(ki.value, 1.0f, 0.0f, 0.02f) && near(ui.value, 0.0f, 0.0f, 0.02f) &&
+                 near(ki.coverage, 1.0f, 0.0f, 0.02f) && near(ui.coverage, 1.0f, 0.0f, 0.02f) &&
+                 near(ei.coverage, 0.0f, 0.0f, 0.02f),
+             "keyed " + mk(ki) + " unkeyed " + mk(ui) + " empty " + mk(ei));
+      scene.setEnabled(obj::Frame, false);
+    }
+
+    // 23. Both inputs with data: lumakey 0.502 everywhere drawn, motion 1 (moving) or 0 (still).
+    {
+      const char *ops[3] = {"multiply", "min", "max"};
+      const float wantMoving[3] = {0.502f, 0.502f, 1.0f}, wantStill[3] = {0.0f, 0.0f, 0.502f};
+      for (bool moving : {true, false})
+      {
+        resetCombine("lumakey", "motion", "multiply", 0.5f);
+        scene.setTexture(obj::Frame, grey(51));
+        scene.setEnabled(obj::Frame, true);
+        pair(320, 180, moving ? 4 : 0, 0, 1, 0, 0.0, 1.0 / 30);
+        std::string detail;
+        bool allOk = true;
+        for (int i = 0; i < 3; ++i)
+        {
+          setParam("/mask_combine/op", ops[i]);
+          step(DT, identity);
+          Mk c = readMask("mask_combine", 0.5f, 0.5f);
+          allOk = allOk && near(c.value, (moving ? wantMoving : wantStill)[i], 0.0f, 0.02f) &&
+                  near(c.coverage, 1.0f, 0.0f, 0.02f);
+          detail += std::string(" ") + ops[i] + " " + mk(c);
+        }
+        if (!moving)
+        {
+          setParam("/mask_combine/op", "multiply");
+          setParam("/mask_combine/b/invert", 1.0f);
+          step(DT, identity);
+          Mk c = readMask("mask_combine", 0.5f, 0.5f);
+          allOk = allOk && near(c.value, 0.502f, 0.0f, 0.02f);
+          detail += " multiply+b/invert " + mk(c);
+        }
+        scene.setEnabled(obj::Frame, false);
+        report(moving
+                   ? "23 both inputs, moving: multiply 0.502, min 0.502, max 1"
+                   : "23 both inputs, still: multiply 0, min 0, max 0.502; b/invert multiply 0.502",
+               allOk, detail);
+      }
+    }
+
+    // 24. One input without data: nothing drawn (lumakey coverage 0), motion 1 or 0 with coverage
+    // 1: the result is motion's value under every op.
+    for (bool moving : {true, false})
+    {
+      resetCombine("lumakey", "motion", "multiply", 1.0f);
+      pair(320, 180, moving ? 4 : 0, 0, 1, 0, 0.0, 1.0 / 30); // the Frame stays off
+      std::string detail;
+      bool allOk = true;
+      for (const char *op : {"multiply", "min", "max"})
+      {
+        setParam("/mask_combine/op", op);
+        step(DT, identity);
+        Mk c = readMask("mask_combine", 0.5f, 0.5f);
+        allOk = allOk && near(c.value, moving ? 1.0f : 0.0f, 0.0f, 0.02f) &&
+                near(c.coverage, 1.0f, 0.0f, 0.02f);
+        detail += std::string(" ") + op + " " + mk(c);
+      }
+      Mk l = readMask("lumakey", 0.5f, 0.5f);
+      report(moving ? "24 lumakey without data, moving: motion's 1, coverage 1, all ops"
+                    : "24 lumakey without data, still: motion's 0, coverage 1, all ops",
+             allOk && near(l.coverage, 0.0f, 0.0f, 0.02f), "lumakey " + mk(l) + ";" + detail);
+    }
+
+    // 25. Neither with data: fb on mask_combine with max holds the trails where both have no data
+    // (the bars outside the half-size camera image), though the stored value there is 0. fb/invert
+    // stays off: a wrong coverage of 1 would clear there and the test could fail.
+    {
+      resetCombine("lumakey", "motion", "max", 1.0f);
+      setParam("/feedback/pregain/mask", "");
+      put(grey(255), identity); // white into the loop, then held
+      setParam("/feedback/pregain", 0.0f);
+      setParam("/feedback/fb/mask", "mask_combine");
+      const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+      pairT(4, half);
+      for (int i = 0; i < 10; ++i)
+        step(DT, half);
+      Mk bar = readMask("mask_combine", 0.1f, 0.5f), mid = readMask("mask_combine", 0.5f, 0.5f);
+      float fbBar = readFb(0.1f, 0.5f), fbMid = readFb(0.5f, 0.5f);
+      // The centre is not asserted: motion reads 0 with coverage 1 until the first field exists, so
+      // it clears the trails there on the way.
+      report("25 neither with data: fb holds 1 in the bars, stored value 0 coverage 0",
+             near(bar.value, 0.0f, 0.0f, 0.02f) && near(bar.coverage, 0.0f, 0.0f, 0.02f) &&
+                 near(mid.value, 1.0f, 0.0f, 0.02f) && near(fbBar, 1.0f, 0.0f, 0.01f),
+             "bar " + mk(bar) + " centre " + mk(mid) + ", fb bar " + num(fbBar) + " centre " +
+                 num(fbMid));
+    }
+
+    // 26. Needed only through mask_combine: pregain names it, no gain names lumakey or motion.
+    // Both targets are first cleared to no data, then the names are set before a moving pair.
+    {
+      resetCombine("", "", "multiply", 1.0f);
+      setParam("/feedback/pregain/mask", "lumakey");
+      setParam("/feedback/fb/mask", "motion");
+      step(DT, glm::scale(glm::mat4(1.0f), glm::vec3(0.0f))); // lumakey: empty; motion: unmapped
+      Mk l0 = readMask("lumakey", 0.5f, 0.5f), m0 = readMask("motion", 0.5f, 0.5f);
+      resetCombine("lumakey", "motion", "multiply", 1.0f);
+      setParam("/feedback/fb/mask", "");
+      scene.setTexture(obj::Frame, grey(51));
+      scene.setEnabled(obj::Frame, true);
+      pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
+      scene.setEnabled(obj::Frame, false);
+      Mk l = readMask("lumakey", 0.5f, 0.5f), m = readMask("motion", 0.5f, 0.5f);
+      Mk c = readMask("mask_combine", 0.5f, 0.5f);
+      report("26 needed through mask_combine: lumakey drawn, motion 1 (flow started)",
+             near(l0.coverage, 0.0f, 0.0f, 0.02f) && near(m0.coverage, 0.0f, 0.0f, 0.02f) &&
+                 near(l.coverage, 1.0f, 0.0f, 0.02f) && near(l.value, 0.0f, 0.0f, 0.02f) &&
+                 near(m.value, 1.0f, 0.0f, 0.02f) && near(m.coverage, 1.0f, 0.0f, 0.02f) &&
+                 near(c.value, 0.0f, 0.0f, 0.02f),
+             "before: lumakey " + mk(l0) + " motion " + mk(m0) + "; after: lumakey " + mk(l) +
+                 " motion " + mk(m) + " combine " + mk(c));
+    }
+
+    // 27. Dangling: a naming mask_combine, then a naming "nope": each has no data, the result is
+    // b's (lumakey), the loop renders, and GL reports no error.
+    {
+      cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
+      tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
+      bool allOk = true;
+      std::string detail;
+      for (const char *a : {"mask_combine", "nope"})
+      {
+        resetCombine(a, "lumakey", "multiply", 1.0f);
+        scene.setTexture(obj::Frame, tone);
+        scene.setEnabled(obj::Frame, true);
+        while (glGetError() != GL_NO_ERROR)
+          ;
+        step(DT, identity);
+        step(DT, identity);
+        const GLenum err = glGetError();
+        Mk cl = readMask("mask_combine", 0.25f, 0.5f), cr = readMask("mask_combine", 0.75f, 0.5f);
+        Mk ll = readMask("lumakey", 0.25f, 0.5f), lr = readMask("lumakey", 0.75f, 0.5f);
+        allOk = allOk && err == GL_NO_ERROR && near(cl.value, ll.value, 0.0f, 0.02f) &&
+                near(cr.value, lr.value, 0.0f, 0.02f) && near(cl.coverage, 1.0f, 0.0f, 0.02f) &&
+                near(cr.value, 1.0f, 0.0f, 0.02f) && near(cl.value, 0.0f, 0.0f, 0.02f);
+        detail += std::string(" a=") + a + ": " + mk(cl) + " " + mk(cr) + " err " +
+                  std::to_string(err) + ";";
+        scene.setEnabled(obj::Frame, false);
+      }
+      report("27 dangling input: as no data, result is b's, loop renders, no GL error", allOk,
+             detail);
+    }
   }
 
   return ok;
