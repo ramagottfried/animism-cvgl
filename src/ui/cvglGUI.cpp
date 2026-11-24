@@ -331,17 +331,15 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
                  p.set(args);
             }
         } else if (p.type == ParamType::STRING) {
-            // Special Handling for Processor Selection: dropdown of names
-            if (p.address == "/use/preprocess" && m_cv) {
+            if (!p.choices.empty()) {
+                // A parameter that lists its values: dropdown. "" is shown as (none) but sent as "".
+                auto shown = [](const std::string& v) { return v.empty() ? "(none)" : v.c_str(); };
                 std::string current = std::get<std::string>(p.get());
-                if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
-                    std::vector<std::string> names{"none"};
-                    const auto& keys = m_cv->getProcessorKeys();
-                    names.insert(names.end(), keys.begin(), keys.end());
-                    for (const auto& name : names) {
-                        if (ImGui::Selectable(name.c_str(), name == current)) {
+                if (ImGui::BeginCombo(label.c_str(), shown(current))) {
+                    for (const auto& choice : p.choices) {
+                        if (ImGui::Selectable(shown(choice), choice == current)) {
                             OSCAtomVector args;
-                            args.appendValue(name);
+                            args.appendValue(choice);
                             p.set(args);
                         }
                     }

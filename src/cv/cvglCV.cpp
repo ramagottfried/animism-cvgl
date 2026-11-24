@@ -65,8 +65,11 @@ cvglCV::cvglCV()
 
 std::vector<Parameter> cvglCV::getStrategyParams()
 {
-  return {param::String(
+  std::vector<std::string> choices{"none"};
+  choices.insert(choices.end(), m_processor_keys.begin(), m_processor_keys.end());
+  return {param::Choice(
       "/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
+      std::move(choices),
       [this]() -> std::string {
         int i = m_use_preprocess.load();
         return i < 0 ? "none" : m_processor_keys[i];

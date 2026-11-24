@@ -764,8 +764,11 @@ std::vector<Parameter> cvglScene::getParameters()
     }
   }
   // Which mask scales each gain, by name; "" = none. The getter returns the name as set.
-  final_params.push_back(param::String(
-      "/feedback/pregain/mask", "Name of the mask on pregain (lumakey, motion; \"\" = none).",
+  std::vector<std::string> mask_choices{""};
+  for (const auto &m : m_masks)
+    mask_choices.push_back(m.name);
+  final_params.push_back(param::Choice(
+      "/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).", mask_choices,
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_mask_names_lock);
@@ -776,8 +779,8 @@ std::vector<Parameter> cvglScene::getParameters()
         std::lock_guard<std::mutex> lock(m_mask_names_lock);
         m_pregain_mask_name = v;
       }));
-  final_params.push_back(param::String(
-      "/feedback/fb/mask", "Name of the mask on fb (lumakey, motion; \"\" = none).",
+  final_params.push_back(param::Choice(
+      "/feedback/fb/mask", "Name of the mask on fb (\"\" = none).", mask_choices,
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_mask_names_lock);

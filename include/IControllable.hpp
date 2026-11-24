@@ -42,6 +42,9 @@ struct Parameter
   ParamGetter get; // empty: write-only, not shown in the GUI
   float min_val = 0.0f;
   float max_val = 1.0f;
+  // STRING only: the values the GUI offers as a dropdown; empty = a text field. Only a GUI list:
+  // the setter still decides what is valid.
+  std::vector<std::string> choices;
 };
 
 /**

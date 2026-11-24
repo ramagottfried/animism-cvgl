@@ -877,6 +877,14 @@ checks are still to do. The pass cost is not measured.
   outlast the rest. Not "long trails behind moving things": a mask describes this frame, and the
   place a thing just left is still now. Adding it changes how values between 0 and 1 behave on
   `fb`, so it is a revision of the `fb` mask, not a parameter on top.
+- **`combine`: two masks on one gain** (discussed 2026-11-24, after the G2-mask live check). Seen
+  live: only the `pregain` mask has much effect, for either `lumakey` or `motion`. Likely why: with
+  `pregain` unmasked the camera frame enters opaque everywhere it covers, so whatever `fb` keeps is
+  covered the same frame; an `fb` mask shows only where `pregain` lets little in. So the experiment
+  wanted is masks combined on `pregain` (bright AND moving, bright AND still). Proposal: a mask
+  producer `combine` reading two masks by name (`/combine/a`, `/combine/b`, each with an `invert`),
+  `/combine/op` multiply / max / min, entered in the mask table so either gain names it. It is the
+  first mask that reads masks, so mask pass order becomes a dependency: design it with W in view.
 - **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
   where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`.
 - **Several video sources** (discussed 2026-11-23). Every configured camera and video file

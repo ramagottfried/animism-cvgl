@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-24 (c) — String parameters can declare choices (`param::Choice`)
+
+- `Parameter::choices` and `param::Choice(address, description, choices, get, set)`: a STRING parameter
+  with a choice list is drawn as a dropdown in the GUI instead of a text field (`""` shows as `(none)`
+  and is sent as `""`). The list is only what the GUI offers; the setter still decides what is valid.
+- `/use/preprocess`, `/feedback/pregain/mask` and `/feedback/fb/mask` use it. The GUI's
+  `/use/preprocess` special case is gone.
+
 ## 2026-11-24 (b) — Masks on the feedback loop's two gains: `lumakey`, `motion` (G2-mask)
 
 The luma key experiment becomes a mask producer, and a second producer keys the flow field on speed.
