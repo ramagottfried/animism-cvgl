@@ -310,6 +310,8 @@ Each step is usable on its own.
 - **G2-mask.** GL side only, ahead of C1: mask fields, two producers (`lumakey`, the luma-key
   experiment reshaped; `motion`, from the G1 flow field), and `feedback`'s `pregain` and `fb`
   reading masks by name. No CV change. See the G2-mask spec. Built 2026-11-24 (G2-mask as built).
+- **G2-combine.** A `mask_combine` producer (two masks, an op), and the mask table made an ordered
+  list with earlier-only reads. See the G2-combine spec. Agreed 2026-11-24.
 - **C1.** Products come out of processors: named products, and the active processor's DIS field and
   mask reach GL. Still one active processor.
 - **G2.** CV products as fields: DIS into `displace`, CV masks into the scene's mask table. DIS
@@ -856,6 +858,165 @@ in the bars; 0 after 1.2 s with no frame.
 Not done: not run live. `feedback-test.lua` was only compiled (`luajit -bl`), so the spec's manual
 checks are still to do. The pass cost is not measured.
 
+Run live 2026-11-24: works; `motion` works very well. Only the `pregain` masks have much effect,
+which led to the G2-combine spec.
+
+## G2-combine spec
+
+Status: **agreed 2026-11-24; not built.** A third mask producer, `mask_combine`,
+reads two masks and writes one, so either gain can take bright AND moving, bright AND still, and so
+on. It is the first mask that reads masks, so the mask table becomes an ordered list, as W's stage
+list will be.
+
+Why on `pregain` first (inference from the live run, not measured): with `pregain` unmasked, the
+camera frame enters opaque wherever it covers, so whatever `fb` keeps is covered in the same frame.
+An `fb` mask then shows only where `pregain` lets little in.
+
+### What it does
+
+- `mask_combine` reads two masks by name, `a` and `b`, each with its own `invert`, and writes one
+  mask: `op` of the two values where both have data.
+- An input with no data at a pixel takes no part there: the result is the other input's value.
+  Coverage is the greater of the two. Where neither has data, coverage is 0, and a consumer reads 1
+  there, as for any mask.
+  - Not the consumer's rule (no data reads as 1) applied before `op`: under `max`, an input with no
+    data would then force 1, so bright OR moving would be 1 everywhere outside the camera image.
+  - In the shader, each input is mixed toward `op`'s identity (1 for `multiply` and `min`, 0 for
+    `max`) by its coverage. This is exact because every producer writes coverage 0 or 1.
+- `op` is `multiply`, `min` or `max`. `multiply` and `min` are both AND and agree on hard edges;
+  across a soft edge `multiply` is darker. `max` is OR. NOT is an input's `invert`, so a AND NOT b
+  is `min` with `b/invert` on.
+- An input that is `""`, or names nothing, has no data anywhere. `mask_combine` with one input is
+  therefore that input, with its invert.
+
+### Order: the mask table is a list
+
+- The table is in execution order: `lumakey`, `motion`, `mask_combine`. A producer reads only masks
+  before it. This is `sc_lib.chain`'s earlier-only rule, so a cycle cannot be written, and
+  `mask_combine` can never read its own target (reading and writing one texture in a pass is
+  undefined in GL).
+- A producer runs when it is needed: named by `pregain` or `fb`, or read by a needed producer after
+  it. One pass backwards over the table marks them, since every input is earlier. Then the marked
+  producers run forwards, each once.
+- A `mask_combine` input naming `mask_combine` (anything not earlier) is a dangling connection. It
+  warns once, as an unknown name does, and has no data.
+- W replaces the fixed table with a list built from Lua. The rule and the needed-set step carry
+  over unchanged.
+- `motion` needed through `mask_combine` must also start flow. `flowWanted` asks whether `motion` is
+  needed, from all four names, not whether a gain names it.
+
+### Parameters
+
+| Address | Type, range | Default | Read by |
+|---|---|---|---|
+| `/mask_combine/a` | string | `""` | the needed set; mask_combine pass: the first mask, by name; `""` = none |
+| `/mask_combine/b` | string | `""` | the needed set; mask_combine pass: the second mask, by name; `""` = none |
+| `/mask_combine/a/invert` | bool | 0 | mask_combine pass: `a`'s value as 1 - value; coverage untouched |
+| `/mask_combine/b/invert` | bool | 0 | mask_combine pass: `b`'s value as 1 - value; coverage untouched |
+| `/mask_combine/op` | string: `multiply`, `min`, `max` | `multiply` | mask_combine pass: how the two values combine where both have data |
+
+- `/mask_combine/a` and `/mask_combine/b` are the scene's own `param::Choice` parameters, beside
+  `/feedback/pregain/mask` and under `m_mask_names_lock`. Their choices are `""` and the masks
+  before `mask_combine`. As for the gains, the setter takes any string, and an unknown name warns at
+  render. `mask_combine` joins the gains' choices.
+- Named `mask_combine`, not `combine`: it is mask algebra only (coverage, AND/OR/NOT), and an
+  operation on images would be its own (`blend`, say). Not `maskCombine`: mask names are
+  `[a-z0-9_]`. Not `maskop`: every pass here is an operation, `lumakey` and `motion` included, and
+  its op would read `/maskop/op`.
+- `a`, not `a/mask`: an input of `mask_combine` has no value of its own (unlike
+  `/feedback/pregain`), so its name can sit at `a`.
+- `op` is a `param::Choice` on the spec's attributes, stored as an int. An unknown string warns in
+  yellow and leaves `op` unchanged. It is a string, not an int like `/flow/method`, so that a cue
+  reads `"max"` rather than `2`.
+- `mask_combine` has no `mix`. Each input's own `mix` already fades its key in, and under every op
+  two inputs at 1 give 1.
+- Nothing in `src/`, `include/`, `servers/lua_core/` or `lua-lib/` registers `/mask_combine/`, and
+  no `osc.destinations` entry in `proj/*/config.json` is called `mask_combine` (checked 2026-11-24).
+
+### `mask_combine` pass
+
+```
+a = texture(a_tex, Texcoord).rg              // unit 0: a's target, or the absent mask
+b = texture(b_tex, Texcoord).rg              // unit 1: b's target, or the absent mask
+va = a_invert ? 1 - a.r : a.r
+vb = b_invert ? 1 - b.r : b.r
+id = op == max ? 0 : 1                       // op's identity
+ra = mix(id, va, a.g)
+rb = mix(id, vb, b.g)
+v = op == multiply ? ra * rb : (op == min ? min(ra, rb) : max(ra, rb))
+out = (v, max(a.g, b.g))
+```
+- The target, blending and quad are the other producers' (Targets, G2-mask spec).
+- An input is a target made earlier in this frame, or the absent mask. It is never a target left
+  from an earlier frame: a known input before `mask_combine` is needed whenever `mask_combine` is.
+- `a` and `b` may name the same mask: it runs once and is bound to both units.
+- Where neither input has data, `max` stores value 0 with coverage 0. A consumer must ignore the
+  value there, as it already does.
+
+### Render order (changes to G2-mask's)
+
+- Step 1 copies the four names under the names lock and resolves each against the table. An
+  unknown name warns once; so does a `mask_combine` input that is not earlier.
+- Step 3's `flowWanted` takes the four names.
+- Step 5 marks the needed producers (backwards), then runs them in table order.
+
+### Code touched
+
+- `src/shaders/mask_combine.fs`, new. Re-run `cmake -B build`.
+- `include/StandardShaderSpecs.hpp`: `MaskCombineShaderSpec`, registered in `defineShaderSpecs`.
+  Attributes `a_invert` and `b_invert` (bool), `op` (int: 0 multiply, 1 min, 2 max). Parameters
+  `a/invert`, `b/invert`, `op`. Uniforms `a_tex` (unit 0), `b_tex` (unit 1), `a_invert`,
+  `b_invert`, `op`.
+- `cvglScene`:
+  - `mask_combine` appended to `m_masks`;
+  - `m_mask_combine_a_name` and `m_mask_combine_b_name` under `m_mask_names_lock`, registered as
+    `/mask_combine/a` and `/mask_combine/b`;
+  - one struct of the four names, copied once per frame;
+  - the needed set;
+  - `runMaskPass` binds `mask_combine`'s two resolved inputs (chosen by name, as `motion`'s unmapped
+    case is);
+  - `warnUnknown` takes the address (`/feedback/pregain/mask`, `/mask_combine/a`, ...) and reports a
+    name that is not earlier;
+  - `flowWanted` from the four names.
+- `proj/sc-dev/feedback-test.lua`: `j` pregain mask `mask_combine` on / off (`a` lumakey, `b`
+  motion); `l` op multiply / min / max; `p` `b/invert` (bright AND still). It sends
+  `/mask_combine/*` with the rest, and the header lists the keys.
+
+### Tests (`cvgl_tests`, `test_gl_feedback`'s and `test_gl_flow`'s harnesses, numbered on from 21)
+
+1. One input: with `a` lumakey and `b` `""`, `maskTexture("mask_combine")` equals
+   `maskTexture("lumakey")` in value and coverage at a keyed, an unkeyed and an empty pixel. With
+   `a/invert` on, the value is 1 - lumakey's where covered, and the coverage is unchanged.
+2. Both inputs with data: lumakey `mix` 0.5 (0.502 where drawn), and motion over a moving pair (1)
+   and a still pair (0). Expected values, moving / still: `multiply` 0.502 / 0, `min` 0.502 / 0,
+   `max` 1 / 0.502. With `b/invert` on the still pair, `multiply` gives 0.502.
+3. One input without data: at a pixel inside the camera image with nothing drawn in the loop
+   (lumakey coverage 0, motion 1; for example the frame not routed into the loop), the result is
+   motion's value under all three ops, with coverage 1.
+4. Neither with data: `fb` named `mask_combine` with `op` `max` holds the trails (`fb` 1) where
+   neither input has data, although the stored value there is 0. (Not with `fb/invert` on: a wrong
+   coverage of 1 would then hold too, and the test could not fail.)
+5. Needed only through `mask_combine`: `pregain` `mask_combine`, `a` lumakey, `b` motion, and no
+   gain naming either. Both producers run (their targets exist), and with the names set before a
+   moving pair, motion reads 1 at the centre: flow was started through `mask_combine`, as test 21
+   checks for a direct name.
+6. Dangling: `a` `mask_combine`, then `a` `nope`. Each has no data, so the result equals `b`'s, the
+   loop renders, and `glGetError` is clean.
+7. G2-mask's tests 10-21 pass unchanged.
+
+### Not in G2-combine
+
+- More than two inputs, or a second `mask_combine`: instances are W's.
+- Other ops (screen, difference, xor): one line in the shader each, when wanted.
+- CV masks as inputs (C1, G2).
+
+### Docs on landing
+
+- `CHANGELOG.md`: the addresses, the no-data rule, the ordered table.
+- `ARCHITECTURE.md`: line 49 (mask producers: the ordered table, earlier-only, the needed set, four
+  names) and line 51 (the render summary).
+- This doc: G2-combine as built, Staging. Remove the `mask_combine` entry from To explore later.
+
 ## To explore later
 
 - **Key erase** (experiment, committed off by default, 2026-11-24: `/feedback/key/erase`). Keyed pixels of the
@@ -877,14 +1038,8 @@ checks are still to do. The pass cost is not measured.
   outlast the rest. Not "long trails behind moving things": a mask describes this frame, and the
   place a thing just left is still now. Adding it changes how values between 0 and 1 behave on
   `fb`, so it is a revision of the `fb` mask, not a parameter on top.
-- **`combine`: two masks on one gain** (discussed 2026-11-24, after the G2-mask live check). Seen
-  live: only the `pregain` mask has much effect, for either `lumakey` or `motion`. Likely why: with
-  `pregain` unmasked the camera frame enters opaque everywhere it covers, so whatever `fb` keeps is
-  covered the same frame; an `fb` mask shows only where `pregain` lets little in. So the experiment
-  wanted is masks combined on `pregain` (bright AND moving, bright AND still). Proposal: a mask
-  producer `combine` reading two masks by name (`/combine/a`, `/combine/b`, each with an `invert`),
-  `/combine/op` multiply / max / min, entered in the mask table so either gain names it. It is the
-  first mask that reads masks, so mask pass order becomes a dependency: design it with W in view.
+- **`mask_combine`: two masks on one gain** (discussed 2026-11-24, after the G2-mask live check).
+  Now the G2-combine spec.
 - **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
   where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`.
 - **Several video sources** (discussed 2026-11-23). Every configured camera and video file
@@ -960,3 +1115,10 @@ checks are still to do. The pass cost is not measured.
   0: erase then cleared the loop wherever nothing was drawn. A one-channel mask with `invert` on the
   input: "no data" (1) would invert to 0 and erase there, so the mask carries its coverage.
   `invert` on the producer: one pass could then serve only one sense. (G2-mask spec, 2026-11-24)
+- Two masks on each gain (`/feedback/pregain/mask2` and an op): it would be repeated on every
+  consumer to come (`mix`, `displace`), and it stops at two. Running `mask_combine`'s inputs on
+  demand, recursively, in any table order: a second ordering model beside W's list, and it needs
+  cycle detection where earlier-only makes a cycle unwritable. No data read as 1 before `op` (the
+  consumer's rule): under `max` it makes the result 1 everywhere outside the camera image. A `mix`
+  on `mask_combine`: each input's own `mix` already fades its key in. Names `combine`, `maskop`,
+  `maskCombine`: see the spec's Parameters. (G2-combine spec, 2026-11-24)
