@@ -4,15 +4,16 @@
 #include "IControllable.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglAnalysisData.hpp"
+#include "cvglContourGeometryExtractor.h"
 #include "cvglFramebuffer.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglShader.hpp"
 #include "cvglStandardObject.h"
-#include "cvglContourGeometryExtractor.h"
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
 #include <opencv2/video/tracking.hpp>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -55,12 +56,16 @@ public:
   GLuint feedbackTexture() const;
 
   // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as setTexture
-  // takes). Feeds the flow pass when the loop is on and displace/amt is not 0, otherwise makes flow
-  // forget its frames. Call from the GL thread before render.
+  // takes). Feeds the flow pass when flowWanted(), otherwise makes flow forget its frames. Call
+  // from the GL thread before render.
   void newCameraFrame(const cv::UMat &frame, double captureSeconds);
 
   // The flow field texture (RG16F, camera texcoords per second); 0 until flow has allocated it.
   GLuint flowFieldTexture() const;
+
+  // The named mask's target (RG8: R value, G coverage); 0 for an unknown name or before its pass
+  // has first run.
+  GLuint maskTexture(const std::string &name) const;
 
   std::vector<Parameter> getParameters() override;
 
@@ -127,6 +132,29 @@ private:
   double m_scene_time = 0.0;   // dt summed on every render call
   void forgetFlow();
   void runFlowPass();
+  // The loop is on and displace/amt is not 0 or a mask input names motion.
+  bool flowWanted() const;
+  bool flowWanted(const std::string &pregain_mask, const std::string &fb_mask) const;
+
+  // A mask producer: its shader, attributes (the /<name>/ parameters) and the RG8 target it draws
+  // into, at the loop layer's size. The target is made when the pass first runs.
+  struct MaskProducer
+  {
+    std::string name; // the mask name, also its shader spec's
+    std::unique_ptr<ShaderSpec::Attributes> attrs;
+    std::unique_ptr<cvglFramebuffer> target;
+  };
+  std::vector<MaskProducer> m_masks;
+  std::unique_ptr<cvglFramebuffer> m_absent_mask; // 1x1 RG8 holding (1, 0): no data
+  // The mask names on pregain and fb: written by their parameters on any thread, read on the GL
+  // thread. A name nothing was made for is warned about once per input and name.
+  mutable std::mutex m_mask_names_lock;
+  std::string m_pregain_mask_name;
+  std::string m_fb_mask_name;
+  std::set<std::string> m_mask_warned;
+  MaskProducer *findMask(const std::string &name);
+  const MaskProducer *findMask(const std::string &name) const;
+  void runMaskPass(MaskProducer &mask, cvglFeedbackTargets &targets, bool mapped, bool fresh);
 
   // Defect parameters
   DefectStyle m_defect;

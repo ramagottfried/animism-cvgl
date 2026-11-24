@@ -1,10 +1,11 @@
 #include "cvglScene.hpp"
 #include "ParameterHelpers.hpp"
 #include "StandardShaderSpecs.hpp"
+#include "cvglContourGeometryExtractor.h"
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
-#include "cvglContourGeometryExtractor.h"
 #include <algorithm>
+#include <iostream>
 
 bool cvglScene::init(const std::string &shader_dir_path)
 {
@@ -100,6 +101,20 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .draw_order = 1});
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
+  for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name})
+    m_masks.push_back({name, m_shader_specs.at(name)->createAttributes(), nullptr});
+  // No mask: value 1, coverage 0. Also a complete texture for any sampler with nothing to read.
+  m_absent_mask = std::make_unique<cvglFramebuffer>(1, 1, GL_RG8);
+  {
+    const unsigned char absent[2] = {255, 0};
+    GLint align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, m_absent_mask->getTexID());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RG, GL_UNSIGNED_BYTE, absent);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+  }
   m_feedback_quad = std::make_unique<cvglStandardObject>();
   m_feedback_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
   m_feedback_quad->upload();
@@ -161,32 +176,54 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       m_feedback_was_active = true;
       targets->swap(); // current() is what this frame writes, previous() last frame's
 
+      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+
+      // The mask names, as set; one that nothing makes is warned about once per input and name.
+      std::string pregain_name, fb_name;
+      {
+        std::lock_guard<std::mutex> lock(m_mask_names_lock);
+        pregain_name = m_pregain_mask_name;
+        fb_name = m_fb_mask_name;
+      }
+      MaskProducer *pregain_mask = findMask(pregain_name);
+      MaskProducer *fb_mask = findMask(fb_name);
+      auto warnUnknown = [this](const char *input, const std::string &name, bool found)
+      {
+        if (name.empty() || found || !m_mask_warned.insert(std::string(input) + "/" + name).second)
+          return;
+        std::string known;
+        for (const auto &m : m_masks)
+          known += (known.empty() ? "" : ", ") + m.name;
+        std::cerr << "\033[1;33m[cvglScene] /feedback/" << input << "/mask: no mask named '" << name
+                  << "' (known: " << known << "); acting as no mask\033[0m" << std::endl;
+      };
+      warnUnknown("pregain", pregain_name, pregain_mask != nullptr);
+      warnUnknown("fb", fb_name, fb_mask != nullptr);
+
+      // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D
+      // affine part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
+      const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
+      const glm::vec2 t(transform[3][0], transform[3][1]);
+      const bool mapped = std::fabs(glm::determinant(L)) > 1e-9f;
+      if (mapped)
+      {
+        const glm::mat2 Li = glm::inverse(L);
+        const glm::vec2 b = -(Li * t);
+        const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
+        const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
+        const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
+        attrs->screen_to_cam = U * A * S;
+        attrs->vel_to_screen = L * glm::mat2(1, 0, 0, -1);
+      }
+
       // Flow: a camera frame that arrived since the last render gives a new field, then the
       // displacement for this frame.
-      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-      if (attrs->amt == 0.0f)
-        forgetFlow();
-      else
+      if (flowWanted(pregain_name, fb_name))
         runFlowPass();
-      attrs->step = 0.0f;
-      if (m_field_valid && m_scene_time - m_field_time <= 1.0)
-      {
-        // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D
-        // affine part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
-        const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
-        const glm::vec2 t(transform[3][0], transform[3][1]);
-        if (std::fabs(glm::determinant(L)) > 1e-9f)
-        {
-          const glm::mat2 Li = glm::inverse(L);
-          const glm::vec2 b = -(Li * t);
-          const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
-          const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
-          const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
-          attrs->screen_to_cam = U * A * S;
-          attrs->vel_to_screen = L * glm::mat2(1, 0, 0, -1);
-          attrs->step = attrs->amt * dt;
-        }
-      }
+      else
+        forgetFlow();
+      const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
+      attrs->step = (mapped && fresh) ? attrs->amt * dt : 0.0f;
 
       // Pass 1: this frame's flagged drawables, alone, into the layer.
       m_pass_list.clear();
@@ -196,8 +233,15 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       targets->layer().clear();
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
 
+      // The masks an input names, each made once.
+      if (pregain_mask)
+        runMaskPass(*pregain_mask, *targets, mapped, fresh);
+      if (fb_mask && fb_mask != pregain_mask)
+        runMaskPass(*fb_mask, *targets, mapped, fresh);
+
       // Pass 2: new content over the faded trails, into fb[n].
-      attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->scalar, dt);
+      attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
+      attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
       cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
       const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
       targets->current().bind();
@@ -214,6 +258,12 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       glActiveTexture(GL_TEXTURE2);
       glBindTexture(GL_TEXTURE_2D,
                     m_flow ? m_flow->field().getTexID() : targets->layer().getTexID());
+      glActiveTexture(GL_TEXTURE3);
+      glBindTexture(GL_TEXTURE_2D,
+                    pregain_mask ? pregain_mask->target->getTexID() : m_absent_mask->getTexID());
+      glActiveTexture(GL_TEXTURE4);
+      glBindTexture(GL_TEXTURE_2D,
+                    fb_mask ? fb_mask->target->getTexID() : m_absent_mask->getTexID());
       m_feedback_quad->draw(GL_TRIANGLES);
       glActiveTexture(GL_TEXTURE0);
 
@@ -253,6 +303,82 @@ GLuint cvglScene::flowFieldTexture() const
   return m_flow ? m_flow->field().getTexID() : 0;
 }
 
+GLuint cvglScene::maskTexture(const std::string &name) const
+{
+  const MaskProducer *m = findMask(name);
+  return m && m->target ? m->target->getTexID() : 0;
+}
+
+cvglScene::MaskProducer *cvglScene::findMask(const std::string &name)
+{
+  for (auto &m : m_masks)
+    if (m.name == name)
+      return &m;
+  return nullptr;
+}
+
+const cvglScene::MaskProducer *cvglScene::findMask(const std::string &name) const
+{
+  for (const auto &m : m_masks)
+    if (m.name == name)
+      return &m;
+  return nullptr;
+}
+
+// Draws one mask into its target, at the loop layer's size. Runs after pass 1, so the layer is
+// this frame's.
+void cvglScene::runMaskPass(MaskProducer &mask, cvglFeedbackTargets &targets, bool mapped,
+                            bool fresh)
+{
+  const int w = targets.layer().getWidth(), h = targets.layer().getHeight();
+  if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
+    mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
+
+  const bool motion = mask.name == MotionShaderSpec::tag::Name;
+  if (motion && !mapped)
+  {
+    mask.target->clear(); // no data anywhere
+    return;
+  }
+
+  GLuint input = targets.layer().getTexID();
+  if (motion)
+  {
+    auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
+    auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+    ma->screen_to_cam = fb->screen_to_cam;
+    ma->aspect = m_flow ? float(m_flow->width()) / float(m_flow->height()) : 1.0f;
+    ma->fresh = fresh ? 1.0f : 0.0f;
+    // A stale or missing field is never read, but the sampler needs a complete texture.
+    input = m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID();
+  }
+
+  cvglShader *shader = m_renderer->getShader(mask.name);
+  mask.target->bind();
+  glDisable(GL_BLEND); // bind() turns it on
+  shader->use();
+  m_shader_specs.at(mask.name)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, input);
+  m_feedback_quad->draw(GL_TRIANGLES);
+}
+
+bool cvglScene::flowWanted(const std::string &pregain_mask, const std::string &fb_mask) const
+{
+  const auto loop = m_drawables.find(object::Feedback);
+  if (loop == m_drawables.end() || !loop->second.enabled)
+    return false;
+  const auto *fb = static_cast<const FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+  const char *motion = MotionShaderSpec::tag::Name;
+  return fb->amt != 0.0f || pregain_mask == motion || fb_mask == motion;
+}
+
+bool cvglScene::flowWanted() const
+{
+  std::lock_guard<std::mutex> lock(m_mask_names_lock);
+  return flowWanted(m_pregain_mask_name, m_fb_mask_name);
+}
+
 // Frames and field both: a later pair must not span frames flow did not see.
 void cvglScene::forgetFlow()
 {
@@ -264,11 +390,8 @@ void cvglScene::forgetFlow()
 
 void cvglScene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
 {
-  auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
   auto *fl = static_cast<FlowShaderSpec::Attributes *>(m_flow_attrs.get());
-  const auto loop = m_drawables.find(object::Feedback);
-  const bool wanted =
-      loop != m_drawables.end() && loop->second.enabled && fb->amt != 0.0f && !frame.empty();
+  const bool wanted = flowWanted() && !frame.empty();
   if (!wanted)
   {
     forgetFlow();
@@ -381,6 +504,8 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[MaskOverlayShaderSpec::tag::Name] = std::make_unique<MaskOverlayShaderSpec>();
   m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
+  m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
+  m_shader_specs[MotionShaderSpec::tag::Name] = std::make_unique<MotionShaderSpec>();
   m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
 
@@ -630,6 +755,39 @@ std::vector<Parameter> cvglScene::getParameters()
       final_params.push_back(std::move(p));
     }
   }
+  for (auto &m : m_masks)
+  {
+    for (auto &p : m_shader_specs.at(m.name)->bindParameters(*m.attrs))
+    {
+      p.address = "/" + m.name + "/" + p.address;
+      final_params.push_back(std::move(p));
+    }
+  }
+  // Which mask scales each gain, by name; "" = none. The getter returns the name as set.
+  final_params.push_back(param::String(
+      "/feedback/pregain/mask", "Name of the mask on pregain (lumakey, motion; \"\" = none).",
+      [this]()
+      {
+        std::lock_guard<std::mutex> lock(m_mask_names_lock);
+        return m_pregain_mask_name;
+      },
+      [this](const std::string &v)
+      {
+        std::lock_guard<std::mutex> lock(m_mask_names_lock);
+        m_pregain_mask_name = v;
+      }));
+  final_params.push_back(param::String(
+      "/feedback/fb/mask", "Name of the mask on fb (lumakey, motion; \"\" = none).",
+      [this]()
+      {
+        std::lock_guard<std::mutex> lock(m_mask_names_lock);
+        return m_fb_mask_name;
+      },
+      [this](const std::string &v)
+      {
+        std::lock_guard<std::mutex> lock(m_mask_names_lock);
+        m_fb_mask_name = v;
+      }));
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));
   final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",

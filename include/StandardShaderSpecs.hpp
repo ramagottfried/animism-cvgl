@@ -349,7 +349,8 @@ public:
 
 // --- Definition for the "feedback" shader (the loop's accumulate pass) ---
 // Drawn by the scene itself, not as a drawable. Its attribute block is owned by the scene and its
-// parameters live under /feedback/.
+// parameters live under /feedback/. The two mask names (/feedback/pregain/mask, /feedback/fb/mask)
+// are the scene's own parameters.
 class FeedbackShaderSpec : public ShaderSpec
 {
 public:
@@ -360,45 +361,42 @@ public:
     {
       inline static constexpr const char *Layer = "layer_tex";
       inline static constexpr const char *Previous = "prev_tex";
-      inline static constexpr const char *Keep = "keep";
-      inline static constexpr const char *In = "feed_in";
+      inline static constexpr const char *Fb = "fb";
+      inline static constexpr const char *Pregain = "pregain";
       inline static constexpr const char *Field = "field_tex";
       inline static constexpr const char *Step = "step_amt";
       inline static constexpr const char *ScreenToCam = "screen_to_cam";
       inline static constexpr const char *VelToScreen = "vel_to_screen";
-      inline static constexpr const char *KeyTarget = "key_target";
-      inline static constexpr const char *KeyTol = "key_tol";
-      inline static constexpr const char *KeyFade = "key_fade";
-      inline static constexpr const char *KeyMix = "key_mix";
-      inline static constexpr const char *KeyErase = "key_erase";
+      inline static constexpr const char *PregainMask = "pregain_mask";
+      inline static constexpr const char *FbMask = "fb_mask";
+      inline static constexpr const char *PregainInvert = "pregain_invert";
+      inline static constexpr const char *FbInvert = "fb_invert";
+      inline static constexpr const char *FbMaskExp = "fb_mask_exp";
     };
   };
 
   struct Attributes : public ShaderSpec::Attributes
   {
     // OSC parameters
-    float decay = 1.0f;  // seconds for the trails to fall 60 dB
-    float scalar = 0.0f; // per-frame multiplier; overrides decay when > 0
-    float in = 1.0f;     // how much of the new content enters the loop
-    float amt = 0.0f;    // displacement along the flow field; 1 = at the field's own speed
-    // Luma key on the feed-in: new content near key_target luma does not enter the loop.
-    float key_target = 0.0f;
-    float key_tol = 0.1f;
-    float key_fade = 0.1f;
-    float key_mix = 0.0f; // 0 = no key
-    float key_erase = 0.0f; // 1 = keyed pixels clear the loop instead of keeping its history
+    float decay = 1.0f;          // seconds for the trails to fall 60 dB
+    float fb = 0.0f;             // per-frame multiplier; overrides decay when > 0
+    float pregain = 1.0f;        // how much of the new content enters the loop
+    float amt = 0.0f;            // displacement along the flow field; 1 = at the field's own speed
+    float pregain_invert = 0.0f; // the pregain mask's value as 1 - value
+    float fb_invert = 0.0f;      // the fb mask's value as 1 - value
     // Written by the scene each active frame from the above, not parameters.
     float k = 1.0f;
-    float step = 0.0f; // amt * dt, or 0 when there is no fresh field
+    float step = 0.0f;        // amt * dt, or 0 when there is no fresh field
+    float fb_mask_exp = 0.0f; // 60 * dt, or 0 when no time has passed
     glm::mat3 screen_to_cam = glm::mat3(1.0f);
     glm::mat2 vel_to_screen = glm::mat2(1.0f);
   };
 
   // The per-frame multiplier on the previous buffer.
-  static float computeK(float decay, float scalar, float dt)
+  static float computeK(float decay, float fb, float dt)
   {
-    if (scalar > 0.0f)
-      return scalar;
+    if (fb > 0.0f)
+      return fb;
     if (decay <= 0.0f)
       return 0.0f;
     if (dt <= 0.0f)
@@ -431,17 +429,17 @@ public:
       shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
       shader->setInt(tag::uniform::Layer, 0);
       shader->setInt(tag::uniform::Previous, 1);
-      shader->setFloat(tag::uniform::Keep, attrs->k);
-      shader->setFloat(tag::uniform::In, attrs->in);
+      shader->setFloat(tag::uniform::Fb, attrs->k);
+      shader->setFloat(tag::uniform::Pregain, attrs->pregain);
       shader->setInt(tag::uniform::Field, 2);
       shader->setFloat(tag::uniform::Step, attrs->step);
       shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
       shader->setMat2(tag::uniform::VelToScreen, attrs->vel_to_screen);
-      shader->setFloat(tag::uniform::KeyTarget, attrs->key_target);
-      shader->setFloat(tag::uniform::KeyTol, attrs->key_tol);
-      shader->setFloat(tag::uniform::KeyFade, attrs->key_fade);
-      shader->setFloat(tag::uniform::KeyMix, attrs->key_mix);
-      shader->setFloat(tag::uniform::KeyErase, attrs->key_erase);
+      shader->setInt(tag::uniform::PregainMask, 3);
+      shader->setInt(tag::uniform::FbMask, 4);
+      shader->setFloat(tag::uniform::PregainInvert, attrs->pregain_invert);
+      shader->setFloat(tag::uniform::FbInvert, attrs->fb_invert);
+      shader->setFloat(tag::uniform::FbMaskExp, attrs->fb_mask_exp);
     }
   }
 
@@ -451,23 +449,164 @@ public:
     return {
         param::Float("decay", "Seconds for the trails to fall to -60 dB (0 = no trails).", a.decay,
                      0.0f, 60.0f),
-        param::Float("scalar", "Per-frame multiplier on the trails; above 0 it overrides decay.",
-                     a.scalar, 0.0f, 1.0f),
-        param::Float("in", "How much of the new content enters the loop.", a.in, 0.0f, 1.0f),
-        param::Float("displace/amt",
-                     "Displace the trails along the camera flow field (0 = off, also stops flow).",
-                     a.amt, -2.0f, 2.0f),
-        param::Float("key/target", "Luma the key removes from the feed-in.", a.key_target, 0.0f,
-                     1.0f),
-        param::Float("key/tol", "Luma distance from target that is fully keyed out.", a.key_tol,
+        param::Float("fb", "Per-frame multiplier on the trails; above 0 it overrides decay.", a.fb,
                      0.0f, 1.0f),
-        param::Float("key/fade", "Luma range over which the key fades back in.", a.key_fade, 0.0f,
+        param::Float("pregain", "How much of the new content enters the loop.", a.pregain, 0.0f,
                      1.0f),
-        param::Float("key/mix", "Amount of luma key on the feed-in (0 = off).", a.key_mix, 0.0f,
+        param::Float("displace/amt",
+                     "Displace the trails along the camera flow field (0 = off; flow also runs "
+                     "while a mask named motion is in use).",
+                     a.amt, -2.0f, 2.0f),
+        param::Bool("pregain/invert", "The pregain mask's value as 1 - value (0 = off).",
+                    a.pregain_invert),
+        param::Bool("fb/invert", "The fb mask's value as 1 - value (0 = off).", a.fb_invert),
+    };
+  }
+};
+
+// --- Definition for the "lumakey" shader (mask producer: keys the loop's layer on luma) ---
+// Drawn by the scene itself into the mask target. Its parameters live under /lumakey/.
+class LumakeyShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "lumakey";
+    struct uniform
+    {
+      inline static constexpr const char *Layer = "layer_tex";
+      inline static constexpr const char *Target = "target";
+      inline static constexpr const char *Tol = "tol";
+      inline static constexpr const char *Fade = "fade";
+      inline static constexpr const char *Amount = "amount"; // /lumakey/mix; mix is a GLSL builtin
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    float target = 0.0f; // the luma keyed out
+    float tol = 0.1f;    // luma distance from target that is fully keyed (value 0)
+    float fade = 0.1f;   // luma range over which the value rises to 1; 0 = a hard edge
+    float mix = 1.0f;    // 0 = value 1 everywhere
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("lumakey.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::Layer, 0);
+      shader->setFloat(tag::uniform::Target, attrs->target);
+      shader->setFloat(tag::uniform::Tol, attrs->tol);
+      shader->setFloat(tag::uniform::Fade, attrs->fade);
+      shader->setFloat(tag::uniform::Amount, attrs->mix);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Float("target", "The luma keyed out.", a.target, 0.0f, 1.0f),
+        param::Float("tol", "Luma distance from target that is fully keyed (value 0).", a.tol, 0.0f,
                      1.0f),
-        param::Float("key/erase",
-                     "Keyed pixels clear the loop (1) instead of keeping its history (0).",
-                     a.key_erase, 0.0f, 1.0f),
+        param::Float("fade", "Luma range over which the value rises to 1 (0 = a hard edge).",
+                     a.fade, 0.0f, 1.0f),
+        param::Float("mix", "Amount of key (0 = value 1 everywhere).", a.mix, 0.0f, 1.0f),
+    };
+  }
+};
+
+// --- Definition for the "motion" shader (mask producer: keys the flow field on speed) ---
+// Drawn by the scene itself into the mask target. Its parameters live under /motion/.
+class MotionShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "motion";
+    struct uniform
+    {
+      inline static constexpr const char *Field = "field_tex";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *Aspect = "aspect";
+      inline static constexpr const char *Fresh = "fresh";
+      inline static constexpr const char *Tol = "tol";
+      inline static constexpr const char *Fade = "fade";
+      inline static constexpr const char *Amount = "amount"; // /motion/mix; mix is a GLSL builtin
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    // OSC parameters
+    float tol = 0.05f; // speed, in frame heights per second, below which the value is 0
+    float fade = 0.1f; // speed range over which the value rises to 1; 0 = a hard edge
+    float mix = 1.0f;  // 0 = value 1 everywhere
+    // Written by the scene each pass, not parameters.
+    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    float aspect = 1.0f; // the field's width over its height
+    float fresh = 0.0f;  // 1 when the field is current
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("motion.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::Field, 0);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setFloat(tag::uniform::Aspect, attrs->aspect);
+      shader->setFloat(tag::uniform::Fresh, attrs->fresh);
+      shader->setFloat(tag::uniform::Tol, attrs->tol);
+      shader->setFloat(tag::uniform::Fade, attrs->fade);
+      shader->setFloat(tag::uniform::Amount, attrs->mix);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Float("tol", "Speed, in frame heights per second, below which the value is 0.",
+                     a.tol, 0.0f, 2.0f),
+        param::Float("fade", "Speed range over which the value rises to 1 (0 = a hard edge).",
+                     a.fade, 0.0f, 2.0f),
+        param::Float("mix", "Amount of key (0 = value 1 everywhere).", a.mix, 0.0f, 1.0f),
     };
   }
 };

@@ -6,6 +6,73 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-24 (b) — Masks on the feedback loop's two gains: `lumakey`, `motion` (G2-mask)
+
+The luma key experiment becomes a mask producer, and a second producer keys the flow field on speed.
+`feedback` names one mask per gain, by name. Step G2-mask of `docs/compositing-framework-plan.md`.
+
+- **A mask** is a value and a coverage, both 0..1 (R and G of a `GL_RG8` target at the loop's size),
+  made each active frame after the layer pass and only when an input names it. Coverage 0 means the
+  producer had nothing to measure there (`lumakey`: nothing drawn; `motion`: outside the camera
+  image), and a consumer reads such a pixel as 1 whatever it does with the value, `invert` included:
+  no data is no effect.
+- **Removed, with no shim:** `/feedback/key/{target,tol,fade,mix,erase}`.
+- **Renamed:** `/feedback/in` -> `/feedback/pregain`, `/feedback/scalar` -> `/feedback/fb`. Meaning
+  and defaults are unchanged.
+- **Added on `feedback`:** `/feedback/pregain/mask` and `/feedback/fb/mask` (string, default `""` =
+  none; `lumakey` or `motion`), `/feedback/pregain/invert` and `/feedback/fb/invert` (bool, default 0:
+  the mask's value as 1 - value; the coverage is untouched).
+- **Added, `/lumakey/*`:** `target` (0..1, default 0), `tol` (0..1, 0.1), `fade` (0..1, 0.1), `mix`
+  (0..1, 1). It keys this frame's loop layer on luma: value 0 within `tol` of `target`, rising to 1
+  over `fade`. `fade` 0 is a hard edge (the experiment's `smoothstep` with equal edges was
+  undefined). A pixel with any alpha is keyed by its colour; a pixel with none has no data (in the
+  experiment it had luma 0 and erase cleared it, letterbox bars included).
+- **Added, `/motion/*`:** `tol` (0..2, default 0.05), `fade` (0..2, 0.1), `mix` (0..1, 1). It keys the
+  flow field on speed in frame heights per second (width scaled by the field's aspect, so it is
+  isotropic): value 0 below `tol`, rising to 1 over `fade`. A stale or missing field reads as still.
+  The defaults are a starting guess; under hsflow the field is an edge signal, so the same `tol`
+  means something else (`/flow/method`).
+- **`mix` defaults to 1** (the experiment's key defaulted to 0): naming the mask is now the on/off,
+  and `mix` fades the key in.
+- **`pregain` mask:** the feed-in per pixel, `layer * pregain * m`.
+- **`fb` mask:** the per-frame multiplier on the previous buffer (from `/feedback/fb` or `decay`)
+  becomes `fb * m^(60 dt)` per pixel: `m` is the share of the trails that survives each 1/60 s, on
+  top of the loop's own fade. Mask 0 clears at once, under a hold (`fb` 1) too; mask 1 leaves the
+  loop unchanged. At 60 fps this is the experiment's `prev *= k * key`; at other frame rates it is the
+  same fade per second, where the experiment's depended on the frame rate. 8-bit storage limits how
+  slow a fade a mask gives (254/255 is about 2 dB/s); soft values only show near 1.
+- **Naming `motion` turns flow on**, with `/feedback/displace/amt` at 0. Flow runs while the loop is
+  on and `amt` is not 0 or an input names `motion`; otherwise it forgets its frames as before.
+- **An unknown name** warns once per input and name (yellow, listing the known masks) and acts as no
+  mask; the lookup runs every active frame, so a later producer is found without resending the name.
+  `invert` with no mask or an unknown name does nothing.
+- Both inputs may name the same mask; it is made once per frame and they share its settings.
+  Engine: `cvglScene::maskTexture(name)`, `LumakeyShaderSpec`, `MotionShaderSpec`,
+  `src/shaders/lumakey.fs` and `motion.fs`; `cvglFramebuffer` accepts `GL_RG8`. The two name
+  parameters are the scene's own, copied under a mutex on the GL thread.
+- `cvgl_tests`: `test_gl_feedback` (10 to 17) and `test_gl_flow` (18 to 21) cover the masks.
+- `proj/sc-dev/feedback-test.lua` moves to the new addresses, with keys for each mask and invert.
+
+Before and after, for a cue that used the old key:
+
+```lua
+-- before: key out luma near 0 on the feed-in, and clear the loop there too
+outputBundle:add("/feedback/scalar", 1)
+outputBundle:add("/feedback/in", 1)
+outputBundle:add("/feedback/key/mix", 1)
+outputBundle:add("/feedback/key/target", 0)
+outputBundle:add("/feedback/key/tol", 0.35)
+outputBundle:add("/feedback/key/erase", 1)
+
+-- after
+outputBundle:add("/feedback/fb", 1)
+outputBundle:add("/feedback/pregain", 1)
+outputBundle:add("/feedback/pregain/mask", "lumakey")  -- was key/mix 1
+outputBundle:add("/lumakey/target", 0)
+outputBundle:add("/lumakey/tol", 0.35)
+outputBundle:add("/feedback/fb/mask", "lumakey")       -- was key/erase 1
+```
+
 ## 2026-11-24 — Feedback loop experiments: DIS flow, feed-in luma key, route "both"
 
 Three experiments on top of G1, kept because they look right live. Two of them depart from

@@ -1728,13 +1728,15 @@ static bool test_gl_feedback()
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
-  auto setParam = [&params](const std::string &addr, float v)
+  auto setParam = [&params](const std::string &addr, auto v)
   {
     for (auto &p : params)
       if (p.address == addr)
       {
         OSCAtomVector av;
-        if (p.type == ParamType::INT)
+        if constexpr (std::is_convertible_v<decltype(v), std::string>)
+          av.appendValue(std::string(v));
+        else if (p.type == ParamType::INT)
           av.appendValue(static_cast<int32_t>(v));
         else
           av.appendValue(v);
@@ -1750,13 +1752,13 @@ static bool test_gl_feedback()
   solid(obj::Frame, 255, 255, 255);
   solid(obj::TexturedContour, 0, 0, 255); // red
 
-  auto step = [&](float dt)
+  auto step = [&](float dt, const glm::mat4 &transform = glm::mat4(1.0f))
   {
     ctx.bindDefaultFramebuffer();
     ctx.clearColor(0, 0, 0, 0);
     ctx.updateViewport(true);
     ctx.clear();
-    scene.render(glm::mat4(1.0f), 1.0f, H, ctx.feedbackTargets(), dt);
+    scene.render(transform, 1.0f, H, ctx.feedbackTargets(), dt);
     glFinish();
   };
   struct Px
@@ -1797,8 +1799,8 @@ static bool test_gl_feedback()
     scene.setEnabled(obj::Feedback, false);
     step(1.0f / 60);
     setParam("/feedback/decay", 1.0f);
-    setParam("/feedback/scalar", 0.0f);
-    setParam("/feedback/in", 1.0f);
+    setParam("/feedback/fb", 0.0f);
+    setParam("/feedback/pregain", 1.0f);
     setParam("/frame/feedback", 1.0f);
     scene.setEnabled(obj::Frame, true);
     scene.setEnabled(obj::Feedback, true);
@@ -1861,34 +1863,34 @@ static bool test_gl_feedback()
            num(first) + " -> " + num(prev));
   }
 
-  // 4. Scalar overrides decay; back to 0 and decay rules again.
+  // 4. fb overrides decay; back to 0 and decay rules again.
   for (float dt : {1.0f / 60, 1.0f / 30})
   {
     reset();
-    setParam("/feedback/scalar", 0.5f);
+    setParam("/feedback/fb", 0.5f);
     whiteOnce(dt);
     for (int i = 0; i < 3; ++i)
       step(dt);
     float v = readFb(0.5f, 0.5f)[0];
-    report(dt > 0.02f ? "4 scalar 0.5 -> 0.125 after 3 frames (30 Hz)"
-                      : "4 scalar 0.5 -> 0.125 after 3 frames (60 Hz)",
+    report(dt > 0.02f ? "4 fb 0.5 -> 0.125 after 3 frames (30 Hz)"
+                      : "4 fb 0.5 -> 0.125 after 3 frames (60 Hz)",
            near(v, 0.125f, 0.002f), num(v));
-    setParam("/feedback/scalar", 0.0f);
+    setParam("/feedback/fb", 0.0f);
     setParam("/feedback/decay", 0.5f);
     step(dt);
     float v2 = readFb(0.5f, 0.5f)[0];
     float want = v * std::pow(0.001f, dt / 0.5f);
-    report("4 scalar back to 0: decay rules", near(v2, want, want * 0.02f),
+    report("4 fb back to 0: decay rules", near(v2, want, want * 0.02f),
            num(v2) + " want " + num(want));
   }
 
-  // 5. in = 0.5 into an empty loop.
+  // 5. pregain = 0.5 into an empty loop.
   {
     reset();
-    setParam("/feedback/in", 0.5f);
+    setParam("/feedback/pregain", 0.5f);
     step(1.0f / 60);
     Px p = readFb(0.5f, 0.5f);
-    report("5 in 0.5 -> 0.5 premultiplied rgb and alpha",
+    report("5 pregain 0.5 -> 0.5 premultiplied rgb and alpha",
            near(p[0], 0.5f, 0.01f) && near(p[1], 0.5f, 0.01f) && near(p[2], 0.5f, 0.01f) &&
                near(p[3], 0.5f, 0.01f),
            rgba(p));
@@ -1970,6 +1972,230 @@ static bool test_gl_feedback()
            "contour on top " + rgba(a) + ", frame on top " + rgba(b));
   }
 
+  // Mask tests (G2-mask). The Frame is a two-tone texture: left half grey 51 (luma 0.2), right half
+  // grey 204 (luma 0.8); read at x 0.25 and 0.75.
+  {
+    scene.setEnabled(obj::TexturedContour, false);
+    setParam("/frame/order", 0.0f);
+    scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    scene.uploadAllStatic();
+
+    auto twoTone = []()
+    {
+      cv::Mat m(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
+      m(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
+      return m;
+    };
+    auto grey = [](int v) { return cv::Mat(16, 16, CV_8UC3, cv::Scalar(v, v, v)); };
+    // The Frame on the left half of the screen only.
+    const glm::mat4 leftHalf = glm::translate(glm::mat4(1.0f), glm::vec3(-0.5f, 0.0f, 0.0f)) *
+                               glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+    struct Mk
+    {
+      float value, coverage;
+    };
+    auto readMask = [&](const char *name, float fx, float fy)
+    {
+      GLuint tex = scene.maskTexture(name);
+      if (!tex)
+        return Mk{-1.0f, -1.0f};
+      glBindTexture(GL_TEXTURE_2D, tex);
+      int w = 0, h = 0;
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+      std::vector<float> d(size_t(w) * h * 2);
+      glGetTexImage(GL_TEXTURE_2D, 0, GL_RG, GL_FLOAT, d.data());
+      size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 2;
+      return Mk{d[i], d[i + 1]};
+    };
+    auto mk = [&](const Mk &m) { return num(m.value) + "/" + num(m.coverage); };
+    // reset() plus the mask parameters at their defaults, a hold, the Frame on.
+    auto resetMask = [&]()
+    {
+      reset();
+      setParam("/feedback/pregain/mask", "");
+      setParam("/feedback/fb/mask", "");
+      setParam("/feedback/pregain/invert", 0.0f);
+      setParam("/feedback/fb/invert", 0.0f);
+      setParam("/lumakey/target", 0.2f);
+      setParam("/lumakey/tol", 0.1f);
+      setParam("/lumakey/fade", 0.1f);
+      setParam("/lumakey/mix", 1.0f);
+      setParam("/feedback/fb", 1.0f);
+      scene.setTexture(obj::Frame, grey(255));
+    };
+    // White into the loop once (fb a hold, so it stays), then the given Frame stays on.
+    auto whiteThen = [&](const cv::Mat &tex)
+    {
+      scene.setTexture(obj::Frame, grey(255));
+      scene.setEnabled(obj::Frame, true);
+      step(1.0f / 60);
+      scene.setTexture(obj::Frame, tex);
+    };
+
+    // 10. No mask: both names empty, fb 0.5 gives 0.125 after 3 frames; the same with both inverts
+    // on.
+    for (float inv : {0.0f, 1.0f})
+    {
+      resetMask();
+      setParam("/feedback/fb", 0.5f);
+      setParam("/feedback/pregain/invert", inv);
+      setParam("/feedback/fb/invert", inv);
+      whiteOnce(1.0f / 60);
+      for (int i = 0; i < 3; ++i)
+        step(1.0f / 60);
+      float v = readFb(0.5f, 0.5f)[0];
+      report(inv > 0 ? "10 no mask: inverts on change nothing" : "10 no mask: fb 0.5 -> 0.125",
+             near(v, 0.125f, 0.002f), num(v));
+    }
+
+    // 11. lumakey: values, mix, a hard edge, and no data where nothing is drawn.
+    {
+      resetMask();
+      setParam("/feedback/pregain/mask", "lumakey");
+      scene.setTexture(obj::Frame, twoTone());
+      step(1.0f / 60);
+      Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
+      report("11 lumakey: value 0 left, 1 right, coverage 1",
+             near(l.value, 0.0f, 0.05f) && near(r.value, 1.0f, 0.05f) &&
+                 near(l.coverage, 1.0f, 0.05f) && near(r.coverage, 1.0f, 0.05f),
+             "left " + mk(l) + " right " + mk(r));
+      setParam("/lumakey/mix", 0.5f);
+      step(1.0f / 60);
+      l = readMask("lumakey", 0.25f, 0.5f);
+      report("11 lumakey: mix 0.5 gives 0.5 on the keyed side", near(l.value, 0.5f, 0.05f), mk(l));
+      setParam("/lumakey/mix", 1.0f);
+      setParam("/lumakey/fade", 0.0f);
+      scene.setTexture(obj::Frame, grey(75)); // luma 0.294: 0.094 from the target, inside tol
+      step(1.0f / 60);
+      Mk in = readMask("lumakey", 0.5f, 0.5f);
+      scene.setTexture(obj::Frame, grey(78)); // luma 0.306: 0.106 from the target, outside
+      step(1.0f / 60);
+      Mk out = readMask("lumakey", 0.5f, 0.5f);
+      report("11 lumakey: fade 0 is a hard edge at tol",
+             near(in.value, 0.0f, 0.01f) && near(out.value, 1.0f, 0.01f),
+             "inside " + mk(in) + " outside " + mk(out));
+      setParam("/lumakey/fade", 0.1f);
+      setParam("/lumakey/target", 0.0f);
+      scene.setTexture(obj::Frame, twoTone());
+      step(1.0f / 60, leftHalf);
+      l = readMask("lumakey", 0.25f, 0.5f);
+      r = readMask("lumakey", 0.75f, 0.5f);
+      report("11 lumakey: no data where nothing is drawn",
+             near(l.coverage, 1.0f, 0.05f) && near(r.coverage, 0.0f, 0.05f),
+             "left " + mk(l) + " empty right " + mk(r));
+    }
+
+    // 12. pregain: an empty loop with the left half keyed, and inverted.
+    for (float inv : {0.0f, 1.0f})
+    {
+      resetMask();
+      setParam("/feedback/fb", 0.0f);
+      setParam("/feedback/pregain/mask", "lumakey");
+      setParam("/feedback/pregain/invert", inv);
+      scene.setTexture(obj::Frame, twoTone());
+      step(1.0f / 60);
+      float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
+      float wl = inv > 0 ? 0.2f : 0.0f, wr = inv > 0 ? 0.0f : 0.8f;
+      report(inv > 0 ? "12 pregain mask inverted: 0.2 left, 0 right"
+                     : "12 pregain mask: 0 left, 0.8 right",
+             near(l, wl, 0.02f) && near(r, wr, 0.02f), "left " + num(l) + " right " + num(r));
+    }
+
+    // 13. fb under a hold: the mask clears its 0 areas at once and leaves the rest exactly.
+    for (float inv : {0.0f, 1.0f})
+    {
+      resetMask();
+      whiteThen(twoTone());
+      setParam("/feedback/pregain", 0.0f);
+      setParam("/feedback/fb/mask", "lumakey");
+      setParam("/feedback/fb/invert", inv);
+      step(1.0f / 60);
+      float l1 = readFb(0.25f, 0.5f)[0], r1 = readFb(0.75f, 0.5f)[0];
+      for (int i = 0; i < 30; ++i)
+        step(1.0f / 60);
+      float l30 = readFb(0.25f, 0.5f)[0], r30 = readFb(0.75f, 0.5f)[0];
+      // Keyed (mask 0) clears: the left, or with invert the right.
+      float &keyed1 = inv > 0 ? r1 : l1, &kept1 = inv > 0 ? l1 : r1;
+      float &keyed30 = inv > 0 ? r30 : l30, &kept30 = inv > 0 ? l30 : r30;
+      report(inv > 0 ? "13 fb hold, inverted: the right clears, the left stays exactly 1"
+                     : "13 fb hold: the left clears at once, the right stays exactly 1",
+             near(keyed1, 0.0f, 0.01f) && near(kept1, 1.0f, 1e-4f) && near(keyed30, 0.0f, 0.01f) &&
+                 near(kept30, 1.0f, 1e-4f),
+             "after 1: " + num(keyed1) + " / " + num(kept1) + ", after 31: " + num(keyed30) +
+                 " / " + num(kept30));
+    }
+
+    // 14. fb with a decay: the keyed side clears at once, the rest reaches -60 dB at 1 s.
+    {
+      resetMask();
+      setParam("/feedback/fb", 0.0f);
+      setParam("/feedback/decay", 1.0f);
+      whiteThen(twoTone());
+      setParam("/feedback/pregain", 0.0f);
+      setParam("/feedback/fb/mask", "lumakey");
+      step(1.0f / 60);
+      float l1 = readFb(0.25f, 0.5f)[0];
+      for (int i = 1; i < 60; ++i)
+        step(1.0f / 60);
+      float r = readFb(0.75f, 0.5f)[0];
+      report("14 fb decay: left 0 after one frame, right -60 dB at 1 s",
+             near(l1, 0.0f, 0.01f) && near(r, 0.001f, 0.0001f),
+             "left " + num(l1) + " right " + num(r));
+    }
+
+    // 15. Frame-rate independence of the mask's fade: after 0.25 s the loop holds m^15.
+    for (float dt : {1.0f / 60, 1.0f / 120})
+    {
+      resetMask();
+      setParam("/lumakey/fade", 0.4f);
+      whiteThen(grey(158));
+      setParam("/feedback/pregain", 0.0f);
+      setParam("/feedback/fb/mask", "lumakey");
+      int n = int(std::lround(0.25f / dt));
+      for (int i = 0; i < n; ++i)
+        step(dt);
+      float m = readMask("lumakey", 0.5f, 0.5f).value;
+      float v = readFb(0.5f, 0.5f)[0];
+      float want = std::pow(m, 15.0f);
+      report(dt > 0.01f ? "15 frame rate: fb mask m^15 after 0.25 s (60 Hz)"
+                        : "15 frame rate: fb mask m^15 after 0.25 s (120 Hz)",
+             near(m, 0.9f, 0.05f) && near(v, want, want * 0.02f),
+             "m " + num(m) + " loop " + num(v) + " want " + num(want));
+    }
+
+    // 16. No data stays no effect under invert.
+    {
+      resetMask();
+      whiteThen(grey(204));
+      setParam("/feedback/pregain", 0.0f);
+      setParam("/lumakey/target", 0.8f);
+      setParam("/feedback/fb/mask", "lumakey");
+      setParam("/feedback/fb/invert", 1.0f);
+      for (int i = 0; i < 30; ++i)
+        step(1.0f / 60, leftHalf);
+      float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
+      report("16 invert: keyed-inverted left and the empty right both stay 1",
+             near(l, 1.0f, 1e-3f) && near(r, 1.0f, 1e-3f), "left " + num(l) + " right " + num(r));
+    }
+
+    // 17. Unknown name: as no mask (the warning is printed, not asserted).
+    {
+      resetMask();
+      setParam("/feedback/fb", 0.5f);
+      setParam("/feedback/pregain/mask", "nope");
+      setParam("/feedback/fb/mask", "nope");
+      setParam("/feedback/pregain/invert", 1.0f);
+      setParam("/feedback/fb/invert", 1.0f);
+      whiteOnce(1.0f / 60);
+      for (int i = 0; i < 3; ++i)
+        step(1.0f / 60);
+      float v = readFb(0.5f, 0.5f)[0];
+      report("17 unknown mask name: as no mask, fb 0.5 -> 0.125",
+             near(v, 0.125f, 0.002f) && scene.maskTexture("nope") == 0, num(v));
+    }
+  }
+
   return ok;
 }
 
@@ -2014,13 +2240,15 @@ static bool test_gl_flow()
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
-  auto setParam = [&params](const std::string &addr, float v)
+  auto setParam = [&params](const std::string &addr, auto v)
   {
     for (auto &p : params)
       if (p.address == addr)
       {
         OSCAtomVector av;
-        if (p.type == ParamType::INT)
+        if constexpr (std::is_convertible_v<decltype(v), std::string>)
+          av.appendValue(std::string(v));
+        else if (p.type == ParamType::INT)
           av.appendValue(static_cast<int32_t>(v));
         else
           av.appendValue(v);
@@ -2107,19 +2335,21 @@ static bool test_gl_flow()
   { return std::fabs(a - b) <= std::max(std::fabs(b) * rel, abs_tol); };
 
   // Loop off for a frame (so the next activation clears and flow forgets), then on, holding what
-  // it is given (scalar 1), displace off, the Frame source off.
+  // it is given (fb 1), displace off, the Frame source off.
   auto reset = [&]()
   {
     scene.setEnabled(obj::Feedback, false);
     step(DT, identity);
     setParam("/feedback/displace/amt", 0.0f);
-    setParam("/feedback/scalar", 1.0f);
-    setParam("/feedback/in", 1.0f);
+    setParam("/feedback/fb", 1.0f);
+    setParam("/feedback/pregain", 1.0f);
     setParam("/frame/feedback", 1.0f);
     setParam("/flow/method", 1);
     setParam("/flow/radius", 0.05f);
     setParam("/flow/lambda", 1e-6f);
     setParam("/flow/height", 270);
+    setParam("/feedback/pregain/mask", "");
+    setParam("/feedback/fb/mask", "");
     scene.setEnabled(obj::Frame, false);
     scene.setEnabled(obj::Feedback, true);
   };
@@ -2474,6 +2704,128 @@ static bool test_gl_flow()
                near(after[1], before[1], 0.0f, 0.01f),
            "screen " + num(before[0]) + "," + num(before[1]) + " -> " + num(after[0]) + "," +
                num(after[1]));
+  }
+
+  // Mask tests (G2-mask): the motion mask, read back through maskTexture. A moving pair is 4 px at
+  // 1/30 s on 320x180, 0.667 frame heights per second.
+  {
+    struct Mk
+    {
+      float value, coverage;
+    };
+    auto readMask = [&](const char *name, float fx, float fy)
+    {
+      GLuint tex = scene.maskTexture(name);
+      if (!tex)
+        return Mk{-1.0f, -1.0f};
+      glBindTexture(GL_TEXTURE_2D, tex);
+      int w = 0, h = 0;
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+      std::vector<float> d(size_t(w) * h * 2);
+      glGetTexImage(GL_TEXTURE_2D, 0, GL_RG, GL_FLOAT, d.data());
+      size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 2;
+      return Mk{d[i], d[i + 1]};
+    };
+    auto mk = [&](const Mk &m) { return num(m.value) + "/" + num(m.coverage); };
+    auto setMotion = [&](float tol, float fade)
+    {
+      setParam("/motion/tol", tol);
+      setParam("/motion/fade", fade);
+      setParam("/motion/mix", 1.0f);
+    };
+    // The same pair, drawn through a transform.
+    auto pairT = [&](float sx, const glm::mat4 &transform)
+    {
+      scene.newCameraFrame(ramp(320, 180, 0, 0, 1, 0), 0.0);
+      step(DT, transform);
+      scene.newCameraFrame(ramp(320, 180, sx, 0, 1, 0), 1.0 / 30);
+      step(DT, transform);
+    };
+
+    // 18. motion value: tol 0.3 passes a 0.667 speed, tol 1.0 does not, a still pair reads 0.
+    {
+      reset();
+      setParam("/feedback/pregain/mask", "motion");
+      setMotion(0.3f, 0.0f);
+      pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
+      Mk a = readMask("motion", 0.5f, 0.5f);
+      setMotion(1.0f, 0.0f);
+      step(DT, identity);
+      Mk b = readMask("motion", 0.5f, 0.5f);
+      report("18 motion: tol 0.3 gives 1 at the centre, tol 1.0 gives 0",
+             near(a.value, 1.0f, 0.0f, 0.05f) && near(b.value, 0.0f, 0.0f, 0.05f) &&
+                 near(a.coverage, 1.0f, 0.0f, 0.05f),
+             "tol 0.3 " + mk(a) + ", tol 1.0 " + mk(b));
+      reset();
+      setParam("/feedback/pregain/mask", "motion");
+      setMotion(0.3f, 0.0f);
+      pair(320, 180, 0, 0, 1, 0, 0.0, 1.0 / 30);
+      Mk c = readMask("motion", 0.5f, 0.5f);
+      report("18 motion: a still pair gives 0, coverage 1",
+             near(c.value, 0.0f, 0.0f, 0.05f) && near(c.coverage, 1.0f, 0.0f, 0.05f), mk(c));
+    }
+
+    // 19. No data outside the camera image, and a stale field reads as still.
+    {
+      reset();
+      setParam("/feedback/pregain/mask", "motion");
+      setMotion(0.3f, 0.0f);
+      const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+      pairT(4, half);
+      Mk bar = readMask("motion", 0.1f, 0.5f), mid = readMask("motion", 0.5f, 0.5f);
+      report("19 motion: coverage 0 in the bars, 1 and moving in the frame",
+             near(bar.coverage, 0.0f, 0.0f, 0.05f) && near(mid.coverage, 1.0f, 0.0f, 0.05f) &&
+                 near(mid.value, 1.0f, 0.0f, 0.05f),
+             "bar " + mk(bar) + " centre " + mk(mid));
+      for (int i = 0; i < 4; ++i)
+        step(0.3f, half); // 1.2 s with no new frame
+      mid = readMask("motion", 0.5f, 0.5f);
+      report("19 motion: after 1.2 s without a frame the field is stale, value 0",
+             near(mid.value, 0.0f, 0.0f, 0.05f) && near(mid.coverage, 1.0f, 0.0f, 0.05f), mk(mid));
+    }
+
+    // 20. Naming motion turns flow on, with amt 0; naming nothing leaves it off.
+    {
+      reset();
+      setMotion(0.3f, 0.0f);
+      setParam("/feedback/fb/mask", "motion");
+      pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
+      Mk on = readMask("motion", 0.5f, 0.5f);
+      reset();
+      setMotion(0.3f, 0.0f);
+      pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30); // no names: flow forgets, no field is written
+      setParam("/feedback/fb/mask", "motion");
+      step(DT, identity); // no new frame
+      Mk off = readMask("motion", 0.5f, 0.5f);
+      report("20 motion turns flow on: moving with the name set first, still when set after",
+             near(on.value, 1.0f, 0.0f, 0.05f) && near(off.value, 0.0f, 0.0f, 0.05f),
+             "named first " + mk(on) + ", named after " + mk(off));
+    }
+
+    // 21. Two names in one frame: each mask holds its own producer's result.
+    {
+      reset();
+      cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
+      tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
+      scene.setTexture(obj::Frame, tone);
+      scene.setEnabled(obj::Frame, true);
+      setParam("/lumakey/target", 0.2f);
+      setParam("/lumakey/tol", 0.1f);
+      setParam("/lumakey/fade", 0.1f);
+      setParam("/lumakey/mix", 1.0f);
+      setMotion(0.3f, 0.0f);
+      setParam("/feedback/pregain/mask", "lumakey");
+      setParam("/feedback/fb/mask", "motion");
+      pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
+      scene.setEnabled(obj::Frame, false);
+      Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
+      Mk m = readMask("motion", 0.5f, 0.5f);
+      report("21 two names: lumakey 0 left, 1 right; motion 1 at the centre",
+             near(l.value, 0.0f, 0.0f, 0.05f) && near(r.value, 1.0f, 0.0f, 0.05f) &&
+                 near(m.value, 1.0f, 0.0f, 0.05f) && near(m.coverage, 1.0f, 0.0f, 0.05f),
+             "lumakey " + mk(l) + " " + mk(r) + ", motion " + mk(m));
+    }
   }
 
   return ok;

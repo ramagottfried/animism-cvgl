@@ -15,7 +15,7 @@
 class cvglFramebuffer
 {
 public:
-  // internal_format: GL_RGBA16F, GL_RGBA32F or GL_RG16F.
+  // internal_format: GL_RGBA16F, GL_RGBA32F, GL_RG16F or GL_RG8.
   cvglFramebuffer(int width, int height, GLenum internal_format)
       : m_width(width), m_height(height)
   {

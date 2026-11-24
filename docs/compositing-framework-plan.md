@@ -309,7 +309,7 @@ Each step is usable on its own.
   mapping.
 - **G2-mask.** GL side only, ahead of C1: mask fields, two producers (`lumakey`, the luma-key
   experiment reshaped; `motion`, from the G1 flow field), and `feedback`'s `pregain` and `fb`
-  reading masks by name. No CV change. See the G2-mask spec.
+  reading masks by name. No CV change. See the G2-mask spec. Built 2026-11-24 (G2-mask as built).
 - **C1.** Products come out of processors: named products, and the active processor's DIS field and
   mask reach GL. Still one active processor.
 - **G2.** CV products as fields: DIS into `displace`, CV masks into the scene's mask table. DIS
@@ -557,8 +557,7 @@ than written into it.
 
 ## G2-mask spec
 
-Status: **spec, decisions settled 2026-11-24**. Not built; to be built in a fresh session from a
-commit. GL side only, ahead of C1: the committed luma-key experiment (`/feedback/key/*`) becomes a
+Status: **built 2026-11-24**; see G2-mask as built, below the spec. GL side only, ahead of C1: the committed luma-key experiment (`/feedback/key/*`) becomes a
 mask producer, `lumakey`; a second producer, `motion`, keys the G1 flow field; `feedback` names a
 mask on each of its two gains. DIS stays in the G1 flow pass.
 
@@ -819,6 +818,43 @@ found while reading for this spec, to verify before editing: §4c omits the inpu
 cue-output path; the pending-CV-settings mechanism is undocumented; around line 363 it says status
 destinations are not sent yet, but `StatusSender` exists (`CueAppSetup.cpp:60-80`). This doc:
 G2-mask as built, Staging.
+
+### G2-mask as built
+
+Built to the spec, with three corrections found when the spec was checked against the code before
+the build (the first two below, and the left-half `Frame` in tests 2 and 7, which needed
+`test_gl_feedback`'s `step` to take a transform). Where the code says more than the spec did:
+- The producers' uniform for `mix` is `amount`: a uniform called `mix` hides GLSL's `mix()` and the
+  shader does not compile. The parameters are still `/lumakey/mix` and `/motion/mix`.
+- Test 10's observable: `flowFieldTexture()` stays allocated, and the texture keeps its data after
+  flow forgets, so neither tells the two cases apart. The test reads the `motion` mask at the centre
+  instead: 1 with `motion` named before a moving pair, 0 when it is named only after a pair that ran
+  with no names (the forgotten field reads as still).
+- The mask table is a list of producers, found by name; the motion pass's unmapped case (clear the
+  target) is chosen by name. The absent mask is a 1x1 `cvglFramebuffer`, used only as a texture.
+- `motion`'s `screen_to_cam` is copied from the feedback attributes. `aspect` and `fresh` are
+  scene-written attributes of the motion spec, `aspect` 1 with no field (never read then).
+- The warned set holds `<input>/<name>` and is never cleared: a name already warned about is not
+  warned about again after switching away and back.
+- A mask target stays once made (until the layer is resized), so `maskTexture` is still non-zero
+  after its name is unset.
+- `feedback-test.lua`: `k` / `e` lumakey on `pregain` / `fb`, `n` / `b` motion on `pregain` / `fb`,
+  `i` / `u` the inverts, `z` / `v` motion `tol`; `y`, `t`, `g` stay on the lumakey target and `tol`.
+- Tests are numbered on from the existing ones: spec 1-7 are `test_gl_feedback` 10-16, spec 12 is
+  17, spec 8-11 are `test_gl_flow` 18-21. Spec 1's "stage-1 tests unchanged" is tests 1-9 run with
+  both names `""` (the default), plus `fb` 0.5 to 0.125 over 3 frames with both inverts on. The
+  hard-edge case uses greys 75 and 78 (luma 0.294, 0.306) around `tol` 0.1. Test 13 reads after 31
+  frames.
+
+Measured (tests 11-21): `mix` 0.5 gives 0.502 (8-bit). `pregain` mask: 0 and 0.7998; inverted
+0.19995 and 0. `fb` under a hold: 0 after one frame, exactly 1 after 31, in both senses. `fb` with
+`decay` 1: 0 after one frame, 0.000999998 at 1 s. Frame-rate independence: `m` reads 0.894118
+(228/255), and the loop holds 0.186603 against `m^15` = 0.186604, at 60 and 120 Hz both. `motion`
+at 0.667 frame heights per second: `tol` 0.3 gives 1, `tol` 1.0 gives 0; a still pair 0; coverage 0
+in the bars; 0 after 1.2 s with no frame.
+
+Not done: not run live. `feedback-test.lua` was only compiled (`luajit -bl`), so the spec's manual
+checks are still to do. The pass cost is not measured.
 
 ## To explore later
 

@@ -1,5 +1,7 @@
 # GL feedback (trails and flow smear) — plan
 
+`/feedback/in` and `/feedback/scalar` are now `/feedback/pregain` and `/feedback/fb` (G2-mask, `docs/compositing-framework-plan.md`).
+
 Status: **stage 1 landed** (2026-11-23): fade, `/feedback/*`, `/<prefix>/order|feedback`, GL
 readback tests 1-9 green. The manual dev cue (`proj/sc-dev/feedback-test.lua`) is not yet run.
 Stage 2 (flow_repos smear) **landed as step G1** of `docs/compositing-framework-plan.md`
