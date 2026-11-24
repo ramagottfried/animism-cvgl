@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
+#include <opencv2/video/tracking.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -119,6 +120,7 @@ private:
   // m_flow_attrs; the targets are made when a frame arrives, sized by it.
   std::unique_ptr<ShaderSpec::Attributes> m_flow_attrs;
   std::unique_ptr<cvglFlowTargets> m_flow;
+  cv::Ptr<cv::DISOpticalFlow> m_dis; // method 2, created on first use
   bool m_flow_pending = false; // a frame arrived that render has not consumed
   bool m_field_valid = false;  // the field holds a result
   double m_field_time = 0.0;   // scene time the field was written

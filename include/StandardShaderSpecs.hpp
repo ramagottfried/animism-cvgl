@@ -366,6 +366,11 @@ public:
       inline static constexpr const char *Step = "step_amt";
       inline static constexpr const char *ScreenToCam = "screen_to_cam";
       inline static constexpr const char *VelToScreen = "vel_to_screen";
+      inline static constexpr const char *KeyTarget = "key_target";
+      inline static constexpr const char *KeyTol = "key_tol";
+      inline static constexpr const char *KeyFade = "key_fade";
+      inline static constexpr const char *KeyMix = "key_mix";
+      inline static constexpr const char *KeyErase = "key_erase";
     };
   };
 
@@ -376,6 +381,12 @@ public:
     float scalar = 0.0f; // per-frame multiplier; overrides decay when > 0
     float in = 1.0f;     // how much of the new content enters the loop
     float amt = 0.0f;    // displacement along the flow field; 1 = at the field's own speed
+    // Luma key on the feed-in: new content near key_target luma does not enter the loop.
+    float key_target = 0.0f;
+    float key_tol = 0.1f;
+    float key_fade = 0.1f;
+    float key_mix = 0.0f; // 0 = no key
+    float key_erase = 0.0f; // 1 = keyed pixels clear the loop instead of keeping its history
     // Written by the scene each active frame from the above, not parameters.
     float k = 1.0f;
     float step = 0.0f; // amt * dt, or 0 when there is no fresh field
@@ -426,6 +437,11 @@ public:
       shader->setFloat(tag::uniform::Step, attrs->step);
       shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
       shader->setMat2(tag::uniform::VelToScreen, attrs->vel_to_screen);
+      shader->setFloat(tag::uniform::KeyTarget, attrs->key_target);
+      shader->setFloat(tag::uniform::KeyTol, attrs->key_tol);
+      shader->setFloat(tag::uniform::KeyFade, attrs->key_fade);
+      shader->setFloat(tag::uniform::KeyMix, attrs->key_mix);
+      shader->setFloat(tag::uniform::KeyErase, attrs->key_erase);
     }
   }
 
@@ -441,6 +457,17 @@ public:
         param::Float("displace/amt",
                      "Displace the trails along the camera flow field (0 = off, also stops flow).",
                      a.amt, -2.0f, 2.0f),
+        param::Float("key/target", "Luma the key removes from the feed-in.", a.key_target, 0.0f,
+                     1.0f),
+        param::Float("key/tol", "Luma distance from target that is fully keyed out.", a.key_tol,
+                     0.0f, 1.0f),
+        param::Float("key/fade", "Luma range over which the key fades back in.", a.key_fade, 0.0f,
+                     1.0f),
+        param::Float("key/mix", "Amount of luma key on the feed-in (0 = off).", a.key_mix, 0.0f,
+                     1.0f),
+        param::Float("key/erase",
+                     "Keyed pixels clear the loop (1) instead of keeping its history (0).",
+                     a.key_erase, 0.0f, 1.0f),
     };
   }
 };
@@ -467,7 +494,7 @@ public:
   struct Attributes : public ShaderSpec::Attributes
   {
     // OSC parameters
-    int method = 0;       // 0 hsflow, 1 normal flow
+    int method = 0;       // 0 hsflow, 1 normal flow, 2 DIS (CPU)
     float radius = 0.01f; // gradient offset, fraction of the frame height
     float lambda = 0.5f;  // regularizer, in contrast^2
     int height = 270;     // rows the frame is area-resized to (capped at the frame's own)
@@ -510,7 +537,8 @@ public:
   {
     auto &a = static_cast<Attributes &>(attributes);
     return {
-        param::Int("method", "Flow method: 0 = hsflow, 1 = normal flow.", a.method, 0, 1),
+        param::Int("method", "Flow method: 0 = hsflow, 1 = normal flow, 2 = DIS (CPU).",
+                   a.method, 0, 2),
         param::Float("radius", "Gradient offset, as a fraction of the frame height.", a.radius,
                      0.001f, 0.1f),
         param::Float("lambda", "Regularizer, in contrast squared; damps edges below its root.",

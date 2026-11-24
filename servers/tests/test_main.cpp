@@ -2210,6 +2210,49 @@ static bool test_gl_flow()
            a.x > 0 && near(a.x, b.x, 0.1f), "2px/30Hz " + num(a.x) + " vs 4px/15Hz " + num(b.x));
   }
 
+  // 3b. DIS (method 2) on textured frames: smoothed noise, the second a crop shifted by (sx, sy).
+  {
+    auto textured = [](int w, int h, int sx, int sy)
+    {
+      const int M = 16; // margin on every side, so a shifted crop stays inside the canvas
+      cv::Mat canvas(h + 2 * M, w + 2 * M, CV_32F);
+      cv::RNG rng(1234);
+      rng.fill(canvas, cv::RNG::UNIFORM, 0.0, 1.0);
+      cv::GaussianBlur(canvas, canvas, cv::Size(0, 0), 2.0);
+      cv::normalize(canvas, canvas, 40, 200, cv::NORM_MINMAX);
+      cv::Mat g, m;
+      canvas.convertTo(g, CV_8U);
+      // Content moves by (+sx, +sy): the frame is the canvas sampled at (x - sx, y - sy).
+      cv::cvtColor(g(cv::Rect(M - sx, M - sy, w, h)), m, cv::COLOR_GRAY2BGR);
+      cv::UMat u;
+      m.copyTo(u);
+      return u;
+    };
+    const int FW = 256, FH = 144;
+    const double interval = 1.0 / 30;
+    struct Case
+    {
+      int sx, sy;
+      const char *what;
+    };
+    for (const Case &c : {Case{6, 0, "right"}, Case{0, 4, "down"}})
+    {
+      reset();
+      setParam("/flow/method", 2);
+      setParam("/feedback/displace/amt", 0.5f);
+      scene.newCameraFrame(textured(FW, FH, 0, 0), 0.0);
+      step(DT, identity);
+      scene.newCameraFrame(textured(FW, FH, c.sx, c.sy), interval);
+      step(DT, identity);
+      V2 f = readField(0.5f, 0.5f);
+      float wx = float(c.sx) / FW / float(interval), wy = float(c.sy) / FH / float(interval);
+      float main = c.sx ? f.x : f.y, want = c.sx ? wx : wy, off = c.sx ? f.y : f.x;
+      report((std::string("3b DIS: ") + c.what + " shift").c_str(),
+             main * want > 0 && near(main, want, 0.15f) && std::fabs(off) < 0.15f * want,
+             "got " + num(f.x) + "," + num(f.y) + " want " + num(wx) + "," + num(wy));
+    }
+  }
+
   // 4. Displace: a ramp in the loop moves along the field.
   {
     const int N = 8;

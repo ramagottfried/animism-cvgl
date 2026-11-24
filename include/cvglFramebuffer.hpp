@@ -5,6 +5,8 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <opencv2/core.hpp>
+
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -186,6 +188,7 @@ public:
     GLuint tex = 0;
     double time = 0.0; // capture time, seconds
     bool valid = false;
+    cv::Mat grey; // CPU copy of the luma, for CPU flow (DIS)
   };
 
   cvglFlowTargets(int width, int height)

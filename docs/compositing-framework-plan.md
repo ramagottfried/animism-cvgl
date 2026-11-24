@@ -432,6 +432,49 @@ Not tested: a `transform` with a flip or a translation (only identity and a y sc
 tests in one process print `Error: The GLFW library is not initialized` while the second one
 re-runs `glfwInit` after the first one's `glfwTerminate`; the tests are unaffected.
 
+## As built: experiments past G1 (2026-11-24)
+
+Committed because they look right live; two are departures from this plan, recorded here rather
+than written into it.
+
+- **DIS on the CPU, `/flow/method 2`** -- departure. The plan reaches DIS through C1 -> G2 (CV-side
+  flow handed to GL). Built instead inside the G1 flow pass: OpenCV DIS `PRESET_ULTRAFAST` on the
+  same grey pair, uploaded into the RG16F field. Seen live: the motion character wanted, where
+  hsflow/normal flow were not.
+- **Luma key fused into `feedback.fs`, `/feedback/key/*`** -- departure. The plan's shape is a matte
+  field into the loop's `in` (G2), with per-source keys on the drawable once there are several
+  sources. Built as a single key on the whole feed-in.
+- **Route "both", `/<prefix>/feedback` 2** -- extension of G1's bool: the drawable goes into the loop
+  and is also drawn on the screen under it.
+- Not tested: route 2 and erase.
+
+## To explore later
+
+- **Key erase** (experiment, committed off by default, 2026-11-24: `/feedback/key/erase`). Keyed pixels of the
+  feed-in also clear the previous buffer (`prev *= keep * key`). The trigger is the live frame's
+  luma, not motion. Seen live: interesting, but not the key ingredient. Because the key is applied
+  every frame, its fade band compounds into a fast per-pixel decay, so it reads like a lower
+  `scalar` gated by luma. Variants not tried:
+  - a hard threshold, so it is a clean hole rather than a decay;
+  - the erase as a time in seconds, like `decay` (frame-rate independent; 0 = the hole);
+  - motion instead of luma as the trigger, from the flow field `feedback.fs` already samples:
+    clear where still, clear where moving, or let fresh image `in` only where moving (datamosh).
+    The general form is G2's motion matte.
+- **Several video sources** (discussed 2026-11-23). Every configured camera and video file
+  already captures; `processFrame` drops all but `/use/camera`. Needed:
+  - a display-only path per source to GL, bypassing CV;
+  - one drawable per configured source, registered at init;
+  - `/use/camera` meaning only "what CV and flow see";
+  - an upload only on a new frame (today every render frame);
+  - a fit per source (the letterbox comes from the first camera's aspect).
+
+  With several opaque sources in one loop, each needs its own key or opacity, so a per-source key
+  lives on the drawable, as 2021's `luma_alpha_color.fs` did. A matte on the loop's `in` (G2) is a
+  different job: where the loop accepts anything at all. G3 needs a drawable that can name more
+  than one layer, since `/<prefix>/feedback` 2 (both) is already in use.
+- **A key on the loop's output**: dark parts of the loop become see-through on screen, so nothing
+  in the loop is lost. An alternative to erase; not tried.
+
 ## Open decisions
 
 1. **Where the wiring lives.** Proposal above: Lua tables from cue `init`, with a `config.json`

@@ -6,6 +6,25 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-24 — Feedback loop experiments: DIS flow, feed-in luma key, route "both"
+
+Three experiments on top of G1, kept because they look right live. Two of them depart from
+`docs/compositing-framework-plan.md` (noted there under "As built"); the plan's shape is still the
+target.
+
+- `/flow/method 2`: OpenCV DIS (`PRESET_ULTRAFAST`) on the CPU, on the same `/flow/height` grey
+  pair, written into the same field (camera texcoords per second). `/flow/radius` and `/flow/lambda`
+  do not apply to it.
+- Luma key on the loop's feed-in, `/feedback/key/{target,tol,fade,mix}`: new content whose luma is
+  within `tol` of `target` (fading back in over `fade`) does not enter the loop, so the previous
+  buffer shows there. `mix` 0 (default) is off.
+- `/feedback/key/erase` (0..1, default 0): keyed pixels also clear the previous buffer. Because the
+  key applies every frame, it acts as a fast luma-gated decay rather than a hole.
+- `/<prefix>/feedback` is now an Int, not a bool: 0 screen, 1 loop, 2 both (into the loop and also
+  drawn on the screen under it, so keyed or faded parts of the loop show the live source rather than
+  black).
+- `cvgl_tests`: `test_gl_flow` gains DIS shift cases. Route 2 and erase have no test yet.
+
 ## 2026-11-23 (d) — Flow-driven displace in the feedback loop (G1)
 
 The trails can be smeared along the camera's motion: optical flow is computed on the GPU from the

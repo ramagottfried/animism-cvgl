@@ -191,7 +191,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       // Pass 1: this frame's flagged drawables, alone, into the layer.
       m_pass_list.clear();
       for (const Drawable *d : m_draw_order_cache)
-        if (d->feedback)
+        if (d->feedback != 0)
           m_pass_list.push_back(d);
       targets->layer().clear();
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
@@ -217,12 +217,12 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       m_feedback_quad->draw(GL_TRIANGLES);
       glActiveTexture(GL_TEXTURE0);
 
-      // Pass 3: everything unflagged, and the loop buffer, to the screen.
+      // Pass 3: everything not routed only into the loop, and the loop buffer, to the screen.
       loop.external_texture = targets->current().getTexID();
       targets->bindScreen();
       m_pass_list.clear();
       for (const Drawable *d : m_draw_order_cache)
-        if (!d->feedback)
+        if (d->feedback != 1)
           m_pass_list.push_back(d);
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
       return;
@@ -312,6 +312,7 @@ void cvglScene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
   m_flow->upload(grey.ptr());
   m_flow->cur().time = captureSeconds;
   m_flow->cur().valid = true;
+  m_flow->cur().grey = grey; // fresh allocation above, not aliased
   m_flow_pending = true;
 }
 
@@ -330,6 +331,32 @@ void cvglScene::runFlowPass()
 
   auto *fl = static_cast<FlowShaderSpec::Attributes *>(m_flow_attrs.get());
   fl->interval = float(interval);
+
+  if (fl->method == 2)
+  {
+    if (m_dis.empty())
+      m_dis = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_ULTRAFAST);
+    // A fresh Mat each call: a non-empty one of the right size would be taken as initial flow.
+    cv::Mat flow;
+    m_dis->calc(prev.grey, cur.grey, flow); // CV_32FC2, pixels between the frames, +y down
+    const int w = m_flow->width(), h = m_flow->height();
+    // Field units: camera texcoords per second.
+    cv::multiply(flow, cv::Scalar(1.0 / (w * interval), 1.0 / (h * interval)), flow);
+    if (flow.type() != CV_32FC2 || flow.cols != w || flow.rows != h || !flow.isContinuous())
+      return;
+    GLint align = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_flow->field().getTexID());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RG, GL_FLOAT, flow.ptr());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+    m_field_valid = true;
+    m_field_time = m_scene_time;
+    return;
+  }
+
   cvglShader *shader = m_renderer->getShader(FlowShaderSpec::tag::Name);
   m_flow->field().bind();
   glDisable(GL_BLEND); // pass 1's bind() turns it back on
@@ -557,19 +584,21 @@ std::vector<Parameter> cvglScene::getParameters()
     // Whether it goes through the feedback loop. The loop's own drawable is not routed into itself.
     if (obj_name != object::Feedback)
     {
-      final_params.push_back(param::Bool(
-          "/" + prefix + "/feedback", "Draw " + prefix + " through the feedback loop.",
+      final_params.push_back(param::Int(
+          "/" + prefix + "/feedback",
+          "Route " + prefix + " while the loop is on: 0 screen, 1 loop, 2 both (screen under the loop).",
           [this, name = obj_name]()
           {
             auto it = m_drawables.find(name);
-            return it != m_drawables.end() && it->second.feedback;
+            return it == m_drawables.end() ? 0 : it->second.feedback;
           },
-          [this, name = obj_name](bool v)
+          [this, name = obj_name](int v)
           {
             auto it = m_drawables.find(name);
             if (it != m_drawables.end())
-              it->second.feedback = v;
-          }));
+              it->second.feedback = std::clamp(v, 0, 2);
+          },
+          0.0f, 2.0f));
     }
 
     // The shader spec binds its parameters to this drawable's attribute block.
