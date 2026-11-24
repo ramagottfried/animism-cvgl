@@ -1,7 +1,8 @@
 # Compositing framework (fields, layers, operations; analysis stages) — plan
 
-Status: **design draft, in discussion** (2026-11-23). Nothing built. Replaces stage 2 (flow smear)
-of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+Status: **design draft, in discussion** (2026-11-23). G1 landed 2026-11-23; G2-mask specced
+2026-11-24, not built; the rest is design. Replaces stage 2 (flow smear) of
+`docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 ## Goal
 
@@ -39,6 +40,41 @@ A framework for many pieces, not one effect:
 - **Both flow formulas (G1):** `flow` has a `method`: Benson's hsflow (an edge signal: brightness
   change times edge direction, so edges push and flat areas do not) or true normal flow (a
   displacement, bounded by `radius`, on the same scale as DIS). See the G1 spec.
+
+## Decided (in discussion, 2026-11-24)
+
+- **"Mask", not "matte"**, everywhere in this plan: one word with the CV side's mask products.
+- **`feedback` has two mask inputs, one per gain, both optional (absent = 1).** The gains are
+  renamed: `/feedback/in` -> `/feedback/pregain`, `/feedback/scalar` -> `/feedback/fb`; each mask
+  and its `invert` sit under the gain they scale (`/feedback/fb/mask`, `/feedback/fb/invert`). The
+  `fb` mask is not a second multiplier: it is the existing per-frame `k` (from `decay` or `fb`)
+  varied per pixel.
+- **Erase becomes a mask on `fb`.** How hard the edge is and what triggers it (luma, motion)
+  belong to the producer, not to `fb`.
+- **The `fb` mask has its own time base, and no second fade** (design A): `fb * m^(60 dt)` per
+  pixel, the mask being what survives each 1/60 s. Mask 0 clears at once, under a hold too; at
+  60 fps it is the experiment, at other rates the same per second. The clock is the render `dt`,
+  as for `decay`. A second fade time for the masked areas (design B) is deferred to To explore
+  later: its one gain, a slow erase, was not a good enough reason for a second fade now.
+- **Where a producer has nothing to measure, the mask has no effect.** Nothing drawn, for
+  `lumakey`; outside the camera image, for `motion`. A separate producer can key on presence later.
+- **`invert` per input**, so one mask serves both senses. The value flips; "no data" does not
+  (G2-mask spec: coverage).
+- **`motion` is in G2-mask** (was Open decisions 7).
+- **The parameter registry plays the SynthDef manifest's part** (`synth_controls.lua`): it lists
+  each operation's controls, and running instances are addressed like nodes, which the chain and
+  `patch.lua` system already models. Open decisions 8 stays deferred to W.
+- **Selection before W: string parameters naming the mask.** An unknown name warns once and acts
+  as no mask. The luma key becomes a producer with fixed addresses; `/feedback/key/*` is removed,
+  with no shim. (The addresses themselves were left to the spec.)
+- **W's target shape is `lua-lib/lib/sc/patch.lua`'s:** expressions build a stage list, which
+  becomes messages. An ordered "create, then connect" in one bundle is possible, as SC does it
+  (Wiring, below).
+- **The layer-blend operation is `mix(a, b, mask)`**: it is GLSL's `mix`, per pixel, on all four
+  premultiplied channels; the operation is the routing (which layers, which mask, where to).
+  `lumakey`'s `mix` parameter is no clash: parameter names belong to each operation.
+- **GL operations read as SynthDefs** (Model, below): shader program = def, pass instance = node,
+  texture = bus.
 
 ## What exists (read 2026-11-23)
 
@@ -85,7 +121,7 @@ CV:
 ### GL: fields, layers, operations
 
 - **Field**: a texture that operations read and nothing draws. Three kinds:
-  - *matte*: 1 channel, 0..1;
+  - *mask*: 1 channel, 0..1;
   - *vector*: 2 channels, a velocity (see Timing);
   - *image*: RGBA.
 
@@ -95,21 +131,64 @@ CV:
   the implicit final destination.
 - **Operation**: a fullscreen pass that reads fields and layers and writes a layer or a field.
   The first set:
-  - `feedback(layer, in, decay | scalar)`: stage 1. The loop's buffer pair belongs to the
-    operation, so there can be several loops. `in` can be a matte, which gives a per-pixel
-    feed-in.
+  - `feedback(layer, pregain, fb, decay)`, each gain with an optional mask (absent = 1): stage 1.
+    The loop's buffer pair belongs to the operation, so there can be several loops. The `pregain`
+    mask gives a per-pixel feed-in, the `fb` mask a per-pixel `k` (G2-mask spec).
+  - `lumakey(layer, target, tol, fade, mix)`: writes a mask, 0 where the layer's luma is near
+    `target` (G2-mask spec).
+  - `motion(field, tol, fade, mix)`: writes a mask, 0 where the field's speed is below `tol`
+    (G2-mask spec).
   - `displace(target, field, amt)`: Benson's repos. The target is resampled at
     `x - amt * v * dt`. Applied to a feedback operation's previous buffer, this gives smear and
     datamosh; it can also be applied to any layer.
   - `flow(a, b, radius, lambda)`: GPU normal flow (`ab.hsflow`) between two images; writes a
     vector field. It runs when its input changes (a new camera frame), not every render frame.
-  - `matte(a, b, m)`: `mix(a, b, m)`, a mask opening a view into another layer. Swapping `a` and
-    `b` gives the inverse.
-- Every operation names its own inputs. There is no global flow source and no global matte.
-- Datamosh, in these terms: a feedback loop that never fades (`scalar` 1), with `in` 0 except for
-  a moment to bring in a fresh image, and a `displace` by the live flow every frame. With `in`
-  driven by a motion matte, fresh image enters only where there is movement (or only where there
+  - `mix(a, b, mask)`: a mask opening a view into another layer. Swapping `a` and `b` gives the
+    inverse. GLSL's `mix`, per pixel (named `matte` before the rename).
+- Every operation names its own inputs. There is no global flow source and no global mask.
+- Datamosh, in these terms: a feedback loop that never fades (`fb` 1), with `pregain` 0 except
+  for a moment to bring in a fresh image, and a `displace` by the live flow every frame. With
+  `pregain` masked by `motion`, fresh image enters only where there is movement (or only where there
   is none).
+
+### GL operations read as SynthDefs (discussed 2026-11-24)
+
+The GL side has the SC layer's shape, which this plan already borrows from (`sc_lib.chain`'s
+earlier-only and dangling-connection rules; W's target is `patch.lua`):
+
+| SC | GL |
+|---|---|
+| SynthDef, preloaded at boot (`~preloadAllSynthDefs`) | shader program, compiled once per `ShaderSpec` at scene init |
+| node: one instance with its own controls | pass instance: its own `Attributes` (`createAttributes()`) |
+| control, set by `/n_set` | uniform, set from a parameter |
+| the def's controls (`synth_controls.lua` manifest) | `bindParameters()`: relative names, ranges, descriptions |
+| bus; the chain bus pool, allocated at boot | texture; a pool of render targets |
+| chain group: list order = execution order | pass order within a frame |
+| `linkCopy`, added by the framework where one bus cannot serve | a mapping pass where a camera-space field feeds a screen-space operation |
+
+- `ShaderSpec` already has the split: drawables sharing a spec share one program (the renderer
+  looks programs up by spec name), and each drawable has its own `Attributes`. Operations need no
+  change to what `ShaderSpec` is.
+- Where it does not carry over:
+  - A pass costs more than a node: it writes and re-reads a full-screen target. Probably a
+    fraction of a millisecond at 1080p (not measured), so tens per frame are affordable; a pass
+    per `*` and `+` of a `patch.lua`-style expression is not.
+  - Per-pixel operations (`mix`, a key, a multiply) could be fused into one generated shader, as
+    UGens are inside one SynthDef. Operations that read neighbouring pixels (`displace`, `flow`, a
+    blur) need their input finished first, so they are pass boundaries, as a delay needs a
+    buffer. Proposal: one pass per operation; fuse only if measured.
+  - A width bakes into a SynthDef; a shader samples any texture format as a `vec4`, so the field
+    kinds are a convention to check, not something compiled per width. Space (camera or screen)
+    has no SC counterpart.
+- What W then needs is narrow (Open decisions 8):
+  - instances created from Lua at runtime: `createAttributes()` plus the textures in and out;
+    nothing compiles;
+  - render targets from a pool allocated up front, like the chain bus pool, but reallocated on a
+    window resize, which buses never are;
+  - controls addressed per instance, the instance named in the message as `/n_set <id>` names a
+    node. That is not a workaround for the registry being built once: the registry is the defs'
+    manifest (`bindParameters()`, like `synth_controls.lua`), and instances are nodes, which the
+    chain and `patch.lua` system already models.
 
 ### CV: stages, products, contour sets
 
@@ -135,7 +214,7 @@ CV:
    which gives per-blob velocity. DenseFlow measures flow per contour today, but only on its own
    motion blobs.
 3. **Side by side:** body contours and motion blobs as two tracked sets, and each set's mask is
-   also a GL matte.
+   also a GL mask field.
 
 The alternative is a composite processor (one `ICVProcessor` running child processors). It gets
 (1) cheaply, but each combination is C++, it keeps one contour set, and the products stay trapped
@@ -195,6 +274,30 @@ different scale (about 0.1 reproduces 2021).
 - Names are `[a-z0-9_]`, because they become OSC addresses (`/layer/<name>/...`).
 - An operation naming a missing field or layer is a dangling connection: warn once, drop that
   connection, build the rest (`sc_lib.chain`'s rule).
+- **W's target shape** (decided 2026-11-24): like `lua-lib/lib/sc/patch.lua`, expressions build a
+  stage list, which becomes messages. Not built.
+- **Ordering.** A graph change is "create, then connect", in that order, in one bundle. `MapOSC` is
+  an unordered map (the same address twice in one tick keeps the last), so it orders nothing
+  itself. SC has the same problem and solves it: `core.lua`'s `prefix()` numbers each message
+  (`/sc/<00000>/<addr>`) and `processSCMessages` collects and sorts by that number. W's wiring
+  would be ordered `/gl/<n>/...` batches with their own GL-thread consumer. Live values of the
+  fixed operations (`/feedback/*`, `/flow/*`, `/lumakey/*`, `/motion/*`) stay plain registry
+  parameters. An instance created at runtime is addressed as SC addresses a node: its def's
+  controls are the registry's manifest, and the message names the instance (Open decisions 8).
+
+What W has to live with (read 2026-11-24):
+- A cue's `out:add` and external OSC reach the same registry setters (`sendOSCBundle` is
+  `setMainParams`, then `routeCueOutput`: `/sc/` to scsynth, `/<destination>/` over UDP, anything
+  else dropped with a warning).
+- The registry is built once, before the UDP reader starts, and read-only after: no address can be
+  named at runtime. So `/layer/<name>/...` needs fixed named slots, or the name as an argument;
+  the SynthDef reading (Model) points to the argument.
+- Setters run on any thread (analysis worker, UDP, MIDI, timer, key, ImGui). A string or a
+  structure handed to the GL thread goes through a lock, as Lua geometry does
+  (`m_lua_geometry_lock` and a dirty flag in `cvglScene.cpp`).
+- A cue's `init` output is applied twice (as pending CV settings, then in the tick), and cues
+  hot-reload, so every setter must be idempotent.
+- A new top-level prefix (`/gl/`, `/lumakey/`) must not be an `osc.destinations` name.
 
 ## Staging
 
@@ -204,10 +307,14 @@ Each step is usable on its own.
   This is the refactored stage 2. It needs: the GL side knowing when a new camera frame arrived and
   the interval since the last one; the previous camera frame kept on the GPU; the camera-space
   mapping.
+- **G2-mask.** GL side only, ahead of C1: mask fields, two producers (`lumakey`, the luma-key
+  experiment reshaped; `motion`, from the G1 flow field), and `feedback`'s `pregain` and `fb`
+  reading masks by name. No CV change. See the G2-mask spec.
 - **C1.** Products come out of processors: named products, and the active processor's DIS field and
   mask reach GL. Still one active processor.
-- **G2.** CV products as fields: DIS into `displace`, masks as a per-pixel `in`.
-- **G3.** Named layers plus `matte`; drawables are routed by layer name, replacing the on/off flag.
+- **G2.** CV products as fields: DIS into `displace`, CV masks into the scene's mask table. DIS
+  runs inside the G1 flow pass until then (`/flow/method 2`); after C1 only its source changes.
+- **G3.** Named layers plus `mix`; drawables are routed by layer name, replacing the on/off flag.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -441,12 +548,277 @@ than written into it.
   flow handed to GL). Built instead inside the G1 flow pass: OpenCV DIS `PRESET_ULTRAFAST` on the
   same grey pair, uploaded into the RG16F field. Seen live: the motion character wanted, where
   hsflow/normal flow were not.
-- **Luma key fused into `feedback.fs`, `/feedback/key/*`** -- departure. The plan's shape is a matte
-  field into the loop's `in` (G2), with per-source keys on the drawable once there are several
-  sources. Built as a single key on the whole feed-in.
+- **Luma key fused into `feedback.fs`, `/feedback/key/*`** -- departure. The plan's shape is a mask
+  field into the loop's `in`, with per-source keys on the drawable once there are several
+  sources. Built as a single key on the whole feed-in. The G2-mask spec reshapes it.
 - **Route "both", `/<prefix>/feedback` 2** -- extension of G1's bool: the drawable goes into the loop
   and is also drawn on the screen under it.
 - Not tested: route 2 and erase.
+
+## G2-mask spec
+
+Status: **spec, decisions settled 2026-11-24**. Not built; to be built in a fresh session from a
+commit. GL side only, ahead of C1: the committed luma-key experiment (`/feedback/key/*`) becomes a
+mask producer, `lumakey`; a second producer, `motion`, keys the G1 flow field; `feedback` names a
+mask on each of its two gains. DIS stays in the G1 flow pass.
+
+### What it does
+
+- A **mask** is a value and a coverage, both 0..1 (`GL_RG8`: R the value, G the coverage).
+  Coverage 0 means the producer had nothing to measure there, and a consumer reads such a pixel as
+  1 whatever it does with the value, `invert` included. In this step every mask is in screen-layer
+  space at the loop's size, made each active frame after pass 1 and before pass 2, and only when an
+  input names it.
+- `lumakey` keys this frame's layer (the drawables routed into the loop) on luma, as the
+  experiment did. No data where nothing is drawn.
+- `motion` keys the G1 flow field on speed: 0 where still, rising to 1 where moving. No data
+  outside the camera image.
+- `feedback` names one mask on each gain, absent = 1:
+  - `pregain` (renamed from `in`): the feed-in per pixel, `layer * pregain * m`. The experiment's
+    key did this.
+  - `fb` (renamed from `scalar`): the per-frame multiplier on the previous buffer, from
+    `/feedback/fb` or from `decay`, becomes `fb * m^(60 dt)` per pixel. The mask is the share of the
+    trails that survives each 1/60 s, on top of the loop's own fade. It replaces `key/erase`.
+  - Each input has its own `invert`: the value becomes 1 - value; the coverage is untouched.
+- `/feedback/key/*` and the `key_*` uniforms are removed, and `/feedback/in` and
+  `/feedback/scalar` renamed, with no shim.
+
+### Parameters
+
+| Address | Type, range | Default | Read by |
+|---|---|---|---|
+| `/feedback/pregain` | float, 0..1 | as `in` now | renamed from `/feedback/in`; meaning unchanged |
+| `/feedback/fb` | float, 0..1 | as `scalar` now | renamed from `/feedback/scalar`; meaning unchanged (per-frame multiplier on the trails; above 0 it overrides `decay`) |
+| `/feedback/pregain/mask` | string | `""` | feedback pass: the mask on `pregain`, by name; `""` = none |
+| `/feedback/fb/mask` | string | `""` | feedback pass: the mask on `fb`, by name; `""` = none |
+| `/feedback/pregain/invert` | bool | 0 | feedback pass: the `pregain` mask's value as 1 - value |
+| `/feedback/fb/invert` | bool | 0 | feedback pass: the `fb` mask's value as 1 - value |
+| `/lumakey/target` | float, 0..1 | 0 | lumakey pass: the luma keyed out |
+| `/lumakey/tol` | float, 0..1 | 0.1 | lumakey pass: luma distance from `target` that is fully keyed (value 0) |
+| `/lumakey/fade` | float, 0..1 | 0.1 | lumakey pass: luma range over which the value rises to 1; 0 = a hard edge |
+| `/lumakey/mix` | float, 0..1 | 1 | lumakey pass: 0 = value 1 everywhere |
+| `/motion/tol` | float, 0..2 | 0.05 | motion pass: speed, in frame heights per second, below which the value is 0 |
+| `/motion/fade` | float, 0..2 | 0.1 | motion pass: speed range over which the value rises to 1; 0 = a hard edge |
+| `/motion/mix` | float, 0..1 | 1 | motion pass: 0 = value 1 everywhere |
+
+- Each mask and its `invert` sit under the gain they scale. `fb`, not `scalar`, for the mask: it
+  scales the multiplier whether that comes from `/feedback/fb` or from `decay`.
+- `/lumakey/*` and `/motion/*` are top level, like `/flow/*`; all three move under the operation's
+  name with W. Not `/mask/<name>/*`: `/mask/` is already the `Mask` overlay drawable's prefix
+  (`/mask/enable`, `/mask/color`, ...). Nothing in `src/`, `include/`, `servers/lua_core/` or
+  `lua-lib/` registers `/motion/`, `/feedback/fb` or `/feedback/pregain`, and no
+  `osc.destinations` entry in `proj/*/config.json` is called `lumakey` or `motion` (checked
+  2026-11-24).
+- `mix` defaults to 1, not the experiment's 0: choosing the mask is now the on/off, and `mix` fades
+  the key in.
+- Both inputs may name the same mask; it is made once per frame, and they share its settings. Each
+  inverts on its own, so one `motion` pass serves fresh image where moving on `pregain` and erase
+  where moving on `fb` (inverted). The experiment's separate erase amount (`key/mix * key/erase`)
+  has no equivalent: a different key on `fb` would be a second producer.
+- `invert` with no mask, or with an unknown name, does nothing: the absent texture's coverage is 0.
+- `motion`'s `tol` and `fade` defaults are a starting guess, not measured. Under hsflow
+  (`/flow/method` 0) the field is an edge signal per second, not a velocity (Timing of vector
+  fields), so the same `tol` means something else there.
+- Names: any string, matched exactly against the scene's mask table (names `[a-z0-9_]`; in this
+  step `lumakey` and `motion`). An unknown name reads as no mask and warns once per input and name,
+  in yellow, listing the known masks. The lookup runs on the GL thread every active frame, so a mask
+  added later (G2, W) is found without the name being sent again.
+
+### Lumakey pass
+
+```
+c = texture(layer_tex, Texcoord)             // premultiplied, unit 0
+if c.a == 0: out = (1, 0)                    // nothing drawn: no data
+else:
+    luma = dot(c.rgb / c.a, vec3(0.299, 0.587, 0.114))
+    d = abs(luma - target)
+    key = fade > 0 ? smoothstep(tol, tol + fade, d) : step(tol, d)
+    out = (mix(1, key, mix), 1)
+```
+- `a == 0` has no data. In the experiment an empty pixel had luma 0, so with `target` near 0 it was
+  keyed: harmless on the feed-in (nothing enters there anyway), but erase then cleared the loop
+  wherever nothing was drawn, the letterbox bars included. A pixel with any alpha is keyed by its
+  colour, not by its opacity.
+- `fade` 0 is a hard edge (`step`). GLSL's `smoothstep` with equal edges is undefined, and the
+  experiment allowed it.
+
+### Motion pass
+
+```
+if !mapped: out = (1, 0) everywhere          // C++ clears the target instead of drawing
+u = (screen_to_cam * vec3(Texcoord, 1)).xy   // the Frame quad's texcoords, G1's mapping
+if u outside [0,1]^2: out = (1, 0)           // outside the camera image: no data
+else:
+    v = fresh ? texture(field_tex, u).rg : vec2(0)   // camera texcoords per second, unit 0
+    speed = length(vec2(v.x * aspect, v.y))          // frame heights per second
+    key = fade > 0 ? smoothstep(tol, tol + fade, speed) : step(tol, speed)
+    out = (mix(1, key, mix), 1)
+```
+- `fresh` is displace's condition: a field exists and was written within the last 1 s
+  (`m_field_valid` and the age check in `render`). A stale or missing field reads as still, the
+  zero velocity displace then uses. With no field texture, unit 0 gets the 1x1 texture.
+- `aspect` is the field's width over its height. The field's x is per frame width, so this makes
+  speed, and `tol`, isotropic, as `radius` is.
+- `mapped`: the transform's 2D part is invertible. `screen_to_cam` is computed today only inside
+  the fresh-field branch; it moves out, computed every active frame when `mapped`. `step` keeps its
+  condition (`amt`, a fresh field).
+- The field is held between camera frames, so the mask is remade each render frame from the same
+  field until the next pair. That is what lets staleness and a changed transform show without a
+  new frame.
+- **Flow must run for this mask.** Flow is wanted today when the loop is enabled and `amt != 0`
+  (checked in `newCameraFrame`, and in `render`, which forgets the flow when `amt == 0`). Both
+  checks become one helper, `flowWanted()`: loop enabled, and `amt != 0` or an input names
+  `motion`. It reads the names under the names lock; `render` uses its own copy from step 1 of
+  the render order.
+
+### Targets
+
+- Each producer: a scene-owned `GL_RG8` `cvglFramebuffer` at the loop layer's size, reallocated
+  when that size changes (checked each time the pass runs). Blending off; drawn with the scene's
+  feedback quad.
+- The absent mask: a scene-owned 1x1 `GL_RG8` texture holding (1, 0). It is also the complete
+  texture macOS wants on every declared sampler (G1 as built).
+- 8 bits: the largest value below 1 is 254/255, so the slowest fade a mask gives on `fb` is about
+  2 dB/s (30 s to -60 dB), and the steps near 1 are coarse (253/255 is about 4 dB/s). If a soft
+  edge shows as bands, the fix is `GL_RG16F`.
+
+### Feedback pass
+
+```
+pm = texture(pregain_mask, Texcoord).rg      // unit 3
+fm = texture(fb_mask, Texcoord).rg           // unit 4
+mp = mix(1.0, pregain_invert ? 1.0 - pm.r : pm.r, pm.g)
+mf = mix(1.0, fb_invert ? 1.0 - fm.r : fm.r, fm.g)
+layer *= pregain * mp
+s = (mf >= 1.0 || fb_mask_exp <= 0.0) ? 1.0 : (mf <= 0.0 ? 0.0 : pow(mf, fb_mask_exp))
+prev = (the displaced read, as G1) * (fb * s)
+FragColor = layer + prev * (1.0 - layer.a)   // unchanged
+```
+- The uniform `fb` (was `keep`) is `computeK(decay, fb, dt)`, as now. `fb_mask_exp` is `60 * dt`,
+  written by the scene each active frame; 0 when `dt <= 0`, so no time passing means no fade, as
+  `computeK` does. The guards keep `pow` away from 0^0.
+- Mask 1 leaves the loop unchanged. Mask 0 clears at once, under a hold (`fb` 1) too: the mask has
+  its own time base, so it does not depend on the loop's fade being above zero. Between, the mask
+  is what survives per 1/60 s. At 60 fps this is exactly the experiment (`prev *= k * key` every
+  frame); at other frame rates it gives the same fade per second, where the experiment's depended
+  on the frame rate. Under `/feedback/fb` the loop's own part stays per frame, as `fb` is.
+- Soft values only show near 1: 0.99 fades about 5 dB/s, 0.9 about 55 dB/s, and 0.5 is gone in a
+  few frames. On `fb`, a soft key edge is therefore a thin band that fades a little slower, and
+  `mix` is an erase speed concentrated near 0 (`mix` 0.01 gives a keyed value of 0.99).
+- The `fb` mask is read at the destination (`Texcoord`), not at the displaced source `p`: it
+  describes this frame's content.
+
+### Render order (`cvglScene::render`, loop active and ready)
+
+1. Copy both names under the names lock; look each up (warn once if unknown).
+2. `screen_to_cam`, when `mapped`.
+3. Flow: run the flow pass if `flowWanted()`, else forget it; `step` as G1.
+4. Pass 1 as now (the layer).
+5. Run each distinct, known, named producer once into its target.
+6. Pass 2 with the masks, or the 1x1 texture, at units 3 and 4.
+7. Pass 3 as now.
+
+With the loop inactive or not ready, no producer runs and flow is forgotten as now; the names stay
+set.
+
+### Threading
+
+The two names are written by their setters on any thread and read on the GL thread: a
+`std::mutex` beside them on the scene, held only to copy a string. Setting the same name again
+changes nothing, so a cue's `init` output applied twice is harmless. The getter returns the name
+as set, so ImGui shows a misspelt name rather than hiding it. The two `invert`s are plain
+attributes, like `amt`.
+
+### Code touched
+
+- `src/shaders/lumakey.fs` and `src/shaders/motion.fs` new. `feedback.fs`: key and erase out;
+  `feed_in` -> `pregain`, `keep` -> `fb`; `pregain_mask`, `fb_mask`, `pregain_invert`, `fb_invert`,
+  `fb_mask_exp` in. Re-run `cmake -B build`.
+- `include/StandardShaderSpecs.hpp`: `LumakeyShaderSpec` and `MotionShaderSpec` (registered in
+  `defineShaderSpecs`, attributes scene-owned like `FlowShaderSpec`'s, bound under `lumakey/` and
+  `motion/`). `FeedbackShaderSpec`: `key_*` removed; `in` -> `pregain` and `scalar` -> `fb`
+  (attributes, parameter names and descriptions, `computeK`'s argument); `pregain/invert` and
+  `fb/invert` (`param::Bool`); the scene-written `fb_mask_exp`; mask units 3 and 4. `displace/amt`'s
+  description: it no longer stops flow on its own when `motion` is named.
+- `include/cvglFramebuffer.hpp`: `GL_RG8` accepted (format comment).
+- `src/gl/cvglScene.{hpp,cpp}`: the mask table (name to producer pass and target: `lumakey`,
+  `motion`); the 1x1 texture; the names with their lock and the warned set; `flowWanted()`, used by
+  `newCameraFrame` and `render`; `screen_to_cam` out of the fresh-field branch; the render order
+  above; `maskTexture(name)` (read-only, for tests, like `flowFieldTexture()`; 0 for an unknown name
+  or before the pass has first run). The two name parameters are the scene's own (`param::String`,
+  get/set under the lock), not shader attributes, because a string must not cross threads
+  unlocked.
+- `proj/sc-dev/feedback-test.lua`: `/feedback/scalar` -> `/feedback/fb`, `/feedback/in` ->
+  `/feedback/pregain`; its key controls move to `/lumakey/*`; `k` toggles `/feedback/pregain/mask`
+  between `""` and `lumakey`, `e` toggles `/feedback/fb/mask` likewise; keys for `motion` on each
+  input and for the two `invert`s, from the unclaimed keys in the boot list; the header comment
+  follows.
+- `servers/tests/test_main.cpp`: the tests below; `setParam` gains a string overload. The existing
+  `test_gl_feedback` and `test_gl_flow` cases that set `/feedback/scalar` or `/feedback/in` (and
+  their report labels, "4 scalar 0.5 ...") move to the new names.
+
+### Tests (`cvgl_tests`, `test_gl_feedback`'s and `test_gl_flow`'s harnesses)
+
+Content: the `Frame` drawable filling the screen with a two-tone texture, left half grey 51 (0.2),
+right half grey 204 (0.8), read at x 0.25 and 0.75. Tolerance 10% unless said.
+1. **No mask**: with both names `""`, the stage-1 tests pass unchanged; with both `invert`s 1 as
+   well, still unchanged.
+2. **lumakey** (`maskTexture("lumakey")`, `/feedback/pregain/mask lumakey`): `target` 0.2, `tol`
+   0.1, `fade` 0.1: value 0 left, 1 right, coverage 1 both. `mix` 0.5: left 0.5. `fade` 0: a grey
+   just inside `tol` reads 0, just outside 1. `Frame` on the left half only, `target` 0: the empty
+   right half has coverage 0.
+3. **`pregain`**: an empty loop, the left half keyed: after one frame the loop holds 0 on the left
+   and 0.8 on the right. With `/feedback/pregain/invert 1`: 0.2 on the left, 0 on the right.
+4. **`fb` under a hold**: `/feedback/fb 1`; white into the loop once; then the two-tone `Frame`,
+   `pregain` 0, `/feedback/fb/mask lumakey` keying the left. The left is 0 after one frame; the
+   right is exactly 1 after 30 frames. With `/feedback/fb/invert 1`: the right is 0 after one frame,
+   the left exactly 1.
+5. **`fb` with a decay**: `fb` 0, `decay` 1, the same mask: the left is 0 after one frame; the right
+   reaches -60 dB at 1 s, as without a mask.
+6. **Frame-rate independence**: the `Frame` a uniform grey 158 with `target` 0.2, `tol` 0.1, `fade`
+   0.4 gives a value near 0.9. A hold, white in the loop, `pregain` 0, `/feedback/fb/mask lumakey`:
+   after 0.25 s the loop holds `m^15`, with `m` read
+   back from `maskTexture` (8-bit storage rounds it), at `dt` 1/60 and 1/120 both.
+7. **No data stays no effect under `invert`**: a hold, white in the loop, `pregain` 0; `Frame` grey
+   204 on the left half only, `target` 0.8 keying it; `/feedback/fb/mask lumakey`, `/feedback/fb/invert 1`.
+   After 30 frames the left (keyed, inverted to 1) and the empty right (coverage 0) are both 1.
+8. **motion** (`test_gl_flow`'s `pair`, normal flow, `/feedback/pregain/mask motion`, `amt` 0): 4 px
+   at 1/30 s on 320x180 is 0.667 frame heights per second. `tol` 0.3, `fade` 0: value 1 at the
+   centre; `tol` 1.0: 0. A still pair: 0. Coverage 1 inside the frame.
+9. **motion, no data and staleness**: a transform drawing the `Frame` quad at half width: coverage 0
+   in the bars. After a moving pair, renders spanning more than 1 s with no new frame: value 0 at
+   the centre (still), coverage 1.
+10. **motion turns flow on**: `amt` 0 and `/feedback/fb/mask motion`: a pair writes a field
+    (`flowFieldTexture()` non-zero, moving at the centre). Both names `""` and `amt` 0: no field (G1's
+    forgetting, unchanged).
+11. **Two names**: `/feedback/pregain/mask lumakey` and `/feedback/fb/mask motion` in one frame:
+    each `maskTexture` holds its own producer's result (tests 2 and 8's values).
+12. **Unknown name**: `/feedback/pregain/mask nope` behaves as test 1's no mask. The warning is
+    printed, not asserted.
+
+Manual (`feedback-test.lua`): the key on `pregain` as before; erase under a hold and with a decay;
+`motion` on `pregain` (fresh image only where moving) and inverted on `fb` (erase where moving).
+
+### Not in G2-mask
+
+- CV masks as fields (C1, then G2). They are camera space at analysis resolution, so they are
+  read through `screen_to_cam`, with coverage 0 outside the frame; whether the consumer or a mapping
+  pass does that is G2's to decide.
+- A slow erase: a second fade time for the `fb` mask's 0 areas (To explore later).
+- Several luma keys, a per-source key on a drawable, a presence (alpha) producer (To explore
+  later), `mix(a, b, mask)` (G3), choosing a producer's input (W).
+
+### Docs on landing
+
+`CHANGELOG.md` (addresses removed, renamed and added; the no-data rule and coverage; `fade` 0; the
+`fb` mask's 1/60 s reference). `docs/gl-feedback-plan.md` is a landed plan: a one-line note at its
+top that `/feedback/in` and `/feedback/scalar` are now `pregain` and `fb`, its text left as agreed.
+`ARCHITECTURE.md`: the `render(...)` summary near line 50 (it names `/feedback/in` and
+`/feedback/scalar`), the scene summary in §2, and three stale points
+found while reading for this spec, to verify before editing: §4c omits the input path and the
+cue-output path; the pending-CV-settings mechanism is undocumented; around line 363 it says status
+destinations are not sent yet, but `StatusSender` exists (`CueAppSetup.cpp:60-80`). This doc:
+G2-mask as built, Staging.
 
 ## To explore later
 
@@ -458,8 +830,19 @@ than written into it.
   - a hard threshold, so it is a clean hole rather than a decay;
   - the erase as a time in seconds, like `decay` (frame-rate independent; 0 = the hole);
   - motion instead of luma as the trigger, from the flow field `feedback.fs` already samples:
-    clear where still, clear where moving, or let fresh image `in` only where moving (datamosh).
-    The general form is G2's motion matte.
+    clear where still, clear where moving, or let fresh image in only where moving (datamosh).
+    The general form is a motion mask (`motion`, G2-mask).
+
+  The G2-mask spec takes the hard threshold (`fade` 0; on `fb` any mask 0 clears at once) and the
+  motion trigger (`motion`). The time in seconds is the slow erase below.
+- **Slow erase** (design B, deferred 2026-11-24). A second fade time for the `fb` mask's 0 areas,
+  `/feedback/fb/mask/decay`-like, the per-pixel rate interpolated between the loop's and that one.
+  It gives a keyed area that dissolves over seconds instead of vanishing, and masked areas that
+  outlast the rest. Not "long trails behind moving things": a mask describes this frame, and the
+  place a thing just left is still now. Adding it changes how values between 0 and 1 behave on
+  `fb`, so it is a revision of the `fb` mask, not a parameter on top.
+- **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
+  where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`.
 - **Several video sources** (discussed 2026-11-23). Every configured camera and video file
   already captures; `processFrame` drops all but `/use/camera`. Needed:
   - a display-only path per source to GL, bypassing CV;
@@ -469,8 +852,8 @@ than written into it.
   - a fit per source (the letterbox comes from the first camera's aspect).
 
   With several opaque sources in one loop, each needs its own key or opacity, so a per-source key
-  lives on the drawable, as 2021's `luma_alpha_color.fs` did. A matte on the loop's `in` (G2) is a
-  different job: where the loop accepts anything at all. G3 needs a drawable that can name more
+  lives on the drawable, as 2021's `luma_alpha_color.fs` did. A mask on the loop's `pregain` (G2-mask)
+  is a different job: where the loop accepts anything at all. G3 needs a drawable that can name more
   than one layer, since `/<prefix>/feedback` 2 (both) is already in use.
 - **A key on the loop's output**: dark parts of the loop become see-through on screen, so nothing
   in the loop is lost. An alternative to erase; not tried.
@@ -484,6 +867,14 @@ than written into it.
 3. ~~Field staleness~~ — decided, see Decided.
 4. ~~Stage-2 parameters~~ — decided, see Decided.
 5. **Composite processor as an intermediate step** before C2/C3, or go straight to stages.
+6. ~~`matte` renamed~~ — decided `mix(a, b, mask)`, see Decided (2026-11-24).
+7. ~~A `motion` producer in G2-mask~~ — decided, in the G2-mask spec.
+8. **W: how runtime instances are addressed, and the target pool** (from the SynthDef reading,
+   2026-11-24; deferred to W). Proposal: the instance named as an argument through W's GL-thread
+   consumer, as `/n_set <id>` names a node, the registry being the defs' manifest; targets pooled
+   per field kind, allocated up front and reallocated with the window. Open: the message shape,
+   how instances are named (Lua-given names or IDs, as `sc:nextID()` gives nodes), and the pool's
+   size.
 
 ## Decided against
 
@@ -494,7 +885,7 @@ than written into it.
   picture drifting one way. (decision 3, 2026-11-23)
 - Keeping `hsflow_scale` on `flow` beside `displace`'s `amt`: the two are exactly redundant once
   fused, and a gain per consumer is already `amt`. Porting every 2021 control for parity:
-  `repos_scale`/`repos_bias` are a colour operation, and `flow_mix`'s job is `in`'s now.
+  `repos_scale`/`repos_bias` are a colour operation, and `flow_mix`'s job is `pregain`'s now.
   (decision 4, 2026-11-23)
 - Staleness timeout 0.25 s: under a processor slower than 4 fps the flow would cut out between
   every pair. (2026-11-23)
@@ -510,3 +901,18 @@ than written into it.
   reads: they drag the border colour inward. (G1 spec, proposed)
 - `radius` in texcoords (the 2021 unit): anisotropic, about 1.8x wider than tall at 16:9. In pixels
   at the flow's resolution: changing that resolution would change the look. (decision 4, 2026-11-23)
+- The `fb` mask scaling the loop's decay time per pixel (`k^(1/m)`, proposed in discussion
+  2026-11-24): under a hold (`fb` 1) the loop's fade is zero and any multiple of it is zero, so it
+  can never erase, and the dev cue runs erase under a hold. The mask needs its own time base. The
+  mask applied once per frame (the experiment): the fade depends on the frame rate. The key fused
+  into `feedback.fs` (the experiment): every other reader of a mask would need its own copy, as with
+  flow above. (2026-11-24)
+- The source's frame rate as the mask's clock: the loop and the mask are both remade per render
+  frame, and the camera can run slower. The render `dt` is the clock `decay` already uses.
+  (2026-11-24)
+- Names `in` and `keep` for the inputs, and `scalar` for the `fb` mask: `keep` is not the usual
+  name here, and the mask scales the multiplier whether it comes from `fb` or `decay`. (2026-11-24)
+- `/mask/lumakey/*`: `/mask/` is the overlay drawable's prefix. An empty layer pixel keyed as luma
+  0: erase then cleared the loop wherever nothing was drawn. A one-channel mask with `invert` on the
+  input: "no data" (1) would invert to 0 and erase there, so the mask carries its coverage.
+  `invert` on the producer: one pass could then serve only one sense. (G2-mask spec, 2026-11-24)
