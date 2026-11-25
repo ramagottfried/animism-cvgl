@@ -3,12 +3,15 @@
 #include "Drawable.hpp"
 #include "IControllable.hpp"
 #include "ShaderSpec.hpp"
+#include "cv/CvTexSet.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglContourGeometryExtractor.h"
 #include "cvglFramebuffer.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglShader.hpp"
 #include "cvglStandardObject.h"
+#include "cvglTexture.hpp"
+#include <map>
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
@@ -29,7 +32,7 @@ public:
   struct object
   {
     static constexpr const char *Frame = "frame";
-    static constexpr const char *Mask = "mask";
+    static constexpr const char *CvImage[4] = {"cvimage_1", "cvimage_2", "cvimage_3", "cvimage_4"};
     static constexpr const char *TexturedContour = "textured_contour";
     static constexpr const char *AutoContour = "auto_contour";
     static constexpr const char *AutoHull = "auto_hull";
@@ -74,9 +77,18 @@ public:
 
   // --- Property Setters ---
   void setEnabled(const std::string &name, bool is_enabled);
-  bool isMaskEnabled() const;  // Query if mask is enabled
 
   void setTexture(const std::string &name, const cv::Mat &mat);
+
+  // --- CV texes (the cvimage layers) ---
+  // The tex names the CV side may publish, without "cv_". Call before getParameters(), which reads
+  // them for the /cvimage/N/tex choices.
+  void setCvTexNames(std::vector<std::string> names);
+  // The latest set (GL thread): uploads each tex once, however many layers name it, and marks every
+  // known name the set lacks as absent.
+  void setCvTexes(const CvTexMap &texes);
+  // The known tex names (no "cv_") that enabled cvimage layers name.
+  std::set<std::string> wantedCvTexes() const;
 
   // --- High-Level Updaters ---
   void updateFromAnalysis(const AnalysisResults &results, float resize_factor);
@@ -168,6 +180,22 @@ private:
   std::vector<bool> neededMasks(const MaskNames &names) const;
   void runMaskPass(MaskProducer &mask, const MaskNames &names, cvglFeedbackTargets &targets,
                    bool mapped, bool fresh);
+
+  // CV texes: the known names, a scene-owned texture for each and the channel count of its latest
+  // upload (0 = absent from the latest set).
+  struct CvTexSlot
+  {
+    std::unique_ptr<cvglTexture> texture;
+    int channels = 0;
+  };
+  std::vector<std::string> m_cv_tex_names;
+  std::map<std::string, CvTexSlot> m_cv_texes;
+  // Each cvimage layer's tex name as set (`cv_<name>` or ""): written by /cvimage/N/tex on any
+  // thread, read on the GL thread.
+  mutable std::mutex m_cvimage_lock;
+  std::string m_cvimage_tex[4] = {"cv_display", "", "", ""};
+  // The known name a layer's setting means ("" when none): "cv_" + a known name.
+  std::string resolveCvTex(const std::string &set_name) const;
 
   // Defect parameters
   DefectStyle m_defect;

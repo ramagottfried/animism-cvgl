@@ -88,7 +88,7 @@ local c3 = addressCounts(out3)
 check("fires once per step, 3 cycles",        triggers, 24)
 check("one synth spawned per step",           c3["/sc/<n>/s_new"], 24)
 check("three pooled buffers per step",        c3["/sc/<n>/b_setn"], 72)
-check("visual feedback per step",             c3["/mask/color"], 24)
+check("visual feedback per step",             c3["/cvimage/1/color"], 24)
 -- lib.sc owns the ordered "/sc/<counter>/" prefixes; the cue must not type them.
 local cue3_src = io.open("proj/basic-test/cue_3.lua")
 local cue3_text = cue3_src:read("*a")

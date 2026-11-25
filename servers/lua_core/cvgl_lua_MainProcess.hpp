@@ -170,8 +170,8 @@ private:
   bool m_draw_frame = true;
   bool m_draw_black = false;
   bool m_contour_analysis = true;
-  bool m_geometry_is_stale = true;            // Track stale geometry for mask/overlay sync
-  bool m_mask_disabled_for_staleness = false; // Track if we disabled mask due to staleness
+  bool m_geometry_is_stale = true;                         // Geometry from a deselected processor
+  std::chrono::system_clock::time_point m_last_tex_time{}; // of the CV tex set last uploaded
 
   float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;
   glm::vec4 m_vignette_xyr_aspect;

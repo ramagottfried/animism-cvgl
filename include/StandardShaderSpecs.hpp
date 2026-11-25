@@ -287,18 +287,19 @@ public:
   }
 };
 
-// --- Definition for the "mask_overlay" shader ---
-class MaskOverlayShaderSpec : public ShaderSpec
+// --- Definition for the "cvimage" shader ---
+class CvImageShaderSpec : public ShaderSpec
 {
 public:
   struct tag
   {
-    inline static constexpr const char *Name = "mask_overlay";
+    inline static constexpr const char *Name = "cvimage";
     struct uniform
     {
-      inline static constexpr const char *MaskColor = "mask_color";
-      inline static constexpr const char *MaskTex = "mask_tex";
-      inline static constexpr const char *MaskInvert = "mask_invert";
+      inline static constexpr const char *Color = "cvimage_color";
+      inline static constexpr const char *Tex = "cvimage_tex";
+      inline static constexpr const char *Invert = "cvimage_invert";
+      inline static constexpr const char *Channels = "cvimage_channels";
     };
   };
 
@@ -310,6 +311,7 @@ public:
       color = c;
     }
     float invert{0.0f}; // 0.0 = normal, 1.0 = inverted
+    int channels{0}; // of the tex bound: 0 none (draws nothing), 1 mono, 3 colour; set by the scene
   };
 
   const char *getName() const override
@@ -320,7 +322,7 @@ public:
   std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
   {
     return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("mask_overlay.fs"), true);
+                                        EMBEDDED_SHADERS.at("cvimage.fs"), true);
   }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
@@ -333,9 +335,10 @@ public:
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
     {
-      shader->setVec4(tag::uniform::MaskColor, attrs->color);
-      shader->setInt(tag::uniform::MaskTex, 0);
-      shader->setFloat(tag::uniform::MaskInvert, attrs->invert);
+      shader->setVec4(tag::uniform::Color, attrs->color);
+      shader->setInt(tag::uniform::Tex, 0);
+      shader->setFloat(tag::uniform::Invert, attrs->invert);
+      shader->setInt(tag::uniform::Channels, attrs->channels);
     }
   }
 
@@ -343,8 +346,10 @@ public:
   {
     auto &a = static_cast<Attributes &>(attributes);
     return {
-        param::Color("color", "Set mask overlay color (RGBA).", a.color),
-        param::Bool("invert", "Invert the mask display (0=normal, 1=inverted).", a.invert),
+        param::Color("color",
+                     "Set the colour of a mono tex (RGBA); a colour tex takes only its alpha.",
+                     a.color),
+        param::Bool("invert", "Invert a mono tex (0=normal, 1=inverted).", a.invert),
     };
   }
 };

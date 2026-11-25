@@ -97,7 +97,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     output = m_threshold_output;
 
     // m_threshold_output is also returned for mask
-    setMask(output);
+    publish("display", output);
 }
 
 ICVProcessor::AnalysisJob ProcessorDifference::takeAnalysisJob()

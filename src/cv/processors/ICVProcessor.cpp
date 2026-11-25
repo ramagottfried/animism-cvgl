@@ -1,4 +1,5 @@
 #include "cv/processors/ICVProcessor.hpp"
+#include <algorithm>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/geometry.hpp>
@@ -8,6 +9,47 @@
 
 using namespace cv;
 using namespace std;
+
+CvTexMap ICVProcessor::run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted)
+{
+    CvTexMap texes;
+    m_publish_wanted = &wanted;
+    m_publish_out = &texes;
+    process(in, out);
+    publishImpl("mask", out, true);
+    m_publish_wanted = nullptr;
+    m_publish_out = nullptr;
+    return texes;
+}
+
+void ICVProcessor::publish(const std::string& name, const cv::UMat& img)
+{
+    publishImpl(name, img, false);
+}
+
+void ICVProcessor::publishImpl(const std::string& name, const cv::UMat& img, bool isMask)
+{
+    if (!m_publish_out || !m_publish_wanted || m_publish_wanted->count(name) == 0 || img.empty())
+        return;
+    bool refused = false;
+    if (!isMask)
+    {
+        const auto names = texNames();
+        refused = std::find(names.begin(), names.end(), name) == names.end();
+    }
+    if (img.type() != CV_8UC1 && img.type() != CV_8UC3) refused = true;
+    if (refused)
+    {
+        if (m_publish_warned.insert(name).second)
+            std::cerr << "\033[1;33m[" << getName() << "] tex \"" << name
+                      << "\" refused: not declared in texNames() or not CV_8UC1/CV_8UC3\033[0m"
+                      << std::endl;
+        return;
+    }
+    cv::UMat fresh;
+    img.copyTo(fresh);
+    (*m_publish_out)[name] = std::move(fresh);
+}
 
 // This replaces the old generic "getStatsTemplate" logic
 void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names)

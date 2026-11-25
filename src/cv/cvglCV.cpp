@@ -101,12 +101,20 @@ void cvglCV::selectProcessor(int index, ICVProcessor* proc)
 }
 
 
-cv::UMat cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc)
+CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
+                            const std::set<std::string> &wanted)
 {
-    // 1. Resize input centrally
+    // A processor coming back after another (or after passthrough) must not compare its first
+    // frame against one from before the switch.
+    if (proc && proc != m_last_proc) proc->reset();
+    m_last_proc = proc;
+
+    // Passthrough publishes nothing.
+    if (!proc) return {};
+
     float scale = m_resize.load();
     if (scale <= 0.0f) scale = 1.0f;
-    
+
     cv::UMat resized_input;
     if (scale < 0.99f) { // Float epsilon safeish check
         cv::resize(input_frame, resized_input, cv::Size(), scale, scale, cv::INTER_AREA);
@@ -115,23 +123,8 @@ cv::UMat cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc)
     }
 
     cv::UMat output;
-    
-    if (proc) {
-        // Pass the ALREADY RESIZED image to the processor.
-        proc->process(resized_input, output);
-
-        // Update display output (what the user sees in Inspector / Mask)
-        cacheMaskFrameForDraw(proc->getMaskFrame());
-    } else {
-        // Passthrough Mode (nullptr)
-        // Just copy input to output and display it effectively as the mask
-        if (!resized_input.empty()) {
-            resized_input.copyTo(output);
-            cacheMaskFrameForDraw(output);
-        }
-    }
-    
-    return output;
+    // Pass the ALREADY RESIZED image to the processor.
+    return proc->run(resized_input, output, wanted);
 }
 
 
@@ -237,7 +230,12 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
   // runs on the processor that preprocessed this frame even if /use/preprocess lands in between.
   const uint64_t generation = m_processor_generation.load();
   ICVProcessor *proc = m_active_processor.load();
-  cvglCV::preprocess(processed_display_frame, proc);
+  std::set<std::string> wanted;
+  {
+    std::lock_guard<std::mutex> wl(m_wanted_lock);
+    wanted = m_wanted;
+  }
+  CvTexMap texes = cvglCV::preprocess(processed_display_frame, proc, wanted);
 
   // Update Back Buffer (Locked - fast)
   // We do this inside the CV lock to ensure the displayed frame matches analysis input
@@ -246,6 +244,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
     std::unique_lock<std::mutex> lock(m_frame_lock);
     m_frame_back = processed_display_frame;
     m_frame_back_time = frame_timestamp;
+    m_texes_back = CvTexSet{frame_timestamp, std::move(texes)};
   }
 
   signalFrameReady();
@@ -286,6 +285,7 @@ bool cvglCV::swapFrameBuffers()
   {
     std::swap(m_frame_front, m_frame_back);
     std::swap(m_frame_front_time, m_frame_back_time);
+    std::swap(m_texes_front, m_texes_back);
     return true;
   }
   return false;
@@ -314,45 +314,17 @@ void cvglCV::signalFrameReady()
   m_frame_ready_to_swap = true;
 }
 
-// --- Mask Frame Management ---
-// Used for displaying the processor's output (e.g. threshold, flow) as a mask overlay
-
-void cvglCV::getMaskFrame(cv::OutputArray out)
+void cvglCV::setWantedTexes(std::set<std::string> wanted)
 {
-  std::lock_guard<std::mutex> lock(m_lock);
-  if (!m_mask_frame.empty())
-  {
-    m_mask_frame.copyTo(out);
-  }
+  std::lock_guard<std::mutex> lock(m_wanted_lock);
+  m_wanted = std::move(wanted);
 }
 
-void cvglCV::cacheMaskFrameForDraw(const cv::UMat &input)
+std::vector<std::string> cvglCV::texNames() const
 {
-  std::lock_guard<std::mutex> lock(m_lock);
-  if (input.empty())
-    return;
-
-  // Convert to 3-channel BGR for consistent texture upload
-  if (input.channels() == 1)
-  {
-    cv::cvtColor(input, m_mask_frame, cv::COLOR_GRAY2BGR);
-  }
-  else if (input.channels() == 3)
-  {
-    input.copyTo(m_mask_frame);
-  }
-  else if (input.channels() == 4)
-  {
-    cv::cvtColor(input, m_mask_frame, cv::COLOR_BGRA2BGR);
-  }
+  std::set<std::string> names{"mask"};
+  for (const auto &p : m_processors)
+    for (const auto &n : p->texNames())
+      names.insert(n);
+  return {names.begin(), names.end()};
 }
-
-void cvglCV::cacheMaskFrameForDraw(const cv::Mat &input)
-{
-  if (input.empty())
-    return;
-  cv::UMat umat;
-  input.copyTo(umat);
-  cacheMaskFrameForDraw(umat); // Calling the UMat overload which handles locking
-}
-

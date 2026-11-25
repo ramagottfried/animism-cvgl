@@ -2,10 +2,13 @@
 
 #include "IControllable.hpp"
 #include "cvglAnalysisData.hpp"
+#include "cv/CvTexSet.hpp"
 #include <opencv2/core.hpp>
 #include <string>
 #include <functional>
 #include <chrono>
+#include <set>
+#include <vector>
 
 class ThreadPool;
 
@@ -38,20 +41,30 @@ public:
     virtual void reset() {}
 
     /**
-     * @brief Get the mask frame cached by the processor.
+     * @brief The texes this processor may publish besides "mask" (names without "cv_").
      */
-    cv::UMat getMaskFrame() const { return m_mask_image; }
-    
+    virtual std::vector<std::string> texNames() const { return {"display"}; }
+
+    /**
+     * @brief Calls process(), then returns the wanted texes it published. `out` is also published
+     * as "mask" when wanted. Each tex is a fresh copy, so it is never overwritten by a later frame.
+     */
+    CvTexMap run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted);
+
 protected:
     /**
-     * @brief Update the mask frame cache.
-     * Processors should call this during process() to update the visualization.
+     * @brief Publish a named image from inside process(). Does nothing outside run(), when `name`
+     * is not wanted, or when `img` is empty. An undeclared name or an image that is not
+     * CV_8UC1 / CV_8UC3 is refused with a warning (once per name).
      */
-    void setMask(const cv::UMat& frame) {
-        if (!frame.empty()) frame.copyTo(m_mask_image);
-    }
-    
-    cv::UMat m_mask_image;
+    void publish(const std::string& name, const cv::UMat& img);
+
+private:
+    void publishImpl(const std::string& name, const cv::UMat& img, bool declared);
+    // Set by run() for the duration of process(); null otherwise. Camera thread only.
+    const std::set<std::string>* m_publish_wanted = nullptr;
+    CvTexMap* m_publish_out = nullptr;
+    std::set<std::string> m_publish_warned; // read only by publish()
 
 protected:
     /**

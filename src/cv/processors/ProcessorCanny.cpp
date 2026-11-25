@@ -46,7 +46,7 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
         }
     }
 
-    setMask(m_edge_output);
+    publish("display", m_edge_output);
     
     // 4. Post-Canny processing (Thick edges)
     // Legacy used m_gauss_ksize, defaults 5/25

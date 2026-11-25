@@ -101,7 +101,7 @@ void ProcessorTextureEnergy::process(const UMat& input, UMat& output) {
     double t2 = (double)cv::getTickCount();
     
     output = m_threshold_output;
-    setMask(energy_8u); // show the raw texture energy map
+    publish("display", energy_8u); // show the raw texture energy map
     
     double t3 = (double)cv::getTickCount();
     double freq = cv::getTickFrequency();

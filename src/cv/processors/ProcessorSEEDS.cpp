@@ -527,7 +527,7 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     double t_render = (double)cv::getTickCount();
     
     output = m_threshold_output;
-    setMask(m_threshold_output);
+    publish("display", m_threshold_output);
 
     double t_total = (double)cv::getTickCount();
     double freq = cv::getTickFrequency();

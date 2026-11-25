@@ -23,9 +23,9 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/use/preprocess"] = "basic",
         ["/gauss/sigma"] = 5,  -- smaller blur to preserve edges
         ["/threshold"] = 100,
-        ["/mask/enable"] = 1,
-        ["/mask/color"] = {1, 0, 1, 0.3},
-        ["/mask/invert"] = 1,
+        ["/cvimage/1/enable"] = 1,
+        ["/cvimage/1/color"] = {1, 0, 1, 0.3},
+        ["/cvimage/1/invert"] = 1,
         ["/hull/enable"] = 1,    -- Explicitly re-enable in case previous cue disabled it
         ["/minrect/enable"] = 1  -- Explicitly re-enable
     })

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <set>
+#include <string>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -14,6 +16,7 @@
 #include "cvglTheadPool.hpp"
 #include "IControllable.hpp"
 
+#include "cv/CvTexSet.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 
 class cvglCV : public IControllable
@@ -22,8 +25,11 @@ class cvglCV : public IControllable
 public:
   cvglCV(); // Defined in cpp
 
-  // Preprocess: Returns Analysis Threshold. `proc` nullptr is passthrough.
-  cv::UMat preprocess(const cv::UMat &input_frame, ICVProcessor *proc);
+  // Preprocess: runs `proc` on the frame and returns the `wanted` texes it published (names without
+  // "cv_"). `proc` is reset when it differs from the last one run (null included). `proc` nullptr
+  // is passthrough: publishes nothing.
+  CvTexMap preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
+                      const std::set<std::string> &wanted);
 
   // Update: accept timestamp to track frame origin time
   // void analyzeContour(cv::UMat threshold_img, std::chrono::time_point<std::chrono::system_clock> timestamp); // Deprecated
@@ -42,10 +48,17 @@ public:
   cv::UMat &getCaptureFrame();
   void signalFrameReady();
 
-  // Mask Frame Access (Used for Mask Texture)
-  void cacheMaskFrameForDraw(const cv::UMat &input);
-  void cacheMaskFrameForDraw(const cv::Mat &input);
-  void getMaskFrame(cv::OutputArray out);
+  // The texes published with the display frame (GL thread only, the front set like the front
+  // frame).
+  const CvTexSet &displayTexes() const
+  {
+    return m_texes_front;
+  }
+  // Names of the texes GL wants (no "cv_"); read by the camera thread in submitFrame.
+  void setWantedTexes(std::set<std::string> wanted);
+  // Every tex name any processor may publish: "mask" plus each texNames(), sorted, unique, no
+  // "cv_".
+  std::vector<std::string> texNames() const;
 
   // Allow GUI to inspect active processor
   ICVProcessor* getActiveProcessor() const { return m_active_processor.load(); }
@@ -135,7 +148,6 @@ protected:
   // Mode Selection
   int m_color_mode = 2; 
   std::atomic<int> m_use_preprocess{0}; // index into m_processors, -1 = "none" (passthrough)
-  std::atomic<bool> m_reset_preprocess{false};
 
   std::atomic<bool> m_shutting_down{false};
 
@@ -143,11 +155,12 @@ private:
   cv::UMat m_frame_back, m_frame_front;
   // Capture times of the two display buffers; they swap with the frames, under m_frame_lock.
   std::chrono::system_clock::time_point m_frame_back_time, m_frame_front_time;
-  cv::UMat m_mask_frame;
+  // Texes made with the two display buffers; they swap with the frames, under m_frame_lock.
+  CvTexSet m_texes_back, m_texes_front;
+  std::set<std::string> m_wanted;
+  std::mutex m_wanted_lock;
+  ICVProcessor *m_last_proc = nullptr; // only under m_submit_lock
   // src_color_sized, sob removed (handled by Processor internally)
-
-  // Mutex for swapping/accessing buffers
-  mutable std::mutex m_lock;
 
   std::function<void(AnalysisData &)> m_geometry_callback;
   std::function<void(AnalysisData)> m_mapping_callback;

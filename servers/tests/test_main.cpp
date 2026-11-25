@@ -14,16 +14,18 @@ using json = nlohmann::json;
 #include "cvglVideoPlayer.hpp"
 
 // Include the Lua and FFI components
-#include "CueRunner.h"
 #include "ConfigLoader.hpp"
-#include "StatusSender.hpp"
-#include "SettingsDump.hpp"
+#include "CueRunner.h"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
+#include "SettingsDump.hpp"
+#include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
+#include "cv/processors/ICVProcessor.hpp"
 #include "cvglAnalysisData.hpp"
-#include "cvglHelperFunctions.hpp"
+#include "cvglCV.hpp"
 #include "cvglContext.hpp"
+#include "cvglHelperFunctions.hpp"
 #include "cvglScene.hpp"
 #include <cmath>
 
@@ -1722,9 +1724,9 @@ static bool test_gl_feedback()
     return false;
   }
   using obj = cvglScene::object;
-  for (const char *n : {obj::Mask, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled,
-                        obj::AutoMinRect, obj::LuaShape, obj::LuaBezier, obj::DefectLines,
-                        obj::DefectDots, obj::TexturedContour})
+  for (const char *n :
+       {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect, obj::LuaShape,
+        obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
@@ -2234,9 +2236,9 @@ static bool test_gl_flow()
   using obj = cvglScene::object;
   // Frame too: it has no texture until put() gives it one, and drawing it empty is a driver
   // warning that, logged once per process, would hide a later one.
-  for (const char *n : {obj::Frame, obj::Mask, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled,
-                        obj::AutoMinRect, obj::LuaShape, obj::LuaBezier, obj::DefectLines,
-                        obj::DefectDots, obj::TexturedContour})
+  for (const char *n :
+       {obj::Frame, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
+        obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
@@ -3028,6 +3030,351 @@ static bool test_gl_flow()
   return ok;
 }
 
+// --- CV texes (CV side; no window, no analysis) ---
+namespace
+{
+// Declares `display` and `extra`; publishes those, an undeclared `stray`, and sets `out`.
+class TexTestProcessor : public ICVProcessor
+{
+public:
+  void process(const cv::UMat &, cv::UMat &output) override
+  {
+    cv::UMat u8(4, 4, CV_8UC1, cv::Scalar(255)), f32(4, 4, CV_32FC1, cv::Scalar(1.0f));
+    publish("display", u8);
+    publish("extra", f32);
+    publish("stray", u8);
+    output = u8.clone();
+  }
+  std::string getName() const override
+  {
+    return "TexTest";
+  }
+  std::vector<std::string> texNames() const override
+  {
+    return {"display", "extra"};
+  }
+  std::vector<Parameter> getParameters() override
+  {
+    return {};
+  }
+
+protected:
+  AnalysisJob takeAnalysisJob() override
+  {
+    return {};
+  }
+};
+} // namespace
+
+static bool test_cv_texes()
+{
+  std::cout << "\n--- Testing CV texes ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto choose = [](cvglCV &eng, const std::string &key)
+  {
+    for (auto &p : eng.getStrategyParams())
+      if (p.address == "/use/preprocess")
+      {
+        OSCAtomVector av;
+        av.appendValue(key);
+        p.set(av);
+        return;
+      }
+    assert(false);
+  };
+  auto frame = [](int v) { return cv::UMat(48, 64, CV_8UC3, cv::Scalar(v, v, v)); };
+  auto now = [] { return std::chrono::system_clock::now(); };
+  auto submit = [&](cvglCV &eng, int v, bool swap = true)
+  {
+    const auto t = now();
+    bool taken = eng.submitFrame(frame(v), t, false);
+    if (swap)
+      eng.swapFrameBuffers();
+    return std::make_pair(taken, t);
+  };
+  auto has = [](const CvTexSet &s, const char *n) { return s.texes.count(n) > 0; };
+
+  {
+    cvglCV eng;
+    auto [taken, t] = submit(eng, 255);
+    const CvTexSet &s = eng.displayTexes();
+    report("1 nothing wanted", taken && s.time == t && s.texes.empty(),
+           "time matches: " + std::to_string(s.time == t) + ", texes " +
+               std::to_string(s.texes.size()));
+  }
+  {
+    cvglCV eng;
+    eng.setWantedTexes({"mask", "display"});
+    submit(eng, 255);
+    const CvTexSet &s = eng.displayTexes();
+    const bool good = has(s, "mask") && has(s, "display") && s.texes.at("mask").type() == CV_8UC1 &&
+                      s.texes.at("display").type() == CV_8UC1 && !s.texes.at("mask").empty() &&
+                      !s.texes.at("display").empty();
+    report("2 wanted", good, "texes " + std::to_string(s.texes.size()));
+  }
+  {
+    cvglCV eng;
+    eng.setWantedTexes({"mask"});
+    submit(eng, 255);
+    cv::Mat clone = eng.displayTexes().texes.at("mask").getMat(cv::ACCESS_READ).clone();
+    submit(eng, 0, false);
+    cv::Mat now_front = eng.displayTexes().texes.at("mask").getMat(cv::ACCESS_READ);
+    const double d = cv::norm(clone, now_front, cv::NORM_INF);
+    report("3 fresh copies", d == 0.0 && cv::norm(clone, cv::NORM_INF) > 0,
+           "front mask changed by " + std::to_string(d) + " after an unswapped frame");
+  }
+  {
+    cvglCV eng;
+    choose(eng, "none");
+    eng.setWantedTexes({"mask", "display"});
+    auto [taken, t] = submit(eng, 255);
+    const CvTexSet &s = eng.displayTexes();
+    report("4 passthrough", taken && s.texes.empty() && s.time == t,
+           "texes " + std::to_string(s.texes.size()) + ", time matches " +
+               std::to_string(s.time == t));
+  }
+  {
+    cvglCV eng;
+    eng.setWantedTexes({"mask"});
+    choose(eng, "difference");
+    submit(eng, 255);
+    submit(eng, 0);
+    choose(eng, "basic");
+    submit(eng, 128);
+    choose(eng, "difference");
+    submit(eng, 255);
+    const CvTexSet &s = eng.displayTexes();
+    const int nz = has(s, "mask") ? cv::countNonZero(s.texes.at("mask")) : -1;
+    report("5 reset on activation", nz == 0, "non-zero pixels in F3's mask: " + std::to_string(nz));
+  }
+  {
+    cvglCV eng;
+    const auto names = eng.texNames();
+    report("6 names", names == std::vector<std::string>{"display", "mask"},
+           std::to_string(names.size()) + " names, first " + (names.empty() ? "-" : names[0]));
+  }
+  {
+    TexTestProcessor proc;
+    cv::UMat in(4, 4, CV_8UC3, cv::Scalar(0)), out;
+    CvTexMap all = proc.run(in, out, {"display", "extra", "stray", "mask"});
+    report("7a publish rules, all wanted",
+           all.count("display") && all.count("mask") && !all.count("extra") && !all.count("stray"),
+           "display " + std::to_string(all.count("display")) + " mask " +
+               std::to_string(all.count("mask")) + " extra " + std::to_string(all.count("extra")) +
+               " stray " + std::to_string(all.count("stray")));
+    CvTexMap only = proc.run(in, out, {"mask"});
+    report("7b publish rules, mask only", only.count("mask") && !only.count("display"),
+           "mask " + std::to_string(only.count("mask")) + " display " +
+               std::to_string(only.count("display")));
+  }
+  return ok;
+}
+
+// --- cvimage layers (needs a window; hidden, SKIPs without a display) ---
+static bool test_gl_cvimage()
+{
+  std::cout << "\n--- Testing GL cvimage ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto num = [](float v)
+  {
+    char b[32];
+    snprintf(b, sizeof b, "%.3g", v);
+    return std::string(b);
+  };
+
+  cvglContext ctx;
+  const int W = 128, H = 128;
+  if (!ctx.setupWindow(W, H, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_cvimage: no window/GL context available" << std::endl;
+    return true;
+  }
+  cvglScene scene;
+  scene.setCvTexNames({"display", "mask"});
+  if (!scene.init(""))
+  {
+    std::cerr << "FAILED (gl cvimage): scene.init" << std::endl;
+    return false;
+  }
+  using obj = cvglScene::object;
+  for (const char *n :
+       {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect, obj::LuaShape,
+        obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
+    scene.setEnabled(n, false);
+  scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
+
+  auto params = scene.getParameters();
+  auto setParam = [&params](const std::string &addr, const std::vector<float> &vals,
+                            const std::string &str = "")
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+      {
+        OSCAtomVector av;
+        if (p.type == ParamType::STRING)
+          av.appendValue(str);
+        else
+          for (float v : vals)
+            av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    std::cerr << "no parameter " << addr << std::endl;
+    assert(false);
+  };
+  auto setTex = [&](int n, const std::string &name)
+  { setParam("/cvimage/" + std::to_string(n) + "/tex", {}, name); };
+  auto enable = [&](int n, bool on)
+  { setParam("/cvimage/" + std::to_string(n) + "/enable", {on ? 1.0f : 0.0f}); };
+  auto color = [&](int n, float r, float g, float b, float a)
+  { setParam("/cvimage/" + std::to_string(n) + "/color", {r, g, b, a}); };
+  auto invert = [&](int n, bool on)
+  { setParam("/cvimage/" + std::to_string(n) + "/invert", {on ? 1.0f : 0.0f}); };
+
+  // display: mono, white on its left half. mask: colour, solid green.
+  cv::Mat mono(32, 32, CV_8UC1, cv::Scalar(0));
+  mono(cv::Rect(0, 0, 16, 32)).setTo(255);
+  CvTexMap both, onlyDisplay;
+  mono.copyTo(both["display"]);
+  cv::Mat(32, 32, CV_8UC3, cv::Scalar(0, 255, 0)).copyTo(both["mask"]);
+  mono.copyTo(onlyDisplay["display"]);
+
+  struct Px
+  {
+    float v[4];
+  };
+  auto draw = [&]()
+  {
+    ctx.bindDefaultFramebuffer();
+    ctx.clearColor(0, 0, 0, 0);
+    ctx.updateViewport(true);
+    ctx.clear();
+    scene.render(glm::mat4(1.0f), 1.0f, H, ctx.feedbackTargets(), 1.0f / 60);
+    glFinish();
+  };
+  auto read = [&](float fx, float fy)
+  {
+    int w, h;
+    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Px p{{-1, -1, -1, -1}};
+    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
+    return p;
+  };
+  auto near = [](float a, float b) { return std::fabs(a - b) <= 0.03f; };
+  auto isRgb = [&](const Px &p, float r, float g, float b)
+  { return near(p.v[0], r) && near(p.v[1], g) && near(p.v[2], b); };
+  auto str = [&](const Px &p) { return num(p.v[0]) + "," + num(p.v[1]) + "," + num(p.v[2]); };
+  auto allOff = [&]()
+  {
+    for (int i = 1; i <= 4; ++i)
+    {
+      enable(i, false);
+      invert(i, false);
+      color(i, 1, 0, 1, 0.8f);
+    }
+  };
+
+  scene.setCvTexes(both);
+  {
+    allOff();
+    setTex(1, "cv_display");
+    enable(1, true);
+    color(1, 1, 0, 0, 1);
+    draw();
+    Px l = read(0.25f, 0.5f), r = read(0.75f, 0.5f);
+    bool pass = isRgb(l, 1, 0, 0) && isRgb(r, 0, 0, 0);
+    invert(1, true);
+    draw();
+    Px li = read(0.25f, 0.5f), ri = read(0.75f, 0.5f);
+    pass = pass && isRgb(li, 0, 0, 0) && isRgb(ri, 1, 0, 0);
+    report("8 mono", pass,
+           "left " + str(l) + " right " + str(r) + "; inverted left " + str(li) + " right " +
+               str(ri));
+  }
+  {
+    allOff();
+    setTex(2, "cv_mask");
+    enable(2, true);
+    color(2, 1, 0, 0, 0.5f);
+    draw();
+    Px l = read(0.25f, 0.5f);
+    report("9 colour", isRgb(l, 0, 0.5f, 0), "got " + str(l) + " want 0,0.5,0");
+  }
+  {
+    allOff();
+    setTex(1, "cv_display");
+    setTex(2, "cv_mask");
+    enable(1, true);
+    enable(2, true);
+    color(1, 1, 0, 0, 1);
+    scene.setCvTexes(onlyDisplay);
+    draw();
+    Px l = read(0.25f, 0.5f);
+    // Layer 2 draws nothing, so layer 1's red is what is on the left.
+    report("10 absent", isRgb(l, 1, 0, 0), "left " + str(l) + " want 1,0,0");
+    scene.setCvTexes(both);
+  }
+  {
+    bool pass = true;
+    std::string got;
+    for (const char *name : {"cv_bogus", "lumakey", ""})
+    {
+      allOff();
+      setTex(1, name);
+      enable(1, true);
+      draw();
+      Px l = read(0.25f, 0.5f);
+      pass = pass && isRgb(l, 0, 0, 0);
+      got += std::string("'") + name + "' -> " + str(l) + "; ";
+    }
+    report("11 unknown and empty", pass, got);
+  }
+  {
+    allOff();
+    setTex(1, "cv_display");
+    setTex(2, "cv_mask");
+    setTex(3, "cv_display");
+    setTex(4, "cv_bogus");
+    enable(1, true);
+    enable(2, true);
+    enable(4, true);
+    auto w = scene.wantedCvTexes();
+    const bool a = w == std::set<std::string>{"display", "mask"};
+    enable(2, false);
+    auto w2 = scene.wantedCvTexes();
+    const bool b = w2 == std::set<std::string>{"display"};
+    report("12 wanted", a && b,
+           "enabled 1,2,4: " + std::to_string(w.size()) +
+               " names; with 2 off: " + std::to_string(w2.size()) + " names");
+  }
+  {
+    allOff();
+    setTex(1, "cv_display");
+    setTex(2, "cv_display");
+    enable(1, true);
+    enable(2, true);
+    color(1, 1, 0, 0, 1);
+    color(2, 0, 0, 1, 1);
+    draw();
+    Px l = read(0.25f, 0.5f);
+    report("13 order", isRgb(l, 0, 0, 1), "got " + str(l) + " want 0,0,1 (cvimage 2 on top)");
+  }
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -3057,6 +3404,8 @@ int main()
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
+  all_tests_passed &= test_cv_texes();   // CV texes: wanted, fresh, reset, publish rules
+  all_tests_passed &= test_gl_cvimage(); // cvimage layers readback (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

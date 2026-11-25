@@ -238,7 +238,7 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
             m_display_output.copyTo(m_threshold_output);
         }
         output = m_threshold_output;
-        setMask(m_display_output);
+        publish("display", m_display_output);
     } catch (const cv::Exception& e) {
         std::cerr << "\033[1;33m[TextureSynthesis] Layer output error: " << e.what() << "\033[0m" << std::endl;
     }

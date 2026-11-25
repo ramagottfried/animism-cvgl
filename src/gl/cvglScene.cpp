@@ -37,12 +37,15 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .enabled = true,
                     .is_static = true,
                     .draw_order = 0});
-  // Threshold/canny mask as a fullscreen overlay: after the frame, before the contours.
-  registerDrawable({.name = object::Mask,
-                    .shader = MaskOverlayShaderSpec::tag::Name,
-                    .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.8f),
-                    .is_static = true,
-                    .draw_order = 5});
+  // CV image layers (each shows a named CV tex): after the loop's layer, before the contours.
+  static const char *const cvimage_prefix[4] = {"cvimage/1", "cvimage/2", "cvimage/3", "cvimage/4"};
+  for (int i = 0; i < 4; ++i)
+    registerDrawable({.name = object::CvImage[i],
+                      .shader = CvImageShaderSpec::tag::Name,
+                      .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.8f),
+                      .is_static = true,
+                      .draw_order = 2 + i,
+                      .osc_prefix = cvimage_prefix[i]});
   registerDrawable({.name = object::AutoContour,
                     .shader = SolidShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.5f, 1.0f, 0.2f),
@@ -123,7 +126,8 @@ bool cvglScene::init(const std::string &shader_dir_path)
   // 6. Create geometry for static objects
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
   updateWithQuad(object::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
-  updateWithQuad(object::Mask, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+  for (int i = 0; i < 4; ++i)
+    updateWithQuad(object::CvImage[i], cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
   // Framebuffer textures are bottom-up like GL's own coordinates: no flip.
   updateWithQuad(object::Feedback, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
 
@@ -152,6 +156,40 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
   }
   RenderContext context = {aspectRatio, windowHeight};
   m_scene_time += dt;
+
+  // Each cvimage layer shows the tex its name resolves to, or nothing.
+  for (int i = 0; i < 4; ++i)
+  {
+    std::string set_name;
+    {
+      std::lock_guard<std::mutex> lock(m_cvimage_lock);
+      set_name = m_cvimage_tex[i];
+    }
+    Drawable &layer = m_drawables.at(object::CvImage[i]);
+    const std::string known = resolveCvTex(set_name);
+    int channels = 0;
+    GLuint id = 0;
+    if (!known.empty())
+    {
+      const CvTexSlot &slot = m_cv_texes.at(known);
+      if (slot.texture && slot.channels > 0)
+      {
+        channels = slot.channels;
+        id = slot.texture->getTexID();
+      }
+    }
+    else if (layer.enabled && !set_name.empty() &&
+             m_mask_warned.insert("/cvimage/" + std::to_string(i + 1) + "/tex " + set_name).second)
+    {
+      std::string list;
+      for (const auto &n : m_cv_tex_names)
+        list += (list.empty() ? "" : ", ") + ("cv_" + n);
+      std::cerr << "\033[1;33m[cvglScene] /cvimage/" << (i + 1) << "/tex: no tex named '"
+                << set_name << "' (known: " << list << "); drawing nothing\033[0m" << std::endl;
+    }
+    layer.external_texture = id;
+    static_cast<CvImageShaderSpec::Attributes *>(layer.attributes.get())->channels = channels;
+  }
 
   Drawable &loop = m_drawables.at(object::Feedback);
   const bool active = loop.enabled && targets;
@@ -559,7 +597,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[SolidShaderSpec::tag::Name] = std::make_unique<SolidShaderSpec>();
   m_shader_specs[ScreenShaderSpec::tag::Name] = std::make_unique<ScreenShaderSpec>();
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
-  m_shader_specs[MaskOverlayShaderSpec::tag::Name] = std::make_unique<MaskOverlayShaderSpec>();
+  m_shader_specs[CvImageShaderSpec::tag::Name] = std::make_unique<CvImageShaderSpec>();
   m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
@@ -626,13 +664,61 @@ void cvglScene::setEnabled(const std::string &name, bool is_enabled)
     m_drawables[name].enabled = is_enabled;
 }
 
-bool cvglScene::isMaskEnabled() const
+void cvglScene::setCvTexNames(std::vector<std::string> names)
 {
-  if (m_drawables.count(object::Mask))
+  m_cv_tex_names = std::move(names);
+  for (const auto &n : m_cv_tex_names)
+    m_cv_texes[n]; // slot made here; its texture on first upload
+}
+
+std::string cvglScene::resolveCvTex(const std::string &set_name) const
+{
+  if (set_name.compare(0, 3, "cv_") != 0)
+    return "";
+  const std::string name = set_name.substr(3);
+  return m_cv_texes.count(name) ? name : "";
+}
+
+void cvglScene::setCvTexes(const CvTexMap &texes)
+{
+  GLint align = 4;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // rows are tightly packed, whatever the width
+  for (auto &[name, slot] : m_cv_texes)
   {
-    return m_drawables.at(object::Mask).enabled;
+    slot.channels = 0;
+    auto it = texes.find(name);
+    if (it == texes.end() || it->second.empty())
+      continue;
+    const int ch = it->second.channels();
+    if (ch != 1 && ch != 3)
+      continue;
+    if (!slot.texture)
+      slot.texture = std::make_unique<cvglTexture>();
+    cv::Mat m = it->second.getMat(cv::ACCESS_READ);
+    if (ch == 1)
+      slot.texture->setTextureBW(m);
+    else
+      slot.texture->setTexture(m);
+    slot.channels = ch;
   }
-  return false;
+  glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+}
+
+std::set<std::string> cvglScene::wantedCvTexes() const
+{
+  std::set<std::string> wanted;
+  std::lock_guard<std::mutex> lock(m_cvimage_lock);
+  for (int i = 0; i < 4; ++i)
+  {
+    auto it = m_drawables.find(object::CvImage[i]);
+    if (it == m_drawables.end() || !it->second.enabled)
+      continue;
+    const std::string known = resolveCvTex(m_cvimage_tex[i]);
+    if (!known.empty())
+      wanted.insert(known);
+  }
+  return wanted;
 }
 
 void cvglScene::setTexture(const std::string &name, const cv::Mat &mat)
@@ -861,6 +947,27 @@ std::vector<Parameter> cvglScene::getParameters()
   final_params.push_back(nameParam("/mask_combine/b",
                                    "Name of mask_combine's second mask (\"\" = none).",
                                    input_choices, &MaskNames::combine_b));
+  std::vector<std::string> cvimage_choices{""};
+  for (const auto &n : m_cv_tex_names)
+    cvimage_choices.push_back("cv_" + n);
+  for (int i = 0; i < 4; ++i)
+  {
+    final_params.push_back(param::Choice(
+        "/cvimage/" + std::to_string(i + 1) + "/tex",
+        "Name of the CV tex cvimage " + std::to_string(i + 1) +
+            " shows (cv_<name>: the active processor's; \"\" = none).",
+        cvimage_choices,
+        [this, i]()
+        {
+          std::lock_guard<std::mutex> lock(m_cvimage_lock);
+          return m_cvimage_tex[i];
+        },
+        [this, i](const std::string &v)
+        {
+          std::lock_guard<std::mutex> lock(m_cvimage_lock);
+          m_cvimage_tex[i] = v;
+        }));
+  }
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));
   final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",

@@ -87,9 +87,9 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     if (m_prev_frame.empty() || m_prev_frame.size() != flow_input.size()) {
         m_prev_frame = flow_input.clone();
         // Cannot compute flow on first frame or size mismatch
-        // Initialize output with black/zeros matching size
         output = UMat::zeros(flow_input.size(), CV_8U);
         m_display_output = output;
+        m_threshold_output = output;
         return;
     }
 
@@ -121,7 +121,7 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     
     // Visualization: Draw flow?
     m_display_output = m_threshold_output;
-    setMask(m_display_output);
+    publish("display", m_display_output);
 }
 
 ICVProcessor::AnalysisJob ProcessorDenseFlow::takeAnalysisJob()

@@ -264,6 +264,35 @@ vec4 color_noise = vec4(    rand(Texcoord + fract(time) * floor(time + 1) ),
 */
 
 )SHADER_CONTENT"},
+  {"cvimage.fs", R"SHADER_CONTENT(
+#version 330 core
+
+in vec2 Texcoord;
+out vec4 FragColor;
+
+uniform sampler2D cvimage_tex;
+uniform vec4 cvimage_color;
+uniform float cvimage_invert;  // 0.0 = normal, 1.0 = inverted (1-channel tex only)
+uniform int cvimage_channels;  // 0 = no tex (draws nothing), 1 = mono, 3 = colour
+
+void main()
+{
+    if (cvimage_channels == 0)
+        discard;
+
+    vec4 t = texture(cvimage_tex, Texcoord);
+    if (cvimage_channels == 1)
+    {
+        // White pixels (1.0) -> full colour, black (0.0) -> transparent; invert flips that.
+        FragColor = vec4(cvimage_color.rgb, cvimage_color.a * abs(cvimage_invert - t.r));
+    }
+    else
+    {
+        // A colour tex shows as it is: only the alpha applies.
+        FragColor = vec4(t.rgb, cvimage_color.a);
+    }
+}
+)SHADER_CONTENT"},
   {"feedback.fs", R"SHADER_CONTENT(
 #version 330 core
 
@@ -496,29 +525,6 @@ void main()
     float rb = mix(id, vb, b.g);
     float v = op == 0 ? ra * rb : (op == 1 ? min(ra, rb) : max(ra, rb));
     FragColor = vec4(v, max(a.g, b.g), 0.0, 0.0);
-}
-)SHADER_CONTENT"},
-  {"mask_overlay.fs", R"SHADER_CONTENT(
-#version 330 core
-
-in vec2 Texcoord;
-out vec4 FragColor;
-
-uniform sampler2D mask_tex;
-uniform vec4 mask_color;
-uniform float mask_invert;  // 0.0 = normal, 1.0 = inverted
-
-void main()
-{
-    // Sample the grayscale mask texture (assume single channel or R channel)
-    float mask_value = texture(mask_tex, Texcoord).r;
-    
-    // Apply invert: abs(mask_invert - mask_value) flips when mask_invert = 1.0
-    mask_value = abs(mask_invert - mask_value);
-    
-    // Output: solid color with alpha modulated by mask value
-    // White pixels (1.0) → full mask_color, black pixels (0.0) → transparent
-    FragColor = vec4(mask_color.rgb, mask_color.a * mask_value);
 }
 )SHADER_CONTENT"},
   {"motion.fs", R"SHADER_CONTENT(

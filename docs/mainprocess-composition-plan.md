@@ -248,7 +248,8 @@ drafted below.
 **Independent fixes, not waiting on 5b** (each small, no design decision, do them when one bites):
 1. Lua shapes update only on camera frames (above).
 2. The staleness hiding in `uploadFrameTextures` re-enables a `Mask` that a cue's `/mask/enable 0`
-   disabled during the stale window.
+   disabled during the stale window. **Gone 2026-11-25 (C1):** the hide was deleted with the
+   `Mask` drawable; see `docs/compositing-framework-plan.md`, C1 spec.
 3. `setKernel` can leave a size/Mat mismatch that persists (audit, "Corrections").
 4. `/model/path` and `/model/layer*` races around `loadModel`; a possible crash when switching
    models live (audit, "Corrections").
@@ -350,7 +351,8 @@ in a `Render` section is refused.
   Trigger in `init` (`/track/reset`) fires twice.
 - The staleness hiding in `uploadFrameTextures` writes the same `Mask` enabled flag as
   `/mask/enable`. A cue's `/mask/enable 0` sent while the geometry is stale is undone when it turns
-  fresh. The fix is a separate hidden-for-staleness flag.
+  fresh. The fix is a separate hidden-for-staleness flag. **Gone 2026-11-25 (C1):** the hide and
+  the `Mask` drawable were deleted; the `cvimage` layers that replace it are never hidden.
 - `cvgl_lua_MainProcess::setVignette` has no callers.
 
 ## Decisions needed

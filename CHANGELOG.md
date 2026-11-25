@@ -6,6 +6,32 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-25 — CV texes and `cvimage` layers replace the mask overlay (C1)
+
+Each CV processor publishes named images (texes) and four `cvimage` layers show them; the old
+CV-to-GL mask path is gone. Step C1 of `docs/compositing-framework-plan.md`.
+
+- **OSC, breaking:** `/mask/enable`, `/mask/color`, `/mask/invert` are now `/cvimage/1/enable`,
+  `/cvimage/1/color`, `/cvimage/1/invert`; layers 2-4 have the same set. New `/cvimage/N/tex`
+  (string choice): `cv_display` (default on layer 1, what `/mask` showed), `cv_mask` (the image the
+  contours are found in), or `""` (default on 2-4). `cv_<name>` is the active processor's tex. Draw
+  orders 2-5 (the loop is 1, the contours 6).
+- **Texes:** `ICVProcessor::texNames()` and `publish()`; `run()` calls `process()` and publishes its
+  output as `mask`. A tex is copied only while an enabled layer names it, and swaps with the display
+  frame, so it always matches the frame under it. A colour tex (3 channels) shows as it is: its
+  alpha is the layer's `color` alpha, `color` rgb and `invert` do not apply.
+- **Behaviour changes:** passthrough (`/use/preprocess none`) shows no cvimage (was the resized frame
+  in the mask colour); a layer updates with `/video/enable` off (it froze before); the staleness
+  hide is gone, so a cue's `/cvimage/1/enable 0` is no longer re-enabled when geometry turns fresh.
+- **Processors reset on activation:** a processor selected after another (or after passthrough)
+  is `reset()` first, so Difference's first frame back is not compared against one from before the
+  switch. DenseFlow's first-frame path also clears its threshold.
+- Engine: `include/cv/CvTexSet.hpp`, `CvImageShaderSpec`, `src/shaders/cvimage.fs` (replaces
+  `mask_overlay.fs`); deleted `cvglCV::cacheMaskFrameForDraw`/`getMaskFrame`, `ICVProcessor::setMask`,
+  `object::Mask`.
+- Cues migrated: `proj/basic-test`, `proj/apo-basic-send/apo-cue.lua`, `servers/tests/fixtures/cue_1.lua`.
+- `cvgl_tests`: `test_cv_texes` (1-7) and `test_gl_cvimage` (8-13).
+
 ## 2026-11-24 (d) — `mask_combine`: two masks into one (G2-combine)
 
 A third mask producer reads two masks and writes one, so a gain can take bright AND moving, bright

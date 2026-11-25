@@ -82,7 +82,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     
     // Output
     output = m_threshold_output;
-    setMask(output);
+    publish("display", output);
 }
 
 ICVProcessor::AnalysisJob ProcessorBasic::takeAnalysisJob()

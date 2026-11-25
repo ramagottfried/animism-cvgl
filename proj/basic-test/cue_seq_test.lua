@@ -24,7 +24,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     ["/use/preprocess"] = "basic",
     ["/gauss/sigma"] = 5,
     ["/threshold"] = 100,
-    ["/mask/enable"] = 0,
+    ["/cvimage/1/enable"] = 0,
     ["/hull/enable"] = 1,
     ["/minrect/enable"] = 1
     })

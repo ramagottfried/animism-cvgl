@@ -132,7 +132,7 @@ void ProcessorGraphSeg::process(const UMat& input, UMat& output) {
     m_display_output.setTo(cv::Scalar(0, 255, 255), boundary_disp);
     
     output = m_threshold_output;
-    setMask(m_display_output);
+    publish("display", m_display_output);
 
     double t3 = (double)cv::getTickCount();
     double freq = cv::getTickFrequency();

@@ -27,9 +27,9 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print("Sequence Test Cue Initialized (Cue 3).")
     play:reset()
     outputBundle:set({
-        ["/mask/enable"] = 1,
-        ["/mask/color"] = {0, 1, 1, 0.3}, -- Cyan
-        ["/mask/invert"] = 0
+        ["/cvimage/1/enable"] = 1,
+        ["/cvimage/1/color"] = {0, 1, 1, 0.3}, -- Cyan
+        ["/cvimage/1/invert"] = 0
     })
 end
 
@@ -58,7 +58,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 })
 
                 -- Visual feedback (immediate)
-                outputBundle:add("/mask/color", 0, 1, 1, evt.amp + 0.2)
+                outputBundle:add("/cvimage/1/color", 0, 1, 1, evt.amp + 0.2)
             end
         end
     end

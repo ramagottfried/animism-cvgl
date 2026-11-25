@@ -341,7 +341,11 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   }
 
   if (m_scene)
+  {
+    // The /cvimage/N/tex choices are read by getParameters(), so the names go first.
+    m_scene->setCvTexNames(m_cv.texNames());
     m_params.add("Scene / Shaders", m_scene->getParameters());
+  }
 
   // --- Automatic API Documentation ---
   std::vector<const Parameter *> doc_params;
@@ -674,6 +678,16 @@ void cvgl_lua_MainProcess::draw()
       m_scene->newCameraFrame(m_cv.getDisplayFrame(), seconds.count());
     }
 
+    // The CV texes: a new set (made with the display frame) is uploaded once; what the enabled
+    // cvimage layers name is what the camera thread makes next. Not gated by /video/enable.
+    const CvTexSet &texes = m_cv.displayTexes();
+    if (texes.time != m_last_tex_time)
+    {
+      m_scene->setCvTexes(texes.texes);
+      m_last_tex_time = texes.time;
+    }
+    m_cv.setWantedTexes(m_scene->wantedCvTexes());
+
     if (m_draw_frame)
       uploadFrameTextures();
 
@@ -724,38 +738,13 @@ bool cvgl_lua_MainProcess::takeNewFrame()
   return swapped;
 }
 
-// Uploads the camera frame and, while the geometry is fresh, the mask. No lock: the display
-// frame is the front buffer, which only the GL thread touches.
+// Uploads the camera frame. No lock: the display frame is the front buffer, which only the GL
+// thread touches.
 void cvgl_lua_MainProcess::uploadFrameTextures()
 {
   const cv::UMat &display_frame = m_cv.getDisplayFrame();
   if (!display_frame.empty())
     m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
-
-  if (m_geometry_is_stale)
-  {
-    // Hide the mask until fresh geometry arrives, to prevent a flash of the old one.
-    if (m_scene->isMaskEnabled())
-    {
-      m_scene->setEnabled(cvglScene::object::Mask, false);
-      m_mask_disabled_for_staleness = true;
-    }
-    return;
-  }
-
-  if (m_mask_disabled_for_staleness)
-  {
-    m_scene->setEnabled(cvglScene::object::Mask, true);
-    m_mask_disabled_for_staleness = false;
-  }
-
-  if (m_scene->isMaskEnabled())
-  {
-    cv::UMat mask_frame_local;
-    m_cv.getMaskFrame(mask_frame_local);
-    if (!mask_frame_local.empty())
-      m_scene->setTexture(cvglScene::object::Mask, mask_frame_local.getMat(cv::ACCESS_READ));
-  }
 }
 
 // --- Input Handling ---
