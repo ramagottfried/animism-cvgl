@@ -221,8 +221,10 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
 
   std::vector<Parameter> params = {
       param::Int(
-          "/use/camera", "Switch to a different camera source by ID.", [this]
-          { return m_use_camera_id.load(); }, [this](int v) { useCameraID(v); }, 0.0f, max_cam_id),
+          "/use/camera", "Switch to a different camera source by ID.", 
+          [this](){ return m_use_camera_id.load(); }, 
+          [this](int v) { useCameraID(v); }, 
+          0.0f, max_cam_id),
 
       param::Int(
           "/video/movie/frame", "Set frame number for the active video player.",
