@@ -196,7 +196,9 @@ earlier-only and dangling-connection rules; W's target is `patch.lua`):
   processors with the contour role taken out. A product has a name and a kind:
   - mask: 8U;
   - scalar: 32F;
-  - vector: 32FC2, pixels between this analyzed frame and the previous one;
+  - vector: 32FC2, camera texcoords per second (fractions of the frame's width and height) between
+    this analyzed frame and the previous one, converted by the stage that measured it. (Was pixels;
+    changed 2026-11-25, C1 item 4, so `/resize` and the frame rate do not change what it says);
   - labels: 32S.
 
   A stage can read earlier stages' products (DIS magnitude becomes a motion mask), with the same
@@ -312,18 +314,29 @@ Each step is usable on its own.
   reading masks by name. No CV change. See the G2-mask spec. Built 2026-11-24 (G2-mask as built).
 - **G2-combine.** A `mask_combine` producer (two masks, an op), and the mask table made an ordered
   list with earlier-only reads. See the G2-combine spec. Built 2026-11-24 (G2-combine as built).
-- **C1.** Products come out of processors: named products, and the active processor's DIS field and
-  mask reach GL. Still one active processor.
-- **G2.** CV products as fields: DIS into `displace`, CV masks into the scene's mask table. DIS
-  runs inside the G1 flow pass until then (`/flow/method 2`); after C1 only its source changes.
+- **C1.** Products come out of processors: named texes, and the active processor's texes reach GL's
+  four cvimage layers. Still one active processor. DenseFlow's field does not go to GL (item 7); GL's own
+  OpenCV DIS (`/flow/method 2`, run in `cvglScene`'s flow pass) is unaffected. In discussion: see
+  C1 (in discussion). Specified: see the C1 spec. Built 2026-11-25 (C1 as built).
+- **G2.** The step after C1 (C1 item 8, 2026-11-25): CV texes into the scene's mask table through a
+  mapping pass, so the loop's `pregain`/`fb` can name one. CV's DIS field into `displace` is deferred
+  (C1 item 7): GL's own DIS on the display frame (`/flow/method 2`) stays the effect's DIS.
+- **G2-tex** (name provisional; added 2026-11-25 from the C1 discussion, item 5). Every tex in one
+  lookup: GL masks and camera texes join C1's CV texes. A consumer places a tex by its space
+  (camera or screen), so a cvimage layer can show a GL mask. Camera texes: `processFrame` keeps every
+  wanted camera's latest frame, uploaded as a tex; a crossfade is a `mix` of two (what the legacy
+  Animism app's `/overlap/cameras` did on the CPU). Shapes filled with a tex, a shader option on
+  the shape drawables.
 - **G3.** Named layers plus `mix`; drawables are routed by layer name, replacing the on/off flag.
+  Shapes rendered into a tex are these layers.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
 - **W.** Wiring from Lua, alongside G3 and C3.
 
-Later: a separate rate per stage; several cameras as stage sources (today cameras race for the
-submit lock); relations between contour sets.
+Later: a separate rate per stage; several cameras as stage sources (today only the `/use/camera`
+camera reaches `submitFrame`: `processFrame` drops every other camera's frame; corrected
+2026-11-25, this line said they race for the submit lock); relations between contour sets.
 
 ## G1 spec
 
@@ -1031,8 +1044,652 @@ Built to the spec. Where the code says more than the spec did:
   Test 25 asserts the bars, where neither input has data, as item 4 says; the trail at the centre is
   not asserted.
 
+## C1 (in discussion, 2026-11-24)
+
+Status: **discussion record, items 1-8 agreed (2026-11-25).** The build is specified in the C1 spec
+below; read that. This section keeps the reasoning and what was offered and withdrawn.
+
+### What the code says (read 2026-11-24)
+
+- **What the `Mask` overlay shows is a display image, and it is not one kind.** Basic, Difference,
+  DenseFlow and SEEDS show their threshold. Canny shows raw edges (`m_edge_output`) but finds
+  contours in another image. GraphSeg and TextureSynthesis show colour images; TextureEnergy shows
+  the raw energy map.
+- **The image contours are found in is binary in every processor.** It is `process()`'s `output`,
+  and `cvglCV::preprocess` already holds it, so no processor has to change to publish it.
+- **The display image is not handed over with the frame.** `preprocess` makes it on the camera
+  thread, inside the submit lock, at the same moment as the display frame, but caches it apart
+  (`cacheMaskFrameForDraw` into `m_mask_frame` under `m_lock`, BGR).
+- **A threshold buffer is reused when analysis is skipped.** Basic moves `m_threshold_output` out
+  only in `takeAnalysisJob`; when the frame's analysis is skipped, the next `threshold()` writes
+  into the same allocation.
+- **DIS has no timestamps.** DenseFlow's `m_flow` is pixels between its last two frames, at
+  analysis resolution, and is moved into the stats job. `process()` is given no timestamp.
+- **Switching processor resets nothing.** `selectProcessor` only swaps the pointer and bumps the
+  generation, so after switching back to DenseFlow its first pair spans however long it was
+  inactive. (`m_reset_preprocess` is declared and never read.)
+- **Every frame that wins the submit lock runs `process()`, with contour analysis on or off**
+  (`analyze` gates only `triggerAnalysis`). A frame that loses the lock is dropped whole, display
+  frame included. `submitFrame` discards `preprocess`'s return value today. (Read 2026-11-25.)
+- **A pre-existing race in the frame swap.** `submitFrame` sets `m_frame_ready_to_swap` after
+  releasing `m_frame_lock`. If the GL thread swaps in that gap, while the flag is still set by an
+  earlier frame it never swapped, it shows the new frame; the late flag then makes the next swap
+  bring the previous front back. One frame steps backward, and its time with it (G1's
+  `0 < cur - prev` rejects that pair). The fix is setting the flag inside the lock. Anything that
+  rides the swap inherits the race. (Read 2026-11-25; not observed, reasoned from the code.)
+- **The overlay is hidden while geometry is stale** (`m_mask_disabled_for_staleness` in
+  `uploadFrameTextures`) only to stop a flash of the previous processor's image after a switch,
+  because `m_mask_frame` outlives the switch. (Read 2026-11-25.)
+- **GL's DIS is a different signal from CV's.** `/flow/method 2` runs on the display frame at
+  `/flow/height`, unblurred, `PRESET_ULTRAFAST`. DenseFlow's runs at analysis resolution on its
+  blurred and morphed grey image, with its own preset.
+
+### Proposed (not yet agreed)
+
+1. **Products travel with the display frame.** A product set is swapped in `swapFrameBuffers` beside
+   the frame, under `m_frame_lock`, and replaced whole on every processed frame.
+   - A mask then always matches the frame it lies over.
+   - A processor switch needs no generation check: a name the new processor does not make is absent.
+   - Dropped analyses do not drop products.
+   - Alternative to reject: carrying products on the analysis result. It is late by the contour
+     time and dropped when the pool queue is full.
+   - **Revised in discussion (2026-11-25), not yet agreed:** the contour geometry is displayed too,
+     so it has to be in sync as well. That is the Model's result bundle (CV threading): the frame,
+     its products and its geometry are published together when the frame's analysis completes.
+     Read for it: geometry is published from the pool after contours and stats, and taken only in
+     `takeNewFrame`, so today it is always drawn over a later frame than its own. The frame-level
+     pool has 4 threads and `SwapBuffer` keeps the last value published, so a result that finishes
+     out of order replaces a newer one.
+   - **Agreed (2026-11-25): the display frame does not wait for contour analysis.** Analysis tends
+     to be slow, and latency comes first. So the result bundle does not carry the frame.
+   - **Open, raised by that:** the frame already waits for `process()`. `cvCamLoop` reads a frame
+     and calls `processFrame` synchronously; `submitFrame` runs `preprocess` (the processor's
+     `process()`: threshold, DIS, MobileNet) before writing the back buffer, on purpose ("to ensure
+     the displayed frame matches analysis input"). The image's latency therefore includes
+     `process()`, and the next `cap >>` waits for it too. With one camera the submit lock is never
+     contended, so nothing is ever dropped there: the camera loop just runs slower.
+   - **Agreed (2026-11-25), the split:**
+     1. C1 keeps today's coupling: the frame waits for `process()`, and products swap with it. The
+        displayed frame rate stays the measure the analysis is tuned by.
+     2. GL does not depend on when a product arrives: each carries its frame time, and a consumer
+        uses the latest. If decoupling comes later, only the CV side changes.
+     3. Decoupling (the frame published before `process()`, one CV thread taking the latest frame
+        from a one-slot mailbox) is a later step of its own, decided after a readout shows what
+        `process()` costs per processor: analysis rate, `process()` time, the mask's age. Decoupling
+        needs that readout anyway, to replace the frame rate as the measure.
+     4. Backing up comes from queues, not from the coupling: the frame pool drops only once 4 jobs
+        are queued, and the Lua `"frame"` tick runs on the same pool. Replacing that queue with a
+        latest-wins slot is a separate question, not C1.
+   - Still open: the swap race fix (above) inside C1 (see item 3's note).
+2. **Publishing copies, as `setMask` does now.** The reused threshold buffer (above) would
+   otherwise change under the upload. Today's path already copies twice (`setMask`, then the BGR
+   convert).
+   - **Agreed (2026-11-25): every product is copied into fresh memory, outside the lock, and only
+     the pointer is set under the lock** (as `m_frame_back` is now), so GL's swap never waits on a
+     copy. Fresh, not `copyTo` into a reused member: `setMask`'s `m_mask_image` is overwritten in
+     place every frame, safe today only because its reader runs on the same thread.
+   - Rejected: sharing the processor's buffer under a never-overwrite rule (Basic and DenseFlow
+     already overwrite when analysis is skipped); copying only when no job took the buffer (UMat
+     read on two threads, unmeasured with OpenCL, and per-processor ownership knowledge).
+   - Memory: at most three copies of a product alive (front, back, the one being made), so 3x the
+     products' total with several stages. Allocating per frame is what the webcam loop already
+     does for the frame itself (a fresh `UMat` per read, about 6 MB at 1080p). If it ever shows in
+     the readout, the fix is three fixed sets rotated by pointer swap: same rule, no allocation.
+     The analysis queue holds more (up to 8 jobs, each owning its frame's buffers): the split's
+     item 4.
+3. **Gathered = used.** `mask` from every processor (the contour input) and `flow` from DenseFlow.
+   Labels, energy and magnitude wait until something reads them.
+   - **Item 7 (2026-11-25): no `flow` in C1.** Its only GL reader was `displace` via method 3,
+     now deferred. The flow bullets below stand for when CV flow gets a reader.
+   - **Agreed (2026-11-25):** the refinement below, with the plain struct withdrawn for named
+     taps. (The contents and the one time per set were taken as agreed when the user moved on to
+     item 4.)
+     - Passthrough publishes no `mask` (its output is the colour frame).
+     - One frame time per set, not per product: under A, the displayed frame's; everything from
+       one `process()` call shares it, decoupled or not. This is what split item 2's "each carries
+       its frame time" comes to. Its reader: GL's "is this a new set?" check, which uploads on the
+       set's time, not on `displayFrameTime()`. The two are equal under the coupling; reading the
+       set's own time is what keeps decoupling a CV-side change. Its second reader is decision
+       3's staleness. Flow carries no time of its own: item 4 keeps the interval inside DenseFlow.
+     - The readers are `cv_mask` in the mask table (item 8) and `displace` (item 7). Without those
+       consumers in C1, both products would be gathered and unused: the main argument for item 8.
+     - DIS magnitude is not a CV product: GL's `motion` pass already computes speed from a field,
+       so pointing it at `cv_flow` gives a DIS motion mask. A GL source choice.
+     - Shape: a name-to-product map. (Offered first: a plain struct, on the ground that names had
+       no second user. Withdrawn 2026-11-25: taps, below, are that user.) Matches Staging's
+       "named products". C3's named stages make the names `<stage>_<product>`.
+   - **Taps, agreed in C1 (2026-11-25).** Raised by the user: the display image is a debugging tool
+     while a processor is being built, then a process-specific visualisation too costly to draw as
+     overlay geometry, and of creative use from Lua later.
+     - A processor declares its tap names and calls `publish(name, image)` in `process()`.
+       `publish` returns without copying unless something wants the name, so an unseen
+       visualisation costs nothing. (Today `preprocess` copies and converts the display image every
+       frame, overlay on or off: `cacheMaskFrameForDraw`, `src/cv/cvglCV.cpp`.)
+     - Wanted means named by the overlay (a string parameter whose choices are the active
+       processor's taps, drawn as a dropdown) or by a GL consumer (`cv_<tap>`). A set of names the
+       GL thread writes and the camera thread reads, under a lock.
+     - `mask` and `flow` are the names every consumer can rely on; taps are processor-specific.
+     - Migration: each processor's `setMask(x)` becomes `publish("<name>", x)`, and that tap is the
+       overlay's default, so the overlay looks the same until another is picked. More taps are
+       added per processor as needed.
+     - Lua chooses and routes taps by name. It does not read tap pixels: costly, and images belong
+       to GL. Numbers derived from a tap are C2's stats.
+   - Swap race fix inside C1: the user is not sure yet (2026-11-25). Offered, not pushed: a GL-side
+     counter of swaps whose frame time goes backward would show whether it happens.
+4. **A vector product carries its own interval:** the times of the two frames that stage saw.
+   - **Item 7 (2026-11-25): deferred, except `reset()` on activation.** With no `flow` published,
+     the time through `run()`, `m_prev_time`, the units and the pair limit have no reader in C1.
+     They wait, as agreed below, for the first reader of CV flow (C2 stats, Lua, a C3 stage).
+     `run()` and `reset()` on activation stay in C1: they fix the false-motion frame after a
+     switch back, and need no time.
+   - **Agreed (2026-11-25), superseding this item's title and its pixels and 1 s bullets below:**
+     - The frame time reaches the processor through a non-virtual `ICVProcessor::run(in, out,
+       time)` that calls `process()`; `preprocess` takes `submitFrame`'s time.
+     - DenseFlow sets `m_prev_time` with `m_prev_frame`, reset paths included, and publishes
+       `flow` only on a frame where `calc` ran.
+     - DenseFlow publishes camera texcoords per second: divided by the field's width and height
+       and by the pair's interval, in the multiply that makes item 2's fresh copy. Model's vector
+       kind changed to match.
+     - The pair limit (0 < interval ≤ 1 s) is applied in DenseFlow: no `flow` outside it. The
+       interval never leaves DenseFlow; GL uploads the field as-is. Staleness stays GL's.
+     - `reset()` on activation: in `run()`, on the camera thread, when the processor differs from
+       the one that ran last. `m_reset_preprocess` is deleted. Fixes DenseFlow's and Difference's
+       stale first pair after a switch back.
+   - A non-virtual wrapper on `ICVProcessor` sets the frame time before `process()`, so none of
+     the eight processors' signatures change.
+   - DenseFlow keeps `m_prev_time` beside `m_prev_frame`.
+   - The product stays in pixels, as Model defines a vector product. It is converted to camera
+     texcoords per second at upload, as `runFlowPass` does now.
+   - G1's rule (no field when the interval is over 1 s) then also covers the stale pair after a
+     switch.
+   - **Refined 2026-11-25, offered, not yet answered** (code read: `ICVProcessor.hpp`,
+     `ProcessorDenseFlow::process`, `cvglScene::runFlowPass`, `cvglCV::preprocess`/`submitFrame`):
+     - `preprocess` takes `submitFrame`'s frame time. A non-virtual `ICVProcessor::run(in, out,
+       time)` stores it and calls `process()`. Only DenseFlow reads it. `run` is also where the
+       outgoing product set is started and collected (spec detail).
+     - DenseFlow sets `m_prev_time` wherever it sets `m_prev_frame`, its two reset paths included
+       (first frame or size change, and preset change). It publishes `flow` only on a frame where
+       `calc` ran, with start `m_prev_time`; the end is the set's time (item 3). On a reset frame no
+       `flow` is published: `m_flow` still holds the previous field then.
+     - Units: pixels at analysis resolution, as `calc` gives them. GL converts at upload with
+       `runFlowPass`'s formula, dividing by the field's own width and height and by the interval.
+       `preprocess` scales the whole frame uniformly with no crop, so the field's texcoords are
+       camera texcoords.
+     - Why the interval travels with the product rather than GL taking it from consecutive sets:
+       GL renders at its own rate, so two sets can arrive between renders and GL sees only the
+       second. Its "previous set" is then two frames back while DIS's pair is one. The swap race
+       (above) is a second way the two differ.
+     - Noticed, not proposed: DenseFlow thresholds magnitude in pixels per frame pair, so its mask
+       changes with the frame rate. With the interval available it could be pixels per second, but
+       that changes DenseFlow's tuning.
+   - **Agreed (2026-11-25):** the frame time through `run()`, and DenseFlow's `m_prev_time` with
+     `flow` published only after `calc`. **Units and the switch-back: the user is not sure; options
+     below.**
+   - Units and limits: three independent questions. (First offered as one "rate" option, which
+     conflated them; the user pointed this out, 2026-11-25.) Invisible in C1, where GL ends up
+     with camera texcoords per second whatever is chosen; they matter for readers other than GL:
+     C2's stats, Lua numbers, a stage reading flow (Model's DIS-magnitude example).
+     1. **Space: what `/resize` does to the numbers.** DIS gives pixels of the analysis image, so a
+        flow value changes when the analysis scale changes, though the motion did not. Dividing by
+        the field's width and height gives fractions of the frame. No time involved.
+     2. **Time: what the frame rate does to the numbers.** Displacement per frame pair changes
+        with the rate; dividing by the pair's interval gives per second. Needs `m_prev_time`. No
+        resolution involved.
+     3. **Trust: two different 1 s timeouts**, equal only because decision 3 set both.
+        - The pair limit (G1's `runFlowPass` check): a pair more than 1 s apart is not taken as
+          motion. A property of the measurement; whoever holds the interval can apply it.
+        - Staleness (decision 3): a field reads zero once no newer one has come for 1 s. A
+          property of the consumer, against display time. GL, whatever else is chosen.
+        - The stale pair after a switch-back is neither: it is what `reset()` is for (below). The
+          pair limit only stood in for it.
+     The interval has to travel to GL only if GL does 2 or the pair limit. Recommended: 1 and 2
+     at publish in DenseFlow (one `cv::multiply` making item 2's fresh copy), the pair limit in
+     DenseFlow, staleness in GL; the interval stays in DenseFlow. Changes Model's vector kind
+     from pixels to "32FC2, camera texcoords per second" (fractions of the frame's width and
+     height, per second: the unit GL's own field already uses, so the two are interchangeable).
+     Each can be decided apart.
+     DenseFlow's own threshold is internal and unaffected (pixels per pair: depends on both).
+   - Switch-back (read 2026-11-25). `ICVProcessor::reset()` exists and nothing calls it.
+     DenseFlow's and Difference's both release `m_prev_frame`; TextureSynthesis's is empty.
+     Difference has the same stale pair: its first frame back differences against the last frame
+     it saw, so today both give a frame of false-motion contours after a switch back.
+     - The 1 s rule alone: covers DenseFlow's field, and only for gaps over 1 s.
+     - `reset()` on activation (recommended): in `run()`, on the camera thread, when the processor
+       differs from the one that ran last (a camera-thread member, no lock). Not in
+       `selectProcessor`, which runs on the OSC thread while `process()` may read `m_prev_frame`.
+       The unused `m_reset_preprocess` is deleted. The first frame back then gives no flow and an
+       empty mask. The 1 s rule stays, for stalls.
+
+### Open questions (recommendation first)
+
+5. **One handoff, not two.** The display image rides in the same swapped set, and `m_mask_frame`,
+   `getMaskFrame` and `cacheMaskFrameForDraw` are deleted. Since "mask" now names a product, the
+   processor's `setMask` becomes `setDisplay`. Recommended: it removes a second CV-to-GL path
+   instead of adding one beside it. The overlay's staleness hide (above) then has nothing left to
+   hide and is deleted too: the image always matches its frame.
+   - **Changed by taps (2026-11-25):** there is no separate display slot and no `setDisplay`. The
+     overlay names a product; by default the tap that was the processor's `setMask` image.
+   - **Refined 2026-11-25, offered, not yet answered** (read: `mask_overlay.fs`, `cvglTexture.hpp`,
+     `ParameterHelpers.hpp` `Choice`, the cues using `/mask/*`):
+     - The default tap is called `display` in every processor: its `setMask` image today. The
+       overlay defaults to it, so it looks as now and keeps a picture across a processor switch.
+       Passthrough publishes none.
+     - The selection is a `Choice` parameter. Its list is fixed at registration, so it lists every
+       image name any processor declares; one the active processor does not make shows nothing
+       (item 6). Fields are not in it: a field is shown through a visualisation tap the processor
+       publishes (`flow_hsv`).
+     - Found: `mask_overlay.fs` reads only `.r` and paints it in `mask_color`, so a colour
+       display image (GraphSeg's segments, TextureSynthesis) shows today as a tint of its red
+       channel. Proposed: a 3-channel tap drawn in its own colours with `mask_color`'s alpha; a
+       1-channel one as now. No CPU conversion: `cvglTexture` already uploads 1 and 3 channels.
+     - Naming: the overlay is `/mask/*` while "mask" now also names a product and the GL mask
+       table. Rename it (e.g. `/tap/name`, `/tap/enable`, `/tap/color`, `/tap/invert`)? Cost: the
+       cues using `/mask/*` (`proj/basic-test` cue_1-3, `proj/apo-basic-send`), migrated in one
+       pass.
+   - **Raised by the user (2026-11-25):** the overlay should read other textures too (shapes,
+     masks, several camera inputs), and "tap" should be another word, perhaps "tex". In
+     discussion: "tex" as the noun for any named texture a GL consumer reads (CV-published,
+     GL masks, camera frames, later G3 layers), the overlay one consumer naming a tex. A tex has a
+     space: CV-published ones and camera frames are camera space, GL masks screen space (loop
+     size), so a consumer places each by its space. Several cameras is Staging's "Later"; shapes
+     as a tex is G3's layers. Open: what "textures for shapes" means.
+   - **Agreed (2026-11-25):** "tex" is the noun (as in Max/Jitter), for any named texture; "tap"
+     is retired, and a processor's published images are texes. Shapes: both, filled with a tex
+     (a shader option on the shape drawables) and rendered into a tex (G3's layers).
+   - **Cameras (read 2026-11-25).** The legacy Animism app kept every camera's latest frame
+     (`frames[camera_id]`) and `/overlap/cameras` crossfaded cameras 1 and 2 on the CPU
+     (`addWeighted`). `lua_core` lost it: every camera's loop runs, but `processFrame` drops every
+     frame but `/use/camera`'s. So showing several cameras is not a CV change: `processFrame` keeps
+     each other camera's latest frame while it is wanted, GL uploads it as a tex, and a crossfade
+     is a GL `mix` of two. Analysis stays on `/use/camera`; analysing several is still "Later".
+   - **Agreed (2026-11-25): C1's overlay reads CV texes only.** GL masks in the overlay and camera
+     texes are G2-tex (Staging). Item 5's a-c (the `display` default, the dropdown list, colour)
+     taken as agreed when the user moved on to item 6.
+   - **What C1's overlay reads** (was open; the options as discussed): The scene transform is applied to the
+     overlay as to the frame, right for camera-space texes. A GL mask is screen space: drawn
+     through the transform it is misplaced, so showing one needs a second, untransformed
+     placement.
+     - CV texes only in C1 (recommended): one placement, C1's test stays "the overlay looks the
+       same". The next GL step adds screen-space and camera texes to the lookup together, with
+       the placement by space they both need, and shape fills beside it.
+     - GL masks in C1 as well: a viewer for `lumakey`/`motion`/`mask_combine` while tuning, at the
+       cost of the second placement and folding the mask table's names into the tex lookup now.
+     - Camera texes out of C1 either way: they change the camera path and need two cameras to
+       test.
+6. **GL names of the active processor's products.**
+   - Recommended: `cv_mask` / `cv_flow`, meaning whatever processor is active. In C3, stages are
+     named instances and products are `<stage>_<product>`; `cv` is C1's one stage. A cue that
+     switches processor takes the mask along.
+   - Alternative: one name per processor (`difference_mask`), absent unless it is active.
+   - Either way, a name C1 declares is **known but may be empty** (`cv_flow` while Basic runs,
+     `cv_mask` in passthrough, whose output is the colour frame, not a mask). Empty reads as the
+     absent mask or a still field, with no warning: G2's unknown-name warning is for a typo, and
+     would otherwise fire on every processor switch.
+   - **Changed by taps (2026-11-25):** any name some processor declares is known, and empty unless
+     the active processor makes it.
+   - **Agreed (2026-11-25):** the first four bullets below as written. The overlay: **a fixed 4,
+     numbered addresses only**: `/overlay/1/…` to `/overlay/4/…` (`tex`, `enable`, `color`,
+     `invert`); overlay 1 defaults to `cv_display` with today's `/mask/enable` default, 2-4 to no
+     tex, disabled. No un-numbered `/overlay/tex` alias (two addresses per parameter, and a
+     convention to remember). Drawn between the frame and the contours in number order; each tex
+     uploaded once whichever overlays name it. Carry into decision 8: keeping instance names in
+     the path would let these addresses survive W.
+   - **Refined 2026-11-25 with texes** (read: G2's `warnUnknown`):
+     - `cv_<tex>` is the active processor's tex of that name: `cv_mask`, `cv_flow`, `cv_display`,
+       `cv_segments`. Per-processor names buy nothing while one processor runs, and would blank
+       every view and cue on a switch.
+     - Known: `cv_mask`, `cv_flow`, and `cv_` plus any name a processor declares. (Item 7: no
+       `cv_flow` in C1.) A known name
+       the active processor does not make is empty, silently. An unknown one warns once per
+       address and name, listing the known ones, as G2's `warnUnknown` does.
+     - Empty, per reader: the overlay draws nothing; a mask consumer reads `cv_mask` as G2's no
+       data; `displace` reads a still field. (Corrected in item 7: `cv_flow`'s reader is the flow
+       pass, and a missing field ages out to no field: `displace` still, `motion` no data.)
+     - `cv_` is reserved: no GL producer name may start with it (none does; a rule for W).
+     - The overlay: `/mask/enable|color|invert` become `/overlay/enable|color|invert`, plus
+       `/overlay/tex <name>`, default `cv_display`. Full tex names, so G2-tex adds GL masks and
+       cameras to the same parameter with no rename. For a colour tex only `color`'s alpha
+       applies; its rgb and `invert` do not. Cost: 14 uses in 7 cue files (`proj/basic-test`,
+       `proj/apo-basic-send`), migrated in one pass.
+     - **Raised by the user (2026-11-25): several overlays.** Read: the scene's 13 drawables are
+       registered once each by name at startup, and parameters are collected once into the
+       registry, so today there is one of each; mask producers likewise (one per name). Instances
+       made at runtime are open decision 8, deferred to W. Options:
+       - One overlay in C1; several come with W's instances, and the cue uses migrate a second
+         time if W's address shape differs.
+       - A fixed number in C1 (say 4), numbered in the address (`/overlay/1/tex`), registered at
+         startup like every other drawable, drawn between the frame and the contours in number
+         order. Free when unused. Each tex is uploaded once whichever overlays name it, so the
+         texture belongs to the tex, not the overlay (the G2-tex lookup's direction). W may later
+         change the address shape (decision 8's proposal names the instance as an argument).
+       - Asked: stacked (several texes over the frame, each its own colour) or side by side for
+         debugging? Side by side might be better as an ImGui panel of tex thumbnails, which does
+         not cover the scene.
+7. **`/flow/method 2` after C1.** Staging says its source becomes the CV product. Until C3, that
+   product exists only while DenseFlow is the active processor, so `displace` would stop whenever
+   another processor runs (no DIS push while Difference finds bodies). Recommended: keep GL's
+   method 2 until C3 and add `cv_flow` as another source. This changes the plan; it needs a
+   decision.
+   - **Refined 2026-11-25, offered, not yet answered** (read: `cvglScene` flow pass,
+     `runFlowPass`, the displace and motion bindings, `m_field_valid`/`m_field_time`):
+     - `/flow/method 3`: the field is CV's. The pass computes nothing; when a new CV set arrives
+       (item 3's new-set check) it uploads `cv_flow` into the same field texture, resized to the
+       field's size, and sets `m_field_valid`/`m_field_time` as methods 0-2 do. The resize needs no
+       rescale, because `cv_flow` is in texcoords per second (item 4).
+     - Everything downstream is unchanged: `displace`, `motion` (so `motion` on method 3 is the DIS
+       motion mask of item 3), the 1 s freshness test, `motion`'s aspect.
+     - A set with no `flow` (another processor, a reset frame, a pair over 1 s) uploads nothing;
+       the last field ages out under decision 3, as when the camera stalls. Then `displace` does
+       not move and `motion` reads no data. This corrects item 6's "a still field" for `motion`:
+       a missing field is no data, not zero motion.
+     - `cv_flow` is wanted while the method is 3 and the field is needed (G2-mask's "motion turns
+       flow on" need), so DenseFlow copies it only then.
+     - Method 2 stays, so `displace` still works while another processor runs. Staging's G2 line
+       ("after C1 only its source changes") becomes: method 3 added, method 2 kept.
+     - Alternative, for G2-tex: consumers name their field (`/displace/field cv_flow`), so
+       `displace` and `motion` could read different fields. Needs fields in the tex lookup.
+   - **Agreed (2026-11-25): method 3 deferred, not dropped.** The user, reading DenseFlow: its blur
+     and grey erode/dilate before DIS suit segmentation (a moving body thresholds as one blob, not
+     speckle) and lose the detail an effect wants. CV processors are motivated toward segmentation
+     for mapping in Lua; GL's own analysis (flow, `motion`, `lumakey`) is the visual side. CV masks
+     controlling the loop (`fb`) are not ruled out: item 8. Consequences:
+     - Method 2 stays GL's own DIS, for good: not a stand-in until C1.
+     - DenseFlow's field does not go to GL in C1; items 3, 4 and 6 are marked. Method 2 is the DIS
+       the user liked live: OpenCV DIS run by GL itself, a separate computation from DenseFlow's,
+       working whichever processor is active. C1 does not touch it.
+     - Adding method 3 later is a new `/flow/method` value: nothing built in C1 is in its way.
+8. **C1 and G2 as one build.** C1 alone changes nothing visible; the overlay looking the same is
+   its only test. Recommended: build C1 with G2's mask half, `cv_mask` in the mask table, read
+   through `screen_to_cam` with coverage 0 outside the frame. That settles the question G2-mask
+   left open: does each consumer do the mapping, or a mapping pass? Recommended (2026-11-25): a
+   mapping pass. It draws `cv_mask` into a loop-size `GL_RG8` target in screen space, so it is an
+   ordinary mask-table entry, first in the table (an input, so every producer may read it), and no
+   consumer shader learns about camera space. Per-consumer mapping would put `screen_to_cam` into
+   `feedback` and `mask_combine` both. `cv_flow` into `displace` would be the second half; it needs
+   no mapping pass, being a camera-space field like G1's.
+   - **Agreed (2026-11-25): a CV mask into the loop is the step after C1 (G2), not part of C1.**
+     Why: the reason for bundling is gone, since C1 now shows its own result (item 6's four
+     overlays, any processor tex, colour in colour), and CV processors are motivated toward
+     segmentation for Lua (item 7). Using them for `fb` control is wanted, not ruled out. Carried
+     to G2:
+     - The shape recommended above: a mapping pass drawing the CV tex into a loop-size screen-space
+       `GL_RG8` mask, first in the mask table, so no consumer learns camera space.
+     - Any `cv_<tex>` may be named, not only `cv_mask` (the user spoke of processors' display
+       masks). Open: a colour tex read as a mask, red or luma.
+     - `cv_flow` into `displace` is not part of it (item 7, deferred).
+
+## C1 spec
+
+Written 2026-11-25 from C1 (in discussion), items 1-8, after reading the code it changes. Where
+the two differ this is the spec, and each departure is named here. Reviewed by the user
+2026-11-25: every departure accepted, and the layers renamed `cvimage` (were `overlay`).
+
+### What it does
+
+Each CV processor publishes named images, **texes**: `mask`, the image its contours are found in
+(every processor), and `display`, the image its `setMask` showed until now. More per processor
+later. A tex is copied only when something wants it. The texes from one `process()` call swap with
+the display frame, so a tex always matches the frame under it. Four cvimage layers replace the one
+mask overlay; each names a tex as `cv_<name>`, meaning the active processor's. The old CV-to-GL mask
+path and the mask overlay's staleness hide are deleted. A processor is reset when it becomes active
+again, so its first frame back is not compared against one from before the switch.
+
+Nothing else crosses to GL: no flow (item 7), no CV tex in the loop's mask table (item 8, next).
+
+### Texes (CV side)
+
+New `include/cv/CvTexSet.hpp`:
+
+```cpp
+using CvTexMap = std::map<std::string, cv::UMat>; // tex name (no "cv_") -> image
+struct CvTexSet
+{
+  std::chrono::system_clock::time_point time{}; // the frame's; read by GL's new-set check
+  CvTexMap texes;
+};
+```
+
+`ICVProcessor` (`include/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`):
+
+- `virtual std::vector<std::string> texNames() const { return {"display"}; }`: the texes it may
+  publish besides `mask`. All eight processors publish `display`, so none overrides it in C1.
+- `CvTexMap run(const cv::UMat &in, cv::UMat &out, const std::set<std::string> &wanted)`,
+  non-virtual: points `m_publish_wanted` / `m_publish_out` at `wanted` and a local map, calls
+  `process(in, out)`, publishes `out` as `mask` (same rules, minus the declared-name check), sets
+  both pointers back to null, returns the map.
+- `protected: void publish(const std::string &name, const cv::UMat &img)`: does nothing outside
+  `run`, when `name` is not wanted, or when `img` is empty. A name not in `texNames()` (`mask`
+  included), or an image other than `CV_8UC1` / `CV_8UC3`, is refused with a yellow warning once per
+  processor and name (a set on the processor, read only by `publish`). Otherwise `img.copyTo(fresh)` with `fresh` a default-constructed `cv::UMat`
+  (fresh memory, item 2) into the map, replacing an earlier publish of that name in the same call.
+- Deleted: `setMask`, `getMaskFrame`, `m_mask_image`.
+
+Processors: each `setMask(x)` becomes `publish("display", x)`, one per file. DenseFlow's
+first-frame / size-change path also sets `m_threshold_output = output`, as Difference's does: else
+a threshold left from before a switch (its analysis skipped) is analysed on the first frame back,
+the false-motion contours `reset()` exists to prevent.
+
+### Handoff (`cvglCV`, `include/cvglCV.hpp`, `src/cv/cvglCV.cpp`)
+
+- `CvTexMap preprocess(const cv::UMat &input, ICVProcessor *proc, const std::set<std::string>
+  &wanted)`, in this order: when `proc` is non-null and `proc != m_last_proc`, `proc->reset()`;
+  then `m_last_proc = proc`, **null included**, so Basic -> none -> Basic resets Basic; then, with
+  `proc` null (passthrough), return an empty map: no resize, no copy (passthrough publishes
+  nothing, items 3 and 5; `submitFrame` already ignores `preprocess`'s output); otherwise the
+  resize as now and `return proc->run(resized, output, wanted)`. `m_last_proc` is only touched
+  under `m_submit_lock`.
+  - Departure from item 4's wording ("in `run()`"): the check sits beside the call to `run()`,
+    because only `cvglCV` knows which processor ran last. Same thread, same moment.
+- `submitFrame`: copies `m_wanted` (under `m_wanted_lock`) into a local set before `preprocess`.
+  Under `m_frame_lock`, beside `m_frame_back` / `m_frame_back_time`:
+  `m_texes_back = CvTexSet{frame_timestamp, std::move(map)}`, a move: only pointers change under
+  the lock (item 2). A set not swapped before the next frame is replaced whole, as the frame is.
+- `swapFrameBuffers` swaps `m_texes_front` / `m_texes_back` with the frame.
+- New: `const CvTexSet &displayTexes() const` (GL thread, the front set, like `getDisplayFrame`);
+  `void setWantedTexes(std::set<std::string>)` (no `cv_`, under `m_wanted_lock`);
+  `std::vector<std::string> texNames() const`: `mask` plus every processor's `texNames()`, sorted,
+  unique, no `cv_`.
+- Deleted: `cacheMaskFrameForDraw` (both overloads), `getMaskFrame`, `m_mask_frame`, `m_lock` (only
+  they used it), `m_reset_preprocess`.
+
+### Cvimage layers (GL side: `cvglScene`, `StandardShaderSpecs.hpp`, shaders)
+
+Departure from item 6: the layers are `cvimage`, not `overlay` (user, 2026-11-25; see Decided
+against (C1)).
+
+- Four drawables replace `object::Mask`: names `cvimage_1`..`cvimage_4`, OSC prefixes `cvimage/1`..
+  `cvimage/4` (as `auto_hull_filled` is `hull/filled`), draw orders 2-5 (above the loop's 1, below
+  the contours' 6, in number order), shader `cvimage`, the static full-screen quad with the Y flip
+  `Mask` had, colour (1, 0, 1, 0.8), disabled. Each has the drawable parameters (`enable`,
+  `order`, `feedback`) and the spec's (`color`, `invert`).
+- `/cvimage/N/tex`: a scene parameter, `param::Choice` with choices `""` then `cv_` + each known
+  name, stored in `m_cvimage_tex[4]` under `m_cvimage_lock`. Default `cv_display` on cvimage 1,
+  `""` on 2-4. Like G2's mask names, the Choice does not refuse other strings.
+- `void setCvTexNames(std::vector<std::string>)`: the known names, no `cv_`. Read by
+  `getParameters()` for the choices, so it must be called first: MainProcess calls
+  `m_scene->setCvTexNames(m_cv.texNames())` in `initMainParamHandlers`, before
+  `m_scene->getParameters()`.
+- `void setCvTexes(const CvTexMap &)` (GL thread): uploads each tex into a scene-owned
+  `cvglTexture` per name (made on first use; `setTextureBW` for 1 channel, `setTexture` for 3),
+  records its channel count, and sets 0 for every known name the set lacks. One upload per tex per
+  set, however many layers name it.
+- In `render`, before drawing, beside the mask-name warnings: each layer's name resolves when it
+  is `cv_` + a known name. The drawable's `external_texture` is that tex's id (else 0) and its
+  `channels` attribute the tex's count (0 when unknown, `""`, or absent from the latest set). An
+  unknown non-empty name warns once per address and name, listing the known `cv_` names, through
+  `m_mask_warned`, in G2's format.
+- `std::set<std::string> wantedCvTexes() const`: the known names (no `cv_`) that enabled layers
+  name.
+- `cvimage.fs` replaces `mask_overlay.fs`, `CvImageShaderSpec` replaces `MaskOverlayShaderSpec`;
+  uniforms `cvimage_tex`, `cvimage_color`, `cvimage_invert`, `cvimage_channels`. Channels 0:
+  `discard`. 1: `vec4(color.rgb, color.a * abs(invert - t.r))`, as now. 3: `vec4(t.rgb, color.a)`;
+  rgb and `invert` do not apply to a colour tex. A new shader file: re-run `cmake -B build`.
+- Deleted: `object::Mask`, `isMaskEnabled`, the Mask registration and quad.
+- `Drawable::external_texture`'s comment: no longer only an FBO's.
+
+### Frame sequence (`cvgl_lua_MainProcess`, GL thread)
+
+In the `!m_draw_black` block, after `newCameraFrame`, not gated by `m_draw_frame`:
+
+```cpp
+const CvTexSet &texes = m_cv.displayTexes();
+if (texes.time != m_last_tex_time)
+{
+  m_scene->setCvTexes(texes.texes);
+  m_last_tex_time = texes.time;
+}
+m_cv.setWantedTexes(m_scene->wantedCvTexes());
+```
+
+- The check reads the set's own time, not `displayFrameTime()`: equal while the frame waits for
+  `process()`, and reading the set's keeps decoupling a CV-side change (item 3). A held video gets
+  a fresh `system_clock::now()` per delivery (`processFrame`), so a re-processed held frame is a
+  new set.
+- `uploadFrameTextures` uploads only the frame. Deleted: its mask half and the staleness hide
+  (`m_mask_disabled_for_staleness`). A set always matches its frame, so after a switch the old
+  processor's tex shows only over the old processor's frame. That also fixes the bug
+  `docs/mainprocess-composition-plan.md` records: the hide re-enabled a mask overlay a cue had disabled.
+- Behaviour changes, intended:
+  - A cvimage layer updates with `/video/enable` off; it froze before, being uploaded in
+    `uploadFrameTextures`.
+  - Passthrough shows no cvimage; before, the resized frame in the mask colour.
+  - A layer just enabled shows its tex from the first set made after the camera thread reads the
+    wanted name: a frame or two.
+
+### Threading
+
+- Camera thread, under `m_submit_lock`: reads `m_wanted` (its lock), `reset()`, `run()`, the copies
+  in `publish`, the move under `m_frame_lock`.
+- GL thread: the swap (under `m_frame_lock`), reads the front set (no lock, as the front frame),
+  uploads, writes `m_wanted` (its lock), reads `m_cvimage_tex` (its lock).
+- OSC thread: writes `m_cvimage_tex` (its lock) and layers' `enabled` (unlocked, as every
+  drawable's is today).
+- The pre-existing swap race (What the code says) is unchanged: the set and the frame swap
+  together, so they stay paired and step back together. The new-set check is "different", not
+  "newer", so the older set is uploaded, matching the frame shown.
+
+### Cue migration
+
+`/mask/enable|color|invert` become `/cvimage/1/enable|color|invert`, every use, in one pass:
+`proj/basic-test` (`cue_1`, `cue_2`, `cue_3` with its `outputBundle:add` at line 61,
+`cue_seq_test`, `test_init_close_a`, `test_init_close_b`) and `proj/apo-basic-send/apo-cue.lua`
+(14 uses in 7 files); `servers/tests/fixtures/cue_1.lua` (3); the address counted at
+`servers/tests/lua/test_cues_basic.lua:91`. No cue gains `/cvimage/1/tex`: its default is the
+image `/mask` showed.
+
+### Tests (`cvgl_tests`)
+
+`test_cv_texes`, new, no window: a `cvglCV`; processors chosen through `getStrategyParams()`'s
+`/use/preprocess`; frames 64x48 `CV_8UC3` sent with `submitFrame(f, t, false)` (no analysis, so
+nothing runs on the pool); sets read with `displayTexes()` after `swapFrameBuffers()`.
+
+1. **Nothing wanted**: the set's time is the frame's, and it holds no tex.
+2. **Wanted**: Basic, `mask` and `display` wanted: both present, `CV_8UC1`, non-empty.
+3. **Fresh copies**: Basic, `mask` wanted. Frame A (white), swap, clone the front `mask`; frame B
+   (black), no swap: the front `mask` still equals the clone (`cv::norm` `NORM_INF` 0). Basic overwrites its
+   threshold in place when analysis is skipped: item 2's case.
+4. **Passthrough** (`none`), everything wanted: empty set, time set.
+5. **Reset on activation**: Difference, `mask` wanted. Frames F1 (white), F2 (black); switch to
+   Basic, one frame; switch back, frame F3 (white): its `mask` is all zero. Without the reset it is
+   F3 against F2, white against black, and not zero.
+6. **Names**: `texNames()` is `{display, mask}`.
+7. **Publish rules**: a test `ICVProcessor` declaring `display`, `extra`; `run` called directly. Its
+   `process` publishes `display` (8UC1), `extra` (`CV_32FC1`), `stray` (8UC1, undeclared) and sets
+   `out` (8UC1). Everything wanted: `display` and `mask` present, `extra` and `stray` absent. Only
+   `mask` wanted: `display` absent.
+
+`test_gl_cvimage`, new, `test_gl_feedback`'s hidden-window harness: `setCvTexNames({"display",
+"mask"})` before `getParameters()`; other drawables disabled, `Frame` black; `setCvTexes` with
+`display` a 1-channel image, white on its left half, and `mask` 3-channel solid green.
+
+8. **Mono**: cvimage 1 `cv_display`, colour (1, 0, 0, 1): left red, right black. `invert` 1: the
+   reverse.
+9. **Colour**: cvimage 2 `cv_mask`, colour (1, 0, 0, 0.5): green at half alpha over black, not red.
+10. **Absent**: a set with `display` only: cvimage 2 draws nothing, cvimage 1 as in 8.
+11. **Unknown and empty**: `cv_bogus`, `lumakey`, `""`: nothing drawn.
+12. **Wanted**: cvimage 1 enabled `cv_display`, 2 enabled `cv_mask`, 3 disabled `cv_display`, 4
+    enabled `cv_bogus`: `wantedCvTexes()` is `{display, mask}`; with 2 disabled, `{display}`.
+13. **Order**: cvimages 1 and 2 enabled over the same pixel, both opaque: cvimage 2's colour shows.
+14. **Unchanged**: `test_gl_feedback` and `test_gl_flow` pass with `obj::Mask` removed from their
+    disable lists; `luajit servers/tests/lua/test_cues_basic.lua` passes after the migration.
+
+### Code touched
+
+- New: `include/cv/CvTexSet.hpp`, `src/shaders/cvimage.fs`. Deleted: `src/shaders/mask_overlay.fs`.
+- `include/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`; the eight
+  `src/cv/processors/Processor*.cpp` (DenseFlow's first-frame path too).
+- `include/cvglCV.hpp`, `src/cv/cvglCV.cpp`.
+- `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`, `include/StandardShaderSpecs.hpp`,
+  `include/Drawable.hpp` (comment).
+- `servers/lua_core/cvgl_lua_MainProcess.cpp` / `.hpp`.
+- `servers/tests/test_main.cpp`, `servers/tests/fixtures/cue_1.lua`,
+  `servers/tests/lua/test_cues_basic.lua`; the seven cue files above.
+
+### Not in C1
+
+- CV flow to GL (item 7: method 3 deferred), and with it item 4's time, units and pair limit.
+- CV texes in the loop's mask table (item 8: G2, the next step).
+- GL masks or camera frames in a cvimage layer; shape fills (G2-tex).
+- More texes per processor: added when a processor needs one.
+- Refusing GL producer names that start with `cv_` (a rule for W).
+- Decoupling the frame from `process()`, and the readout it needs (item 1).
+
+### Open
+
+- **The swap race**: fix it in C1 (set `m_frame_ready_to_swap` inside `m_frame_lock`), measure
+  first (a GL-side count of swaps whose frame time goes backward), or leave it. The user was
+  unsure (2026-11-25).
+
+### Decided against (C1)
+
+- Products on the analysis result: late by the contour time, dropped when the pool queue is full.
+  The display frame waiting for contour analysis. (item 1)
+- Decoupling the frame from `process()` inside C1: a later step, after a readout. (item 1)
+- Sharing the processor's buffer under a never-overwrite rule; copying only when no job took the
+  buffer; `copyTo` into a reused member, as `setMask` did. (item 2)
+- A plain struct of products instead of named texes. Lua reading tex pixels. (item 3)
+- `reset()` in `selectProcessor`: OSC thread, while `process()` may read `m_prev_frame`. The 1 s
+  rule alone for a switch-back: covers only DenseFlow's field, and only gaps over 1 s. (item 4)
+- A second CV-to-GL path beside the old mask frame; a separate display slot (`setDisplay`). (item 5)
+- GL masks and camera texes in C1's cvimage layers: a second placement; G2-tex. (item 5)
+- One name per processor (`difference_mask`): blanks every view and cue on a switch. An
+  un-numbered `/cvimage/tex` alias: two addresses per parameter. One layer only. (item 6)
+- Naming the four layers `overlay` (item 6's name): contours, hulls, min-rects and defects draw on
+  top too, so it does not say which these are; they show a CV image, not shapes found in it.
+  `/cv/N`: takes all of `/cv/` for four layers, leaving no room for CV-side settings. `/view/N`:
+  says less about what it holds. `/cvtex/N`: stutters (`/cvtex/1/tex`). (2026-11-25)
+- DenseFlow's field into GL (method 3) in C1: deferred, not rejected. (item 7)
+- A CV mask in the loop's mask table in C1: the next step. (item 8)
+
+### C1 as built
+
+Built to the spec, 2026-11-25. Where the code says more than the spec did:
+- The cvimage layers resolve their names at the top of `cvglScene::render`, not beside G2's
+  mask-name warnings: those sit inside the loop-active branch, and the layers draw with the loop off.
+- The unknown-name warning fires only for an enabled layer, as G2's fire only for a mask in use.
+  Without that, a scene with no `setCvTexNames` call (the older GL tests) warned for layer 1's
+  default `cv_display` while it was disabled.
+- `setCvTexes` sets `GL_UNPACK_ALIGNMENT` to 1 around its uploads (restoring the old value), so a
+  1-channel tex whose width is not a multiple of 4 uploads unskewed.
+- Tests 3 and 5 were checked against mutations: with `publish` sharing the buffer instead of copying,
+  test 3 fails (front mask changed by 255); with the reset removed, test 5 fails (3072 non-zero
+  pixels in F3's mask).
+
 ## To explore later
 
+- **GPU-to-CPU readback: recording, and GL before CV** (raised 2026-11-25, C1 item 7). Nothing reads
+  a rendered image back today (only the tests read single pixels). Two uses of one readback:
+  - Recording the rendered output to disk (wanted by the user).
+  - Feeding GL's processing into CV for segmentation: (a) segmenting GL's own flow field, which is
+    already in camera space; or (b) analysing the rendered image, which is screen space and closes
+    a loop (CV analysing effects CV drives). The user is not sure which.
+
+  Costs: an asynchronous readback (a pixel-pack buffer) delivers a frame late, a synchronous one
+  stalls rendering; encoding off the GL thread (`cv::VideoWriter` or a pipe to `ffmpeg`); a size
+  (window framebuffer, 2x on Retina, or fixed). Feeding CV also breaks decision 1's coupling (the
+  frame is shown before CV sees it, so contours lag) and adds a second submitter beside the camera
+  thread; a CV stage reading a GL tex fits C3's named inputs. Syphon (macOS) shares the texture
+  with another app instead, with no readback or encoder here, for recording only.
 - **Key erase** (experiment, committed off by default, 2026-11-24: `/feedback/key/erase`). Keyed pixels of the
   feed-in also clear the previous buffer (`prev *= keep * key`). The trigger is the live frame's
   luma, not motion. Seen live: interesting, but not the key ingredient. Because the key is applied
@@ -1089,6 +1746,10 @@ Built to the spec. Where the code says more than the spec did:
 
 ## Decided against
 
+- Method 2's source becoming CV's DIS field (the old Staging G2 line "after C1 only its source
+  changes"): DenseFlow's field is blurred and morphed for segmentation, and exists only while
+  DenseFlow is the active processor, so `displace` would stop under any other. CV's field as an
+  added source (method 3) is deferred, not rejected. (C1 item 7, 2026-11-25)
 - Flow fused into `feedback.fs` with one hardwired source: every other consumer of a flow field
   would need its own copy. (discussed 2026-11-23)
 - Staleness at twice a field's own last interval: DIS intervals jitter when frames drop, so the
