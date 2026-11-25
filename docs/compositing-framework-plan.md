@@ -321,6 +321,7 @@ Each step is usable on its own.
 - **G2.** The step after C1 (C1 item 8, 2026-11-25): CV texes into the scene's mask table through a
   mapping pass, so the loop's `pregain`/`fb` can name one. CV's DIS field into `displace` is deferred
   (C1 item 7): GL's own DIS on the display frame (`/flow/method 2`) stays the effect's DIS.
+  Specified 2026-11-25: see the G2 spec.
 - **G2-tex** (name provisional; added 2026-11-25 from the C1 discussion, item 5). Every tex in one
   lookup: GL masks and camera texes join C1's CV texes. A consumer places a tex by its space
   (camera or screen), so a cvimage layer can show a GL mask. Camera texes: `processFrame` keeps every
@@ -1415,7 +1416,7 @@ below; read that. This section keeps the reasoning and what was offered and with
      - The shape recommended above: a mapping pass drawing the CV tex into a loop-size screen-space
        `GL_RG8` mask, first in the mask table, so no consumer learns camera space.
      - Any `cv_<tex>` may be named, not only `cv_mask` (the user spoke of processors' display
-       masks). Open: a colour tex read as a mask, red or luma.
+       masks). Open: a colour tex read as a mask, red or luma. (Settled in the G2 spec: brightness.)
      - `cv_flow` into `displace` is not part of it (item 7, deferred).
 
 ## C1 spec
@@ -1674,6 +1675,174 @@ Built to the spec, 2026-11-25. Where the code says more than the spec did:
 - Tests 3 and 5 were checked against mutations: with `publish` sharing the buffer instead of copying,
   test 3 fails (front mask changed by 255); with the reset removed, test 5 fails (3072 non-zero
   pixels in F3's mask).
+
+## G2 spec
+
+Status: **specified 2026-11-25, not built.** Written from C1 item 8 and the two G2 questions the
+user answered on 2026-11-25 (a gain names a CV image by its own name; a colour image reads as
+brightness), after reading the code it changes (`cvglScene.{hpp,cpp}`, the draw block in
+`cvgl_lua_MainProcess.cpp`, `cvglTexture.hpp`).
+
+### What it does
+
+- Every known CV tex is a mask, named as the cvimage layers name it: `cv_mask`, `cv_display`. They
+  are the first entries of the mask table, so `/feedback/pregain/mask`, `/feedback/fb/mask`,
+  `/mask_combine/a` and `/mask_combine/b` can all name one, several at once.
+- A **mapping pass** draws the active processor's tex into a loop-size `GL_RG8` target in screen
+  space, as every mask is. No consumer shader learns camera space (C1 item 8).
+- The value is the tex's grey level; a colour tex reads as its brightness, with `lumakey`'s
+  weights (0.299, 0.587, 0.114). Only GraphSeg's `display` is colour today (yellow boundaries,
+  which come out bright).
+- Coverage is 1 inside the camera picture, 0 outside it (as `motion`). The whole mask has no data
+  when the latest CV set lacks the tex: the active processor does not publish it, passthrough, or
+  the tex was only just named (the camera thread copies it from the next frame it processes, a
+  frame or two later). No data reads as 1, so the gain then acts unmasked.
+- A CV mask has **no settings**: no `tol`, `fade`, `mix` or `invert` of its own. A grey image is a
+  soft gain; a black-and-white mask on `fb` keeps the trails where white and erases them at once
+  where black. Each gain's own `invert` still applies (`/feedback/fb/invert` erases where white).
+  A threshold or erase speed comes later, as a key op that can read any image (Not in G2).
+- A CV tex is copied by the camera thread only while something needs it: an enabled cvimage layer
+  names it (C1), or, with the loop enabled, it is a needed mask (named by a gain, or read by a
+  needed `mask_combine`).
+- No new addresses. The four mask-name parameters gain the `cv_` names among their choices.
+
+### Order: CV masks first
+
+- The table becomes `cv_<name>` for each known name, in `setCvTexNames`'s order (`cvglCV::texNames()`
+  is sorted: `cv_display`, `cv_mask`), then `lumakey`, `motion`, `mask_combine`.
+- A CV mask reads no mask, so it can go first, and being first every later producer may read it:
+  `mask_combine` can take bright AND inside the CV mask.
+- The needed set, the earlier-only rule and the warnings are G2-combine's, unchanged: a CV entry is
+  found by `maskIndex` like any other. `flowWanted` is unaffected.
+
+### Mapping pass (`cvmask.fs`)
+
+```
+if !mapped or channels == 0: out = (1, 0) everywhere   // C++ clears the target instead of drawing
+u = (screen_to_cam * vec3(Texcoord, 1)).xy             // G1's mapping, as motion
+if u outside [0,1]^2: out = (1, 0)                     // outside the camera picture: no data
+else:
+    t = textureLod(tex, u, 0.0)                        // unit 0: the CV tex
+    v = channels == 3 ? dot(t.rgb, vec3(0.299, 0.587, 0.114)) : t.r
+    out = (v, 1)
+```
+- `screen_to_cam` is the one `render` computes when `mapped`, copied from the feedback attributes
+  as `motion`'s is. It applies unchanged because a CV tex covers exactly the camera picture: the
+  cvimage layers draw it on the `Frame` quad (same Y flip) under the same `transform`, and
+  `cvglCV::preprocess` resizes by one scale, aspect kept (read 2026-11-25).
+- `textureLod` at level 0, as `motion`: a texture read with implicit derivatives inside the
+  outside-the-picture branch is undefined in GLSL. The tex is sampled linearly (`cvglTexture`'s
+  filters), so a black-and-white mask magnified to the loop's size has an edge about one analysis
+  pixel soft. On `fb` that is a thin band that erases a little slower (G2-mask, Feedback pass).
+- The upload formats (`setCvTexes`, C1): a 1-channel tex is `GL_RED` into `GL_RGB`, so `.r` is the
+  grey; a 3-channel tex is `GL_BGR` into `GL_RGBA`, so `.rgb` is RGB and the weights apply as
+  written.
+- No staleness rule (motion has a 1 s one). A CV set always matches the frame under it (C1), so a
+  held tex still describes what is on screen. The mask is remade each render frame from the latest
+  uploaded set, so a changed transform shows without a new camera frame, as `motion`'s does.
+
+### Code touched
+
+- `src/shaders/cvmask.fs`, new. Re-run `cmake -B build`.
+- `include/StandardShaderSpecs.hpp`: `CvMaskShaderSpec`, tag `cvmask`, registered in
+  `defineShaderSpecs`. Attributes `screen_to_cam` (mat3) and `channels` (int), both written by the
+  scene; **no parameters** (`bindParameters` returns none). Uniforms `tex` (unit 0),
+  `screen_to_cam`, `channels`. `cvmask` is a shader name only, never a mask name.
+- `cvglScene`:
+  - `MaskProducer` gains `std::string shader`: the spec and shader it runs. `init`'s three entries
+    set it to their own name; each CV entry's is `cvmask`. `getParameters`' per-producer
+    `bindParameters` and `runMaskPass`'s `getShader` / `setupUniforms` read `shader`, not `name`.
+  - `setCvTexNames` also removes the table's `cv_` entries and inserts `cv_<name>` for each name at
+    the front, each with `cvmask` attributes. It must now run **after `init`** (it reads the
+    registered spec) and before `getParameters` (the choices): MainProcess already does;
+    `test_gl_cvimage` moves its call below `init`.
+  - `runMaskPass`, for an entry whose shader is `cvmask`: the slot is `m_cv_texes.at(name minus
+    "cv_")`; when `!mapped` or the slot's `channels` is 0, clear the target (no data) and return;
+    otherwise copy `screen_to_cam`, set `channels`, bind the slot's texture at unit 0, draw.
+  - `wantedCvTexes()` also adds, when the loop drawable is enabled, each CV entry that
+    `neededMasks(maskNames())` marks. The names are copied before `m_cvimage_lock` is taken: the two
+    locks are never held together. Its comment changes from "what enabled layers name".
+  - `getParameters`, `neededMasks`, `warnUnknown`, the absent mask: unchanged. The choices follow
+    the table, so `cv_` names reach all four (`mask_combine`'s inputs too, being earlier), and an
+    unknown name now lists them among the known masks.
+- `cvgl_lua_MainProcess.cpp`: nothing. `setWantedTexes(wantedCvTexes())` already runs every frame
+  before `render`, and the set upload does not change.
+- `proj/sc-dev/feedback-test.lua`, trimmed (user, 2026-11-25: masks are tried from the ImGui panel,
+  whose four mask-name dropdowns list the `cv_` names). Today every key re-sends the whole loop
+  state (`sendLoop`), overwriting whatever ImGui set. After: `init` sends the starting state once;
+  the mouse trail stays; **no keys** (user, 2026-11-25): the key branch, the state only keys change,
+  the status prints and the header's key table go. The header says to set the rest from ImGui.
+- `servers/tests/test_main.cpp`: the tests below.
+
+### Tests (`test_gl_cvimage`, numbered on from 14)
+
+Its harness, with the loop enabled for these (`/feedback/enable 1`); `setCvTexNames({"display",
+"mask"})` now after `init`. Masks read with `maskTexture`; positions are the screen's (top-left is
+the window's top-left), whatever row order the readback uses.
+
+15. **Placed**: `display` 1-channel, white in its top-left quadrant only (first rows, first
+    columns), `/feedback/pregain/mask cv_display`, identity transform: `cv_display`'s value is 1 at
+    the screen's top-left quadrant centre, 0 at the other three, coverage 1 at all four. Catches a
+    missing or doubled Y flip and a mirrored X.
+16. **Colour as brightness**: `mask` 3-channel solid pure red (OpenCV `(0, 0, 255)`), named on
+    `pregain`: value 0.299 within 2/255 (a swapped channel order reads 0.114), coverage 1.
+17. **Absent**: a set with `display` only, `pregain` naming `cv_mask`: coverage 0 everywhere, and
+    the loop after one frame equals the unmasked result. Then a set with `mask`: coverage 1.
+18. **Outside the picture**: `test_gl_feedback`'s half-width transform: coverage 0 in the bars, 1
+    inside. A zero-scale transform (not `mapped`): coverage 0 everywhere.
+19. **Into the loop**: `Frame` white and routed into the loop, `pregain` 1, `/feedback/pregain/mask
+    cv_display` with `display` white on its left half: after one frame the loop holds 1 on the
+    left and 0 on the right; with `/feedback/pregain/invert 1`, the reverse.
+20. **Wanted**: every cvimage layer disabled. Loop enabled, `/feedback/fb/mask cv_mask`:
+    `wantedCvTexes()` is `{mask}`; loop disabled: `{}`. `/feedback/fb/mask mask_combine`,
+    `/mask_combine/a cv_display`, loop enabled: `{display}`. `/mask_combine/a cv_display` with no
+    gain naming `mask_combine`: `{}`.
+21. **Read by `mask_combine`**: `pregain` `mask_combine`, `a` `cv_display` (left half white), `b`
+    `""`: `mask_combine`'s value and coverage equal `cv_display`'s at the left and right centres
+    (an earlier entry: real data, no "not before" warning).
+22. **Table**: `/feedback/pregain/mask`'s choices are `""`, `cv_display`, `cv_mask`, `lumakey`,
+    `motion`, `mask_combine`; `/mask_combine/a`'s the same without `mask_combine`. `cv_bogus` on
+    `pregain` acts as no mask (warning printed, not asserted).
+23. **Unchanged**: tests 8-14; `test_gl_feedback` and `test_gl_flow` (no `setCvTexNames`, so the
+    table is the three GL producers as before).
+
+Manual (`feedback-test.lua` running, masks named from the ImGui panel, with a processor whose mask
+is clear, e.g. Basic or Difference): `cv_mask` on `pregain` (fresh image only inside the CV mask) and on `fb` (trails kept inside it,
+erased outside at once; inverted, the other way round); a switch to passthrough leaves the gain
+unmasked.
+
+### Not in G2
+
+- DenseFlow's field into `displace` (C1 item 7, deferred).
+- Settings on a CV mask (threshold, `mix`, an erase speed): a key op that reads any image, e.g.
+  `lumakey` given a source. With W, or sooner if live use asks for it.
+- GL masks or camera frames in a cvimage layer (G2-tex).
+- A tex from a processor other than the active one (C3).
+- Refusing GL producer names that start with `cv_` (a rule for W): no GL producer does today.
+- The pass cost: one loop-size pass per needed CV mask per frame, not measured.
+
+### Docs on landing
+
+- `CHANGELOG.md`: CV texes as masks (`cv_<name>`, first in the table), brightness for colour, no
+  data outside the picture and when the set lacks the tex, copied when needed.
+- `ARCHITECTURE.md`: line 49 (the table now starts with the CV entries; `MaskProducer::shader`),
+  line 50 (`wantedCvTexes()` includes needed CV masks; `setCvTexNames` after `init`), line 52 (the
+  render summary's list of producers).
+- This doc: G2 as built, Staging.
+
+### Decided against (G2)
+
+- One `cvkey` op choosing its image with `/cvkey/tex`, with `tol`/`fade`/`mix`: one CV image at a
+  time until W, and two names for one image (user, 2026-11-25).
+- Reading a colour tex's red channel, or refusing a colour tex (no data, warn once): brightness
+  keeps GraphSeg's yellow boundaries bright (user, 2026-11-25).
+- Each consumer mapping camera space itself: `screen_to_cam` in `feedback` and `mask_combine` both
+  (C1 item 8).
+- A staleness rule like `motion`'s 1 s: the set matches the frame on screen.
+- Making every known CV mask every frame, or copying every tex always: done only when needed, like
+  every other producer and tex.
+- A spelling in the mask table other than the cvimage layers' (`cvmask_display`, say): same names
+  everywhere (the G2-tex direction).
 
 ## To explore later
 
