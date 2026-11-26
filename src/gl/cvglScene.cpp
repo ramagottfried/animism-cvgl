@@ -424,7 +424,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &names, cvglFeedback
     mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
-  const CvTexSlot *cv_slot = cv ? &m_cv_texes.at(mask.name.substr(3)) : nullptr;
+  const CvTexSlot *cv_slot = cv ? &m_cv_textures.at(mask.name.substr(3)) : nullptr;
   if (cv && (!mapped || cv_slot->channels == 0 || !cv_slot->texture))
   {
     mask.target->clear(); // no data anywhere
@@ -698,7 +698,7 @@ void cvglScene::setCvTexNames(std::vector<std::string> names)
 {
   m_cv_tex_names = std::move(names);
   for (const auto &n : m_cv_tex_names)
-    m_cv_texes[n]; // slot made here; its texture on first upload
+    m_cv_textures[n]; // slot made here; its texture on first upload
   // One mask per name, ahead of the GL producers: it reads no mask, and any later one may read it.
   auto isCv = [](const MaskProducer &m) { return m.name.compare(0, 3, "cv_") == 0; };
   m_masks.erase(std::remove_if(m_masks.begin(), m_masks.end(), isCv), m_masks.end());
@@ -710,16 +710,16 @@ void cvglScene::setCvTexNames(std::vector<std::string> names)
                  std::make_move_iterator(cv.end()));
 }
 
-void cvglScene::setCvTexes(const CvTexMap &texes)
+void cvglScene::setCvTextures(const CvTexMap &textures)
 {
   GLint align = 4;
   glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // rows are tightly packed, whatever the width
-  for (auto &[name, slot] : m_cv_texes)
+  for (auto &[name, slot] : m_cv_textures)
   {
     slot.channels = 0;
-    auto it = texes.find(name);
-    if (it == texes.end() || it->second.empty())
+    auto it = textures.find(name);
+    if (it == textures.end() || it->second.empty())
       continue;
     const int ch = it->second.channels();
     if (ch != 1 && ch != 3)
@@ -736,7 +736,7 @@ void cvglScene::setCvTexes(const CvTexMap &texes)
   glPixelStorei(GL_UNPACK_ALIGNMENT, align);
 }
 
-std::set<std::string> cvglScene::wantedCvTexes() const
+std::set<std::string> cvglScene::wantedCvTextures() const
 {
   std::set<std::string> wanted;
   const Names nm = names();
@@ -752,7 +752,8 @@ std::set<std::string> cvglScene::wantedCvTexes() const
   for (int k = 0; k < kConsumers; ++k)
   {
     const std::string &n = nm.consumer(k);
-    if (consumerDrawable(k).enabled && n.compare(0, 3, "cv_") == 0 && m_cv_texes.count(n.substr(3)))
+    if (consumerDrawable(k).enabled && n.compare(0, 3, "cv_") == 0 &&
+        m_cv_textures.count(n.substr(3)))
       wanted.insert(n.substr(3));
   }
   return wanted;
@@ -853,9 +854,9 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
       std::cerr << "\033[1;33m[cvglScene] " << address << ": " << message << "\033[0m" << std::endl;
   };
 
-  if (name.compare(0, 3, "cv_") == 0 && m_cv_texes.count(name.substr(3)))
+  if (name.compare(0, 3, "cv_") == 0 && m_cv_textures.count(name.substr(3)))
   {
-    const CvTexSlot &slot = m_cv_texes.at(name.substr(3));
+    const CvTexSlot &slot = m_cv_textures.at(name.substr(3));
     if (slot.texture && slot.channels > 0)
     {
       r.channels = slot.channels;

@@ -25,9 +25,9 @@ class cvglCV : public IControllable
 public:
   cvglCV(); // Defined in cpp
 
-  // Preprocess: runs `proc` on the frame and returns the `wanted` texes it published (names without
-  // "cv_"). `proc` is reset when it differs from the last one run (null included). `proc` nullptr
-  // is passthrough: publishes nothing.
+  // Preprocess: runs `proc` on the frame and returns the `wanted` textures it published (names
+  // without "cv_"). `proc` is reset when it differs from the last one run (null included). `proc`
+  // nullptr is passthrough: publishes nothing.
   CvTexMap preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
                       const std::set<std::string> &wanted);
 
@@ -48,14 +48,14 @@ public:
   cv::UMat &getCaptureFrame();
   void signalFrameReady();
 
-  // The texes published with the display frame (GL thread only, the front set like the front
+  // The textures published with the display frame (GL thread only, the front set like the front
   // frame).
-  const CvTexSet &displayTexes() const
+  const CvTexSet &displayTextures() const
   {
-    return m_texes_front;
+    return m_textures_front;
   }
-  // Names of the texes GL wants (no "cv_"); read by the camera thread in submitFrame.
-  void setWantedTexes(std::set<std::string> wanted);
+  // Names of the textures GL wants (no "cv_"); read by the camera thread in submitFrame.
+  void setWantedTextures(std::set<std::string> wanted);
   // Every tex name any processor may publish: "mask" plus each texNames(), sorted, unique, no
   // "cv_".
   std::vector<std::string> texNames() const;
@@ -155,8 +155,8 @@ private:
   cv::UMat m_frame_back, m_frame_front;
   // Capture times of the two display buffers; they swap with the frames, under m_frame_lock.
   std::chrono::system_clock::time_point m_frame_back_time, m_frame_front_time;
-  // Texes made with the two display buffers; they swap with the frames, under m_frame_lock.
-  CvTexSet m_texes_back, m_texes_front;
+  // Textures made with the two display buffers; they swap with the frames, under m_frame_lock.
+  CvTexSet m_textures_back, m_textures_front;
   std::set<std::string> m_wanted;
   std::mutex m_wanted_lock;
   ICVProcessor *m_last_proc = nullptr; // only under m_submit_lock

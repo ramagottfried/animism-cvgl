@@ -108,7 +108,7 @@ CV-to-GL mask path is gone. Step C1 of `docs/compositing-framework-plan.md`.
   `mask_overlay.fs`); deleted `cvglCV::cacheMaskFrameForDraw`/`getMaskFrame`, `ICVProcessor::setMask`,
   `object::Mask`.
 - Cues migrated: `proj/basic-test`, `proj/apo-basic-send/apo-cue.lua`, `servers/tests/fixtures/cue_1.lua`.
-- `cvgl_tests`: `test_cv_texes` (1-7) and `test_gl_cvimage` (8-13).
+- `cvgl_tests`: `test_cv_textures` (1-7) and `test_gl_cvimage` (8-13).
 
 ## 2026-11-24 (d) — `mask_combine`: two masks into one (G2-combine)
 

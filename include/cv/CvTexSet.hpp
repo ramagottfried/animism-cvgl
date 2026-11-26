@@ -12,5 +12,5 @@ using CvTexMap = std::map<std::string, cv::UMat>; // tex name (no "cv_") -> imag
 struct CvTexSet
 {
   std::chrono::system_clock::time_point time{}; // the frame's; read by GL's new-set check
-  CvTexMap texes;
+  CvTexMap textures;
 };

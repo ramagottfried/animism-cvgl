@@ -77,19 +77,19 @@ public:
   // --- Property Setters ---
   void setEnabled(const std::string &name, bool is_enabled);
 
-  // --- CV texes (named by the layers and fills) ---
+  // --- CV textures (named by the layers and fills) ---
   // The tex names the CV side may publish, without "cv_". Call after init() (it reads the cvmask
   // spec) and before getParameters(), which reads them for the tex and mask choices. Each name
   // also becomes a cv_<name> mask, first in the table, in the order given.
   void setCvTexNames(std::vector<std::string> names);
   // The latest set (GL thread): uploads each tex once, however many layers name it, and marks every
   // known name the set lacks as absent.
-  void setCvTexes(const CvTexMap &texes);
+  void setCvTextures(const CvTexMap &textures);
   // The known tex names (no "cv_") that enabled layers and fills name, plus, with the loop
   // enabled, each CV mask that is needed.
-  std::set<std::string> wantedCvTexes() const;
+  std::set<std::string> wantedCvTextures() const;
 
-  // --- Camera texes ---
+  // --- Camera textures ---
   // The number of configured cameras: makes the camera_<n> slots and names. Call after init() and
   // before getParameters(), beside setCvTexNames.
   void setCameraCount(int n);
@@ -230,16 +230,16 @@ private:
   static std::string consumerAddress(int k);
   glm::vec2 m_screen_size{1.0f, 1.0f}; // the bound framebuffer's size, for screen-space fills
 
-  // CV texes: the known names, a scene-owned texture for each and the channel count of its latest
-  // upload (0 = absent from the latest set).
+  // CV textures: the known names, a scene-owned texture for each and the channel count of its
+  // latest upload (0 = absent from the latest set).
   struct CvTexSlot
   {
     std::unique_ptr<cvglTexture> texture;
     int channels = 0;
   };
   std::vector<std::string> m_cv_tex_names;
-  std::map<std::string, CvTexSlot> m_cv_texes;
-  // Camera texes: the analysed frame, and each camera's newest. channels is that of the latest
+  std::map<std::string, CvTexSlot> m_cv_textures;
+  // Camera textures: the analysed frame, and each camera's newest. channels is that of the latest
   // upload (0 = no data).
   struct CameraSlot
   {

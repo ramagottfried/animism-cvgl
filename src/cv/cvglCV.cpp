@@ -235,7 +235,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
     std::lock_guard<std::mutex> wl(m_wanted_lock);
     wanted = m_wanted;
   }
-  CvTexMap texes = cvglCV::preprocess(processed_display_frame, proc, wanted);
+  CvTexMap textures = cvglCV::preprocess(processed_display_frame, proc, wanted);
 
   // Update Back Buffer (Locked - fast)
   // We do this inside the CV lock to ensure the displayed frame matches analysis input
@@ -244,7 +244,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
     std::unique_lock<std::mutex> lock(m_frame_lock);
     m_frame_back = processed_display_frame;
     m_frame_back_time = frame_timestamp;
-    m_texes_back = CvTexSet{frame_timestamp, std::move(texes)};
+    m_textures_back = CvTexSet{frame_timestamp, std::move(textures)};
   }
 
   signalFrameReady();
@@ -285,7 +285,7 @@ bool cvglCV::swapFrameBuffers()
   {
     std::swap(m_frame_front, m_frame_back);
     std::swap(m_frame_front_time, m_frame_back_time);
-    std::swap(m_texes_front, m_texes_back);
+    std::swap(m_textures_front, m_textures_back);
     return true;
   }
   return false;
@@ -314,7 +314,7 @@ void cvglCV::signalFrameReady()
   m_frame_ready_to_swap = true;
 }
 
-void cvglCV::setWantedTexes(std::set<std::string> wanted)
+void cvglCV::setWantedTextures(std::set<std::string> wanted)
 {
   std::lock_guard<std::mutex> lock(m_wanted_lock);
   m_wanted = std::move(wanted);

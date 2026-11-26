@@ -716,17 +716,17 @@ void cvgl_lua_MainProcess::draw()
       m_scene->newCameraFrame(m_cv.getDisplayFrame(), seconds.count());
     }
 
-    // The CV texes: a new set (made with the display frame) is uploaded once; what the enabled
+    // The CV textures: a new set (made with the display frame) is uploaded once; what the enabled
     // layers and fills name is what the camera thread makes next. Not gated by /video/enable.
-    const CvTexSet &texes = m_cv.displayTexes();
-    if (texes.time != m_last_tex_time)
+    const CvTexSet &textures = m_cv.displayTextures();
+    if (textures.time != m_last_tex_time)
     {
-      m_scene->setCvTexes(texes.texes);
-      m_last_tex_time = texes.time;
+      m_scene->setCvTextures(textures.textures);
+      m_last_tex_time = textures.time;
     }
-    m_cv.setWantedTexes(m_scene->wantedCvTexes());
+    m_cv.setWantedTextures(m_scene->wantedCvTextures());
 
-    uploadCameraTexes();
+    uploadCameraTextures();
 
     const double now = glfwGetTime();
     const float dt = m_last_draw_time < 0.0 ? 0.0f : static_cast<float>(now - m_last_draw_time);
@@ -779,7 +779,7 @@ bool cvgl_lua_MainProcess::takeNewFrame()
 // /video/enable only gates the display frame: off freezes `camera` for every reader (a swap that
 // happens while it is off is uploaded when it comes back on). The display frame needs no lock: it
 // is the front buffer, which only the GL thread touches.
-void cvgl_lua_MainProcess::uploadCameraTexes()
+void cvgl_lua_MainProcess::uploadCameraTextures()
 {
   if (m_draw_frame && m_display_frame_pending)
   {

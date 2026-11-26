@@ -12,14 +12,14 @@ using namespace std;
 
 CvTexMap ICVProcessor::run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted)
 {
-    CvTexMap texes;
+    CvTexMap textures;
     m_publish_wanted = &wanted;
-    m_publish_out = &texes;
+    m_publish_out = &textures;
     process(in, out);
     publishImpl("mask", out, true);
     m_publish_wanted = nullptr;
     m_publish_out = nullptr;
-    return texes;
+    return textures;
 }
 
 void ICVProcessor::publish(const std::string& name, const cv::UMat& img)

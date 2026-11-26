@@ -41,13 +41,14 @@ public:
     virtual void reset() {}
 
     /**
-     * @brief The texes this processor may publish besides "mask" (names without "cv_").
+     * @brief The textures this processor may publish besides "mask" (names without "cv_").
      */
     virtual std::vector<std::string> texNames() const { return {"display"}; }
 
     /**
-     * @brief Calls process(), then returns the wanted texes it published. `out` is also published
-     * as "mask" when wanted. Each tex is a fresh copy, so it is never overwritten by a later frame.
+     * @brief Calls process(), then returns the wanted textures it published. `out` is also
+     * published as "mask" when wanted. Each tex is a fresh copy, so it is never overwritten by a
+     * later frame.
      */
     CvTexMap run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted);
 

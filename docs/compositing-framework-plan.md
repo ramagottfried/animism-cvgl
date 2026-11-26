@@ -1486,11 +1486,11 @@ the false-motion contours `reset()` exists to prevent.
     because only `cvglCV` knows which processor ran last. Same thread, same moment.
 - `submitFrame`: copies `m_wanted` (under `m_wanted_lock`) into a local set before `preprocess`.
   Under `m_frame_lock`, beside `m_frame_back` / `m_frame_back_time`:
-  `m_texes_back = CvTexSet{frame_timestamp, std::move(map)}`, a move: only pointers change under
+  `m_textures_back = CvTexSet{frame_timestamp, std::move(map)}`, a move: only pointers change under
   the lock (item 2). A set not swapped before the next frame is replaced whole, as the frame is.
-- `swapFrameBuffers` swaps `m_texes_front` / `m_texes_back` with the frame.
-- New: `const CvTexSet &displayTexes() const` (GL thread, the front set, like `getDisplayFrame`);
-  `void setWantedTexes(std::set<std::string>)` (no `cv_`, under `m_wanted_lock`);
+- `swapFrameBuffers` swaps `m_textures_front` / `m_textures_back` with the frame.
+- New: `const CvTexSet &displayTextures() const` (GL thread, the front set, like `getDisplayFrame`);
+  `void setWantedTextures(std::set<std::string>)` (no `cv_`, under `m_wanted_lock`);
   `std::vector<std::string> texNames() const`: `mask` plus every processor's `texNames()`, sorted,
   unique, no `cv_`.
 - Deleted: `cacheMaskFrameForDraw` (both overloads), `getMaskFrame`, `m_mask_frame`, `m_lock` (only
@@ -1513,7 +1513,7 @@ against (C1)).
   `getParameters()` for the choices, so it must be called first: MainProcess calls
   `m_scene->setCvTexNames(m_cv.texNames())` in `initMainParamHandlers`, before
   `m_scene->getParameters()`.
-- `void setCvTexes(const CvTexMap &)` (GL thread): uploads each tex into a scene-owned
+- `void setCvTextures(const CvTexMap &)` (GL thread): uploads each tex into a scene-owned
   `cvglTexture` per name (made on first use; `setTextureBW` for 1 channel, `setTexture` for 3),
   records its channel count, and sets 0 for every known name the set lacks. One upload per tex per
   set, however many layers name it.
@@ -1522,7 +1522,7 @@ against (C1)).
   `channels` attribute the tex's count (0 when unknown, `""`, or absent from the latest set). An
   unknown non-empty name warns once per address and name, listing the known `cv_` names, through
   `m_mask_warned`, in G2's format.
-- `std::set<std::string> wantedCvTexes() const`: the known names (no `cv_`) that enabled layers
+- `std::set<std::string> wantedCvTextures() const`: the known names (no `cv_`) that enabled layers
   name.
 - `cvimage.fs` replaces `mask_overlay.fs`, `CvImageShaderSpec` replaces `MaskOverlayShaderSpec`;
   uniforms `cvimage_tex`, `cvimage_color`, `cvimage_invert`, `cvimage_channels`. Channels 0:
@@ -1536,13 +1536,13 @@ against (C1)).
 In the `!m_draw_black` block, after `newCameraFrame`, not gated by `m_draw_frame`:
 
 ```cpp
-const CvTexSet &texes = m_cv.displayTexes();
-if (texes.time != m_last_tex_time)
+const CvTexSet &textures = m_cv.displayTextures();
+if (textures.time != m_last_tex_time)
 {
-  m_scene->setCvTexes(texes.texes);
-  m_last_tex_time = texes.time;
+  m_scene->setCvTextures(textures.textures);
+  m_last_tex_time = textures.time;
 }
-m_cv.setWantedTexes(m_scene->wantedCvTexes());
+m_cv.setWantedTextures(m_scene->wantedCvTextures());
 ```
 
 - The check reads the set's own time, not `displayFrameTime()`: equal while the frame waits for
@@ -1583,9 +1583,9 @@ image `/mask` showed.
 
 ### Tests (`cvgl_tests`)
 
-`test_cv_texes`, new, no window: a `cvglCV`; processors chosen through `getStrategyParams()`'s
+`test_cv_textures`, new, no window: a `cvglCV`; processors chosen through `getStrategyParams()`'s
 `/use/preprocess`; frames 64x48 `CV_8UC3` sent with `submitFrame(f, t, false)` (no analysis, so
-nothing runs on the pool); sets read with `displayTexes()` after `swapFrameBuffers()`.
+nothing runs on the pool); sets read with `displayTextures()` after `swapFrameBuffers()`.
 
 1. **Nothing wanted**: the set's time is the frame's, and it holds no tex.
 2. **Wanted**: Basic, `mask` and `display` wanted: both present, `CV_8UC1`, non-empty.
@@ -1603,7 +1603,7 @@ nothing runs on the pool); sets read with `displayTexes()` after `swapFrameBuffe
    `mask` wanted: `display` absent.
 
 `test_gl_cvimage`, new, `test_gl_feedback`'s hidden-window harness: `setCvTexNames({"display",
-"mask"})` before `getParameters()`; other drawables disabled, `Frame` black; `setCvTexes` with
+"mask"})` before `getParameters()`; other drawables disabled, `Frame` black; `setCvTextures` with
 `display` a 1-channel image, white on its left half, and `mask` 3-channel solid green.
 
 8. **Mono**: cvimage 1 `cv_display`, colour (1, 0, 0, 1): left red, right black. `invert` 1: the
@@ -1612,7 +1612,7 @@ nothing runs on the pool); sets read with `displayTexes()` after `swapFrameBuffe
 10. **Absent**: a set with `display` only: cvimage 2 draws nothing, cvimage 1 as in 8.
 11. **Unknown and empty**: `cv_bogus`, `lumakey`, `""`: nothing drawn.
 12. **Wanted**: cvimage 1 enabled `cv_display`, 2 enabled `cv_mask`, 3 disabled `cv_display`, 4
-    enabled `cv_bogus`: `wantedCvTexes()` is `{display, mask}`; with 2 disabled, `{display}`.
+    enabled `cv_bogus`: `wantedCvTextures()` is `{display, mask}`; with 2 disabled, `{display}`.
 13. **Order**: cvimages 1 and 2 enabled over the same pixel, both opaque: cvimage 2's colour shows.
 14. **Unchanged**: `test_gl_feedback` and `test_gl_flow` pass with `obj::Mask` removed from their
     disable lists; `luajit servers/tests/lua/test_cues_basic.lua` passes after the migration.
@@ -1673,7 +1673,7 @@ Built to the spec, 2026-11-25. Where the code says more than the spec did:
 - The unknown-name warning fires only for an enabled layer, as G2's fire only for a mask in use.
   Without that, a scene with no `setCvTexNames` call (the older GL tests) warned for layer 1's
   default `cv_display` while it was disabled.
-- `setCvTexes` sets `GL_UNPACK_ALIGNMENT` to 1 around its uploads (restoring the old value), so a
+- `setCvTextures` sets `GL_UNPACK_ALIGNMENT` to 1 around its uploads (restoring the old value), so a
   1-channel tex whose width is not a multiple of 4 uploads unskewed.
 - Tests 3 and 5 were checked against mutations: with `publish` sharing the buffer instead of copying,
   test 3 fails (front mask changed by 255); with the reset removed, test 5 fails (3072 non-zero
@@ -1738,7 +1738,7 @@ else:
   outside-the-picture branch is undefined in GLSL. The tex is sampled linearly (`cvglTexture`'s
   filters), so a black-and-white mask magnified to the loop's size has an edge about one analysis
   pixel soft. On `fb` that is a thin band that erases a little slower (G2-mask, Feedback pass).
-- The upload formats (`setCvTexes`, C1): a 1-channel tex is `GL_RED` into `GL_RGB`, so `.r` is the
+- The upload formats (`setCvTextures`, C1): a 1-channel tex is `GL_RED` into `GL_RGB`, so `.r` is the
   grey; a 3-channel tex is `GL_BGR` into `GL_RGBA`, so `.rgb` is RGB and the weights apply as
   written.
 - No staleness rule (motion has a 1 s one). A CV set always matches the frame under it (C1), so a
@@ -1760,16 +1760,16 @@ else:
     the front, each with `cvmask` attributes. It must now run **after `init`** (it reads the
     registered spec) and before `getParameters` (the choices): MainProcess already does;
     `test_gl_cvimage` moves its call below `init`.
-  - `runMaskPass`, for an entry whose shader is `cvmask`: the slot is `m_cv_texes.at(name minus
+  - `runMaskPass`, for an entry whose shader is `cvmask`: the slot is `m_cv_textures.at(name minus
     "cv_")`; when `!mapped` or the slot's `channels` is 0, clear the target (no data) and return;
     otherwise copy `screen_to_cam`, set `channels`, bind the slot's texture at unit 0, draw.
-  - `wantedCvTexes()` also adds, when the loop drawable is enabled, each CV entry that
+  - `wantedCvTextures()` also adds, when the loop drawable is enabled, each CV entry that
     `neededMasks(maskNames())` marks. The names are copied before `m_cvimage_lock` is taken: the two
     locks are never held together. Its comment changes from "what enabled layers name".
   - `getParameters`, `neededMasks`, `warnUnknown`, the absent mask: unchanged. The choices follow
     the table, so `cv_` names reach all four (`mask_combine`'s inputs too, being earlier), and an
     unknown name now lists them among the known masks.
-- `cvgl_lua_MainProcess.cpp`: nothing. `setWantedTexes(wantedCvTexes())` already runs every frame
+- `cvgl_lua_MainProcess.cpp`: nothing. `setWantedTextures(wantedCvTextures())` already runs every frame
   before `render`, and the set upload does not change.
 - `proj/sc-dev/feedback-test.lua`, trimmed (user, 2026-11-25: masks are tried from the ImGui panel,
   whose four mask-name dropdowns list the `cv_` names). Today every key re-sends the whole loop
@@ -1798,7 +1798,7 @@ the window's top-left), whatever row order the readback uses.
     cv_display` with `display` white on its left half: after one frame the loop holds 1 on the
     left and 0 on the right; with `/feedback/pregain/invert 1`, the reverse.
 20. **Wanted**: every cvimage layer disabled. Loop enabled, `/feedback/fb/mask cv_mask`:
-    `wantedCvTexes()` is `{mask}`; loop disabled: `{}`. `/feedback/fb/mask mask_combine`,
+    `wantedCvTextures()` is `{mask}`; loop disabled: `{}`. `/feedback/fb/mask mask_combine`,
     `/mask_combine/a cv_display`, loop enabled: `{display}`. `/mask_combine/a cv_display` with no
     gain naming `mask_combine`: `{}`.
 21. **Read by `mask_combine`**: `pregain` `mask_combine`, `a` `cv_display` (left half white), `b`
@@ -1830,7 +1830,7 @@ unmasked.
 - `CHANGELOG.md`: CV texes as masks (`cv_<name>`, first in the table), brightness for colour, no
   data outside the picture and when the set lacks the tex, copied when needed.
 - `ARCHITECTURE.md`: line 49 (the table now starts with the CV entries; `MaskProducer::shader`),
-  line 50 (`wantedCvTexes()` includes needed CV masks; `setCvTexNames` after `init`), line 52 (the
+  line 50 (`wantedCvTextures()` includes needed CV masks; `setCvTexNames` after `init`), line 52 (the
   render summary's list of producers).
 - This doc: G2 as built, Staging.
 
@@ -1856,7 +1856,7 @@ Built to the spec, 2026-11-25. Where the code says more than the spec did:
   `mix(1, v, coverage)`, `mask_combine`'s "an input without data takes no part"), so the value under
   coverage 0 is never read. Outside the picture the shader itself writes (1, 0), as specified.
 - `runMaskPass` also clears when the slot has no texture yet, not only when its `channels` is 0.
-  `setCvTexes` sets the two together, so this is a guard, not a second case.
+  `setCvTextures` sets the two together, so this is a guard, not a second case.
 - Test 15's readback: `glGetTexImage` row 0 is the screen's bottom (texcoord y 0), so the screen's
   top quadrant is read at y 0.75. It agrees with the mapping: the `Frame` quad's texcoords put image
   row 0 at the top, and `screen_to_cam` sends screen y 1 to camera y 0. Read back: top-left 1/1,
@@ -1872,9 +1872,9 @@ space; camera texes for every wanted camera; shapes filled with a tex.
 ### What the code says (read 2026-11-26)
 
 - Three kinds of named texture, in three places:
-  - CV texes: `m_cv_texes` (names without `cv_`), a `cvglTexture` each, 1 or 3 channels, camera
+  - CV texes: `m_cv_textures` (names without `cv_`), a `cvglTexture` each, 1 or 3 channels, camera
     space, uploaded once per new set. What enabled cvimage layers name goes back to CV as the
-    wanted set (`wantedCvTexes` -> `setWantedTexes`), plus needed CV masks.
+    wanted set (`wantedCvTextures` -> `setWantedTextures`), plus needed CV masks.
   - GL masks: `m_masks`, in table order (`cv_<name>` first, then `lumakey`, `motion`,
     `mask_combine`), `GL_RG8` (value, coverage), the loop layer's size, screen space. Made only
     while the loop is active, after pass 1 (the layer) and before pass 2, and only when needed
@@ -1959,7 +1959,7 @@ space; camera texes for every wanted camera; shapes filled with a tex.
 10. **Other cameras.**
     - `processFrame`: a camera other than `/use/camera` whose tex is wanted keeps its latest frame
       in a slot of its own (a lock and a frame count); the GL thread uploads a slot whose count
-      changed. The wanted set is made on the GL thread, beside `wantedCvTexes`.
+      changed. The wanted set is made on the GL thread, beside `wantedCvTextures`.
     - Placed in camera space through the one `transform`, so a camera whose aspect differs from
       the first one's is stretched to its rect. Recommended: accept that in G2-tex; a fit per
       source is "Several video sources" (To explore later). Alternative: each camera tex
@@ -2019,7 +2019,7 @@ Resolved on the GL thread, for a drawing consumer:
 | name | tex | space | channels |
 |---|---|---|---|
 | `""` | none named | | layer: draws nothing; fill: its solid colour |
-| `cv_<name>`, a known CV name | the CV tex (`m_cv_texes`) | camera | 1 or 3; 0 when absent from the set |
+| `cv_<name>`, a known CV name | the CV tex (`m_cv_textures`) | camera | 1 or 3; 0 when absent from the set |
 | `lumakey`, `motion`, `mask_combine` (each `m_masks` entry whose `shader` is not `cvmask`) | its target | screen | 2 when made this frame, else 0 |
 | `camera` | the analysed frame | camera | 3 (1 for a grey frame); 0 before the first |
 | `camera_<n>`, 0 <= n < the camera count | camera n's newest frame | camera | 3 (1); 0 while not wanted or before a frame |
@@ -2084,7 +2084,7 @@ FragColor = vec4(fill_color.rgb, a);
 - `neededMasks(names)` adds, to `pregain`'s and `fb`'s: each GL producer named by an enabled
   drawing consumer, unless that consumer draws only into the loop (`feedback` 1) and the producer
   reads the input (it would draw nothing). Then `mask_combine`'s inputs, as now.
-  `flowWanted` and `wantedCvTexes` read it, so `motion` on a layer turns flow on, as on `fb`.
+  `flowWanted` and `wantedCvTextures` read it, so `motion` on a layer turns flow on, as on `fb`.
 - `made` is cleared at the start of every `render`, whichever branch follows: otherwise a mask made
   while the loop was on would still read as made in the inactive draw. Render, loop active, after
   the flow pass: run the needed masks that do not read the input, in table order; pass 1; run the needed masks that do, in table order; pass 2;
@@ -2100,7 +2100,7 @@ table under Names. In pass 1 a GL producer that reads the input resolves to chan
 warning per address and name (`/layer/2/tex: 'lumakey' reads the loop's input, which this
 drawable draws into; drawing nothing there`). A `feedback` 2 consumer shows it in pass 3 only.
 
-`wantedCvTexes()` adds the known CV names that enabled fills name.
+`wantedCvTextures()` adds the known CV names that enabled fills name.
 
 ### Names under one lock
 
@@ -2108,14 +2108,14 @@ drawable draws into; drawing nothing there`). A `feedback` 2 consumer shows it i
 `cv_display`, `""`, `""`, `""`), `contour`, `hull_filled` (default `""`). Written by their
 parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied once per use by
 `names()`. `m_cvimage_tex`, `m_cvimage_lock` and `resolveCvTex` are deleted: one lock, so
-`wantedCvTexes`'s note about never holding two goes.
+`wantedCvTextures`'s note about never holding two goes.
 
 ### Cameras: scene side (`cvglScene`)
 
 - `void setCameraCount(int n)`: after `init`, before `getParameters` (beside `setCvTexNames`).
   Makes the slots and adds the names to the choices.
 - `void setDisplayFrame(const cv::Mat &)`, `void setCameraFrame(int id, const cv::Mat &)` (GL
-  thread): upload into the `camera` slot or camera `id`'s, as `setCvTexes` uploads (alignment 1;
+  thread): upload into the `camera` slot or camera `id`'s, as `setCvTextures` uploads (alignment 1;
   3 channels `setTexture`, 1 `setTextureBW`, any other count or an empty Mat no data).
 - `std::set<int> wantedCameras() const`: the ids enabled drawing consumers name as `camera_<n>`.
 - `frame`'s `external_texture` is the `camera` slot's texture once it has one. `cvglScene::setTexture`
@@ -2197,7 +2197,7 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
 32. **Cameras**: `setDisplayFrame(green)`: `frame` shows green; layer 1 `camera`: green.
     `setCameraFrame(1, red)`, layer 1 `camera_1`: red. `wantedCameras()` is {1} while layer 1 is
     enabled, {} when disabled. `setCameraFrame(1, {})`: nothing.
-33. **Wanted CV texes**: an enabled `contour` naming `cv_b` adds `b` to `wantedCvTexes()`.
+33. **Wanted CV texes**: an enabled `contour` naming `cv_b` adds `b` to `wantedCvTextures()`.
 
 Manual: two video files as cameras 0 and 1; layer 1 `camera_1` at `color` alpha 0.5 over `frame`
 (a crossfade); `/use/camera 1` (no black or wrong frame on the switch); `/contour/tex camera`;

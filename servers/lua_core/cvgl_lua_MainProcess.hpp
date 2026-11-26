@@ -61,7 +61,7 @@ private:
   void draw();
   void updateGeometryStaleness();
   bool takeNewFrame(); // true when a new camera frame was swapped in
-  void uploadCameraTexes(); // the display frame and the wanted cameras' frames, into the scene
+  void uploadCameraTextures(); // the display frame and the wanted cameras' frames, into the scene
 
   // --- Input Handling (Event-driven) ---
   void onKey(int key, int scancode, int action, int mods);
