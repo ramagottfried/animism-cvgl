@@ -223,6 +223,12 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
     }
     return nullptr;
   };
+  // A movie parameter does nothing unless the active camera is a movie: the GUI greys it out then.
+  auto movieOnly = [activePlayer](Parameter p)
+  {
+    p.available = [activePlayer] { return activePlayer() != nullptr; };
+    return p;
+  };
 
   std::vector<Parameter> params = {
       param::Int(
@@ -231,8 +237,8 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
           [this](int v) { useCameraID(v); }, 
           0.0f, max_cam_id),
 
-      param::Int(
-          "/video/movie/frame", "Set frame number for the active video player.",
+      movieOnly(param::Int(
+          "/video/movie/frame", "Seek the active movie to a frame. Movie cameras only.",
           [activePlayer]()
           {
             if (auto player = activePlayer())
@@ -247,10 +253,10 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
               player->setFrame(static_cast<size_t>(frame));
             }
           },
-          0.0f, 10000.0f),
+          0.0f, 10000.0f)),
 
-      param::Bool(
-          "/video/loop", "Set video loop mode (0=once, 1=loop).",
+      movieOnly(param::Bool(
+          "/video/movie/loop", "Loop the active movie (0=stop at the end, 1=loop). Movie cameras only.",
           [activePlayer]()
           {
             if (auto player = activePlayer())
@@ -265,10 +271,12 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
             {
               player->setLoop(v);
             }
-          }),
+          })),
 
-      param::Bool(
-          "/video/hold", "Hold the current video frame (a seek while held shows the frame sought).",
+      movieOnly(param::Bool(
+          "/video/movie/hold",
+          "Hold the active movie's frame (a seek while held shows the frame sought). Movie cameras "
+          "only.",
           [activePlayer]()
           {
             if (auto player = activePlayer())
@@ -279,7 +287,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
           {
             if (auto player = activePlayer())
               player->setHold(v);
-          }),
+          })),
 
       param::Int(
           "/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",

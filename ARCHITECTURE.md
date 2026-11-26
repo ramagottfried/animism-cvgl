@@ -975,7 +975,7 @@ above), so removing that line would quietly change the node tree.
 ## 10. Future Architectural Improvements
 
 ### a. Video Player Parameter Refactoring
-Currently, video player parameters like `/video/movie/frame` and `/video/loop` are handled in `cvgl_lua_MainProcess` and operate on the *currently active camera*.
+Currently, the movie parameters `/video/movie/frame`, `/video/movie/loop` and `/video/movie/hold` are handled in `cvgl_lua_MainProcess` and operate on the *currently active camera*; the inspector greys them out (`Parameter::available`) while that camera is not a movie.
 
 **Authorized Future Improvement:**
 Move these parameters to be instance-specific within `cvglVideoPlayer`.

@@ -20,7 +20,7 @@ A framework for many pieces, not one effect:
   **1 s**, whatever its source's rate. Not 0.25 s: the processor runs inside the camera submit lock,
   so the displayed frame updates only as fast as the active processor, and a heavy one can fall
   under 4 fps. A stopped source stops pushing; the image does not
-  jump, only further motion stops. `/video/hold` never triggers it, because a held video re-delivers
+  jump, only further motion stops. `/video/movie/hold` never triggers it, because a held video re-delivers
   the same frame and that pair's flow is zero anyway.
 - **Stage-2 parameters (decision 4):** `displace` has one `amt` (the 2021 `hsflow_scale *
   repos_amt`); `flow` has `radius` and `lambda`; `repos_scale`, `repos_bias` and `flow_mix` are

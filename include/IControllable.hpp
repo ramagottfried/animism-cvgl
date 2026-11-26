@@ -45,6 +45,9 @@ struct Parameter
   // STRING only: the values the GUI offers as a dropdown; empty = a text field. Only a GUI list:
   // the setter still decides what is valid.
   std::vector<std::string> choices;
+  // Whether the parameter does anything right now; empty = always. Only the GUI reads it, and greys
+  // the widget out while it is false: a message to the address still reaches the setter.
+  std::function<bool()> available;
 };
 
 /**

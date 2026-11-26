@@ -6,6 +6,17 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-26 — Movie parameters: `/video/movie/*`, greyed out without a movie
+
+- **OSC, breaking:** `/video/loop` and `/video/hold` are `/video/movie/loop` and
+  `/video/movie/hold`, beside `/video/movie/frame`. No cue in `proj/` sent them.
+- **Inspector:** the three are greyed out while the active camera is not a movie. They act on the
+  active camera's movie player and do nothing without one, so a checkbox there used to untick
+  itself on the next frame, which read as the setting switching itself off. Their tooltips still
+  show. A message to them still reaches the setter, a no-op as before.
+- `Parameter::available` (new, optional): whether the parameter does anything right now; the GUI
+  is its only reader. Empty means always.
+
 ## 2026-11-26 — The mirrored GUI can be clicked
 
 - **Fix:** with `/video/mirror_gui` on, clicks in the inspector missed their widgets, so the

@@ -314,7 +314,10 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
         // Use address as unique ID label
         // User requested using OSC names for display labels
         std::string label = p.address + "##" + p.address;
-        
+
+        const bool unavailable = p.available && !p.available();
+        if (unavailable) ImGui::BeginDisabled();
+
         if (p.type == ParamType::FLOAT) {
             float val = std::get<float>(p.get());
             if (ImGui::SliderFloat(label.c_str(), &val, p.min_val, p.max_val)) {
@@ -441,9 +444,11 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
             }
         }
         
-        if (ImGui::IsItemHovered() && !p.description.empty()) {
+        // AllowWhenDisabled: a greyed-out widget's description is what says why.
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !p.description.empty()) {
             ImGui::SetTooltip("%s (%s)", p.description.c_str(), p.address.c_str());
         }
+        if (unavailable) ImGui::EndDisabled();
     }
 }
 
