@@ -11,6 +11,7 @@
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"
+#include "imgui_internal.h" // ImGuiInputEvent: mirrorQueuedMouse edits the input queue
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -150,15 +151,45 @@ void cvglGUI::beginFrame()
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    // Before NewFrame: it picks the hovered window from the mouse position it applies.
+    mirrorQueuedMouse();
     ImGui::NewFrame();
-    
+
     m_frame_count++;
-    
-    // Handle Input Mirroring
-    if (m_mirror_x) {
-        ImGuiIO& io = ImGui::GetIO();
-        // Flip mouse X coordinate relative to display width
-        io.MousePos.x = io.DisplaySize.x - io.MousePos.x;
+}
+
+// Mirrors the mouse positions queued for ImGui, so it only ever sees positions in the mirrored
+// GUI's coordinates. io.MousePos is not touched: it changes only when an event is applied, and
+// flipping it in place would flip it again every frame the mouse does not move.
+//
+// Each event is flipped once, tracked by id, because NewFrame can leave events queued for the
+// next frame (trickled behind a click). Those leftovers are already in the old mode's
+// coordinates, so they are flipped again only when the mirror setting changed.
+void cvglGUI::mirrorQueuedMouse()
+{
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const float width = g.IO.DisplaySize.x;
+    const bool mirror = m_mirror_x.load();
+    const bool toggled = (mirror != m_mirror_applied);
+    m_mirror_applied = mirror;
+
+    bool posQueued = false;
+    for (ImGuiInputEvent& e : g.InputEventsQueue) {
+        const bool fresh = e.EventId > m_last_mirrored_event;
+        if (fresh) m_last_mirrored_event = e.EventId;
+        if (e.Type != ImGuiInputEventType_MousePos) continue;
+        posQueued = true;
+        // -FLT_MAX is "no mouse" (the cursor left the window), not a position.
+        if ((fresh ? mirror : toggled) && e.MousePos.PosX != -FLT_MAX)
+            e.MousePos.PosX = width - e.MousePos.PosX;
+    }
+
+    // On a toggle, io.MousePos is still in the old mode's coordinates. With no new position
+    // queued to replace it, a click without moving the mouse first would land on the widget at
+    // the unmirrored spot.
+    if (toggled && !posQueued && ImGui::IsMousePosValid(&g.IO.MousePos)) {
+        g.IO.AddMousePosEvent(width - g.IO.MousePos.x, g.IO.MousePos.y);
+        m_last_mirrored_event = g.InputEventsNextEventId - 1;
     }
 }
 

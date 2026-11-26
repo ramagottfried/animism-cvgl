@@ -309,7 +309,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
       param::Bool("/video/black", "Render a black screen.", m_draw_black),
       param::Bool(
           "/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
-          [this] { return m_gui.m_mirror_x; }, [this](bool v) { m_gui.setMirrorX(v); }),
+          [this] { return m_gui.m_mirror_x.load(); }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
       param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),

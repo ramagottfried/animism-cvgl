@@ -6,6 +6,16 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-26 — The mirrored GUI can be clicked
+
+- **Fix:** with `/video/mirror_gui` on, clicks in the inspector missed their widgets, so the
+  mirror could be turned on from its checkbox but not off again. The mouse was flipped after
+  `ImGui::NewFrame()`, which had already picked the hovered window from the unflipped position,
+  and the flip was applied to ImGui's persistent `io.MousePos`, so it flipped back every frame the
+  mouse did not move. The queued mouse events are now flipped once each, before `NewFrame`
+  (`cvglGUI::mirrorQueuedMouse`), and a toggle re-sends the current position mirrored so a click
+  without moving first lands correctly. `m_mirror_x` is atomic, since OSC sets it from its thread.
+
 ## 2026-11-26 — Any tex in layers and fills, camera texes (G2-tex)
 
 The drawing consumers name any tex: a CV tex, a GL mask or a camera frame. Step G2-tex of

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -81,11 +82,16 @@ public:
     bool m_show_labels = false;   
     bool m_autofit_y = true;      
     bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
-    bool m_mirror_x = false;       // Horizontal flip for rear projection
-    
+    // Horizontal flip for rear projection. Atomic: /video/mirror_gui also arrives on the OSC thread.
+    std::atomic<bool> m_mirror_x{false};
+
     void setMirrorX(bool mirror) { m_mirror_x = mirror; }
 
 private:
+    void mirrorQueuedMouse();
+    bool m_mirror_applied = false;         // m_mirror_x as the previous frame's input saw it
+    unsigned int m_last_mirrored_event = 0; // newest ImGui input event mirrorQueuedMouse has seen
+
     // The steps of drawInspector(), in call order
     void placeInspectorWindow();
     void keepInspectorOnScreen();
