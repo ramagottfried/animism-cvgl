@@ -2964,6 +2964,7 @@ feedback"`, `/contour/to shapes`, `/lumakey/in shapes`); resizing the window wit
   readback, user shader operations, and a fit per camera.
 - `mix` itself (G3-mix).
 - `/feedback/in` naming a tex that is not a target; a mask reader naming a tex that is not a mask.
+- Texture coordinate options for fills (To explore later).
 - A string-list parameter kind.
 
 ### Docs on landing
@@ -3058,6 +3059,20 @@ feedback"`, `/contour/to shapes`, `/lumakey/in shapes`); resizing the window wit
   than one layer, since `/<prefix>/feedback` 2 (both) is already in use.
 - **A key on the loop's output**: dark parts of the loop become see-through on screen, so nothing
   in the loop is lost. An alternative to erase; not tried.
+- **Texture coordinate options for textured shapes** (raised 2026-11-26 while specifying G3; wanted
+  by the user, not staged). Today a fill is placed by its tex's space only (G2-tex): a camera-space
+  tex through the mesh's texcoords, which are `(x / w, y / h)` of the analysed frame, so a contour
+  shows the picture under it; a screen-space tex by screen position. Wanted: other mappings onto
+  the shape itself, for a polygon or a circle (for example, the tex fitted to the shape's bounds,
+  or wrapped around a circle). The other use case is projection mapping: a tex placed onto a
+  surface in the room, as a polygon in the projector's image whose mapping is set by hand per
+  surface (a corner pin, or a perspective-correct warp), not derived from the camera. Not yet
+  discussed:
+  - which mappings, and whether one is per drawable or per shape. A drawable holds many polygons
+    (every contour), each with its own bounds, so a fitted mapping is per-vertex texcoords built
+    with the mesh (`cvglStandardObject::update`), not a uniform;
+  - a circle object does not exist yet: a filled Lua shape, and textured lines, are still in
+    G2-tex's "Not in".
 - **User shader operations, ISF** (raised 2026-11-26 from the G3 goals; wanted by the user, not
   staged). A folder of fragment shaders loaded at boot, as `~preloadAllSynthDefs` loads `synths/`:
   one generic operation whose parameters come from each file's header (the file is the def, the
