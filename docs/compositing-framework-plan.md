@@ -126,7 +126,8 @@ CV:
   - *image*: RGBA.
 
   A field comes from the camera frame, a CV product, or a GL operation that writes a field.
-- **Target**: a render target that drawables are drawn into, premultiplied RGBA32F like stage 1's.
+- **Target**: a render target that drawables are drawn into, premultiplied RGBA32F like stage 1's
+  (RGBA16F from G3 item 8: only the accumulating loop pair needs 32F).
   A drawable names its target, which generalizes the `/<prefix>/feedback` on/off flag. `screen` is
   the implicit final destination. Called "layer" until 2026-11-26 (G2-tex item 11, which gave
   "layer" to the drawables that place a tex); sections written before keep the old word, meaning
@@ -137,7 +138,7 @@ CV:
     The loop's buffer pair belongs to the operation, so there can be several loops. The `pregain`
     mask gives a per-pixel feed-in, the `fb` mask a per-pixel `k` (G2-mask spec).
   - `lumakey(in, target, tol, fade, mix)`: writes a mask, 0 where `in`'s luma is near
-    `target` (G2-mask spec).
+    `target` (G2-mask spec; `target` renamed `luma`, G3 item 9).
   - `motion(field, tol, fade, mix)`: writes a mask, 0 where the field's speed is below `tol`
     (G2-mask spec).
   - `displace(target, field, amt)`: Benson's repos. The target is resampled at
@@ -146,7 +147,8 @@ CV:
   - `flow(a, b, radius, lambda)`: GPU normal flow (`ab.hsflow`) between two images; writes a
     vector field. It runs when its input changes (a new camera frame), not every render frame.
   - `mix(a, b, mask)`: a mask opening a view into another target. Swapping `a` and `b` gives the
-    inverse. GLSL's `mix`, per pixel (named `matte` before the rename).
+    inverse. GLSL's `mix`, per pixel (named `matte` before the rename). G3 item 7 makes the weight
+    an `amount` with an optional mask, for a dissolve.
 - Every operation names its own inputs. There is no global flow source and no global mask.
 - Datamosh, in these terms: a feedback loop that never fades (`fb` 1), with `pregain` 0 except
   for a moment to bring in a fresh image, and a `displace` by the live flow every frame. With
@@ -279,7 +281,8 @@ different scale (about 0.1 reproduces 2021).
 - An operation naming a missing field or target is a dangling connection: warn once, drop that
   connection, build the rest (`sc_lib.chain`'s rule).
 - **W's target shape** (decided 2026-11-24): like `lua-lib/lib/sc/patch.lua`, expressions build a
-  stage list, which becomes messages. Not built.
+  stage list, which becomes messages. Not built. G3's `/chain` string is the hand-written form of
+  that list, as `p:stages` builds `sc_lib.chain`'s (2026-11-26).
 - **Ordering.** A graph change is "create, then connect", in that order, in one bundle. `MapOSC` is
   an unordered map (the same address twice in one tick keeps the last), so it orders nothing
   itself. SC has the same problem and solves it: `core.lua`'s `prefix()` numbers each message
@@ -332,7 +335,10 @@ Each step is usable on its own.
   the shape drawables. In discussion: see G2-tex (in discussion). Specified 2026-11-26: see the
   G2-tex spec. Built 2026-11-26 (G2-tex as built).
 - **G3.** Named targets plus `mix`; drawables are routed by target name, replacing the on/off flag.
-  Shapes rendered into a tex are these targets. In discussion: see G3 (in discussion).
+  Shapes rendered into a tex are these targets. Targets and operations in one ordered list,
+  `/chain`; drawables routed by `/<prefix>/to`; the loop a stage shown by a layer. Agreed
+  2026-11-26: see G3 (in discussion), item 10. Spec next.
+- **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -2284,8 +2290,13 @@ Built to the spec, 2026-11-26. Where the code says more than the spec did, or de
 
 ## G3 (in discussion, 2026-11-26)
 
-Staging's G3: named targets plus `mix`; drawables routed by target name. **Nothing below is agreed.**
-Items 1 and 2 are next, together with the open point under Proposed model.
+Staging's G3: named targets plus `mix`; drawables routed by target name. **Agreed 2026-11-26:** the
+open point under Proposed model (one list), items 1 (`/chain`, free target names with a cap), 2
+(`/<prefix>/to`, a string of names), 3 (routing always honoured), 4 (listing is the loop's switch, a
+layer shows it), 5 (masks off the loop, `/lumakey/in` any tex placed by space), 6 (what runs), 7
+(`mix` as a stage, `/mix/amount` default 0), 8 (RGBA16F, cap 8), 9 (`/lumakey/luma`) and 10 (two
+stages, G3 and G3-mix), and item 1's dropdowns (a function). **Every item is agreed; next is the G3
+spec.**
 
 ### What the code says (read 2026-11-26)
 
@@ -2320,66 +2331,164 @@ others. Read against the model:
 
 Only drawables draw into targets. Operations (masks, the loop, `mix`) read texes and write their own
 tex. A tex reaches a target only through a drawable (a layer, a fill, the loop's drawable). Targets
-are drawn in a declared order; an operation runs once its inputs are made (G2-tex's two mask
-phases, generalized); a read of something not yet made is refused, as pass 1 refuses `lumakey`.
+and operations run in one declared order, `/chain` (item 1); a read of something not yet made is
+refused, as pass 1 refuses `lumakey`.
 
-**Open, raised by the goals, to settle with item 1:** user shader operations have no place in a
-fixed C++ table order (item 6), and W's patch style is one list of stages. So the order may be one
-list holding targets and operations alike (W's stage list, with `/targets` its first slice), rather
-than targets in a list and operations in a fixed table that W then replaces.
+**One list (agreed 2026-11-26).** User shader operations and W's runtime instances have no place in
+a fixed C++ table order: two instances of one shader, or one user shader reading another, can be
+ordered without a list only by sorting on what reads what, the second ordering model G2-combine
+rejected. So targets and operations are one list, W's stage list, with G3's `/chain` its
+hand-written first form. Unlike a `sc_lib.chain` `{ bus = }` entry, whose position does not matter
+(`docs/chain-to-plan.md`, because its writers are stages in the list), a target's writers are
+drawables outside the list, so a target entry stands for their drawing step and its position does.
 
 ### Open questions (recommendation first)
 
-1. **Which targets exist, and their order.** `/targets`, a string of names in drawing order,
-   `screen` implicit last, default `"input"` (today's behaviour). Targets have no parameters in G3,
-   so the registry need not know their names. A name removed from the list frees its target; a
-   reader of it warns. Cost: a cue listing `"shapes"` without `input` cuts the loop's input off
-   (warns). Example: `/targets "shapes input"`, `/contour/target shapes`, `/lumakey/in shapes` keys
-   the shapes alone while the frame still enters the loop ("erase where no shape is drawn", the
-   presence producer, with no new operation).
-   - Alternative: fixed slots `input`, `target_1`..`target_4`: known at boot, so parameters and a
-     GUI dropdown before W; numbered names, fixed order.
-   - Rejected in kind: targets made when first named, ordered by what reads what (a second ordering
-     model needing cycle detection; Decided against, G2-combine).
-2. **Routing a drawable.** `/<prefix>/target`, a string of target names, default `"screen"`;
-   `"input screen"` is today's 2. A name not in `/targets` is a dangling connection: warn once, not
-   drawn there. `/<prefix>/feedback` deleted, no shim. Cost: the GUI shows a text field.
-   - Alternative: a new string-list parameter kind (`/frame/target input screen`), new to MapOSC,
-     the GUI and Lua.
-   - Alternative: one target per drawable; "both" becomes a layer placing `camera`, costing one of
-     four layers.
-3. **Loop off.** Routing is honoured always: a drawable routed only into `input` is not seen while
-   the loop is off. Alternative: today's fallback to the screen, which does not generalize past
-   the loop's input.
-4. **The loop's input and output.** `/feedback/in` names a target (default `input`). The loop's
-   output is a tex `feedback` (screen space, premultiplied) that layers, fills and `mix` can read.
-   The `feedback` drawable stays (switch and placement), routed like any drawable; routed into its
-   own `in` it is refused (a cycle). Alternative: delete the drawable, make the switch a scene
-   parameter, place the output with a layer naming `feedback` (producer and consumer fully apart;
-   costs a layer and the default setup).
-5. **Masks off the loop.** Made whenever needed, loop on or off; `screen_to_cam` and flow computed
-   whenever wanted; `lumakey` gains `/lumakey/in` (a target, default `input`). This is G2-tex item
-   5's deferred alternative. Alternative: masks stay the loop's.
-6. **Order and refusal.** Operations in a fixed table order (CV masks, `lumakey`, `motion`,
-   `mask_combine`, `feedback`, `mix`); each runs right after the last target it reads, directly or
-   through its inputs, or before the first target if it reads none; table order within a slot. A
-   drawable in target T naming T, a later target, or an operation waiting on one draws nothing there
-   and warns once. A target or operation nothing reads is skipped (`neededMasks`' backward
-   marking). Alternative: every listed target drawn every frame. **Challenged** by the open point
-   under Proposed model (the fixed table).
-7. **`mix`.** One fixed instance (several are W): `/mix/a`, `/mix/b` any tex name, placed by space,
-   no data transparent; `/mix/mask`, `/mix/mask/invert` from the mask table; output tex `mix`,
-   screen space, premultiplied; GLSL's `mix` on four channels (Decided, 2026-11-24); a layer shows
-   it. To add (Goals): an amount, for a dissolve. Alternative: `mix` as a drawable blending into the
-   target it is routed to (one pass fewer, but GLSL's `mix` only when drawn first).
-8. **Target format.** RGBA16F like `input`, cleared every frame, window size, reallocated on resize
-   (about 66 MB each at 4K on Retina). Alternative: RGBA32F, as Model says; the loop's pair needs
-   32F because it accumulates, a target is redrawn every frame.
-9. **`/lumakey/target`** renamed `/lumakey/luma`, as it sits beside `/lumakey/in`. Alternative: keep.
-10. **Staging.** One stage, built in order: 1-3, 4, 5-6, 7. Alternative: two, `mix` second.
+1. **Which targets exist, and their order. Agreed (2026-11-26).** `/chain`, a string of names in
+   run order: targets, and the operations that can read a target (`lumakey`, `mask_combine`,
+   `feedback`, `mix`). `screen` is implicit and last. An entry reads only entries before it
+   (`sc_lib.chain`'s earlier-only rule). A source that can never read a target (camera and CV texes
+   with their mapping passes, `flow`, `motion`) is not listed, and is made at the start of the frame
+   when needed, as now. Listing gives a position; whether an entry runs is item 6. This replaces the
+   mask table's fixed order (G2-combine) and G2-tex's two mask phases, and it is the hand-written
+   form of what a W patch builds (`patch.lua`'s `p:stages` is `sc_lib.chain`'s stage list).
+   - Target names are free (`[a-z0-9_]`): made when listed, freed when removed, up to a cap (the
+     pool's size; the number goes with item 8). A target listed past the cap warns and is treated as
+     an unknown name. A reader naming an unlisted target warns once and has no data. Targets have no
+     parameters in G3, so the registry need not know their names.
+   - Default `"input lumakey mask_combine"`: today's order, with the loop off (item 4: listing
+     `feedback` turns it on). One change: `mask_combine` over `motion` and a CV mask is no longer
+     readable from a drawable in `input` (today it runs before pass 1 when it does not read
+     `lumakey`). Nothing does that today.
+   - Example: `/chain "shapes input lumakey feedback"`, `/contour/to shapes`, `/lumakey/in shapes`
+     keys the shapes alone while the frame still enters the loop ("erase where no shape is drawn",
+     the presence producer, with no new operation).
+   - Costs: a cue lists operations, not only targets; a fixed operation has one position; a
+     misordered list (`"lumakey input"`) warns and gives no data instead of being ordered for the cue.
+   - Dropdowns, agreed (2026-11-26): `choices` may be a function the GUI calls every draw, so the
+     targets `/chain` lists appear in every tex-name dropdown. Why: `Parameter::choices` is a fixed vector built with the registry
+     (`ParameterHelpers.hpp:125`), and a parameter with choices is drawn as a combo box only, with no
+     text entry (`cvglGUI.cpp:368-381`; it shows a current value outside its choices but cannot
+     select one). So a free target name cannot be picked in the GUI for any tex-name parameter
+     (`/layer/N/tex`, `/feedback/pregain/mask`, `/lumakey/in`, `/mix/a`); a cue or OSC can set it.
+     W wants the same for instance names.
+2. **Routing a drawable. Agreed (2026-11-26).** `/<prefix>/to`, a string of target names, default
+   `"screen"`; `"input screen"` is today's `feedback` 2. A drawable writes into targets, so this is
+   its `to` (`patch.lua`'s `sig:to(...)`, the stage list's `to`), and a list fans out. A name not in
+   `/chain` is a dangling connection: warn once, not drawn there. A drawable in target T reads only
+   texes made before T (today's pass-1 refusal of `lumakey` is one case). `/<prefix>/feedback`
+   deleted, no shim (2 cue lines, 9 test lines). Cost: the GUI shows a text field.
+3. **Loop off. Agreed (2026-11-26).** The loop off is `feedback` not listed, not a mode. Routing is
+   always honoured: a drawable routed only into targets nothing reads is not seen, and those targets
+   are skipped (item 6). It warns once (`frame: drawn only into input, which nothing reads`), as
+   SC's `validateReaders` warns for a destination nothing reads. `input` is an ordinary target name:
+   `/feedback/in`'s default and an entry of the default `/chain`.
+4. **The loop's input, switch and display. Agreed (2026-11-26).**
+   - `/feedback/in` names a target, default `input`; `feedback` is listed after it.
+   - The switch is listing `feedback` in `/chain`, as spawning a node: removed, its trails are
+     cleared and its buffer pair freed (today's clear on re-activation, `cvglScene.cpp:179`). A
+     stage with state runs every frame while listed, read or not (item 6). `/feedback/enable` is
+     deleted. Cost: switching the loop live means rewriting `/chain`.
+   - The `feedback` drawable is deleted. The loop's output is a tex `feedback` (screen space,
+     premultiplied), shown by a layer (`/layer/N/tex feedback`) like any stage's output, so every
+     `/feedback/` parameter is the stage's. Costs: one of four layers; a cue showing the loop sets a
+     layer; `/feedback/order` becomes that layer's order; `feedback-test.lua` and `test_gl_feedback`
+     migrate.
+   - Needed in G3 either way: a layer shows a colour tex as straight alpha (`fill.fs:27-28`), while
+     targets, `feedback` and `mix` are premultiplied. Being premultiplied becomes a property of a
+     tex, as its space is, and layers and fills un-premultiply such a tex (what `composite.fs` does
+     today).
+   - A layer showing `feedback` drawn into the loop's own `in` reads a tex made after that target:
+     refused by item 2's rule, with no special case.
+5. **Masks off the loop. Agreed (2026-11-26).** Masks are made whenever needed, loop listed or not;
+   `screen_to_cam` and flow are computed whenever wanted (G2-tex item 5's deferred alternative).
+   `lumakey` gains `/lumakey/in`, default `input`: any tex, placed by its space. Placed by space: a
+   stage computing a screen pixel reads a screen-space tex (a target, `feedback`, `mix`, a GL mask)
+   at that pixel, and a camera-space tex (`camera`, `camera_<n>`, a CV tex) at the camera-image point
+   the `frame` drawable puts on that pixel (the Frame quad's mapping, `screen_to_cam`; see Spaces),
+   with no data outside the camera image. Layers already do this (G2-tex), and `cvmask.fs` does it
+   for CV masks. So `/lumakey/in camera` keys the frame where it is drawn, the letterbox bars being
+   no data, with no target in between. Cost: `lumakey.fs` gains the camera-space mapping.
+6. **What runs. Agreed (2026-11-26, with item 4).** Order and refusal are items 1 and 2 (the fixed
+   table order first proposed here is Decided against). A stage with state (the loop; later a user
+   shader with persistent buffers) runs every frame while listed. A target or a stage without state
+   (`lumakey`, `mask_combine`, `mix`) nothing reads is skipped, since skipping it changes nothing
+   (`neededMasks`' backward marking, one pass back over `/chain`); so are unlisted sources nothing
+   reads.
+7. **`mix`. Agreed (2026-11-26).** One fixed instance (several are W), a stage without state:
+   listed in `/chain`, skipped when nothing reads it.
+   - `/mix/a`, `/mix/b`: any tex name, placed by space (item 5); no data is transparent; a tex with
+     straight alpha is premultiplied on read (item 4's property).
+   - The weight: `/mix/amount`, 0..1, default 0 (shows `a`, so a crossfade ramps up from the
+     default), times an optional mask, `/mix/amount/mask` and `/mix/amount/invert`: the shape of the
+     loop's gains (`/feedback/pregain` with `/pregain/mask` and `/pregain/invert`, no mask read as
+     1). A dissolve ramps `amount` with no mask; a wipe is a mask (a Lua shape drawn into a target,
+     keyed by `lumakey`) at `amount` 1; a wipe that also fades in uses both.
+   - Output: tex `mix`, screen space, premultiplied, shown by a layer. GLSL's `mix(a, b, t)` on all
+     four channels (Decided, 2026-11-24), the right blend for premultiplied colour.
+8. **Target format. Agreed (2026-11-26).** RGBA16F like `input`, cleared to transparent every frame,
+   window size, reallocated on resize; made when listed, freed when removed. Cap 8 targets (item 1),
+   a guard rather than memory set aside: about 16 MB each at 1080p, 66 MB at 4K on Retina
+   (arithmetic, not measured). Only the loop's pair needs RGBA32F, because it accumulates.
+9. **`/lumakey/target` renamed `/lumakey/luma`. Agreed (2026-11-26).** "Target" now means a render
+   target, and `/lumakey/in` beside it names one. Uses: `feedback-test.lua:26`, tests.
+10. **Staging. Agreed (2026-11-26): two stages.** The list rewrites `render()`'s fixed passes, which
+    makes G3 larger than any stage so far.
+    - **G3:** items 1-6, 8, 9 and the dropdowns: `/chain`, targets, `/<prefix>/to`, the loop as a
+      stage shown by a layer, premultiplied texes un-premultiplied by layers and fills, masks off
+      the loop, `/lumakey/in`. Usable alone: shapes keyed into the loop, the loop fed from any target.
+    - **G3-mix:** item 7, on top (as G2-combine followed G2-mask).
 
 Not in G3: several loops or `mix`es, runtime instances, per-target parameters, readback, user
-shader operations.
+shader operations; a fit per camera (camera texes stay stretched to the first camera's rect, G2-tex
+item 10, so a dissolve between cameras of different aspect stretches one; "Several video sources").
+
+### Decided against (G3)
+
+- Targets in a list and operations in a fixed table, each operation placed right after the last
+  target it reads (item 6 as first proposed): user shader operations and W instances have no table
+  position, and placing them without a list means sorting by what reads what. (2026-11-26)
+- Names for the list: `/passes`; `/stages` (names the entries, and "stage" is also a CV analysis
+  stage, whose list may want its own address); `/gl/chain` (the only GL parameter with a prefix);
+  `/targets` (it holds operations too); `/order` (`/<prefix>/order` is the drawing order inside a
+  target). (2026-11-26)
+- Fixed target slots `target_1`..`target_4`: they name the pool slot, which W hides (a chain never
+  names a bus number), so every cue would change again at W. What they bought was dropdowns, which
+  item 1's open point addresses. (2026-11-26)
+- Routing as a new string-list parameter kind: new to MapOSC, the registry, the GUI and the Lua
+  annotations, for only not splitting a string. One target per drawable: no fan-out, which `to` has,
+  and "both" costs one of four layers. The `/chain` string naming each target's drawables
+  (`"shapes(contour hull) input(frame)"`): a grammar inside the string, routing no longer shown on
+  the drawable, and the reader-declares shape the SC chain refused (`inputs`/`from` throw).
+  `/<prefix>/target` as the name: `to` is `patch.lua`'s and the stage list's word. (2026-11-26)
+- The loop running only while something reads it: the trails' lifetime would follow the display
+  (hiding its only reader clears them, as today, where one drawable is display and switch), and a
+  loop feeding only `mix` would start and stop with `mix`'s readers. `/feedback/enable` kept as a
+  run switch beside listing: two switches for one thing. Every listed entry running every frame:
+  an unread target or stage without state would cost a pass and change nothing (the default `/chain`
+  lists `lumakey` and `mask_combine`). (item 4, 2026-11-26)
+- The `feedback` drawable kept to display the loop: `/feedback/` would hold a stage and a drawable,
+  with `enable` no longer stopping the loop, and the loop would be the one stage with its own
+  drawable. (item 4, 2026-11-26)
+- With the loop off, a drawable whose targets nothing reads falling back to the screen (today's
+  rule): no right fallback for a drawable in `shapes`, and it hides a routing mistake. (item 3,
+  2026-11-26)
+- Masks staying the loop's: there is no loop mode left to tie them to. `/lumakey/in` naming targets
+  only: keying the camera would cost a target and a full-screen draw, and stage inputs would have
+  two placement rules. (item 5, 2026-11-26)
+- `mix` as a drawable blending into the target it is routed to: one pass fewer, but it equals GLSL's
+  `mix` only when drawn first into a cleared target, and it would be the one producer that is not a
+  stage making a tex. `/mix/amount` defaulting to 1 (a mask alone a wipe, as `pregain`). The name
+  `/mix/mask`: the weight is a gain with an optional mask, as the loop's are. (item 7, 2026-11-26)
+- Dropdowns as an editable combo (choices plus a text field), or left as they are (targets set
+  only from cues and OSC until W): the function lists exactly what exists, and W needs it for
+  instance names. (item 1, 2026-11-26)
+- RGBA32F targets (as Model said): only the accumulating loop pair needs it; it doubles memory and
+  bandwidth for a target redrawn every frame. A cap of 4. (item 8, 2026-11-26)
+- Keeping `/lumakey/target`: it would read as a target name beside `/lumakey/in`. (item 9,
+  2026-11-26)
+- G3 as one stage: the `render()` rewrite and `mix` in one spec, where `mix` is additive and G3
+  alone is usable. (item 10, 2026-11-26)
 
 ## To explore later
 
