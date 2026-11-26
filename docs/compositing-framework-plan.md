@@ -1,4 +1,4 @@
-# Compositing framework (fields, layers, operations; analysis stages) — plan
+# Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **design draft, in discussion** (2026-11-23). G1 landed 2026-11-23; G2-mask specced
 2026-11-24, not built; the rest is design. Replaces stage 2 (flow smear) of
@@ -8,13 +8,13 @@ Status: **design draft, in discussion** (2026-11-23). G1 landed 2026-11-23; G2-m
 
 A framework for many pieces, not one effect:
 - Optical flow pushing material around: Andrew Benson's `ab.hsflow`/`ab.repos`, datamosh.
-- Analysis masks opening views into another layer, and the inverse.
+- Analysis masks opening views into another target, and the inverse.
 - Several analyses of one frame, merged into one result or side by side.
 
 ## Decided (in discussion, 2026-11-23)
 
 - Design the whole framework before building stage 2, so stage 2's interfaces are the framework's.
-- All flow sources are wanted: GPU normal flow on camera-frame pairs, on loop layers, and the CPU
+- All flow sources are wanted: GPU normal flow on camera-frame pairs, on loop targets, and the CPU
   DIS field from `ProcessorDenseFlow`.
 - **Staleness (decision 3):** a vector field reads zero once it is older than one fixed timeout,
   **1 s**, whatever its source's rate. Not 0.25 s: the processor runs inside the camera submit lock,
@@ -70,8 +70,8 @@ A framework for many pieces, not one effect:
 - **W's target shape is `lua-lib/lib/sc/patch.lua`'s:** expressions build a stage list, which
   becomes messages. An ordered "create, then connect" in one bundle is possible, as SC does it
   (Wiring, below).
-- **The layer-blend operation is `mix(a, b, mask)`**: it is GLSL's `mix`, per pixel, on all four
-  premultiplied channels; the operation is the routing (which layers, which mask, where to).
+- **The target-blend operation is `mix(a, b, mask)`**: it is GLSL's `mix`, per pixel, on all four
+  premultiplied channels; the operation is the routing (which targets, which mask, where to).
   `lumakey`'s `mix` parameter is no clash: parameter names belong to each operation.
 - **GL operations read as SynthDefs** (Model, below): shader program = def, pass instance = node,
   texture = bus.
@@ -118,7 +118,7 @@ CV:
 
 ## Model
 
-### GL: fields, layers, operations
+### GL: fields, targets, operations
 
 - **Field**: a texture that operations read and nothing draws. Three kinds:
   - *mask*: 1 channel, 0..1;
@@ -126,24 +126,26 @@ CV:
   - *image*: RGBA.
 
   A field comes from the camera frame, a CV product, or a GL operation that writes a field.
-- **Layer**: a render target that drawables are drawn into, premultiplied RGBA32F like stage 1's.
-  A drawable names its layer, which generalizes the `/<prefix>/feedback` on/off flag. `screen` is
-  the implicit final destination.
-- **Operation**: a fullscreen pass that reads fields and layers and writes a layer or a field.
+- **Target**: a render target that drawables are drawn into, premultiplied RGBA32F like stage 1's.
+  A drawable names its target, which generalizes the `/<prefix>/feedback` on/off flag. `screen` is
+  the implicit final destination. Called "layer" until 2026-11-26 (G2-tex item 11, which gave
+  "layer" to the drawables that place a tex); sections written before keep the old word, meaning
+  the loop's input (`input()` in code from G2-tex) or a G3 target.
+- **Operation**: a fullscreen pass that reads fields and targets and writes a target or a field.
   The first set:
-  - `feedback(layer, pregain, fb, decay)`, each gain with an optional mask (absent = 1): stage 1.
+  - `feedback(in, pregain, fb, decay)`, each gain with an optional mask (absent = 1): stage 1.
     The loop's buffer pair belongs to the operation, so there can be several loops. The `pregain`
     mask gives a per-pixel feed-in, the `fb` mask a per-pixel `k` (G2-mask spec).
-  - `lumakey(layer, target, tol, fade, mix)`: writes a mask, 0 where the layer's luma is near
+  - `lumakey(in, target, tol, fade, mix)`: writes a mask, 0 where `in`'s luma is near
     `target` (G2-mask spec).
   - `motion(field, tol, fade, mix)`: writes a mask, 0 where the field's speed is below `tol`
     (G2-mask spec).
   - `displace(target, field, amt)`: Benson's repos. The target is resampled at
     `x - amt * v * dt`. Applied to a feedback operation's previous buffer, this gives smear and
-    datamosh; it can also be applied to any layer.
+    datamosh; it can also be applied to any target.
   - `flow(a, b, radius, lambda)`: GPU normal flow (`ab.hsflow`) between two images; writes a
     vector field. It runs when its input changes (a new camera frame), not every render frame.
-  - `mix(a, b, mask)`: a mask opening a view into another layer. Swapping `a` and `b` gives the
+  - `mix(a, b, mask)`: a mask opening a view into another target. Swapping `a` and `b` gives the
     inverse. GLSL's `mix`, per pixel (named `matte` before the rename).
 - Every operation names its own inputs. There is no global flow source and no global mask.
 - Datamosh, in these terms: a feedback loop that never fades (`fb` 1), with `pregain` 0 except
@@ -224,18 +226,18 @@ inside. It is open whether to build it as a step on the way (decision 5).
 
 ### Spaces
 
-- CV products are in camera-image space at analysis resolution; layers are in screen space.
+- CV products are in camera-image space at analysis resolution; targets are in screen space.
 - A camera-space field is sampled through the `Frame` quad's mapping (letterbox plus the Y flip),
   held in one uniform, so an analysis lines up with the frame wherever the frame is drawn. Vector
   components are rescaled and y-negated in the same step.
 - GPU `flow` on camera frames runs in camera space too, at a reduced resolution. That makes it
   a `displace` input in the same space as DIS (with the `amt` scale caveat under Timing).
-- Flow on layers (loop content) is in screen space and needs no mapping.
+- Flow on targets (loop content) is in screen space and needs no mapping.
 
 ### Timing of vector fields
 
 Every vector field is a **rate per second**, in its own space's texcoords (camera space for camera
-flow and DIS, screen-layer space for flow on layers). `displace` maps it to screen-layer texcoords
+flow and DIS, screen space for flow on targets). `displace` maps it to screen texcoords
 (y up) and applies `amt * v * dt` every render frame, where `dt` is stage 1's render frame time.
 DIS and normal flow are true velocities, so `amt` 1 means "content follows the measured motion".
 The hsflow method is an edge signal per second, not a displacement, so its useful `amt` is on a
@@ -245,7 +247,7 @@ different scale (about 0.1 reproduces 2021).
 |---|---|
 | DIS | the time between the two analyzed frames (`frame_time` difference; it varies, because frames drop) |
 | GPU flow on camera frames | the time between the two camera frames. The GL side has to learn when a new frame arrived; it is not told today. |
-| GPU flow on layers | the render `dt` |
+| GPU flow on targets | the render `dt` |
 
 - A field is held until it is replaced. Motion then stays smooth at render rate between updates,
   at any frame rate. `amt` is a plain gain; nothing like `computeK` is needed.
@@ -273,8 +275,8 @@ different scale (about 0.1 reproduces 2021).
 
 - Proposal: both graphs are data. Lua tables are set from a cue's `init` and applied whole at a
   frame boundary, like pending CV settings today. `config.json` may hold a default.
-- Names are `[a-z0-9_]`, because they become OSC addresses (`/layer/<name>/...`).
-- An operation naming a missing field or layer is a dangling connection: warn once, drop that
+- Names are `[a-z0-9_]`, because they become OSC addresses (`/target/<name>/...`).
+- An operation naming a missing field or target is a dangling connection: warn once, drop that
   connection, build the rest (`sc_lib.chain`'s rule).
 - **W's target shape** (decided 2026-11-24): like `lua-lib/lib/sc/patch.lua`, expressions build a
   stage list, which becomes messages. Not built.
@@ -292,7 +294,7 @@ What W has to live with (read 2026-11-24):
   `setMainParams`, then `routeCueOutput`: `/sc/` to scsynth, `/<destination>/` over UDP, anything
   else dropped with a warning).
 - The registry is built once, before the UDP reader starts, and read-only after: no address can be
-  named at runtime. So `/layer/<name>/...` needs fixed named slots, or the name as an argument;
+  named at runtime. So `/target/<name>/...` needs fixed named slots, or the name as an argument;
   the SynthDef reading (Model) points to the argument.
 - Setters run on any thread (analysis worker, UDP, MIDI, timer, key, ImGui). A string or a
   structure handed to the GL thread goes through a lock, as Lua geometry does
@@ -324,12 +326,13 @@ Each step is usable on its own.
   Specified 2026-11-25: see the G2 spec. Built 2026-11-25 (G2 as built).
 - **G2-tex** (name provisional; added 2026-11-25 from the C1 discussion, item 5). Every tex in one
   lookup: GL masks and camera texes join C1's CV texes. A consumer places a tex by its space
-  (camera or screen), so a cvimage layer can show a GL mask. Camera texes: `processFrame` keeps every
+  (camera or screen), so a `/layer/N/` drawable can show a GL mask. Camera texes: `processFrame` keeps every
   wanted camera's latest frame, uploaded as a tex; a crossfade is a `mix` of two (what the legacy
   Animism app's `/overlap/cameras` did on the CPU). Shapes filled with a tex, a shader option on
-  the shape drawables.
-- **G3.** Named layers plus `mix`; drawables are routed by layer name, replacing the on/off flag.
-  Shapes rendered into a tex are these layers.
+  the shape drawables. In discussion: see G2-tex (in discussion). Specified 2026-11-26: see the
+  G2-tex spec.
+- **G3.** Named targets plus `mix`; drawables are routed by target name, replacing the on/off flag.
+  Shapes rendered into a tex are these targets.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -1860,6 +1863,389 @@ Built to the spec, 2026-11-25. Where the code says more than the spec did:
   the other three 0/1, so neither axis is flipped.
 - `test_gl_cvimage`'s `draw` takes an optional transform (test 18's half-width and zero scale).
 - The manual check (G2 spec, Tests, last paragraph) was done 2026-11-26 on a live camera: works.
+
+## G2-tex (in discussion, 2026-11-26)
+
+Staging's G2-tex: every tex in one lookup (GL masks and camera texes join CV texes), placed by its
+space; camera texes for every wanted camera; shapes filled with a tex.
+
+### What the code says (read 2026-11-26)
+
+- Three kinds of named texture, in three places:
+  - CV texes: `m_cv_texes` (names without `cv_`), a `cvglTexture` each, 1 or 3 channels, camera
+    space, uploaded once per new set. What enabled cvimage layers name goes back to CV as the
+    wanted set (`wantedCvTexes` -> `setWantedTexes`), plus needed CV masks.
+  - GL masks: `m_masks`, in table order (`cv_<name>` first, then `lumakey`, `motion`,
+    `mask_combine`), `GL_RG8` (value, coverage), the loop layer's size, screen space. Made only
+    while the loop is active, after pass 1 (the layer) and before pass 2, and only when needed
+    (`neededMasks`: named by `pregain`/`fb`, or by a needed `mask_combine`).
+  - The camera frame: the `frame` drawable's own `texture`, from the `/use/camera` camera's display
+    frame, uploaded on every render frame while `/video/enable` is on (`uploadFrameTextures`), not
+    only on a new frame.
+- Consumers by name: the four cvimage layers (`/cvimage/N/tex`, CV texes only, drawn through
+  `transform`) and the mask readers (`/feedback/pregain/mask`, `/feedback/fb/mask`,
+  `/mask_combine/a|b`, mask table only).
+- A drawable routed into the loop (`/<prefix>/feedback` 1 or 2) draws in pass 1, before any mask
+  is made this frame; `lumakey` reads that layer.
+- The loop's targets are the window framebuffer's size (`cvglFeedbackTargets::prepare`), so a
+  screen position is `gl_FragCoord.xy / size` in the layer pass and the screen pass alike.
+- Shapes: polygon meshes (`contour`, `hull/filled`) carry texcoords `(x / w, y / h)` of the
+  analysed frame, row 0 at the top: the `frame` quad's texcoords, so a camera-space tex sampled
+  there lines up with the picture. Both use the `solid` shader. Lines (`hull`, `minrect`, Lua
+  shapes and beziers, defects) have per-segment texcoords; there is no filled Lua shape.
+- `textured_contour`: registered with the `screen` shader (the frame's) at order 7, but nothing
+  fills its mesh or its texture outside the tests. A placeholder for a contour filled with the
+  frame.
+- Cameras: each configured camera runs its own thread and calls `processFrame(frame, id)`; every
+  frame but the `/use/camera` camera's is dropped at the top. The display frame is the camera's
+  frame as delivered (CV resizes its own copy; flips are in `transform`). `transform` is a scale
+  only, its aspect taken from the first camera found. Cameras exist before the scene's parameters
+  are collected, so their count is known when the `Choice` lists are built.
+
+### Open questions (recommendation first)
+
+1. **One stage.** Built in this order: the lookup and placement by space (2-6), shape fills (7-8),
+   the `camera` tex (9), other cameras (10). Other cameras can be tested without hardware: two
+   video files in a config are two cameras. Alternative: other cameras as a stage of their own,
+   since they are the only part touching the camera threads.
+2. **Names.** One name, one image; the consumer picks the representation.
+   - `cv_<name>`: drawn, the CV tex in camera space; as a mask, G2's mapped `cv_<name>`.
+   - `lumakey`, `motion`, `mask_combine`: the GL masks, screen space.
+   - `camera`: the `/use/camera` camera, what `frame` shows; like `cv_`, "the active one".
+     `camera_<n>`: camera n, numbered as `/use/camera` numbers them (config index, from 0).
+   - `cv_` and `camera` reserved as prefixes for GL producers (a rule for W).
+   - The mask readers still take mask-table names only: a camera or CV image read as a mask is the
+     key op G2 deferred ("Not in G2").
+3. **Placement by space, in the shader.** Camera space: the drawable's texcoords, through
+   `transform` (today's path). Screen space: `gl_FragCoord.xy / size`. One shader per consumer
+   with a `space` uniform; no second quad. So a cvimage layer shows a GL mask only inside the
+   picture's rect, since its quad is the frame's. Alternative: an untransformed full-screen quad for
+   screen texes, which also shows what lies under the letterbox bars (`lumakey` has values there;
+   CV masks and `motion` are no data there).
+4. **How a GL mask draws.** R as a mono tex (`color`, `invert`), alpha multiplied by G
+   (coverage), so no data is transparent. Alternative: R alone, which shows no data as whatever
+   the target stores there (0 where cleared, 1 outside the picture for a CV mask).
+5. **Masks stay the loop's.** A cvimage layer or a fill naming a GL mask makes it needed, as
+   `pregain`/`fb` do. With the loop off it draws nothing, silently (the name is known).
+   Alternative: masks with targets of their own, independent of the loop (flow wanted whenever
+   `motion` is needed; `lumakey` then needs a layer to read that is not the loop's): G3's layers.
+6. **A GL mask is drawn in the screen pass only.** In the layer pass a consumer naming one draws
+   nothing and warns once: the mask is made after that pass, and `lumakey` reads that pass's
+   output, so drawing it there is a cycle, the earlier-only rule applied to drawables. A
+   `feedback` 2 (both) drawable shows it on screen only. Alternative: the previous frame's mask in
+   the layer pass (the target still holds it), a one-frame-late feedback through `lumakey`, written
+   by accident rather than chosen. CV and camera texes are uploaded before rendering, so they
+   draw in either pass.
+   - **Agreed (2026-11-26), replacing the recommendation above**, which was
+     broader than the cycle. Only `lumakey` reads the layer; `motion` reads the flow field (made
+     before pass 1), `mask_combine` reads earlier masks, and a drawn `cv_<name>` is the CV tex
+     (item 2), not a mask. Proposed: the needed masks run in two phases, each in table order:
+     those that do not read the layer, even through a `mask_combine` input, before pass 1; those
+     that do (`lumakey`, a `mask_combine` fed by it), after. Valid because a mask depends only on
+     earlier ones, so none in the first phase depends on one in the second. Then only a
+     layer-reading mask is refused in the layer pass, which lets `motion` be drawn into the loop
+     with this frame's value (a motion history in the trails). Cost: each producer declares
+     whether it reads the layer.
+7. **Shape fills: `contour` and `hull/filled`.** `/contour/tex`, `/hull/filled/tex`: a `Choice`
+   over the same names as the cvimage layers, default `""` = the solid colour as today. With a tex
+   it samples as `cvimage.fs` does (mono in `color`; colour in its own colours with `color`'s
+   alpha; coverage as 4 for a mask); a named tex with no data draws nothing. Lines are not filled
+   (per-segment texcoords), and a filled Lua shape is a new drawable, not in G2-tex.
+8. **Delete `textured_contour`**: `/contour/tex camera` is what it was for. Cost: three tests in
+   `test_main.cpp` that use it as a spare drawable switch to another.
+9. **`camera` owns its texture.** It moves from the `frame` drawable into the lookup; `frame` reads
+   it as `external_texture`. Uploaded once per new frame (today every render frame), and whenever
+   something names it, not only while `/video/enable` is on.
+10. **Other cameras.**
+    - `processFrame`: a camera other than `/use/camera` whose tex is wanted keeps its latest frame
+      in a slot of its own (a lock and a frame count); the GL thread uploads a slot whose count
+      changed. The wanted set is made on the GL thread, beside `wantedCvTexes`.
+    - Placed in camera space through the one `transform`, so a camera whose aspect differs from
+      the first one's is stretched to its rect. Recommended: accept that in G2-tex; a fit per
+      source is "Several video sources" (To explore later). Alternative: each camera tex
+      letterboxed inside the rect by its own aspect.
+    - A crossfade needs no `mix`: `frame` shows `/use/camera`, and a cvimage layer above it showing
+      `camera_1` at `color` alpha a is `addWeighted(cam0, 1 - a, cam1, a)`, which is the legacy
+      `/overlap/cameras`. `mix(a, b, mask)` stays G3's. (Corrects Staging's "a crossfade is a `mix`
+      of two".)
+    - Assumed, to check in the spec: each provider (DeckLink, webcam, video player) hands
+      `processFrame` a new buffer every frame. The active camera's frame is already kept without a
+      copy (`m_frame_back`), so the code assumes this today.
+    - Not: analysing another camera, or flow on one (Staging's "Later").
+11. **The layers' name.** They now show GL masks and cameras, and `cvimage` says CV. Rejected for
+    C1: `overlay`, `/cv/N`, `/view/N`, `/cvtex/N` (Decided against (C1)). Options: keep `cvimage`,
+    or `/image/N/` ("they show an image, not shapes found in it", without the CV). Cost of a
+    rename: 14 uses in 7 cue files (`proj/basic-test`, `proj/apo-basic-send`), `test_main.cpp`,
+    `test_cues_basic.lua`, `fixtures/cue_1.lua`, migrated in one pass.
+    - **Proposed by the user (2026-11-26): `tex_layer`** (`/tex_layer/N/`), not yet settled. Two
+      costs raised: G3 uses "layer" for a render target that drawables are drawn into, so G3 would
+      have a `tex_layer` drawable routed into a layer; and `/tex_layer/1/tex` repeats "tex", the
+      reason `/cvtex/N` was turned down.
+    - **The user's answer (2026-11-26):** after G3 a render target is a tex too (Staging's G3:
+      "shapes rendered into a tex are these layers"). So a `tex_layer` can show a G3 layer, and the
+      two uses of "layer" are related rather than in conflict: a G3 layer is a target, a
+      `tex_layer` is a drawable placing a tex (a G3 layer among them) into one. Open: the stutter.
+
+    - **Agreed (2026-11-26): `/layer/N/`** (`/layer/1/tex camera_1`), and "target" for G3's render
+      targets (Model, Staging, Wiring reworded: `/target/<name>/...`), so "layer" names one thing.
+      The loop's input target, `cvglFeedbackTargets::layer()`, is renamed `input()` in G2-tex.
+      Noted, not decided: `/lumakey/target` (the luma keyed out) also uses the word.
+
+**Agreed (2026-11-26):** 1-11 as recommended (6 as refined, 11 as above), with the alternatives as
+offered in the conversation.
+
+## G2-tex spec
+
+From G2-tex (in discussion), items 1-11 as agreed 2026-11-26, and Decided A and B (raised while
+writing it, agreed the same day).
+
+### What it does
+
+- The drawing consumers name any tex: the four layers (`/layer/N/tex`, were `/cvimage/N/tex`) and
+  two shape fills (`/contour/tex`, `/hull/filled/tex`, new). A tex is a CV tex, a GL mask or a
+  camera frame, and each is placed by its space in the shader.
+- GL masks a drawing consumer names are made, in two phases around the loop's input pass, so only
+  a mask that reads that pass is refused there.
+- Camera texes: `camera`, the analysed frame (what `frame` shows), now owned by the lookup and
+  uploaded once per new frame; `camera_<n>`, camera n's newest frame, for any camera.
+- Renames and deletions: `cvimage` -> `layer`, `CvImageShaderSpec` -> `FillShaderSpec`,
+  `cvglFeedbackTargets::layer()` -> `input()`; `textured_contour`, `cvglScene::setTexture` and
+  `uploadFrameTextures` deleted.
+
+### Names
+
+Resolved on the GL thread, for a drawing consumer:
+
+| name | tex | space | channels |
+|---|---|---|---|
+| `""` | none named | | layer: draws nothing; fill: its solid colour |
+| `cv_<name>`, a known CV name | the CV tex (`m_cv_texes`) | camera | 1 or 3; 0 when absent from the set |
+| `lumakey`, `motion`, `mask_combine` (each `m_masks` entry whose `shader` is not `cvmask`) | its target | screen | 2 when made this frame, else 0 |
+| `camera` | the analysed frame | camera | 3 (1 for a grey frame); 0 before the first |
+| `camera_<n>`, 0 <= n < the camera count | camera n's newest frame | camera | 3 (1); 0 while not wanted or before a frame |
+| anything else | unknown | | draws nothing; warns once per address and name |
+
+- Channels 0 draws nothing, silently: a known name may be empty (C1 item 6's rule).
+- Names match the known list exactly; nothing is parsed (`camera_01`, `camera_-1` are unknown).
+- The unknown-name warning lists the known names, through `m_mask_warned`, in G2's format.
+- The mask readers (`/feedback/pregain/mask`, `/feedback/fb/mask`, `/mask_combine/a|b`) are
+  unchanged: mask-table names only.
+- `cv_` and `camera` are reserved prefixes for GL producer names (a rule for W; none clashes).
+- The choices of `/layer/N/tex`, `/contour/tex` and `/hull/filled/tex`, in this order: `""`,
+  `cv_` + each known CV name, the GL producers in table order, `camera`, `camera_0` ..
+  `camera_<count - 1>`. Like every name parameter here, the `Choice` does not refuse other strings.
+- The camera count is the number of configured cameras (`m_camera_providers.size()`, the range of
+  `/use/camera`), including one that failed to open: its `camera_<n>` is known and never has data.
+
+### The fill shader (`fill.fs`, `FillShaderSpec`, `"fill"`)
+
+Replaces `cvimage.fs` and `CvImageShaderSpec` (a new shader file: re-run `cmake -B build`). Vertex
+shader `basic_vertex.vs` as now. Used by `layer_1`..`layer_4`, `contour` and `hull/filled` (these
+two move off `solid`; `solid` stays for the defects).
+
+```glsl
+uniform sampler2D fill_tex;   // unit 0
+uniform vec4  fill_color;
+uniform float fill_invert;    // mono and mask only
+uniform int   fill_channels;  // -1 solid colour, 0 nothing, 1 mono, 2 mask (R value, G coverage), 3 colour
+uniform int   fill_space;     // 0 camera (the mesh's texcoords), 1 screen
+uniform vec2  fill_screen_size; // the bound framebuffer's size in pixels; read when fill_space is 1
+
+if (fill_channels == -1) { FragColor = fill_color; return; }
+if (fill_channels == 0) discard;
+vec2 uv = fill_space == 1 ? gl_FragCoord.xy / fill_screen_size : Texcoord;
+vec4 t = texture(fill_tex, uv);
+if (fill_channels == 3) { FragColor = vec4(t.rgb, fill_color.a); return; }
+float a = fill_color.a * abs(fill_invert - t.r);
+if (fill_channels == 2) a *= t.g;          // no data is transparent
+FragColor = vec4(fill_color.rgb, a);
+```
+
+- Attributes: `color`, `invert` (parameters, as `cvimage`'s: so `contour` and `hull/filled` gain
+  `/contour/invert`, `/hull/filled/invert`); `channels`, `space`, `screen_size` (set by the scene).
+- Camera space needs no mapping: the layers' quad has the `frame` quad's texcoords, and the
+  polygon meshes carry `(x / w, y / h)` of the analysed frame, row 0 at the top, which is where a
+  camera-space tex's row 0 is (read 2026-11-26, `cvglStandardObject::update`).
+- Screen space: the loop's targets are `glfwGetFramebufferSize`'s size, and both passes set the
+  viewport to the bound target's full size (`cvglFramebuffer::bind`, `bindScreen`), so
+  `gl_FragCoord.xy / size` is the mask target's texcoord in either pass. `screen_size` is
+  `targets->input()`'s size. Screen texes have data only while the loop is active, so the inactive
+  path never samples one.
+- A fill with nothing to sample (channels -1 or 0) binds `m_absent_mask`'s texture as its
+  `external_texture`: the driver checks every sampler a program declares, and `hull/filled` draws
+  every frame by default (the feedback pass's unit-2 note).
+
+### Masks: needed, and two phases
+
+- `MaskProducer` gains `bool reads_input` (true for `lumakey` only, set where the producers are
+  pushed in `init`) and `bool made` (this frame).
+- `readsInput(i, names)`: `m_masks[i].reads_input`, or `m_masks[i]` is `mask_combine` and an input
+  names an earlier entry j with `readsInput(j, names)`.
+- `neededMasks(names)` adds, to `pregain`'s and `fb`'s: each GL producer named by an enabled
+  drawing consumer, unless that consumer draws only into the loop (`feedback` 1) and the producer
+  reads the input (it would draw nothing). Then `mask_combine`'s inputs, as now.
+  `flowWanted` and `wantedCvTexes` read it, so `motion` on a layer turns flow on, as on `fb`.
+- `made` is cleared at the start of every `render`, whichever branch follows: otherwise a mask made
+  while the loop was on would still read as made in the inactive draw. Render, loop active, after
+  the flow pass: run the needed masks that do not read the input, in table order; pass 1; run the needed masks that do, in table order; pass 2;
+  pass 3. Valid because a mask depends only on earlier ones, so none in the first phase depends on
+  one in the second. `runMaskPass` sets `made` (also when it only clears to no data).
+- Loop inactive: no mask is made, and a consumer naming one draws nothing, silently.
+
+### The consumers, per pass
+
+Before pass 1, before pass 3, and before the inactive draw, the scene resolves each drawing
+consumer (layers 1-4, `contour`, `hull/filled`) into its attributes and `external_texture`, by the
+table under Names. In pass 1 a GL producer that reads the input resolves to channels 0, with one
+warning per address and name (`/layer/2/tex: 'lumakey' reads the loop's input, which this
+drawable draws into; drawing nothing there`). A `feedback` 2 consumer shows it in pass 3 only.
+
+`wantedCvTexes()` adds the known CV names that enabled fills name.
+
+### Names under one lock
+
+`MaskNames` becomes `Names`: `pregain`, `fb`, `combine_a`, `combine_b`, `layer[4]` (default
+`cv_display`, `""`, `""`, `""`), `contour`, `hull_filled` (default `""`). Written by their
+parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied once per use by
+`names()`. `m_cvimage_tex`, `m_cvimage_lock` and `resolveCvTex` are deleted: one lock, so
+`wantedCvTexes`'s note about never holding two goes.
+
+### Cameras: scene side (`cvglScene`)
+
+- `void setCameraCount(int n)`: after `init`, before `getParameters` (beside `setCvTexNames`).
+  Makes the slots and adds the names to the choices.
+- `void setDisplayFrame(const cv::Mat &)`, `void setCameraFrame(int id, const cv::Mat &)` (GL
+  thread): upload into the `camera` slot or camera `id`'s, as `setCvTexes` uploads (alignment 1;
+  3 channels `setTexture`, 1 `setTextureBW`, any other count or an empty Mat no data).
+- `std::set<int> wantedCameras() const`: the ids enabled drawing consumers name as `camera_<n>`.
+- `frame`'s `external_texture` is the `camera` slot's texture once it has one. `cvglScene::setTexture`
+  is deleted (its one caller was `uploadFrameTextures`); tests call `setDisplayFrame`.
+
+### Cameras: MainProcess side
+
+- `struct KeptFrame { cv::UMat frame; uint64_t count = 0; }`: a vector sized to
+  `m_camera_providers` before the first camera starts, and `std::vector<char> m_camera_wanted`,
+  both under `m_camera_frames_lock`.
+- `processFrame`, first, for every camera including the active one: under the lock, if wanted,
+  keep `frame` (shares the buffer; every provider hands a fresh one each frame, read 2026-11-26:
+  OpenCV camera and DeckLink use a local per frame, the video player releases and recreates its
+  `_frame`) and increment `count`; else release any kept frame. Then the active-camera path as now.
+- `draw()`, GL thread, where `uploadFrameTextures` was:
+  - On a new display frame (`takeNewFrame`'s swap), `setDisplayFrame`, only while `/video/enable`
+    is on (Decided A): off freezes `camera` for every reader.
+  - `wantedCameras()` is published under the lock. For each wanted id: copy the frame and count
+    under the lock; if the count differs from the last uploaded (`std::vector<uint64_t>
+    m_camera_uploaded`, GL thread only, 0 = none) and the frame is not empty,
+    `setCameraFrame` outside the lock. An id that stopped being wanted: `setCameraFrame(id, {})`
+    and its uploaded count reset to 0, so it shows nothing until its next frame.
+- `uploadFrameTextures` is deleted.
+
+### Renames and deletions
+
+- `object::CvImage[4]` -> `object::Layer[4]`, names `layer_1`..`layer_4`, prefixes `layer/1`..
+  `layer/4`; registration otherwise as now (orders 2-5, colour (1, 0, 1, 0.8), disabled).
+- `cvglFeedbackTargets::layer()` -> `input()`, `m_layer` -> `m_input`, and their comments (five
+  calls in `cvglScene.cpp`).
+- `object::TexturedContour` and its registration deleted. Its test uses (`test_main.cpp` around
+  1729, 1755, 1903-1980, 2241, 3214) move to a drawable that test does not otherwise use; the
+  `solid` helper (1752) gives the frame its picture through `setDisplayFrame`.
+- `/cvimage/N/*` -> `/layer/N/*` in one pass: `proj/basic-test` (6 files), `proj/apo-basic-send`
+  (1), `servers/tests/lua/test_cues_basic.lua`, `servers/tests/fixtures/cue_1.lua`,
+  `test_gl_cvimage`'s helpers. `proj/*/logs/` are not migrated.
+
+### Threading
+
+- `m_names_lock`: name parameters (any thread) against the GL thread; held only to copy.
+- `m_camera_frames_lock`: camera threads against the GL thread; held only to copy a `UMat` header
+  and a count, never with `m_frame_lock` or `m_names_lock`.
+- Uploads, mask passes and per-pass resolution are GL thread only.
+
+### Code touched
+
+- `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`: names, lookup, phases, per-pass resolution,
+  camera slots, the parameters, the renames.
+- `include/StandardShaderSpecs.hpp`: `FillShaderSpec` replaces `CvImageShaderSpec`.
+- `src/shaders/fill.fs` (new), `src/shaders/cvimage.fs` (deleted).
+- `include/cvglFramebuffer.hpp`: `input()`.
+- `servers/lua_core/cvgl_lua_MainProcess.{hpp,cpp}`: kept frames, `draw()`, `setCameraCount`.
+- `servers/tests/test_main.cpp`, the cue files and fixtures above.
+
+### Tests (`test_gl_cvimage`, numbered on from 22)
+
+23. **Renamed**: 8-22 pass on `/layer/N/` addresses.
+24. **Choices**: with two CV names and `setCameraCount(2)`, `/layer/1/tex`, `/contour/tex` and
+    `/hull/filled/tex` list `""`, `cv_a`, `cv_b`, `lumakey`, `motion`, `mask_combine`, `camera`,
+    `camera_0`, `camera_1`, in that order.
+25. **A mask, placed in screen space**: loop on, a transform of half width. A layer routed only into
+    the loop puts white on part of the input; layer 1 (screen only) names `lumakey`. At a screen
+    point where the camera and screen texcoords differ and the mask differs between them, the
+    screen shows the mask at the screen position.
+26. **No data is transparent**: layer 1 names `motion` with the loop on and no field: the screen
+    under it is the background.
+27. **Loop off**: layer 1 names `lumakey`: nothing drawn, no warning.
+28. **Input pass**: a layer with `feedback` 1 naming `lumakey` draws nothing into the loop and warns
+    once; with `feedback` 2 it is on screen. A layer with `feedback` 1 naming a `mask_combine` of
+    CV masks draws this frame's value into the loop (change the CV tex between two frames, `fb` 0).
+    A `mask_combine` fed by `lumakey` is refused in pass 1 like `lumakey`.
+29. **Needed**: a layer naming `lumakey`, with `pregain`/`fb` naming nothing: the mask is made
+    (`maskTexture` non-zero, its value read back). Disabled: not made.
+30. **Fill**: a `contour` polygon over the left half, `/contour/tex cv_a` with a tex white on its
+    top half: colour inside top-left, nothing bottom-left, nothing right. `""`: the solid colour.
+    `cv_a` absent from the set: nothing. Unknown: nothing, one warning.
+31. **Fill with a mask**: `/contour/tex lumakey`, loop on: the mask's value at the screen position,
+    inside the polygon only.
+32. **Cameras**: `setDisplayFrame(green)`: `frame` shows green; layer 1 `camera`: green.
+    `setCameraFrame(1, red)`, layer 1 `camera_1`: red. `wantedCameras()` is {1} while layer 1 is
+    enabled, {} when disabled. `setCameraFrame(1, {})`: nothing.
+33. **Wanted CV texes**: an enabled `contour` naming `cv_b` adds `b` to `wantedCvTexes()`.
+
+Manual: two video files as cameras 0 and 1; layer 1 `camera_1` at `color` alpha 0.5 over `frame`
+(a crossfade); `/use/camera 1` (no black or wrong frame on the switch); `/contour/tex camera`;
+layer 1 `motion` with `feedback` 1 (a motion history in the trails).
+
+### Not in G2-tex
+
+- A fit per camera (stretched to the first camera's rect: item 10; "Several video sources").
+- Analysing another camera, or flow on one.
+- A camera or CV image read as a mask (the key op G2 deferred).
+- A filled Lua shape; textured lines.
+- Masks independent of the loop (G3's targets). `mix` (G3).
+- `lumakey`'s own `target` parameter, which now shares the word with G3's targets (noted, item 11).
+
+### Docs on landing
+
+- `CHANGELOG.md`: `/cvimage/` -> `/layer/` (migration), the names and spaces, fills, masks drawn
+  (coverage as alpha; loop only; refused in the input pass when they read it), `camera`/
+  `camera_<n>`, `textured_contour` gone, `/video/enable` freezes `camera` (Decided A).
+- `ARCHITECTURE.md`: line 50 (the CV image layers bullet), line 164 (`draw()`: the display frame
+  upload and kept camera frames), and the render summary near line 52 (two mask phases).
+- This doc: G2-tex as built, Staging.
+
+### Decided (2026-11-26, both as recommended)
+
+- **A. `/video/enable`.** It only gates the frame upload, so turning it off FREEZES the picture
+  (it does not hide it; `/frame/enable` hides), and G1 kept that on purpose ("unfreeze a frozen
+  frame"). Item 9 said `camera` uploads "not only while `/video/enable` is on", which would end the
+  freeze. Agreed: `/video/enable` 0 freezes `camera` for every reader (`frame`, layers, fills),
+  and `camera_<n>` is unaffected. Alternative, not taken: delete it.
+- **B. `camera_<active>` is its own kept frame**, not an alias for `camera`, a refinement of item
+  10 (which kept frames for cameras other than the active one). So `camera_<n>` always means camera
+  n's newest frame, at the camera's rate, while `camera` is the analysed frame, at the CV rate,
+  lined up with the contours. A switch of `/use/camera` shows no black or wrong frame. Cost: naming
+  both `camera` and `camera_<active>` uploads one picture twice. Alternative, not taken:
+  `camera_<active>` an alias for `camera` (the old camera's picture for a moment after a switch).
+
+### Decided against (G2-tex)
+
+- An untransformed full-screen quad for screen texes (item 3).
+- A mask drawn as R alone (item 4).
+- Masks with targets of their own, independent of the loop (item 5): G3's targets.
+- No GL mask in the input pass at all; the previous frame's mask there (item 6).
+- A `mix` op for a camera crossfade: a layer's alpha over `frame` is the crossfade (item 10).
+- Other cameras as a stage of their own (item 1).
+- Keeping `cvimage`; `/image/N/`; `/tex_layer/N/` (stutters); "layer" for G3's render targets
+  (item 11).
+- Letterboxing each camera by its own aspect: deferred to "Several video sources", not rejected.
 
 ## To explore later
 
