@@ -106,7 +106,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
-    m_masks.push_back({name, m_shader_specs.at(name)->createAttributes(), nullptr});
+    m_masks.push_back({name, name, m_shader_specs.at(name)->createAttributes(), nullptr});
   // No mask: value 1, coverage 0. Also a complete texture for any sampler with nothing to read.
   m_absent_mask = std::make_unique<cvglFramebuffer>(1, 1, GL_RG8);
   {
@@ -411,7 +411,15 @@ void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
   if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
     mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
 
-  const bool motion = mask.name == MotionShaderSpec::tag::Name;
+  const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
+  const CvTexSlot *cv_slot = cv ? &m_cv_texes.at(mask.name.substr(3)) : nullptr;
+  if (cv && (!mapped || cv_slot->channels == 0 || !cv_slot->texture))
+  {
+    mask.target->clear(); // no data anywhere
+    return;
+  }
+
+  const bool motion = mask.shader == MotionShaderSpec::tag::Name;
   if (motion && !mapped)
   {
     mask.target->clear(); // no data anywhere
@@ -430,9 +438,18 @@ void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
     input = m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID();
   }
 
+  if (cv)
+  {
+    auto *ca = static_cast<CvMaskShaderSpec::Attributes *>(mask.attrs.get());
+    auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+    ca->screen_to_cam = fb->screen_to_cam;
+    ca->channels = cv_slot->channels;
+    input = cv_slot->texture->getTexID();
+  }
+
   // mask_combine reads two earlier producers' targets, made this frame; anything else has no data.
   GLuint second = 0;
-  if (mask.name == MaskCombineShaderSpec::tag::Name)
+  if (mask.shader == MaskCombineShaderSpec::tag::Name)
   {
     const int self = int(&mask - m_masks.data());
     auto earlier = [&](const std::string &name)
@@ -445,11 +462,11 @@ void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
     second = earlier(names.combine_b);
   }
 
-  cvglShader *shader = m_renderer->getShader(mask.name);
+  cvglShader *shader = m_renderer->getShader(mask.shader);
   mask.target->bind();
   glDisable(GL_BLEND); // bind() turns it on
   shader->use();
-  m_shader_specs.at(mask.name)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
+  m_shader_specs.at(mask.shader)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
   if (second)
   {
     glActiveTexture(GL_TEXTURE1);
@@ -602,6 +619,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
   m_shader_specs[MotionShaderSpec::tag::Name] = std::make_unique<MotionShaderSpec>();
+  m_shader_specs[CvMaskShaderSpec::tag::Name] = std::make_unique<CvMaskShaderSpec>();
   m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
   m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
@@ -669,6 +687,15 @@ void cvglScene::setCvTexNames(std::vector<std::string> names)
   m_cv_tex_names = std::move(names);
   for (const auto &n : m_cv_tex_names)
     m_cv_texes[n]; // slot made here; its texture on first upload
+  // One mask per name, ahead of the GL producers: it reads no mask, and any later one may read it.
+  auto isCv = [](const MaskProducer &m) { return m.name.compare(0, 3, "cv_") == 0; };
+  m_masks.erase(std::remove_if(m_masks.begin(), m_masks.end(), isCv), m_masks.end());
+  const ShaderSpec &spec = *m_shader_specs.at(CvMaskShaderSpec::tag::Name);
+  std::vector<MaskProducer> cv;
+  for (const auto &n : m_cv_tex_names)
+    cv.push_back({"cv_" + n, CvMaskShaderSpec::tag::Name, spec.createAttributes(), nullptr});
+  m_masks.insert(m_masks.begin(), std::make_move_iterator(cv.begin()),
+                 std::make_move_iterator(cv.end()));
 }
 
 std::string cvglScene::resolveCvTex(const std::string &set_name) const
@@ -708,6 +735,16 @@ void cvglScene::setCvTexes(const CvTexMap &texes)
 std::set<std::string> cvglScene::wantedCvTexes() const
 {
   std::set<std::string> wanted;
+  // Needed CV masks, with the loop on. The names are copied (and their lock released) before
+  // m_cvimage_lock is taken: the two are never held together.
+  const auto loop = m_drawables.find(object::Feedback);
+  if (loop != m_drawables.end() && loop->second.enabled)
+  {
+    const std::vector<bool> needed = neededMasks(maskNames());
+    for (size_t i = 0; i < m_masks.size(); ++i)
+      if (needed[i] && m_masks[i].shader == CvMaskShaderSpec::tag::Name)
+        wanted.insert(m_masks[i].name.substr(3));
+  }
   std::lock_guard<std::mutex> lock(m_cvimage_lock);
   for (int i = 0; i < 4; ++i)
   {
@@ -902,7 +939,7 @@ std::vector<Parameter> cvglScene::getParameters()
   }
   for (auto &m : m_masks)
   {
-    for (auto &p : m_shader_specs.at(m.name)->bindParameters(*m.attrs))
+    for (auto &p : m_shader_specs.at(m.shader)->bindParameters(*m.attrs))
     {
       p.address = "/" + m.name + "/" + p.address;
       final_params.push_back(std::move(p));

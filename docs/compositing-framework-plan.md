@@ -321,7 +321,7 @@ Each step is usable on its own.
 - **G2.** The step after C1 (C1 item 8, 2026-11-25): CV texes into the scene's mask table through a
   mapping pass, so the loop's `pregain`/`fb` can name one. CV's DIS field into `displace` is deferred
   (C1 item 7): GL's own DIS on the display frame (`/flow/method 2`) stays the effect's DIS.
-  Specified 2026-11-25: see the G2 spec.
+  Specified 2026-11-25: see the G2 spec. Built 2026-11-25 (G2 as built).
 - **G2-tex** (name provisional; added 2026-11-25 from the C1 discussion, item 5). Every tex in one
   lookup: GL masks and camera texes join C1's CV texes. A consumer places a tex by its space
   (camera or screen), so a cvimage layer can show a GL mask. Camera texes: `processFrame` keeps every
@@ -1678,7 +1678,8 @@ Built to the spec, 2026-11-25. Where the code says more than the spec did:
 
 ## G2 spec
 
-Status: **specified 2026-11-25, not built.** Written from C1 item 8 and the two G2 questions the
+Status: **landed 2026-11-25**, `cvgl_tests` green including tests 15-22 below; checked by hand on
+a live camera 2026-11-26 (works). Written from C1 item 8 and the two G2 questions the
 user answered on 2026-11-25 (a gain names a CV image by its own name; a colour image reads as
 brightness), after reading the code it changes (`cvglScene.{hpp,cpp}`, the draw block in
 `cvgl_lua_MainProcess.cpp`, `cvglTexture.hpp`).
@@ -1843,6 +1844,22 @@ unmasked.
   every other producer and tex.
 - A spelling in the mask table other than the cvimage layers' (`cvmask_display`, say): same names
   everywhere (the G2-tex direction).
+
+### G2 as built
+
+Built to the spec, 2026-11-25. Where the code says more than the spec did:
+- "No data" is `cvglFramebuffer::clear()`, which writes (0, 0), not the pseudocode's (1, 0), as
+  `motion`'s `!mapped` path already did. Every reader goes by coverage (the gains'
+  `mix(1, v, coverage)`, `mask_combine`'s "an input without data takes no part"), so the value under
+  coverage 0 is never read. Outside the picture the shader itself writes (1, 0), as specified.
+- `runMaskPass` also clears when the slot has no texture yet, not only when its `channels` is 0.
+  `setCvTexes` sets the two together, so this is a guard, not a second case.
+- Test 15's readback: `glGetTexImage` row 0 is the screen's bottom (texcoord y 0), so the screen's
+  top quadrant is read at y 0.75. It agrees with the mapping: the `Frame` quad's texcoords put image
+  row 0 at the top, and `screen_to_cam` sends screen y 1 to camera y 0. Read back: top-left 1/1,
+  the other three 0/1, so neither axis is flipped.
+- `test_gl_cvimage`'s `draw` takes an optional transform (test 18's half-width and zero scale).
+- The manual check (G2 spec, Tests, last paragraph) was done 2026-11-26 on a live camera: works.
 
 ## To explore later
 

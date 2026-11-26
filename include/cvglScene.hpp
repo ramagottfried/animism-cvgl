@@ -81,13 +81,15 @@ public:
   void setTexture(const std::string &name, const cv::Mat &mat);
 
   // --- CV texes (the cvimage layers) ---
-  // The tex names the CV side may publish, without "cv_". Call before getParameters(), which reads
-  // them for the /cvimage/N/tex choices.
+  // The tex names the CV side may publish, without "cv_". Call after init() (it reads the cvmask
+  // spec) and before getParameters(), which reads them for the /cvimage/N/tex and mask choices.
+  // Each name also becomes a cv_<name> mask, first in the table, in the order given.
   void setCvTexNames(std::vector<std::string> names);
   // The latest set (GL thread): uploads each tex once, however many layers name it, and marks every
   // known name the set lacks as absent.
   void setCvTexes(const CvTexMap &texes);
-  // The known tex names (no "cv_") that enabled cvimage layers name.
+  // The known tex names (no "cv_") that enabled cvimage layers name, plus, with the loop enabled,
+  // each CV mask that is needed.
   std::set<std::string> wantedCvTexes() const;
 
   // --- High-Level Updaters ---
@@ -158,7 +160,8 @@ private:
   // into, at the loop layer's size. The target is made when the pass first runs.
   struct MaskProducer
   {
-    std::string name; // the mask name, also its shader spec's
+    std::string name;   // the mask name: a producer's own, or cv_<tex name>
+    std::string shader; // the shader spec it runs: its own name, or cvmask for a CV entry
     std::unique_ptr<ShaderSpec::Attributes> attrs;
     std::unique_ptr<cvglFramebuffer> target;
   };

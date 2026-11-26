@@ -541,6 +541,63 @@ public:
   }
 };
 
+// --- Definition for the "cvmask" shader (mask producer: a CV tex mapped into screen space) ---
+// Drawn by the scene itself into the mask target of each cv_<name> entry. No parameters.
+class CvMaskShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "cvmask";
+    struct uniform
+    {
+      inline static constexpr const char *Tex = "tex";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *Channels = "channels";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    // Written by the scene each pass, not parameters.
+    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    int channels = 1; // the tex's channel count: 1 or 3
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("cvmask.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::Tex, 0);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setInt(tag::uniform::Channels, attrs->channels);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes & /*attributes*/) const override
+  {
+    return {};
+  }
+};
+
 // --- Definition for the "motion" shader (mask producer: keys the flow field on speed) ---
 // Drawn by the scene itself into the mask target. Its parameters live under /motion/.
 class MotionShaderSpec : public ShaderSpec

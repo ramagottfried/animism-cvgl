@@ -6,6 +6,29 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-25 (b) — CV texes as masks on the loop's gains (G2)
+
+The active processor's texes join the mask table, so `/feedback/pregain/mask`, `/feedback/fb/mask`
+and `mask_combine`'s inputs can name one. Step G2 of `docs/compositing-framework-plan.md`.
+
+- **Names:** `cv_display` and `cv_mask`, as the cvimage layers name them. No new addresses: the four
+  mask-name parameters list them among their choices. They come first in the table (`cv_display`,
+  `cv_mask`, `lumakey`, `motion`, `mask_combine`), so `mask_combine` can read one.
+- **Value:** the tex's grey level, mapped from camera space into the loop's screen space by a
+  `cvmask` pass. A colour tex (GraphSeg's `display`) reads as its brightness (0.299/0.587/0.114).
+  No data (reads as 1, the gain unmasked) outside the camera picture, with a zero-scale transform,
+  and while the latest CV set lacks the tex (passthrough, a processor that does not publish it).
+- **No settings of its own:** no `tol`, `fade`, `mix` or `invert`; each gain's own `invert` applies.
+  On `fb`, a black-and-white mask keeps the trails where white and erases them at once where black.
+- **Copied when needed:** with the loop enabled, a CV mask a gain needs (directly or through
+  `mask_combine`) is copied by the camera thread, as a tex an enabled cvimage layer names already was.
+- Engine: `src/shaders/cvmask.fs`, `CvMaskShaderSpec`; `cvglScene::MaskProducer` gains `shader` (the
+  spec it runs, `cvmask` for a CV entry). **`setCvTexNames` must now run after `init`** (it builds
+  the CV entries from the `cvmask` spec), and still before `getParameters`.
+- `proj/sc-dev/feedback-test.lua` has no keys any more: `init` sends the starting state once and the
+  rest is set from the ImGui panel (every key used to re-send the whole loop state, overwriting it).
+- `cvgl_tests`: `test_gl_cvimage` 15-22.
+
 ## 2026-11-25 — CV texes and `cvimage` layers replace the mask overlay (C1)
 
 Each CV processor publishes named images (texes) and four `cvimage` layers show them; the old

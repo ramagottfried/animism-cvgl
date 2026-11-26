@@ -3202,12 +3202,12 @@ static bool test_gl_cvimage()
     return true;
   }
   cvglScene scene;
-  scene.setCvTexNames({"display", "mask"});
   if (!scene.init(""))
   {
     std::cerr << "FAILED (gl cvimage): scene.init" << std::endl;
     return false;
   }
+  scene.setCvTexNames({"display", "mask"}); // after init: it reads the cvmask spec
   using obj = cvglScene::object;
   for (const char *n :
        {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect, obj::LuaShape,
@@ -3255,13 +3255,13 @@ static bool test_gl_cvimage()
   {
     float v[4];
   };
-  auto draw = [&]()
+  auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
     ctx.bindDefaultFramebuffer();
     ctx.clearColor(0, 0, 0, 0);
     ctx.updateViewport(true);
     ctx.clear();
-    scene.render(glm::mat4(1.0f), 1.0f, H, ctx.feedbackTargets(), 1.0f / 60);
+    scene.render(transform, 1.0f, H, ctx.feedbackTargets(), 1.0f / 60);
     glFinish();
   };
   auto read = [&](float fx, float fy)
@@ -3371,6 +3371,218 @@ static bool test_gl_cvimage()
     draw();
     Px l = read(0.25f, 0.5f);
     report("13 order", isRgb(l, 0, 0, 1), "got " + str(l) + " want 0,0,1 (cvimage 2 on top)");
+  }
+  // --- G2: CV texes as masks (loop enabled for these) ---
+  {
+    struct Mk
+    {
+      float value, coverage;
+    };
+    // A mask target's texel, by fraction of its width and height. glGetTexImage's row 0 is the
+    // BOTTOM of the screen (texcoord y = 0, as glReadPixels), so the screen's top is fy near 1.
+    auto readMask = [&](const char *name, float fx, float fy)
+    {
+      GLuint tex = scene.maskTexture(name);
+      if (!tex)
+        return Mk{-1.0f, -1.0f};
+      glBindTexture(GL_TEXTURE_2D, tex);
+      int w = 0, h = 0;
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+      std::vector<float> d(size_t(w) * h * 2);
+      glGetTexImage(GL_TEXTURE_2D, 0, GL_RG, GL_FLOAT, d.data());
+      size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 2;
+      return Mk{d[i], d[i + 1]};
+    };
+    auto mk = [&](const Mk &m) { return num(m.value) + "/" + num(m.coverage); };
+    auto within = [](float a, float b, float tol) { return std::fabs(a - b) <= tol; };
+    auto readLoop = [&](float fx, float fy)
+    {
+      glBindTexture(GL_TEXTURE_2D, scene.feedbackTexture());
+      int w = 0, h = 0;
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+      std::vector<float> d(size_t(w) * h * 4);
+      glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
+      return d[(size_t(fy * h) * w + size_t(fx * w)) * 4];
+    };
+    const float TOP = 0.75f, BOTTOM = 0.25f, LEFT = 0.25f, RIGHT = 0.75f;
+    auto name = [&](const char *addr, const std::string &v) { setParam(addr, {}, v); };
+    // Loop off for a frame (the next activation clears), names and gains at defaults, the Frame
+    // white across the screen and into the loop, then the loop on.
+    auto resetLoop = [&]()
+    {
+      scene.setEnabled(obj::Feedback, false);
+      draw();
+      name("/feedback/pregain/mask", "");
+      name("/feedback/fb/mask", "");
+      name("/mask_combine/a", "");
+      name("/mask_combine/b", "");
+      setParam("/feedback/pregain/invert", {0.0f});
+      setParam("/feedback/fb/invert", {0.0f});
+      setParam("/feedback/decay", {1.0f});
+      setParam("/feedback/fb", {0.0f});
+      setParam("/feedback/pregain", {1.0f});
+      setParam("/frame/feedback", {1.0f});
+      scene.setEnabled(obj::Feedback, true);
+    };
+    allOff();
+    scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    scene.uploadAllStatic();
+    scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+
+    // 15. Placed: display white in its top-left quadrant only.
+    {
+      cv::Mat quad(32, 32, CV_8UC1, cv::Scalar(0));
+      quad(cv::Rect(0, 0, 16, 16)).setTo(255);
+      CvTexMap set;
+      quad.copyTo(set["display"]);
+      scene.setCvTexes(set);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_display");
+      draw();
+      Mk tl = readMask("cv_display", LEFT, TOP), tr = readMask("cv_display", RIGHT, TOP);
+      Mk bl = readMask("cv_display", LEFT, BOTTOM), br = readMask("cv_display", RIGHT, BOTTOM);
+      const bool pass = within(tl.value, 1, 0.02f) && within(tr.value, 0, 0.02f) &&
+                        within(bl.value, 0, 0.02f) && within(br.value, 0, 0.02f) &&
+                        tl.coverage == 1 && tr.coverage == 1 && bl.coverage == 1 &&
+                        br.coverage == 1;
+      report("15 placed: white at the screen's top-left only", pass,
+             "tl " + mk(tl) + " tr " + mk(tr) + " bl " + mk(bl) + " br " + mk(br));
+    }
+
+    // 16. Colour as brightness: pure red (BGR 0,0,255) reads 0.299.
+    {
+      CvTexMap set;
+      cv::Mat(32, 32, CV_8UC3, cv::Scalar(0, 0, 255)).copyTo(set["mask"]);
+      scene.setCvTexes(set);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_mask");
+      draw();
+      Mk c = readMask("cv_mask", 0.5f, 0.5f);
+      report("16 colour as brightness: red reads 0.299",
+             within(c.value, 0.299f, 2.0f / 255.0f) && c.coverage == 1, mk(c));
+    }
+
+    // 17. Absent: a set with display only, pregain naming cv_mask.
+    {
+      CvTexMap set;
+      mono.copyTo(set["display"]);
+      scene.setCvTexes(set);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_mask");
+      draw();
+      Mk l = readMask("cv_mask", LEFT, 0.5f), r = readMask("cv_mask", RIGHT, 0.5f);
+      const float loopL = readLoop(LEFT, 0.5f), loopR = readLoop(RIGHT, 0.5f);
+      bool pass = l.coverage == 0 && r.coverage == 0 && within(loopL, 1, 0.01f) &&
+                  within(loopR, 1, 0.01f);
+      scene.setCvTexes(both);
+      draw();
+      Mk l2 = readMask("cv_mask", LEFT, 0.5f), r2 = readMask("cv_mask", RIGHT, 0.5f);
+      pass = pass && l2.coverage == 1 && r2.coverage == 1;
+      report("17 absent: no data, the loop unmasked; then with data", pass,
+             "left " + mk(l) + " right " + mk(r) + " loop " + num(loopL) + "," + num(loopR) +
+                 "; with mask " + mk(l2) + " " + mk(r2));
+    }
+
+    // 18. Outside the picture: half-width transform, then a zero scale (not mapped).
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_display");
+      const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+      draw(half);
+      Mk bar = readMask("cv_display", 0.1f, 0.5f), bar2 = readMask("cv_display", 0.9f, 0.5f);
+      Mk in = readMask("cv_display", 0.5f, 0.5f);
+      draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+      Mk z1 = readMask("cv_display", 0.1f, 0.5f), z2 = readMask("cv_display", 0.5f, 0.5f);
+      report("18 outside the picture", bar.coverage == 0 && bar2.coverage == 0 &&
+                                           in.coverage == 1 && z1.coverage == 0 &&
+                                           z2.coverage == 0,
+             "bars " + mk(bar) + " " + mk(bar2) + " inside " + mk(in) + "; unmapped " + mk(z1) +
+                 " " + mk(z2));
+    }
+
+    // 19. Into the loop: display white on its left half, with and without invert.
+    for (float inv : {0.0f, 1.0f})
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_display");
+      setParam("/feedback/pregain/invert", {inv});
+      draw();
+      const float l = readLoop(LEFT, 0.5f), r = readLoop(RIGHT, 0.5f);
+      report(inv > 0 ? "19 into the loop, inverted: 0 left, 1 right"
+                     : "19 into the loop: 1 left, 0 right",
+             within(l, inv > 0 ? 0.0f : 1.0f, 0.01f) && within(r, inv > 0 ? 1.0f : 0.0f, 0.01f),
+             "left " + num(l) + " right " + num(r));
+    }
+
+    // 20. Wanted: no cvimage layer enabled (allOff).
+    {
+      auto sameSet = [](const std::set<std::string> &a, std::initializer_list<const char *> b)
+      { return a == std::set<std::string>(b.begin(), b.end()); };
+      auto count = [](const std::set<std::string> &s) { return std::to_string(s.size()); };
+      resetLoop();
+      name("/feedback/fb/mask", "cv_mask");
+      auto on = scene.wantedCvTexes();
+      scene.setEnabled(obj::Feedback, false);
+      auto off = scene.wantedCvTexes();
+      scene.setEnabled(obj::Feedback, true);
+      name("/feedback/fb/mask", "mask_combine");
+      name("/mask_combine/a", "cv_display");
+      auto viaCombine = scene.wantedCvTexes();
+      name("/feedback/fb/mask", "");
+      auto unnamed = scene.wantedCvTexes();
+      report("20 wanted", sameSet(on, {"mask"}) && sameSet(off, {}) &&
+                              sameSet(viaCombine, {"display"}) && sameSet(unnamed, {}),
+             "fb cv_mask: " + count(on) + "; loop off: " + count(off) + "; via mask_combine: " +
+                 count(viaCombine) + "; combine unnamed: " + count(unnamed));
+    }
+
+    // 21. Read by mask_combine: an earlier entry, so real data.
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      name("/feedback/pregain/mask", "mask_combine");
+      name("/mask_combine/a", "cv_display");
+      draw();
+      Mk cl = readMask("cv_display", LEFT, 0.5f), cr = readMask("cv_display", RIGHT, 0.5f);
+      Mk ml = readMask("mask_combine", LEFT, 0.5f), mr = readMask("mask_combine", RIGHT, 0.5f);
+      report("21 read by mask_combine",
+             within(ml.value, cl.value, 0.01f) && within(ml.coverage, cl.coverage, 0.01f) &&
+                 within(mr.value, cr.value, 0.01f) && within(mr.coverage, cr.coverage, 0.01f),
+             "cv " + mk(cl) + " " + mk(cr) + "; combine " + mk(ml) + " " + mk(mr));
+    }
+
+    // 22. Table: the choices, and an unknown cv_ name.
+    {
+      auto choicesOf = [&](const char *addr)
+      {
+        for (auto &p : params)
+          if (p.address == addr)
+            return p.choices;
+        return std::vector<std::string>{"<missing>"};
+      };
+      const std::vector<std::string> gain{"", "cv_display", "cv_mask", "lumakey", "motion",
+                                          "mask_combine"};
+      const std::vector<std::string> input{"", "cv_display", "cv_mask", "lumakey", "motion"};
+      const bool names = choicesOf("/feedback/pregain/mask") == gain &&
+                         choicesOf("/feedback/fb/mask") == gain &&
+                         choicesOf("/mask_combine/a") == input &&
+                         choicesOf("/mask_combine/b") == input;
+      scene.setCvTexes(both);
+      resetLoop();
+      name("/feedback/pregain/mask", "cv_bogus");
+      draw();
+      const float v = readLoop(0.5f, 0.5f);
+      report("22 table", names && within(v, 1.0f, 0.01f),
+             std::string(names ? "choices as specified" : "choices differ") + "; cv_bogus loop " +
+                 num(v));
+    }
+    resetLoop();
+    scene.setEnabled(obj::Feedback, false);
+    draw();
   }
   return ok;
 }
