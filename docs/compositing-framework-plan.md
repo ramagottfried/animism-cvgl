@@ -332,7 +332,7 @@ Each step is usable on its own.
   the shape drawables. In discussion: see G2-tex (in discussion). Specified 2026-11-26: see the
   G2-tex spec. Built 2026-11-26 (G2-tex as built).
 - **G3.** Named targets plus `mix`; drawables are routed by target name, replacing the on/off flag.
-  Shapes rendered into a tex are these targets.
+  Shapes rendered into a tex are these targets. In discussion: see G3 (in discussion).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -2282,6 +2282,105 @@ Built to the spec, 2026-11-26. Where the code says more than the spec did, or de
 - No automated test covers the `MainProcess` side (kept frames, the pending display upload). The
   manual check (spec, Tests, last paragraph) is not done yet.
 
+## G3 (in discussion, 2026-11-26)
+
+Staging's G3: named targets plus `mix`; drawables routed by target name. **Nothing below is agreed.**
+Items 1 and 2 are next, together with the open point under Proposed model.
+
+### What the code says (read 2026-11-26)
+
+- Routing is `Drawable::feedback` (0 screen, 1 the loop's input, 2 both), read in `render()`'s
+  pass 1 (`!= 0`) and pass 3 (`!= 1`) and in `neededMasks`. With the loop off every drawable goes
+  to the screen whatever its value, and no mask is made.
+- One render target besides the loop's pair: `cvglFeedbackTargets::input()` (RGBA16F; the pair is
+  RGBA32F), at the window framebuffer's size. Mask targets (RG8) are sized to `input()` and made
+  only while the loop is on; `screen_to_cam` is computed only then too.
+- The `feedback` drawable is two things: the loop's switch (`/feedback/enable`) and its placement
+  on screen (`composite.fs`, which un-premultiplies).
+- Uses of `/<prefix>/feedback`: `proj/sc-dev/feedback-test.lua` (2 lines), `test_main.cpp` (9).
+- No string-list parameter kind exists (`ParameterHelpers.hpp`); a list is one `String`.
+- An operation is a C++ `ShaderSpec` (11 in `StandardShaderSpecs.hpp`, about 80 lines each), and
+  every shader is embedded in the binary (`EMBEDDED_SHADERS`), so a new effect is a rebuild.
+
+### Goals it is checked against (2026-11-26)
+
+Not a general-purpose TouchDesigner. Wanted eventually: transitions, multicam effects and mirror
+effects built from Lua in the chain/`patch.lua` style; extendable with shaders; possibly used by
+others. Read against the model:
+- A transition is two targets and `mix`; a wipe is a Lua shape drawn into a third target and read
+  as the mask (item 5's `/lumakey/in`). Gap: a dissolve needs `mix` to take an amount as well as a
+  mask (item 7).
+- Multicam: `camera_<n>` exists (G2-tex). Gap: the fit per camera ("Several video sources") stops
+  being optional.
+- A mirror or kaleidoscope is an operation reading a tex at remapped texcoords.
+- Shaders without a C++ class per effect: user shader operations (To explore later, ISF).
+- Where bloat would come from: one C++ class per effect, and a second ordering model beside W's list.
+
+### Proposed model
+
+Only drawables draw into targets. Operations (masks, the loop, `mix`) read texes and write their own
+tex. A tex reaches a target only through a drawable (a layer, a fill, the loop's drawable). Targets
+are drawn in a declared order; an operation runs once its inputs are made (G2-tex's two mask
+phases, generalized); a read of something not yet made is refused, as pass 1 refuses `lumakey`.
+
+**Open, raised by the goals, to settle with item 1:** user shader operations have no place in a
+fixed C++ table order (item 6), and W's patch style is one list of stages. So the order may be one
+list holding targets and operations alike (W's stage list, with `/targets` its first slice), rather
+than targets in a list and operations in a fixed table that W then replaces.
+
+### Open questions (recommendation first)
+
+1. **Which targets exist, and their order.** `/targets`, a string of names in drawing order,
+   `screen` implicit last, default `"input"` (today's behaviour). Targets have no parameters in G3,
+   so the registry need not know their names. A name removed from the list frees its target; a
+   reader of it warns. Cost: a cue listing `"shapes"` without `input` cuts the loop's input off
+   (warns). Example: `/targets "shapes input"`, `/contour/target shapes`, `/lumakey/in shapes` keys
+   the shapes alone while the frame still enters the loop ("erase where no shape is drawn", the
+   presence producer, with no new operation).
+   - Alternative: fixed slots `input`, `target_1`..`target_4`: known at boot, so parameters and a
+     GUI dropdown before W; numbered names, fixed order.
+   - Rejected in kind: targets made when first named, ordered by what reads what (a second ordering
+     model needing cycle detection; Decided against, G2-combine).
+2. **Routing a drawable.** `/<prefix>/target`, a string of target names, default `"screen"`;
+   `"input screen"` is today's 2. A name not in `/targets` is a dangling connection: warn once, not
+   drawn there. `/<prefix>/feedback` deleted, no shim. Cost: the GUI shows a text field.
+   - Alternative: a new string-list parameter kind (`/frame/target input screen`), new to MapOSC,
+     the GUI and Lua.
+   - Alternative: one target per drawable; "both" becomes a layer placing `camera`, costing one of
+     four layers.
+3. **Loop off.** Routing is honoured always: a drawable routed only into `input` is not seen while
+   the loop is off. Alternative: today's fallback to the screen, which does not generalize past
+   the loop's input.
+4. **The loop's input and output.** `/feedback/in` names a target (default `input`). The loop's
+   output is a tex `feedback` (screen space, premultiplied) that layers, fills and `mix` can read.
+   The `feedback` drawable stays (switch and placement), routed like any drawable; routed into its
+   own `in` it is refused (a cycle). Alternative: delete the drawable, make the switch a scene
+   parameter, place the output with a layer naming `feedback` (producer and consumer fully apart;
+   costs a layer and the default setup).
+5. **Masks off the loop.** Made whenever needed, loop on or off; `screen_to_cam` and flow computed
+   whenever wanted; `lumakey` gains `/lumakey/in` (a target, default `input`). This is G2-tex item
+   5's deferred alternative. Alternative: masks stay the loop's.
+6. **Order and refusal.** Operations in a fixed table order (CV masks, `lumakey`, `motion`,
+   `mask_combine`, `feedback`, `mix`); each runs right after the last target it reads, directly or
+   through its inputs, or before the first target if it reads none; table order within a slot. A
+   drawable in target T naming T, a later target, or an operation waiting on one draws nothing there
+   and warns once. A target or operation nothing reads is skipped (`neededMasks`' backward
+   marking). Alternative: every listed target drawn every frame. **Challenged** by the open point
+   under Proposed model (the fixed table).
+7. **`mix`.** One fixed instance (several are W): `/mix/a`, `/mix/b` any tex name, placed by space,
+   no data transparent; `/mix/mask`, `/mix/mask/invert` from the mask table; output tex `mix`,
+   screen space, premultiplied; GLSL's `mix` on four channels (Decided, 2026-11-24); a layer shows
+   it. To add (Goals): an amount, for a dissolve. Alternative: `mix` as a drawable blending into the
+   target it is routed to (one pass fewer, but GLSL's `mix` only when drawn first).
+8. **Target format.** RGBA16F like `input`, cleared every frame, window size, reallocated on resize
+   (about 66 MB each at 4K on Retina). Alternative: RGBA32F, as Model says; the loop's pair needs
+   32F because it accumulates, a target is redrawn every frame.
+9. **`/lumakey/target`** renamed `/lumakey/luma`, as it sits beside `/lumakey/in`. Alternative: keep.
+10. **Staging.** One stage, built in order: 1-3, 4, 5-6, 7. Alternative: two, `mix` second.
+
+Not in G3: several loops or `mix`es, runtime instances, per-target parameters, readback, user
+shader operations.
+
 ## To explore later
 
 - **GPU-to-CPU readback: recording, and GL before CV** (raised 2026-11-25, C1 item 7). Nothing reads
@@ -2332,6 +2431,63 @@ Built to the spec, 2026-11-26. Where the code says more than the spec did, or de
   than one layer, since `/<prefix>/feedback` 2 (both) is already in use.
 - **A key on the loop's output**: dark parts of the loop become see-through on screen, so nothing
   in the loop is lost. An alternative to erase; not tried.
+- **User shader operations, ISF** (raised 2026-11-26 from the G3 goals; wanted by the user, not
+  staged). A folder of fragment shaders loaded at boot, as `~preloadAllSynthDefs` loads `synths/`:
+  one generic operation whose parameters come from each file's header (the file is the def, the
+  header its manifest), instead of a `ShaderSpec` class and a rebuild per effect. The header would
+  be ISF's (Interactive Shader Format: a JSON comment declaring inputs, passes and persistent
+  buffers), for its ecosystem, so effects and tools made elsewhere work here. Read 2026-11-26:
+  - the spec is `github.com/mrRay/ISF_Spec`; an ISF with `startImage`, `endImage` and `progress` is
+    a transition, by the spec;
+  - VDMX (where ISF began) ships over 200 ISF shaders; VIDVOX's ISF Editor is the dev tool;
+  - hosts include MadMapper, Millumin, CoGe, Smode, Synesthesia, Videosync, and Apple Motion/Final
+    Cut through a plug-in; the gl-transitions library exists converted to ISF;
+  - health: VDMX6 (September 2024) still runs ISF v2, which is GLSL, transpiled to Metal at load
+    (ISFMSLKit, open source); a next-generation spec allowing Metal shaders is a draft, unfinished.
+    Nothing found from 2025. The online gallery (`editor.isf.video`) was not checked: it is a
+    single-page app whose unknown paths fall to a bad-URL route, so `editor.isf.video/vidvox.net`
+    is a malformed link, not a sign the site is down. What would be used here is the format (GLSL
+    plus a JSON header, plain files), not the website.
+
+  Costs and limits:
+  - ISF's GLSL dialect (`IMG_NORM_PIXEL`, `isf_FragNormCoord`, `RENDERSIZE`, `TIME`) has to be
+    supplied, and translated for this engine's `#version 330 core` (which GLSL version ISF files
+    are written in: to check).
+  - The registry is built at boot: shaders found then fit; editing one's code can hot-reload; a new
+    input needs a restart; several instances of one shader are W.
+  - Mapping: ISF image inputs are tex names; float/bool/color/point2D inputs are parameters; ISF
+    `PASSES` with persistent buffers are state the operation owns, like the loop's pair.
+
+  A folder of shaders and ISF are separate questions. The folder settles where the code lives
+  (GL compiles strings at runtime either way; embedding is packaging). What a `ShaderSpec` adds
+  per shader is its manifest: which uniforms are parameters (address, range, default,
+  description), which samplers are input texes, how the pass runs. A bare `.fs` has none of it, so
+  the file has to declare it. Three ways:
+  1. Uniform introspection only (`cvglShader::cacheUniforms` already lists them): names and types,
+     no ranges, defaults or meanings (which float is a transition's `progress`).
+  2. A header of our own: says exactly what this engine needs (camera or screen space, mask
+     coverage, premultiplied output); the smallest loader; no outside shaders.
+  3. ISF: someone else's header plus its GLSL dialect. Its inputs do not know spaces or coverage, so
+     those are conventions on top.
+
+  **Agreed (2026-11-26):** shaders are read from folders named in config and resolved like
+  lua-lib's paths, and each file declares its parameters in a header. Embedding was done because
+  the binary kept needing its shader path set right; `ConfigLoader::rebasePath` (project folder,
+  repo root, `$ANIMISM_ROOT`, cwd) now solves that for lua-lib. Precedent: Max/Jitter's `.jxs`
+  (XML `<param>` tags around the shader). **Also agreed (2026-11-26):** ISF's JSON header is that
+  header, shaders are written in `#version 330 core`, and the ISF dialect translation is added only
+  when external ISF files are wanted; so no format is invented and the ecosystem stays an option.
+  - Read 2026-11-26: config already has `paths.shader_directory` (default `"./shaders/"`), resolved
+    by `rebasePath` and passed to `cvglScene::init`, but `createShader` ignores it (embedded). Dead
+    config today. Likely shape: a list of folders like `lua.package_paths` (the engine's
+    `src/shaders/` through `$ANIMISM_ROOT`, plus a project's own).
+  - Built-in operations (`feedback`, `flow`, the masks) keep their C++ specs (`computeK`,
+    `screen_to_cam`, the mask phases), but their sources can load from the folder too.
+  - Shader code reloads on save through the `efsw` watcher, as cues do; a changed header (a new
+    input) needs a restart while the registry is built once.
+
+  Bears on G3 item 6 and the open point under its Proposed model: user operations need an order the
+  user gives.
 
 ## Open decisions
 
