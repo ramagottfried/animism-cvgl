@@ -6,6 +6,7 @@
 #include <iostream>
 #include <memory>
 #include <random>
+#include <sstream>
 #include <thread>
 using json = nlohmann::json;
 
@@ -1724,9 +1725,8 @@ static bool test_gl_feedback()
     return false;
   }
   using obj = cvglScene::object;
-  for (const char *n :
-       {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect, obj::LuaShape,
-        obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
+  for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
+                        obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
@@ -1749,10 +1749,16 @@ static bool test_gl_feedback()
     assert(false);
   };
 
-  auto solid = [&scene](const char *name, int b, int g, int r)
-  { scene.setTexture(name, cv::Mat(16, 16, CV_8UC3, cv::Scalar(b, g, r))); };
-  solid(obj::Frame, 255, 255, 255);
-  solid(obj::TexturedContour, 0, 0, 255); // red
+  scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+  // The contour, a plain colour fill here, is the red drawable the Frame is compared with.
+  for (auto &p : params)
+    if (p.address == "/contour/color")
+    {
+      OSCAtomVector av;
+      for (float v : {1.0f, 0.0f, 0.0f, 1.0f})
+        av.appendValue(v);
+      p.set(av);
+    }
 
   auto step = [&](float dt, const glm::mat4 &transform = glm::mat4(1.0f))
   {
@@ -1900,13 +1906,13 @@ static bool test_gl_feedback()
 
   // 6. Partition: the flagged white frame fills the left half, the unflagged red contour the right.
   scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 1, -1));
-  scene.updateWithQuad(obj::TexturedContour, cv::Rect2f(0, -1, 1, 2));
+  scene.updateWithQuad(obj::AutoContour, cv::Rect2f(0, -1, 1, 2));
   scene.uploadAllStatic();
-  scene.setEnabled(obj::TexturedContour, true);
+  scene.setEnabled(obj::AutoContour, true);
   scene.uploadAllDynamic();
   {
     reset();
-    setParam("/textured_contour/feedback", 0.0f);
+    setParam("/contour/feedback", 0.0f);
     step(1.0f / 60);
     Px fl = readFb(0.25f, 0.5f), fr = readFb(0.75f, 0.5f);
     Px sl = readScreen(0.25f, 0.5f), sr = readScreen(0.75f, 0.5f);
@@ -1957,13 +1963,13 @@ static bool test_gl_feedback()
   // 9. Order: two overlapping opaque fullscreen drawables; swapping /order swaps the colour shown.
   {
     scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
-    scene.updateWithQuad(obj::TexturedContour, cv::Rect2f(-1, -1, 2, 2));
+    scene.updateWithQuad(obj::AutoContour, cv::Rect2f(-1, -1, 2, 2));
     scene.uploadAllStatic();
     scene.uploadAllDynamic();
     scene.setEnabled(obj::Feedback, false);
     scene.setEnabled(obj::Frame, true);
     setParam("/frame/order", 0.0f);
-    setParam("/textured_contour/order", 7.0f);
+    setParam("/contour/order", 7.0f);
     step(1.0f / 60);
     Px a = readScreen(0.5f, 0.5f);
     setParam("/frame/order", 20.0f);
@@ -1977,7 +1983,7 @@ static bool test_gl_feedback()
   // Mask tests (G2-mask). The Frame is a two-tone texture: left half grey 51 (luma 0.2), right half
   // grey 204 (luma 0.8); read at x 0.25 and 0.75.
   {
-    scene.setEnabled(obj::TexturedContour, false);
+    scene.setEnabled(obj::AutoContour, false);
     setParam("/frame/order", 0.0f);
     scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene.uploadAllStatic();
@@ -2024,15 +2030,15 @@ static bool test_gl_feedback()
       setParam("/lumakey/fade", 0.1f);
       setParam("/lumakey/mix", 1.0f);
       setParam("/feedback/fb", 1.0f);
-      scene.setTexture(obj::Frame, grey(255));
+      scene.setDisplayFrame(grey(255));
     };
     // White into the loop once (fb a hold, so it stays), then the given Frame stays on.
     auto whiteThen = [&](const cv::Mat &tex)
     {
-      scene.setTexture(obj::Frame, grey(255));
+      scene.setDisplayFrame(grey(255));
       scene.setEnabled(obj::Frame, true);
       step(1.0f / 60);
-      scene.setTexture(obj::Frame, tex);
+      scene.setDisplayFrame(tex);
     };
 
     // 10. No mask: both names empty, fb 0.5 gives 0.125 after 3 frames; the same with both inverts
@@ -2055,7 +2061,7 @@ static bool test_gl_feedback()
     {
       resetMask();
       setParam("/feedback/pregain/mask", "lumakey");
-      scene.setTexture(obj::Frame, twoTone());
+      scene.setDisplayFrame(twoTone());
       step(1.0f / 60);
       Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
       report("11 lumakey: value 0 left, 1 right, coverage 1",
@@ -2068,10 +2074,10 @@ static bool test_gl_feedback()
       report("11 lumakey: mix 0.5 gives 0.5 on the keyed side", near(l.value, 0.5f, 0.05f), mk(l));
       setParam("/lumakey/mix", 1.0f);
       setParam("/lumakey/fade", 0.0f);
-      scene.setTexture(obj::Frame, grey(75)); // luma 0.294: 0.094 from the target, inside tol
+      scene.setDisplayFrame(grey(75)); // luma 0.294: 0.094 from the target, inside tol
       step(1.0f / 60);
       Mk in = readMask("lumakey", 0.5f, 0.5f);
-      scene.setTexture(obj::Frame, grey(78)); // luma 0.306: 0.106 from the target, outside
+      scene.setDisplayFrame(grey(78)); // luma 0.306: 0.106 from the target, outside
       step(1.0f / 60);
       Mk out = readMask("lumakey", 0.5f, 0.5f);
       report("11 lumakey: fade 0 is a hard edge at tol",
@@ -2079,7 +2085,7 @@ static bool test_gl_feedback()
              "inside " + mk(in) + " outside " + mk(out));
       setParam("/lumakey/fade", 0.1f);
       setParam("/lumakey/target", 0.0f);
-      scene.setTexture(obj::Frame, twoTone());
+      scene.setDisplayFrame(twoTone());
       step(1.0f / 60, leftHalf);
       l = readMask("lumakey", 0.25f, 0.5f);
       r = readMask("lumakey", 0.75f, 0.5f);
@@ -2095,7 +2101,7 @@ static bool test_gl_feedback()
       setParam("/feedback/fb", 0.0f);
       setParam("/feedback/pregain/mask", "lumakey");
       setParam("/feedback/pregain/invert", inv);
-      scene.setTexture(obj::Frame, twoTone());
+      scene.setDisplayFrame(twoTone());
       step(1.0f / 60);
       float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
       float wl = inv > 0 ? 0.2f : 0.0f, wr = inv > 0 ? 0.0f : 0.8f;
@@ -2238,7 +2244,7 @@ static bool test_gl_flow()
   // warning that, logged once per process, would hide a later one.
   for (const char *n :
        {obj::Frame, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
-        obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
+        obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
 
   auto params = scene.getParameters();
@@ -2357,7 +2363,7 @@ static bool test_gl_flow()
   };
   auto put = [&](const cv::Mat &tex, const glm::mat4 &transform)
   {
-    scene.setTexture(obj::Frame, tex);
+    scene.setDisplayFrame(tex);
     scene.setEnabled(obj::Frame, true);
     step(DT, transform);
     scene.setEnabled(obj::Frame, false);
@@ -2694,7 +2700,7 @@ static bool test_gl_flow()
     reset();
     setParam("/frame/feedback", 0.0f); // straight to the screen, so it can be read there
     setParam("/feedback/displace/amt", 1.0f);
-    scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
+    scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
     scene.setEnabled(obj::Frame, true);
     step(DT, identity);
     auto before = readScreen(0.5f, 0.5f);
@@ -2810,7 +2816,7 @@ static bool test_gl_flow()
       reset();
       cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
       tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
-      scene.setTexture(obj::Frame, tone);
+      scene.setDisplayFrame(tone);
       scene.setEnabled(obj::Frame, true);
       setParam("/lumakey/target", 0.2f);
       setParam("/lumakey/tol", 0.1f);
@@ -2856,7 +2862,7 @@ static bool test_gl_flow()
       resetCombine("lumakey", "", "multiply", 1.0f);
       cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
       tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
-      scene.setTexture(obj::Frame, tone);
+      scene.setDisplayFrame(tone);
       scene.setEnabled(obj::Frame, true);
       step(DT, leftHalf); // keyed at x 0.125, unkeyed at 0.375, empty at 0.75
       const float xs[3] = {0.125f, 0.375f, 0.75f};
@@ -2893,7 +2899,7 @@ static bool test_gl_flow()
       for (bool moving : {true, false})
       {
         resetCombine("lumakey", "motion", "multiply", 0.5f);
-        scene.setTexture(obj::Frame, grey(51));
+        scene.setDisplayFrame(grey(51));
         scene.setEnabled(obj::Frame, true);
         pair(320, 180, moving ? 4 : 0, 0, 1, 0, 0.0, 1.0 / 30);
         std::string detail;
@@ -2981,7 +2987,7 @@ static bool test_gl_flow()
       Mk l0 = readMask("lumakey", 0.5f, 0.5f), m0 = readMask("motion", 0.5f, 0.5f);
       resetCombine("lumakey", "motion", "multiply", 1.0f);
       setParam("/feedback/fb/mask", "");
-      scene.setTexture(obj::Frame, grey(51));
+      scene.setDisplayFrame(grey(51));
       scene.setEnabled(obj::Frame, true);
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
       scene.setEnabled(obj::Frame, false);
@@ -3006,7 +3012,7 @@ static bool test_gl_flow()
       for (const char *a : {"mask_combine", "nope"})
       {
         resetCombine(a, "lumakey", "multiply", 1.0f);
-        scene.setTexture(obj::Frame, tone);
+        scene.setDisplayFrame(tone);
         scene.setEnabled(obj::Frame, true);
         while (glGetError() != GL_NO_ERROR)
           ;
@@ -3176,10 +3182,10 @@ static bool test_cv_texes()
   return ok;
 }
 
-// --- cvimage layers (needs a window; hidden, SKIPs without a display) ---
-static bool test_gl_cvimage()
+// --- layers and fills (needs a window; hidden, SKIPs without a display) ---
+static bool test_gl_layers()
 {
-  std::cout << "\n--- Testing GL cvimage ---" << std::endl;
+  std::cout << "\n--- Testing GL layers ---" << std::endl;
   bool ok = true;
   auto report = [&ok](const char *what, bool pass, const std::string &detail)
   {
@@ -3198,22 +3204,22 @@ static bool test_gl_cvimage()
   const int W = 128, H = 128;
   if (!ctx.setupWindow(W, H, "cvgl_test", false))
   {
-    std::cout << "SKIP test_gl_cvimage: no window/GL context available" << std::endl;
+    std::cout << "SKIP test_gl_layers: no window/GL context available" << std::endl;
     return true;
   }
   cvglScene scene;
   if (!scene.init(""))
   {
-    std::cerr << "FAILED (gl cvimage): scene.init" << std::endl;
+    std::cerr << "FAILED (gl layers): scene.init" << std::endl;
     return false;
   }
   scene.setCvTexNames({"display", "mask"}); // after init: it reads the cvmask spec
+  scene.setCameraCount(2);
   using obj = cvglScene::object;
-  for (const char *n :
-       {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect, obj::LuaShape,
-        obj::LuaBezier, obj::DefectLines, obj::DefectDots, obj::TexturedContour})
+  for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
+                        obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
-  scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
+  scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
 
   auto params = scene.getParameters();
   auto setParam = [&params](const std::string &addr, const std::vector<float> &vals,
@@ -3235,13 +3241,13 @@ static bool test_gl_cvimage()
     assert(false);
   };
   auto setTex = [&](int n, const std::string &name)
-  { setParam("/cvimage/" + std::to_string(n) + "/tex", {}, name); };
+  { setParam("/layer/" + std::to_string(n) + "/tex", {}, name); };
   auto enable = [&](int n, bool on)
-  { setParam("/cvimage/" + std::to_string(n) + "/enable", {on ? 1.0f : 0.0f}); };
+  { setParam("/layer/" + std::to_string(n) + "/enable", {on ? 1.0f : 0.0f}); };
   auto color = [&](int n, float r, float g, float b, float a)
-  { setParam("/cvimage/" + std::to_string(n) + "/color", {r, g, b, a}); };
+  { setParam("/layer/" + std::to_string(n) + "/color", {r, g, b, a}); };
   auto invert = [&](int n, bool on)
-  { setParam("/cvimage/" + std::to_string(n) + "/invert", {on ? 1.0f : 0.0f}); };
+  { setParam("/layer/" + std::to_string(n) + "/invert", {on ? 1.0f : 0.0f}); };
 
   // display: mono, white on its left half. mask: colour, solid green.
   cv::Mat mono(32, 32, CV_8UC1, cv::Scalar(0));
@@ -3370,7 +3376,7 @@ static bool test_gl_cvimage()
     color(2, 0, 0, 1, 1);
     draw();
     Px l = read(0.25f, 0.5f);
-    report("13 order", isRgb(l, 0, 0, 1), "got " + str(l) + " want 0,0,1 (cvimage 2 on top)");
+    report("13 order", isRgb(l, 0, 0, 1), "got " + str(l) + " want 0,0,1 (layer 2 on top)");
   }
   // --- G2: CV texes as masks (loop enabled for these) ---
   {
@@ -3429,7 +3435,7 @@ static bool test_gl_cvimage()
     allOff();
     scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene.uploadAllStatic();
-    scene.setTexture(obj::Frame, cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+    scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
 
     // 15. Placed: display white in its top-left quadrant only.
     {
@@ -3518,7 +3524,7 @@ static bool test_gl_cvimage()
              "left " + num(l) + " right " + num(r));
     }
 
-    // 20. Wanted: no cvimage layer enabled (allOff).
+    // 20. Wanted: no layer enabled (allOff).
     {
       auto sameSet = [](const std::set<std::string> &a, std::initializer_list<const char *> b)
       { return a == std::set<std::string>(b.begin(), b.end()); };
@@ -3580,6 +3586,368 @@ static bool test_gl_cvimage()
              std::string(names ? "choices as specified" : "choices differ") + "; cv_bogus loop " +
                  num(v));
     }
+
+    // --- G2-tex: fills, camera texes, masks drawn ---
+    // The Frame is off for these: what a drawable shows is read alone.
+    scene.setEnabled(obj::Frame, false);
+    auto cap = [&](const std::function<void()> &fn)
+    {
+      std::ostringstream out;
+      auto *old = std::cerr.rdbuf(out.rdbuf());
+      fn();
+      std::cerr.rdbuf(old);
+      return out.str();
+    };
+    auto occurrences = [](const std::string &hay, const std::string &needle)
+    {
+      int n = 0;
+      for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + 1))
+        ++n;
+      return n;
+    };
+    const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+    // The tex the layers and the contour read: mono, white on the left half (display) or the right.
+    cv::Mat monoRight(32, 32, CV_8UC1, cv::Scalar(0));
+    monoRight(cv::Rect(16, 0, 16, 32)).setTo(255);
+    CvTexMap rightSet;
+    monoRight.copyTo(rightSet["display"]);
+    cv::Mat(32, 32, CV_8UC3, cv::Scalar(0, 255, 0)).copyTo(rightSet["mask"]);
+    // Layer n: tex, colour, feedback, enabled.
+    auto layer = [&](int n, const char *tex, float r, float g, float b, int fb)
+    {
+      setTex(n, tex);
+      color(n, r, g, b, 1.0f);
+      setParam("/layer/" + std::to_string(n) + "/feedback", {float(fb)});
+      enable(n, true);
+    };
+    auto layerReset = [&]()
+    {
+      allOff();
+      for (int n = 1; n <= 4; ++n)
+        setParam("/layer/" + std::to_string(n) + "/feedback", {0.0f});
+      setParam("/contour/tex", {}, "");
+      setParam("/contour/feedback", {0.0f});
+      setParam("/contour/invert", {0.0f});
+      scene.setEnabled(obj::AutoContour, false);
+    };
+    auto contourQuad = [&](const cv::Rect2f &ndc, const cv::Rect2f &uv)
+    {
+      scene.updateWithQuad(obj::AutoContour, ndc, uv);
+      scene.uploadAllDynamic();
+    };
+
+    // 23. Renamed: 8-22 above ran on /layer/N/; nothing is left under the old names.
+    {
+      bool oldNames = false, newNames = false;
+      for (auto &p : params)
+      {
+        oldNames = oldNames || p.address.rfind("/cvimage/", 0) == 0 ||
+                   p.address.rfind("/textured_contour/", 0) == 0;
+        newNames = newNames || p.address == "/layer/4/tex";
+      }
+      bool fills = true;
+      for (const char *a :
+           {"/contour/tex", "/contour/invert", "/hull/filled/tex", "/hull/filled/invert"})
+      {
+        bool found = false;
+        for (auto &p : params)
+          found = found || p.address == a;
+        fills = fills && found;
+      }
+      report("23 renamed: 8-22 pass on /layer/N/, no old names, fill parameters present",
+             ok && !oldNames && newNames && fills,
+             std::string(ok ? "8-22 passed" : "an earlier test failed") +
+                 (oldNames ? "; old names remain" : "") +
+                 (fills ? "" : "; fill parameter missing"));
+    }
+
+    // 24. Choices: "", the CV texes, the GL producers, camera, camera_<n>.
+    {
+      const std::vector<std::string> want{"",        "cv_display", "cv_mask",
+                                          "lumakey", "motion",     "mask_combine",
+                                          "camera",  "camera_0",   "camera_1"};
+      bool pass = true;
+      std::string got;
+      for (const char *a : {"/layer/1/tex", "/contour/tex", "/hull/filled/tex"})
+      {
+        std::vector<std::string> c{"<missing>"};
+        for (auto &p : params)
+          if (p.address == a)
+            c = p.choices;
+        pass = pass && c == want;
+        got +=
+            std::string(a) + " " + std::to_string(c.size()) + (c == want ? " ok; " : " differs; ");
+      }
+      report("24 choices", pass, got);
+    }
+
+    // 25. A mask, placed in screen space: a half-width transform; layer 2 (loop only) puts white on
+    // the left half of its picture, which is screen x 0.25-0.5; layer 1 (screen only) names
+    // lumakey. At screen x 0.3 the camera texcoord is 0.1, where the input is empty: red there
+    // says the mask was read at the screen position.
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      layerReset();
+      layer(2, "cv_display", 1, 1, 1, 1);
+      layer(1, "lumakey", 1, 0, 0, 0);
+      draw(half);
+      Px at = read(0.3f, 0.5f), in = read(0.45f, 0.5f), out = read(0.6f, 0.5f);
+      Mk mIn = readMask("lumakey", 0.45f, 0.5f), mOut = readMask("lumakey", 0.6f, 0.5f);
+      report("25 mask in screen space: red at the mask, nothing outside it",
+             isRgb(at, 1, 0, 0) && isRgb(in, 1, 0, 0) && isRgb(out, 0, 0, 0) && mIn.coverage == 1 &&
+                 mOut.coverage == 0,
+             "x 0.3 " + str(at) + " x 0.45 " + str(in) + " x 0.6 " + str(out) + "; mask " +
+                 mk(mIn) + " " + mk(mOut));
+    }
+
+    // 26. No data is transparent: motion with no field.
+    {
+      resetLoop();
+      layerReset();
+      layer(1, "motion", 1, 0, 0, 0);
+      draw();
+      Px p = read(0.3f, 0.5f);
+      Mk m = readMask("motion", 0.3f, 0.5f);
+      report("26 no data is transparent: motion with no field",
+             isRgb(p, 0, 0, 0) && scene.maskTexture("motion") != 0 && m.value == 0,
+             "screen " + str(p) + " mask " + mk(m));
+    }
+
+    // 27. Loop off: lumakey draws nothing, silently.
+    {
+      layerReset();
+      layer(1, "lumakey", 1, 0, 0, 0);
+      scene.setEnabled(obj::Feedback, false);
+      Px p;
+      const std::string warned = cap(
+          [&]
+          {
+            draw();
+            p = read(0.3f, 0.5f);
+          });
+      report("27 loop off: nothing drawn, no warning", isRgb(p, 0, 0, 0) && warned.empty(),
+             "screen " + str(p) + (warned.empty() ? ", silent" : ", warned: " + warned));
+    }
+
+    // 28. The input pass. Layer 2 (loop only) puts white on the left half of the input.
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      layerReset();
+      layer(2, "cv_display", 1, 1, 1, 1);
+      layer(1, "lumakey", 0, 1, 0, 1); // green, into the loop only
+      float loopL = -1;
+      std::string w1 = cap(
+          [&]
+          {
+            draw();
+            draw();
+            loopL = readLoop(LEFT, 0.5f);
+          });
+      // Drawn, the green would cover the white (R 0); refused, the white stays (R 1).
+      report("28 feedback 1 naming lumakey: nothing into the loop, one warning",
+             within(loopL, 1.0f, 0.02f) && occurrences(w1, "reads the loop's input") == 1,
+             "loop R " + num(loopL) + ", warnings " +
+                 std::to_string(occurrences(w1, "reads the loop's input")));
+      enable(1, false);
+      layer(3, "lumakey", 0, 1, 0, 2); // green, into the loop and on the screen
+      Px sc;
+      std::string w2 = cap(
+          [&]
+          {
+            draw();
+            sc = read(LEFT, 0.5f);
+          });
+      report("28 feedback 2 naming lumakey: on screen, refused in the loop, one warning",
+             isRgb(sc, 0, 1, 0) && occurrences(w2, "reads the loop's input") == 1,
+             "screen " + str(sc) + ", warnings " +
+                 std::to_string(occurrences(w2, "reads the loop's input")));
+
+      // A mask_combine of CV masks is this frame's value in the loop: the picture changes between
+      // two frames, fb 0.
+      layerReset();
+      name("/mask_combine/a", "cv_display");
+      layer(1, "mask_combine", 1, 1, 1, 1);
+      setParam("/feedback/decay", {0.0f}); // no trails: the loop is this frame's alone
+      draw();
+      const float l1 = readLoop(LEFT, 0.5f), r1 = readLoop(RIGHT, 0.5f);
+      scene.setCvTexes(rightSet);
+      draw();
+      const float l2 = readLoop(LEFT, 0.5f), r2 = readLoop(RIGHT, 0.5f);
+      report("28 feedback 1 naming a mask_combine of CV masks: this frame's value",
+             within(l1, 1, 0.02f) && within(r1, 0, 0.02f) && within(l2, 0, 0.02f) &&
+                 within(r2, 1, 0.02f),
+             "frame 1 " + num(l1) + "," + num(r1) + "; frame 2 " + num(l2) + "," + num(r2));
+      scene.setCvTexes(both);
+      setParam("/feedback/decay", {1.0f});
+
+      // A mask_combine fed by lumakey is refused in pass 1 like lumakey.
+      name("/mask_combine/a", "lumakey");
+      layerReset();
+      layer(2, "cv_display", 1, 1, 1, 1);
+      layer(1, "mask_combine", 0, 1, 0, 1);
+      float lc = -1;
+      std::string w3 = cap(
+          [&]
+          {
+            draw();
+            lc = readLoop(LEFT, 0.5f);
+          });
+      report("28 a mask_combine fed by lumakey is refused in pass 1",
+             within(lc, 1.0f, 0.02f) &&
+                 occurrences(w3, "'mask_combine' reads the loop's input") == 1,
+             "loop R " + num(lc) + ", warnings " +
+                 std::to_string(occurrences(w3, "'mask_combine' reads the loop's input")));
+      name("/mask_combine/a", "");
+    }
+
+    // 29. Needed: a layer naming lumakey makes it with pregain and fb naming nothing; off, it does
+    // not (the target keeps what it had while the input changes).
+    {
+      scene.setCvTexes(both);
+      resetLoop();
+      layerReset();
+      layer(2, "cv_display", 1, 1, 1, 1);
+      layer(1, "lumakey", 1, 0, 0, 0);
+      draw();
+      Mk l = readMask("lumakey", LEFT, 0.5f), r = readMask("lumakey", RIGHT, 0.5f);
+      const bool made = scene.maskTexture("lumakey") != 0 && l.coverage == 1 && r.coverage == 0;
+      enable(1, false);
+      scene.setCvTexes(rightSet);
+      draw();
+      Mk l2 = readMask("lumakey", LEFT, 0.5f), r2 = readMask("lumakey", RIGHT, 0.5f);
+      const bool unchanged = l2.coverage == 1 && r2.coverage == 0; // would be 0 and 1 if remade
+      report("29 needed: made for an enabled layer, not for a disabled one", made && unchanged,
+             "enabled " + mk(l) + " " + mk(r) + "; disabled, input changed " + mk(l2) + " " +
+                 mk(r2));
+      scene.setCvTexes(both);
+    }
+
+    // 30. Fill: a contour over the left half, its picture white on its top half.
+    {
+      cv::Mat top(32, 32, CV_8UC1, cv::Scalar(0));
+      top(cv::Rect(0, 0, 32, 16)).setTo(255);
+      CvTexMap topSet, noMask;
+      top.copyTo(topSet["mask"]);
+      mono.copyTo(noMask["display"]);
+      layerReset();
+      scene.setEnabled(obj::Feedback, false);
+      contourQuad(cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 0.5f, -1));
+      scene.setEnabled(obj::AutoContour, true);
+      setParam("/contour/color", {1, 0, 0, 1});
+      setParam("/contour/tex", {}, "cv_mask");
+      scene.setCvTexes(topSet);
+      draw();
+      Px tl = read(LEFT, TOP), bl = read(LEFT, BOTTOM), tr = read(RIGHT, TOP);
+      report("30 fill: colour inside top-left, nothing bottom-left or right",
+             isRgb(tl, 1, 0, 0) && isRgb(bl, 0, 0, 0) && isRgb(tr, 0, 0, 0),
+             "tl " + str(tl) + " bl " + str(bl) + " right " + str(tr));
+      setParam("/contour/tex", {}, "");
+      draw();
+      Px sbl = read(LEFT, BOTTOM), sr = read(RIGHT, BOTTOM);
+      report("30 fill: \"\" is the solid colour", isRgb(sbl, 1, 0, 0) && isRgb(sr, 0, 0, 0),
+             "left " + str(sbl) + " right " + str(sr));
+      setParam("/contour/tex", {}, "cv_mask");
+      scene.setCvTexes(noMask);
+      draw();
+      Px absent = read(LEFT, TOP);
+      report("30 fill: a CV tex absent from the set draws nothing", isRgb(absent, 0, 0, 0),
+             str(absent));
+      setParam("/contour/tex", {}, "bogus");
+      Px unk;
+      const std::string w = cap(
+          [&]
+          {
+            draw();
+            draw();
+            unk = read(LEFT, TOP);
+          });
+      report("30 fill: unknown name draws nothing, one warning",
+             isRgb(unk, 0, 0, 0) && occurrences(w, "no tex named 'bogus'") == 1,
+             "screen " + str(unk) + ", warnings " +
+                 std::to_string(occurrences(w, "no tex named 'bogus'")));
+      scene.setCvTexes(both);
+    }
+
+    // 31. Fill with a mask, the loop on. (i) half-width transform: the whole picture's polygon
+    // shows at the mask's screen position (white on screen x 0.25-0.5). (ii) identity: a mask
+    // covering the whole screen is shown inside the left-half polygon only.
+    {
+      resetLoop();
+      layerReset();
+      scene.setEnabled(obj::AutoContour, true);
+      setParam("/contour/color", {1, 0, 0, 1});
+      setParam("/contour/tex", {}, "lumakey");
+      layer(2, "cv_display", 1, 1, 1, 1);
+      contourQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+      draw(half);
+      Px at = read(0.3f, 0.5f), out = read(0.6f, 0.5f);
+      report("31 fill with a mask: the mask's value at the screen position",
+             isRgb(at, 1, 0, 0) && isRgb(out, 0, 0, 0), "x 0.3 " + str(at) + " x 0.6 " + str(out));
+      enable(2, false);
+      layer(3, "cv_mask", 1, 1, 1, 1); // green across the whole input
+      contourQuad(cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 0.5f, -1));
+      draw();
+      Px in = read(LEFT, 0.5f), beyond = read(RIGHT, 0.5f);
+      Mk m = readMask("lumakey", RIGHT, 0.5f);
+      report("31 fill with a mask: inside the polygon only",
+             isRgb(in, 1, 0, 0) && isRgb(beyond, 0, 1, 0) && m.coverage == 1, // beyond: the loop's
+             "inside " + str(in) + " beyond " + str(beyond) +
+                 " (the loop's green, not the fill; mask " + mk(m) + ")");
+    }
+
+    // 32. Cameras.
+    {
+      resetLoop();
+      scene.setEnabled(obj::Feedback, false);
+      layerReset();
+      const cv::Mat green(16, 16, CV_8UC3, cv::Scalar(0, 255, 0));
+      const cv::Mat red(16, 16, CV_8UC3, cv::Scalar(0, 0, 255));
+      scene.setDisplayFrame(green);
+      scene.setEnabled(obj::Frame, true);
+      setParam("/frame/feedback", {0.0f});
+      draw();
+      Px f = read(0.5f, 0.5f);
+      scene.setEnabled(obj::Frame, false);
+      layer(1, "camera", 1, 1, 1, 0);
+      draw();
+      Px c = read(0.5f, 0.5f);
+      report("32 camera: the frame and a layer naming camera show the display frame",
+             isRgb(f, 0, 1, 0) && isRgb(c, 0, 1, 0), "frame " + str(f) + " layer " + str(c));
+      scene.setCameraFrame(1, red);
+      setTex(1, "camera_1");
+      draw();
+      Px c1 = read(0.5f, 0.5f);
+      const auto wantedOn = scene.wantedCameras();
+      enable(1, false);
+      const auto wantedOff = scene.wantedCameras();
+      enable(1, true);
+      scene.setCameraFrame(1, cv::Mat());
+      draw();
+      Px gone = read(0.5f, 0.5f);
+      report("32 camera_1: red; wanted {1} enabled, {} disabled; an empty frame shows nothing",
+             isRgb(c1, 1, 0, 0) && wantedOn == std::set<int>{1} && wantedOff.empty() &&
+                 isRgb(gone, 0, 0, 0),
+             "layer " + str(c1) + ", wanted " + std::to_string(wantedOn.size()) + "/" +
+                 std::to_string(wantedOff.size()) + ", emptied " + str(gone));
+    }
+
+    // 33. Wanted CV texes: an enabled contour naming cv_mask.
+    {
+      layerReset();
+      setParam("/contour/tex", {}, "cv_mask");
+      const auto off = scene.wantedCvTexes();
+      scene.setEnabled(obj::AutoContour, true);
+      const auto on = scene.wantedCvTexes();
+      report("33 wanted: an enabled contour names cv_mask",
+             off.empty() && on == std::set<std::string>{"mask"},
+             "disabled " + std::to_string(off.size()) + " names; enabled " +
+                 std::to_string(on.size()));
+      setParam("/contour/tex", {}, "");
+      scene.setEnabled(obj::AutoContour, false);
+    }
+
     resetLoop();
     scene.setEnabled(obj::Feedback, false);
     draw();
@@ -3617,7 +3985,7 @@ int main()
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_texes();   // CV texes: wanted, fresh, reset, publish rules
-  all_tests_passed &= test_gl_cvimage(); // cvimage layers readback (hidden window)
+  all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

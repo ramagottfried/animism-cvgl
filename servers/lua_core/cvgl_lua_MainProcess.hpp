@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -60,7 +61,7 @@ private:
   void draw();
   void updateGeometryStaleness();
   bool takeNewFrame(); // true when a new camera frame was swapped in
-  void uploadFrameTextures();
+  void uploadCameraTexes(); // the display frame and the wanted cameras' frames, into the scene
 
   // --- Input Handling (Event-driven) ---
   void onKey(int key, int scancode, int action, int mods);
@@ -154,6 +155,24 @@ private:
   std::unique_ptr<CueRunner> m_show_runner;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglScene> m_scene;
+
+  // Each camera's newest frame, kept while a layer or fill names camera_<n> (m_camera_wanted,
+  // published by the GL thread). Sized to m_camera_providers before the first camera starts and
+  // never resized: the camera threads index them until shutdown. All under m_camera_frames_lock,
+  // held only to copy a header and a count, never with another lock.
+  struct KeptFrame
+  {
+    cv::UMat frame;
+    uint64_t count = 0;
+  };
+  std::mutex m_camera_frames_lock;
+  std::vector<KeptFrame> m_camera_frames;
+  std::vector<char> m_camera_wanted;
+  // GL thread only: the count last uploaded per camera, 0 = none.
+  std::vector<uint64_t> m_camera_uploaded;
+  // GL thread only: a new display frame was swapped in that the scene has not uploaded (it waits
+  // for /video/enable).
+  bool m_display_frame_pending = false;
   double m_last_draw_time = -1.0; // glfwGetTime() at the last scene render; <0 before the first
 
   // --- State & Configuration ---

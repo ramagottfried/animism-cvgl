@@ -6,6 +6,40 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-26 — Any tex in layers and fills, camera texes (G2-tex)
+
+The drawing consumers name any tex: a CV tex, a GL mask or a camera frame. Step G2-tex of
+`docs/compositing-framework-plan.md`.
+
+- **OSC, breaking:** the `cvimage` layers are `layer`: `/cvimage/N/enable|order|feedback|color|
+  invert|tex` become `/layer/N/...` (N 1-4), and the drawables `layer_1`..`layer_4`. Migrate every
+  cue: `["/cvimage/1/enable"] = 1` becomes `["/layer/1/enable"] = 1`. `proj/*/logs/` are not migrated.
+- **Fills:** `/contour/tex` and `/hull/filled/tex` (new) name a tex for the contour polygons and the
+  filled hull, with `/contour/invert` and `/hull/filled/invert`. `""` (the default) is the solid
+  `color`, as before; a layer with `""` draws nothing. Both moved from the `solid` shader to `fill`
+  (`solid` stays for the defects).
+- **Names:** `""`; `cv_<name>`, a CV tex (camera space); `lumakey`, `motion`, `mask_combine`, a GL
+  mask (screen space); `camera`, the analysed frame (what `frame` shows); `camera_<n>`, camera n's
+  newest frame (camera space), n from 0 to the number of configured cameras minus one. Names match
+  exactly (`camera_01` is unknown); an unknown name draws nothing and warns once per address and name.
+- **Masks drawn:** a mask shows as `color` with its coverage as alpha (no data is transparent), at
+  the mask's screen position. Only while the loop is on; with it off a mask draws nothing, silently.
+  A mask a layer or fill names is made even when no gain names it (`motion` there turns flow on).
+  Masks are made in two phases around the loop's input pass: a mask that reads the input (`lumakey`,
+  or a `mask_combine` fed by one) is refused for a drawable drawn only into the loop (`feedback` 1,
+  and in the pass 1 of `feedback` 2): it draws nothing there and warns once.
+- **Cameras:** `camera` is uploaded once per new analysed frame, only while `/video/enable` is on
+  (off freezes it for every reader: `frame`, layers and fills). `camera_<n>` is camera n's newest
+  frame at the camera's rate, kept only while an enabled layer or fill names it; `camera_<active>`
+  is its own copy, not an alias of `camera`, so `/use/camera` shows no black or wrong frame.
+- **Gone:** `/textured_contour/*` and the `textured_contour` drawable, `cvglScene::setTexture`
+  (tests call `setDisplayFrame`), `cvgl_lua_MainProcess::uploadFrameTextures`, `cvimage.fs`.
+- Engine: `FillShaderSpec` (`src/shaders/fill.fs`) replaces `CvImageShaderSpec`;
+  `cvglFeedbackTargets::layer()` is `input()`; `cvglScene` gains `setCameraCount`, `setDisplayFrame`,
+  `setCameraFrame`, `wantedCameras`, and `MaskNames` becomes `Names` under `m_names_lock`.
+  `setCameraCount` runs beside `setCvTexNames`, after `init()` and before `getParameters()`.
+- `cvgl_tests`: `test_gl_cvimage` is `test_gl_layers`, tests 23-33.
+
 ## 2026-11-25 (b) — CV texes as masks on the loop's gains (G2)
 
 The active processor's texes join the mask table, so `/feedback/pregain/mask`, `/feedback/fb/mask`

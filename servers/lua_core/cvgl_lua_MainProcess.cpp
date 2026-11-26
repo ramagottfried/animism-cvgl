@@ -27,6 +27,7 @@
 
 #include <glm/gtx/string_cast.hpp>
 #include <iostream>
+#include <set>
 #include <vector>
 using json = nlohmann::json;
 
@@ -117,6 +118,10 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 {
   // A camera that fails to open is reported by the factory and left without a device.
   CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers);
+  // The kept frames are indexed by the camera threads started below: sized now, never resized.
+  m_camera_frames.assign(m_camera_providers.size(), KeptFrame{});
+  m_camera_wanted.assign(m_camera_providers.size(), 0);
+  m_camera_uploaded.assign(m_camera_providers.size(), 0);
 
   bool window_is_setup = false;
   int id_counter = 0;
@@ -344,8 +349,9 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
 
   if (m_scene)
   {
-    // The /cvimage/N/tex choices are read by getParameters(), so the names go first.
+    // The tex choices are read by getParameters(), so the names and the camera count go first.
     m_scene->setCvTexNames(m_cv.texNames());
+    m_scene->setCameraCount(int(m_camera_providers.size()));
     m_params.add("Scene / Shaders", m_scene->getParameters());
   }
 
@@ -541,7 +547,25 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
 
 void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 {
-  if (frame.empty() || !m_scene)
+  if (frame.empty())
+    return;
+
+  // Every camera, the active one included: keep the frame while a layer or fill names it. Every
+  // provider hands a fresh buffer each frame, so sharing it is safe.
+  if (camera_id >= 0 && static_cast<size_t>(camera_id) < m_camera_frames.size())
+  {
+    std::lock_guard<std::mutex> lock(m_camera_frames_lock);
+    KeptFrame &kept = m_camera_frames[camera_id];
+    if (m_camera_wanted[camera_id])
+    {
+      kept.frame = frame;
+      ++kept.count;
+    }
+    else
+      kept.frame.release();
+  }
+
+  if (!m_scene)
     return;
 
   if (camera_id == m_use_camera_id)
@@ -653,7 +677,11 @@ void cvgl_lua_MainProcess::draw()
   // checked, so a processor change hides the mask at the next draw.
   bool new_camera_frame = false;
   if (m_new_frame.exchange(false))
+  {
     new_camera_frame = takeNewFrame();
+    if (new_camera_frame)
+      m_display_frame_pending = true;
+  }
   else
     updateGeometryStaleness();
 
@@ -681,7 +709,7 @@ void cvgl_lua_MainProcess::draw()
     }
 
     // The CV texes: a new set (made with the display frame) is uploaded once; what the enabled
-    // cvimage layers name is what the camera thread makes next. Not gated by /video/enable.
+    // layers and fills name is what the camera thread makes next. Not gated by /video/enable.
     const CvTexSet &texes = m_cv.displayTexes();
     if (texes.time != m_last_tex_time)
     {
@@ -690,8 +718,7 @@ void cvgl_lua_MainProcess::draw()
     }
     m_cv.setWantedTexes(m_scene->wantedCvTexes());
 
-    if (m_draw_frame)
-      uploadFrameTextures();
+    uploadCameraTexes();
 
     const double now = glfwGetTime();
     const float dt = m_last_draw_time < 0.0 ? 0.0f : static_cast<float>(now - m_last_draw_time);
@@ -740,13 +767,53 @@ bool cvgl_lua_MainProcess::takeNewFrame()
   return swapped;
 }
 
-// Uploads the camera frame. No lock: the display frame is the front buffer, which only the GL
-// thread touches.
-void cvgl_lua_MainProcess::uploadFrameTextures()
+// Uploads the display frame once per new frame, and each wanted camera's newest frame once.
+// /video/enable only gates the display frame: off freezes `camera` for every reader (a swap that
+// happens while it is off is uploaded when it comes back on). The display frame needs no lock: it
+// is the front buffer, which only the GL thread touches.
+void cvgl_lua_MainProcess::uploadCameraTexes()
 {
-  const cv::UMat &display_frame = m_cv.getDisplayFrame();
-  if (!display_frame.empty())
-    m_scene->setTexture(cvglScene::object::Frame, display_frame.getMat(cv::ACCESS_READ));
+  if (m_draw_frame && m_display_frame_pending)
+  {
+    const cv::UMat &display_frame = m_cv.getDisplayFrame();
+    if (!display_frame.empty())
+    {
+      m_scene->setDisplayFrame(display_frame.getMat(cv::ACCESS_READ));
+      m_display_frame_pending = false;
+    }
+  }
+
+  // Publish what is wanted, then copy each wanted frame's header and count under the lock and
+  // upload outside it.
+  const std::set<int> wanted = m_scene->wantedCameras();
+  for (size_t id = 0; id < m_camera_uploaded.size(); ++id)
+  {
+    cv::UMat frame;
+    uint64_t count = 0;
+    {
+      std::lock_guard<std::mutex> lock(m_camera_frames_lock);
+      m_camera_wanted[id] = wanted.count(int(id)) ? 1 : 0;
+      if (m_camera_wanted[id])
+      {
+        frame = m_camera_frames[id].frame;
+        count = m_camera_frames[id].count;
+      }
+    }
+    if (wanted.count(int(id)))
+    {
+      if (count != m_camera_uploaded[id] && !frame.empty())
+      {
+        m_scene->setCameraFrame(int(id), frame.getMat(cv::ACCESS_READ));
+        m_camera_uploaded[id] = count;
+      }
+    }
+    else if (m_camera_uploaded[id] != 0)
+    {
+      // No longer named: it shows nothing until its next frame.
+      m_scene->setCameraFrame(int(id), cv::Mat());
+      m_camera_uploaded[id] = 0;
+    }
+  }
 }
 
 // --- Input Handling ---

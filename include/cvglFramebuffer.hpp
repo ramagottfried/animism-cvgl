@@ -105,9 +105,9 @@ private:
   int m_height;
 };
 
-// The three targets of the feedback loop, sized to the window's framebuffer. L holds one frame's
-// new content (it never accumulates); fb[n] and fb[n-1] ping-pong and carry the trails, in 32-bit
-// float so that v * k still fades at any brightness and decay setting.
+// The three targets of the feedback loop, sized to the window's framebuffer. The input (L) holds
+// one frame's new content (it never accumulates); fb[n] and fb[n-1] ping-pong and carry the
+// trails, in 32-bit float so that v * k still fades at any brightness and decay setting.
 class cvglFeedbackTargets
 {
 public:
@@ -124,13 +124,13 @@ public:
     glfwGetFramebufferSize(m_window, &w, &h);
     if (w <= 0 || h <= 0)
       return false;
-    if (m_layer && m_layer->getWidth() == w && m_layer->getHeight() == h)
+    if (m_input && m_input->getWidth() == w && m_input->getHeight() == h)
       return false;
 
-    m_layer = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
+    m_input = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
     m_fb[0] = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA32F);
     m_fb[1] = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA32F);
-    m_layer->clear();
+    m_input->clear();
     m_fb[0]->clear();
     m_fb[1]->clear();
     return true;
@@ -139,12 +139,12 @@ public:
   // True once prepare() has allocated the targets.
   bool ready() const
   {
-    return m_layer != nullptr;
+    return m_input != nullptr;
   }
 
-  cvglFramebuffer &layer()
+  cvglFramebuffer &input()
   {
-    return *m_layer;
+    return *m_input;
   }
   cvglFramebuffer &current()
   {
@@ -172,7 +172,7 @@ public:
 
 private:
   GLFWwindow *m_window;
-  std::unique_ptr<cvglFramebuffer> m_layer;
+  std::unique_ptr<cvglFramebuffer> m_input;
   std::unique_ptr<cvglFramebuffer> m_fb[2];
   int m_n = 0;
 };

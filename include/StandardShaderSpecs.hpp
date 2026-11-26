@@ -287,19 +287,22 @@ public:
   }
 };
 
-// --- Definition for the "cvimage" shader ---
-class CvImageShaderSpec : public ShaderSpec
+// --- Definition for the "fill" shader ---
+// The layers, the contour and the filled hull: a solid colour, or a named tex placed by its space.
+class FillShaderSpec : public ShaderSpec
 {
 public:
   struct tag
   {
-    inline static constexpr const char *Name = "cvimage";
+    inline static constexpr const char *Name = "fill";
     struct uniform
     {
-      inline static constexpr const char *Color = "cvimage_color";
-      inline static constexpr const char *Tex = "cvimage_tex";
-      inline static constexpr const char *Invert = "cvimage_invert";
-      inline static constexpr const char *Channels = "cvimage_channels";
+      inline static constexpr const char *Color = "fill_color";
+      inline static constexpr const char *Tex = "fill_tex";
+      inline static constexpr const char *Invert = "fill_invert";
+      inline static constexpr const char *Channels = "fill_channels";
+      inline static constexpr const char *Space = "fill_space";
+      inline static constexpr const char *ScreenSize = "fill_screen_size";
     };
   };
 
@@ -311,7 +314,11 @@ public:
       color = c;
     }
     float invert{0.0f}; // 0.0 = normal, 1.0 = inverted
-    int channels{0}; // of the tex bound: 0 none (draws nothing), 1 mono, 3 colour; set by the scene
+    // Set by the scene, per pass: of the tex bound. -1 the solid colour, 0 nothing (draws
+    // nothing), 1 mono, 2 mask (R value, G coverage), 3 colour.
+    int channels{0};
+    int space{0}; // 0 camera (the mesh's texcoords), 1 screen; set by the scene
+    glm::vec2 screen_size{1.0f, 1.0f}; // the bound framebuffer's size; set by the scene
   };
 
   const char *getName() const override
@@ -322,7 +329,7 @@ public:
   std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
   {
     return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("cvimage.fs"), true);
+                                        EMBEDDED_SHADERS.at("fill.fs"), true);
   }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
@@ -339,6 +346,8 @@ public:
       shader->setInt(tag::uniform::Tex, 0);
       shader->setFloat(tag::uniform::Invert, attrs->invert);
       shader->setInt(tag::uniform::Channels, attrs->channels);
+      shader->setInt(tag::uniform::Space, attrs->space);
+      shader->setVec2(tag::uniform::ScreenSize, attrs->screen_size);
     }
   }
 
@@ -347,9 +356,10 @@ public:
     auto &a = static_cast<Attributes &>(attributes);
     return {
         param::Color("color",
-                     "Set the colour of a mono tex (RGBA); a colour tex takes only its alpha.",
+                     "Set the colour (RGBA): the fill of a mono tex or a mask, and with no tex; a "
+                     "colour tex takes only its alpha.",
                      a.color),
-        param::Bool("invert", "Invert a mono tex (0=normal, 1=inverted).", a.invert),
+        param::Bool("invert", "Invert a mono tex or a mask (0=normal, 1=inverted).", a.invert),
     };
   }
 };

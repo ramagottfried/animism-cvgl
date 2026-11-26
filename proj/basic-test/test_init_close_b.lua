@@ -13,9 +13,9 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/canny/max"] = 100,
         ["/gauss/sigma"] = 1,
         ["/threshold"] = 10,
-        ["/cvimage/1/enable"] = 1,
-        ["/cvimage/1/invert"] = 0,
-        ["/cvimage/1/color"] = {1, 0, 1, 0.8},
+        ["/layer/1/enable"] = 1,
+        ["/layer/1/invert"] = 0,
+        ["/layer/1/color"] = {1, 0, 1, 0.8},
         ["/hull/enable"] = 0,
         ["/contour/enable"] = 1,
         ["/minrect/enable"] = 0

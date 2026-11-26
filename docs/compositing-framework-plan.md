@@ -330,7 +330,7 @@ Each step is usable on its own.
   wanted camera's latest frame, uploaded as a tex; a crossfade is a `mix` of two (what the legacy
   Animism app's `/overlap/cameras` did on the CPU). Shapes filled with a tex, a shader option on
   the shape drawables. In discussion: see G2-tex (in discussion). Specified 2026-11-26: see the
-  G2-tex spec.
+  G2-tex spec. Built 2026-11-26 (G2-tex as built).
 - **G3.** Named targets plus `mix`; drawables are routed by target name, replacing the on/off flag.
   Shapes rendered into a tex are these targets.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
@@ -2246,6 +2246,41 @@ layer 1 `motion` with `feedback` 1 (a motion history in the trails).
 - Keeping `cvimage`; `/image/N/`; `/tex_layer/N/` (stutters); "layer" for G3's render targets
   (item 11).
 - Letterboxing each camera by its own aspect: deferred to "Several video sources", not rejected.
+
+### G2-tex as built
+
+Built to the spec, 2026-11-26. Where the code says more than the spec did, or departs from it:
+- **The display-frame upload waits for `/video/enable`.** The spec said "on a new display frame,
+  only while `/video/enable` is on", which loses a swap that happens while it is off. With a paused
+  source, turning it back on would then stay frozen on an older frame, where the code before
+  uploaded on every draw. `m_display_frame_pending` (GL thread) is set at the swap and cleared at
+  the upload. Off still freezes `camera` (Decided A).
+- The input-pass refusal also warns for a `feedback` 2 consumer, once per address and name. The
+  spec implied this; discussion item 6 says it ("in the layer pass a consumer naming one draws
+  nothing and warns once").
+- "An id that stopped being wanted" is `m_camera_uploaded[id] != 0` while not wanted, with no
+  separate record of the previous set.
+- The kept-frame vectors are sized right after `createProviders`, in `startCamerasAndWindow`,
+  because the cameras start there, before the scene exists. The keep step runs before
+  `processFrame`'s `!m_scene` return.
+- `cameraIndex` reads digits but refuses a leading zero, a sign and more than six digits, and
+  resolution checks the count. So the names it accepts are exactly `camera_0` ..
+  `camera_<count - 1>`, the spec's exact-match rule.
+- `uploadSlot` (shared by `camera` and `camera_<n>`) also refuses a Mat that is not 8-bit and
+  clones one that is not continuous.
+- `setDisplayFrame` with an empty Mat leaves `camera` with no data, but `frame` keeps its last
+  picture (its `external_texture` is not reset). `MainProcess` never passes an empty one.
+- `m_screen_size` is updated only while the loop is active. The inactive draw resolves every mask to
+  channels 0, so the stale value is never read.
+- Test 26's premise was wrong. `motion` with no field reads as still (value 0, coverage 1,
+  G2-mask's stale-field rule), not as no data, so the test asserts the background and value 0.
+  Test 25 shows "no data is transparent" instead: at screen x 0.6 `lumakey` has value 1 and
+  coverage 0, and nothing is drawn there.
+- Test 28's `mask_combine` check sets `/feedback/decay 0`, so the loop holds this frame alone. In
+  test 31, the pixel beyond the polygon is the loop's own green, asserted as not the fill. The tests
+  use the CV names `display` and `mask`, not `a` and `b`. `test_gl_cvimage` is now `test_gl_layers`.
+- No automated test covers the `MainProcess` side (kept frames, the pending display upload). The
+  manual check (spec, Tests, last paragraph) is not done yet.
 
 ## To explore later
 

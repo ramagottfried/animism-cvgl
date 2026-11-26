@@ -30,7 +30,7 @@ struct Drawable {
     // the loop and on the screen under it, where the loop is transparent).
     int feedback = 0;
     GLuint external_texture = 0; // when non-zero, bound instead of `texture` (an FBO's, which
-                                 // ping-pongs; a cvimage layer's CV tex)
+                                 // ping-pongs; a fill's tex)
 
     Drawable() : mesh(nullptr), texture(std::make_unique<cvglTexture>()) {}
 };

@@ -5,6 +5,7 @@
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
 #include <algorithm>
+#include <functional>
 #include <iostream>
 
 bool cvglScene::init(const std::string &shader_dir_path)
@@ -37,26 +38,23 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .enabled = true,
                     .is_static = true,
                     .draw_order = 0});
-  // CV image layers (each shows a named CV tex): after the loop's layer, before the contours.
-  static const char *const cvimage_prefix[4] = {"cvimage/1", "cvimage/2", "cvimage/3", "cvimage/4"};
+  // Layers (each shows a named tex): after the loop's buffer, before the contours.
+  static const char *const layer_prefix[4] = {"layer/1", "layer/2", "layer/3", "layer/4"};
   for (int i = 0; i < 4; ++i)
-    registerDrawable({.name = object::CvImage[i],
-                      .shader = CvImageShaderSpec::tag::Name,
+    registerDrawable({.name = object::Layer[i],
+                      .shader = FillShaderSpec::tag::Name,
                       .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.8f),
                       .is_static = true,
                       .draw_order = 2 + i,
-                      .osc_prefix = cvimage_prefix[i]});
+                      .osc_prefix = layer_prefix[i]});
   registerDrawable({.name = object::AutoContour,
-                    .shader = SolidShaderSpec::tag::Name,
+                    .shader = FillShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.5f, 1.0f, 0.2f),
                     .draw_order = 6,
                     .osc_prefix = "contour"});
-  registerDrawable({.name = object::TexturedContour,
-                    .shader = ScreenShaderSpec::tag::Name,
-                    .draw_order = 7});
   // The filled hull draws behind its outline.
   registerDrawable({.name = object::AutoHullFilled,
-                    .shader = SolidShaderSpec::tag::Name,
+                    .shader = FillShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.3f),
                     .enabled = true,
                     .draw_order = 9,
@@ -107,6 +105,8 @@ bool cvglScene::init(const std::string &shader_dir_path)
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
     m_masks.push_back({name, name, m_shader_specs.at(name)->createAttributes(), nullptr});
+  // Only lumakey reads the loop's input.
+  m_masks[maskIndex(LumakeyShaderSpec::tag::Name)].reads_input = true;
   // No mask: value 1, coverage 0. Also a complete texture for any sampler with nothing to read.
   m_absent_mask = std::make_unique<cvglFramebuffer>(1, 1, GL_RG8);
   {
@@ -127,7 +127,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
   updateWithQuad(object::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
   for (int i = 0; i < 4; ++i)
-    updateWithQuad(object::CvImage[i], cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    updateWithQuad(object::Layer[i], cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
   // Framebuffer textures are bottom-up like GL's own coordinates: no flip.
   updateWithQuad(object::Feedback, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
 
@@ -157,39 +157,10 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
   RenderContext context = {aspectRatio, windowHeight};
   m_scene_time += dt;
 
-  // Each cvimage layer shows the tex its name resolves to, or nothing.
-  for (int i = 0; i < 4; ++i)
-  {
-    std::string set_name;
-    {
-      std::lock_guard<std::mutex> lock(m_cvimage_lock);
-      set_name = m_cvimage_tex[i];
-    }
-    Drawable &layer = m_drawables.at(object::CvImage[i]);
-    const std::string known = resolveCvTex(set_name);
-    int channels = 0;
-    GLuint id = 0;
-    if (!known.empty())
-    {
-      const CvTexSlot &slot = m_cv_texes.at(known);
-      if (slot.texture && slot.channels > 0)
-      {
-        channels = slot.channels;
-        id = slot.texture->getTexID();
-      }
-    }
-    else if (layer.enabled && !set_name.empty() &&
-             m_mask_warned.insert("/cvimage/" + std::to_string(i + 1) + "/tex " + set_name).second)
-    {
-      std::string list;
-      for (const auto &n : m_cv_tex_names)
-        list += (list.empty() ? "" : ", ") + ("cv_" + n);
-      std::cerr << "\033[1;33m[cvglScene] /cvimage/" << (i + 1) << "/tex: no tex named '"
-                << set_name << "' (known: " << list << "); drawing nothing\033[0m" << std::endl;
-    }
-    layer.external_texture = id;
-    static_cast<CvImageShaderSpec::Attributes *>(layer.attributes.get())->channels = channels;
-  }
+  // Cleared whichever branch follows: a mask made while the loop was on is not this frame's.
+  for (auto &m : m_masks)
+    m.made = false;
+  const Names nm = names();
 
   Drawable &loop = m_drawables.at(object::Feedback);
   const bool active = loop.enabled && targets;
@@ -218,7 +189,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
 
       // The mask names, as set; one that nothing makes is warned about once per address and name.
-      const MaskNames names = maskNames();
+      const Names &names = nm;
       MaskProducer *pregain_mask = findMask(names.pregain);
       MaskProducer *fb_mask = findMask(names.fb);
       const int combine_index = maskIndex(MaskCombineShaderSpec::tag::Name);
@@ -269,19 +240,24 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
       attrs->step = (mapped && fresh) ? attrs->amt * dt : 0.0f;
 
-      // Pass 1: this frame's flagged drawables, alone, into the layer.
+      // The needed masks, each made once, in table order so a producer's inputs are this frame's:
+      // those that do not read the input before pass 1, so a drawable in it can show one.
+      m_screen_size =
+          glm::vec2(float(targets->input().getWidth()), float(targets->input().getHeight()));
+      const std::vector<bool> needed = neededMasks(nm);
+      runMasks(needed, false, nm, *targets, mapped, fresh);
+
+      // Pass 1: this frame's flagged drawables, alone, into the input.
       m_pass_list.clear();
       for (const Drawable *d : m_draw_order_cache)
         if (d->feedback != 0)
           m_pass_list.push_back(d);
-      targets->layer().clear();
+      targets->input().clear();
+      resolveConsumers(nm, 1);
       m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
 
-      // The needed masks, each made once, in table order so a producer's inputs are this frame's.
-      const std::vector<bool> needed = neededMasks(names);
-      for (size_t i = 0; i < m_masks.size(); ++i)
-        if (needed[i])
-          runMaskPass(m_masks[i], names, *targets, mapped, fresh);
+      // The masks that read the input, now that it holds this frame's.
+      runMasks(needed, true, nm, *targets, mapped, fresh);
 
       // Pass 2: new content over the faded trails, into fb[n].
       attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
@@ -293,7 +269,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       shader->use();
       spec->setupUniforms(shader, attrs, context);
       glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, targets->layer().getTexID());
+      glBindTexture(GL_TEXTURE_2D, targets->input().getTexID());
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, targets->previous().getTexID());
       // With no field the shader never reads unit 2 (step 0), but the driver checks every sampler
@@ -301,7 +277,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       // texture will do.
       glActiveTexture(GL_TEXTURE2);
       glBindTexture(GL_TEXTURE_2D,
-                    m_flow ? m_flow->field().getTexID() : targets->layer().getTexID());
+                    m_flow ? m_flow->field().getTexID() : targets->input().getTexID());
       glActiveTexture(GL_TEXTURE3);
       glBindTexture(GL_TEXTURE_2D,
                     pregain_mask ? pregain_mask->target->getTexID() : m_absent_mask->getTexID());
@@ -314,6 +290,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       // Pass 3: everything not routed only into the loop, and the loop buffer, to the screen.
       loop.external_texture = targets->current().getTexID();
       targets->bindScreen();
+      resolveConsumers(nm, 3);
       m_pass_list.clear();
       for (const Drawable *d : m_draw_order_cache)
         if (d->feedback != 1)
@@ -328,7 +305,9 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     forgetFlow();
   }
 
-  // Inactive: everything straight to the screen, flagged or not. The loop buffer is not drawn.
+  // Inactive: everything straight to the screen, flagged or not. The loop buffer is not drawn, and
+  // no mask is made: a consumer naming one draws nothing.
+  resolveConsumers(nm, 0);
   m_pass_list.clear();
   for (const Drawable *d : m_draw_order_cache)
     if (d != &loop)
@@ -369,10 +348,10 @@ const cvglScene::MaskProducer *cvglScene::findMask(const std::string &name) cons
   return nullptr;
 }
 
-cvglScene::MaskNames cvglScene::maskNames() const
+cvglScene::Names cvglScene::names() const
 {
-  std::lock_guard<std::mutex> lock(m_mask_names_lock);
-  return m_mask_names;
+  std::lock_guard<std::mutex> lock(m_names_lock);
+  return m_names;
 }
 
 int cvglScene::maskIndex(const std::string &name) const
@@ -383,14 +362,38 @@ int cvglScene::maskIndex(const std::string &name) const
   return -1;
 }
 
+bool cvglScene::readsInput(int i, const Names &names) const
+{
+  if (m_masks[i].reads_input)
+    return true;
+  if (m_masks[i].name != MaskCombineShaderSpec::tag::Name)
+    return false;
+  for (const std::string *n : {&names.combine_a, &names.combine_b})
+    if (const int j = maskIndex(*n); j >= 0 && j < i && readsInput(j, names))
+      return true;
+  return false;
+}
+
 // One pass backwards marks them: every input is earlier, so by the time the pass reaches a producer
 // every later reader has already marked it.
-std::vector<bool> cvglScene::neededMasks(const MaskNames &names) const
+std::vector<bool> cvglScene::neededMasks(const Names &names) const
 {
   std::vector<bool> needed(m_masks.size(), false);
   for (const std::string *n : {&names.pregain, &names.fb})
     if (const int i = maskIndex(*n); i >= 0)
       needed[i] = true;
+  // A GL producer an enabled drawing consumer names, unless that one is drawn only into the loop
+  // and the producer reads the loop's input (it would draw nothing).
+  for (int k = 0; k < kConsumers; ++k)
+  {
+    const Drawable &d = consumerDrawable(k);
+    const int i = maskIndex(names.consumer(k));
+    if (!d.enabled || i < 0 || m_masks[i].shader == CvMaskShaderSpec::tag::Name)
+      continue;
+    if (d.feedback == 1 && readsInput(i, names))
+      continue;
+    needed[i] = true;
+  }
   for (int i = int(m_masks.size()) - 1; i >= 0; --i)
   {
     if (!needed[i] || m_masks[i].name != MaskCombineShaderSpec::tag::Name)
@@ -402,12 +405,21 @@ std::vector<bool> cvglScene::neededMasks(const MaskNames &names) const
   return needed;
 }
 
-// Draws one mask into its target, at the loop layer's size. Runs after pass 1, so the layer is
-// this frame's.
-void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
-                            cvglFeedbackTargets &targets, bool mapped, bool fresh)
+void cvglScene::runMasks(const std::vector<bool> &needed, bool input_readers, const Names &names,
+                         cvglFeedbackTargets &targets, bool mapped, bool fresh)
 {
-  const int w = targets.layer().getWidth(), h = targets.layer().getHeight();
+  for (size_t i = 0; i < m_masks.size(); ++i)
+    if (needed[i] && readsInput(int(i), names) == input_readers)
+      runMaskPass(m_masks[i], names, targets, mapped, fresh);
+}
+
+// Draws one mask into its target, at the loop input's size. One that reads the input runs after
+// pass 1, so the input is this frame's.
+void cvglScene::runMaskPass(MaskProducer &mask, const Names &names, cvglFeedbackTargets &targets,
+                            bool mapped, bool fresh)
+{
+  mask.made = true; // also when it only clears to no data
+  const int w = targets.input().getWidth(), h = targets.input().getHeight();
   if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
     mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
 
@@ -426,7 +438,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
     return;
   }
 
-  GLuint input = targets.layer().getTexID();
+  GLuint input = targets.input().getTexID();
   if (motion)
   {
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
@@ -477,7 +489,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const MaskNames &names,
   m_feedback_quad->draw(GL_TRIANGLES);
 }
 
-bool cvglScene::flowWanted(const MaskNames &names) const
+bool cvglScene::flowWanted(const Names &names) const
 {
   const auto loop = m_drawables.find(object::Feedback);
   if (loop == m_drawables.end() || !loop->second.enabled)
@@ -489,7 +501,7 @@ bool cvglScene::flowWanted(const MaskNames &names) const
 
 bool cvglScene::flowWanted() const
 {
-  return flowWanted(maskNames());
+  return flowWanted(names());
 }
 
 // Frames and field both: a later pair must not span frames flow did not see.
@@ -614,7 +626,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[SolidShaderSpec::tag::Name] = std::make_unique<SolidShaderSpec>();
   m_shader_specs[ScreenShaderSpec::tag::Name] = std::make_unique<ScreenShaderSpec>();
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
-  m_shader_specs[CvImageShaderSpec::tag::Name] = std::make_unique<CvImageShaderSpec>();
+  m_shader_specs[FillShaderSpec::tag::Name] = std::make_unique<FillShaderSpec>();
   m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
@@ -698,14 +710,6 @@ void cvglScene::setCvTexNames(std::vector<std::string> names)
                  std::make_move_iterator(cv.end()));
 }
 
-std::string cvglScene::resolveCvTex(const std::string &set_name) const
-{
-  if (set_name.compare(0, 3, "cv_") != 0)
-    return "";
-  const std::string name = set_name.substr(3);
-  return m_cv_texes.count(name) ? name : "";
-}
-
 void cvglScene::setCvTexes(const CvTexMap &texes)
 {
   GLint align = 4;
@@ -735,33 +739,198 @@ void cvglScene::setCvTexes(const CvTexMap &texes)
 std::set<std::string> cvglScene::wantedCvTexes() const
 {
   std::set<std::string> wanted;
-  // Needed CV masks, with the loop on. The names are copied (and their lock released) before
-  // m_cvimage_lock is taken: the two are never held together.
+  const Names nm = names();
+  // Needed CV masks, with the loop on.
   const auto loop = m_drawables.find(object::Feedback);
   if (loop != m_drawables.end() && loop->second.enabled)
   {
-    const std::vector<bool> needed = neededMasks(maskNames());
+    const std::vector<bool> needed = neededMasks(nm);
     for (size_t i = 0; i < m_masks.size(); ++i)
       if (needed[i] && m_masks[i].shader == CvMaskShaderSpec::tag::Name)
         wanted.insert(m_masks[i].name.substr(3));
   }
-  std::lock_guard<std::mutex> lock(m_cvimage_lock);
-  for (int i = 0; i < 4; ++i)
+  for (int k = 0; k < kConsumers; ++k)
   {
-    auto it = m_drawables.find(object::CvImage[i]);
-    if (it == m_drawables.end() || !it->second.enabled)
-      continue;
-    const std::string known = resolveCvTex(m_cvimage_tex[i]);
-    if (!known.empty())
-      wanted.insert(known);
+    const std::string &n = nm.consumer(k);
+    if (consumerDrawable(k).enabled && n.compare(0, 3, "cv_") == 0 && m_cv_texes.count(n.substr(3)))
+      wanted.insert(n.substr(3));
   }
   return wanted;
 }
 
-void cvglScene::setTexture(const std::string &name, const cv::Mat &mat)
+void cvglScene::setCameraCount(int n)
 {
-  if (m_drawables.count(name))
-    m_drawables[name].texture->setTexture(mat);
+  m_camera_slots.clear();
+  m_camera_slots.resize(std::max(n, 0));
+}
+
+int cvglScene::cameraIndex(const std::string &name)
+{
+  static const std::string prefix = "camera_";
+  if (name.compare(0, prefix.size(), prefix) != 0)
+    return -1;
+  const std::string rest = name.substr(prefix.size());
+  if (rest.empty() || rest.size() > 6 || (rest.size() > 1 && rest[0] == '0'))
+    return -1;
+  for (char c : rest)
+    if (c < '0' || c > '9')
+      return -1;
+  return std::stoi(rest);
+}
+
+void cvglScene::uploadSlot(CameraSlot &slot, const cv::Mat &frame)
+{
+  slot.channels = 0;
+  const int ch = frame.channels();
+  if (frame.empty() || frame.depth() != CV_8U || (ch != 1 && ch != 3))
+    return;
+  const cv::Mat m = frame.isContinuous() ? frame : frame.clone();
+  GLint align = 4;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // rows are tightly packed, whatever the width
+  if (!slot.texture)
+    slot.texture = std::make_unique<cvglTexture>();
+  if (ch == 1)
+    slot.texture->setTextureBW(m);
+  else
+    slot.texture->setTexture(m);
+  slot.channels = ch;
+  glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+}
+
+void cvglScene::setDisplayFrame(const cv::Mat &frame)
+{
+  uploadSlot(m_display_slot, frame);
+  if (m_display_slot.texture)
+    m_drawables.at(object::Frame).external_texture = m_display_slot.texture->getTexID();
+}
+
+void cvglScene::setCameraFrame(int id, const cv::Mat &frame)
+{
+  if (id >= 0 && id < int(m_camera_slots.size()))
+    uploadSlot(m_camera_slots[id], frame);
+}
+
+std::set<int> cvglScene::wantedCameras() const
+{
+  std::set<int> wanted;
+  const Names nm = names();
+  for (int k = 0; k < kConsumers; ++k)
+  {
+    const int n = cameraIndex(nm.consumer(k));
+    if (consumerDrawable(k).enabled && n >= 0 && n < int(m_camera_slots.size()))
+      wanted.insert(n);
+  }
+  return wanted;
+}
+
+Drawable &cvglScene::consumerDrawable(int k)
+{
+  return m_drawables.at(k < 4 ? object::Layer[k]
+                              : (k == 4 ? object::AutoContour : object::AutoHullFilled));
+}
+
+const Drawable &cvglScene::consumerDrawable(int k) const
+{
+  return m_drawables.at(k < 4 ? object::Layer[k]
+                              : (k == 4 ? object::AutoContour : object::AutoHullFilled));
+}
+
+std::string cvglScene::consumerAddress(int k)
+{
+  if (k < 4)
+    return "/layer/" + std::to_string(k + 1) + "/tex";
+  return k == 4 ? "/contour/tex" : "/hull/filled/tex";
+}
+
+cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::string &address,
+                                        const Names &names, int pass, bool warn)
+{
+  TexRef r;
+  auto warnOnce = [&](const std::string &key, const std::string &message)
+  {
+    if (warn && m_mask_warned.insert(key).second)
+      std::cerr << "\033[1;33m[cvglScene] " << address << ": " << message << "\033[0m" << std::endl;
+  };
+
+  if (name.compare(0, 3, "cv_") == 0 && m_cv_texes.count(name.substr(3)))
+  {
+    const CvTexSlot &slot = m_cv_texes.at(name.substr(3));
+    if (slot.texture && slot.channels > 0)
+    {
+      r.channels = slot.channels;
+      r.id = slot.texture->getTexID();
+    }
+    return r;
+  }
+  if (const int i = maskIndex(name); i >= 0 && m_masks[i].shader != CvMaskShaderSpec::tag::Name)
+  {
+    if (pass == 1 && readsInput(i, names))
+    {
+      warnOnce(address + " " + name + " input",
+               "'" + name +
+                   "' reads the loop's input, which this drawable draws into; drawing "
+                   "nothing there");
+      return r;
+    }
+    if (m_masks[i].made && m_masks[i].target)
+    {
+      r.channels = 2;
+      r.space = 1;
+      r.id = m_masks[i].target->getTexID();
+    }
+    return r;
+  }
+  const CameraSlot *cam = nullptr;
+  if (name == "camera")
+    cam = &m_display_slot;
+  else if (const int n = cameraIndex(name); n >= 0 && n < int(m_camera_slots.size()))
+    cam = &m_camera_slots[n];
+  if (cam)
+  {
+    if (cam->texture && cam->channels > 0)
+    {
+      r.channels = cam->channels;
+      r.id = cam->texture->getTexID();
+    }
+    return r;
+  }
+
+  std::string known;
+  auto add = [&](const std::string &n) { known += (known.empty() ? "" : ", ") + n; };
+  for (const auto &t : m_cv_tex_names)
+    add("cv_" + t);
+  for (const auto &m : m_masks)
+    if (m.shader != CvMaskShaderSpec::tag::Name)
+      add(m.name);
+  add("camera");
+  for (size_t n = 0; n < m_camera_slots.size(); ++n)
+    add("camera_" + std::to_string(n));
+  warnOnce(address + " " + name,
+           "no tex named '" + name + "' (known: " + known + "); drawing nothing");
+  return r;
+}
+
+void cvglScene::resolveConsumers(const Names &names, int pass)
+{
+  for (int k = 0; k < kConsumers; ++k)
+  {
+    Drawable &d = consumerDrawable(k);
+    if ((pass == 1 && d.feedback == 0) || (pass == 3 && d.feedback == 1))
+      continue; // not drawn in this pass
+    const std::string &name = names.consumer(k);
+    TexRef r;
+    if (name.empty())
+      r.channels = k < 4 ? 0 : -1; // a layer draws nothing, a fill its solid colour
+    else
+      r = resolveTex(name, consumerAddress(k), names, pass, d.enabled);
+    auto *a = static_cast<FillShaderSpec::Attributes *>(d.attributes.get());
+    a->channels = r.channels;
+    a->space = r.space;
+    a->screen_size = m_screen_size;
+    // Every sampler the program declares needs a complete texture, used or not.
+    d.external_texture = r.channels > 0 ? r.id : m_absent_mask->getTexID();
+  }
 }
 
 void cvglScene::clearDynamic() const
@@ -957,52 +1126,64 @@ std::vector<Parameter> cvglScene::getParameters()
       break;
     input_choices.push_back(m.name);
   }
-  auto nameParam = [this](const char *address, const char *description,
-                          const std::vector<std::string> &choices, std::string MaskNames::*field)
+  using Field = std::function<std::string &(Names &)>;
+  auto nameParam = [this](const char *address, const std::string &description,
+                          const std::vector<std::string> &choices, Field field)
   {
     return param::Choice(
         address, description, choices,
         [this, field]()
         {
-          std::lock_guard<std::mutex> lock(m_mask_names_lock);
-          return m_mask_names.*field;
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          return field(m_names);
         },
         [this, field](const std::string &v)
         {
-          std::lock_guard<std::mutex> lock(m_mask_names_lock);
-          m_mask_names.*field = v;
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          field(m_names) = v;
         });
   };
   final_params.push_back(nameParam("/feedback/pregain/mask",
                                    "Name of the mask on pregain (\"\" = none).", mask_choices,
-                                   &MaskNames::pregain));
+                                   [](Names &n) -> std::string & { return n.pregain; }));
   final_params.push_back(nameParam("/feedback/fb/mask", "Name of the mask on fb (\"\" = none).",
-                                   mask_choices, &MaskNames::fb));
-  final_params.push_back(nameParam("/mask_combine/a",
-                                   "Name of mask_combine's first mask (\"\" = none).",
-                                   input_choices, &MaskNames::combine_a));
-  final_params.push_back(nameParam("/mask_combine/b",
-                                   "Name of mask_combine's second mask (\"\" = none).",
-                                   input_choices, &MaskNames::combine_b));
-  std::vector<std::string> cvimage_choices{""};
+                                   mask_choices, [](Names &n) -> std::string & { return n.fb; }));
+  final_params.push_back(
+      nameParam("/mask_combine/a", "Name of mask_combine's first mask (\"\" = none).",
+                input_choices, [](Names &n) -> std::string & { return n.combine_a; }));
+  final_params.push_back(
+      nameParam("/mask_combine/b", "Name of mask_combine's second mask (\"\" = none).",
+                input_choices, [](Names &n) -> std::string & { return n.combine_b; }));
+  // The tex a layer or fill names: a CV tex, a GL mask or a camera frame.
+  std::vector<std::string> tex_choices{""};
   for (const auto &n : m_cv_tex_names)
-    cvimage_choices.push_back("cv_" + n);
-  for (int i = 0; i < 4; ++i)
+    tex_choices.push_back("cv_" + n);
+  for (const auto &m : m_masks)
+    if (m.shader != CvMaskShaderSpec::tag::Name)
+      tex_choices.push_back(m.name);
+  tex_choices.push_back("camera");
+  for (size_t n = 0; n < m_camera_slots.size(); ++n)
+    tex_choices.push_back("camera_" + std::to_string(n));
+  for (int k = 0; k < kConsumers; ++k)
   {
+    const std::string what =
+        k < 4 ? "layer " + std::to_string(k + 1) + " shows"
+              : (k == 4 ? "the contour is filled with" : "the filled hull is filled with");
     final_params.push_back(param::Choice(
-        "/cvimage/" + std::to_string(i + 1) + "/tex",
-        "Name of the CV tex cvimage " + std::to_string(i + 1) +
-            " shows (cv_<name>: the active processor's; \"\" = none).",
-        cvimage_choices,
-        [this, i]()
+        consumerAddress(k),
+        "Name of the tex " + what +
+            " (cv_<name>: a CV tex; a mask; camera: the analysed frame; camera_<n>: camera n's "
+            "newest frame; \"\" = none for a layer, its colour for a fill).",
+        tex_choices,
+        [this, k]()
         {
-          std::lock_guard<std::mutex> lock(m_cvimage_lock);
-          return m_cvimage_tex[i];
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          return m_names.consumer(k);
         },
-        [this, i](const std::string &v)
+        [this, k](const std::string &v)
         {
-          std::lock_guard<std::mutex> lock(m_cvimage_lock);
-          m_cvimage_tex[i] = v;
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          m_names.consumer(k) = v;
         }));
   }
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
