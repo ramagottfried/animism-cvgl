@@ -191,6 +191,7 @@ void cvglScene::uploadAllStatic()
 void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
                        glm::ivec2 screen_size, float dt)
 {
+  applyShaderChanges();
   if (m_draw_order_dirty)
   {
     sortDrawables();
@@ -1450,6 +1451,184 @@ void cvglScene::loadOperations(const std::set<std::string> &taken)
   }
   if (!m_ops.empty())
     std::cout << "[cvglScene] " << m_ops.size() << " user operation(s) loaded" << std::endl;
+}
+
+cvglScene::~cvglScene()
+{
+  // The watcher's thread calls into this scene: stop it before anything else goes.
+  m_shader_watcher.reset();
+}
+
+void cvglScene::ShaderFileListener::handleFileAction(efsw::WatchID, const std::string &dir,
+                                                     const std::string &filename,
+                                                     efsw::Action action, std::string)
+{
+  if (action != efsw::Actions::Add && action != efsw::Actions::Modified &&
+      action != efsw::Actions::Moved)
+    return;
+  m_scene->shaderFileChanged((std::filesystem::path(dir) / filename).string());
+}
+
+void cvglScene::watchShaders()
+{
+  m_shader_listener = std::make_unique<ShaderFileListener>(this);
+  m_shader_watcher = std::make_unique<efsw::FileWatcher>();
+  for (const std::string &folder : m_shader_paths)
+  {
+    if (m_shader_watcher->addWatch(folder, m_shader_listener.get(), true) < 0)
+      std::cerr << "[cvglScene] cannot watch shader folder " << folder << std::endl;
+  }
+  m_shader_watcher->watch();
+}
+
+void cvglScene::shaderFileChanged(const std::string &path)
+{
+  std::lock_guard<std::mutex> lock(m_reload_lock);
+  m_changed_files.insert(path);
+}
+
+void cvglScene::reloadBuiltIn(const std::string &name)
+{
+  const auto files = m_builtin_files.find(name);
+  if (files == m_builtin_files.end())
+    return;
+  std::string vSrc, fSrc;
+  if (!readTextFile(files->second.first, vSrc) || !readTextFile(files->second.second, fSrc))
+  {
+    std::cerr << "[cvglScene] " << name << ": cannot read " << files->second.first << " or "
+              << files->second.second << "; old program kept" << std::endl;
+    return;
+  }
+  auto shader = std::make_unique<cvglShader>(vSrc, fSrc, true);
+  if (!shader->getProgram())
+  {
+    std::cerr << "[cvglScene] " << name << ": " << files->second.first << ", "
+              << files->second.second << " failed to compile; old program kept" << std::endl;
+    return;
+  }
+  m_renderer->registerShader(name, std::move(shader));
+  std::cout << "[cvglScene] " << name << ": reloaded" << std::endl;
+}
+
+void cvglScene::reloadOperation(UserOperation &op)
+{
+  std::string text;
+  if (!readTextFile(op.path, text))
+  {
+    std::cerr << "[cvglScene] " << op.path << ": cannot read it; old program kept" << std::endl;
+    return;
+  }
+  IsfDesc desc;
+  std::string error;
+  if (!parseIsf(text, desc, error))
+  {
+    std::cerr << "[cvglScene] " << op.path << ": " << error << "; old program kept" << std::endl;
+    return;
+  }
+
+  using Pair = std::pair<std::string, int>;
+  std::set<Pair> now, before;
+  for (const IsfInput &in : desc.inputs)
+    now.insert({in.name, int(in.type)});
+  if (op.desc)
+    for (const IsfInput &in : op.desc->inputs)
+      before.insert({in.name, int(in.type)});
+  if (now != before)
+  {
+    std::cerr << "[cvglScene] " << op.name << ": inputs changed: restart to apply (" << op.path
+              << ")" << std::endl;
+    return;
+  }
+
+  std::string vertexSource;
+  if (!readTextFile(resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  {
+    std::cerr << "[cvglScene] " << op.path << ": cannot read engine/basic_vertex.vs" << std::endl;
+    return;
+  }
+  auto program = std::make_unique<cvglShader>(
+      vertexSource, assembleSource(desc, text, m_prelude, kIsfLineAdjust), true);
+  if (!program->getProgram())
+  {
+    std::cerr << "[cvglScene] " << op.path << ": failed to compile; old program kept"
+              << std::endl;
+    return;
+  }
+
+  bool metaChanged = false;
+  if (op.desc)
+    for (const IsfInput &a : desc.inputs)
+      for (const IsfInput &b : op.desc->inputs)
+        if (a.name == b.name && (a.label != b.label || a.def != b.def || a.min != b.min ||
+                                 a.max != b.max))
+          metaChanged = true;
+  op.program = std::move(program);
+  op.desc = std::move(desc);
+  std::cout << "[cvglScene] " << op.name << ": reloaded" << std::endl;
+  if (metaChanged)
+    std::cout << "[cvglScene] " << op.name
+              << ": ranges, defaults or labels changed: they apply at restart" << std::endl;
+}
+
+void cvglScene::applyShaderChanges()
+{
+  std::set<std::string> changed;
+  {
+    std::lock_guard<std::mutex> lock(m_reload_lock);
+    changed.swap(m_changed_files);
+  }
+  if (changed.empty())
+    return;
+
+  std::set<std::string> paths;
+  for (const std::string &raw : changed)
+    paths.insert(canonicalPath(raw));
+  std::vector<std::string> folders;
+  for (const std::string &folder : m_shader_paths)
+    folders.push_back(canonicalPath(folder));
+
+  const bool preludeChanged = paths.count(m_prelude_path) > 0;
+  if (preludeChanged && !readTextFile(m_prelude_path, m_prelude))
+    std::cerr << "[cvglScene] cannot read the ISF prelude: " << m_prelude_path << std::endl;
+
+  std::set<std::string> done; // operations recompiled in this batch
+  for (const std::string &path : paths)
+  {
+    bool handled = false;
+    for (const auto &[name, files] : m_builtin_files)
+      if (path == files.first || path == files.second)
+      {
+        reloadBuiltIn(name);
+        handled = true;
+      }
+    if (handled || path == m_prelude_path)
+      continue;
+    for (UserOperation &op : m_ops)
+      if (op.path == path)
+      {
+        reloadOperation(op);
+        done.insert(op.name);
+        handled = true;
+      }
+    if (handled)
+      continue;
+
+    const std::filesystem::path fp(path);
+    if (fp.extension() != ".fs" ||
+        std::find(folders.begin(), folders.end(), fp.parent_path().string()) == folders.end())
+      continue;
+    const std::string stem = fp.stem().string();
+    if (std::any_of(m_ops.begin(), m_ops.end(),
+                    [&](const UserOperation &op) { return op.name == stem; }))
+      continue;
+    if (m_told_new.insert(path).second)
+      std::cout << "[cvglScene] " << path << ": new shader: restart to load" << std::endl;
+  }
+
+  if (preludeChanged)
+    for (UserOperation &op : m_ops)
+      if (op.desc && !done.count(op.name))
+        reloadOperation(op);
 }
 
 void cvglScene::registerDrawable(const DrawableConfig &config)

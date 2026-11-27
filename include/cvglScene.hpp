@@ -12,6 +12,7 @@
 #include "cvglStandardObject.h"
 #include "cvglTexture.hpp"
 #include "IsfOperation.hpp"
+#include <efsw/efsw.hpp>
 #include <functional>
 #include <map>
 #include <memory>
@@ -47,6 +48,7 @@ public:
   };
 
   cvglScene() = default;
+  ~cvglScene() override;
 
   // shader_paths: shader folders in priority order; a built-in's file is the first
   // <folder>/<file> that exists. False if a built-in has no file or fails to compile.
@@ -57,6 +59,12 @@ public:
   // subsystems own. GL thread, once, after init() and before getParameters(); m_ops does not change
   // size after it.
   void loadOperations(const std::set<std::string> &taken);
+
+  // Reload on save: one watcher over every shader folder (recursive). A change is noted on the
+  // watcher's thread and acted on at the start of the next render. Call after loadOperations().
+  void watchShaders();
+  // Notes a changed file for the next render; any thread. Tests call it without a watcher.
+  void shaderFileChanged(const std::string &path);
 
   // The caller has bound and cleared the default framebuffer. /chain lists the targets and
   // operations in run order; each drawable is drawn into the targets /<prefix>/to names, and the
@@ -331,6 +339,31 @@ private:
     bool made = false;                       // written this frame
   };
   std::vector<UserOperation> m_ops;
+
+  // Reload. The listener is declared before the watcher so the watcher, whose destructor joins
+  // its thread, is destroyed first.
+  class ShaderFileListener : public efsw::FileWatchListener
+  {
+  public:
+    explicit ShaderFileListener(cvglScene *scene) : m_scene(scene)
+    {
+    }
+    void handleFileAction(efsw::WatchID watchid, const std::string &dir,
+                          const std::string &filename, efsw::Action action,
+                          std::string oldFilename) override;
+
+  private:
+    cvglScene *m_scene;
+  };
+  std::unique_ptr<ShaderFileListener> m_shader_listener;
+  std::unique_ptr<efsw::FileWatcher> m_shader_watcher;
+  std::mutex m_reload_lock;
+  std::set<std::string> m_changed_files; // guarded by m_reload_lock
+  std::set<std::string> m_told_new;      // new .fs files already reported; GL thread
+  void applyShaderChanges();
+  void reloadBuiltIn(const std::string &name);
+  // Re-reads the operation's file and recompiles it; false when the old program stays.
+  void reloadOperation(UserOperation &op);
   bool isOperation(const std::string &name) const;
   uint64_t m_frame_index = 0; // render calls so far
   void syncTargets(const Plan &plan);

@@ -379,6 +379,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
       }
     m_scene->loadOperations(taken);
     m_params.add("Scene / Shaders", m_scene->getParameters());
+    m_scene->watchShaders();
   }
 
   // --- Automatic API Documentation ---

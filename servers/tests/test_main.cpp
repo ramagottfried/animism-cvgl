@@ -8,6 +8,7 @@
 #include <random>
 #include <sstream>
 #include <thread>
+#include <unistd.h>
 using json = nlohmann::json;
 
 // Include the headers for the classes we want to test
@@ -3849,6 +3850,152 @@ static bool test_gl_ops()
     report("11 TIME, TIMEDELTA, FRAMEINDEX, RENDERSIZE over two renders", first && second && sized,
            "render 1 " + str(a) + "; render 2 " + str(b) + "; size " + std::to_string(size.x) +
                "x" + std::to_string(size.y));
+  }
+
+  // 12. Reload on save, through shaderFileChanged on copies in a temp folder.
+  {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / ("cvgl_reload_" + std::to_string(getpid()));
+    fs::remove_all(tmp);
+    const fs::path lib = tmp / "lib";
+    fs::create_directories(tmp);
+    fs::copy("shader-lib", lib, fs::copy_options::recursive);
+    auto slurp = [](const fs::path &f)
+    {
+      std::ifstream in(f, std::ios::binary);
+      std::stringstream ss;
+      ss << in.rdbuf();
+      return ss.str();
+    };
+    auto put = [](const fs::path &f, const std::string &t)
+    {
+      std::ofstream out(f, std::ios::binary | std::ios::trunc);
+      out << t;
+    };
+    auto both = [&](const std::function<void()> &fn)
+    {
+      std::ostringstream err, out;
+      auto *oldErr = std::cerr.rdbuf(err.rdbuf());
+      auto *oldOut = std::cout.rdbuf(out.rdbuf());
+      fn();
+      std::cerr.rdbuf(oldErr);
+      std::cout.rdbuf(oldOut);
+      return err.str() + out.str();
+    };
+    const std::string preludeOrig = slurp(lib / "engine" / "isf_prelude.glsl");
+    const fs::path preludeFile = lib / "engine" / "isf_prelude.glsl";
+    const std::string solidOrig = slurp(lib / "engine" / "solid_color.fs");
+    auto opText = [](const std::string &inputs, const std::string &body)
+    {
+      return "/*{ \"INPUTS\": [" + inputs + "] }*/\n#version 330 core\nout vec4 FragColor;\n" +
+             "void main()\n{\n  " + body + "\n}\n";
+    };
+    const std::string vIn =
+        "{ \"NAME\": \"v\", \"TYPE\": \"float\", \"DEFAULT\": 0.2, \"MIN\": 0, \"MAX\": 1 }";
+    const fs::path opFile = lib / "rl_a.fs";
+    auto fresh = [&](const std::string &prelude)
+    {
+      put(preludeFile, prelude);
+      put(opFile, opText(vIn, "FragColor = vec4(v, 0.0, 0.0, 1.0);"));
+      put(lib / "rl_b.fs", opText("", "FragColor = vec4(0.0, RL_K, 0.0, 1.0);"));
+      begin({lib.string()});
+      chain("rl_a rl_b");
+      layer(1, "rl_a", "screen", 1, 1, 1, 1);
+      layer(2, "rl_b", "screen", 1, 1, 1, 1); // an unread operation is not run
+    };
+    auto reload = [&](const std::string &spelling)
+    {
+      scene->shaderFileChanged(spelling);
+      return both([&] { draw(); });
+    };
+    const fs::path odd = lib / "." / "rl_a.fs";
+
+    // 12a. Same inputs, new code: new output; the value set before the reload still applies.
+    fresh(preludeOrig);
+    setParam("/rl_a/v", {0.6f});
+    draw();
+    Px before = readTex("rl_a", 0.5f, MID);
+    put(opFile, opText(vIn, "FragColor = vec4(v, 0.5, 0.0, 1.0);"));
+    const std::string logA = reload(odd.string());
+    Px after = readTex("rl_a", 0.5f, MID);
+    report("12a reload: new code, value kept",
+           isRgb(before, 0.6f, 0, 0) && isRgb(after, 0.6f, 0.5f, 0) &&
+               logA.find("rl_a: reloaded") != std::string::npos,
+           "before " + str(before) + "; after " + str(after));
+
+    // 12b. A syntax error: the old output, and the GLSL log.
+    fresh(preludeOrig);
+    setParam("/rl_a/v", {0.6f});
+    draw();
+    put(opFile, opText(vIn, "FragColor = vec4(v, 0.5, 0.0, 1.0)")); // no semicolon
+    const std::string logB = reload(opFile.string());
+    Px keep = readTex("rl_a", 0.5f, MID);
+    report("12b syntax error: old output, log printed",
+           isRgb(keep, 0.6f, 0, 0) && logB.find("rl_a.fs") != std::string::npos &&
+               logB.find("failed to compile") != std::string::npos &&
+               logB.find("ERROR") != std::string::npos,
+           "pixel " + str(keep) + "; log " + logB.substr(0, 100));
+
+    // 12c. A new input: the old output and the restart line.
+    fresh(preludeOrig);
+    setParam("/rl_a/v", {0.6f});
+    draw();
+    put(opFile, opText(vIn + ", { \"NAME\": \"w\", \"TYPE\": \"float\" }",
+                       "FragColor = vec4(v, w, 0.0, 1.0);"));
+    const std::string logC = reload(opFile.string());
+    keep = readTex("rl_a", 0.5f, MID);
+    report("12c new input: old output, restart line",
+           isRgb(keep, 0.6f, 0, 0) &&
+               logC.find("rl_a: inputs changed: restart to apply") != std::string::npos,
+           "pixel " + str(keep));
+
+    // 12d. A built-in: solid_color.fs gives another colour (non-canonical spelling).
+    fresh(preludeOrig);
+    enable(obj::DefectDots, true);
+    scene->updateWithQuad(obj::DefectDots, cv::Rect2f(0, -1, 1, 2));
+    scene->uploadAllDynamic();
+    colour("defect/dot", 1, 0, 0, 1);
+    draw();
+    Px red = read(RIGHT, MID);
+    put(lib / "engine" / "solid_color.fs",
+        "#version 330 core\nout vec4 FragColor;\nuniform vec4 solid_color;\n"
+        "void main()\n{\n  FragColor = vec4(0.0, 0.7, 0.0, solid_color.a);\n}\n");
+    const std::string logD = reload((lib / "engine" / ".." / "engine" / "solid_color.fs").string());
+    Px green = read(RIGHT, MID);
+    report("12d built-in reload: solid_color shows the new colour",
+           isRgb(red, 1, 0, 0) && isRgb(green, 0, 0.7f, 0) &&
+               logD.find("solid: reloaded") != std::string::npos &&
+               logD.find("line_extrude: reloaded") != std::string::npos,
+           "before " + str(red) + "; after " + str(green));
+    put(lib / "engine" / "solid_color.fs", solidOrig);
+
+    // 12e. The prelude: both operations recompile.
+    fresh(preludeOrig + "\n#define RL_K 0.25\n");
+    draw();
+    Px a0 = readTex("rl_a", 0.5f, MID), b0 = readTex("rl_b", 0.5f, MID);
+    put(preludeFile, preludeOrig + "\n#define RL_K 0.75\n");
+    put(opFile, opText(vIn, "FragColor = vec4(RL_K, 0.0, 0.0, 1.0);"));
+    // rl_a changed too: its own file and the prelude arrive together.
+    const std::string logE = reload(preludeFile.string());
+    Px a1 = readTex("rl_a", 0.5f, MID), b1 = readTex("rl_b", 0.5f, MID);
+    report("12e prelude: every operation recompiles",
+           isRgb(b0, 0, 0.25f, 0) && isRgb(b1, 0, 0.75f, 0) && isRgb(a0, 0.2f, 0, 0) &&
+               isRgb(a1, 0.75f, 0, 0) && logE.find("rl_a: reloaded") != std::string::npos &&
+               logE.find("rl_b: reloaded") != std::string::npos,
+           "rl_b " + str(b0) + " -> " + str(b1) + "; rl_a " + str(a0) + " -> " + str(a1));
+
+    // 12f. A new .fs prints once; backup/ and a shadowed copy are silent.
+    fresh(preludeOrig + "\n#define RL_K 0.25\n");
+    put(lib / "rl_new.fs", opText("", "FragColor = vec4(1.0);"));
+    put(lib / "backup" / "rl_old.fs", opText("", "FragColor = vec4(1.0);"));
+    scene->shaderFileChanged((lib / "backup" / "rl_old.fs").string());
+    const std::string first = reload((lib / "rl_new.fs").string());
+    const std::string second = reload((lib / "rl_new.fs").string());
+    report("12f new shader: told once; backup silent",
+           occurrences(first, "rl_new.fs: new shader: restart to load") == 1 &&
+               first.find("rl_old") == std::string::npos && second.find("rl_new") == std::string::npos,
+           first.empty() ? "nothing printed" : first.substr(0, 100));
+    fs::remove_all(tmp);
   }
 
   // 13. #line: an error on the file's line 12 is reported as line 12.
