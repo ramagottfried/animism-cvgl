@@ -22,7 +22,7 @@ struct Drawable {
     std::unique_ptr<ShaderSpec::Attributes> attributes; // The new data contract
     bool enabled = false;
     GLenum draw_mode = GL_TRIANGLES;
-    bool is_static = false;
+    bool is_static = false; // not rebuilt from analysis: kept until its owner replaces it
     int draw_order = 0;
     std::string shader_name;
     std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
@@ -39,7 +39,7 @@ struct DrawableConfig {
     std::string shader;             // a ShaderSpec name
     std::optional<glm::vec4> color; // unset: the shader's own default
     bool enabled = false;
-    bool is_static = false;         // geometry uploaded once instead of every frame
+    bool is_static = false;         // not rebuilt from analysis: kept until its owner replaces it
     int draw_order = 0;             // higher draws later, on top
     std::string osc_prefix;         // address prefix of its parameters; empty means its name
 };

@@ -6,6 +6,23 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-27 (c) — Fix: `lua_shape` and `lua_bezier` no longer blink
+
+- **Fix:** the Lua-drawn trail and curve went blank for a camera frame at a time. Every new camera
+  frame cleared all geometry not marked static (`updateFromAnalysis` -> `clearDynamic()`), the Lua
+  drawables' included, and they were refilled only if new points had arrived since the last camera
+  frame. The cue's points and the camera's frames are not in step, so a frame that came first left
+  the shape empty until the next. Seen where nothing covers the gap: through the loop in bright
+  camera areas, where the camera hides the held trails. A curve sent once (as `feedback-test.lua`'s
+  bezier) was wiped at the second camera frame.
+- `lua_shape` and `lua_bezier` are now registered `is_static`: their geometry belongs to the cue and
+  stays until new points replace it, through camera frames and processor changes. A cue that stops
+  sending points keeps its last shape; hide it with `/lua_shape/enable 0` (both cues in `proj/` that
+  use these already do).
+- New points are applied once per draw in `lua_core`'s main loop (`applyLuaGeometry()`), not only
+  when a camera frame arrives, so a shape updates without a camera too.
+- `cvgl_tests`: `test_gl_chain` 24 (failed before the fix).
+
 ## 2026-11-27 (b) — `mix`: a dissolve or a wipe between two texes (G3-mix)
 
 `mix` is an operation in `/chain` (no longer a reserved word): GLSL's `mix(a, b, w)` of two texes

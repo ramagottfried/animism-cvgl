@@ -77,11 +77,13 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .shader = LineExtrudeShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f),
                     .enabled = true,
+                    .is_static = true,
                     .draw_order = 15});
   registerDrawable({.name = object::LuaBezier,
                     .shader = LineExtrudeShaderSpec::tag::Name,
                     .color = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f),
                     .enabled = true,
+                    .is_static = true,
                     .draw_order = 16});
   registerDrawable({.name = object::DefectLines,
                     .shader = SolidShaderSpec::tag::Name,

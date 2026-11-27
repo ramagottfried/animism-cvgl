@@ -3402,7 +3402,8 @@ as written. Where the code says more than the spec did:
   `/mix/amount/invert 0`, and off sends `/mix/amount/mask ""`.
 - Tests 18-23 and the two changed assertions pass as specified. The manual check was done
   2026-11-27 with `feedback-test.lua`'s `m` (dissolve and wipe): works. Seen during it and not
-  attributed to `mix`: the Lua-drawn overlay still flashes at times (not yet investigated).
+  attributed to `mix`: the Lua-drawn trail blinked in bright camera areas. Not `mix`: camera frames
+  cleared the Lua geometry; fixed the same day (CHANGELOG, 2026-11-27 (c)).
 
 ## To explore later
 

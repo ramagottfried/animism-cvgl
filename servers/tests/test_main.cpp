@@ -5095,6 +5095,42 @@ static bool test_gl_chain()
            std::string(after ? "after ok" : "after differs") + ", " + (same ? "same" : "differ"));
   }
 
+  // 24. Lua geometry is owned by Lua: a camera frame with no new points leaves it drawn.
+  auto cameraFrame = [&]()
+  {
+    AnalysisResults empty;
+    empty.data.halfW = 1.0; // the scene's own defaults, so nothing else moves
+    empty.data.halfH = 1.0;
+    scene->updateFromAnalysis(empty, 1.0f);
+    scene->applyLuaGeometry(); // as the main loop does after each frame
+  };
+  begin();
+  {
+    line();
+    draw(half);
+    Px before = read(MID, MID);
+    cameraFrame();
+    draw(half);
+    Px shape = read(MID, MID);
+
+    enable(obj::LuaShape, false);
+    enable(obj::LuaBezier, true);
+    setParam("/lua_bezier/width", {16.0f});
+    setParam("/lua_bezier/points", {-0.5f, 0.5f, 0.5f, 0.5f, 1.5f, 0.5f});
+    scene->applyLuaGeometry();
+    colour("lua_bezier", 0, 0, 1, 1);
+    draw(half);
+    Px bez0 = read(MID, MID);
+    cameraFrame();
+    draw(half);
+    Px bez = read(MID, MID);
+    report("24 Lua geometry survives a camera frame with no new points",
+           isRgb(before, 0, 0, 1) && isRgb(shape, 0, 0, 1) && isRgb(bez0, 0, 0, 1) &&
+               isRgb(bez, 0, 0, 1),
+           "shape " + str(before) + " then " + str(shape) + "; bezier " + str(bez0) + " then " +
+               str(bez));
+  }
+
   scene.reset();
   return ok;
 }

@@ -693,6 +693,9 @@ void cvgl_lua_MainProcess::draw()
   else
     updateGeometryStaleness();
 
+  // Lua geometry belongs to the cue, not the camera: applied at the next draw, frame or not.
+  m_scene->applyLuaGeometry();
+
   // From here on a frame is rendered every loop from the last good data, so the display stays
   // smooth when the camera stutters.
 
@@ -771,7 +774,6 @@ bool cvgl_lua_MainProcess::takeNewFrame()
     m_scene->updateFromAnalysis(m_analysis_results.front(), m_cv.resizeFactor());
   }
 
-  m_scene->applyLuaGeometry();
   return swapped;
 }
 
