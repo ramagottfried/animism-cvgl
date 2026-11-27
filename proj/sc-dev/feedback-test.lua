@@ -1,20 +1,42 @@
--- Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace and the
--- masks on the two gains (docs/compositing-framework-plan.md, G2). init sends the starting state
--- once: the loop listed in /chain, the frame in the loop and under it (route both), held, DIS flow,
--- lumakey on pregain (dark content stays out of the loop, so the held trails show there). No keys:
--- set the rest from the ImGui panel, whose mask dropdowns also list the CV masks (cv_display,
--- cv_mask).
+-- Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace, the
+-- masks on the two gains (docs/compositing-framework-plan.md, G2) and G3's /chain (the spec's
+-- "Tests", last paragraph). init sends the starting state once: the loop listed in /chain, the frame
+-- in the loop and under it (route both), held, DIS flow, lumakey on pregain (dark content stays out
+-- of the loop, so the held trails show there). Set the rest from the ImGui panel, whose mask
+-- dropdowns also list the CV masks (cv_display, cv_mask).
 -- Move the mouse: a trail of recent positions is drawn as lua_shape, routed through the loop.
 -- The loop is shown by layer 4 (/layer/4/tex feedback), at its /layer/4/order.
+--
+-- Keys (r reloads the cue, which is the starting state again):
+--   l  loop off / on by rewriting /chain. Off: layer 4 shows nothing and warns once that
+--      'feedback' is not in /chain; the frame and the bezier stay. On: the trails restart empty.
+--   s  G3 item 1's example on / off: /chain "shapes input lumakey feedback", /contour/to shapes,
+--      /lumakey/in shapes. The mouse trail goes into `shapes` instead of the loop (wide, so there is
+--      a shape without a camera), and a swept bezier goes into `input` (content without a camera).
+--      The pregain mask is lumakey inverted and the trails fade, so the frame and the bezier enter
+--      the loop everywhere except under the shapes: a dark stroke follows the mouse (and the
+--      contours, with a camera).
+--   k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
+--      reads `shapes` alone).
+-- Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
+-- Minimise and restore at the same size: the trails are kept.
 
 ---@type cvgl.Cue
 local cue = {}
 
 local TRAIL = 24 -- positions kept
 local trail = {}
+local loop = true     -- `feedback` listed in /chain
+local shapes = false  -- item 1's example
+local keyLayer = false
+
+local function chain()
+    local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
+    return loop and (c .. " feedback") or c
+end
 
 local function sendLoop(out)
-    out:add("/chain", "input lumakey mask_combine feedback")
+    out:add("/chain", chain())
     out:add("/feedback/decay", 1.0)
     out:add("/feedback/fb", 1) -- held
     out:add("/feedback/pregain", 1.0)
@@ -24,6 +46,7 @@ local function sendLoop(out)
     out:add("/feedback/fb/mask", "")
     out:add("/feedback/pregain/invert", 0)
     out:add("/feedback/fb/invert", 0)
+    out:add("/lumakey/in", "input")
     out:add("/lumakey/luma", 0.0)
     out:add("/lumakey/tol", 0.35)
     out:add("/lumakey/fade", 0.1)
@@ -41,18 +64,51 @@ local function sendLoop(out)
     out:add("/layer/4/order", 1)
 end
 
+local function sendShapes(out)
+    if shapes then
+        out:add("/chain", chain())
+        out:add("/contour/to", "shapes")
+        out:add("/contour/enable", 1)
+        out:add("/lumakey/in", "shapes")
+        out:add("/feedback/pregain/invert", 1)
+        out:add("/feedback/fb", 0.9)
+        out:add("/lua_shape/to", "shapes")
+        out:add("/lua_shape/width", 30)
+        out:add("/lua_bezier/to", "input")
+    else
+        sendLoop(out)
+        out:add("/contour/to", "screen")
+        out:add("/contour/enable", 0)
+        out:add("/lua_shape/to", "input")
+        out:add("/lua_shape/width", 4)
+        out:add("/lua_bezier/to", "screen")
+        out:add("/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
+    end
+end
+
+local function sendKeyLayer(out)
+    out:add("/layer/3/tex", "lumakey")
+    out:add("/layer/3/color", 1, 0, 0, 0.5)
+    out:add("/layer/3/enable", keyLayer and 1 or 0)
+end
+
 function cue.init(outputBundle, stateBundle, pieceTime)
-    printc("green", "feedback test: mouse trail through the loop")
+    printc("green", "feedback test: mouse trail through the loop. l loop, s item 1, k show the key")
     trail = {}
+    loop, shapes, keyLayer = true, false, false
     outputBundle:add("/lua_shape/enable", 1)
     outputBundle:add("/lua_shape/to", "input")
     outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
     outputBundle:add("/lua_shape/width", 4)
     outputBundle:add("/lua_bezier/enable", 1)
+    outputBundle:add("/lua_bezier/to", "screen")
     outputBundle:add("/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
     outputBundle:add("/lua_bezier/width", 8)
     outputBundle:add("/lua_bezier/color", 0, 1, 1, 1)
+    outputBundle:add("/contour/to", "screen")
+    outputBundle:add("/contour/enable", 0)
     sendLoop(outputBundle)
+    sendKeyLayer(outputBundle)
 end
 
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
@@ -66,6 +122,25 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 pts[#pts + 1] = p[2]
             end
             outputBundle:add("/lua_shape/points", unpack(pts))
+        end
+        if shapes then -- swept, so something enters the loop without a camera
+            local m = 0.5 + 0.4 * math.sin(cueTime * 1.5)
+            outputBundle:add("/lua_bezier/points", 0.1, 0.1, m, 0.9, 0.9, 0.1)
+        end
+    elseif source == "key" and event:get("/key/state", 0) == 1 then
+        local key = event:get("/key/name", "?")
+        if key == "l" then
+            loop = not loop
+            outputBundle:add("/chain", chain())
+            printc("green", "/chain \"" .. chain() .. "\"")
+        elseif key == "s" then
+            shapes = not shapes
+            sendShapes(outputBundle)
+            printc("green", "item 1 " .. (shapes and "on" or "off") .. ": /chain \"" .. chain() .. "\"")
+        elseif key == "k" then
+            keyLayer = not keyLayer
+            sendKeyLayer(outputBundle)
+            printc("green", "layer 3 lumakey " .. (keyLayer and "on" or "off"))
         end
     end
 end

@@ -3088,7 +3088,13 @@ the spec did, or departs from it:
     (layer 1 in `test_gl_feedback` and `test_gl_flow`, layer 4 in `test_gl_layers`).
 - Tests 12 and 16 also check a partial key value (0.5, halfway up the fade), added in the audit; with
   only the values 0 and 1, a crop that thresholded the mask would have passed.
-- The manual check (Tests, last paragraph) is not done yet.
+- The manual check (Tests, last paragraph) was done 2026-11-27 with `feedback-test.lua`, which gained
+  keys for it (`l` the loop, `s` item 1's example, `k` the key on layer 3): the trails as before
+  through layer 4, the loop switched live by `/chain`, item 1's example, and a resize with the loop
+  on, all as expected. One finding, about item 1's wording and not the build: its example keys the
+  shapes alone, but it is not "erase where no shape is drawn". Off the shapes `lumakey` has no data
+  and the loop's gains read no data as 1, so only the inverse (keep the frame out *under* the
+  shapes, `pregain` inverted) can be set up. The presence producer stays under "To explore later".
 
 ## To explore later
 
@@ -3125,7 +3131,8 @@ the spec did, or departs from it:
   place a thing just left is still now. Adding it changes how values between 0 and 1 behave on
   `fb`, so it is a revision of the `fb` mask, not a parameter on top.
 - **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
-  where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`.
+  where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`. G3 item 1's
+  example does not provide it (G3 as built, the manual check).
 - **Several video sources** (discussed 2026-11-23). Every configured camera and video file
   already captures; `processFrame` drops all but `/use/camera`. Needed:
   - a display-only path per source to GL, bypassing CV;
