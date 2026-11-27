@@ -3691,9 +3691,13 @@ void main()
   - `TYPE` is one of `float`, `bool`, `long`, `color`, `point2D`, `image`. Anything else (ISF's
     `event`, `audio`, `audioFFT` included) refuses the file, naming the input.
   - At most 8 `image` inputs (units 0-7); a 9th refuses the file.
-  - Keys of an input: `NAME`, `TYPE`, `LABEL` (any type), and `DEFAULT`, `MIN`, `MAX` (`float`,
-    `long`, `color`, `point2D`). Any other key, one of these on a type without it, or a value of the
-    wrong JSON type (a string `DEFAULT` on a `float`) refuses the file, naming input and key.
+  - Keys of an input: `NAME`, `TYPE`, `LABEL` (any type), `DEFAULT` (`float`, `bool`, `long`,
+    `color`, `point2D`), and `MIN`, `MAX` (`float`, `long`, `point2D`) (H, I). Any other key, one of
+    these on a type without it, or a value of the wrong JSON type (a string `DEFAULT` on a `float`)
+    refuses the file, naming input and key.
+  - Value shapes: `float` a number; `bool` a JSON boolean; `long` a number with no fractional part
+    (`2` and `2.0`, not `1.5`); `color` an array of exactly 4 numbers; `point2D` an array of exactly
+    2 numbers; `LABEL` a string.
 - What the parse produces, `IsfDesc`: the description, and the inputs in file order, each with name,
   type, label, default, min and max as the type has them. Read by the parameter
   registration, the source assembly, `runUserPass` (types, units) and reload (comparison).
@@ -3974,9 +3978,10 @@ input prints the restart line.
 `test_isf` (no GL), new:
 1. `parseIsf` on `invert.fs`'s text: two inputs, types, the float's default, min and max.
 2. Refusals, each naming its reason: a top-level key `PASSES`; an `event` input; an input key
-   `VALUES`; `MIN` on a `bool`; inputs named `_x`, `TIME`, `gl_x`, `a__b`, a duplicate; a 9th
+   `VALUES`; `MIN` on a `bool`; `MIN` on a `color` (I); a `long` `DEFAULT` of 1.5; inputs named `_x`, `TIME`, `gl_x`, `a__b`, a duplicate; a 9th
    image input; `#version 410`; no `#version`; JSON that does not parse; a string `DEFAULT` on a
-   `float`. Accepted: `"ISFVSN": "2"` (ignored) and a header with no `INPUTS`.
+   `float`. Accepted: `"ISFVSN": "2"` (ignored), a header with no `INPUTS`, and a `bool` with
+   `"DEFAULT": true` (H).
 3. `assembleSource`: the `#version` line first, then the prelude, then `#define inputImage 0`,
    `uniform float amount;`, the `#line`, then the body unchanged.
 
@@ -4044,6 +4049,13 @@ Importing external ISF files: the dialect translation (`gl_FragColor`, `texture2
   used. Not taken: ignoring it silently, as unknown keys are.
 - **G. `proj/sc-dev/config.json`**: its `shader_directory` line is edited in the working tree and the
   file is left uncommitted, because it holds the user's own changes.
+- **H. `bool` takes a `DEFAULT`** (a JSON boolean), so a bool input can start true. Not taken: no
+  `DEFAULT` on `bool`, which made a bool that starts on writable only inverted. `MIN`/`MAX` on a
+  `bool` stay refused.
+- **I. `color` takes no `MIN`/`MAX`**: `param::Color` has no range, so they would be read by nothing,
+  and any key not read refuses the file. Not taken: a range on `param::Color`, which nothing asks for.
+
+H and I were raised during the build (piece 2), agreed 2026-11-27.
 
 D (a required `ISFVSN`), E (when an `event` input is true) and F (an unknown `long` label) were
 raised too, and went with the trim: see Decided against, ISF compatibility.
