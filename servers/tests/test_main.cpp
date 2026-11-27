@@ -28,6 +28,7 @@ using json = nlohmann::json;
 #include "cvglContext.hpp"
 #include "cvglHelperFunctions.hpp"
 #include "cvglScene.hpp"
+#include "IsfOperation.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -3219,6 +3220,144 @@ static bool test_cv_textures()
 }
 
 // --- shader folders and operations (needs a window; hidden, SKIPs without a display) ---
+// --- ISF operation files: header parse and source assembly (no GL) ---
+static bool test_isf()
+{
+  std::cout << "\n--- Testing ISF ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const std::string &what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto readFile = [](const std::string &path)
+  {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+  };
+  auto wrap = [](const std::string &header)
+  { return "/*{" + header + "}*/\n#version 330 core\nvoid main() {}\n"; };
+
+  const std::string invert = readFile("shader-lib/invert.fs");
+
+  // 1: invert.fs parses.
+  {
+    IsfDesc d;
+    std::string e;
+    bool p = parseIsf(invert, d, e);
+    bool shape = p && d.inputs.size() == 2 && d.inputs[0].name == "inputImage" &&
+                 d.inputs[0].type == IsfType::Image && d.inputs[1].name == "amount" &&
+                 d.inputs[1].type == IsfType::Float && d.inputs[1].def &&
+                 *d.inputs[1].def == std::vector<double>{1.0} && d.inputs[1].min &&
+                 *d.inputs[1].min == std::vector<double>{0.0} && d.inputs[1].max &&
+                 *d.inputs[1].max == std::vector<double>{1.0};
+    report("1 invert.fs parses", shape && d.version_line == 8 && d.description == "Inverts colour.",
+           p ? "inputs " + std::to_string(d.inputs.size()) + ", version_line " +
+                   std::to_string(d.version_line)
+             : e);
+  }
+
+  // 2: refusals, each naming its reason.
+  struct Case
+  {
+    const char *what;
+    std::string text;
+    const char *needle;
+  };
+  auto in = [](const std::string &body) { return "\"INPUTS\": [" + body + "]"; };
+  std::string nine;
+  for (int i = 0; i < 9; ++i)
+    nine += std::string(i ? "," : "") + "{\"NAME\":\"im" + std::to_string(i) + "\",\"TYPE\":\"image\"}";
+  std::vector<Case> refusals = {
+      {"PASSES key", wrap("\"PASSES\": []"), "PASSES"},
+      {"event input", wrap(in("{\"NAME\":\"e\",\"TYPE\":\"event\"}")), "event"},
+      {"VALUES key", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"long\",\"VALUES\":[1]}")), "VALUES"},
+      {"MIN on bool", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"bool\",\"MIN\":0}")), "MIN"},
+      {"MIN on color", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"color\",\"MIN\":[0,0,0,0]}")), "MIN"},
+      {"long DEFAULT 1.5", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"long\",\"DEFAULT\":1.5}")),
+       "DEFAULT"},
+      {"long DEFAULT 1e20", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"long\",\"DEFAULT\":1e20}")),
+       "DEFAULT"},
+      {"name _x", wrap(in("{\"NAME\":\"_x\",\"TYPE\":\"float\"}")), "_x"},
+      {"name TIME", wrap(in("{\"NAME\":\"TIME\",\"TYPE\":\"float\"}")), "TIME"},
+      {"name gl_x", wrap(in("{\"NAME\":\"gl_x\",\"TYPE\":\"float\"}")), "gl_x"},
+      {"name a__b", wrap(in("{\"NAME\":\"a__b\",\"TYPE\":\"float\"}")), "a__b"},
+      {"duplicate name",
+       wrap(in("{\"NAME\":\"a\",\"TYPE\":\"float\"},{\"NAME\":\"a\",\"TYPE\":\"bool\"}")),
+       "duplicate"},
+      {"9th image", wrap(in(nine)), "im8"},
+      {"#version 410", "/*{}*/\n#version 410 core\n", "#version"},
+      {"no #version", "/*{}*/\n// just a comment\n", "#version"},
+      {"bad JSON", "/*{ \"DESCRIPTION\": }*/\n#version 330 core\n", "JSON"},
+      {"string DEFAULT on float",
+       wrap(in("{\"NAME\":\"a\",\"TYPE\":\"float\",\"DEFAULT\":\"x\"}")), "DEFAULT"},
+  };
+  bool allRefused = true;
+  std::string firstBad;
+  for (const auto &c : refusals)
+  {
+    IsfDesc d;
+    std::string e;
+    bool p = parseIsf(c.text, d, e);
+    if (p || e.find(c.needle) == std::string::npos)
+    {
+      allRefused = false;
+      if (firstBad.empty())
+        firstBad = std::string(c.what) + " -> " + (p ? "accepted" : e);
+    }
+  }
+  report("2a refusals name their reason", allRefused,
+         allRefused ? std::to_string(refusals.size()) + " cases" : firstBad);
+
+  {
+    IsfDesc d1, d2, d3;
+    std::string e1, e2, e3;
+    bool a = parseIsf(wrap("\"ISFVSN\": \"2\""), d1, e1);
+    bool b = parseIsf(wrap("\"DESCRIPTION\": \"x\""), d2, e2) && d2.inputs.empty();
+    bool c = parseIsf(wrap(in("{\"NAME\":\"b\",\"TYPE\":\"bool\",\"DEFAULT\":true}")), d3, e3) &&
+             d3.inputs.size() == 1 && d3.inputs[0].def &&
+             *d3.inputs[0].def == std::vector<double>{1.0};
+    report("2b accepted: ISFVSN, no INPUTS, bool DEFAULT true", a && b && c,
+           e1 + e2 + e3);
+  }
+  report("2c hasIsfHeader",
+         hasIsfHeader(invert) && hasIsfHeader("  \n /* {\"A\":1} */") &&
+             !hasIsfHeader("#version 330 core\nvoid main(){}\n") &&
+             !hasIsfHeader("// comment\n/*{}*/"),
+         "header true; plain shader and // start false");
+
+  // 3: assembleSource.
+  {
+    IsfDesc d;
+    std::string e;
+    parseIsf(invert, d, e);
+    const std::string prelude = "PRELUDE\n";
+    std::string s = assembleSource(d, invert, prelude, 0);
+    size_t vEnd = invert.find("#version 330 core\n") + std::string("#version 330 core\n").size();
+    std::string rest = invert.substr(vEnd);
+    std::string expect = invert.substr(0, vEnd) + prelude + "#define inputImage 0\n" +
+                         "uniform float amount;\n" + "#line " + std::to_string(d.version_line + 1) +
+                         "\n" + rest;
+    report("3a assembled order", s == expect, s == expect ? "matches" : s.substr(0, 200));
+
+    IsfDesc m;
+    bool p = parseIsf(wrap(in("{\"NAME\":\"b\",\"TYPE\":\"bool\"},{\"NAME\":\"l\",\"TYPE\":\"long\"},"
+                              "{\"NAME\":\"c\",\"TYPE\":\"color\"},{\"NAME\":\"p\",\"TYPE\":\"point2D\"},"
+                              "{\"NAME\":\"i0\",\"TYPE\":\"image\"},{\"NAME\":\"i1\",\"TYPE\":\"image\"}")),
+                      m, e);
+    std::string t = assembleSource(m, wrap(""), "", 0);
+    auto has = [&](const char *x) { return t.find(x) != std::string::npos; };
+    report("3b input types map", p && has("uniform bool b;") && has("uniform int l;") &&
+                                     has("uniform vec4 c;") && has("uniform vec2 p;") &&
+                                     has("#define i0 0\n") && has("#define i1 1\n"),
+           p ? "" : e);
+  }
+  return ok;
+}
+
 static bool test_gl_ops()
 {
   std::cout << "\n--- Testing GL ops ---" << std::endl;
@@ -5207,6 +5346,7 @@ int main()
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
+  all_tests_passed &= test_isf();        // ISF operation files: parse + assembly (no GL)
   all_tests_passed &= test_gl_ops();     // shader folders: resolution, missing built-ins (hidden window)
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
 
