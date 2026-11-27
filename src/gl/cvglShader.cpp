@@ -1,6 +1,9 @@
 
 #include "cvglShader.hpp"
 
+#include <algorithm>
+#include <vector>
+
 using namespace std;
 
 cvglShader::cvglShader(const std::string &vertex_file_path, const std::string &fragment_file_path)
@@ -227,15 +230,20 @@ void cvglShader::cacheUniforms()
   GLint count;
   glGetProgramiv(m_shaderProgram, GL_ACTIVE_UNIFORMS, &count);
 
-  GLchar name[maxNameLength];
+  // Sized by the program: a fixed buffer truncates a long name, which is then never found.
+  GLint maxLength = 0;
+  glGetProgramiv(m_shaderProgram, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maxLength);
+  std::vector<GLchar> buffer(std::max<GLint>(maxLength, 1));
   GLint size;
   GLenum type;
 
   for (GLint i = 0; i < count; i++)
   {
-    GLsizei length;
-    glGetActiveUniform(m_shaderProgram, (GLuint)i, maxNameLength, &length, &size, &type, name);
-    GLuint location = glGetUniformLocation(m_shaderProgram, name);
+    GLsizei length = 0;
+    glGetActiveUniform(m_shaderProgram, (GLuint)i, GLsizei(buffer.size()), &length, &size, &type,
+                       buffer.data());
+    const std::string name(buffer.data(), size_t(length));
+    GLuint location = glGetUniformLocation(m_shaderProgram, name.c_str());
     uniforms[name] = location;
     // --- DEBUGGING: Print address, ID, and uniform info ---
     std::cout << "Caching for Shader Obj: " << this << "\tID: " << m_shaderProgram

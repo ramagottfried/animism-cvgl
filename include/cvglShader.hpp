@@ -188,7 +188,6 @@ private:
 
   bool freeShader = true;
 
-  const GLsizei maxNameLength = 28;
   std::unordered_map<std::string, GLuint> uniforms;
 
   std::string getFileString(const char *file_path)

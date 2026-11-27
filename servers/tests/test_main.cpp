@@ -4006,6 +4006,21 @@ static bool test_gl_ops()
     report("13 #line: the log names line 12", at != std::string::npos && named,
            named ? "found 0:12:" : "no 0:12: in the log: " + bootLog.substr(0, 200));
   }
+
+  // 14. An input whose name is longer than 27 characters is set (cvglShader once cached uniform
+  // names in a 28-byte buffer, so such a uniform was never found).
+  begin({"fixtures/shaders_long", "shader-lib"});
+  {
+    chain("long_name");
+    layer(1, "long_name", "screen", 1, 1, 1, 1);
+    draw();
+    const Px d = readTex("long_name", 0.5f, MID);
+    setParam("/long_name/aVeryLongInputNameThatPassesTheOldLimit", {0.75f});
+    draw();
+    const Px s = readTex("long_name", 0.5f, MID);
+    report("14 a long input name is set: its default, then a new value",
+           close(d[0], 0.25f) && close(s[0], 0.75f), "default " + str(d) + "; set " + str(s));
+  }
   return ok;
 }
 
