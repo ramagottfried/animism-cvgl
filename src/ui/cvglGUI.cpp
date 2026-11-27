@@ -365,46 +365,60 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
                  p.set(args);
             }
         } else if (p.type == ParamType::STRING) {
-            if (!p.choices.empty()) {
-                // A parameter that lists its values: dropdown. "" is shown as (none) but sent as "".
-                auto shown = [](const std::string& v) { return v.empty() ? "(none)" : v.c_str(); };
-                std::string current = std::get<std::string>(p.get());
-                if (ImGui::BeginCombo(label.c_str(), shown(current))) {
-                    for (const auto& choice : p.choices) {
-                        if (ImGui::Selectable(shown(choice), choice == current)) {
-                            OSCAtomVector args;
-                            args.appendValue(choice);
-                            p.set(args);
-                        }
-                    }
-                    ImGui::EndCombo();
+          std::vector<std::string> choices;
+          if (p.choices)
+            choices = p.choices();
+          if (!choices.empty())
+          {
+            // A parameter that lists its values: dropdown. "" is shown as (none) but sent as "".
+            auto shown = [](const std::string &v) { return v.empty() ? "(none)" : v.c_str(); };
+            std::string current = std::get<std::string>(p.get());
+            if (ImGui::BeginCombo(label.c_str(), shown(current)))
+            {
+              for (const auto &choice : choices)
+              {
+                if (ImGui::Selectable(shown(choice), choice == current))
+                {
+                  OSCAtomVector args;
+                  args.appendValue(choice);
+                  p.set(args);
                 }
-            } else {
-                std::string& buf = m_string_buffers[p.address];
-                
-                // Sync buffer from source if we are NOT currently editing it
-                bool is_active = (m_active_string_param_addr == p.address);
-                if (!is_active) {
-                    buf = std::get<std::string>(p.get());
-                }
-                
-                // Use EnterReturnsTrue to confirm value
-                // We attach a "##" label to InputText so it doesn't show the label twice (param label is usually enough?)
-                // Actually SliderXXX shows label. InputText needs label.
-                if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    OSCAtomVector args;
-                    args.appendValue(buf);
-                    p.set(args);
-                }
-                
-                // Track Active State to prevent overwriting while typing
-                if (ImGui::IsItemActive()) {
-                     m_active_string_param_addr = p.address;
-                } else if (m_active_string_param_addr == p.address) {
-                    // Only clear if we were the one active
-                     m_active_string_param_addr = "";
-                }
+              }
+              ImGui::EndCombo();
             }
+          }
+          else
+          {
+            std::string &buf = m_string_buffers[p.address];
+
+            // Sync buffer from source if we are NOT currently editing it
+            bool is_active = (m_active_string_param_addr == p.address);
+            if (!is_active)
+            {
+              buf = std::get<std::string>(p.get());
+            }
+
+            // Use EnterReturnsTrue to confirm value
+            // We attach a "##" label to InputText so it doesn't show the label twice (param label
+            // is usually enough?) Actually SliderXXX shows label. InputText needs label.
+            if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue))
+            {
+              OSCAtomVector args;
+              args.appendValue(buf);
+              p.set(args);
+            }
+
+            // Track Active State to prevent overwriting while typing
+            if (ImGui::IsItemActive())
+            {
+              m_active_string_param_addr = p.address;
+            }
+            else if (m_active_string_param_addr == p.address)
+            {
+              // Only clear if we were the one active
+              m_active_string_param_addr = "";
+            }
+          }
         } else if (p.type == ParamType::COLOR) {
             std::vector<float> vec = std::get<std::vector<float>>(p.get());
             if (vec.size() >= 3) {

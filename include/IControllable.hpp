@@ -42,9 +42,9 @@ struct Parameter
   ParamGetter get; // empty: write-only, not shown in the GUI
   float min_val = 0.0f;
   float max_val = 1.0f;
-  // STRING only: the values the GUI offers as a dropdown; empty = a text field. Only a GUI list:
-  // the setter still decides what is valid.
-  std::vector<std::string> choices;
+  // STRING only: the values the GUI offers as a dropdown, asked on each draw; empty (or returning
+  // nothing) = a text field. Only a GUI list: the setter still decides what is valid.
+  std::function<std::vector<std::string>()> choices;
   // Whether the parameter does anything right now; empty = always. Only the GUI reads it, and greys
   // the widget out while it is false: a message to the address still reaches the setter.
   std::function<bool()> available;

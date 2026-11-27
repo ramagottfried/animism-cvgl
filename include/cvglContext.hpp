@@ -1,10 +1,11 @@
 #pragma once
 
 // Include standard headers
+#include <algorithm>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -175,13 +176,13 @@ public:
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
 
-  // The feedback loop's render targets, created on first use (no GL allocation until their
-  // prepare()). Null before setupWindow.
-  cvglFeedbackTargets *feedbackTargets()
+  // The window's framebuffer in pixels; (0, 0) with no window, and while it is minimized.
+  glm::ivec2 framebufferSize() const
   {
-    if (!m_feedback && m_window)
-      m_feedback = std::make_unique<cvglFeedbackTargets>(m_window);
-    return m_feedback.get();
+    int w = 0, h = 0;
+    if (m_window)
+      glfwGetFramebufferSize(m_window, &w, &h);
+    return glm::ivec2(std::max(w, 0), std::max(h, 0));
   }
 
   void bindTextureByID(GLuint tex_id)
@@ -250,7 +251,6 @@ public:
 
 private:
   GLFWwindow *m_window = nullptr;
-  std::unique_ptr<cvglFeedbackTargets> m_feedback; // GL objects: freed before glfwTerminate
 
   std::vector<GLFWmonitor *> monitors;
   int current_monitor_index = -1;

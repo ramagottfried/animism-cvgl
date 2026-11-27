@@ -6,6 +6,54 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-27 — `/chain`: targets, routing, and the loop as a stage (G3)
+
+The frame is drawn through one ordered list of targets and operations, and every drawable is routed
+into it by name. Step G3 of `docs/compositing-framework-plan.md`.
+
+- **`/chain`** (new, a String, default `"input lumakey mask_combine"`): the targets and operations in
+  run order, separated by spaces; the screen is implicit and last. A target is a free name
+  (`[a-z0-9_]+`, up to 8): a `GL_RGBA16F` texture at the window's size, made when listed, freed when
+  unlisted, cleared each frame it runs. The operations are `lumakey`, `mask_combine` and `feedback`.
+  An entry reads only what is listed before it, and the sources (`camera`, `camera_<n>`, `cv_<name>`,
+  `motion`) from anywhere; a name listed at or after the reader has no data there and warns once. An
+  entry nothing reads is skipped, but `feedback` runs whenever it is listed. A refused word (`screen`,
+  a repeat, a reserved name: `mix`, `motion`, `cv_*`, `camera*`; a ninth target; not a name) is
+  ignored and warns once.
+- **OSC, breaking: `/<prefix>/to` replaces `/<prefix>/feedback`** on every drawable: a String of
+  `screen` and/or targets that `/chain` lists, default `"screen"`; `""` draws it nowhere. Migrate
+  `feedback` 0 -> `"screen"`, 1 -> `"input"`, 2 -> `"input screen"`. Routing holds whether the loop is
+  on or not: a drawable routed only into targets nothing reads is not drawn, and warns once. A word
+  that is not a listed target is not drawn into, and warns once while the drawable is enabled.
+- **OSC, breaking: the loop is the `feedback` stage.** Listing it in `/chain` switches it on
+  (`/feedback/enable 1` -> `/chain "input lumakey mask_combine feedback"`); unlisting it frees its
+  buffers, so listing it again starts with no trails. Its output is the tex `feedback`, which a layer
+  shows: `/feedback/order 1` -> `/layer/4/tex feedback`, `/layer/4/enable 1`, `/layer/4/color 1 1 1 1`,
+  `/layer/4/order 1` (a layer's alpha defaults to 0.8; at 1 it looks as the loop did). `/feedback/in`
+  (new, default `input`) names the target the loop takes in, which must be listed before it; `""`
+  takes in nothing. Gone: `/feedback/enable`, `/feedback/order`, the `feedback` drawable and the
+  `composite` shader. `proj/sc-dev/feedback-test.lua` is migrated; `proj/*/logs/` are not.
+- **Masks with the loop off:** `lumakey`, `motion`, `mask_combine` and the `cv_<name>` masks are made
+  whenever something that runs reads them, loop or not. `/lumakey/in` (new, default `input`) keys any
+  tex, placed by its space. **Breaking:** `/lumakey/target` is `/lumakey/luma`.
+- **Texes:** `feedback` and the targets join the names a layer, a fill or `/lumakey/in` reads (screen
+  space, premultiplied; layers and fills undo it). A layer showing a screen-space tex covers the whole
+  window, not only the picture's rect. The tex dropdowns list `feedback` and the targets `/chain`
+  lists.
+- **`/layer/N/mask`** (new) crops a layer: its alpha is multiplied by what the named tex would show as
+  alpha (a mask's value times its coverage, a colour tex's alpha, a mono tex's value), and no data
+  hides. `/layer/N/mask/invert` flips it. `camera` crops to the picture's rect; a target crops to a
+  shape drawn in it.
+- Engine: `cvglScene::render(transform, aspect, windowHeight, glm::ivec2 screen_size, dt)` takes the
+  window's framebuffer size (`cvglContext::framebufferSize()`, (0, 0) while minimised, when the
+  passes are skipped and the targets kept). Gone: `cvglFeedbackTargets`,
+  `cvglContext::feedbackTargets()`, `CompositeShaderSpec`, `Drawable::feedback`; `feedbackTexture()`
+  and `maskTexture()` are `getTexture(name)`. `Parameter::choices` is a function the GUI asks on each
+  draw; `param::Choice` takes a vector or a function.
+- `cvgl_tests`: `test_gl_chain` (new, tests 1-17). `test_gl_feedback`, `test_gl_flow` and
+  `test_gl_layers` are migrated; the assertions that changed with the behaviour are listed in the
+  plan's "G3 as built".
+
 ## 2026-11-26 — Movie parameters: `/video/movie/*`, greyed out without a movie
 
 - **OSC, breaking:** `/video/loop` and `/video/hold` are `/video/movie/loop` and

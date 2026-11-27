@@ -5,8 +5,10 @@
 #include "cvglLineObject.h"
 #include "cvglStandardObject.h"
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <iostream>
+#include <sstream>
 
 bool cvglScene::init(const std::string &shader_dir_path)
 {
@@ -38,7 +40,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .enabled = true,
                     .is_static = true,
                     .draw_order = 0});
-  // Layers (each shows a named tex): after the loop's buffer, before the contours.
+  // Layers (each shows a named tex): after the frame, before the contours.
   static const char *const layer_prefix[4] = {"layer/1", "layer/2", "layer/3", "layer/4"};
   for (int i = 0; i < 4; ++i)
     registerDrawable({.name = object::Layer[i],
@@ -94,42 +96,39 @@ bool cvglScene::init(const std::string &shader_dir_path)
                     .draw_order = 21,
                     .osc_prefix = "defect/dot"});
 
-  // The loop's switch is this drawable's own /feedback/enable. It draws the loop buffer above the
-  // frame and below everything else, and is never itself routed into the loop.
-  registerDrawable({.name = object::Feedback,
-                    .shader = CompositeShaderSpec::tag::Name,
-                    .is_static = true,
-                    .draw_order = 1});
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
     m_masks.push_back({name, name, m_shader_specs.at(name)->createAttributes(), nullptr});
-  // Only lumakey reads the loop's input.
-  m_masks[maskIndex(LumakeyShaderSpec::tag::Name)].reads_input = true;
-  // No mask: value 1, coverage 0. Also a complete texture for any sampler with nothing to read.
-  m_absent_mask = std::make_unique<cvglFramebuffer>(1, 1, GL_RG8);
+  // 1x1 targets holding one value; also a complete texture for any sampler with nothing to read.
+  auto makeConstant = [](GLenum internal_format, GLenum format, const unsigned char *value)
   {
-    const unsigned char absent[2] = {255, 0};
+    auto fb = std::make_unique<cvglFramebuffer>(1, 1, internal_format);
     GLint align = 4;
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &align);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glBindTexture(GL_TEXTURE_2D, m_absent_mask->getTexID());
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RG, GL_UNSIGNED_BYTE, absent);
+    glBindTexture(GL_TEXTURE_2D, fb->getTexID());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, format, GL_UNSIGNED_BYTE, value);
     glBindTexture(GL_TEXTURE_2D, 0);
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
-  }
-  m_feedback_quad = std::make_unique<cvglStandardObject>();
-  m_feedback_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
-  m_feedback_quad->upload();
+    return fb;
+  };
+  // No mask: value 1, coverage 0.
+  const unsigned char absent[2] = {255, 0};
+  m_absent_mask = makeConstant(GL_RG8, GL_RG, absent);
+  // No colour: transparent black.
+  const unsigned char none[4] = {0, 0, 0, 0};
+  m_no_colour = makeConstant(GL_RGBA8, GL_RGBA, none);
+  m_quad = std::make_unique<cvglStandardObject>();
+  m_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
+  m_quad->upload();
 
   // 6. Create geometry for static objects
   // We pass inverted Y texture coordinates (y=1, height=-1) to flip the video frame vertically.
   updateWithQuad(object::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
   for (int i = 0; i < 4; ++i)
     updateWithQuad(object::Layer[i], cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
-  // Framebuffer textures are bottom-up like GL's own coordinates: no flip.
-  updateWithQuad(object::Feedback, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
 
   uploadAllStatic();
 
@@ -148,7 +147,7 @@ void cvglScene::uploadAllStatic()
 }
 
 void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
-                       cvglFeedbackTargets *targets, float dt)
+                       glm::ivec2 screen_size, float dt)
 {
   if (m_draw_order_dirty)
   {
@@ -157,179 +156,143 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
   RenderContext context = {aspectRatio, windowHeight};
   m_scene_time += dt;
 
-  // Cleared whichever branch follows: a mask made while the loop was on is not this frame's.
+  const Names nm = names();
+  const Plan P = plan(nm);
+  for (const auto &[key, message] : P.warnings)
+    warnOnce(key, message);
+
+  // What was made last frame is not this frame's.
   for (auto &m : m_masks)
     m.made = false;
-  const Names nm = names();
+  for (auto &[name, t] : m_targets)
+    t.made = false;
+  m_loop_made = false;
 
-  Drawable &loop = m_drawables.at(object::Feedback);
-  const bool active = loop.enabled && targets;
-
-  if (active)
+  // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D affine
+  // part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
+  const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
+  const glm::vec2 t(transform[3][0], transform[3][1]);
+  m_mapped = std::fabs(glm::determinant(L)) > 1e-9f;
+  if (m_mapped)
   {
-    const bool reallocated = targets->prepare();
-    if (!targets->ready())
+    const glm::mat2 Li = glm::inverse(L);
+    const glm::vec2 b = -(Li * t);
+    const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
+    const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
+    const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
+    m_screen_to_cam = U * A * S;
+    m_vel_to_screen = L * glm::mat2(1, 0, 0, -1);
+  }
+
+  // The drawables whose into holds position, in draw order.
+  auto drawInto = [&](int position)
+  {
+    m_pass_list.clear();
+    for (const Drawable *d : m_draw_order_cache)
     {
-      // Nothing to render into yet (zero-sized framebuffer): a plain frame.
-      m_feedback_was_active = false;
-      forgetFlow();
+      const auto it = P.into.find(d);
+      if (it != P.into.end() &&
+          std::find(it->second.begin(), it->second.end(), position) != it->second.end())
+        m_pass_list.push_back(d);
     }
-    else
-    {
-      // Trails from an earlier activation must not come back.
-      if (reallocated || !m_feedback_was_active)
-      {
-        targets->current().clear();
-        targets->previous().clear();
-        m_field_valid = false; // an old field must not move the new trails
-      }
-      m_feedback_was_active = true;
-      targets->swap(); // current() is what this frame writes, previous() last frame's
+    m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+  };
 
-      auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-
-      // The mask names, as set; one that nothing makes is warned about once per address and name.
-      const Names &names = nm;
-      MaskProducer *pregain_mask = findMask(names.pregain);
-      MaskProducer *fb_mask = findMask(names.fb);
-      const int combine_index = maskIndex(MaskCombineShaderSpec::tag::Name);
-      auto warnUnknown = [this](const char *address, const std::string &name, int index, int limit)
-      {
-        // Valid when it names a producer before limit (limit -1: any producer).
-        if (name.empty() || (index >= 0 && (limit < 0 || index < limit)) ||
-            !m_mask_warned.insert(std::string(address) + " " + name).second)
-          return;
-        std::string known;
-        for (const auto &m : m_masks)
-          known += (known.empty() ? "" : ", ") + m.name;
-        std::cerr << "\033[1;33m[cvglScene] " << address << ": ";
-        if (index < 0)
-          std::cerr << "no mask named '" << name << "' (known: " << known << ")";
-        else
-          std::cerr << "'" << name << "' is not before " << MaskCombineShaderSpec::tag::Name
-                    << " in the mask table";
-        std::cerr << "; acting as no mask\033[0m" << std::endl;
-      };
-      warnUnknown("/feedback/pregain/mask", names.pregain, maskIndex(names.pregain), -1);
-      warnUnknown("/feedback/fb/mask", names.fb, maskIndex(names.fb), -1);
-      warnUnknown("/mask_combine/a", names.combine_a, maskIndex(names.combine_a), combine_index);
-      warnUnknown("/mask_combine/b", names.combine_b, maskIndex(names.combine_b), combine_index);
-
-      // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D
-      // affine part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
-      const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
-      const glm::vec2 t(transform[3][0], transform[3][1]);
-      const bool mapped = std::fabs(glm::determinant(L)) > 1e-9f;
-      if (mapped)
-      {
-        const glm::mat2 Li = glm::inverse(L);
-        const glm::vec2 b = -(Li * t);
-        const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
-        const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
-        const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
-        attrs->screen_to_cam = U * A * S;
-        attrs->vel_to_screen = L * glm::mat2(1, 0, 0, -1);
-      }
-
-      // Flow: a camera frame that arrived since the last render gives a new field, then the
-      // displacement for this frame.
-      if (flowWanted(names))
-        runFlowPass();
-      else
-        forgetFlow();
-      const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
-      attrs->step = (mapped && fresh) ? attrs->amt * dt : 0.0f;
-
-      // The needed masks, each made once, in table order so a producer's inputs are this frame's:
-      // those that do not read the input before pass 1, so a drawable in it can show one.
-      m_screen_size =
-          glm::vec2(float(targets->input().getWidth()), float(targets->input().getHeight()));
-      const std::vector<bool> needed = neededMasks(nm);
-      runMasks(needed, false, nm, *targets, mapped, fresh);
-
-      // Pass 1: this frame's flagged drawables, alone, into the input.
-      m_pass_list.clear();
-      for (const Drawable *d : m_draw_order_cache)
-        if (d->feedback != 0)
-          m_pass_list.push_back(d);
-      targets->input().clear();
-      resolveConsumers(nm, 1);
-      m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
-
-      // The masks that read the input, now that it holds this frame's.
-      runMasks(needed, true, nm, *targets, mapped, fresh);
-
-      // Pass 2: new content over the faded trails, into fb[n].
-      attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
-      attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
-      cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
-      const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
-      targets->current().bind();
-      glDisable(GL_BLEND);
-      shader->use();
-      spec->setupUniforms(shader, attrs, context);
-      glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, targets->input().getTexID());
-      glActiveTexture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_2D, targets->previous().getTexID());
-      // With no field the shader never reads unit 2 (step 0), but the driver checks every sampler
-      // the program declares: texture 0 there is "unloadable" (macOS logs it). Any complete
-      // texture will do.
-      glActiveTexture(GL_TEXTURE2);
-      glBindTexture(GL_TEXTURE_2D,
-                    m_flow ? m_flow->field().getTexID() : targets->input().getTexID());
-      glActiveTexture(GL_TEXTURE3);
-      glBindTexture(GL_TEXTURE_2D,
-                    pregain_mask ? pregain_mask->target->getTexID() : m_absent_mask->getTexID());
-      glActiveTexture(GL_TEXTURE4);
-      glBindTexture(GL_TEXTURE_2D,
-                    fb_mask ? fb_mask->target->getTexID() : m_absent_mask->getTexID());
-      m_feedback_quad->draw(GL_TRIANGLES);
-      glActiveTexture(GL_TEXTURE0);
-
-      // Pass 3: everything not routed only into the loop, and the loop buffer, to the screen.
-      loop.external_texture = targets->current().getTexID();
-      targets->bindScreen();
-      resolveConsumers(nm, 3);
-      m_pass_list.clear();
-      for (const Drawable *d : m_draw_order_cache)
-        if (d->feedback != 1)
-          m_pass_list.push_back(d);
-      m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
-      return;
-    }
+  const bool sized = screen_size.x > 0 && screen_size.y > 0;
+  if (!sized)
+  {
+    // Nothing to render into (no window, or minimized): the targets and the loop are kept as they
+    // are, and the screen's drawables draw into whatever is bound.
+    forgetFlow();
   }
   else
   {
-    m_feedback_was_active = false;
-    forgetFlow();
+    if (screen_size != m_screen_size)
+    {
+      for (auto &[name, target] : m_targets)
+      {
+        target.fb = std::make_unique<cvglFramebuffer>(screen_size.x, screen_size.y, GL_RGBA16F);
+        target.fb->clear();
+      }
+      for (auto &buffer : m_loop)
+        if (buffer)
+        {
+          buffer = std::make_unique<cvglFramebuffer>(screen_size.x, screen_size.y, GL_RGBA32F);
+          buffer->clear();
+        }
+      m_field_valid = false; // an old field must not move the new trails
+    }
+    m_screen_size = screen_size;
+    syncTargets(P);
+
+    // Flow: a camera frame that arrived since the last render gives a new field.
+    if (P.flow)
+      runFlowPass();
+    else
+      forgetFlow();
+    const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
+
+    // The sources, then each entry that runs, in /chain order.
+    for (size_t i = 0; i < m_masks.size(); ++i)
+      if (P.sources[i])
+        runMaskPass(m_masks[i], nm, P, -1, fresh);
+    for (int position = 0; position < P.screen(); ++position)
+    {
+      if (!P.runs[position])
+        continue;
+      const ChainEntry &entry = P.chain[position];
+      switch (entry.kind)
+      {
+      case EntryKind::Target:
+      {
+        Target &target = m_targets.at(entry.name);
+        target.fb->clear();
+        target.made = true;
+        resolveConsumers(nm, P, position);
+        drawInto(position);
+        break;
+      }
+      case EntryKind::Lumakey:
+      case EntryKind::MaskCombine:
+        runMaskPass(*findMask(entry.name), nm, P, position, fresh);
+        break;
+      case EntryKind::Feedback:
+        runLoopPass(nm, P, position, dt, fresh);
+        break;
+      }
+    }
+
+    // The default framebuffer, with the blend and viewport the rest of the app draws with. A pass
+    // above may have bound another, whether or not an entry ran.
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glViewport(0, 0, screen_size.x, screen_size.y);
   }
 
-  // Inactive: everything straight to the screen, flagged or not. The loop buffer is not drawn, and
-  // no mask is made: a consumer naming one draws nothing.
-  resolveConsumers(nm, 0);
-  m_pass_list.clear();
-  for (const Drawable *d : m_draw_order_cache)
-    if (d != &loop)
-      m_pass_list.push_back(d);
-  m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+  resolveConsumers(nm, P, P.screen());
+  drawInto(P.screen());
 }
 
-GLuint cvglScene::feedbackTexture() const
+void cvglScene::warnOnce(const std::string &key, const std::string &message)
 {
-  auto it = m_drawables.find(object::Feedback);
-  return it == m_drawables.end() ? 0 : it->second.external_texture;
+  if (m_warned.insert(key).second)
+    std::cerr << "\033[1;33m[cvglScene] " << message << "\033[0m" << std::endl;
+}
+
+GLuint cvglScene::getTexture(const std::string &name) const
+{
+  if (name == "feedback")
+    return m_loop_made && m_loop[m_loop_n] ? m_loop[m_loop_n]->getTexID() : 0;
+  if (const auto it = m_targets.find(name); it != m_targets.end())
+    return it->second.made && it->second.fb ? it->second.fb->getTexID() : 0;
+  const MaskProducer *m = findMask(name);
+  return m && m->made && m->target ? m->target->getTexID() : 0;
 }
 
 GLuint cvglScene::flowFieldTexture() const
 {
   return m_flow ? m_flow->field().getTexID() : 0;
-}
-
-GLuint cvglScene::maskTexture(const std::string &name) const
-{
-  const MaskProducer *m = findMask(name);
-  return m && m->target ? m->target->getTexID() : 0;
 }
 
 cvglScene::MaskProducer *cvglScene::findMask(const std::string &name)
@@ -362,116 +325,507 @@ int cvglScene::maskIndex(const std::string &name) const
   return -1;
 }
 
-bool cvglScene::readsInput(int i, const Names &names) const
+std::vector<cvglScene::ChainEntry>
+cvglScene::parseChain(const std::string &chain,
+                      std::vector<std::pair<std::string, std::string>> &warnings)
 {
-  if (m_masks[i].reads_input)
-    return true;
-  if (m_masks[i].name != MaskCombineShaderSpec::tag::Name)
-    return false;
-  for (const std::string *n : {&names.combine_a, &names.combine_b})
-    if (const int j = maskIndex(*n); j >= 0 && j < i && readsInput(j, names))
-      return true;
-  return false;
+  static constexpr int kMaxTargets = 8;
+  std::vector<ChainEntry> entries;
+  auto refuse = [&](const std::string &word, const std::string &why)
+  { warnings.emplace_back("/chain " + word, "/chain: '" + word + "' " + why + "; ignored"); };
+  auto listed = [&](const std::string &word)
+  {
+    return std::any_of(entries.begin(), entries.end(),
+                       [&](const ChainEntry &e) { return e.name == word; });
+  };
+  auto startsWith = [](const std::string &word, const char *prefix)
+  { return word.compare(0, std::strlen(prefix), prefix) == 0; };
+
+  int targets = 0;
+  std::istringstream in(chain);
+  std::string word;
+  while (in >> word)
+  {
+    EntryKind kind = EntryKind::Target;
+    bool is_operation = true;
+    if (word == LumakeyShaderSpec::tag::Name)
+      kind = EntryKind::Lumakey;
+    else if (word == MaskCombineShaderSpec::tag::Name)
+      kind = EntryKind::MaskCombine;
+    else if (word == FeedbackShaderSpec::tag::Name)
+      kind = EntryKind::Feedback;
+    else
+      is_operation = false;
+
+    if (is_operation)
+    {
+      if (listed(word))
+        refuse(word, "is already listed");
+      else
+        entries.push_back({word, kind});
+      continue;
+    }
+    if (word == "screen")
+    {
+      refuse(word, "is implicit and last");
+      continue;
+    }
+    if (word == "mix" || word == MotionShaderSpec::tag::Name || startsWith(word, "cv_") ||
+        startsWith(word, "camera"))
+    {
+      refuse(word, "is reserved");
+      continue;
+    }
+    const bool name =
+        std::all_of(word.begin(), word.end(), [](char c)
+                    { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+    if (!name)
+      refuse(word, "is not a name ([a-z0-9_]+)");
+    else if (listed(word))
+      refuse(word, "is already listed");
+    else if (targets >= kMaxTargets)
+      refuse(word, "is past the limit of " + std::to_string(kMaxTargets) + " targets");
+    else
+    {
+      entries.push_back({word, EntryKind::Target});
+      ++targets;
+    }
+  }
+  return entries;
 }
 
-// One pass backwards marks them: every input is earlier, so by the time the pass reaches a producer
-// every later reader has already marked it.
-std::vector<bool> cvglScene::neededMasks(const Names &names) const
+// What a name is, read by something at a position: earlier-only, with the sources readable
+// anywhere.
+cvglScene::Lookup cvglScene::texLookup(const std::string &name, int position,
+                                       const std::vector<ChainEntry> &chain) const
 {
-  std::vector<bool> needed(m_masks.size(), false);
-  for (const std::string *n : {&names.pregain, &names.fb})
-    if (const int i = maskIndex(*n); i >= 0)
-      needed[i] = true;
-  // A GL producer an enabled drawing consumer names, unless that one is drawn only into the loop
-  // and the producer reads the loop's input (it would draw nothing).
+  Lookup r;
+  if (name.empty())
+    return r;
+  if (name.compare(0, 3, "cv_") == 0 && m_cv_textures.count(name.substr(3)))
+  {
+    r.kind = Lookup::CvTex;
+    return r;
+  }
+  if (name == "camera")
+  {
+    r.kind = Lookup::Camera;
+    return r;
+  }
+  if (const int n = cameraIndex(name); n >= 0 && n < int(m_camera_slots.size()))
+  {
+    r.kind = Lookup::Camera;
+    r.index = n;
+    return r;
+  }
+  if (name == MotionShaderSpec::tag::Name)
+  {
+    r.kind = Lookup::Mask;
+    r.index = maskIndex(name);
+    return r;
+  }
+  for (size_t q = 0; q < chain.size(); ++q)
+    if (chain[q].name == name)
+    {
+      r.kind = int(q) < position ? Lookup::Entry : Lookup::Refused;
+      r.index = int(q);
+      return r;
+    }
+  r.kind = (name == LumakeyShaderSpec::tag::Name || name == MaskCombineShaderSpec::tag::Name ||
+            name == FeedbackShaderSpec::tag::Name)
+               ? Lookup::NotListed
+               : Lookup::Unknown;
+  return r;
+}
+
+cvglScene::Lookup cvglScene::maskLookup(const std::string &name, int position,
+                                        const std::vector<ChainEntry> &chain) const
+{
+  Lookup r;
+  if (name.empty())
+    return r;
+  const int i = maskIndex(name);
+  if (i < 0)
+  {
+    r.kind = Lookup::Unknown;
+    return r;
+  }
+  if (m_masks[i].shader == CvMaskShaderSpec::tag::Name ||
+      m_masks[i].shader == MotionShaderSpec::tag::Name)
+  {
+    r.kind = Lookup::Mask;
+    r.index = i;
+    return r;
+  }
+  r.kind = Lookup::NotListed;
+  for (size_t q = 0; q < chain.size(); ++q)
+    if (chain[q].name == name)
+    {
+      r.kind = int(q) < position ? Lookup::Entry : Lookup::Refused;
+      r.index = int(q);
+    }
+  return r;
+}
+
+int cvglScene::consumerIndex(const Drawable *d) const
+{
   for (int k = 0; k < kConsumers; ++k)
-  {
-    const Drawable &d = consumerDrawable(k);
-    const int i = maskIndex(names.consumer(k));
-    if (!d.enabled || i < 0 || m_masks[i].shader == CvMaskShaderSpec::tag::Name)
-      continue;
-    if (d.feedback == 1 && readsInput(i, names))
-      continue;
-    needed[i] = true;
-  }
-  for (int i = int(m_masks.size()) - 1; i >= 0; --i)
-  {
-    if (!needed[i] || m_masks[i].name != MaskCombineShaderSpec::tag::Name)
-      continue;
-    for (const std::string *n : {&names.combine_a, &names.combine_b})
-      if (const int j = maskIndex(*n); j >= 0 && j < i)
-        needed[j] = true;
-  }
-  return needed;
+    if (&consumerDrawable(k) == d)
+      return k;
+  return -1;
 }
 
-void cvglScene::runMasks(const std::vector<bool> &needed, bool input_readers, const Names &names,
-                         cvglFeedbackTargets &targets, bool mapped, bool fresh)
+// The marking is one pass from the screen back to entry 0: every read points earlier, so by the
+// time it reaches an entry all of that entry's readers have marked it.
+cvglScene::Plan cvglScene::plan(const Names &nm) const
 {
-  for (size_t i = 0; i < m_masks.size(); ++i)
-    if (needed[i] && readsInput(int(i), names) == input_readers)
-      runMaskPass(m_masks[i], names, targets, mapped, fresh);
+  Plan p;
+  p.chain = parseChain(nm.chain, p.warnings);
+  const int n = p.screen();
+  p.runs.assign(n, false);
+  p.sources.assign(m_masks.size(), false);
+  int feedback_at = -1;
+  for (int i = 0; i < n; ++i)
+    if (p.chain[i].kind == EntryKind::Feedback)
+      feedback_at = i;
+  if (feedback_at >= 0)
+    p.runs[feedback_at] = true;
+
+  // Where each enabled drawable is drawn: the screen's position, or a listed target's.
+  struct Drawn
+  {
+    const Drawable *d;
+    std::vector<int> positions;
+  };
+  std::vector<Drawn> drawn;
+  for (const auto &[name, d] : m_drawables)
+  {
+    if (!d.enabled)
+      continue;
+    const auto to = nm.to.find(name);
+    std::istringstream words(to == nm.to.end() ? "screen" : to->second);
+    Drawn dr{&d, {}};
+    std::string word;
+    while (words >> word)
+    {
+      int position = -1;
+      if (word == "screen")
+        position = n;
+      else
+        for (int q = 0; q < n; ++q)
+          if (p.chain[q].kind == EntryKind::Target && p.chain[q].name == word)
+            position = q;
+      if (position < 0)
+        p.warnings.emplace_back("/" + d.osc_prefix + "/to " + word,
+                                "/" + d.osc_prefix + "/to: '" + word +
+                                    "' is not a target in /chain; not drawn there");
+      else if (std::find(dr.positions.begin(), dr.positions.end(), position) == dr.positions.end())
+        dr.positions.push_back(position);
+    }
+    std::sort(dr.positions.begin(), dr.positions.end());
+    drawn.push_back(std::move(dr));
+  }
+
+  bool motion = false;
+  auto markTex = [&](const std::string &name, int position)
+  {
+    const Lookup l = texLookup(name, position, p.chain);
+    switch (l.kind)
+    {
+    case Lookup::CvTex:
+      p.cv_textures.insert(name.substr(3));
+      break;
+    case Lookup::Camera:
+      if (l.index >= 0)
+        p.cameras.insert(l.index);
+      break;
+    case Lookup::Mask:
+      p.sources[l.index] = true;
+      motion = true; // the only source mask a tex name reaches
+      break;
+    case Lookup::Entry:
+      p.runs[l.index] = true;
+      break;
+    default:
+      break;
+    }
+  };
+  auto markMask = [&](const std::string &name, int position)
+  {
+    const Lookup l = maskLookup(name, position, p.chain);
+    if (l.kind == Lookup::Mask)
+    {
+      p.sources[l.index] = true;
+      if (m_masks[l.index].shader == CvMaskShaderSpec::tag::Name)
+        p.cv_textures.insert(name.substr(3));
+      else
+        motion = true;
+    }
+    else if (l.kind == Lookup::Entry)
+      p.runs[l.index] = true;
+  };
+  for (int position = n; position >= 0; --position)
+  {
+    if (position < n && !p.runs[position])
+      continue;
+    const EntryKind kind = position == n ? EntryKind::Target : p.chain[position].kind;
+    switch (kind)
+    {
+    case EntryKind::Target:
+      for (const Drawn &dr : drawn)
+      {
+        if (std::find(dr.positions.begin(), dr.positions.end(), position) == dr.positions.end())
+          continue;
+        const int k = consumerIndex(dr.d);
+        if (k < 0)
+          continue;
+        markTex(nm.consumer(k), position);
+        if (k < 4)
+          markTex(nm.layer_mask[k], position);
+      }
+      break;
+    case EntryKind::Lumakey:
+      markTex(nm.lumakey_in, position);
+      break;
+    case EntryKind::MaskCombine:
+      markMask(nm.combine_a, position);
+      markMask(nm.combine_b, position);
+      break;
+    case EntryKind::Feedback:
+      for (int q = 0; q < position; ++q)
+        if (p.chain[q].kind == EntryKind::Target && p.chain[q].name == nm.feedback_in)
+          p.runs[q] = true;
+      markMask(nm.pregain, position);
+      markMask(nm.fb, position);
+      break;
+    }
+  }
+
+  const auto *fb = static_cast<const FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+  p.flow = (feedback_at >= 0 && fb->amt != 0.0f) || motion;
+
+  // The positions each drawable is drawn into that run; one that names only targets none of which
+  // runs is drawn nowhere.
+  for (const Drawn &dr : drawn)
+  {
+    std::vector<int> running;
+    bool names_target = false;
+    for (int position : dr.positions)
+    {
+      if (position < n)
+        names_target = true;
+      if (position == n || p.runs[position])
+        running.push_back(position);
+    }
+    if (names_target && running.empty())
+    {
+      std::string targets;
+      for (int position : dr.positions)
+        targets += (targets.empty() ? "" : ", ") + p.chain[position].name;
+      p.warnings.emplace_back("/" + dr.d->osc_prefix + "/to unread",
+                              dr.d->osc_prefix + ": drawn only into " + targets +
+                                  ", which nothing reads");
+    }
+    if (!running.empty())
+      p.into[dr.d] = std::move(running);
+  }
+  return p;
 }
 
-// Draws one mask into its target, at the loop input's size. One that reads the input runs after
-// pass 1, so the input is this frame's.
-void cvglScene::runMaskPass(MaskProducer &mask, const Names &names, cvglFeedbackTargets &targets,
-                            bool mapped, bool fresh)
+// Makes each listed target that does not exist yet, frees those no longer listed and the loop's
+// pair when the loop is not listed.
+void cvglScene::syncTargets(const Plan &plan)
+{
+  bool loop_listed = false;
+  for (const ChainEntry &e : plan.chain)
+  {
+    if (e.kind == EntryKind::Feedback)
+      loop_listed = true;
+    if (e.kind != EntryKind::Target || m_targets.count(e.name))
+      continue;
+    Target &t = m_targets[e.name];
+    t.fb = std::make_unique<cvglFramebuffer>(m_screen_size.x, m_screen_size.y, GL_RGBA16F);
+    t.fb->clear();
+  }
+  for (auto it = m_targets.begin(); it != m_targets.end();)
+  {
+    const bool listed = std::any_of(plan.chain.begin(), plan.chain.end(), [&](const ChainEntry &e)
+                                    { return e.kind == EntryKind::Target && e.name == it->first; });
+    it = listed ? std::next(it) : m_targets.erase(it);
+  }
+  if (!loop_listed)
+    for (auto &buffer : m_loop)
+      buffer.reset();
+}
+
+// New content over the faded trails, into the buffer that is not last frame's.
+void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, float dt, bool fresh)
+{
+  if (!m_loop[0])
+  {
+    for (auto &buffer : m_loop)
+    {
+      buffer = std::make_unique<cvglFramebuffer>(m_screen_size.x, m_screen_size.y, GL_RGBA32F);
+      buffer->clear();
+    }
+    m_field_valid = false; // an old field must not move the new trails
+  }
+  m_loop_n = 1 - m_loop_n;
+  cvglFramebuffer &current = *m_loop[m_loop_n];
+  cvglFramebuffer &previous = *m_loop[1 - m_loop_n];
+
+  auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
+  attrs->screen_to_cam = m_screen_to_cam;
+  attrs->vel_to_screen = m_vel_to_screen;
+  attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
+  attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
+  attrs->step = (m_mapped && fresh) ? attrs->amt * dt : 0.0f;
+
+  // What goes in: a listed target before the loop, once made this frame.
+  GLuint in = m_no_colour->getTexID();
+  if (!nm.feedback_in.empty())
+  {
+    int q = -1;
+    for (int i = 0; i < plan.screen(); ++i)
+      if (plan.chain[i].kind == EntryKind::Target && plan.chain[i].name == nm.feedback_in)
+        q = i;
+    if (q < 0)
+      warnOnce("/feedback/in " + nm.feedback_in,
+               "/feedback/in: '" + nm.feedback_in +
+                   "' is not a target in /chain; the loop takes in nothing");
+    else if (q > position)
+      warnOnce("/feedback/in " + nm.feedback_in,
+               "/feedback/in: '" + nm.feedback_in +
+                   "' is not made before feedback; the loop takes in nothing");
+    else if (const Target &t = m_targets.at(nm.feedback_in); t.made && t.fb)
+      in = t.fb->getTexID();
+  }
+  GLuint pregain = resolveMask(nm.pregain, "/feedback/pregain/mask", plan, position, "feedback");
+  GLuint fb = resolveMask(nm.fb, "/feedback/fb/mask", plan, position, "feedback");
+
+  cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
+  const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
+  current.bind();
+  glDisable(GL_BLEND);
+  shader->use();
+  spec->setupUniforms(shader, attrs, RenderContext{});
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, in);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, previous.getTexID());
+  // With no field the shader never reads unit 2 (step 0), but the driver checks every sampler
+  // the program declares: texture 0 there is "unloadable" (macOS logs it).
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID());
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, pregain ? pregain : m_absent_mask->getTexID());
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_2D, fb ? fb : m_absent_mask->getTexID());
+  m_quad->draw(GL_TRIANGLES);
+  glActiveTexture(GL_TEXTURE0);
+  m_loop_made = true;
+}
+
+GLuint cvglScene::resolveMask(const std::string &name, const std::string &address, const Plan &plan,
+                              int position, const std::string &reader)
+{
+  const Lookup l = maskLookup(name, position, plan.chain);
+  auto warn = [&](const std::string &why)
+  { warnOnce(address + " " + name, address + ": " + why + "; acting as no mask"); };
+  const MaskProducer *m = nullptr;
+  switch (l.kind)
+  {
+  case Lookup::Mask:
+    m = &m_masks[l.index];
+    break;
+  case Lookup::Entry:
+    m = findMask(plan.chain[l.index].name);
+    break;
+  case Lookup::Refused:
+    warn("'" + name + "' is not made before " + reader);
+    break;
+  case Lookup::NotListed:
+    warn("'" + name + "' is not in /chain");
+    break;
+  case Lookup::Unknown:
+  {
+    std::string known;
+    for (const auto &mask : m_masks)
+      known += (known.empty() ? "" : ", ") + mask.name;
+    warn("no mask named '" + name + "' (known: " + known + ")");
+    break;
+  }
+  default:
+    break;
+  }
+  return m && m->made && m->target ? m->target->getTexID() : 0;
+}
+
+// Draws one mask into its target, at the screen's size.
+void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, int position,
+                            bool fresh)
 {
   mask.made = true; // also when it only clears to no data
-  const int w = targets.input().getWidth(), h = targets.input().getHeight();
+  const int w = m_screen_size.x, h = m_screen_size.y;
   if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
     mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
   const CvTexSlot *cv_slot = cv ? &m_cv_textures.at(mask.name.substr(3)) : nullptr;
-  if (cv && (!mapped || cv_slot->channels == 0 || !cv_slot->texture))
+  if (cv && (!m_mapped || cv_slot->channels == 0 || !cv_slot->texture))
   {
     mask.target->clear(); // no data anywhere
     return;
   }
 
   const bool motion = mask.shader == MotionShaderSpec::tag::Name;
-  if (motion && !mapped)
+  if (motion && !m_mapped)
   {
     mask.target->clear(); // no data anywhere
     return;
   }
 
-  GLuint input = targets.input().getTexID();
+  GLuint input = 0, second = 0;
   if (motion)
   {
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
-    auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-    ma->screen_to_cam = fb->screen_to_cam;
+    ma->screen_to_cam = m_screen_to_cam;
     ma->aspect = m_flow ? float(m_flow->width()) / float(m_flow->height()) : 1.0f;
     ma->fresh = fresh ? 1.0f : 0.0f;
     // A stale or missing field is never read, but the sampler needs a complete texture.
     input = m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID();
   }
-
-  if (cv)
+  else if (cv)
   {
     auto *ca = static_cast<CvMaskShaderSpec::Attributes *>(mask.attrs.get());
-    auto *fb = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-    ca->screen_to_cam = fb->screen_to_cam;
+    ca->screen_to_cam = m_screen_to_cam;
     ca->channels = cv_slot->channels;
     input = cv_slot->texture->getTexID();
   }
-
-  // mask_combine reads two earlier producers' targets, made this frame; anything else has no data.
-  GLuint second = 0;
-  if (mask.shader == MaskCombineShaderSpec::tag::Name)
+  else if (mask.shader == LumakeyShaderSpec::tag::Name)
   {
-    const int self = int(&mask - m_masks.data());
-    auto earlier = [&](const std::string &name)
+    // Any tex, read where lumakey stands; one with no data, or in camera space with no mapping,
+    // leaves no data anywhere.
+    const TexRef r = resolveTex(nm.lumakey_in, "/lumakey/in", plan, position, "lumakey", false);
+    if (r.channels == 0 || (r.space == 0 && !m_mapped))
     {
-      const int i = maskIndex(name);
-      return i >= 0 && i < self && m_masks[i].target ? m_masks[i].target->getTexID()
-                                                     : m_absent_mask->getTexID();
-    };
-    input = earlier(names.combine_a);
-    second = earlier(names.combine_b);
+      mask.target->clear();
+      return;
+    }
+    auto *la = static_cast<LumakeyShaderSpec::Attributes *>(mask.attrs.get());
+    la->in_channels = r.channels;
+    la->in_space = r.space;
+    la->in_premultiplied = r.premultiplied ? 1 : 0;
+    la->screen_to_cam = m_screen_to_cam;
+    input = r.id;
+  }
+  else if (mask.shader == MaskCombineShaderSpec::tag::Name)
+  {
+    // Two masks, by earlier-only at this position; one that is not there is no data.
+    const GLuint a = resolveMask(nm.combine_a, "/mask_combine/a", plan, position, "mask_combine");
+    const GLuint b = resolveMask(nm.combine_b, "/mask_combine/b", plan, position, "mask_combine");
+    input = a ? a : m_absent_mask->getTexID();
+    second = b ? b : m_absent_mask->getTexID();
   }
 
   cvglShader *shader = m_renderer->getShader(mask.shader);
@@ -486,22 +840,12 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &names, cvglFeedback
   }
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, input);
-  m_feedback_quad->draw(GL_TRIANGLES);
-}
-
-bool cvglScene::flowWanted(const Names &names) const
-{
-  const auto loop = m_drawables.find(object::Feedback);
-  if (loop == m_drawables.end() || !loop->second.enabled)
-    return false;
-  const auto *fb = static_cast<const FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-  const int motion = maskIndex(MotionShaderSpec::tag::Name);
-  return fb->amt != 0.0f || (motion >= 0 && neededMasks(names)[motion]);
+  m_quad->draw(GL_TRIANGLES);
 }
 
 bool cvglScene::flowWanted() const
 {
-  return flowWanted(names());
+  return plan(names()).flow;
 }
 
 // Frames and field both: a later pair must not span frames flow did not see.
@@ -607,14 +951,14 @@ void cvglScene::runFlowPass()
 
   cvglShader *shader = m_renderer->getShader(FlowShaderSpec::tag::Name);
   m_flow->field().bind();
-  glDisable(GL_BLEND); // pass 1's bind() turns it back on
+  glDisable(GL_BLEND); // the next target's bind() turns it back on
   shader->use();
   m_shader_specs.at(FlowShaderSpec::tag::Name)->setupUniforms(shader, fl, RenderContext{});
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, prev.tex);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, cur.tex);
-  m_feedback_quad->draw(GL_TRIANGLES);
+  m_quad->draw(GL_TRIANGLES);
   glActiveTexture(GL_TEXTURE0);
   m_field_valid = true;
   m_field_time = m_scene_time;
@@ -633,7 +977,6 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[MotionShaderSpec::tag::Name] = std::make_unique<MotionShaderSpec>();
   m_shader_specs[CvMaskShaderSpec::tag::Name] = std::make_unique<CvMaskShaderSpec>();
   m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
-  m_shader_specs[CompositeShaderSpec::tag::Name] = std::make_unique<CompositeShaderSpec>();
 }
 
 bool cvglScene::loadShaders(const std::string &shader_dir_path)
@@ -668,6 +1011,10 @@ void cvglScene::registerDrawable(const DrawableConfig &config)
   d.is_static = config.is_static;
   d.draw_order = config.draw_order;
   d.shader_name = config.shader;
+  {
+    std::lock_guard<std::mutex> lock(m_names_lock);
+    m_names.to[config.name] = "screen";
+  }
 
   const auto spec = m_shader_specs.find(config.shader);
   if (spec == m_shader_specs.end())
@@ -738,25 +1085,7 @@ void cvglScene::setCvTextures(const CvTexMap &textures)
 
 std::set<std::string> cvglScene::wantedCvTextures() const
 {
-  std::set<std::string> wanted;
-  const Names nm = names();
-  // Needed CV masks, with the loop on.
-  const auto loop = m_drawables.find(object::Feedback);
-  if (loop != m_drawables.end() && loop->second.enabled)
-  {
-    const std::vector<bool> needed = neededMasks(nm);
-    for (size_t i = 0; i < m_masks.size(); ++i)
-      if (needed[i] && m_masks[i].shader == CvMaskShaderSpec::tag::Name)
-        wanted.insert(m_masks[i].name.substr(3));
-  }
-  for (int k = 0; k < kConsumers; ++k)
-  {
-    const std::string &n = nm.consumer(k);
-    if (consumerDrawable(k).enabled && n.compare(0, 3, "cv_") == 0 &&
-        m_cv_textures.count(n.substr(3)))
-      wanted.insert(n.substr(3));
-  }
-  return wanted;
+  return plan(names()).cv_textures;
 }
 
 void cvglScene::setCameraCount(int n)
@@ -814,15 +1143,7 @@ void cvglScene::setCameraFrame(int id, const cv::Mat &frame)
 
 std::set<int> cvglScene::wantedCameras() const
 {
-  std::set<int> wanted;
-  const Names nm = names();
-  for (int k = 0; k < kConsumers; ++k)
-  {
-    const int n = cameraIndex(nm.consumer(k));
-    if (consumerDrawable(k).enabled && n >= 0 && n < int(m_camera_slots.size()))
-      wanted.insert(n);
-  }
-  return wanted;
+  return plan(names()).cameras;
 }
 
 Drawable &cvglScene::consumerDrawable(int k)
@@ -844,17 +1165,60 @@ std::string cvglScene::consumerAddress(int k)
   return k == 4 ? "/contour/tex" : "/hull/filled/tex";
 }
 
+std::vector<std::string> cvglScene::targetChoices() const
+{
+  std::vector<std::string> out{""};
+  std::vector<std::pair<std::string, std::string>> unused;
+  for (const ChainEntry &e : parseChain(names().chain, unused))
+    if (e.kind == EntryKind::Target)
+      out.push_back(e.name);
+  return out;
+}
+
+std::vector<std::string> cvglScene::texChoices() const
+{
+  std::vector<std::string> out{""};
+  for (const auto &n : m_cv_tex_names)
+    out.push_back("cv_" + n);
+  for (const auto &m : m_masks)
+    if (m.shader != CvMaskShaderSpec::tag::Name)
+      out.push_back(m.name);
+  out.push_back(FeedbackShaderSpec::tag::Name);
+  const std::vector<std::string> targets = targetChoices();
+  out.insert(out.end(), targets.begin() + 1, targets.end());
+  out.push_back("camera");
+  for (size_t n = 0; n < m_camera_slots.size(); ++n)
+    out.push_back("camera_" + std::to_string(n));
+  return out;
+}
+
 cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::string &address,
-                                        const Names &names, int pass, bool warn)
+                                        const Plan &plan, int position, const std::string &reader,
+                                        bool drawable)
 {
   TexRef r;
-  auto warnOnce = [&](const std::string &key, const std::string &message)
+  const Lookup l = texLookup(name, position, plan.chain);
+  auto maskRef = [&](const MaskProducer *m)
   {
-    if (warn && m_mask_warned.insert(key).second)
-      std::cerr << "\033[1;33m[cvglScene] " << address << ": " << message << "\033[0m" << std::endl;
+    if (m && m->made && m->target)
+    {
+      r.channels = 2;
+      r.space = 1;
+      r.id = m->target->getTexID();
+    }
   };
-
-  if (name.compare(0, 3, "cv_") == 0 && m_cv_textures.count(name.substr(3)))
+  auto screenRef = [&](GLuint id)
+  {
+    r.channels = 3;
+    r.space = 1;
+    r.premultiplied = true;
+    r.id = id;
+  };
+  switch (l.kind)
+  {
+  case Lookup::None:
+    break;
+  case Lookup::CvTex:
   {
     const CvTexSlot &slot = m_cv_textures.at(name.substr(3));
     if (slot.texture && slot.channels > 0)
@@ -862,75 +1226,104 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
       r.channels = slot.channels;
       r.id = slot.texture->getTexID();
     }
-    return r;
+    break;
   }
-  if (const int i = maskIndex(name); i >= 0 && m_masks[i].shader != CvMaskShaderSpec::tag::Name)
+  case Lookup::Camera:
   {
-    if (pass == 1 && readsInput(i, names))
+    const CameraSlot &cam = l.index < 0 ? m_display_slot : m_camera_slots[l.index];
+    if (cam.texture && cam.channels > 0)
     {
-      warnOnce(address + " " + name + " input",
-               "'" + name +
-                   "' reads the loop's input, which this drawable draws into; drawing "
-                   "nothing there");
-      return r;
+      r.channels = cam.channels;
+      r.id = cam.texture->getTexID();
     }
-    if (m_masks[i].made && m_masks[i].target)
-    {
-      r.channels = 2;
-      r.space = 1;
-      r.id = m_masks[i].target->getTexID();
-    }
-    return r;
+    break;
   }
-  const CameraSlot *cam = nullptr;
-  if (name == "camera")
-    cam = &m_display_slot;
-  else if (const int n = cameraIndex(name); n >= 0 && n < int(m_camera_slots.size()))
-    cam = &m_camera_slots[n];
-  if (cam)
+  case Lookup::Mask:
+    maskRef(&m_masks[l.index]);
+    break;
+  case Lookup::Entry:
   {
-    if (cam->texture && cam->channels > 0)
+    const ChainEntry &e = plan.chain[l.index];
+    if (e.kind == EntryKind::Target)
     {
-      r.channels = cam->channels;
-      r.id = cam->texture->getTexID();
+      const auto it = m_targets.find(e.name);
+      if (it != m_targets.end() && it->second.made && it->second.fb)
+        screenRef(it->second.fb->getTexID());
     }
-    return r;
+    else if (e.kind == EntryKind::Feedback)
+    {
+      if (m_loop_made)
+        screenRef(m_loop[m_loop_n]->getTexID());
+    }
+    else
+      maskRef(findMask(e.name));
+    break;
   }
-
-  std::string known;
-  auto add = [&](const std::string &n) { known += (known.empty() ? "" : ", ") + n; };
-  for (const auto &t : m_cv_tex_names)
-    add("cv_" + t);
-  for (const auto &m : m_masks)
-    if (m.shader != CvMaskShaderSpec::tag::Name)
-      add(m.name);
-  add("camera");
-  for (size_t n = 0; n < m_camera_slots.size(); ++n)
-    add("camera_" + std::to_string(n));
-  warnOnce(address + " " + name,
-           "no tex named '" + name + "' (known: " + known + "); drawing nothing");
+  case Lookup::Refused:
+    warnOnce(address + " " + name + " " + reader,
+             address + ": '" + name + "' is not made before " + reader +
+                 (drawable ? "; drawing nothing there" : "; no data"));
+    break;
+  case Lookup::NotListed:
+    warnOnce(address + " " + name, address + ": '" + name + "' is not in /chain; " +
+                                       (drawable ? "drawing nothing" : "no data"));
+    break;
+  case Lookup::Unknown:
+  {
+    std::string known;
+    for (const std::string &n : texChoices())
+      if (!n.empty())
+        known += (known.empty() ? "" : ", ") + n;
+    warnOnce(address + " " + name, address + ": no tex named '" + name + "' (known: " + known +
+                                       "); " + (drawable ? "drawing nothing" : "no data"));
+    break;
+  }
+  }
   return r;
 }
 
-void cvglScene::resolveConsumers(const Names &names, int pass)
+void cvglScene::resolveConsumers(const Names &names, const Plan &plan, int position)
 {
+  const std::string reader = plan.chain.empty() || position >= plan.screen()
+                                 ? "the screen"
+                                 : plan.chain[position].name + ", which this drawable draws into";
   for (int k = 0; k < kConsumers; ++k)
   {
     Drawable &d = consumerDrawable(k);
-    if ((pass == 1 && d.feedback == 0) || (pass == 3 && d.feedback == 1))
-      continue; // not drawn in this pass
+    const auto drawn = plan.into.find(&d);
+    if (drawn == plan.into.end() ||
+        std::find(drawn->second.begin(), drawn->second.end(), position) == drawn->second.end())
+      continue; // not drawn into this entry
     const std::string &name = names.consumer(k);
     TexRef r;
     if (name.empty())
       r.channels = k < 4 ? 0 : -1; // a layer draws nothing, a fill its solid colour
     else
-      r = resolveTex(name, consumerAddress(k), names, pass, d.enabled);
+      r = resolveTex(name, consumerAddress(k), plan, position, reader, true);
     auto *a = static_cast<FillShaderSpec::Attributes *>(d.attributes.get());
     a->channels = r.channels;
     a->space = r.space;
-    a->screen_size = m_screen_size;
+    a->premultiplied = r.premultiplied;
+    a->screen_size = glm::vec2(glm::max(m_screen_size, glm::ivec2(1)));
+    // A layer showing a screen-space tex covers the window; a camera-space one is placed.
+    a->full_window = k < 4 && r.channels > 0 && r.space == 1;
     // Every sampler the program declares needs a complete texture, used or not.
     d.external_texture = r.channels > 0 ? r.id : m_absent_mask->getTexID();
+
+    // The layer mask crops a layer's alpha; a fill has none.
+    a->mask_channels = -1;
+    a->mask_texture = m_absent_mask->getTexID();
+    if (k < 4 && !names.layer_mask[k].empty())
+    {
+      const TexRef m = resolveTex(names.layer_mask[k], "/layer/" + std::to_string(k + 1) + "/mask",
+                                  plan, position, reader, true);
+      // No data hides, and so does a camera-space mask that cannot be placed.
+      a->mask_channels = (m.channels > 0 && !(m.space == 0 && !m_mapped)) ? m.channels : 0;
+      a->mask_space = m.space;
+      a->screen_to_cam = m_screen_to_cam;
+      if (a->mask_channels > 0)
+        a->mask_texture = m.id;
+    }
   }
 }
 
@@ -1058,25 +1451,23 @@ std::vector<Parameter> cvglScene::getParameters()
         },
         -1000.0f, 1000.0f));
 
-    // Whether it goes through the feedback loop. The loop's own drawable is not routed into itself.
-    if (obj_name != object::Feedback)
-    {
-      final_params.push_back(param::Int(
-          "/" + prefix + "/feedback",
-          "Route " + prefix + " while the loop is on: 0 screen, 1 loop, 2 both (screen under the loop).",
-          [this, name = obj_name]()
-          {
-            auto it = m_drawables.find(name);
-            return it == m_drawables.end() ? 0 : it->second.feedback;
-          },
-          [this, name = obj_name](int v)
-          {
-            auto it = m_drawables.find(name);
-            if (it != m_drawables.end())
-              it->second.feedback = std::clamp(v, 0, 2);
-          },
-          0.0f, 2.0f));
-    }
+    // Where it is drawn: "screen" and/or the targets /chain lists, separated by spaces; "" draws
+    // it nowhere.
+    final_params.push_back(param::String(
+        "/" + prefix + "/to",
+        "Where " + prefix +
+            " is drawn: screen and/or targets listed in /chain, separated by spaces "
+            "(\"\" = nowhere).",
+        [this, name = obj_name]()
+        {
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          return m_names.to[name];
+        },
+        [this, name = obj_name](const std::string &v)
+        {
+          std::lock_guard<std::mutex> lock(m_names_lock);
+          m_names.to[name] = v;
+        }));
 
     // The shader spec binds its parameters to this drawable's attribute block.
     if (m_shader_specs.count(drawable.shader_name))
@@ -1115,6 +1506,21 @@ std::vector<Parameter> cvglScene::getParameters()
       final_params.push_back(std::move(p));
     }
   }
+  final_params.push_back(param::String(
+      "/chain",
+      "The targets and operations in run order, separated by spaces: targets are free names "
+      "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine and feedback (listing feedback "
+      "switches the loop on). The screen is implicit and last.",
+      [this]()
+      {
+        std::lock_guard<std::mutex> lock(m_names_lock);
+        return m_names.chain;
+      },
+      [this](const std::string &v)
+      {
+        std::lock_guard<std::mutex> lock(m_names_lock);
+        m_names.chain = v;
+      }));
   // Which mask scales each gain, by name; "" = none. The getter returns the name as set.
   std::vector<std::string> mask_choices{""};
   for (const auto &m : m_masks)
@@ -1128,8 +1534,11 @@ std::vector<Parameter> cvglScene::getParameters()
     input_choices.push_back(m.name);
   }
   using Field = std::function<std::string &(Names &)>;
+  using Choices = std::function<std::vector<std::string>()>;
+  auto fixed = [](std::vector<std::string> v) -> Choices
+  { return [v = std::move(v)]() { return v; }; };
   auto nameParam = [this](const char *address, const std::string &description,
-                          const std::vector<std::string> &choices, Field field)
+                          const Choices &choices, Field field)
   {
     return param::Choice(
         address, description, choices,
@@ -1144,27 +1553,27 @@ std::vector<Parameter> cvglScene::getParameters()
           field(m_names) = v;
         });
   };
-  final_params.push_back(nameParam("/feedback/pregain/mask",
-                                   "Name of the mask on pregain (\"\" = none).", mask_choices,
-                                   [](Names &n) -> std::string & { return n.pregain; }));
+  final_params.push_back(
+      nameParam("/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).",
+                fixed(mask_choices), [](Names &n) -> std::string & { return n.pregain; }));
   final_params.push_back(nameParam("/feedback/fb/mask", "Name of the mask on fb (\"\" = none).",
-                                   mask_choices, [](Names &n) -> std::string & { return n.fb; }));
+                                   fixed(mask_choices),
+                                   [](Names &n) -> std::string & { return n.fb; }));
   final_params.push_back(
       nameParam("/mask_combine/a", "Name of mask_combine's first mask (\"\" = none).",
-                input_choices, [](Names &n) -> std::string & { return n.combine_a; }));
+                fixed(input_choices), [](Names &n) -> std::string & { return n.combine_a; }));
   final_params.push_back(
       nameParam("/mask_combine/b", "Name of mask_combine's second mask (\"\" = none).",
-                input_choices, [](Names &n) -> std::string & { return n.combine_b; }));
-  // The tex a layer or fill names: a CV tex, a GL mask or a camera frame.
-  std::vector<std::string> tex_choices{""};
-  for (const auto &n : m_cv_tex_names)
-    tex_choices.push_back("cv_" + n);
-  for (const auto &m : m_masks)
-    if (m.shader != CvMaskShaderSpec::tag::Name)
-      tex_choices.push_back(m.name);
-  tex_choices.push_back("camera");
-  for (size_t n = 0; n < m_camera_slots.size(); ++n)
-    tex_choices.push_back("camera_" + std::to_string(n));
+                fixed(input_choices), [](Names &n) -> std::string & { return n.combine_b; }));
+  final_params.push_back(nameParam(
+      "/feedback/in",
+      "The target the loop takes in (\"\" = nothing: the loop holds only its trails).", [this]()
+      { return targetChoices(); }, [](Names &n) -> std::string & { return n.feedback_in; }));
+  final_params.push_back(nameParam(
+      "/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",
+      [this]() { return texChoices(); }, [](Names &n) -> std::string & { return n.lumakey_in; }));
+  // The tex a layer or fill names: a CV tex, a GL mask, the loop, a target or a camera frame.
+  const Choices tex_choices = [this]() { return texChoices(); };
   for (int k = 0; k < kConsumers; ++k)
   {
     const std::string what =
@@ -1173,8 +1582,9 @@ std::vector<Parameter> cvglScene::getParameters()
     final_params.push_back(param::Choice(
         consumerAddress(k),
         "Name of the tex " + what +
-            " (cv_<name>: a CV tex; a mask; camera: the analysed frame; camera_<n>: camera n's "
-            "newest frame; \"\" = none for a layer, its colour for a fill).",
+            " (cv_<name>: a CV tex; a mask; feedback: the loop; a target listed in /chain; camera: "
+            "the analysed frame; camera_<n>: camera n's newest frame; \"\" = none for a layer, its "
+            "colour for a fill).",
         tex_choices,
         [this, k]()
         {
@@ -1186,6 +1596,32 @@ std::vector<Parameter> cvglScene::getParameters()
           std::lock_guard<std::mutex> lock(m_names_lock);
           m_names.consumer(k) = v;
         }));
+    if (k < 4)
+    {
+      // A crop: the layer's alpha is multiplied by what the named tex would show as alpha.
+      const std::string layer = "/layer/" + std::to_string(k + 1) + "/mask";
+      final_params.push_back(param::Choice(
+          layer,
+          "Name of the tex that crops layer " + std::to_string(k + 1) +
+              ": its value times its coverage, a colour tex's alpha; no data hides (\"\" = no "
+              "crop).",
+          tex_choices,
+          [this, k]()
+          {
+            std::lock_guard<std::mutex> lock(m_names_lock);
+            return m_names.layer_mask[k];
+          },
+          [this, k](const std::string &v)
+          {
+            std::lock_guard<std::mutex> lock(m_names_lock);
+            m_names.layer_mask[k] = v;
+          }));
+      auto *attrs = static_cast<FillShaderSpec::Attributes *>(
+          m_drawables.at(object::Layer[k]).attributes.get());
+      final_params.push_back(param::Bool(layer + "/invert",
+                                         "The crop as 1 - mask, coverage included (0 = off).",
+                                         attrs->mask_invert));
+    }
   }
   final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));

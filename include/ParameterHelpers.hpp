@@ -127,6 +127,17 @@ inline Parameter Choice(std::string address, std::string description,
                         std::function<void(const std::string &)> set)
 {
   Parameter p = String(std::move(address), std::move(description), std::move(get), std::move(set));
+  if (!choices.empty())
+    p.choices = [choices = std::move(choices)]() { return choices; };
+  return p;
+}
+
+inline Parameter Choice(std::string address, std::string description,
+                        std::function<std::vector<std::string>()> choices,
+                        std::function<std::string()> get,
+                        std::function<void(const std::string &)> set)
+{
+  Parameter p = String(std::move(address), std::move(description), std::move(get), std::move(set));
   p.choices = std::move(choices);
   return p;
 }

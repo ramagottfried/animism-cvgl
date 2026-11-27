@@ -733,7 +733,7 @@ void cvgl_lua_MainProcess::draw()
     m_last_draw_time = now;
 
     m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight(),
-                    context.feedbackTargets(), dt);
+                    context.framebufferSize(), dt);
   }
 
   m_gui.beginFrame();

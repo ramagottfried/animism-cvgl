@@ -26,9 +26,6 @@ struct Drawable {
     int draw_order = 0;
     std::string shader_name;
     std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
-    // Where it is drawn while the loop is active: 0 the screen, 1 the loop's layer, 2 both (into
-    // the loop and on the screen under it, where the loop is transparent).
-    int feedback = 0;
     GLuint external_texture = 0; // when non-zero, bound instead of `texture` (an FBO's, which
                                  // ping-pongs; a fill's tex)
 

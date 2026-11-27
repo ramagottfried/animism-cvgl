@@ -57,9 +57,6 @@ cvglContext::cvglContext()
 
 cvglContext::~cvglContext()
 {
-    // GL objects go before the context does.
-    m_feedback.reset();
-
     if( m_shaderProgram )
         glDeleteProgram(m_shaderProgram);
     

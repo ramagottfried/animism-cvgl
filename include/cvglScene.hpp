@@ -41,21 +41,23 @@ public:
     static constexpr const char *LuaBezier = "lua_bezier";
     static constexpr const char *DefectLines = "defect_lines";
     static constexpr const char *DefectDots = "defect_dots";
-    static constexpr const char *Feedback = "feedback";
   };
 
   cvglScene() = default;
 
   bool init(const std::string &shader_dir_path);
 
-  // The caller has bound and cleared the default framebuffer. With the Feedback drawable enabled
-  // and targets non-null the frame is drawn in three passes (input, feedback, screen); otherwise
-  // straight to the screen and no target is touched. dt is the seconds since the last render.
+  // The caller has bound and cleared the default framebuffer. /chain lists the targets and
+  // operations in run order; each drawable is drawn into the targets /<prefix>/to names, and the
+  // screen comes last. screen_size is the window's framebuffer in pixels, (0, 0) when there is
+  // none: with it the targets and the passes are left alone and the drawables routed to the screen
+  // draw into the bound framebuffer. dt is the seconds since the last render.
   void render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
-              cvglFeedbackTargets *targets, float dt);
+              glm::ivec2 screen_size, float dt);
 
-  // The texture the screen pass last read (fb[n]); 0 until the loop has run.
-  GLuint feedbackTexture() const;
+  // The GL texture holding the named tex as of the last render (a target, feedback or a mask:
+  // RGBA16F premultiplied, RGBA32F premultiplied, RG8); 0 when it has none (not made then).
+  GLuint getTexture(const std::string &name) const;
 
   // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as
   // setDisplayFrame takes). Feeds the flow pass when flowWanted(), otherwise makes flow forget its
@@ -64,10 +66,6 @@ public:
 
   // The flow field texture (RG16F, camera texcoords per second); 0 until flow has allocated it.
   GLuint flowFieldTexture() const;
-
-  // The named mask's target (RG8: R value, G coverage); 0 for an unknown name or before its pass
-  // has first run.
-  GLuint maskTexture(const std::string &name) const;
 
   std::vector<Parameter> getParameters() override;
 
@@ -85,8 +83,7 @@ public:
   // The latest set (GL thread): uploads each tex once, however many layers name it, and marks every
   // known name the set lacks as absent.
   void setCvTextures(const CvTexMap &textures);
-  // The known tex names (no "cv_") that enabled layers and fills name, plus, with the loop
-  // enabled, each CV mask that is needed.
+  // The known tex names (no "cv_") that a drawable or stage that runs names (see Plan).
   std::set<std::string> wantedCvTextures() const;
 
   // --- Camera textures ---
@@ -98,7 +95,7 @@ public:
   // leaves the tex with no data.
   void setDisplayFrame(const cv::Mat &frame);
   void setCameraFrame(int id, const cv::Mat &frame);
-  // The camera ids that enabled layers and fills name as camera_<n>.
+  // The camera ids that a drawable or stage that runs names as camera_<n>.
   std::set<int> wantedCameras() const;
 
   // --- High-Level Updaters ---
@@ -139,10 +136,10 @@ private:
 
   cvglContourGeometryExtractor m_geometry_extractor;
 
-  // The loop's accumulate pass: its attributes (the /feedback/ parameters) and a fullscreen quad.
+  // The loop (the feedback stage): its attributes (the /feedback/ parameters) and a fullscreen quad
+  // that every full-target pass draws.
   std::unique_ptr<ShaderSpec::Attributes> m_feedback_attrs;
-  std::unique_ptr<cvglStandardObject> m_feedback_quad;
-  bool m_feedback_was_active = false;
+  std::unique_ptr<cvglStandardObject> m_quad;
 
   // GPU flow on camera frames, feeding the loop's displace. The /flow/ parameters live in
   // m_flow_attrs; the targets are made when a frame arrives, sized by it.
@@ -155,13 +152,18 @@ private:
   double m_scene_time = 0.0;   // dt summed on every render call
   void forgetFlow();
   void runFlowPass();
-  // The tex names set on the scene: the mask names, and each drawing consumer's (the four layers,
-  // the contour and the filled hull; consumer(k) takes them as 0-3, 4, 5).
+  // The names and strings set on the scene: the mask names, each drawing consumer's tex (the four
+  // layers, the contour and the filled hull; consumer(k) takes them as 0-3, 4, 5), /chain and each
+  // drawable's /to.
   struct Names
   {
     std::string pregain, fb, combine_a, combine_b;
     std::string layer[4] = {"cv_display", "", "", ""};
     std::string contour, hull_filled;
+    std::string layer_mask[4];
+    std::string chain = "input lumakey mask_combine";
+    std::string feedback_in = "input", lumakey_in = "input";
+    std::map<std::string, std::string> to; // drawable name -> its /to
     std::string &consumer(int k)
     {
       return k < 4 ? layer[k] : (k == 4 ? contour : hull_filled);
@@ -173,62 +175,143 @@ private:
   };
   static constexpr int kConsumers = 6;
 
-  // The loop is on and displace/amt is not 0 or motion is needed (see neededMasks).
+  // One accepted word of /chain.
+  enum class EntryKind
+  {
+    Target,
+    Lumakey,
+    MaskCombine,
+    Feedback
+  };
+  struct ChainEntry
+  {
+    std::string name;
+    EntryKind kind;
+  };
+  // The accepted entries of a /chain string, in order; the refused words' warnings (key, message).
+  static std::vector<ChainEntry>
+  parseChain(const std::string &chain, std::vector<std::pair<std::string, std::string>> &warnings);
+
+  // One frame's work, from the names and the enabled flags (GL thread; nothing caches it). An
+  // entry's position is its index in chain, and the screen's is chain.size().
+  struct Plan
+  {
+    std::vector<ChainEntry> chain;
+    std::vector<bool> runs;    // per entry: it is made this frame
+    std::vector<bool> sources; // per m_masks entry: the source (cv_<name>, motion) is made
+    // Per enabled drawable that draws somewhere: the positions it is drawn into that run (the
+    // screen's always does).
+    std::unordered_map<const Drawable *, std::vector<int>> into;
+    bool flow = false;                 // the flow field is wanted
+    std::set<int> cameras;             // camera_<n> ids a running reader names
+    std::set<std::string> cv_textures; // CV tex names (no "cv_") a running reader names
+    std::vector<std::pair<std::string, std::string>> warnings; // (key, message)
+    int screen() const
+    {
+      return int(chain.size());
+    }
+  };
+  Plan plan(const Names &names) const;
+
+  // What a name refers to, read at a position by earlier-only.
+  struct Lookup
+  {
+    enum Kind
+    {
+      None,      // "" or nothing
+      CvTex,     // a CV tex: cv_<name>
+      Camera,    // index: the camera id, -1 for camera
+      Mask,      // a source mask: index in m_masks
+      Entry,     // a listed entry made before the position: index in the chain
+      Refused,   // a listed entry at or after the position: index in the chain
+      NotListed, // lumakey, mask_combine or feedback, not in /chain
+      Unknown
+    } kind = None;
+    int index = -1;
+  };
+  Lookup texLookup(const std::string &name, int position,
+                   const std::vector<ChainEntry> &chain) const;
+  Lookup maskLookup(const std::string &name, int position,
+                    const std::vector<ChainEntry> &chain) const;
+  int consumerIndex(const Drawable *d) const; // -1 when d is not a consumer
+
+  // The loop is listed and displace/amt is not 0, or motion is needed.
   bool flowWanted() const;
-  bool flowWanted(const Names &names) const;
 
   // A mask producer: its shader, attributes (the /<name>/ parameters) and the RG8 target it draws
-  // into, at the loop input's size. The target is made when the pass first runs.
+  // into, at the screen's size. The target is made when the pass first runs.
   struct MaskProducer
   {
     std::string name;   // the mask name: a producer's own, or cv_<tex name>
     std::string shader; // the shader spec it runs: its own name, or cvmask for a CV entry
     std::unique_ptr<ShaderSpec::Attributes> attrs;
     std::unique_ptr<cvglFramebuffer> target;
-    bool reads_input = false; // reads the loop's input (pass 1's result): made after pass 1
-    bool made = false;        // made this frame (cleared at the start of every render)
+    bool made = false; // made this frame (cleared at the start of every render)
   };
-  // In execution order: a producer reads only the masks before it.
+  // In table order: the cv_<name> masks, lumakey, motion, mask_combine.
   std::vector<MaskProducer> m_masks;
   std::unique_ptr<cvglFramebuffer> m_absent_mask; // 1x1 RG8 holding (1, 0): no data
+  std::unique_ptr<cvglFramebuffer> m_no_colour;   // 1x1 RGBA8 holding (0, 0, 0, 0)
   // The names, written by their parameters on any thread, read on the GL thread, copied once per
-  // use by names(). A name nothing was made for (or, for an input of mask_combine, not earlier in
-  // the table) is warned about once per address and name.
+  // use by names(). Every scene warning is printed once per key (an address and a name).
   mutable std::mutex m_names_lock;
   Names m_names;
-  std::set<std::string> m_mask_warned;
+  std::set<std::string> m_warned;
+  void warnOnce(const std::string &key, const std::string &message);
   Names names() const; // a copy, under the lock
   MaskProducer *findMask(const std::string &name);
   const MaskProducer *findMask(const std::string &name) const;
   int maskIndex(const std::string &name) const; // index in m_masks, -1 if none
-  // Whether producer i reads the loop's input, itself or through a mask_combine input.
-  bool readsInput(int i, const Names &names) const;
-  // Which producers run this frame, by index in m_masks: those named by pregain, fb or an enabled
-  // drawing consumer (not one drawn only into the loop when the producer reads the input), and
-  // those a needed producer reads.
-  std::vector<bool> neededMasks(const Names &names) const;
-  // Runs the needed producers that read the input (or those that do not), in table order.
-  void runMasks(const std::vector<bool> &needed, bool input_readers, const Names &names,
-                cvglFeedbackTargets &targets, bool mapped, bool fresh);
-  void runMaskPass(MaskProducer &mask, const Names &names, cvglFeedbackTargets &targets,
-                   bool mapped, bool fresh);
 
-  // A named tex as a drawing consumer reads it.
+  // A target: an RGBA16F premultiplied framebuffer at the screen's size.
+  struct Target
+  {
+    std::unique_ptr<cvglFramebuffer> fb;
+    bool made = false; // made this frame
+  };
+  std::map<std::string, Target> m_targets;
+  // The loop's buffer pair (RGBA32F, so that v * k still fades at any brightness and decay): one is
+  // written each frame, the other holds last frame's. Made when the loop first runs.
+  std::unique_ptr<cvglFramebuffer> m_loop[2];
+  int m_loop_n = 0;
+  bool m_loop_made = false; // written this frame
+  void syncTargets(const Plan &plan);
+  void runLoopPass(const Names &names, const Plan &plan, int position, float dt, bool fresh);
+  // Runs lumakey or mask_combine (at position) or a source mask (position -1).
+  void runMaskPass(MaskProducer &mask, const Names &names, const Plan &plan, int position,
+                   bool fresh);
+  // The target of the mask a reader names, at its position: 0 for no mask, with a warning (once)
+  // for a name that cannot be read.
+  GLuint resolveMask(const std::string &name, const std::string &address, const Plan &plan,
+                     int position, const std::string &reader);
+
+  // A named tex as a reader at a position reads it.
   struct TexRef
   {
     int channels = 0; // 0 nothing, 1 mono, 2 mask, 3 colour
     int space = 0;    // 0 camera, 1 screen
+    bool premultiplied = false;
     GLuint id = 0;
   };
-  // pass: 0 the inactive draw, 1 the loop's input pass, 3 the screen pass.
-  TexRef resolveTex(const std::string &name, const std::string &address, const Names &names,
-                    int pass, bool warn);
-  // Sets each consumer drawn in this pass: its attributes and external_texture.
-  void resolveConsumers(const Names &names, int pass);
+  // reader: what the name is read from ("input, which this drawable draws into", "lumakey"),
+  // drawable: whether that is a drawable (for the wording of the warning).
+  TexRef resolveTex(const std::string &name, const std::string &address, const Plan &plan,
+                    int position, const std::string &reader, bool drawable);
+  // Sets each consumer drawn into the entry at position: its attributes and external_texture.
+  void resolveConsumers(const Names &names, const Plan &plan, int position);
   Drawable &consumerDrawable(int k);
   const Drawable &consumerDrawable(int k) const;
   static std::string consumerAddress(int k);
-  glm::vec2 m_screen_size{1.0f, 1.0f}; // the bound framebuffer's size, for screen-space fills
+  // The tex names a reader may name, in order: "", cv_<name>, the GL masks, feedback, the targets
+  // /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
+  std::vector<std::string> texChoices() const;
+  std::vector<std::string> targetChoices() const;
+  glm::ivec2 m_screen_size{0, 0}; // the last non-zero size render was given
+  // Screen texcoords -> the Frame quad's texcoords and camera-space velocity -> screen-space, from
+  // the transform; m_mapped when the transform can be inverted.
+  glm::mat3 m_screen_to_cam{1.0f};
+  glm::mat2 m_vel_to_screen{1.0f};
+  bool m_mapped = false;
 
   // CV textures: the known names, a scene-owned texture for each and the channel count of its
   // latest upload (0 = absent from the latest set).

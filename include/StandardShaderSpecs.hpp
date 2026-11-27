@@ -302,7 +302,13 @@ public:
       inline static constexpr const char *Invert = "fill_invert";
       inline static constexpr const char *Channels = "fill_channels";
       inline static constexpr const char *Space = "fill_space";
+      inline static constexpr const char *Premultiplied = "fill_premultiplied";
       inline static constexpr const char *ScreenSize = "fill_screen_size";
+      inline static constexpr const char *MaskTex = "mask_tex";
+      inline static constexpr const char *MaskChannels = "mask_channels";
+      inline static constexpr const char *MaskSpace = "mask_space";
+      inline static constexpr const char *MaskInvert = "mask_invert";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
     };
   };
 
@@ -318,7 +324,17 @@ public:
     // nothing), 1 mono, 2 mask (R value, G coverage), 3 colour.
     int channels{0};
     int space{0}; // 0 camera (the mesh's texcoords), 1 screen; set by the scene
+    bool premultiplied{false};         // the colour tex holds premultiplied alpha; set by the scene
     glm::vec2 screen_size{1.0f, 1.0f}; // the bound framebuffer's size; set by the scene
+    bool full_window{
+        false}; // draw with an identity transform, covering the window; set by the scene
+    // The layer mask, set by the scene per pass: -1 no mask (a fill always), 0 no data, 1 mono,
+    // 2 mask, 3 colour; mask_texture is on unit 1 (0: nothing to read).
+    int mask_channels{-1};
+    int mask_space{0};
+    GLuint mask_texture{0};
+    float mask_invert{0.0f}; // the mask as 1 - m (the parameter, layers only)
+    glm::mat3 screen_to_cam{1.0f};
   };
 
   const char *getName() const override
@@ -347,7 +363,20 @@ public:
       shader->setFloat(tag::uniform::Invert, attrs->invert);
       shader->setInt(tag::uniform::Channels, attrs->channels);
       shader->setInt(tag::uniform::Space, attrs->space);
+      shader->setInt(tag::uniform::Premultiplied, attrs->premultiplied ? 1 : 0);
       shader->setVec2(tag::uniform::ScreenSize, attrs->screen_size);
+      shader->setInt(tag::uniform::MaskTex, 1);
+      shader->setInt(tag::uniform::MaskChannels, attrs->mask_channels);
+      shader->setInt(tag::uniform::MaskSpace, attrs->mask_space);
+      shader->setFloat(tag::uniform::MaskInvert, attrs->mask_invert);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      // The renderer set the transform before this; a screen-space tex covers the window instead.
+      if (attrs->full_window)
+        shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      // Every sampler needs a complete texture, so a mask with nothing to read gets a stand-in.
+      glActiveTexture(GL_TEXTURE1);
+      glBindTexture(GL_TEXTURE_2D, attrs->mask_texture);
+      glActiveTexture(GL_TEXTURE0);
     }
   }
 
@@ -481,8 +510,9 @@ public:
   }
 };
 
-// --- Definition for the "lumakey" shader (mask producer: keys the loop's layer on luma) ---
-// Drawn by the scene itself into the mask target. Its parameters live under /lumakey/.
+// --- Definition for the "lumakey" shader (mask producer: keys a tex on luma) ---
+// Drawn by the scene itself into the mask target. Its parameters live under /lumakey/; the tex
+// it keys (/lumakey/in) is the scene's.
 class LumakeyShaderSpec : public ShaderSpec
 {
 public:
@@ -491,8 +521,12 @@ public:
     inline static constexpr const char *Name = "lumakey";
     struct uniform
     {
-      inline static constexpr const char *Layer = "layer_tex";
-      inline static constexpr const char *Target = "target";
+      inline static constexpr const char *In = "in_tex";
+      inline static constexpr const char *InChannels = "in_channels";
+      inline static constexpr const char *InSpace = "in_space";
+      inline static constexpr const char *InPremultiplied = "in_premultiplied";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *Luma = "luma";
       inline static constexpr const char *Tol = "tol";
       inline static constexpr const char *Fade = "fade";
       inline static constexpr const char *Amount = "amount"; // /lumakey/mix; mix is a GLSL builtin
@@ -501,10 +535,15 @@ public:
 
   struct Attributes : public ShaderSpec::Attributes
   {
-    float target = 0.0f; // the luma keyed out
-    float tol = 0.1f;    // luma distance from target that is fully keyed (value 0)
-    float fade = 0.1f;   // luma range over which the value rises to 1; 0 = a hard edge
-    float mix = 1.0f;    // 0 = value 1 everywhere
+    float luma = 0.0f; // the luma keyed out
+    float tol = 0.1f;  // luma distance from luma that is fully keyed (value 0)
+    float fade = 0.1f; // luma range over which the value rises to 1; 0 = a hard edge
+    float mix = 1.0f;  // 0 = value 1 everywhere
+    // Written by the scene each pass, not parameters: the input tex as resolved.
+    int in_channels = 3;      // 1 mono, 2 mask, 3 colour
+    int in_space = 1;         // 0 camera, 1 screen
+    int in_premultiplied = 0; // colour only
+    glm::mat3 screen_to_cam = glm::mat3(1.0f);
   };
 
   const char *getName() const override
@@ -529,8 +568,12 @@ public:
     if (auto *attrs = static_cast<Attributes *>(attributes))
     {
       shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
-      shader->setInt(tag::uniform::Layer, 0);
-      shader->setFloat(tag::uniform::Target, attrs->target);
+      shader->setInt(tag::uniform::In, 0);
+      shader->setInt(tag::uniform::InChannels, attrs->in_channels);
+      shader->setInt(tag::uniform::InSpace, attrs->in_space);
+      shader->setInt(tag::uniform::InPremultiplied, attrs->in_premultiplied);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setFloat(tag::uniform::Luma, attrs->luma);
       shader->setFloat(tag::uniform::Tol, attrs->tol);
       shader->setFloat(tag::uniform::Fade, attrs->fade);
       shader->setFloat(tag::uniform::Amount, attrs->mix);
@@ -541,8 +584,8 @@ public:
   {
     auto &a = static_cast<Attributes &>(attributes);
     return {
-        param::Float("target", "The luma keyed out.", a.target, 0.0f, 1.0f),
-        param::Float("tol", "Luma distance from target that is fully keyed (value 0).", a.tol, 0.0f,
+        param::Float("luma", "The luma keyed out.", a.luma, 0.0f, 1.0f),
+        param::Float("tol", "Luma distance from luma that is fully keyed (value 0).", a.tol, 0.0f,
                      1.0f),
         param::Float("fade", "Luma range over which the value rises to 1 (0 = a hard edge).",
                      a.fade, 0.0f, 1.0f),
@@ -842,47 +885,5 @@ public:
         param::Int("height", "Rows the camera frame is resized to for flow (never upscaled).",
                    a.height, 32, 2160),
     };
-  }
-};
-
-// --- Definition for the "composite" shader (the loop buffer on screen) ---
-class CompositeShaderSpec : public ShaderSpec
-{
-public:
-  struct tag
-  {
-    inline static constexpr const char *Name = "composite";
-    struct uniform
-    {
-      inline static constexpr const char *Texture = "framebuffer_tex";
-    };
-  };
-
-  struct Attributes : public ShaderSpec::Attributes
-  {
-  };
-
-  const char *getName() const override
-  {
-    return tag::Name;
-  }
-
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("composite.fs"), true);
-  }
-
-  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
-  {
-    return std::make_unique<Attributes>();
-  }
-
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes * /*attributes*/,
-                     const RenderContext & /*context*/) const override
-  {
-    // What was drawn into the loop already has the aspect transform; do not apply it twice.
-    shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
-    shader->setInt(tag::uniform::Texture, 0);
   }
 };

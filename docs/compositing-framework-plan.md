@@ -337,7 +337,8 @@ Each step is usable on its own.
 - **G3.** Named targets plus `mix`; drawables are routed by target name, replacing the on/off flag.
   Shapes rendered into a tex are these targets. Targets and operations in one ordered list,
   `/chain`; drawables routed by `/<prefix>/to`; the loop a stage shown by a layer. Agreed
-  2026-11-26: see G3 (in discussion), item 10. Specified 2026-11-26: see the G3 spec.
+  2026-11-26: see G3 (in discussion), item 10. Specified 2026-11-26: see the G3 spec. Built
+  2026-11-27 (G3 as built).
 - **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
@@ -2499,9 +2500,12 @@ item 10, so a dissolve between cameras of different aspect stretches one; "Sever
 
 ## G3 spec
 
+Status: **built 2026-11-27**; see G3 as built, at the end of this spec.
+
 From G3 (in discussion): items 1-6, 8, 9 and the dropdowns, as agreed 2026-11-26. Item 7 is G3-mix.
 Points raised while writing it are under "Raised while writing": A, B and C, all agreed 2026-11-26
-(A on condition that a layer can still be cropped, which C provides).
+(A on condition that a layer can still be cropped, which C provides). The design audit before
+building added D-G ("Raised in the audit", agreed 2026-11-27).
 
 ### What it does
 
@@ -2561,8 +2565,9 @@ A string of words separated by whitespace. Each word, in order:
   separated by whitespace; each is `screen` or a target `/chain` lists. A list fans out: the
   drawable is drawn into each, at its `/<prefix>/order` within each. The order of the words and
   repeats do not matter.
-- Any other word is a dangling connection: it warns once (`/contour/to: 'shapes' is not a target in
-  /chain; not drawn there`), and the drawable is not drawn there.
+- Any other word is a dangling connection: the drawable is not drawn there, and while it is enabled
+  it warns once (`/contour/to: 'shapes' is not a target in /chain; not drawn there`). A disabled
+  drawable does not warn until it is enabled, when the word first has an effect (G).
 - `""` means drawn nowhere, silently.
 - Migration: `feedback` 0 -> `"screen"`, 1 -> `"input"`, 2 -> `"input screen"`. `/<prefix>/feedback`
   and `Drawable::feedback` are deleted, with no shim.
@@ -2618,27 +2623,30 @@ readers are all marked before the pass reaches it.
 ### Render order (`cvglScene::render`)
 
 1. Sort the drawables if needed, `m_scene_time += dt`, `nm = names()`, `P = plan(nm)`, print new
-   warnings. Clear `made` on the masks, the targets and `feedback`.
-2. Size: `render`'s `screen_size` (below). Before a non-zero size has been seen, steps 3-6 are
-   skipped and the drawables routed to `screen` draw into the bound framebuffer. On a size change,
-   the targets and the loop pair are remade, the pair cleared, and `m_field_valid = false`. A zero
-   size keeps the targets as they are. `m_screen_size` is set every frame (it was set only with the
-   loop on).
+   warnings. Clear `made` on the masks, the targets and `feedback`. `screen_to_cam`,
+   `vel_to_screen` and `mapped` are computed from `transform` as now, but every frame and before
+   the size check (they depend only on `transform`, and a layer mask on the screen reads
+   `screen_to_cam`), into scene members (`m_screen_to_cam`, `m_vel_to_screen`, `m_mapped`) that the
+   loop, `motion`, `cvmask`, `lumakey` and the layer masks read.
+2. Size: `render`'s `screen_size` (below). While it is zero (none seen yet, or the window
+   minimised), steps 3-6 are skipped: flow is forgotten, the targets and the loop pair are kept as
+   they are, and `m_screen_size` keeps the last non-zero size; the drawables routed to `screen` draw
+   into the bound framebuffer (E). A size change is measured against the last non-zero size, so a
+   window restored at another size remakes them: on a size change, the targets and the loop pair are
+   remade, the pair cleared, and `m_field_valid = false`. `m_screen_size` is set every frame the
+   size is non-zero (it was set only with the loop on).
 3. Sync: make each listed target that does not exist yet; free each target that is no longer
    listed, and free the loop pair when `feedback` is no longer listed.
-4. `screen_to_cam`, `vel_to_screen` and `mapped` are computed from `transform` as now, but every
-   frame, into scene members (`m_screen_to_cam`, `m_vel_to_screen`, `m_mapped`) that the loop,
-   `motion`, `cvmask` and `lumakey` read. Flow: `P.flow ? runFlowPass() : forgetFlow()`, and
-   `fresh` as now.
+4. Flow: `P.flow ? runFlowPass() : forgetFlow()`, and `fresh` as now.
 5. Sources: each needed source mask, in table order (`runMaskPass`).
 6. Each entry that runs, in `/chain` order:
    - a target T: clear T; resolve the consumers drawn into T at T's position; draw the drawables
      whose `into` holds T, in draw order (`cvglRenderer::draw`, as pass 1 did);
    - `lumakey`, `mask_combine`: `runMaskPass` (below);
    - `feedback`: the loop pass (below).
-7. `screen`: when an entry ran this frame (so another framebuffer is bound), bind framebuffer 0
-   with the app's blend (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) and a viewport of `screen_size`, as
-   `bindScreen()` did; otherwise leave the caller's binding. Then resolve the consumers drawn into
+7. `screen`: while the size is non-zero, bind framebuffer 0 with the app's blend
+   (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) and a viewport of `screen_size`, as `bindScreen()` did, every
+   frame (D); with a zero size, leave the caller's binding. Then resolve the consumers drawn into
    the screen, at its position, and draw the drawables whose `into` holds it.
 
 This replaces passes 1-3, the inactive draw, `neededMasks`, `readsInput`, `runMasks`' two phases,
@@ -2757,7 +2765,8 @@ flips it, the shape of the loop's masked gains. Layers only (fills are shapes al
 - `""` (the default) is no mask: alpha untouched and `invert` ignored, as the loop's gains with no
   mask. A named tex with no data (unknown, refused, not made this frame) masks everything: the
   layer draws nothing (`invert`: everything), and an unknown or refused name warns once, as for
-  `/layer/N/tex`.
+  `/layer/N/tex`. A camera-space mask while not `mapped` is no data too (`mask_channels` 0), as
+  for `lumakey` (F).
 - `invert` is 1 - m, of the result, so an inverted circle shows everything but the circle (unlike
   `/mask_combine/a/invert`, which flips the value and leaves the coverage).
 - Resolved at the layer's position by earlier-only, like its tex. The plan marks it, so a named
@@ -2917,7 +2926,9 @@ coverage whether it is premultiplied or not, so the mask needs no premultiplied 
       Inside the picture, the key of the camera's luma; in the bars, nothing (no data).
     - `/lumakey/in` set to a mono CV tex, and to a target: keyed by the value, and by the
       un-premultiplied luma.
-    - A layer naming `motion`, with no loop: `getTexture("motion") != 0`.
+    - A layer naming `motion`, with no loop: `getTexture("motion") != 0`. Under the default
+      `/chain` no entry runs, so only the source pass has bound a framebuffer: the frame still
+      reaches the screen (D).
 13. **Full window** (A): a half-width transform, and a line into `shapes` that runs past the
     picture's rect (a `lua_shape` from x -0.5 to 1.5). Layer 1 showing `shapes` draws the line
     outside the rect too; showing `camera`, only inside it.
@@ -2938,6 +2949,10 @@ coverage whether it is premultiplied or not, so the mask needs no premultiplied 
       earlier-only (layer 1 `to input`, `/layer/1/mask lumakey`, `/chain "input lumakey
       feedback"`): nothing drawn into `input`, one warning.
     - `/layer/1/mask camera_1`: 1 is in `wantedCameras()`.
+17. **Zero size** (E): test 8's loop with `/feedback/fb 1` after content was held. A render with
+    `screen_size` (0, 0) draws the frame into the bound framebuffer, and `getTexture("feedback")`
+    is 0 (not made this frame). The next render at the window's size shows the held trails (the
+    pair was kept, not remade).
 
 Manual: `feedback-test.lua` as migrated (the trails as before G3, the loop shown through layer 4);
 switching the loop live by rewriting `/chain`; item 1's example (`/chain "shapes input lumakey
@@ -3008,6 +3023,72 @@ feedback"`, `/contour/to shapes`, `/lumakey/in shapes`); resizing the window wit
   the picture's rect alone, with shape crops left to G3-mix; no crop until G3-mix.
 - **The screen class. Agreed (2026-11-26): `cvglFeedbackTargets` is deleted** (The screen). Not
   taken: keeping it slimmed to a size and a bind, as `cvglScreenTarget`.
+
+### Raised in the audit (all agreed 2026-11-27, as recommended)
+
+From the design audit before building, against `cvglScene.cpp` as of 2f2f212.
+- **D. The screen is rebound every frame once a size is known.** As specced, step 7 rebound only
+  when an entry ran, but the flow pass and the source masks run with no entry running (default
+  `/chain`, a layer on the screen showing `motion`), and each binds its own framebuffer and turns
+  blending off (`runFlowPass`, `runMaskPass`): the screen's drawables would have drawn into the
+  motion mask. Every caller (MainProcess, the test harness) binds framebuffer 0 with a
+  full-framebuffer viewport before `render`, so rebinding always changes nothing where nothing else
+  was bound. Not taken: rebinding only when some pass bound another framebuffer (a flag, kept only
+  for a caller drawing into its own framebuffer, which none does).
+- **E. A zero size skips the passes and keeps the targets.** As specced, a zero size after a real
+  one (minimised) would have run the passes with `m_screen_size` (0, 0) against targets still at the
+  old size, dividing every screen-space read by zero. Now a zero size is today's minimised frame
+  (`ready()` false: a plain frame, flow forgotten), with the targets, the pair and `m_screen_size`
+  kept, and a restore at another size remakes them. The matrices move before the size check. Not
+  taken: running the passes at the old size while minimised (the loop keeps advancing unseen).
+- **F. A camera-space layer mask while not `mapped` is no data**, so the layer hides, as `lumakey`
+  and the CV masks treat camera space then. Not taken: no mask (alpha untouched), which C's "no
+  data hides" contradicts.
+- **G. A dangling `/to` word warns only while the drawable is enabled**, as G2-tex and the plan
+  warn only for readers that run; a disabled drawable's word has no effect until it is enabled, and
+  warns then. Not taken: warning for any drawable.
+- Read, not decided: the tex choices list the operations (`lumakey`, `mask_combine`, `feedback`)
+  whether `/chain` lists them or not, and only the targets follow `/chain`. Test 14's "lists `c`
+  only" is of the targets.
+
+### G3 as built
+
+Built to the spec, 2026-11-27, and audited against it field by field. Where the code says more than
+the spec did, or departs from it:
+- **Warnings the spec gave no words for:** `/chain: 'x' is already listed; ignored`, and likewise
+  `is implicit and last`, `is reserved`, `is not a name ([a-z0-9_]+)`, `is past the limit of 8
+  targets`; `/feedback/in: 'x' is not made before feedback; the loop takes in nothing` for a target
+  listed after the loop. The unread warning names a drawable by its OSC prefix (`layer/1: drawn only
+  into input, which nothing reads`).
+- An earlier-only refusal warns once per address, name **and the entry it is read at**, not once per
+  address and name: a drawable drawn into two targets that both refuse a name warns for each, naming
+  each.
+- `/lumakey/in ""` is no data, silently, as `""` is for every reader.
+- `m_screen_size` is (0, 0) until a size is seen; `fill_screen_size` is it clamped to at least 1,
+  which only guards the division (nothing screen-space has data then).
+- The GUI asks a String parameter's choices on every draw, not only while its dropdown is open: the
+  list is what decides between a dropdown and a text field.
+- **Assertions that changed with the behaviour** (Migration names them):
+  - `test_gl_feedback` 7 (loop off): was "the flagged frame on the screen directly, fb untouched";
+    now the frame routed to `input`, which nothing reads, is not on the screen (alpha 0), and
+    `getTexture("feedback") == 0`, the pair being freed when unlisted (item 3). Test 9 now sets
+    `/frame/to screen` in its setup.
+  - `test_gl_layers` 24: the choices gain `feedback` and `input` after `mask_combine`.
+  - `test_gl_layers` 27: was "loop off: lumakey draws nothing, silently"; now `lumakey` is made with
+    the loop off: layer 2 puts white into `input`, and layer 1 shows red left, black right, with no
+    warning (item 5).
+  - `test_gl_layers` 28, four checks: the refusal reads "is not made before input"; a `mask_combine`
+    of CV masks into `input` is refused under the default order and drawn under `/chain
+    "mask_combine input lumakey feedback"` (item 1); "a `mask_combine` fed by `lumakey` is refused in
+    pass 1" is now `/chain "lumakey mask_combine input feedback"`, where `lumakey` cannot read
+    `input` (no data, one warning) and nothing is drawn.
+  - `test_gl_layers` 29: was "disabled, the lumakey target keeps its old contents"; now
+    `getTexture("lumakey") == 0`, a stateless entry nothing reads being skipped.
+  - Mechanically, a screen read with the loop on shows the loop through a layer at alpha 1, order 1
+    (layer 1 in `test_gl_feedback` and `test_gl_flow`, layer 4 in `test_gl_layers`).
+- Tests 12 and 16 also check a partial key value (0.5, halfway up the fade), added in the audit; with
+  only the values 0 and 1, a crop that thresholded the mask would have passed.
+- The manual check (Tests, last paragraph) is not done yet.
 
 ## To explore later
 
