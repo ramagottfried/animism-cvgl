@@ -63,6 +63,9 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   }
 
   m_shader_paths = appConfig.shader_paths;
+  m_osc_destination_names.clear();
+  for (const auto &[name, dest] : appConfig.osc_destinations)
+    m_osc_destination_names.insert(name);
 
   // The order of these steps matters; each one says what it needs from the ones before it.
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
@@ -337,6 +340,10 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
   return params;
 }
 
+// Incoming OSC namespaces handled outside the parameter registry: SuperColliderManager's ("sc")
+// and handleAnimMessages' ("anim").
+static const char *const kExternalOscNames[] = {"sc", "anim"};
+
 void cvgl_lua_MainProcess::initMainParamHandlers()
 {
   // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
@@ -360,6 +367,17 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     // The tex choices are read by getParameters(), so the names and the camera count go first.
     m_scene->setCvTexNames(m_cv.texNames());
     m_scene->setCameraCount(int(m_camera_providers.size()));
+    // An operation's name is an address prefix: it must not be one another subsystem owns.
+    std::set<std::string> taken(m_osc_destination_names);
+    taken.insert(std::begin(kExternalOscNames), std::end(kExternalOscNames));
+    for (const auto &section : m_params.sections())
+      for (const auto &p : section.params)
+      {
+        const size_t start = p.address.find_first_not_of('/');
+        if (start != std::string::npos)
+          taken.insert(p.address.substr(start, p.address.find('/', start) - start));
+      }
+    m_scene->loadOperations(taken);
     m_params.add("Scene / Shaders", m_scene->getParameters());
   }
 

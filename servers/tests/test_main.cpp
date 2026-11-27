@@ -3395,6 +3395,470 @@ static bool test_gl_ops()
     cvglScene scene;
     report("2 shader-lib loads", scene.init({"shader-lib"}), "init({shader-lib})");
   }
+
+  // --- 3-13: operations, on test_gl_chain's harness. Each test starts on a fresh scene. ---
+  const int W = 128, H = 128;
+  using obj = cvglScene::object;
+  std::unique_ptr<cvglScene> scene;
+  std::vector<Parameter> params;
+  std::string bootLog; // what init and loadOperations printed (the GLSL logs go to stdout)
+  auto num = [](float v)
+  {
+    char b[32];
+    snprintf(b, sizeof b, "%.3g", v);
+    return std::string(b);
+  };
+  auto setParam =
+      [&](const std::string &addr, const std::vector<float> &vals, const std::string &str = "")
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+      {
+        OSCAtomVector av;
+        if (p.type == ParamType::STRING)
+          av.appendValue(str);
+        else
+          for (float v : vals)
+            av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    std::cerr << "no parameter " << addr << std::endl;
+    assert(false);
+  };
+  auto findParam = [&](const std::string &addr) -> const Parameter *
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+        return &p;
+    return nullptr;
+  };
+  auto count = [&](const std::string &prefix)
+  {
+    int n = 0;
+    for (auto &p : params)
+      if (p.address.compare(0, prefix.size(), prefix) == 0)
+        ++n;
+    return n;
+  };
+  auto text = [&](const std::string &addr, const std::string &v) { setParam(addr, {}, v); };
+  auto chain = [&](const std::string &v) { text("/chain", v); };
+  auto colour = [&](const std::string &prefix, float r, float g, float b, float a)
+  { setParam("/" + prefix + "/color", {r, g, b, a}); };
+  auto enable = [&](const char *name, bool on) { scene->setEnabled(name, on); };
+  auto layer =
+      [&](int n, const std::string &tex, const std::string &to, float r, float g, float b, float a)
+  {
+    const std::string p = "layer/" + std::to_string(n);
+    text("/" + p + "/tex", tex);
+    text("/" + p + "/to", to);
+    colour(p, r, g, b, a);
+    enable(obj::Layer[n - 1], true);
+  };
+  auto choicesOf = [&](const std::string &addr)
+  {
+    for (auto &p : params)
+      if (p.address == addr)
+        return p.choices ? p.choices() : std::vector<std::string>{};
+    return std::vector<std::string>{"<missing>"};
+  };
+  auto cap = [&](const std::function<void()> &fn)
+  {
+    std::ostringstream out;
+    auto *old = std::cerr.rdbuf(out.rdbuf());
+    fn();
+    std::cerr.rdbuf(old);
+    return out.str();
+  };
+  auto occurrences = [](const std::string &hay, const std::string &needle)
+  {
+    int n = 0;
+    for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + 1))
+      ++n;
+    return n;
+  };
+  // A fresh scene over the folders; its boot output is kept in bootLog.
+  auto begin = [&](const std::vector<std::string> &folders,
+                   const std::set<std::string> &taken = {})
+  {
+    std::ostringstream err, out;
+    auto *oldErr = std::cerr.rdbuf(err.rdbuf());
+    auto *oldOut = std::cout.rdbuf(out.rdbuf());
+    scene.reset();
+    scene = std::make_unique<cvglScene>();
+    const bool inited = scene->init(folders);
+    if (inited)
+    {
+      scene->setCvTexNames({"display", "mask", "b"}); // after init: it reads the cvmask spec
+      scene->setCameraCount(2);
+      scene->loadOperations(taken);
+    }
+    std::cerr.rdbuf(oldErr);
+    std::cout.rdbuf(oldOut);
+    bootLog = err.str() + out.str();
+    if (!inited)
+    {
+      std::cerr << "FAILED (gl ops): scene.init" << std::endl;
+      ok = false;
+      return;
+    }
+    for (const char *n :
+         {obj::Frame, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
+          obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
+      enable(n, false);
+    scene->setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+    params = scene->getParameters();
+    // The Frame on the left half of the screen, the contour a red bar down the right half.
+    scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 1, -1));
+    scene->uploadAllStatic();
+    scene->updateWithQuad(obj::AutoContour, cv::Rect2f(0, -1, 1, 2));
+    scene->uploadAllDynamic();
+    colour("contour", 1, 0, 0, 1);
+    setParam("/feedback/decay", {0.0f});
+  };
+  const std::vector<std::string> kFolders{"fixtures/shaders", "shader-lib"};
+
+  const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
+  auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
+  {
+    ctx.bindDefaultFramebuffer();
+    ctx.clearColor(0, 0, 0, 0);
+    ctx.updateViewport(true);
+    ctx.clear();
+    scene->render(transform, 1.0f, H, ctx.framebufferSize(), 1.0f / 60);
+    glFinish();
+  };
+  struct Px
+  {
+    float v[4];
+    float operator[](int i) const
+    {
+      return v[i];
+    }
+  };
+  auto read = [&](float fx, float fy)
+  {
+    int w, h;
+    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Px p{{-1, -1, -1, -1}};
+    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
+    return p;
+  };
+  // A tex's texel, by fraction of its width and height; row 0 is the bottom, as glReadPixels. All
+  // -1 when the name has no texture.
+  auto readTex = [&](const std::string &name, float fx, float fy)
+  {
+    Px p{{-1, -1, -1, -1}};
+    const GLuint tex = scene->getTexture(name);
+    if (!tex)
+      return p;
+    glBindTexture(GL_TEXTURE_2D, tex);
+    int w = 0, h = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+    std::vector<float> d(size_t(w) * h * 4);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
+    const size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 4;
+    for (int c = 0; c < 4; ++c)
+      p.v[c] = d[i + c];
+    return p;
+  };
+  auto close = [](float a, float b, float tol = 0.03f) { return std::fabs(a - b) <= tol; };
+  auto same = [&](const Px &a, const Px &b, float tol = 0.01f)
+  { return close(a[0], b[0], tol) && close(a[1], b[1], tol) && close(a[2], b[2], tol) &&
+           close(a[3], b[3], tol); };
+  auto isRgb = [&](const Px &p, float r, float g, float b, float tol = 0.03f)
+  { return close(p[0], r, tol) && close(p[1], g, tol) && close(p[2], b, tol); };
+  auto str = [&](const Px &p)
+  { return num(p[0]) + "," + num(p[1]) + "," + num(p[2]) + "," + num(p[3]); };
+  const float LEFT = 0.25f, RIGHT = 0.75f, MID = 0.5f;
+
+  // 3. copy after a target: a layer showing copy equals a layer showing the target.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("ta copy");
+    text("/frame/to", "ta");
+    text("/copy/inputImage", "ta");
+    layer(1, "copy", "screen", 1, 1, 1, 1);
+    draw();
+    Px cl = read(LEFT, MID), cr = read(RIGHT, MID);
+    text("/layer/1/tex", "ta");
+    draw();
+    Px tl = read(LEFT, MID), tr = read(RIGHT, MID);
+    report("3 copy equals its target", isRgb(cl, 1, 1, 1) && isRgb(cr, 0, 0, 0) && same(cl, tl) &&
+                                           same(cr, tr),
+           "copy " + str(cl) + " " + str(cr) + "; target " + str(tl) + " " + str(tr));
+  }
+
+  // 4. Placement equals mix's: copy against mix(a = tex, amount 0).
+  begin(kFolders);
+  {
+    CvTexMap set;
+    cv::Mat(32, 32, CV_8UC1, cv::Scalar(128)).copyTo(set["mask"]);
+    scene->setCvTextures(set);
+    enable(obj::Frame, true);
+    chain("ta lumakey mix copy");
+    text("/frame/to", "ta");
+    text("/lumakey/in", "ta");
+    setParam("/lumakey/luma", {1.0f});
+    setParam("/lumakey/mix", {0.5f});
+    setParam("/mix/amount", {0.0f});
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    layer(2, "copy", "screen", 1, 1, 1, 1);
+    bool pass = true;
+    std::string got;
+    for (const char *tex : {"ta", "camera", "cv_mask", "lumakey", ""})
+    {
+      text("/mix/a", tex);
+      text("/copy/inputImage", tex);
+      draw(half);
+      std::string row = std::string("'") + tex + "':";
+      bool any = false;
+      for (float x : {0.1f, 0.3f, 0.5f, 0.7f, 0.9f})
+      {
+        Px m = readTex("mix", x, MID), c = readTex("copy", x, MID);
+        pass = pass && m[0] >= 0 && same(m, c);
+        any = any || m[3] > 0.1f;
+        row += " " + str(c);
+      }
+      // A tex that has data must show some of it.
+      pass = pass && (std::string(tex).empty() ? !any : any);
+      got += row + "; ";
+    }
+    // No inverse: camera-space reads as no data.
+    text("/mix/a", "camera");
+    text("/copy/inputImage", "camera");
+    draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)));
+    Px flat = readTex("copy", MID, MID);
+    pass = pass && isRgb(flat, 0, 0, 0) && close(flat[3], 0.0f);
+    report("4 placement equals mix's", pass, got + "unmapped camera " + str(flat));
+  }
+
+  // 5. A mix written as an operation equals the built-in mix.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    enable(obj::AutoContour, true);
+    chain("ta tb mix mix_isf");
+    text("/frame/to", "ta");
+    text("/contour/to", "tb");
+    text("/mix/a", "ta");
+    text("/mix/b", "tb");
+    setParam("/mix/amount", {0.25f});
+    text("/mix_isf/startImage", "ta");
+    text("/mix_isf/endImage", "tb");
+    setParam("/mix_isf/progress", {0.25f});
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    layer(2, "mix_isf", "screen", 1, 1, 1, 1);
+    draw();
+    Px ml = readTex("mix", LEFT, MID), mr = readTex("mix", RIGHT, MID);
+    Px ol = readTex("mix_isf", LEFT, MID), orr = readTex("mix_isf", RIGHT, MID);
+    report("5 mix_isf at 0.25 equals mix", ml[0] >= 0 && same(ml, ol, 0.005f) &&
+                                               same(mr, orr, 0.005f) && close(ol[3], 0.75f, 0.01f),
+           "mix " + str(ml) + " " + str(mr) + "; mix_isf " + str(ol) + " " + str(orr));
+  }
+
+  // 6. Parameters: ranges, defaults, and each one changes the output as written.
+  begin(kFolders);
+  {
+    auto get = [&](const char *addr) -> ParamValue
+    {
+      const Parameter *p = findParam(addr);
+      return p && p->get ? p->get() : ParamValue(std::string("<missing>"));
+    };
+    auto asFloat = [](const ParamValue &v) { const float *f = std::get_if<float>(&v); return f ? *f : -99.0f; };
+    auto asInt = [](const ParamValue &v) { const int *i = std::get_if<int>(&v); return i ? *i : -99; };
+    auto asBool = [](const ParamValue &v) { const bool *b = std::get_if<bool>(&v); return b && *b; };
+    auto asVec = [](const ParamValue &v)
+    {
+      const auto *a = std::get_if<std::vector<float>>(&v);
+      return a ? *a : std::vector<float>{};
+    };
+    auto rangeOf = [&](const char *addr)
+    {
+      const Parameter *p = findParam(addr);
+      return p ? std::make_pair(p->min_val, p->max_val) : std::make_pair(-99.0f, -99.0f);
+    };
+    const auto rf = rangeOf("/all_types/f"), rg = rangeOf("/all_types/g"),
+               rl = rangeOf("/all_types/l"), rp = rangeOf("/all_types/p");
+    const std::vector<float> c0 = asVec(get("/all_types/c")), p0 = asVec(get("/all_types/p"));
+    bool pass = close(asFloat(get("/all_types/f")), 0.25f, 1e-6f) && rf == std::make_pair(0.0f, 2.0f) &&
+                asFloat(get("/all_types/g")) == 0.0f && rg == std::make_pair(0.0f, 1.0f) &&
+                asBool(get("/all_types/on")) && asInt(get("/all_types/l")) == 3 &&
+                rl == std::make_pair(1.0f, 5.0f) && c0.size() == 4 &&
+                close(c0[0], 0.2f, 1e-6f) && close(c0[3], 1.0f, 1e-6f) && p0.size() == 2 &&
+                p0[0] == 0.0f && p0[1] == 0.0f && rp == std::make_pair(-2.0f, 4.0f) &&
+                std::get<std::string>(get("/all_types/img")).empty();
+    const Parameter *f = findParam("/all_types/f"), *img = findParam("/all_types/img"),
+                    *pp = findParam("/all_types/p");
+    const bool described = f && f->description == "Level [float]" && img &&
+                           img->description.find("img [image]") == 0 && pp &&
+                           pp->description == "p [point2D]" && img->type == ParamType::STRING &&
+                           pp->type == ParamType::FLOAT_ARRAY;
+    const std::vector<std::string> choices = choicesOf("/all_types/img");
+    const bool listed = std::find(choices.begin(), choices.end(), "copy") != choices.end() &&
+                        std::find(choices.begin(), choices.end(), "mix") != choices.end();
+
+    enable(obj::Frame, true);
+    scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    scene->uploadAllStatic();
+    chain("ta all_types");
+    text("/frame/to", "ta");
+    layer(1, "all_types", "screen", 1, 1, 1, 1);
+    draw();
+    Px s0 = readTex("all_types", 0.1f, MID), s1 = readTex("all_types", 0.3f, MID),
+       s2 = readTex("all_types", 0.5f, MID), s3 = readTex("all_types", 0.7f, MID),
+       s4 = readTex("all_types", 0.9f, 0.75f), s5 = readTex("all_types", 0.9f, 0.25f);
+    const bool before = close(s0[0], 0.25f) && close(s0[1], 0.0f) && close(s1[0], 1.0f) &&
+                        close(s2[0], 0.3f) && same(s3, Px{{0.2f, 0.4f, 0.6f, 1.0f}}, 0.01f) &&
+                        isRgb(s4, 0, 0, 0) && close(s4[3], 1.0f) && isRgb(s5, 0, 0, 0) &&
+                        close(s5[3], 0.0f);
+    setParam("/all_types/f", {1.5f});
+    setParam("/all_types/g", {0.5f});
+    setParam("/all_types/on", {0.0f});
+    setParam("/all_types/l", {4.0f});
+    setParam("/all_types/c", {0.1f, 0.2f, 0.3f, 0.5f});
+    setParam("/all_types/p", {1.0f, 2.0f});
+    text("/all_types/img", "ta");
+    draw();
+    Px t0 = readTex("all_types", 0.1f, MID), t1 = readTex("all_types", 0.3f, MID),
+       t2 = readTex("all_types", 0.5f, MID), t3 = readTex("all_types", 0.7f, MID),
+       t4 = readTex("all_types", 0.9f, 0.75f), t5 = readTex("all_types", 0.9f, 0.25f);
+    const bool after = close(t0[0], 1.5f) && close(t0[1], 0.5f) && close(t1[0], 0.0f) &&
+                       close(t2[0], 0.4f) && same(t3, Px{{0.1f, 0.2f, 0.3f, 0.5f}}, 0.01f) &&
+                       close(t4[0], 1.0f) && close(t4[1], 2.0f) && isRgb(t5, 1, 1, 1);
+    report("6 parameters: ranges, defaults, and each changes the output",
+           pass && described && listed && before && after,
+           std::string("meta ") + (pass ? "ok" : "differs") + (described ? "" : ", descriptions") +
+               (listed ? "" : ", choices") + "; before " + (before ? "ok" : str(s0) + " " + str(s1) +
+               " " + str(s2) + " " + str(s3) + " " + str(s4) + " " + str(s5)) + "; after " +
+               (after ? "ok" : str(t0) + " " + str(t1) + " " + str(t2) + " " + str(t3) + " " +
+                                   str(t4) + " " + str(t5)));
+  }
+
+  // 7. Earlier-only, not listed, and not run when unread.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("copy ta");
+    text("/frame/to", "ta");
+    text("/copy/inputImage", "ta");
+    layer(1, "copy", "screen", 1, 1, 1, 1);
+    const std::string w1 = cap([&] { draw(); });
+    const bool refused = occurrences(w1, "'ta' is not made before copy") == 1;
+
+    chain("ta");
+    const std::string w2 = cap([&] { draw(); });
+    const bool unlisted = occurrences(w2, "'copy' is not in /chain") == 1;
+
+    chain("ta copy");
+    enable(obj::Layer[0], false);
+    draw();
+    const bool unread = scene->getTexture("copy") == 0;
+    report("7 earlier-only warns, not-in-/chain warns, an unread operation is not run",
+           refused && unlisted && unread,
+           std::string(refused ? "refused ok" : "no refusal warning") + "; " +
+               (unlisted ? "unlisted ok" : "no unlisted warning") + "; " +
+               (unread ? "unread ok" : "ran unread"));
+  }
+
+  // 8. Names at boot.
+  begin({"fixtures/shaders_names", "fixtures/shaders", "shader-lib"}, {"takenname"});
+  {
+    bool logged = true;
+    for (const char *f : {"Bad-Name.fs", "mix.fs", "input.fs", "takenname.fs", "nohdr.fs"})
+      logged = logged && bootLog.find(f) != std::string::npos;
+    const bool reason = bootLog.find("no ISF header") != std::string::npos;
+    const bool none = count("/input/") == 0 && count("/takenname/") == 0 &&
+                      count("/nohdr/") == 0 && count("/Bad-Name/") == 0 &&
+                      std::count_if(params.begin(), params.end(), [](const Parameter &p)
+                                    { return p.address == "/mix/amount"; }) == 1;
+    // The no-header stem is a target.
+    enable(obj::Frame, true);
+    chain("nohdr");
+    text("/frame/to", "nohdr");
+    layer(1, "nohdr", "screen", 1, 1, 1, 1);
+    draw();
+    Px l = read(LEFT, MID);
+    const std::vector<std::string> targets = choicesOf("/feedback/in");
+    const bool target =
+        std::find(targets.begin(), targets.end(), "nohdr") != targets.end() && isRgb(l, 1, 1, 1);
+    report("8 names at boot: five refused with a warning, the no-header stem is a target",
+           logged && reason && none && target,
+           std::string(logged ? "all named" : "a file not named") + ", " +
+               (reason ? "reason" : "no header reason") + ", " +
+               (none ? "no parameters" : "parameters leaked") + ", " +
+               (target ? "target" : "not a target"));
+  }
+
+  // 9. A header that loads and code that does not compile.
+  begin({"fixtures/shaders_bad", "shader-lib"});
+  {
+    const bool logged = bootLog.find("broken.fs") != std::string::npos &&
+                        bootLog.find("failed to compile") != std::string::npos;
+    enable(obj::Frame, true);
+    chain("ta broken");
+    text("/frame/to", "ta");
+    layer(1, "broken", "screen", 1, 1, 1, 1);
+    const std::string w = cap([&] { draw(); });
+    Px l = read(LEFT, MID);
+    const std::vector<std::string> targets = choicesOf("/feedback/in");
+    const bool entry = std::find(targets.begin(), targets.end(), "broken") == targets.end() &&
+                       std::find(targets.begin(), targets.end(), "ta") != targets.end();
+    const bool warned = occurrences(w, "'broken' is not compiled; it makes nothing") == 1;
+    report("9 no compile: an entry not a target, warns, shows nothing, keeps its parameters",
+           logged && entry && warned && isRgb(l, 0, 0, 0) && scene->getTexture("broken") == 0 &&
+               findParam("/broken/amount") != nullptr,
+           std::string(logged ? "boot log ok" : "boot log lacks it") + ", " +
+               (entry ? "entry" : "target") + ", " + (warned ? "warned" : "no warning") +
+               ", layer " + str(l));
+  }
+
+  // 10. Shadowing: the first folder's file.
+  begin({"fixtures/shaders_shadow_a", "fixtures/shaders_shadow_b", "shader-lib"});
+  {
+    const bool line = bootLog.find("operation 'dup' is in both") != std::string::npos &&
+                      bootLog.find("shaders_shadow_a") != std::string::npos &&
+                      bootLog.find("shaders_shadow_b") != std::string::npos;
+    report("10 shadowing loads the first and prints the shadow line",
+           line && findParam("/dup/from_a") != nullptr && findParam("/dup/from_b") == nullptr,
+           std::string(line ? "line printed" : "no shadow line") + ", " +
+               (findParam("/dup/from_a") ? "a loaded" : "a missing"));
+  }
+
+  // 11. TIME, TIMEDELTA, FRAMEINDEX and RENDERSIZE.
+  begin(kFolders);
+  {
+    chain("builtins");
+    layer(1, "builtins", "screen", 1, 1, 1, 1);
+    draw();
+    Px a = readTex("builtins", 0.25f, MID), ar = readTex("builtins", 0.75f, MID);
+    draw();
+    Px b = readTex("builtins", 0.25f, MID), br = readTex("builtins", 0.75f, MID);
+    const glm::ivec2 size = ctx.framebufferSize();
+    const float dt = 1.0f / 60;
+    const bool first = close(a[0], dt * 10, 0.002f) && close(a[1], 1.0f, 0.002f) &&
+                       close(a[2], 0.0f, 0.002f);
+    const bool second = close(b[0], 2 * dt * 10, 0.002f) && close(b[1], 1.0f, 0.002f) &&
+                        close(b[2], 0.1f, 0.002f);
+    const bool sized = close(a[3], size.x / 1000.0f, 0.002f) &&
+                       close(ar[0], size.y / 1000.0f, 0.002f) &&
+                       close(br[0], size.y / 1000.0f, 0.002f);
+    report("11 TIME, TIMEDELTA, FRAMEINDEX, RENDERSIZE over two renders", first && second && sized,
+           "render 1 " + str(a) + "; render 2 " + str(b) + "; size " + std::to_string(size.x) +
+               "x" + std::to_string(size.y));
+  }
+
+  // 13. #line: an error on the file's line 12 is reported as line 12.
+  begin({"fixtures/shaders_bad", "shader-lib"});
+  {
+    const size_t at = bootLog.find("line12.fs");
+    const bool named = bootLog.find("0:12:") != std::string::npos;
+    report("13 #line: the log names line 12", at != std::string::npos && named,
+           named ? "found 0:12:" : "no 0:12: in the log: " + bootLog.substr(0, 200));
+  }
   return ok;
 }
 

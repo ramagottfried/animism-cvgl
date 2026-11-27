@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -177,6 +178,7 @@ private:
 
   // --- State & Configuration ---
   std::vector<std::string> m_shader_paths;
+  std::set<std::string> m_osc_destination_names; // appConfig.osc_destinations' keys
   std::string m_project_root;
 
   // --- Runtime Parameters ---

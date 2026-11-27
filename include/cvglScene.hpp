@@ -11,9 +11,12 @@
 #include "cvglShader.hpp"
 #include "cvglStandardObject.h"
 #include "cvglTexture.hpp"
+#include "IsfOperation.hpp"
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <opencv2/opencv.hpp>
 #include <opencv2/video/tracking.hpp>
 #include <set>
@@ -49,6 +52,12 @@ public:
   // <folder>/<file> that exists. False if a built-in has no file or fails to compile.
   bool init(const std::vector<std::string> &shader_paths);
 
+  // User operations: every regular .fs directly in a shader folder that starts with an ISF-style
+  // header (folders in order, names sorted within each). taken is the first address segments other
+  // subsystems own. GL thread, once, after init() and before getParameters(); m_ops does not change
+  // size after it.
+  void loadOperations(const std::set<std::string> &taken);
+
   // The caller has bound and cleared the default framebuffer. /chain lists the targets and
   // operations in run order; each drawable is drawn into the targets /<prefix>/to names, and the
   // screen comes last. screen_size is the window's framebuffer in pixels, (0, 0) when there is
@@ -69,6 +78,7 @@ public:
   // The flow field texture (RG16F, camera texcoords per second); 0 until flow has allocated it.
   GLuint flowFieldTexture() const;
 
+  // The built-in parameters, then each operation's inputs under /<name>/.
   std::vector<Parameter> getParameters() override;
 
   // --- Drawable Management ---
@@ -118,6 +128,11 @@ public:
 private:
   void defineShaderSpecs();
   bool loadShaders();
+  std::vector<Parameter> builtInParameters();
+  // The canonical path of the first <folder>/<rel> that is a regular file, "" when none; a later
+  // folder holding it too prints one line naming both (once per rel).
+  std::string resolveShaderFile(const std::string &rel);
+  void reportMissingShaderFile(const std::string &rel, const std::string &what) const;
   void sortDrawables();
 
   std::unique_ptr<cvglRenderer> m_renderer;
@@ -126,6 +141,9 @@ private:
   std::unordered_map<std::string, std::unique_ptr<cvglShader>> m_shaders;
   // The folders init() was given, in priority order.
   std::vector<std::string> m_shader_paths;
+  std::map<std::string, std::string> m_resolved; // rel -> resolveShaderFile's answer
+  // engine/isf_prelude.glsl: its resolved path and text, put into every operation's source.
+  std::string m_prelude_path, m_prelude;
   // Built-in spec name -> (vertex, fragment) resolved paths, canonical.
   std::map<std::string, std::pair<std::string, std::string>> m_builtin_files;
 
@@ -168,6 +186,8 @@ private:
     std::string contour, hull_filled;
     std::string layer_mask[4];
     std::string mix_a, mix_b, mix_mask; // /mix/a, /mix/b, /mix/amount/mask
+    // An operation's image inputs: "<operation>/<NAME>" -> tex name ("" when absent).
+    std::map<std::string, std::string> op_images;
     std::string chain = "input lumakey mask_combine";
     std::string feedback_in = "input", lumakey_in = "input";
     std::map<std::string, std::string> to; // drawable name -> its /to
@@ -189,16 +209,19 @@ private:
     Lumakey,
     MaskCombine,
     Feedback,
-    Mix
+    Mix,
+    User
   };
   struct ChainEntry
   {
     std::string name;
     EntryKind kind;
+    int op = -1; // User: the index in m_ops
   };
   // The accepted entries of a /chain string, in order; the refused words' warnings (key, message).
-  static std::vector<ChainEntry>
-  parseChain(const std::string &chain, std::vector<std::pair<std::string, std::string>> &warnings);
+  std::vector<ChainEntry>
+  parseChain(const std::string &chain,
+             std::vector<std::pair<std::string, std::string>> &warnings) const;
 
   // One frame's work, from the names and the enabled flags (GL thread; nothing caches it). An
   // entry's position is its index in chain, and the screen's is chain.size().
@@ -232,7 +255,7 @@ private:
       Mask,      // a source mask: index in m_masks
       Entry,     // a listed entry made before the position: index in the chain
       Refused,   // a listed entry at or after the position: index in the chain
-      NotListed, // lumakey, mask_combine, feedback or mix, not in /chain
+      NotListed, // lumakey, mask_combine, feedback, mix or an operation, not in /chain
       Unknown
     } kind = None;
     int index = -1;
@@ -288,7 +311,30 @@ private:
   std::unique_ptr<cvglFramebuffer> m_mix;
   bool m_mix_made = false; // written this frame
   std::unique_ptr<ShaderSpec::Attributes> m_mix_attrs;
+  // A user operation's non-image input: float in v.x, color in v, point2D in v.xy, bool and long
+  // in i.
+  struct UserValue
+  {
+    glm::vec4 v{0.0f};
+    int i = 0;
+  };
+  struct UserOperation
+  {
+    std::string name;
+    std::string path;                        // canonical
+    std::optional<IsfDesc> desc;             // none when the header did not load
+    std::unique_ptr<cvglShader> program;     // owned here, not the renderer's; null: not compiled
+    // One entry per non-image input, by NAME, made by loadOperations and never changed in size:
+    // a parameter holds a pointer to its entry.
+    std::map<std::string, UserValue> values;
+    std::unique_ptr<cvglFramebuffer> target; // RGBA16F at the screen's size
+    bool made = false;                       // written this frame
+  };
+  std::vector<UserOperation> m_ops;
+  bool isOperation(const std::string &name) const;
+  uint64_t m_frame_index = 0; // render calls so far
   void syncTargets(const Plan &plan);
+  void runUserPass(UserOperation &op, const Names &names, const Plan &plan, int position, float dt);
   void runLoopPass(const Names &names, const Plan &plan, int position, float dt, bool fresh);
   void runMixPass(const Names &names, const Plan &plan, int position);
   // Runs lumakey or mask_combine (at position) or a source mask (position -1).
@@ -317,8 +363,14 @@ private:
   const Drawable &consumerDrawable(int k) const;
   static std::string consumerAddress(int k);
   // The tex names a reader may name, in order: "", cv_<name>, the GL masks, feedback, mix, the
-  // targets /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
+  // operations, the targets /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
   std::vector<std::string> texChoices() const;
+  using Field = std::function<std::string &(Names &)>;
+  using Choices = std::function<std::vector<std::string>()>;
+  // A parameter holding a tex name: the field of m_names it reads and writes, under m_names_lock.
+  Parameter nameParam(std::string address, const std::string &description, const Choices &choices,
+                      Field field);
+  std::vector<Parameter> operationParameters();
   std::vector<std::string> targetChoices() const;
   glm::ivec2 m_screen_size{0, 0}; // the last non-zero size render was given
   // Screen texcoords -> the Frame quad's texcoords and camera-space velocity -> screen-space, from

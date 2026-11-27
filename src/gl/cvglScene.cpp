@@ -12,15 +12,51 @@
 #include <iostream>
 #include <sstream>
 
+namespace
+{
+std::string canonicalPath(const std::filesystem::path &p)
+{
+  std::error_code ec;
+  const auto abs = std::filesystem::absolute(p, ec);
+  const auto canon = std::filesystem::weakly_canonical(ec ? p : abs, ec);
+  return (ec ? p : canon).string();
+}
+
+bool readTextFile(const std::string &path, std::string &out)
+{
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return false;
+  std::stringstream ss;
+  ss << in.rdbuf();
+  out = ss.str();
+  return true;
+}
+} // namespace
+
 bool cvglScene::init(const std::vector<std::string> &shader_paths)
 {
   m_shader_paths = shader_paths;
+  m_resolved.clear();
   // 1. Define all the shader blueprints for the application.
   defineShaderSpecs();
 
   // 2. Load the actual shader programs using the blueprints.
   if (!loadShaders())
   {
+    return false;
+  }
+
+  // The prelude is read like a built-in's file: without it no operation could compile.
+  m_prelude_path = resolveShaderFile("engine/isf_prelude.glsl");
+  if (m_prelude_path.empty())
+  {
+    reportMissingShaderFile("engine/isf_prelude.glsl", "the ISF prelude");
+    return false;
+  }
+  if (!readTextFile(m_prelude_path, m_prelude))
+  {
+    std::cerr << "FATAL: cannot read the ISF prelude: " << m_prelude_path << std::endl;
     return false;
   }
 
@@ -174,6 +210,8 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     t.made = false;
   m_loop_made = false;
   m_mix_made = false;
+  for (auto &op : m_ops)
+    op.made = false;
 
   // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D affine
   // part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
@@ -269,6 +307,9 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       case EntryKind::Mix:
         runMixPass(nm, P, position);
         break;
+      case EntryKind::User:
+        runUserPass(m_ops[entry.op], nm, P, position, dt);
+        break;
       }
     }
 
@@ -282,6 +323,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
 
   resolveConsumers(nm, P, P.screen());
   drawInto(P.screen());
+  ++m_frame_index;
 }
 
 void cvglScene::warnOnce(const std::string &key, const std::string &message)
@@ -296,6 +338,9 @@ GLuint cvglScene::getTexture(const std::string &name) const
     return m_loop_made && m_loop[m_loop_n] ? m_loop[m_loop_n]->getTexID() : 0;
   if (name == MixShaderSpec::tag::Name)
     return m_mix_made && m_mix ? m_mix->getTexID() : 0;
+  for (const UserOperation &op : m_ops)
+    if (op.name == name)
+      return op.made && op.target ? op.target->getTexID() : 0;
   if (const auto it = m_targets.find(name); it != m_targets.end())
     return it->second.made && it->second.fb ? it->second.fb->getTexID() : 0;
   const MaskProducer *m = findMask(name);
@@ -337,9 +382,15 @@ int cvglScene::maskIndex(const std::string &name) const
   return -1;
 }
 
+bool cvglScene::isOperation(const std::string &name) const
+{
+  return std::any_of(m_ops.begin(), m_ops.end(),
+                     [&](const UserOperation &op) { return op.name == name; });
+}
+
 std::vector<cvglScene::ChainEntry>
 cvglScene::parseChain(const std::string &chain,
-                      std::vector<std::pair<std::string, std::string>> &warnings)
+                      std::vector<std::pair<std::string, std::string>> &warnings) const
 {
   static constexpr int kMaxTargets = 8;
   std::vector<ChainEntry> entries;
@@ -360,6 +411,7 @@ cvglScene::parseChain(const std::string &chain,
   {
     EntryKind kind = EntryKind::Target;
     bool is_operation = true;
+    int op = -1;
     if (word == LumakeyShaderSpec::tag::Name)
       kind = EntryKind::Lumakey;
     else if (word == MaskCombineShaderSpec::tag::Name)
@@ -368,6 +420,13 @@ cvglScene::parseChain(const std::string &chain,
       kind = EntryKind::Feedback;
     else if (word == MixShaderSpec::tag::Name)
       kind = EntryKind::Mix;
+    else if (isOperation(word))
+    {
+      kind = EntryKind::User;
+      for (size_t q = 0; q < m_ops.size(); ++q)
+        if (m_ops[q].name == word)
+          op = int(q);
+    }
     else
       is_operation = false;
 
@@ -376,7 +435,7 @@ cvglScene::parseChain(const std::string &chain,
       if (listed(word))
         refuse(word, "is already listed");
       else
-        entries.push_back({word, kind});
+        entries.push_back({word, kind, op});
       continue;
     }
     if (word == "screen")
@@ -446,7 +505,8 @@ cvglScene::Lookup cvglScene::texLookup(const std::string &name, int position,
       return r;
     }
   r.kind = (name == LumakeyShaderSpec::tag::Name || name == MaskCombineShaderSpec::tag::Name ||
-            name == FeedbackShaderSpec::tag::Name || name == MixShaderSpec::tag::Name)
+            name == FeedbackShaderSpec::tag::Name || name == MixShaderSpec::tag::Name ||
+            isOperation(name))
                ? Lookup::NotListed
                : Lookup::Unknown;
   return r;
@@ -610,6 +670,24 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
       markTex(nm.mix_b, position);
       markTex(nm.mix_mask, position);
       break;
+    case EntryKind::User:
+    {
+      const UserOperation &op = m_ops[p.chain[position].op];
+      if (!op.program || !op.desc)
+      {
+        p.warnings.emplace_back("/chain " + op.name + " not compiled",
+                                "/chain: '" + op.name + "' is not compiled; it makes nothing");
+        break;
+      }
+      for (const IsfInput &in : op.desc->inputs)
+        if (in.type == IsfType::Image)
+        {
+          const auto it = nm.op_images.find(op.name + "/" + in.name);
+          if (it != nm.op_images.end())
+            markTex(it->second, position);
+        }
+      break;
+    }
     case EntryKind::Feedback:
       for (int q = 0; q < position; ++q)
         if (p.chain[q].kind == EntryKind::Target && p.chain[q].name == nm.feedback_in)
@@ -679,6 +757,13 @@ void cvglScene::syncTargets(const Plan &plan)
       buffer.reset();
   if (!mix_listed)
     m_mix.reset();
+  for (size_t i = 0; i < m_ops.size(); ++i)
+  {
+    const bool listed = std::any_of(plan.chain.begin(), plan.chain.end(), [&](const ChainEntry &e)
+                                    { return e.kind == EntryKind::User && e.op == int(i); });
+    if (!listed)
+      m_ops[i].target.reset();
+  }
 }
 
 // New content over the faded trails, into the buffer that is not last frame's.
@@ -798,6 +883,87 @@ void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
   m_quad->draw(GL_TRIANGLES);
   glActiveTexture(GL_TEXTURE0);
   m_mix_made = true;
+}
+
+// An operation's shader over the screen into its target; every pixel is written. Its image inputs
+// are units 0..k-1 in file order, the units after them hold no data.
+void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan, int position,
+                            float dt)
+{
+  if (!op.program || !op.desc)
+    return;
+  const int w = m_screen_size.x, h = m_screen_size.y;
+  if (!op.target || op.target->getWidth() != w || op.target->getHeight() != h)
+    op.target = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
+
+  constexpr int kUnits = 8;
+  TexRef images[kUnits];
+  int count = 0;
+  for (const IsfInput &in : op.desc->inputs)
+  {
+    if (in.type != IsfType::Image)
+      continue;
+    const auto it = nm.op_images.find(op.name + "/" + in.name);
+    TexRef r = resolveTex(it == nm.op_images.end() ? "" : it->second,
+                          "/" + op.name + "/" + in.name, plan, position, op.name, false);
+    // A camera-space tex cannot be placed while the transform has no inverse: no data.
+    if (r.channels > 0 && r.space == 0 && !m_mapped)
+      r.channels = 0;
+    images[count++] = r;
+  }
+
+  op.target->bind();
+  glDisable(GL_BLEND); // bind() turns it on
+  cvglShader &shader = *op.program;
+  shader.use();
+  for (int k = 0; k < kUnits; ++k)
+  {
+    const std::string n = std::to_string(k);
+    shader.setInt("_isf_tex" + n, k);
+    shader.setInt("_isf_ch" + n, images[k].channels);
+    shader.setInt("_isf_sp" + n, images[k].space);
+    shader.setInt("_isf_pm" + n, images[k].premultiplied ? 1 : 0);
+    // Every sampler needs a complete texture, used or not.
+    glActiveTexture(GL_TEXTURE0 + k);
+    glBindTexture(GL_TEXTURE_2D,
+                  images[k].channels > 0 ? images[k].id : m_no_colour->getTexID());
+  }
+  shader.setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+  shader.setVec2("RENDERSIZE", glm::vec2(float(w), float(h)));
+  shader.setFloat("TIME", float(m_scene_time));
+  shader.setFloat("TIMEDELTA", dt);
+  shader.setInt("FRAMEINDEX", int(m_frame_index));
+  shader.setMat3("_isf_screen_to_cam", m_screen_to_cam);
+  for (const IsfInput &in : op.desc->inputs)
+  {
+    const auto it = op.values.find(in.name);
+    if (in.type == IsfType::Image || it == op.values.end())
+      continue;
+    const UserValue &val = it->second;
+    switch (in.type)
+    {
+    case IsfType::Float:
+      shader.setFloat(in.name, val.v.x);
+      break;
+    case IsfType::Bool:
+      shader.setBool(in.name, val.i != 0);
+      break;
+    case IsfType::Long:
+      shader.setInt(in.name, val.i);
+      break;
+    case IsfType::Color:
+      shader.setVec4(in.name, val.v);
+      break;
+    case IsfType::Point2D:
+      shader.setVec2(in.name, val.v.x, val.v.y);
+      break;
+    case IsfType::Image:
+      break;
+    }
+  }
+  m_quad->draw(GL_TRIANGLES);
+  glActiveTexture(GL_TEXTURE0);
+  op.made = true;
 }
 
 GLuint cvglScene::resolveMask(const std::string &name, const std::string &address, const Plan &plan,
@@ -1054,74 +1220,56 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
 }
 
-namespace
+std::string cvglScene::resolveShaderFile(const std::string &rel)
 {
-std::string canonicalPath(const std::filesystem::path &p)
-{
-  std::error_code ec;
-  const auto abs = std::filesystem::absolute(p, ec);
-  const auto canon = std::filesystem::weakly_canonical(ec ? p : abs, ec);
-  return (ec ? p : canon).string();
+  const auto cached = m_resolved.find(rel);
+  if (cached != m_resolved.end())
+    return cached->second;
+  std::string found;
+  for (const auto &folder : m_shader_paths)
+  {
+    const std::filesystem::path candidate = std::filesystem::path(folder) / rel;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(candidate, ec))
+      continue;
+    if (found.empty())
+      found = canonicalPath(candidate);
+    else
+    {
+      std::cout << "[cvglScene] shader '" << rel << "' is in both " << found << " and "
+                << canonicalPath(candidate) << "; using " << found << std::endl;
+      break;
+    }
+  }
+  m_resolved[rel] = found;
+  return found;
 }
 
-bool readTextFile(const std::string &path, std::string &out)
+void cvglScene::reportMissingShaderFile(const std::string &rel, const std::string &what) const
 {
-  std::ifstream in(path, std::ios::binary);
-  if (!in)
-    return false;
-  std::stringstream ss;
-  ss << in.rdbuf();
-  out = ss.str();
-  return true;
+  std::cerr << "FATAL: built-in shader file '" << rel << "' (" << what
+            << ") not found in any shader folder; searched, in order:";
+  for (const auto &folder : m_shader_paths)
+    std::cerr << " " << folder;
+  std::cerr << std::endl;
 }
-} // namespace
 
 bool cvglScene::loadShaders()
 {
   m_shaders.clear();
   m_builtin_files.clear();
 
-  // rel -> resolved canonical path ("" = not found); each distinct rel is resolved once.
-  std::map<std::string, std::string> resolved;
-  auto resolve = [&](const std::string &rel) -> const std::string &
-  {
-    auto it = resolved.find(rel);
-    if (it != resolved.end())
-      return it->second;
-    std::string found;
-    for (const auto &folder : m_shader_paths)
-    {
-      const std::filesystem::path candidate = std::filesystem::path(folder) / rel;
-      std::error_code ec;
-      if (!std::filesystem::is_regular_file(candidate, ec))
-        continue;
-      if (found.empty())
-        found = canonicalPath(candidate);
-      else
-      {
-        std::cout << "[cvglScene] shader '" << rel << "' is in both " << found << " and "
-                  << canonicalPath(candidate) << "; using " << found << std::endl;
-        break;
-      }
-    }
-    return resolved.emplace(rel, found).first->second;
-  };
-
   for (const auto &[name, spec] : m_shader_specs)
   {
     const std::string vRel = spec->vertexFile();
     const std::string fRel = spec->fragmentFile();
-    const std::string &vPath = resolve(vRel);
-    const std::string &fPath = resolve(fRel);
+    const std::string vPath = resolveShaderFile(vRel);
+    const std::string fPath = resolveShaderFile(fRel);
     for (const auto &[rel, path] : {std::pair{vRel, vPath}, std::pair{fRel, fPath}})
     {
       if (!path.empty())
         continue;
-      std::cerr << "FATAL: built-in shader file '" << rel << "' (" << name
-                << ") not found in any shader folder; searched, in order:";
-      for (const auto &folder : m_shader_paths)
-        std::cerr << " " << folder;
-      std::cerr << std::endl;
+      reportMissingShaderFile(rel, name);
       return false;
     }
 
@@ -1146,6 +1294,162 @@ bool cvglScene::loadShaders()
 
   std::cout << "All shaders loaded successfully." << std::endl;
   return true;
+}
+
+namespace
+{
+// The first address segment: "/mix/amount" -> "mix".
+std::string firstSegment(const std::string &address)
+{
+  const size_t start = address.find_first_not_of('/');
+  if (start == std::string::npos)
+    return "";
+  return address.substr(start, address.find('/', start) - start);
+}
+
+bool nameFits(const std::string &stem)
+{
+  return !stem.empty() && std::all_of(stem.begin(), stem.end(), [](char c)
+                                      { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+
+// Not an operation's name: a /chain word, the source and screen names, and the default target.
+bool reservedName(const std::string &stem)
+{
+  static const char *const words[] = {"lumakey", "mask_combine", "feedback", "mix",
+                                      "screen",  "motion",       "input"};
+  return std::any_of(std::begin(words), std::end(words),
+                     [&](const char *w) { return stem == w; }) ||
+         stem.compare(0, 3, "cv_") == 0 || stem.compare(0, 6, "camera") == 0;
+}
+
+// Header line numbers in a compile log are the file's own: measured by test_gl_ops 13.
+constexpr int kIsfLineAdjust = 0;
+} // namespace
+
+void cvglScene::loadOperations(const std::set<std::string> &taken)
+{
+  std::set<std::string> owned = taken;
+  for (const Parameter &p : builtInParameters())
+    owned.insert(firstSegment(p.address));
+
+  std::string vertexSource;
+  if (!readTextFile(resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  {
+    std::cerr << "[cvglScene] cannot read engine/basic_vertex.vs; no operation is loaded"
+              << std::endl;
+    return;
+  }
+
+  std::map<std::string, std::string> claimed; // name -> the file that has it
+  for (const std::string &folder : m_shader_paths)
+  {
+    std::vector<std::filesystem::path> files;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end;
+         it.increment(ec))
+    {
+      std::error_code fec;
+      if (it->is_regular_file(fec) && it->path().extension() == ".fs")
+        files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+
+    for (const std::filesystem::path &file : files)
+    {
+      const std::string path = canonicalPath(file);
+      const std::string name = file.stem().string();
+      auto refuse = [&](const std::string &why)
+      { std::cerr << "[cvglScene] " << path << ": " << why << "; not loaded" << std::endl; };
+
+      if (!nameFits(name))
+      {
+        refuse("'" + name + "' is not a name ([a-z0-9_]+)");
+        continue;
+      }
+      if (reservedName(name))
+      {
+        refuse("'" + name + "' is reserved");
+        continue;
+      }
+      if (owned.count(name))
+      {
+        refuse("'" + name + "' is another subsystem's address");
+        continue;
+      }
+      if (const auto c = claimed.find(name); c != claimed.end())
+      {
+        std::cout << "[cvglScene] operation '" << name << "' is in both " << c->second << " and "
+                  << path << "; using " << c->second << std::endl;
+        continue;
+      }
+      std::string text;
+      if (!readTextFile(path, text))
+      {
+        refuse("cannot read it");
+        continue;
+      }
+      if (!hasIsfHeader(text))
+      {
+        refuse("not an operation: no ISF header");
+        continue;
+      }
+
+      claimed[name] = path;
+      UserOperation op;
+      op.name = name;
+      op.path = path;
+      IsfDesc desc;
+      std::string error;
+      if (!parseIsf(text, desc, error))
+      {
+        std::cerr << "[cvglScene] " << path << ": " << error << std::endl;
+        m_ops.push_back(std::move(op));
+        continue;
+      }
+      for (const IsfInput &in : desc.inputs)
+      {
+        if (in.type == IsfType::Image)
+          continue;
+        UserValue &v = op.values[in.name];
+        const auto first = [](const std::optional<std::vector<double>> &d, size_t i)
+        { return float((*d)[i]); };
+        switch (in.type)
+        {
+        case IsfType::Float:
+          v.v.x = in.def ? first(in.def, 0) : (in.min ? first(in.min, 0) : 0.0f);
+          break;
+        case IsfType::Bool:
+          v.i = in.def && (*in.def)[0] != 0.0 ? 1 : 0;
+          break;
+        case IsfType::Long:
+          v.i = in.def ? int((*in.def)[0]) : (in.min ? int((*in.min)[0]) : 0);
+          break;
+        case IsfType::Color:
+          v.v = in.def ? glm::vec4(first(in.def, 0), first(in.def, 1), first(in.def, 2),
+                                   first(in.def, 3))
+                       : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+          break;
+        case IsfType::Point2D:
+          v.v = in.def ? glm::vec4(first(in.def, 0), first(in.def, 1), 0.0f, 0.0f)
+                       : glm::vec4(0.0f);
+          break;
+        case IsfType::Image:
+          break;
+        }
+      }
+      auto program = std::make_unique<cvglShader>(
+          vertexSource, assembleSource(desc, text, m_prelude, kIsfLineAdjust), true);
+      if (program->getProgram())
+        op.program = std::move(program);
+      else
+        std::cerr << "[cvglScene] " << path << ": failed to compile" << std::endl;
+      op.desc = std::move(desc);
+      m_ops.push_back(std::move(op));
+    }
+  }
+  if (!m_ops.empty())
+    std::cout << "[cvglScene] " << m_ops.size() << " user operation(s) loaded" << std::endl;
 }
 
 void cvglScene::registerDrawable(const DrawableConfig &config)
@@ -1331,6 +1635,8 @@ std::vector<std::string> cvglScene::texChoices() const
       out.push_back(m.name);
   out.push_back(FeedbackShaderSpec::tag::Name);
   out.push_back(MixShaderSpec::tag::Name);
+  for (const UserOperation &op : m_ops)
+    out.push_back(op.name);
   const std::vector<std::string> targets = targetChoices();
   out.insert(out.end(), targets.begin() + 1, targets.end());
   out.push_back("camera");
@@ -1406,6 +1712,12 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
     {
       if (m_mix_made && m_mix)
         screenRef(m_mix->getTexID());
+    }
+    else if (e.kind == EntryKind::User)
+    {
+      const UserOperation &op = m_ops[e.op];
+      if (op.made && op.target)
+        screenRef(op.target->getTexID());
     }
     else
       maskRef(findMask(e.name));
@@ -1562,6 +1874,103 @@ void cvglScene::sortDrawables()
 
 std::vector<Parameter> cvglScene::getParameters()
 {
+  std::vector<Parameter> params = builtInParameters();
+  std::vector<Parameter> ops = operationParameters();
+  params.insert(params.end(), std::make_move_iterator(ops.begin()),
+                std::make_move_iterator(ops.end()));
+  return params;
+}
+
+Parameter cvglScene::nameParam(std::string address, const std::string &description,
+                               const Choices &choices, Field field)
+{
+  return param::Choice(
+      std::move(address), description, choices,
+      [this, field]()
+      {
+        std::lock_guard<std::mutex> lock(m_names_lock);
+        return field(m_names);
+      },
+      [this, field](const std::string &v)
+      {
+        std::lock_guard<std::mutex> lock(m_names_lock);
+        field(m_names) = v;
+      });
+}
+
+// Each operation's inputs under /<name>/, in file order. A value's pointer stays valid: values is
+// made by loadOperations and m_ops does not change size after it.
+std::vector<Parameter> cvglScene::operationParameters()
+{
+  std::vector<Parameter> out;
+  const Choices tex_choices = [this]() { return texChoices(); };
+  for (UserOperation &op : m_ops)
+  {
+    if (!op.desc)
+      continue;
+    for (const IsfInput &in : op.desc->inputs)
+    {
+      const std::string address = "/" + op.name + "/" + in.name;
+      auto describe = [&](const char *type)
+      { return (in.label.empty() ? in.name : in.label) + " [" + type + "]"; };
+      if (in.type == IsfType::Image)
+      {
+        const std::string key = op.name + "/" + in.name;
+        out.push_back(nameParam(address, describe("image") + ": any tex name (\"\" = no data)",
+                                tex_choices,
+                                [key](Names &n) -> std::string & { return n.op_images[key]; }));
+        continue;
+      }
+      UserValue *v = &op.values.at(in.name);
+      auto at = [](const std::optional<std::vector<double>> &d, size_t i, float fallback)
+      { return d ? float((*d)[i]) : fallback; };
+      switch (in.type)
+      {
+      case IsfType::Float:
+        out.push_back(param::Float(
+            address, describe("float"), [v]() { return v->v.x; }, [v](float x) { v->v.x = x; },
+            at(in.min, 0, 0.0f), at(in.max, 0, 1.0f)));
+        break;
+      case IsfType::Bool:
+        out.push_back(param::Bool(
+            address, describe("bool"), [v]() { return v->i != 0; },
+            [v](bool x) { v->i = x ? 1 : 0; }));
+        break;
+      case IsfType::Long:
+        out.push_back(param::Int(
+            address, describe("long"), [v]() { return v->i; }, [v](int x) { v->i = x; },
+            at(in.min, 0, 0.0f), at(in.max, 0, 10.0f)));
+        break;
+      case IsfType::Color:
+        out.push_back(param::Color(address, describe("color"), v->v));
+        break;
+      case IsfType::Point2D:
+      {
+        // One range for both components.
+        const float lo = in.min ? std::min(float((*in.min)[0]), float((*in.min)[1])) : 0.0f;
+        const float hi = in.max ? std::max(float((*in.max)[0]), float((*in.max)[1])) : 1.0f;
+        out.push_back(param::FloatArray(
+            address, describe("point2D"), [v]() { return std::vector<float>{v->v.x, v->v.y}; },
+            [v](const OSCAtomVector &m)
+            {
+              if (m.size() < 2)
+                return;
+              v->v.x = m.get<float>(0);
+              v->v.y = m.get<float>(1);
+            },
+            lo, hi));
+        break;
+      }
+      case IsfType::Image:
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+std::vector<Parameter> cvglScene::builtInParameters()
+{
   std::vector<Parameter> final_params;
 
   // Iterate through all drawable objects in the scene
@@ -1666,11 +2075,20 @@ std::vector<Parameter> cvglScene::getParameters()
       final_params.push_back(std::move(p));
     }
   }
-  final_params.push_back(param::String(
-      "/chain",
+  std::string chain_help =
       "The targets and operations in run order, separated by spaces: targets are free names "
       "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine, feedback and mix (listing "
-      "feedback switches the loop on). The screen is implicit and last.",
+      "feedback switches the loop on). The screen is implicit and last.";
+  if (!m_ops.empty())
+  {
+    chain_help += " User operations:";
+    for (const UserOperation &op : m_ops)
+      chain_help += " " + op.name +
+                    (op.desc && !op.desc->description.empty() ? " (" + op.desc->description + ")"
+                                                              : "");
+  }
+  final_params.push_back(param::String(
+      "/chain", chain_help,
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_names_lock);
@@ -1693,26 +2111,8 @@ std::vector<Parameter> cvglScene::getParameters()
       break;
     input_choices.push_back(m.name);
   }
-  using Field = std::function<std::string &(Names &)>;
-  using Choices = std::function<std::vector<std::string>()>;
   auto fixed = [](std::vector<std::string> v) -> Choices
   { return [v = std::move(v)]() { return v; }; };
-  auto nameParam = [this](const char *address, const std::string &description,
-                          const Choices &choices, Field field)
-  {
-    return param::Choice(
-        address, description, choices,
-        [this, field]()
-        {
-          std::lock_guard<std::mutex> lock(m_names_lock);
-          return field(m_names);
-        },
-        [this, field](const std::string &v)
-        {
-          std::lock_guard<std::mutex> lock(m_names_lock);
-          field(m_names) = v;
-        });
-  };
   final_params.push_back(
       nameParam("/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).",
                 fixed(mask_choices), [](Names &n) -> std::string & { return n.pregain; }));
