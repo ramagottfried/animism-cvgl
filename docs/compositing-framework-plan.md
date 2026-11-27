@@ -341,6 +341,10 @@ Each step is usable on its own.
   2026-11-27 (G3 as built).
 - **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7). Specified 2026-11-27: see the G3-mix
   spec. Built 2026-11-27 (G3-mix as built).
+- **G4** (name provisional; added 2026-11-27 from To explore later, user shader operations). Fragment
+  shaders loaded from folders at boot, each an operation in `/chain` with its parameters from its
+  ISF header; the built-in shaders read from those folders too, nothing embedded. Discussed: see
+  G4 (in discussion). Specified 2026-11-27: see the G4 spec.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -3405,6 +3409,670 @@ as written. Where the code says more than the spec did:
   attributed to `mix`: the Lua-drawn trail blinked in bright camera areas. Not `mix`: camera frames
   cleared the Lua geometry; fixed the same day (CHANGELOG, 2026-11-27 (c)).
 
+## G4 (in discussion, 2026-11-27)
+
+Name provisional. User operations: fragment shaders loaded from folders at boot, each an operation
+in `/chain` whose parameters come from its ISF header. From To explore later (user shader
+operations), whose agreed points (2026-11-26) this starts from: folders named in config, resolved
+like lua-lib's paths; each file declares its parameters in ISF's JSON header; shaders are written in
+GLSL `330 core`; ISF's dialect translation only when external ISF files are wanted; code reloads on
+save, and a changed header needs a restart.
+
+### What the code says (read 2026-11-27)
+
+- Every shader is embedded. `scripts/generate_embedded_shaders.sh` writes `include/EmbeddedShaders.h`
+  (`EMBEDDED_SHADERS`, file name to source) from `src/shaders/*.{vs,fs,gs}`, and every
+  `ShaderSpec::createShader` ignores its `base_path`. `paths.shader_directory` is still read
+  (`ConfigLoader`, through `rebasePath`) and passed to `cvglScene::init`, then `loadShaders`, then
+  `createShader`, which does not use it. Six configs set `"./shaders/"`, two `"../../src/shaders/"`.
+- The programs are fixed: `defineShaderSpecs` registers 11 `ShaderSpec`s, and `loadShaders`
+  compiles each once in `init`. A failure is fatal (`init` returns false).
+- `cvglShader` compiles from strings (`isSource`). After a link, `cacheUniforms` maps each active
+  uniform's name to its location (it reads the type and drops it). A setter naming an unknown
+  uniform does nothing, and a uniform the compiler removed as unused is unknown.
+- An operation is written by hand in about ten places. `mix` (G3-mix) added an `EntryKind`, a word
+  in `parseChain`, `Names` fields for its tex inputs, marking in `plan`, `texLookup`'s `NotListed`,
+  `resolveTex`'s `Lookup::Entry`, `getTexture`, `texChoices`, freeing in `syncTargets`,
+  `runMixPass`, and its parameters in `getParameters` (`/mix/` plus the spec's leaves, `nameParam`
+  for the tex names).
+- `mix.fs`'s `sampleTex` is "a tex as a layer at white shows it" (G3-mix): placed by its space
+  through `screen_to_cam`, mono and mask as white at alpha v, straight colour premultiplied,
+  transparent with no data. An image input has to mean the same here, whatever reads it.
+- The registry is built once. `cvgl_lua_MainProcess` calls `m_scene->init` before
+  `m_scene->getParameters()`, and nothing is added afterwards. So an operation known at `init` can
+  have parameters, and none can appear later.
+- Floats on an attributes block are written from any thread with no lock; tex names go through
+  `m_names_lock` (`nameParam`).
+- The only file watcher is `CueRunner`'s (`efsw`, the cue directory, recursive, `Modified` only). Its
+  callbacks run on efsw's thread; a shader compiles on the GL thread.
+
+### ISF (read 2026-11-27, `github.com/mrRay/ISF_Spec`, the README's "vsn 2.0")
+
+- The header is the first thing in the file: a `/* */` comment holding a JSON dict. `ISFVSN` is
+  mandatory (missing means 1.0).
+- `INPUTS`: each has a `NAME` (it becomes the shader variable) and a `TYPE`: `event`, `bool`, `long`,
+  `float`, `point2D`, `color`, `image`, `audio` or `audioFFT`. Optional `LABEL`; `DEFAULT`, `MIN`,
+  `MAX`, `IDENTITY` where they apply (none for `image`); `long` adds `VALUES` and `LABELS` (a menu).
+  `event` is a momentary button.
+- Supplied to the shader: `TIME`, `TIMEDELTA` (0 on the first frame), `FRAMEINDEX`, `RENDERSIZE`
+  (the pass's size in pixels), `DATE`, `PASSINDEX`, `isf_FragNormCoord` ((0,0) bottom-left, (1,1)
+  top-right); functions `IMG_PIXEL` (pixel coordinates), `IMG_NORM_PIXEL` (normalised), `IMG_SIZE`.
+- `PASSES`: each pass has `TARGET`, `PERSISTENT` (kept across frames, resized with the resolution),
+  `FLOAT`, and `WIDTH`/`HEIGHT` expressions. `IMPORTED`: image files by path.
+- Conventions: a filter has an image input `inputImage`; a transition has `startImage`, `endImage`
+  and a float `progress`.
+- Not stated: the GLSL version (the example writes `gl_FragColor`, which `330 core` lacks), and
+  anything about premultiplied or straight alpha.
+
+### Open questions (recommendation first)
+
+1. **What one is.** Recommended: a file `<name>.fs` is an operation `<name>`, used as `mix` is.
+   It is listed in `/chain`, has one fixed instance and no state, is skipped when nothing reads it,
+   and writes the tex `<name>` (RGBA16F, the screen's size, screen space, premultiplied). A layer
+   shows it, and any later reader can read it. Each `image` input is a tex name read at the
+   operation's position (earlier-only); every other input is a parameter. All of them sit under
+   `/<name>/`. Several instances of one file are W (Open decisions 8). Alternative: instances now,
+   which settles W's addressing before any user operation exists to instance.
+2. **Names.** Recommended: the file's stem is the name. It must be `[a-z0-9_]+`, must not be a word
+   `/chain` already gives a meaning to (the operations, `screen`, `motion`, `cv_*`, `camera*`), and
+   must not be a top-level address already in use (`/layer`, a drawable's prefix, an
+   `osc.destinations` name, `sc`). A refused file warns at boot and is not loaded. A loaded name is
+   an operation word: `/chain` reads it as the operation, never as a target. Alternative: a prefix
+   (`fx_<name>`) keeps user names apart from targets. That puts a prefix on every address and buys
+   nothing the boot check does not.
+3. **Folders.** Recommended: `paths.shaders`, a list of folders like `lua.package_paths`, each
+   resolved by `rebasePath`. Only `*.fs` directly in a folder is read (not recursive). When two
+   folders hold the same name, the first wins and the shadowed file warns.
+   `paths.shader_directory` is deleted with no shim, and the eight configs are edited. Add a shared
+   folder in the repo, beside `lua-lib/`, that any project can list (name to choose:
+   `shader-lib/`?). With no `paths.shaders` key, a project has no user operations. Alternative: keep
+   one `shader_directory`. Then a project cannot add its own shaders to a shared set.
+4. **The built-in shaders.** Recommended: they stay embedded in G4. Loading them from `src/shaders/`
+   would make the tests and every run depend on finding a path, with no fallback (a fallback is the
+   dual support this project does not add). That is engine work, not show building, and it can come
+   on its own. Alternative: load the built-ins from disk now, so they reload on save too.
+5. **The file, and what is supplied.** Recommended: the file is the ISF header followed by GLSL
+   `330 core`, with no `#version` line. The loader prepends `#version 330 core` and a fixed prelude:
+   - ISF's names: `isf_FragNormCoord`, `RENDERSIZE`, `TIME` (the scene's time, which the loop's
+     `decay` runs on), `TIMEDELTA` (that frame's dt), `FRAMEINDEX`, `IMG_NORM_PIXEL`, `IMG_PIXEL`,
+     `IMG_SIZE`;
+   - a uniform per input.
+
+   The shader declares its own `out vec4`. A file then reads like ISF, and porting an external one
+   means changing `gl_FragColor` and `texture2D`, which is what the later dialect translation would
+   do. `DATE` and `PASSINDEX` stay out until wanted. A `#version` line in the file is an error that
+   names the file. Alternative: the file writes `#version 330 core` and the loader splices the
+   prelude in after it. The result is the same, with one more way to get a file wrong.
+6. **What an image input reads, and alpha.** Recommended: `IMG_NORM_PIXEL(name, uv)` returns the
+   input as a layer at white shows it (`mix.fs`'s `sampleTex`): placed by its space, premultiplied,
+   transparent with no data, at the screen's size. So `IMG_SIZE` is `RENDERSIZE` for every input,
+   and a shader never sees a space, a channel count or a missing tex. The output is taken as
+   premultiplied, like every target. ISF says nothing about alpha. Effects that move or average
+   pixels (blur, warp, mix) are right on premultiplied colour. Colour curves on half-transparent
+   pixels are not: such a shader un-premultiplies for itself. Alternative: hand the shader straight
+   colour and premultiply its output. That is right for colour curves, but wrong for every filter
+   that averages pixels (dark fringes where colour meets transparency), and it costs a divide per
+   sample.
+7. **Input types, and what is refused.** Recommended:
+
+   | ISF type | parameter |
+   |---|---|
+   | `float` | Float (`MIN`, `MAX`, `DEFAULT`; `LABEL` as the description) |
+   | `bool` | Bool |
+   | `long` | Int; with `VALUES` and `LABELS`, a Choice of the labels that sets the value |
+   | `color` | Color |
+   | `point2D` | two floats |
+   | `event` | Trigger, true for one frame |
+   | `image` | a tex name (the tex choices function) |
+
+   A file using `audio`, `audioFFT`, `PASSES` or `IMPORTED` is refused at load, with a warning naming
+   the key. Alternative: ignore what is not supported and run the rest. A shader written for
+   `PASSES` would then run its first pass only, wrong with no warning.
+8. **Persistent buffers** (ISF `PASSES`, `PERSISTENT`). Recommended: not in G4. A user operation with
+   state is a second `feedback`, with the lifecycle questions the loop had (cleared when unlisted,
+   remade on a resize, run every frame while listed). That is its own discussion, after G4.
+   Alternative: include them in G4. Feedback-style effects are among the most interesting ISF ones,
+   but the stage would be about twice the size.
+9. **Reload, and a file that does not compile.** Recommended: efsw watches the folders, and a saved
+   file is recompiled on the GL thread at the next render.
+   - Same inputs (names and types): the new program replaces the old, and the values are kept.
+   - A compile error: the old program keeps running, and the GLSL log prints with the file's name.
+   - Changed inputs: the old program keeps running, with the warning "inputs changed: restart to
+     apply". A changed range, default or label is reported as taking effect at restart.
+   - A new file after boot: the warning "restart to load".
+
+   At boot, a file that does not compile still claims its name: it is an operation, with its
+   parameters when the header parsed. `/chain` listing it warns that it is not loaded, and the name
+   does not become a target. Alternative: a broken file is simply not loaded. Its name then becomes
+   a target in `/chain`, empty with no warning.
+
+Agreed in chat 2026-11-27:
+- Items 1, 2, 7 and 9, as recommended.
+- Item 3, with `shader-lib/` as the repo's shared folder. Item 4 is reversed: **nothing is
+  embedded**; every shader, built-ins included, is read from the folders the config lists. The
+  embedding script, its CMake step and `include/EmbeddedShaders.h` go. That raises items 10-12.
+- Item 5, changed in discussion: **the file writes `#version 330 core`** (it names the language the
+  file is written in, so it stays with the code, and editor tooling reads it). The loader refuses
+  any other version, and inserts the prelude after that line, then a `#line` so compile errors
+  name the file's own lines.
+- Item 6, as recommended, with an `unpremultiply()` helper in the prelude for colour-curve shaders.
+- Item 8: deferred; not thought about yet. G4 refuses such files (item 7), and adding them later is
+  additive.
+- **Trimmed after the spec was written** (2026-11-27): ISF compatibility is not a requirement, so
+  item 7 loses `event` and `long` menus, and a required `ISFVSN`. See the G4 spec, Decided against.
+
+Raised by item 4's reversal (2026-11-27; recommendation first):
+
+10. **The layout of `shader-lib/`.** Recommended: the engine's sources move from `src/shaders/` to
+    `shader-lib/engine/` (`git mv`, all 18 files), and a built-in names its files with that prefix
+    (`engine/mix.fs`), resolved through the folder list like any file. Shared operations sit
+    directly in `shader-lib/`; a project's own sit in its `shaders/`. The operation scan reads only
+    the top of each folder, so the engine's files are never candidates, and a project replaces an
+    engine source only by deliberately making `engine/<file>`. Alternative: a flat `shader-lib/`,
+    with operations told apart by their header. A project's `fill.fs` would then replace the engine's
+    by accident.
+11. **The list's default, a missing file, the tests.** Recommended: `paths.shaders` defaults to
+    `["shader-lib/"]` when absent (`rebasePath` finds the repo's through `../..` or
+    `$ANIMISM_ROOT`), so a project lists folders only to add its own: `["shaders/", "shader-lib/"]`.
+    A built-in's file found in no folder is fatal at boot, naming the file and every folder searched
+    (a built-in failing is fatal today). `cvgl_tests` gets `shader-lib/` copied beside it by a
+    POST_BUILD step, as `lua-lib/` is, and its `scene.init` calls name it. Alternative: no default.
+    Every config must then list `shader-lib/`, and one that does not fails at boot.
+12. **Built-ins reload on save too.** Recommended: yes. The watcher G4 adds for operations sees the
+    engine's files too. A saved file recompiles every program naming it (`basic_vertex.vs` is named
+    by ten), and a compile error keeps the old program, as in item 9. A built-in's uniforms are its
+    C++ spec's, so there is no "restart to apply" case. Alternative: operations only; an engine
+    shader edit takes a restart (no rebuild).
+
+Agreed in chat 2026-11-27: items 10-12 as recommended. The six files no current program names
+(`luma_alpha_color.fs`, `screen_vignette.fs`, `thick_line.{vs,gs,fs}`, `vertex.vs`) move too, into
+`shader-lib/backup/`. Specified: see the G4 spec.
+
+Not in G4, whatever the answers: the ISF dialect translation for external files (agreed later, 2026-11-26),
+several instances (W), persistent buffers (item 8), an operation's own vertex shader (ISF's `.vs`),
+`DATE`.
+
+## G4 spec
+
+Status: **specified 2026-11-27, not built.** From G4 (in discussion): items 1-7, 9-12 as agreed,
+item 8 deferred, then trimmed the same day: the files are ISF-shaped, not ISF files (Decided against,
+ISF compatibility). Points raised while writing are under "Raised while writing", all agreed.
+
+### What it does
+
+- Nothing is embedded. Every shader is a file in a folder that `paths.shaders` lists, searched in
+  order. The engine's own sources are `shader-lib/engine/`, read through that list like any file.
+- A `.fs` file directly in a listed folder, starting with a header (ISF's shape), is a **user operation**: a
+  word in `/chain` that works as `mix` does (G3-mix). It has one instance and no state, is skipped
+  when nothing reads it, and writes the tex `<name>` (screen space, premultiplied), which a layer
+  shows and any later reader reads.
+- Its `image` inputs are tex names read at its position (earlier-only). Its other inputs are
+  parameters. All of them sit under `/<name>/`.
+- Saving a file recompiles it at the next render: an operation, a built-in's source, or the
+  prelude. A failed compile keeps the old program. A changed header asks for a restart.
+
+### Folders: `shader-lib/` and `paths.shaders`
+
+- `shader-lib/` is at the repo root, beside `lua-lib/`:
+  - `shader-lib/engine/`: the 12 files the built-in specs name, moved by `git mv` from
+    `src/shaders/`: `basic_vertex.vs`, `crop_fragment.fs`, `cvmask.fs`, `feedback.fs`, `fill.fs`,
+    `flow.fs`, `line_extrude.vs`, `lumakey.fs`, `mask_combine.fs`, `mix.fs`, `motion.fs`,
+    `solid_color.fs`. Also the new `isf_prelude.glsl` (below).
+  - `shader-lib/backup/`: the six files no current program names, moved the same way:
+    `luma_alpha_color.fs`, `screen_vignette.fs`, `thick_line.fs`, `thick_line.gs`, `thick_line.vs`,
+    `vertex.vs`. Nothing reads this folder; the legacy apps' copy step does (Migration).
+  - `shader-lib/*.fs`: shared operations. G4 adds two examples, `invert.fs` and `rgb_split.fs`
+    (below).
+  - `src/shaders/` is then empty and is removed.
+- `paths.shaders`: an array of strings, each resolved by `ConfigLoader::rebasePath` (project
+  folder, its `../..`, `$ANIMISM_ROOT`, cwd), kept in order in `AppConfig::shader_paths`
+  (`std::vector<std::string>`, replacing `shader_dir_path`). When absent it is `["shader-lib/"]`,
+  resolved the same way. A project with its own adds them before it, for example
+  `["shaders/", "shader-lib/"]`. A value that is not an array of strings is a config error, reported
+  as `ConfigLoader` reports the others.
+- `paths.shader_directory` is deleted. A config that still has it warns once at load, naming
+  `paths.shaders`, and the value is not used (Raised while writing, C).
+- **Resolving a file** `rel` (such as `engine/mix.fs`): the first folder in the list where
+  `<folder>/<rel>` is a regular file. If a later folder also holds it, one line at boot names both
+  paths and which is used. A built-in whose file no folder holds is fatal: `init` returns false
+  after printing the file and every folder searched, in order.
+
+### Built-ins (`ShaderSpec`, `cvglScene::init`)
+
+- `ShaderSpec::createShader(const std::string &base_path)` is replaced by two pure virtuals,
+  `vertexFile()` and `fragmentFile()`, each returning a path relative to a shader folder
+  (`"engine/basic_vertex.vs"`). All 11 specs in `StandardShaderSpecs.hpp` name the same files as
+  today, with the `engine/` prefix. `#include "EmbeddedShaders.h"` goes.
+- `cvglScene::init(const std::vector<std::string> &shader_paths)`: it stores the list, then for
+  each spec reads both files (resolved as above), compiles with
+  `cvglShader(vSrc, fSrc, true)`, and hands the program to the renderer as now. A missing file or a
+  failed compile prints the spec's name and both resolved paths, and `init` returns false, as a
+  failure does today.
+- The scene records, per built-in, its two resolved absolute paths (`m_builtin_files`: spec name to
+  pair). Reload reads them.
+- The renderer is unchanged: `addShader(name, program)` already replaces, and every pass calls
+  `getShader` each frame. Nothing holds a program pointer across frames (read 2026-11-27).
+
+### An operation's file
+
+```
+/*{
+  "DESCRIPTION": "Inverts colour.",
+  "INPUTS": [
+    { "NAME": "inputImage", "TYPE": "image" },
+    { "NAME": "amount", "TYPE": "float", "DEFAULT": 1.0, "MIN": 0.0, "MAX": 1.0 }
+  ]
+}*/
+#version 330 core
+out vec4 FragColor;
+void main()
+{
+  vec4 c = unpremultiply(IMG_THIS_NORM_PIXEL(inputImage));
+  c.rgb = mix(c.rgb, 1.0 - c.rgb, amount);
+  FragColor = vec4(c.rgb * c.a, c.a);
+}
+```
+
+- **The header** is the first thing in the file (whitespace may come before it): a `/*` comment whose
+  body, trimmed, is a JSON object, ending at the first `*/`. A file that does not start with `/*`
+  followed by optional whitespace and `{` is not an operation (below).
+- **`#version`**: the first line after the header that is not blank and not a `//` comment must be
+  `#version 330 core` (tokens separated by any whitespace). Any other version, or none, refuses the
+  file.
+- **Keys**: `DESCRIPTION` (the operation's description in the `/chain` parameter's text and the
+  printout) and `INPUTS`, both optional. `ISFVSN` is allowed and ignored. Any other key refuses the
+  file, naming the key: one rule, with no list of ISF keys (`PASSES`, `IMPORTED` and `CREDIT` are
+  refused by it like any other).
+- **Inputs**: `INPUTS` is an array (absent means none). Each entry needs `NAME` and `TYPE`.
+  - `NAME` is a GLSL identifier, `[A-Za-z][A-Za-z0-9_]*`. It must not start with `gl_`, contain
+    `__`, or be a name the prelude defines: `TIME`, `TIMEDELTA`, `FRAMEINDEX`, `RENDERSIZE`,
+    `Texcoord`, `unpremultiply`, any `IMG_*`, any `isf_*`. Names are unique within the file, and
+    match case-sensitively. A leading `_` is refused (the prelude's names start `_isf_`).
+  - `TYPE` is one of `float`, `bool`, `long`, `color`, `point2D`, `image`. Anything else (ISF's
+    `event`, `audio`, `audioFFT` included) refuses the file, naming the input.
+  - At most 8 `image` inputs (units 0-7); a 9th refuses the file.
+  - Keys of an input: `NAME`, `TYPE`, `LABEL` (any type), and `DEFAULT`, `MIN`, `MAX` (`float`,
+    `long`, `color`, `point2D`). Any other key, one of these on a type without it, or a value of the
+    wrong JSON type (a string `DEFAULT` on a `float`) refuses the file, naming input and key.
+- What the parse produces, `IsfDesc`: the description, and the inputs in file order, each with name,
+  type, label, default, min and max as the type has them. Read by the parameter
+  registration, the source assembly, `runUserPass` (types, units) and reload (comparison).
+
+### The prelude (`shader-lib/engine/isf_prelude.glsl`) and the assembled source
+
+The source compiled for an operation, in order:
+1. The file's text up to and including its `#version` line (the header comment stays; GLSL allows
+   comments before `#version`).
+2. The prelude file, resolved through the folder list like any engine file.
+3. Generated lines: for each `image` input, in file order, `#define <NAME> <k>` (k = 0, 1, ...); for
+   each other input, a uniform: `float` -> `uniform float`, `bool` -> `uniform bool`,
+   `long` -> `uniform int`, `color` -> `uniform vec4`, `point2D` -> `uniform vec2`, named `<NAME>`.
+4. A `#line` directive, so that the file's next line reports as its own line number in compile
+   logs. Which value to write (N or N-1, GLSL versions have differed) is **measured**, by a test
+   compiling a file with an error on a known line (test 13), not assumed.
+5. The rest of the file.
+
+The vertex shader is `engine/basic_vertex.vs` (its `Texcoord` is (0,0) bottom-left over `m_quad`,
+read 2026-11-27, which is ISF's `isf_FragNormCoord`). `transform_matrix` is set to identity, as the
+mix pass does.
+
+The prelude:
+
+```glsl
+// Supplied to every user operation (G4). An image input's NAME is #defined to its unit, so it
+// is read only through the IMG_ functions, which place it as a layer at white shows it.
+in vec2 Texcoord;
+#define isf_FragNormCoord Texcoord
+
+uniform vec2 RENDERSIZE; // the screen's size in pixels
+uniform float TIME;      // scene time, seconds
+uniform float TIMEDELTA; // this frame's dt
+uniform int FRAMEINDEX;  // renders since the scene started, from 0
+uniform mat3 _isf_screen_to_cam;
+
+uniform sampler2D _isf_tex0, _isf_tex1, _isf_tex2, _isf_tex3, _isf_tex4, _isf_tex5, _isf_tex6,
+    _isf_tex7;
+uniform int _isf_ch0, _isf_ch1, _isf_ch2, _isf_ch3, _isf_ch4, _isf_ch5, _isf_ch6, _isf_ch7;
+uniform int _isf_sp0, _isf_sp1, _isf_sp2, _isf_sp3, _isf_sp4, _isf_sp5, _isf_sp6, _isf_sp7;
+uniform int _isf_pm0, _isf_pm1, _isf_pm2, _isf_pm3, _isf_pm4, _isf_pm5, _isf_pm6, _isf_pm7;
+
+// mix.fs's sampleTex, with the coordinate as an argument.
+vec4 _isf_place(sampler2D t, int channels, int space, int premultiplied, vec2 uv)
+{
+  if (channels <= 0)
+    return vec4(0.0);
+  if (space == 0)
+  {
+    uv = (_isf_screen_to_cam * vec3(uv, 1.0)).xy;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+      return vec4(0.0);
+  }
+  vec4 c = textureLod(t, uv, 0.0);
+  if (channels == 3)
+    return premultiplied == 1 ? c : vec4(c.rgb * c.a, c.a);
+  return vec4(channels == 2 ? c.r * c.g : c.r);
+}
+
+vec4 _isf_pixel(int i, vec2 uv)
+{
+  if (i == 0) return _isf_place(_isf_tex0, _isf_ch0, _isf_sp0, _isf_pm0, uv);
+  if (i == 1) return _isf_place(_isf_tex1, _isf_ch1, _isf_sp1, _isf_pm1, uv);
+  // ... the same for 2..7
+  return vec4(0.0);
+}
+
+#define IMG_NORM_PIXEL(i, uv) _isf_pixel(i, uv)
+#define IMG_PIXEL(i, p) _isf_pixel(i, (p) / RENDERSIZE)
+#define IMG_THIS_NORM_PIXEL(i) _isf_pixel(i, isf_FragNormCoord)
+#define IMG_THIS_PIXEL(i) _isf_pixel(i, isf_FragNormCoord)
+#define IMG_SIZE(i) RENDERSIZE
+
+// Straight colour from premultiplied: for colour curves (G4 item 6). Transparent stays 0.
+vec4 unpremultiply(vec4 c)
+{
+  return c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);
+}
+```
+
+Written out in full in the file (the `// ...` above is the spec's shorthand for units 2-7). Every
+input is placed in screen space, so `IMG_SIZE` is `RENDERSIZE` for all of them. The `#define` of
+an image input's name means `texture(inputImage, uv)` does not compile (Raised while writing, B).
+The prelude uses only function-like macros, no token pasting.
+
+### Parameters from inputs
+
+Under `/<name>/<NAME>`, in file order, after the built-in parameters, with `LABEL` (else `NAME`) as
+the description, ended by the type in brackets (`"Amount [float]"`):
+
+| `TYPE` | parameter | default when the header gives none |
+|---|---|---|
+| `float` | `param::Float`, range `MIN`..`MAX` (0..1 when absent) | `MIN`, else 0 |
+| `bool` | `param::Bool` | false |
+| `long` | `param::Int`, range `MIN`..`MAX` (0..10 when absent) | `MIN`, else 0 |
+| `color` | `param::Color` | (0, 0, 0, 1) |
+| `point2D` | `param::FloatArray` of 2, one range for both: the least of `MIN`, the greatest of `MAX` (0..1 when absent) | (0, 0) |
+| `image` | a tex name: `nameParam` with the tex choices function | `""` |
+
+- Values live in the operation (`UserOperation::values`, one slot per non-image input), written by
+  the setters from any thread with no lock, as the built-in floats are.
+- Image input names are in `Names`, as `mix_a` is: `std::map<std::string, std::string> op_images`,
+  keyed `"<name>/<NAME>"`, under `m_names_lock`, default `""`.
+- An operation whose header did not load (below) has no parameters.
+
+### Loading operations (`cvglScene::loadOperations`)
+
+`void loadOperations(const std::set<std::string> &taken)`, on the GL thread, after `init` and before
+`getParameters`. `taken` is the address prefixes other subsystems own (MainProcess, below). It:
+
+1. Lists, in each folder in order, the regular files directly in it (not recursive) ending `.fs`,
+   sorted by name. Their stem is the candidate name.
+2. Refuses, with a warning naming the file and the reason, and **does not claim the name**:
+   - a stem that is not `[a-z0-9_]+`;
+   - a stem that is a `/chain` word or reserved (`lumakey`, `mask_combine`, `feedback`, `mix`,
+     `screen`, `motion`, `cv_*`, `camera*`), or `input` (A);
+   - a stem in `taken`, or the first address segment of a built-in scene parameter (from
+     `builtInParameters()`, below);
+   - a stem already claimed by an earlier folder (the shadow line, as for any file);
+   - a file that does not start with an ISF header ("not an operation: no ISF header").
+3. Every other file **claims its name**. It becomes a `UserOperation` in `m_ops` (the vector order is
+   the load order: folders in order, names sorted within each), even when the next steps fail:
+   - The header is parsed (`parseIsf`). A failure (JSON, a refused key, type or name,
+     the `#version` line) prints the file and the reason. The operation then has no `IsfDesc`, so no
+     inputs and no program.
+   - With a header, the source is assembled and compiled. A failure prints the file and the GLSL log.
+     The operation keeps its `IsfDesc` (so its parameters exist) and has no program.
+
+`UserOperation` holds (and who reads each):
+- `name`: `parseChain`, the plan, names, addresses, warnings.
+- `path` (absolute): reload's file matching, messages.
+- `desc` (`std::optional<IsfDesc>`): parameters, assembly, `runUserPass`, reload's comparison.
+- `program` (`std::unique_ptr<cvglShader>`, owned here, not the renderer's; null when not compiled):
+  `runUserPass`.
+- `values`: the setters; `runUserPass`.
+- `target` (`std::unique_ptr<cvglFramebuffer>`, RGBA16F) and `made` (written this frame, cleared at
+  the start of `render` with the others): `resolveTex`, `getTexture`.
+
+`m_ops` never changes size after `loadOperations`, so a parameter's captured pointer stays valid.
+
+### Chain, plan and names (each as G3-mix did for `mix`)
+
+- `parseChain` (now a member, since it reads `m_ops`, or given the op names): a word naming an
+  operation in `m_ops` is `EntryKind::User`; a repeat is ignored and warns. It is checked before
+  the target rule, so an operation's name is never a target.
+- `ChainEntry` gains `int op = -1` (the index in `m_ops` for `User`).
+- `plan`: a running `User` entry marks each `image` input's tex name with `markTex` at its position.
+  Its `runs` comes from its readers, as for every stateless entry. An entry whose operation has no
+  program still marks nothing and warns once (`/chain: '<name>' is not compiled; it makes nothing`).
+- `texLookup`: an operation not listed is `NotListed` (`'<name>' is not in /chain`), as `mix` is.
+- `resolveTex`, `Lookup::Entry` of kind `User`: `screenRef` of the operation's `target` when `made`.
+- `getTexture(name)`: an operation's `target` when made this frame, else 0.
+- `texChoices`: the operations' names after `mix`, in `m_ops` order, listed or not.
+- `syncTargets`: frees an operation's `target` when its entry is not in `/chain`.
+- `maskLookup` is unchanged: an operation is not a mask (as `mix` is not).
+- The `/chain` parameter's description lists the user operations, with each `DESCRIPTION`.
+
+Names (added to G3's table):
+
+| name | tex | space | channels | premultiplied |
+|---|---|---|---|---|
+| a user operation, while listed | its `target`, written this frame | screen | 3 when made this frame, else 0 | yes |
+
+### The pass (`runUserPass`)
+
+`runUserPass(UserOperation &op, const Names &nm, const Plan &plan, int position, float dt)`,
+`render` step 6, `case EntryKind::User`:
+- With no `program`: return (the plan warned).
+- (Re)make `target` at the screen's size, as `runMixPass` does.
+- For each `image` input k: `resolveTex(name, "/<op>/<NAME>", plan, position, op.name, false)`; a
+  camera-space result while not `m_mapped` becomes channels 0. Set `_isf_ch<k>`, `_isf_sp<k>`,
+  `_isf_pm<k>`; bind unit k to the tex, or `m_no_colour` with no data.
+- Bind `m_no_colour` to every unit up to 7 that no input uses (every sampler needs a complete
+  texture, used or not), and set each `_isf_tex<k>` sampler uniform to unit k (all eight: an unset
+  sampler reads unit 0).
+- Set `transform_matrix` (identity), `RENDERSIZE` (`m_screen_size`), `TIME` (`m_scene_time`, after
+  this frame's `+= dt`), `TIMEDELTA` (`dt`), `FRAMEINDEX` (`m_frame_index`, a new counter: 0 on the
+  first `render`, incremented once per `render` call), `_isf_screen_to_cam` (`m_screen_to_cam`),
+  and each non-image input's uniform from `values`.
+- Bind `target`, blending off, draw `m_quad`, make unit 0 active again, `made = true`.
+
+### Reload
+
+- **The watcher.** `watchShaders()`, called by MainProcess after `getParameters`, starts one
+  `efsw::FileWatcher` over every listed folder (recursive, so `engine/` is seen). The listener is
+  declared before the watcher in `cvglScene`, so the watcher (whose destructor joins its thread) is
+  destroyed first; the scene's destructor resets the watcher before anything else. Tests do not
+  start it.
+- **Its callback** (efsw's thread) takes `Add`, `Modified` and `Moved` (the new name), builds the
+  absolute path, and calls `shaderFileChanged(path)`. That function only inserts into
+  `m_changed_files` (a `std::set<std::string>`) under `m_reload_lock`. Tests call it directly.
+- **At the start of `render`** (GL thread), the set is swapped out under the lock, and each path is
+  handled:
+  - **A built-in's file** (in `m_builtin_files`): every spec naming it recompiles (`basic_vertex.vs`:
+    ten). On success `addShader` replaces the program, and `<spec>: reloaded` prints. On failure the
+    old program stays, and the spec's name, the path and the GLSL log print.
+  - **The prelude**: every operation with a desc recompiles, as below.
+  - **An operation's file** (`path` matches): re-read, re-parse, and compare with the loaded `desc`.
+    The inputs are the same when they have the same set of (`NAME`, `TYPE`) pairs.
+    - Header fails to parse: the old program stays; print the reason.
+    - Inputs differ (or there was no desc at boot, and the new header has inputs): the old program
+      stays; print `<name>: inputs changed: restart to apply`.
+    - Same inputs: assemble and compile with the **new** desc (image units follow the new order), and
+      keep `values`. On success, replace `program` and `desc`, and print `<name>: reloaded`. Also
+      print `ranges, defaults or labels changed: they apply at restart` when any of those differ. A
+      parameter's range lives in the registry, built once. On a compile failure the old program and
+      desc stay; print the GLSL log.
+  - **Any other `.fs` directly in a listed folder**: print `<file>: new shader: restart to load`,
+    once per path.
+  - **Anything else** (a file in `backup/`, a shadowed copy, a `Delete`): ignored.
+- A print names the absolute path, so the folder it came from is plain.
+
+### MainProcess and config
+
+- `AppConfig::shader_paths` replaces `shader_dir_path`. `cvgl_lua_MainProcess` stores it (as
+  `m_shader_paths`) and calls `m_scene->init(m_shader_paths)`. It keeps the destination names from
+  `appConfig.osc_destinations` for the next step.
+- `initMainParamHandlers`, before `m_params.add("Scene / Shaders", m_scene->getParameters())`:
+  `m_scene->loadOperations(taken)`, where `taken` is the first address segment of every parameter
+  already in `m_params`, every `osc_destinations` name, and `sc`. After it: `m_scene->watchShaders()`.
+- `cvglScene::getParameters()` becomes `builtInParameters()` (today's body) plus the operations'
+  parameters. `loadOperations` reads `builtInParameters()` only for its address segments.
+
+### Threading
+
+Unchanged in kind. Setters run on any thread: floats with no lock, tex names under
+`m_names_lock`. The watcher thread only inserts paths under `m_reload_lock`. Every
+compile, every program swap, and `m_ops`' targets are on the GL thread.
+
+### Migration
+
+- `git mv` the 18 files as listed above; remove `src/shaders/`.
+- Delete `scripts/generate_embedded_shaders.sh`, `include/EmbeddedShaders.h` (tracked, generated),
+  and CMake's "Embed Shaders" block (the `SHADER_FILES` glob, the custom command, the
+  `CORE_SOURCES` append).
+- `cvgl_tests`: a POST_BUILD step copies `shader-lib/` beside it, as `lua-lib/` is copied. The four
+  `scene.init("")` calls become `scene.init({"shader-lib"})` (cwd `build/`).
+- The legacy apps (`cvgl`, `zhdk`, `basic_app`, off by default): their POST_BUILD copies of
+  `${SOURCE_DIR}/shaders/` copy `shader-lib/engine/` and `shader-lib/backup/` into the same
+  `shaders/` instead. They were already missing `fragment.fs` and `flow_repos.fs` (read 2026-11-27);
+  that stays as it is.
+- The eight configs: delete `paths.shader_directory`, and the `paths` block when it is then empty.
+  `proj/sc-dev/config.json` has the user's own uncommitted changes: the line is edited in the
+  working tree and that file is **not committed** (G).
+
+### Code touched
+
+- `include/ShaderSpec.hpp`, `include/StandardShaderSpecs.hpp`: `vertexFile`/`fragmentFile`.
+- `include/IsfOperation.hpp`, `src/gl/IsfOperation.cpp` (new, no GL): `parseIsf(text) ->
+  IsfDesc or a refusal message`, and `assembleSource(desc, fileText, prelude, lineDirective) ->
+  string`. Testable without a window.
+- `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`: `init(paths)`, file resolution,
+  `loadOperations`, `UserOperation`, `EntryKind::User`, `runUserPass`, `m_frame_index`, the plan,
+  names and choices changes, `builtInParameters`, reload (`shaderFileChanged`, `watchShaders`, the
+  per-render handling).
+- `servers/lua_core/ConfigLoader.cpp`, `include/AppConfig.hpp`,
+  `servers/lua_core/cvgl_lua_MainProcess.{hpp,cpp}`.
+- `CMakeLists.txt`; `servers/tests/test_main.cpp`; `servers/tests/fixtures/shaders/` (new).
+- `shader-lib/` (moved and new files); the eight configs.
+
+### Example operations (`shader-lib/`)
+
+- `invert.fs`: the file shown above. A colour curve, using `unpremultiply`.
+- `rgb_split.fs`: `inputImage`, `amount` (`float`, 0..0.05, default 0.01) and `angle` (`float`,
+  0..360, default 0). Output: red from `IMG_NORM_PIXEL` at `+offset`, green at the pixel, blue at
+  `-offset`, alpha the greatest of the three samples' alphas (the mean could fall below a colour
+  channel, which is not premultiplied colour), where offset is `amount` along `angle`. An effect
+  that moves pixels, right on premultiplied colour.
+
+Manual check, `proj/sc-dev/feedback-test.lua`: a key `i` that cycles
+`/chain "input lumakey mask_combine rgb_split"` (layer 2 showing `rgb_split`, `/rgb_split/inputImage
+"camera"`), then `invert` reading `rgb_split`, then off. Then edit `rgb_split.fs` while it runs: a
+change to the code shows at once, a syntax error keeps it running and prints the log, and a new
+input prints the restart line.
+
+### Tests
+
+`test_isf` (no GL), new:
+1. `parseIsf` on `invert.fs`'s text: two inputs, types, the float's default, min and max.
+2. Refusals, each naming its reason: a top-level key `PASSES`; an `event` input; an input key
+   `VALUES`; `MIN` on a `bool`; inputs named `_x`, `TIME`, `gl_x`, `a__b`, a duplicate; a 9th
+   image input; `#version 410`; no `#version`; JSON that does not parse; a string `DEFAULT` on a
+   `float`. Accepted: `"ISFVSN": "2"` (ignored) and a header with no `INPUTS`.
+3. `assembleSource`: the `#version` line first, then the prelude, then `#define inputImage 0`,
+   `uniform float amount;`, the `#line`, then the body unchanged.
+
+`test_gl_ops` (on `test_gl_layers`' harness, `init({"fixtures/shaders", "shader-lib"})`, numbered
+from 1):
+1. `init({"nowhere"})` fails, and the printed message names a built-in file and the folder.
+2. Every built-in compiles from `shader-lib/` (the rest of `cvgl_tests` passing is the wider check).
+3. Fixture `copy.fs` (`inputImage` -> `IMG_THIS_NORM_PIXEL`) after a target holding a solid quad:
+   a layer showing `copy` equals a layer showing the target.
+4. Placement equals `mix`'s: for `inputImage` in {a target, `camera` (straight, camera space), a
+   mono CV tex, `lumakey` (a mask), `""`}, `copy` equals the built-in `mix` with `a` that tex and
+   `amount` 0, at sampled pixels inside and outside the camera image. Also with `m_mapped` false:
+   `camera` gives transparent.
+5. Fixture `mix_isf.fs` (`startImage`, `endImage`, `progress`) at 0.25 equals the built-in `mix`
+   at 0.25, within RGBA16F precision.
+6. Parameters exist with their ranges and defaults: `float`, `bool`, `long`, `color`, `point2D`,
+   `image`. Setting each changes the fixture's output as written (a fixture that writes each input
+   into a pixel channel).
+7. Earlier-only: an operation reading a target listed after it warns as refused; an operation not
+   in `/chain` read by a layer warns `not in /chain`; an operation nothing reads is not run (`made`
+   false).
+8. Names at boot: `Bad-Name.fs`, a top-level `mix.fs`, `input.fs`, a stem in `taken` and a file
+   with no header are not loaded and warn. The no-header file's stem is then a target in `/chain`.
+9. A fixture whose header loads and whose code does not compile: its name is an entry, not a
+    target; it warns `not compiled`; a layer showing it shows nothing; its parameters exist.
+10. Shadowing: the same operation name in two folders loads the first and prints the shadow line.
+11. `TIME`, `TIMEDELTA`, `FRAMEINDEX`, `RENDERSIZE`: a fixture writing them into its colour
+    matches the scene's values over two renders.
+12. Reload, through `shaderFileChanged` on copies in a temp folder (never the build's fixtures):
+    same inputs, new code -> new output, values kept; a syntax error -> the old output, the log
+    printed; a new input -> the old output, the restart line; a built-in (a temp copy of
+    `shader-lib` with `engine/solid_color.fs` changed) -> the new colour; the prelude -> every
+    operation recompiled.
+13. `#line`: a fixture with an error on its line 12 prints a log naming line 12. This is where the
+    directive's value is measured.
+
+### Not in G4
+
+Importing external ISF files: the dialect translation (`gl_FragColor`, `texture2D`, no
+`#version`) and what G4 trimmed (`ISFVSN`'s meaning, `event`, `long` menus). Persistent buffers and
+`PASSES` (item 8), several instances of one file (W), an operation's own vertex shader, `DATE`,
+`PASSINDEX`, `IMPORTED` images, reading an operation as a mask.
+
+### Docs on landing
+
+- `CHANGELOG.md`: user operations, `shader-lib/`, `paths.shaders` replacing `shader_directory`,
+  built-ins reload on save, the deleted embedding.
+- `ARCHITECTURE.md`: shader loading in the `cvglScene`/`ShaderSpec` parts of §2 and wherever
+  embedding is described; the reload path.
+- `CLAUDE.md`: the Build section (no embedding, nothing to re-run for a new shader), and "Adding a
+  new shader" (a built-in names `engine/` files; an operation is only a file).
+- This plan: G4's status, and "G4 as built".
+- Grep for `EmbeddedShaders`, `src/shaders` and `shader_directory` in `docs/` and the READMEs.
+
+### Raised while writing (agreed 2026-11-27, as recommended)
+
+- **A. `input` is refused as an operation name.** It is the default target of `/chain`,
+  `/feedback/in` and `/lumakey/in`; an `input.fs` would change what the defaults mean. Not taken:
+  allowing it, so the defaults would name the operation.
+- **B. An image input is read only through `IMG_*`.** Its name is `#define`d to its unit, which is
+  how one function places any input without token pasting. A raw `texture(inputImage, uv)` does not
+  compile, which is the point: it would skip placement. Not taken: rewriting `IMG_*` calls in the
+  text, as ISF hosts do, so the name stays a real sampler; that is a small parser over GLSL.
+- **C. A leftover `paths.shader_directory` warns once at load,** naming `paths.shaders`, and is not
+  used. Not taken: ignoring it silently, as unknown keys are.
+- **G. `proj/sc-dev/config.json`**: its `shader_directory` line is edited in the working tree and the
+  file is left uncommitted, because it holds the user's own changes.
+
+D (a required `ISFVSN`), E (when an `event` input is true) and F (an unknown `long` label) were
+raised too, and went with the trim: see Decided against, ISF compatibility.
+
+### Decided against (G4)
+
+- Keeping the built-ins embedded (item 4, reversed 2026-11-27): every shader is read from the
+  listed folders.
+- The loader writing `#version` (item 5): the file writes it.
+- Straight colour into an operation (item 6): inputs and output are premultiplied, with
+  `unpremultiply()` in the prelude.
+- A flat `shader-lib/` (item 10): the engine's files are under `engine/`, so a project cannot
+  replace one by accident.
+- No default folder list (item 11).
+- Reloading operations only (item 12).
+- A name prefix for operations, such as `fx_` (item 2).
+- Instances now (item 1): W.
+- Running what is supported and ignoring the rest of a header (item 7): the file is refused.
+- Programs for operations in the renderer's map: a user's `fill.fs` would share a key with the
+  built-in `fill` spec. An operation owns its program.
+- **ISF compatibility as a requirement** (2026-11-27, after the spec was first written). The files
+  are ISF-shaped (the JSON header, `INPUTS`, the `IMG_*` and `TIME`-style names) but are not ISF
+  files, and would not run in another ISF host anyway: they write `#version 330 core` and their own
+  output, read premultiplied inputs, and rely on placement. So compatibility only ever meant
+  importing others' shaders, which needs the dialect translation regardless. Trimmed with it: a
+  required `ISFVSN` (now allowed and ignored), the `event` type, `long` with `VALUES`/`LABELS` as a
+  menu, `point2D`'s per-component ranges, and lists of ISF keys to ignore or refuse (one rule
+  instead: any key not read refuses the file). These come back with ISF import, if it is wanted.
+
 ## To explore later
 
 - **GPU-to-CPU readback: recording, and GL before CV** (raised 2026-11-25, C1 item 7). Nothing reads
@@ -3526,7 +4194,9 @@ as written. Where the code says more than the spec did:
     input) needs a restart while the registry is built once.
 
   Bears on G3 item 6 and the open point under its Proposed model: user operations need an order the
-  user gives.
+  user gives. G3's `/chain` gives it. Taken up as G4, 2026-11-27: see G4 (in discussion). G4's files are
+  ISF-shaped but not ISF files; importing external ISF files stays here (the dialect translation,
+  and what G4 trimmed).
 
 ## Open decisions
 
