@@ -43,7 +43,7 @@ struct AppConfig {
     std::string keyboard_map_path;
 
     // Paths
-    std::string shader_dir_path;
+    std::vector<std::string> shader_paths;
 
     // Camera Settings (Raw JSON objects to be processed by factory)
     nlohmann::json camera_configs;

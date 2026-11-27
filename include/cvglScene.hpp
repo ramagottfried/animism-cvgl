@@ -45,7 +45,9 @@ public:
 
   cvglScene() = default;
 
-  bool init(const std::string &shader_dir_path);
+  // shader_paths: shader folders in priority order; a built-in's file is the first
+  // <folder>/<file> that exists. False if a built-in has no file or fails to compile.
+  bool init(const std::vector<std::string> &shader_paths);
 
   // The caller has bound and cleared the default framebuffer. /chain lists the targets and
   // operations in run order; each drawable is drawn into the targets /<prefix>/to names, and the
@@ -115,13 +117,17 @@ public:
 
 private:
   void defineShaderSpecs();
-  bool loadShaders(const std::string &shader_dir_path);
+  bool loadShaders();
   void sortDrawables();
 
   std::unique_ptr<cvglRenderer> m_renderer;
 
   std::unordered_map<std::string, std::unique_ptr<ShaderSpec>> m_shader_specs;
   std::unordered_map<std::string, std::unique_ptr<cvglShader>> m_shaders;
+  // The folders init() was given, in priority order.
+  std::vector<std::string> m_shader_paths;
+  // Built-in spec name -> (vertex, fragment) resolved paths, canonical.
+  std::map<std::string, std::pair<std::string, std::string>> m_builtin_files;
 
   std::unordered_map<std::string, Drawable> m_drawables;
   std::vector<const Drawable *> m_draw_order_cache;

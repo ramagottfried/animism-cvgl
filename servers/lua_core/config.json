@@ -21,9 +21,6 @@
   "midi": [
     "nanoKONTROL2"
   ],
-  "paths": {
-    "shader_directory": "./shaders/"
-  },
   "cameras": [
     {
       "type": "decklink",

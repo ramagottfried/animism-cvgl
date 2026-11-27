@@ -1719,7 +1719,7 @@ static bool test_gl_feedback()
     return true;
   }
   cvglScene scene;
-  if (!scene.init(""))
+  if (!scene.init({"shader-lib"}))
   {
     std::cerr << "FAILED (gl feedback): scene.init" << std::endl;
     return false;
@@ -2252,7 +2252,7 @@ static bool test_gl_flow()
     return true;
   }
   cvglScene scene;
-  if (!scene.init(""))
+  if (!scene.init({"shader-lib"}))
   {
     std::cerr << "FAILED (gl flow): scene.init" << std::endl;
     return false;
@@ -3218,6 +3218,47 @@ static bool test_cv_textures()
   return ok;
 }
 
+// --- shader folders and operations (needs a window; hidden, SKIPs without a display) ---
+static bool test_gl_ops()
+{
+  std::cout << "\n--- Testing GL ops ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  cvglContext ctx;
+  if (!ctx.setupWindow(128, 128, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_ops: no window/GL context available" << std::endl;
+    return true;
+  }
+
+  {
+    cvglScene scene;
+    std::ostringstream err, outText;
+    auto *oldErr = std::cerr.rdbuf(err.rdbuf());
+    auto *oldOut = std::cout.rdbuf(outText.rdbuf());
+    const bool inited = scene.init({"nowhere"});
+    std::cerr.rdbuf(oldErr);
+    std::cout.rdbuf(oldOut);
+    const std::string text = err.str() + outText.str();
+    report("1 missing built-in is fatal",
+           !inited && text.find("engine/") != std::string::npos &&
+               text.find("nowhere") != std::string::npos,
+           std::string(inited ? "init true" : "init false") + ", text " +
+               (text.empty() ? "empty" : text.substr(0, 120)));
+  }
+  {
+    cvglScene scene;
+    report("2 shader-lib loads", scene.init({"shader-lib"}), "init({shader-lib})");
+  }
+  return ok;
+}
+
 // --- layers and fills (needs a window; hidden, SKIPs without a display) ---
 static bool test_gl_layers()
 {
@@ -3244,7 +3285,7 @@ static bool test_gl_layers()
     return true;
   }
   cvglScene scene;
-  if (!scene.init(""))
+  if (!scene.init({"shader-lib"}))
   {
     std::cerr << "FAILED (gl layers): scene.init" << std::endl;
     return false;
@@ -4108,7 +4149,7 @@ static bool test_gl_chain()
   {
     scene.reset();
     scene = std::make_unique<cvglScene>();
-    if (!scene->init(""))
+    if (!scene->init({"shader-lib"}))
     {
       std::cerr << "FAILED (gl chain): scene.init" << std::endl;
       ok = false;
@@ -5166,6 +5207,7 @@ int main()
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
+  all_tests_passed &= test_gl_ops();     // shader folders: resolution, missing built-ins (hidden window)
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the

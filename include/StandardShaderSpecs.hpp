@@ -1,6 +1,5 @@
 #pragma once
 
-#include "EmbeddedShaders.h"
 #include "ParameterHelpers.hpp"
 #include "ShaderSpec.hpp"
 #include "cvglConversions.hpp"
@@ -54,11 +53,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("solid_color.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/solid_color.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -123,11 +119,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("crop_fragment.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/crop_fragment.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -238,11 +231,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("line_extrude.vs"),
-                                        EMBEDDED_SHADERS.at("solid_color.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/line_extrude.vs"; }
+  std::string fragmentFile() const override { return "engine/solid_color.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -342,11 +332,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("fill.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/fill.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -455,11 +442,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("feedback.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/feedback.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -551,11 +535,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("lumakey.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/lumakey.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -639,11 +620,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("mix.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/mix.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -712,11 +690,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("cvmask.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/cvmask.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -778,11 +753,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("motion.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/motion.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -849,11 +821,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("mask_combine.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/mask_combine.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {
@@ -936,11 +905,8 @@ public:
     return tag::Name;
   }
 
-  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
-  {
-    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
-                                        EMBEDDED_SHADERS.at("flow.fs"), true);
-  }
+  std::string vertexFile() const override { return "engine/basic_vertex.vs"; }
+  std::string fragmentFile() const override { return "engine/flow.fs"; }
 
   std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
   {

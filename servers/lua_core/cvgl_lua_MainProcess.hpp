@@ -176,7 +176,7 @@ private:
   double m_last_draw_time = -1.0; // glfwGetTime() at the last scene render; <0 before the first
 
   // --- State & Configuration ---
-  std::string m_shader_dir_path;
+  std::vector<std::string> m_shader_paths;
   std::string m_project_root;
 
   // --- Runtime Parameters ---

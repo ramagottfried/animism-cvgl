@@ -23,9 +23,6 @@
       "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
     }
   },
-  "paths": {
-    "shader_directory": "./shaders/"
-  },
   "cameras": [
     {
       "type": "decklink",

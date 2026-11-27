@@ -24,8 +24,5 @@
             "id": 0,
             "type": "dummy"
         }
-    ],
-    "paths": {
-        "shader_directory": "../../src/shaders/"
-    }
+    ]
 }

@@ -201,6 +201,9 @@ int cvglShader::loadShaders(const char *vertex_src, const char *fragment_src,
     glDeleteShader(fragmentShader);
     if (geometryShader != 0)
       glDeleteShader(geometryShader);
+    // A failed program must not read as a valid one: callers test getProgram() == 0.
+    glDeleteProgram(m_shaderProgram);
+    m_shaderProgram = 0;
     return 0;
   }
 

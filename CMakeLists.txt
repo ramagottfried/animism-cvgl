@@ -69,23 +69,6 @@ file(GLOB_RECURSE CORE_SOURCES
 # GLAD is now included via target_link_libraries below
 # Note: Utility_FFI.cpp is included via glob
 
-# --- Embed Shaders ---
-# Generates include/EmbeddedShaders.h from src/shaders
-set(EMBEDDED_SHADERS_H "${INCLUDE_DIR}/EmbeddedShaders.h")
-# Glob all shader files to ensure rebuild on change
-file(GLOB_RECURSE SHADER_FILES "${SOURCE_DIR}/shaders/*.*")
-
-add_custom_command(
-    OUTPUT ${EMBEDDED_SHADERS_H}
-    COMMAND ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh "${EMBEDDED_SHADERS_H}" "${SOURCE_DIR}/shaders"
-    DEPENDS ${PROJECT_SOURCE_DIR}/scripts/generate_embedded_shaders.sh ${SHADER_FILES}
-    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-    COMMENT "Generating EmbeddedShaders.h"
-)
-# Ensure the header is generated before building the library
-# We add it to content of the library sources to force generation
-list(APPEND CORE_SOURCES ${EMBEDDED_SHADERS_H})
-
 # We still exclude the DeckLink source by default; it's added back conditionally.
 list(FILTER CORE_SOURCES EXCLUDE REGEX ".*cvglDeckLinkCamera\\.cpp$")
 
@@ -225,7 +208,9 @@ if(BUILD_LEGACY_APPS)
     target_link_libraries(cvgl PRIVATE libcvgl)
     add_custom_command(TARGET cvgl POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
+            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
             COMMENT "Copying shaders for cvgl"
     )
 
@@ -241,7 +226,9 @@ if(BUILD_LEGACY_APPS)
     target_link_libraries(zhdk PRIVATE libcvgl)
     add_custom_command(TARGET zhdk POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
+            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
             COMMENT "Copying shaders for zhdk"
     )
 
@@ -255,7 +242,9 @@ if(BUILD_LEGACY_APPS)
     target_link_libraries(basic_app PRIVATE libcvgl)
     add_custom_command(TARGET basic_app POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${SOURCE_DIR}/shaders/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
+            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
             COMMENT "Copying shaders for basic_app"
     )
 endif()
@@ -359,15 +348,22 @@ target_link_libraries(cvgl_tests PRIVATE libcvgl)
 # step. This guarantees that every time the executable is built, it gets the
 # latest versions of the Lua scripts it depends on.
 add_custom_command(TARGET cvgl_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${PROJECT_SOURCE_DIR}/lua-lib"      # Source directory
         "$<TARGET_FILE_DIR:cvgl_tests>/lua-lib"      # Destination directory
         COMMENT "Copying Lua library for cvgl_tests"
 )
 
-# 2. Copy the entire directory of test scripts.
 add_custom_command(TARGET cvgl_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${PROJECT_SOURCE_DIR}/shader-lib"
+        "$<TARGET_FILE_DIR:cvgl_tests>/shader-lib"
+        COMMENT "Copying shader-lib for cvgl_tests"
+)
+
+# 2. Copy the entire directory of test scripts.
+add_custom_command(TARGET cvgl_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${PROJECT_SOURCE_DIR}/servers/tests/lua"      # Source directory
         "$<TARGET_FILE_DIR:cvgl_tests>/servers/tests/lua" # Destination directory
         COMMENT "Copying Lua test scripts for cvgl_tests"
@@ -375,7 +371,7 @@ add_custom_command(TARGET cvgl_tests POST_BUILD
 
 # 3. Copy test fixtures
 add_custom_command(TARGET cvgl_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${PROJECT_SOURCE_DIR}/servers/tests/fixtures"
         "$<TARGET_FILE_DIR:cvgl_tests>/fixtures"
         COMMENT "Copying test fixtures for cvgl_tests"

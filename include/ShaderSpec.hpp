@@ -31,8 +31,9 @@ public:
 
     // Gets the canonical name of the shader program.
     virtual const char* getName() const = 0;
-    // Factory method to create an instance of the cvglShader from source files.
-    virtual std::unique_ptr<cvglShader> createShader(const std::string& base_path) const = 0;
+    // Source files, as paths relative to a shader folder (e.g. "engine/basic_vertex.vs").
+    virtual std::string vertexFile() const = 0;
+    virtual std::string fragmentFile() const = 0;
     // Factory method to create the corresponding Attributes data block.
     virtual std::unique_ptr<Attributes> createAttributes() const = 0;
     // The mesh type this shader's vertex layout expects, and the primitive it is drawn with.

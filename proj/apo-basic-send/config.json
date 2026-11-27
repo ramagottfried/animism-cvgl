@@ -19,9 +19,6 @@
   "ui": {
     "keyboard": "lua-lib/keyboard/keyboard_map.lua"
   },
-  "paths": {
-    "shader_directory": "./shaders/"
-  },
   "cameras": [
     {
       "type": "dummy_placeholder"

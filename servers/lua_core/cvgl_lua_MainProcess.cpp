@@ -62,7 +62,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     return false;
   }
 
-  m_shader_dir_path = appConfig.shader_dir_path;
+  m_shader_paths = appConfig.shader_paths;
 
   // The order of these steps matters; each one says what it needs from the ones before it.
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
@@ -83,7 +83,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     return false;
 
   m_scene = std::make_unique<cvglScene>();
-  if (!m_scene->init(m_shader_dir_path))
+  if (!m_scene->init(m_shader_paths))
     return false;
 
   initGui(appConfig);

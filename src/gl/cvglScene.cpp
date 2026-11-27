@@ -6,17 +6,20 @@
 #include "cvglStandardObject.h"
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <sstream>
 
-bool cvglScene::init(const std::string &shader_dir_path)
+bool cvglScene::init(const std::vector<std::string> &shader_paths)
 {
+  m_shader_paths = shader_paths;
   // 1. Define all the shader blueprints for the application.
   defineShaderSpecs();
 
   // 2. Load the actual shader programs using the blueprints.
-  if (!loadShaders(shader_dir_path))
+  if (!loadShaders())
   {
     return false;
   }
@@ -1051,22 +1054,93 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
 }
 
-bool cvglScene::loadShaders(const std::string &shader_dir_path)
+namespace
 {
-  std::string base_path = shader_dir_path;
-  if (!base_path.empty() && base_path.back() != '/')
+std::string canonicalPath(const std::filesystem::path &p)
+{
+  std::error_code ec;
+  const auto abs = std::filesystem::absolute(p, ec);
+  const auto canon = std::filesystem::weakly_canonical(ec ? p : abs, ec);
+  return (ec ? p : canon).string();
+}
+
+bool readTextFile(const std::string &path, std::string &out)
+{
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return false;
+  std::stringstream ss;
+  ss << in.rdbuf();
+  out = ss.str();
+  return true;
+}
+} // namespace
+
+bool cvglScene::loadShaders()
+{
+  m_shaders.clear();
+  m_builtin_files.clear();
+
+  // rel -> resolved canonical path ("" = not found); each distinct rel is resolved once.
+  std::map<std::string, std::string> resolved;
+  auto resolve = [&](const std::string &rel) -> const std::string &
   {
-    base_path += '/';
-  }
+    auto it = resolved.find(rel);
+    if (it != resolved.end())
+      return it->second;
+    std::string found;
+    for (const auto &folder : m_shader_paths)
+    {
+      const std::filesystem::path candidate = std::filesystem::path(folder) / rel;
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(candidate, ec))
+        continue;
+      if (found.empty())
+        found = canonicalPath(candidate);
+      else
+      {
+        std::cout << "[cvglScene] shader '" << rel << "' is in both " << found << " and "
+                  << canonicalPath(candidate) << "; using " << found << std::endl;
+        break;
+      }
+    }
+    return resolved.emplace(rel, found).first->second;
+  };
 
   for (const auto &[name, spec] : m_shader_specs)
   {
-    auto shader = spec->createShader(base_path);
-    if (!shader || !shader->getProgram())
+    const std::string vRel = spec->vertexFile();
+    const std::string fRel = spec->fragmentFile();
+    const std::string &vPath = resolve(vRel);
+    const std::string &fPath = resolve(fRel);
+    for (const auto &[rel, path] : {std::pair{vRel, vPath}, std::pair{fRel, fPath}})
     {
-      std::cerr << "FATAL: Failed to create or load shader: " << name << std::endl;
+      if (!path.empty())
+        continue;
+      std::cerr << "FATAL: built-in shader file '" << rel << "' (" << name
+                << ") not found in any shader folder; searched, in order:";
+      for (const auto &folder : m_shader_paths)
+        std::cerr << " " << folder;
+      std::cerr << std::endl;
       return false;
     }
+
+    std::string vSrc, fSrc;
+    if (!readTextFile(vPath, vSrc) || !readTextFile(fPath, fSrc))
+    {
+      std::cerr << "FATAL: cannot read shader '" << name << "': " << vPath << ", " << fPath
+                << std::endl;
+      return false;
+    }
+
+    auto shader = std::make_unique<cvglShader>(vSrc, fSrc, true);
+    if (!shader->getProgram())
+    {
+      std::cerr << "FATAL: shader '" << name << "' failed to compile: " << vPath << ", " << fPath
+                << std::endl;
+      return false;
+    }
+    m_builtin_files[name] = {vPath, fPath};
     m_shaders[name] = std::move(shader);
   }
 

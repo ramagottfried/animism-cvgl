@@ -146,8 +146,24 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
     }
 
     // Paths
-    if (config.contains("paths")) {
-        outConfig.shader_dir_path = rebasePath(config["paths"].value("shader_directory", "./shaders/"), projectRoot);
+    if (config.contains("paths") && config["paths"].contains("shader_directory")) {
+        std::cerr << "[ConfigLoader] paths.shader_directory is no longer used; list shader folders in paths.shaders" << std::endl;
+    }
+    if (config.contains("paths") && config["paths"].contains("shaders")) {
+        const auto& shaders = config["paths"]["shaders"];
+        if (!shaders.is_array()) {
+            std::cerr << "FATAL: paths.shaders must be an array of strings" << std::endl;
+            return false;
+        }
+        for (const auto& el : shaders) {
+            if (!el.is_string()) {
+                std::cerr << "FATAL: paths.shaders must be an array of strings" << std::endl;
+                return false;
+            }
+            outConfig.shader_paths.push_back(rebasePath(el.get<std::string>(), projectRoot));
+        }
+    } else {
+        outConfig.shader_paths = { rebasePath("shader-lib/", projectRoot) };
     }
 
     // UI (MIDI/Keyboard)
