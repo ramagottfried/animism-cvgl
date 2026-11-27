@@ -339,7 +339,8 @@ Each step is usable on its own.
   `/chain`; drawables routed by `/<prefix>/to`; the loop a stage shown by a layer. Agreed
   2026-11-26: see G3 (in discussion), item 10. Specified 2026-11-26: see the G3 spec. Built
   2026-11-27 (G3 as built).
-- **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7).
+- **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7). Specified 2026-11-27: see the G3-mix
+  spec.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -2427,6 +2428,8 @@ drawables outside the list, so a target entry stands for their drawing step and 
      keyed by `lumakey`) at `amount` 1; a wipe that also fades in uses both.
    - Output: tex `mix`, screen space, premultiplied, shown by a layer. GLSL's `mix(a, b, t)` on all
      four channels (Decided, 2026-11-24), the right blend for premultiplied colour.
+   - Changed 2026-11-27 (G3-mix spec, Decided): the mask reads any tex by the layer mask's rule (no
+     data hides), and a mono or mask input reads as a layer at white shows it.
 8. **Target format. Agreed (2026-11-26).** RGBA16F like `input`, cleared to transparent every frame,
    window size, reallocated on resize; made when listed, freed when removed. Cap 8 targets (item 1),
    a guard rather than memory set aside: about 16 MB each at 1080p, 66 MB at 4K on Retina
@@ -3095,6 +3098,295 @@ the spec did, or departs from it:
   shapes alone, but it is not "erase where no shape is drawn". Off the shapes `lumakey` has no data
   and the loop's gains read no data as 1, so only the inverse (keep the frame out *under* the
   shapes, `pregain` inverted) can be set up. The presence producer stays under "To explore later".
+
+## G3-mix spec
+
+Status: **specified 2026-11-27**, not built.
+
+From G3 (in discussion), item 7 (agreed 2026-11-26), with two changes decided on 2026-11-27 while
+specifying (Decided, below): the weight's mask reads any tex as `/layer/N/mask` does (no data
+hides), and a mono or mask tex is read as a layer at white shows it.
+
+### What it does
+
+- `mix` is an operation in `/chain`: one fixed instance, a stage without state, skipped when nothing
+  reads it. It reads two texes, `/mix/a` and `/mix/b`, each placed by its space, and writes the tex
+  `mix`: GLSL's `mix(a, b, w)` on all four channels, premultiplied, screen space, shown by a layer.
+- The weight `w` is `/mix/amount` (default 0, which shows `a`) times an optional mask,
+  `/mix/amount/mask`, which names any tex and reads it as `/layer/N/mask` does, with
+  `/mix/amount/invert`.
+- A dissolve ramps `amount` with no mask. A wipe is a Lua shape drawn into a target that the mask
+  names, at `amount` 1: `b` shows through the shape and `a` around it, and `invert` swaps them. A
+  wipe that also fades uses both. A ramp of `amount` from 0 to 1 and a growing shape both go a to b.
+
+### Reading a tex: as a layer at white shows it
+
+Each input is read as premultiplied colour: what a layer at colour (1, 1, 1, 1) would show,
+placed by the tex's space (G3 item 5).
+- Colour: a premultiplied tex (a target, `feedback`, `mix`) as it is; a straight one (`camera`,
+  `camera_<n>`, a CV colour tex) times its alpha (1 inside the picture).
+- Mono, value v: white at alpha v, `(v, v, v, v)`. Mask, value v and coverage c: white at alpha v·c.
+- No data: `(0, 0, 0, 0)`. That is a name that resolves to nothing (`""`, unknown, refused, not made
+  this frame), a point outside the camera image for a camera-space tex, and any camera-space tex
+  while not `mapped` (as for `lumakey` and the layer mask, F).
+
+The weight's mask is the alpha of that colour: a colour tex's alpha, a mono value, a mask's value times
+its coverage, 0 with no data. That is `maskAlpha()`'s `m` in `fill.fs`. `""` is no mask (1, and
+`invert` is ignored). A named mask with no data is 0, so the weight is 0 and `a` shows (`invert`:
+the weight is `amount`). `invert` is `1 - m`, applied to the result.
+
+### The pass (`mix.fs`, `MixShaderSpec`)
+
+```glsl
+#version 330 core
+
+in vec2 Texcoord;
+out vec4 FragColor;
+
+uniform sampler2D a_tex;    // unit 0
+uniform sampler2D b_tex;    // unit 1
+uniform sampler2D mask_tex; // unit 2
+uniform int a_channels, b_channels;           // 0 no data, 1 mono, 2 mask, 3 colour
+uniform int mask_channels;                    // -1 no mask, else as above
+uniform int a_space, b_space, mask_space;     // 0 camera, 1 screen
+uniform int a_premultiplied, b_premultiplied; // colour only
+uniform mat3 screen_to_cam;
+uniform float amount;
+uniform float mask_invert;
+
+// The tex as a layer at white shows it, premultiplied; transparent where it has no data.
+vec4 sampleTex(sampler2D t, int channels, int space, int premultiplied)
+{
+  if (channels <= 0)
+    return vec4(0.0);
+  vec2 uv = Texcoord;
+  if (space == 0)
+  {
+    uv = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+      return vec4(0.0);
+  }
+  vec4 c = textureLod(t, uv, 0.0);
+  if (channels == 3)
+    return premultiplied == 1 ? c : vec4(c.rgb * c.a, c.a);
+  return vec4(channels == 2 ? c.r * c.g : c.r);
+}
+
+void main()
+{
+  float m = 1.0;
+  if (mask_channels != -1)
+  {
+    m = sampleTex(mask_tex, mask_channels, mask_space, 1).a;
+    if (mask_invert > 0.0)
+      m = 1.0 - m;
+  }
+  float w = clamp(amount * m, 0.0, 1.0);
+  FragColor = mix(sampleTex(a_tex, a_channels, a_space, a_premultiplied),
+                  sampleTex(b_tex, b_channels, b_space, b_premultiplied), w);
+}
+```
+
+- The weight is clamped in the shader. `param::Float`'s range is the GUI's, and an OSC set is not
+  clamped. Out of range, `mix` would extrapolate into negative premultiplied colour.
+- Screen space is read at `Texcoord`, as `lumakey.fs` does: the pass draws `m_quad` into a target at
+  the screen's size.
+- `MixShaderSpec` (tag `"mix"`), beside `LumakeyShaderSpec`, is registered in `defineShaderSpecs`.
+  - `Attributes` holds the parameters `amount` (0) and `mask_invert` (0.0f, a Bool parameter, as
+    `FillShaderSpec`'s). It also holds fields the scene writes each pass: `a_channels`,
+    `b_channels`, `mask_channels`, the three spaces, `a_premultiplied`, `b_premultiplied` and
+    `screen_to_cam`.
+  - `setupUniforms` sets `TransformMatrix` to identity (as `lumakey`'s does), the samplers to units
+    0, 1 and 2, and the rest. The scene binds the textures, as it does for the loop.
+  - `bindParameters`: `amount` (Float 0..1, "The weight toward b: 0 = a, 1 = b, times the mask")
+    and `amount/invert` (Bool, "The mask as 1 - m"). The scene prefixes them with `/mix/`.
+
+### The `mix` target and `runMixPass`
+
+- `m_mix` (`std::unique_ptr<cvglFramebuffer>`, RGBA16F) and `m_mix_made` (written this frame,
+  cleared at the start of `render` with the others). `m_mix_attrs` is made in `init`, like
+  `m_feedback_attrs`.
+- `runMixPass(nm, P, position)` does the following, in order.
+  - (Re)make `m_mix` when it is missing or not the screen's size, as `runMaskPass` does its target.
+  - Resolve each of `a` and `b` with `resolveTex(name, "/mix/a", plan, position, "mix", false)`. A
+    camera-space result while not `m_mapped` becomes channels 0.
+  - Resolve the mask the same way (address `/mix/amount/mask`). `""` sets `mask_channels` -1.
+    Otherwise it is the resolved channels, or 0 for no data or a camera-space mask while not
+    `m_mapped`, as `resolveConsumers` does for the layer mask.
+  - Bind `m_mix` and turn blending off. Use the shader, call `setupUniforms`, and bind units 0-2.
+    An input with no data gets `m_no_colour`, and a missing mask `m_absent_mask`: every sampler
+    needs a complete texture.
+  - Draw `m_quad`, make unit 0 active again, and set `m_mix_made = true`.
+- The pass draws every pixel with blending off, so `m_mix` needs no clear. It runs, and writes
+  transparent, even when nothing resolves.
+- `syncTargets` frees `m_mix` when `mix` is not listed, as it frees the loop's pair. The size-change
+  block in `render` does not touch it, since the pass remakes it.
+- `render`, step 6: `case EntryKind::Mix: runMixPass(nm, P, position);`.
+
+### Chain, plan and names
+
+- `parseChain`: `mix` moves from the reserved words to the operations (`EntryKind::Mix`; a repeat is
+  ignored and warns). `motion`, `cv_*` and `camera*` stay reserved. The `/chain` parameter's
+  description lists `mix` among the operations.
+- `texLookup`: `mix` not listed is `NotListed`, as `lumakey`, `mask_combine` and `feedback` are.
+- `plan`: a running `mix` entry marks `/mix/a`, `/mix/b` and `/mix/amount/mask` with `markTex` at its
+  position. `mix` naming itself is refused by earlier-only, with no special case. Its `runs` comes
+  from its readers (a layer's tex or mask, `/lumakey/in`), as for every stateless entry.
+- `resolveTex`, `Lookup::Entry`: an entry of kind `Mix` is `screenRef` of `m_mix` when
+  `m_mix_made`.
+- `getTexture("mix")`: `m_mix` when made this frame, else 0.
+- `texChoices`: `mix` right after `feedback`. It is listed whether `/chain` lists it or not, as the
+  other operations are.
+- `Names` gains `mix_a`, `mix_b` and `mix_mask`, all default `""`. They are registered with
+  `nameParam` and the tex choices function as `/mix/a`, `/mix/b` and `/mix/amount/mask`.
+- The mask readers (`/feedback/pregain/mask`, `/feedback/fb/mask`, `/mask_combine/a|b`) still take
+  mask names only. `mix` is not a mask.
+
+Names (added to G3's table):
+
+| name | tex | space | channels | premultiplied |
+|---|---|---|---|---|
+| `mix`, while listed | `m_mix`, written this frame | screen | 3 when made this frame, else 0 | yes |
+
+### Parameters
+
+| address | kind | default | |
+|---|---|---|---|
+| `/mix/a`, `/mix/b` | Choice (tex choices function) | `""` | new |
+| `/mix/amount` | Float, 0..1 | 0 | new; the weight is clamped in the shader |
+| `/mix/amount/mask` | Choice (tex choices function) | `""` | new |
+| `/mix/amount/invert` | Bool | 0 | new |
+| `/chain` | String | as now | `mix` accepted as an operation |
+| the tex choices | | | gain `mix` after `feedback` |
+
+### Threading
+
+The three names are set under `m_names_lock` and copied by `names()`, like the others. The pass,
+`m_mix` and the choices are GL thread only. No new lock.
+
+### Code touched
+
+- `include/StandardShaderSpecs.hpp`: `MixShaderSpec`.
+- `src/shaders/mix.fs`, new (re-run `cmake -B build`). The regenerated `include/EmbeddedShaders.h`
+  is committed with it.
+- `include/cvglScene.hpp` and `src/gl/cvglScene.cpp`:
+  - new: `EntryKind::Mix`, `Names` (`mix_a`, `mix_b`, `mix_mask`), `m_mix`, `m_mix_made`,
+    `m_mix_attrs`, `runMixPass`;
+  - changed: `parseChain`, `texLookup`, `plan`, `resolveTex`, `getTexture`, `syncTargets`, `render`,
+    `texChoices`, `defineShaderSpecs`, `init`, `getParameters`.
+- `servers/tests/test_main.cpp`: `test_gl_chain` 18-23, `test_gl_chain` 4 and `test_gl_layers` 24.
+- `proj/sc-dev/feedback-test.lua`: the manual check's key.
+
+### Tests (`test_gl_chain`, numbered on from 18)
+
+Harness as in tests 1-17: `begin()` puts the white frame on the left half and the red contour on
+the right half, both disabled. A layer showing `mix` is at colour (1, 1, 1, 1), `to screen`.
+`readTex("mix", ...)` reads the premultiplied texel. Tolerance 0.03 unless stated.
+
+18. **Dissolve.** `/chain "ta tb mix"`, the frame `to ta`, the contour `to tb`, `/mix/a ta`,
+    `/mix/b tb`, layer 1 showing `mix`.
+    - `amount` 0: the screen is white on the left and black on the right.
+    - `amount` 1: black on the left and red on the right.
+    - `amount` 0.5: the `mix` texel is (0.5, 0.5, 0.5, 0.5) on the left and (0.5, 0, 0, 0.5) on
+      the right; the screen is grey 0.5 on the left and (0.5, 0, 0) on the right.
+    - `amount` 2 gives the screen of `amount` 1 (the clamp).
+    - With layer 1 disabled, `getTexture("mix") == 0` (nothing reads it).
+19. **Placed by space, and wanted.** `draw(half)`, so the picture's rect is screen x 0.25-0.75.
+    `/chain "mix"`, layer 1 showing `mix`, camera 1's frame green (`setCameraFrame`).
+    - `/mix/a camera`: the `mix` texel is (1, 1, 1, 1) at `MID` and (0, 0, 0, 0) at x 0.1.
+    - `/mix/b camera_1`, `amount` 1: green at `MID`, (0, 0, 0, 0) at x 0.1.
+      `wantedCameras() == {1}`, and empty with layer 1 disabled.
+    - `/mix/b cv_b`: `wantedCvTextures() == {"b"}`.
+    - A transform with no inverse (x scale 0), `/mix/a camera`, `amount` 0: the `mix` texel at
+      `MID` is (0, 0, 0, 0).
+20. **Mono and mask inputs.**
+    - `draw(half)`, `/chain "mix"`, `cv_mask` uploaded as a mono tex of value 128, `/mix/a cv_mask`,
+      `amount` 0. The `mix` texel at `MID` is (0.502, 0.502, 0.502, 0.502) within 0.01, and 0 at
+      x 0.1.
+    - The screen with layer 1 showing `mix` equals the screen with layer 1 showing `cv_mask`
+      directly, at white, within 2/255: inserting `mix` at `amount` 0 changes nothing.
+    - A GL mask, identity transform: `/chain "input lumakey mix"`, the frame `to input`,
+      `/lumakey/in input`, `/lumakey/luma 1`, `/lumakey/mix 0.5` (value 0.5, coverage 1 on the
+      left), `/mix/a lumakey`. The `mix` texel is (0.5, 0.5, 0.5, 0.5) on the left and
+      (0, 0, 0, 0) on the right (coverage 0).
+21. **The weight's mask: a wipe.** Identity transform, camera 0's frame red and camera 1's green,
+    `/mix/a camera_0`, `/mix/b camera_1`, `/chain "shape mix"`, the contour white `to shape`,
+    `/mix/amount/mask shape`, `amount` 1. The screen:
+    - red on the left, green on the right;
+    - `invert` 1: green on the left, red on the right;
+    - `invert` 0, `amount` 0.5: red on the left, (0.5, 0.5, 0) on the right;
+    - `amount` 1, contour colour alpha 0.5: (0.5, 0.5, 0) on the right (the mask is read, not
+      thresholded);
+    - `/mix/amount/mask ""`: green on both sides;
+    - `/mix/amount/mask bogus`: red on both sides, warning once over two frames
+      (`/mix/amount/mask: no tex named 'bogus'`), and with `invert` 1, green on both.
+22. **Earlier-only and listing.**
+    - `/chain "mix ta"`, the frame `to ta`, `/mix/a ta`, layer 1 showing `mix`: one warning over two
+      frames (`/mix/a: 'ta' is not made before mix; no data`), and the `mix` texel is transparent.
+    - `/mix/a mix`: refused the same way.
+    - `/chain "ta"`, layer 1 showing `mix`: one warning (`/layer/1/tex: 'mix' is not in /chain`),
+      and `getTexture("mix") == 0`.
+    - `/chain "mix mix"`: one warning (`/chain: 'mix' is already listed`).
+    - The loop through `mix`: `/chain "input feedback mix"`, the frame `to input`, `/mix/a feedback`,
+      `amount` 0, layer 1 showing `mix`. The `mix` texel equals the `feedback` texel in the same
+      frame, within 1e-3 (RGBA16F against RGBA32F).
+23. **Choices.** `/mix/a`, `/mix/b` and `/mix/amount/mask` offer the same list as `/layer/1/tex`,
+    with `mix` right after `feedback`.
+
+Assertions that change:
+- `test_gl_chain` 4: `mix` in its `/chain` string is now accepted as an operation. The refused words
+  are `input` (the repeat), `screen`, `cv_a`, `Bad` and `x8`: 5 warnings. The targets filter skips
+  `mix`.
+- `test_gl_layers` 24: the choices gain `mix` after `feedback`.
+
+Manual check (after the build, in the app): `feedback-test.lua` gains a key, `m`, cycling off ->
+dissolve -> wipe -> off. It composes with `l` and `s`.
+- Dissolve: `/chain` gains `mix` at the end. Layer 2 shows `mix` (`to screen`, colour 1 1 1 1,
+  order 2, above layer 4). `/mix/a camera` and `/mix/b feedback`, with `amount` following `mouseX()`
+  on frame ticks.
+- Wipe: `/chain` gains `wipe mix` at the end. The mouse trail goes `to wipe`, width 30.
+  `/mix/amount/mask wipe` at `amount` 1 shows the loop only along the trail and the camera
+  elsewhere.
+- Off: layer 2 disabled, `mix` and `wipe` unlisted, and the trail routed back.
+
+### Not in G3-mix
+
+- Several `mix`es, and runtime instances (W).
+- `/feedback/in` naming `mix`: a layer shows `mix` in a target the loop takes in.
+- `mix` as a mask for the mask readers: they take mask names only, as in G3.
+- A tint for a mono or mask input: `mix` reads them at white. A tint is a layer drawn into a target.
+- The loop's gains reading their masks by the layer mask's rule: they keep no data = 1.
+- A fit per camera (G3's Not in G3).
+
+### Docs on landing
+
+- `CHANGELOG.md`: the `mix` operation and its five addresses, inputs read as a layer at white shows
+  them, and a dissolve and a wipe as examples.
+- `ARCHITECTURE.md`: wherever the operations are listed (the scene and render paragraphs); grep for
+  `mask_combine`.
+- This doc: G3-mix as built, and Staging.
+
+### Decided (2026-11-27, in chat, as recommended)
+
+1. **The weight's mask reads any tex by the layer mask's rule (C):** the alpha of the tex as a layer shows it, with no
+   data hiding. Not taken: item 7 as agreed, mask names only by the loop's gains' rule (no data =
+   1). Under that rule `lumakey` has no data off a shape, and the gains read that as 1, so the
+   weight off the shape is always `amount`: the manual check's finding in G3 as built. A shape
+   wipe could only pull toward `a` and so ran b to a, the opposite of a dissolve. It also spent the
+   one `lumakey`, tuned to the shape's colour.
+2. **A mono or mask input reads as a layer at white shows it.** Not taken: grey and opaque (the
+   value as grey and the coverage as alpha, as `lumakey` reads a mono tex's luma). A dissolve into
+   a mono analysis image would then cover what is below it, but inserting `mix` at `amount` 0 would
+   change what a layer shows.
+- Stated with them and taken: the output is RGBA16F at the screen's size, made when it first runs
+  and freed when unlisted, like a target. `getTexture("mix")`. `mix` in the tex choices after
+  `feedback`. `/feedback/in` stays targets only.
+
+### Decided against (G3-mix)
+
+- The `mix` target kept after it is unlisted, as a mask target is: about 16 MB at 1080p held for
+  nothing. (2026-11-27)
+- The decisions' "Not taken" above. (2026-11-27)
 
 ## To explore later
 
