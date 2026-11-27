@@ -18,6 +18,12 @@
 --      contours, with a camera).
 --   k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
 --      reads `shapes` alone).
+--   m  G3-mix: off -> dissolve -> wipe -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
+--      the loop (b). Dissolve: /chain gains `mix`, and amount follows mouseX() on frame ticks (left
+--      is the camera, right the loop). Wipe: /chain gains `wipe mix`, the mouse trail goes `to wipe`
+--      (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
+--      camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
+--      Composes with l and s.
 -- Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
 -- Minimise and restore at the same size: the trails are kept.
 
@@ -29,10 +35,46 @@ local trail = {}
 local loop = true     -- `feedback` listed in /chain
 local shapes = false  -- item 1's example
 local keyLayer = false
+local mixMode = 0         -- 0 off, 1 dissolve, 2 wipe
 
 local function chain()
     local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
-    return loop and (c .. " feedback") or c
+    if loop then c = c .. " feedback" end
+    if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " wipe mix" end
+    return c
+end
+
+-- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop.
+local function sendTrail(out)
+    if mixMode == 2 then
+        out:add("/lua_shape/to", "wipe")
+        out:add("/lua_shape/width", 30)
+    elseif shapes then
+        out:add("/lua_shape/to", "shapes")
+        out:add("/lua_shape/width", 30)
+    else
+        out:add("/lua_shape/to", "input")
+        out:add("/lua_shape/width", 4)
+    end
+end
+
+local function sendMix(out)
+    out:add("/chain", chain())
+    out:add("/layer/2/tex", "mix")
+    out:add("/layer/2/to", "screen")
+    out:add("/layer/2/color", 1, 1, 1, 1)
+    out:add("/layer/2/order", 2)
+    out:add("/layer/2/enable", mixMode ~= 0 and 1 or 0)
+    out:add("/mix/a", "camera")
+    out:add("/mix/b", "feedback")
+    out:add("/mix/amount/invert", 0)
+    if mixMode == 2 then
+        out:add("/mix/amount/mask", "wipe")
+        out:add("/mix/amount", 1.0)
+    else
+        out:add("/mix/amount/mask", "")
+    end
+    sendTrail(out)
 end
 
 local function sendLoop(out)
@@ -72,15 +114,13 @@ local function sendShapes(out)
         out:add("/lumakey/in", "shapes")
         out:add("/feedback/pregain/invert", 1)
         out:add("/feedback/fb", 0.9)
-        out:add("/lua_shape/to", "shapes")
-        out:add("/lua_shape/width", 30)
+        sendTrail(out)
         out:add("/lua_bezier/to", "input")
     else
         sendLoop(out)
         out:add("/contour/to", "screen")
         out:add("/contour/enable", 0)
-        out:add("/lua_shape/to", "input")
-        out:add("/lua_shape/width", 4)
+        sendTrail(out)
         out:add("/lua_bezier/to", "screen")
         out:add("/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
     end
@@ -93,9 +133,9 @@ local function sendKeyLayer(out)
 end
 
 function cue.init(outputBundle, stateBundle, pieceTime)
-    printc("green", "feedback test: mouse trail through the loop. l loop, s item 1, k show the key")
+    printc("green", "feedback test: mouse trail through the loop. l loop, s item 1, k show the key, m mix")
     trail = {}
-    loop, shapes, keyLayer = true, false, false
+    loop, shapes, keyLayer, mixMode = true, false, false, 0
     outputBundle:add("/lua_shape/enable", 1)
     outputBundle:add("/lua_shape/to", "input")
     outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
@@ -109,6 +149,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     outputBundle:add("/contour/enable", 0)
     sendLoop(outputBundle)
     sendKeyLayer(outputBundle)
+    sendMix(outputBundle)
 end
 
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
@@ -122,6 +163,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 pts[#pts + 1] = p[2]
             end
             outputBundle:add("/lua_shape/points", unpack(pts))
+        end
+        if mixMode == 1 then
+            outputBundle:add("/mix/amount", mouseX())
         end
         if shapes then -- swept, so something enters the loop without a camera
             local m = 0.5 + 0.4 * math.sin(cueTime * 1.5)
@@ -141,6 +185,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             keyLayer = not keyLayer
             sendKeyLayer(outputBundle)
             printc("green", "layer 3 lumakey " .. (keyLayer and "on" or "off"))
+        elseif key == "m" then
+            mixMode = (mixMode + 1) % 3
+            sendMix(outputBundle)
+            printc("green", "mix " .. ({ [0] = "off", "dissolve", "wipe" })[mixMode] ..
+                ": /chain \"" .. chain() .. "\"")
         end
     end
 end

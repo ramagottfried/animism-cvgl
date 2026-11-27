@@ -3721,12 +3721,12 @@ static bool test_gl_layers()
                  (fills ? "" : "; fill parameter missing"));
     }
 
-    // 24. Choices: "", the CV textures, the GL producers, feedback, the targets /chain lists,
+    // 24. Choices: "", the CV textures, the GL producers, feedback, mix, the targets /chain lists,
     // camera, camera_<n>.
     {
       const std::vector<std::string> want{"",       "cv_display",   "cv_mask",  "lumakey",
-                                          "motion", "mask_combine", "feedback", "input",
-                                          "camera", "camera_0",     "camera_1"};
+                                          "motion", "mask_combine", "feedback", "mix",
+                                          "input",  "camera",       "camera_0", "camera_1"};
       bool pass = true;
       std::string got;
       for (const char *a : {"/layer/1/tex", "/contour/tex", "/hull/filled/tex"})
@@ -4284,18 +4284,19 @@ static bool test_gl_chain()
     std::string targets;
     for (const std::string &n : tex)
       if (n != "" && n != "cv_display" && n != "cv_mask" && n != "cv_b" && n != "lumakey" &&
-          n != "motion" && n != "mask_combine" && n != "feedback" && n.compare(0, 6, "camera"))
+          n != "motion" && n != "mask_combine" && n != "feedback" && n != "mix" &&
+          n.compare(0, 6, "camera"))
         targets += n + " ";
     bool once = true;
     std::string seen;
-    for (const char *word : {"'input'", "'screen'", "'mix'", "'cv_a'", "'Bad'", "'x8'"})
+    for (const char *word : {"'input'", "'screen'", "'cv_a'", "'Bad'", "'x8'"})
     {
       once = once && occurrences(w, std::string("/chain: ") + word) == 1;
       seen += std::string(word) + "=" +
               std::to_string(occurrences(w, std::string("/chain: ") + word)) + " ";
     }
     report("4 parsing: input and x1..x7 accepted, each refused word warns once",
-           targets == "input x1 x2 x3 x4 x5 x6 x7 " && once && occurrences(w, "/chain: '") == 6,
+           targets == "input x1 x2 x3 x4 x5 x6 x7 " && once && occurrences(w, "/chain: '") == 5,
            "targets " + targets + "; warnings " + seen);
   }
 
@@ -4808,6 +4809,290 @@ static bool test_gl_chain()
            "then the trails are shown",
            isRgb(bound, 1, 1, 1) && tex == 0 && isRgb(kept, 1, 1, 1),
            "zero size " + str(bound) + ", tex " + std::to_string(tex) + "; next " + str(kept));
+  }
+
+  // 18. mix, a dissolve: the frame into ta, the contour into tb.
+  begin();
+  {
+    enable(obj::Frame, true);
+    enable(obj::AutoContour, true);
+    chain("ta tb mix");
+    text("/frame/to", "ta");
+    text("/contour/to", "tb");
+    text("/mix/a", "ta");
+    text("/mix/b", "tb");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    draw();
+    Px l0 = read(LEFT, MID), r0 = read(RIGHT, MID);
+    const bool zero = isRgb(l0, 1, 1, 1) && isRgb(r0, 0, 0, 0);
+    setParam("/mix/amount", {1.0f});
+    draw();
+    Px l1 = read(LEFT, MID), r1 = read(RIGHT, MID);
+    const bool one = isRgb(l1, 0, 0, 0) && isRgb(r1, 1, 0, 0);
+    setParam("/mix/amount", {0.5f});
+    draw();
+    Px ml = readTex("mix", LEFT, MID), mr = readTex("mix", RIGHT, MID);
+    Px sl = read(LEFT, MID), sr = read(RIGHT, MID);
+    const bool half_way = isRgb(ml, 0.5f, 0.5f, 0.5f) && close(ml[3], 0.5f) &&
+                          isRgb(mr, 0.5f, 0, 0) && close(mr[3], 0.5f) &&
+                          isRgb(sl, 0.5f, 0.5f, 0.5f) && isRgb(sr, 0.5f, 0, 0);
+    setParam("/mix/amount", {2.0f});
+    draw();
+    Px l2 = read(LEFT, MID), r2 = read(RIGHT, MID);
+    const bool clamped = isRgb(l2, 0, 0, 0) && isRgb(r2, 1, 0, 0);
+    enable(obj::Layer[0], false);
+    draw();
+    const bool unread = scene->getTexture("mix") == 0;
+    report("18 dissolve: amount 0 shows a, 1 shows b, 0.5 the mean, 2 clamps; unread, no texture",
+           zero && one && half_way && clamped && unread,
+           std::string("0: ") + str(l0) + " " + str(r0) + "; 1: " + str(l1) + " " + str(r1) +
+               "; 0.5: mix " + str(ml) + " " + str(mr) + " screen " + str(sl) + " " + str(sr) +
+               "; 2: " + str(l2) + " " + str(r2) + "; unread " + (unread ? "ok" : "differs"));
+  }
+
+  // 19. Placed by space, and wanted.
+  begin();
+  {
+    scene->setCameraFrame(1, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
+    chain("mix");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    text("/mix/a", "camera");
+    draw(half);
+    Px in = readTex("mix", MID, MID), bar = readTex("mix", 0.1f, MID);
+    const bool a_ok =
+        isRgb(in, 1, 1, 1) && close(in[3], 1.0f) && isRgb(bar, 0, 0, 0) && close(bar[3], 0.0f);
+    text("/mix/b", "camera_1");
+    setParam("/mix/amount", {1.0f});
+    draw(half);
+    Px gin = readTex("mix", MID, MID), gbar = readTex("mix", 0.1f, MID);
+    const bool b_ok =
+        isRgb(gin, 0, 1, 0) && close(gin[3], 1.0f) && isRgb(gbar, 0, 0, 0) && close(gbar[3], 0.0f);
+    const auto wantedOn = scene->wantedCameras();
+    enable(obj::Layer[0], false);
+    const auto wantedOff = scene->wantedCameras();
+    enable(obj::Layer[0], true);
+    text("/mix/b", "cv_b");
+    const auto cv = scene->wantedCvTextures();
+    text("/mix/b", "");
+    setParam("/mix/amount", {0.0f});
+    text("/mix/a", "camera");
+    draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)));
+    Px flat = readTex("mix", MID, MID);
+    report("19 placed by space: camera inside the picture only, wanted by a running mix, "
+           "no inverse is no data",
+           a_ok && b_ok && wantedOn == std::set<int>{1} && wantedOff.empty() &&
+               cv == std::set<std::string>{"b"} && isRgb(flat, 0, 0, 0) && close(flat[3], 0.0f),
+           "a " + str(in) + " " + str(bar) + "; b " + str(gin) + " " + str(gbar) + "; wanted " +
+               std::to_string(wantedOn.size()) + "/" + std::to_string(wantedOff.size()) + ", cv " +
+               std::to_string(cv.size()) + "; no inverse " + str(flat));
+  }
+
+  // 20. Mono and mask inputs, read as a layer at white shows them.
+  begin();
+  {
+    CvTexMap set;
+    cv::Mat mono(32, 32, CV_8UC1, cv::Scalar(128));
+    mono.copyTo(set["mask"]);
+    scene->setCvTextures(set);
+    chain("mix");
+    text("/mix/a", "cv_mask");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    draw(half);
+    Px in = readTex("mix", MID, MID), bar = readTex("mix", 0.1f, MID);
+    Px sin = read(MID, MID), sbar = read(0.1f, MID);
+    text("/layer/1/tex", "cv_mask");
+    draw(half);
+    Px din = read(MID, MID), dbar = read(0.1f, MID);
+    const float t = 2.0f / 255.0f;
+    const bool mono_ok = close(in[0], 0.502f, 0.01f) && close(in[1], 0.502f, 0.01f) &&
+                         close(in[2], 0.502f, 0.01f) && close(in[3], 0.502f, 0.01f) &&
+                         isRgb(bar, 0, 0, 0, 0.01f) && close(bar[3], 0.0f, 0.01f);
+    const bool same =
+        isRgb(sin, din[0], din[1], din[2], t) && isRgb(sbar, dbar[0], dbar[1], dbar[2], t);
+    report("20 mono input: white at alpha v inside the picture; mix at 0 changes nothing",
+           mono_ok && same,
+           "mix " + str(in) + " " + str(bar) + "; screen via mix " + str(sin) + " " + str(sbar) +
+               ", direct " + str(din) + " " + str(dbar));
+  }
+  begin();
+  {
+    enable(obj::Frame, true);
+    chain("input lumakey mix");
+    text("/frame/to", "input");
+    text("/lumakey/in", "input");
+    setParam("/lumakey/luma", {1.0f});
+    setParam("/lumakey/mix", {0.5f});
+    text("/mix/a", "lumakey");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    draw();
+    Px l = readTex("mix", LEFT, MID), r = readTex("mix", RIGHT, MID);
+    report("20 mask input: value times coverage as white's alpha, nothing where coverage is 0",
+           isRgb(l, 0.5f, 0.5f, 0.5f) && close(l[3], 0.5f) && isRgb(r, 0, 0, 0) &&
+               close(r[3], 0.0f),
+           "left " + str(l) + " right " + str(r));
+  }
+
+  // 21. The weight's mask: a wipe.
+  begin();
+  {
+    scene->setCameraFrame(0, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 255)));
+    scene->setCameraFrame(1, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
+    enable(obj::AutoContour, true);
+    colour("contour", 1, 1, 1, 1);
+    text("/mix/a", "camera_0");
+    text("/mix/b", "camera_1");
+    chain("shape mix");
+    text("/contour/to", "shape");
+    text("/mix/amount/mask", "shape");
+    setParam("/mix/amount", {1.0f});
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    draw();
+    Px l = read(LEFT, MID), r = read(RIGHT, MID);
+    const bool plain = isRgb(l, 1, 0, 0) && isRgb(r, 0, 1, 0);
+    setParam("/mix/amount/invert", {1.0f});
+    draw();
+    Px il = read(LEFT, MID), ir = read(RIGHT, MID);
+    const bool inverted = isRgb(il, 0, 1, 0) && isRgb(ir, 1, 0, 0);
+    setParam("/mix/amount/invert", {0.0f});
+    setParam("/mix/amount", {0.5f});
+    draw();
+    Px hl = read(LEFT, MID), hr = read(RIGHT, MID);
+    const bool half_amount = isRgb(hl, 1, 0, 0) && isRgb(hr, 0.5f, 0.5f, 0);
+    setParam("/mix/amount", {1.0f});
+    colour("contour", 1, 1, 1, 0.5f);
+    draw();
+    Px al = read(LEFT, MID), ar = read(RIGHT, MID);
+    const bool soft = isRgb(al, 1, 0, 0) && isRgb(ar, 0.5f, 0.5f, 0);
+    colour("contour", 1, 1, 1, 1);
+    text("/mix/amount/mask", "");
+    draw();
+    Px nl = read(LEFT, MID), nr = read(RIGHT, MID);
+    const bool none = isRgb(nl, 0, 1, 0) && isRgb(nr, 0, 1, 0);
+    text("/mix/amount/mask", "bogus");
+    Px bl, br, bil, bir;
+    const std::string w = cap(
+        [&]
+        {
+          draw();
+          draw();
+          bl = read(LEFT, MID);
+          br = read(RIGHT, MID);
+        });
+    setParam("/mix/amount/invert", {1.0f});
+    draw();
+    bil = read(LEFT, MID);
+    bir = read(RIGHT, MID);
+    const bool bogus = isRgb(bl, 1, 0, 0) && isRgb(br, 1, 0, 0) && isRgb(bil, 0, 1, 0) &&
+                       isRgb(bir, 0, 1, 0) &&
+                       occurrences(w, "/mix/amount/mask: no tex named 'bogus'") == 1;
+    report("21 wipe: b through the shape and a around it; invert swaps; the mask is read, not "
+           "thresholded; \"\" is no mask; an unknown name is no data, one warning",
+           plain && inverted && half_amount && soft && none && bogus,
+           std::string("plain ") + (plain ? "ok" : "differs") + " " + str(l) + " " + str(r) +
+               ", invert " + (inverted ? "ok" : "differs") + " " + str(il) + " " + str(ir) +
+               ", half " + (half_amount ? "ok" : "differs") + " " + str(hl) + " " + str(hr) +
+               ", soft " + (soft ? "ok" : "differs") + " " + str(al) + " " + str(ar) + ", none " +
+               (none ? "ok" : "differs") + " " + str(nl) + " " + str(nr) + ", bogus " +
+               (bogus ? "ok" : "differs") + " " + str(bl) + " " + str(br) + " " + str(bil) + " " +
+               str(bir) + " warnings " +
+               std::to_string(occurrences(w, "/mix/amount/mask: no tex named 'bogus'")));
+  }
+
+  // 22. Earlier-only and listing.
+  begin();
+  {
+    enable(obj::Frame, true);
+    chain("mix ta");
+    text("/frame/to", "ta");
+    text("/mix/a", "ta");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    Px m;
+    const std::string w = cap(
+        [&]
+        {
+          draw();
+          draw();
+          m = readTex("mix", LEFT, MID);
+        });
+    const int n = occurrences(w, "/mix/a: 'ta' is not made before mix; no data");
+    text("/mix/a", "mix");
+    Px self;
+    const std::string w2 = cap(
+        [&]
+        {
+          draw();
+          draw();
+          self = readTex("mix", LEFT, MID);
+        });
+    const int n2 = occurrences(w2, "/mix/a: 'mix' is not made before mix; no data");
+    report("22 earlier-only: mix naming a later target, or itself, is refused once with no data",
+           n == 1 && n2 == 1 && isRgb(m, 0, 0, 0) && close(m[3], 0.0f) && isRgb(self, 0, 0, 0) &&
+               close(self[3], 0.0f),
+           "later " + std::to_string(n) + " " + str(m) + ", self " + std::to_string(n2) + " " +
+               str(self));
+  }
+  begin();
+  {
+    chain("ta");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    const std::string w = cap(
+        [&]
+        {
+          draw();
+          draw();
+        });
+    const int n = occurrences(w, "/layer/1/tex: 'mix' is not in /chain");
+    report("22 mix not listed: a layer naming it warns once, and mix has no texture",
+           n == 1 && scene->getTexture("mix") == 0,
+           "warnings " + std::to_string(n) + ", tex " + std::to_string(scene->getTexture("mix")));
+  }
+  begin();
+  {
+    const std::string w = cap(
+        [&]
+        {
+          chain("mix mix");
+          draw();
+          draw();
+        });
+    const int n = occurrences(w, "/chain: 'mix' is already listed");
+    report("22 mix listed twice: the repeat warns once", n == 1 && occurrences(w, "/chain: '") == 1,
+           "warnings " + std::to_string(n));
+  }
+  begin();
+  {
+    enable(obj::Frame, true);
+    chain("input feedback mix");
+    text("/frame/to", "input");
+    text("/mix/a", "feedback");
+    layer(1, "mix", "screen", 1, 1, 1, 1);
+    draw();
+    Px f = readTex("feedback", LEFT, MID), m = readTex("mix", LEFT, MID);
+    Px fr = readTex("feedback", RIGHT, MID), mr = readTex("mix", RIGHT, MID);
+    report("22 the loop through mix at amount 0: mix equals feedback in the same frame",
+           isRgb(m, f[0], f[1], f[2], 1e-3f) && close(m[3], f[3], 1e-3f) &&
+               isRgb(mr, fr[0], fr[1], fr[2], 1e-3f) && close(mr[3], fr[3], 1e-3f) && f[3] > 0.5f,
+           "feedback " + str(f) + " " + str(fr) + ", mix " + str(m) + " " + str(mr));
+  }
+
+  // 23. Choices.
+  begin();
+  {
+    const std::vector<std::string> want = choicesOf("/layer/1/tex");
+    const auto at = std::find(want.begin(), want.end(), "feedback");
+    const bool after = at != want.end() && at + 1 != want.end() && *(at + 1) == "mix";
+    bool same = true;
+    for (const char *a : {"/mix/a", "/mix/b", "/mix/amount/mask"})
+      same = same && choicesOf(a) == want;
+    chain("a b");
+    const std::vector<std::string> listed = choicesOf("/layer/1/tex");
+    const auto at2 = std::find(listed.begin(), listed.end(), "feedback");
+    const bool after2 = at2 != listed.end() && at2 + 1 != listed.end() && *(at2 + 1) == "mix";
+    for (const char *a : {"/mix/a", "/mix/b", "/mix/amount/mask"})
+      same = same && choicesOf(a) == listed;
+    report("23 choices: /mix/a, /mix/b and /mix/amount/mask match /layer/1/tex, mix after feedback",
+           after && after2 && same,
+           std::string(after ? "after ok" : "after differs") + ", " + (same ? "same" : "differ"));
   }
 
   scene.reset();

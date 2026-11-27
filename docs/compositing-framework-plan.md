@@ -340,7 +340,7 @@ Each step is usable on its own.
   2026-11-26: see G3 (in discussion), item 10. Specified 2026-11-26: see the G3 spec. Built
   2026-11-27 (G3 as built).
 - **G3-mix.** `mix(a, b, amount)`, on top of G3 (G3 item 7). Specified 2026-11-27: see the G3-mix
-  spec.
+  spec. Built 2026-11-27 (G3-mix as built).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -3101,7 +3101,7 @@ the spec did, or departs from it:
 
 ## G3-mix spec
 
-Status: **specified 2026-11-27**, not built.
+Status: **built 2026-11-27**; see G3-mix as built, at the end of this section. Specified 2026-11-27.
 
 From G3 (in discussion), item 7 (agreed 2026-11-26), with two changes decided on 2026-11-27 while
 specifying (Decided, below): the weight's mask reads any tex as `/layer/N/mask` does (no data
@@ -3387,6 +3387,22 @@ dissolve -> wipe -> off. It composes with `l` and `s`.
 - The `mix` target kept after it is unlisted, as a mask target is: about 16 MB at 1080p held for
   nothing. (2026-11-27)
 - The decisions' "Not taken" above. (2026-11-27)
+
+### G3-mix as built
+
+Built to the spec, 2026-11-27, and audited against it field by field; `mix.fs` is the spec's source
+as written. Where the code says more than the spec did:
+- **Descriptions the spec gave no words for:** `/mix/a` and `/mix/b`, "The tex mix reads as a (b):
+  any tex name ("" = no data)."; `/mix/amount/mask`, "The tex that scales mix's amount: its value
+  times its coverage, a colour tex's alpha; no data is 0 ("" = no mask)."
+- A named weight mask with no data binds `m_absent_mask` to unit 2, as no mask does. The shader does
+  not sample it in either case (`mask_channels` 0 or -1).
+- `feedback-test.lua`'s `m`: the wipe takes the mouse trail from the loop (`to wipe`, width 30) and
+  from item 1's `shapes` when `s` is on, and gives it back on off. Each switch sends
+  `/mix/amount/invert 0`, and off sends `/mix/amount/mask ""`.
+- Tests 18-23 and the two changed assertions pass as specified. The manual check was done
+  2026-11-27 with `feedback-test.lua`'s `m` (dissolve and wipe): works. Seen during it and not
+  attributed to `mix`: the Lua-drawn overlay still flashes at times (not yet investigated).
 
 ## To explore later
 

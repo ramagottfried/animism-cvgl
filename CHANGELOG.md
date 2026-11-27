@@ -6,6 +6,31 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-27 (b) — `mix`: a dissolve or a wipe between two texes (G3-mix)
+
+`mix` is an operation in `/chain` (no longer a reserved word): GLSL's `mix(a, b, w)` of two texes
+into the tex `mix`, which a layer shows. Step G3-mix of `docs/compositing-framework-plan.md`.
+
+- **OSC, new:** `/mix/a`, `/mix/b` (any tex name, default `""` = no data, each placed by its space);
+  `/mix/amount` (0..1, default 0 = `a`; clamped in the shader, since an OSC set is not);
+  `/mix/amount/mask` (any tex name, default `""` = no mask) and `/mix/amount/invert`. The weight is
+  `amount` times the mask, which reads a tex as `/layer/N/mask` does (its alpha as a layer: a mask's
+  value times its coverage, a colour tex's alpha, a mono tex's value), and no data is 0, so `a`
+  shows.
+- **Inputs are read as a layer at white shows them**, premultiplied: a colour tex as it is (a
+  straight one times its alpha), a mono value v as `(v, v, v, v)`, a mask as white at alpha value x
+  coverage, no data transparent. So inserting `mix` at `amount` 0 changes nothing a layer shows.
+- One instance, without state, skipped when nothing reads it. Its output is `GL_RGBA16F` at the
+  window's size, screen space, premultiplied; made when it first runs, freed when unlisted.
+  `getTexture("mix")` returns it for tests. The tex dropdowns list `mix` after `feedback`;
+  `/feedback/in` and the mask readers (`/feedback/pregain/mask`, `/feedback/fb/mask`,
+  `/mask_combine/a|b`) do not take it.
+- A dissolve: `/chain "ta tb mix"`, `/mix/a ta`, `/mix/b tb`, a layer showing `mix`, and ramp
+  `/mix/amount` 0 -> 1. A wipe: draw a shape into a target listed before `mix`, `/mix/amount/mask`
+  naming it, `amount` 1: `b` shows through the shape and `a` around it (`invert` swaps them).
+- `cvgl_tests`: `test_gl_chain` 18-23; test 4 (`mix` accepted) and `test_gl_layers` 24 (the
+  choices) changed. `proj/sc-dev/feedback-test.lua`: key `m` cycles off -> dissolve -> wipe.
+
 ## 2026-11-27 — `/chain`: targets, routing, and the loop as a stage (G3)
 
 The frame is drawn through one ordered list of targets and operations, and every drawable is routed

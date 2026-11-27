@@ -98,6 +98,7 @@ bool cvglScene::init(const std::string &shader_dir_path)
 
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
+  m_mix_attrs = m_shader_specs.at(MixShaderSpec::tag::Name)->createAttributes();
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
     m_masks.push_back({name, name, m_shader_specs.at(name)->createAttributes(), nullptr});
@@ -167,6 +168,7 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
   for (auto &[name, t] : m_targets)
     t.made = false;
   m_loop_made = false;
+  m_mix_made = false;
 
   // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D affine
   // part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
@@ -259,6 +261,9 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
       case EntryKind::Feedback:
         runLoopPass(nm, P, position, dt, fresh);
         break;
+      case EntryKind::Mix:
+        runMixPass(nm, P, position);
+        break;
       }
     }
 
@@ -284,6 +289,8 @@ GLuint cvglScene::getTexture(const std::string &name) const
 {
   if (name == "feedback")
     return m_loop_made && m_loop[m_loop_n] ? m_loop[m_loop_n]->getTexID() : 0;
+  if (name == MixShaderSpec::tag::Name)
+    return m_mix_made && m_mix ? m_mix->getTexID() : 0;
   if (const auto it = m_targets.find(name); it != m_targets.end())
     return it->second.made && it->second.fb ? it->second.fb->getTexID() : 0;
   const MaskProducer *m = findMask(name);
@@ -354,6 +361,8 @@ cvglScene::parseChain(const std::string &chain,
       kind = EntryKind::MaskCombine;
     else if (word == FeedbackShaderSpec::tag::Name)
       kind = EntryKind::Feedback;
+    else if (word == MixShaderSpec::tag::Name)
+      kind = EntryKind::Mix;
     else
       is_operation = false;
 
@@ -370,7 +379,7 @@ cvglScene::parseChain(const std::string &chain,
       refuse(word, "is implicit and last");
       continue;
     }
-    if (word == "mix" || word == MotionShaderSpec::tag::Name || startsWith(word, "cv_") ||
+    if (word == MotionShaderSpec::tag::Name || startsWith(word, "cv_") ||
         startsWith(word, "camera"))
     {
       refuse(word, "is reserved");
@@ -432,7 +441,7 @@ cvglScene::Lookup cvglScene::texLookup(const std::string &name, int position,
       return r;
     }
   r.kind = (name == LumakeyShaderSpec::tag::Name || name == MaskCombineShaderSpec::tag::Name ||
-            name == FeedbackShaderSpec::tag::Name)
+            name == FeedbackShaderSpec::tag::Name || name == MixShaderSpec::tag::Name)
                ? Lookup::NotListed
                : Lookup::Unknown;
   return r;
@@ -591,6 +600,11 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
       markMask(nm.combine_a, position);
       markMask(nm.combine_b, position);
       break;
+    case EntryKind::Mix:
+      markTex(nm.mix_a, position);
+      markTex(nm.mix_b, position);
+      markTex(nm.mix_mask, position);
+      break;
     case EntryKind::Feedback:
       for (int q = 0; q < position; ++q)
         if (p.chain[q].kind == EntryKind::Target && p.chain[q].name == nm.feedback_in)
@@ -636,11 +650,13 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
 // pair when the loop is not listed.
 void cvglScene::syncTargets(const Plan &plan)
 {
-  bool loop_listed = false;
+  bool loop_listed = false, mix_listed = false;
   for (const ChainEntry &e : plan.chain)
   {
     if (e.kind == EntryKind::Feedback)
       loop_listed = true;
+    if (e.kind == EntryKind::Mix)
+      mix_listed = true;
     if (e.kind != EntryKind::Target || m_targets.count(e.name))
       continue;
     Target &t = m_targets[e.name];
@@ -656,6 +672,8 @@ void cvglScene::syncTargets(const Plan &plan)
   if (!loop_listed)
     for (auto &buffer : m_loop)
       buffer.reset();
+  if (!mix_listed)
+    m_mix.reset();
 }
 
 // New content over the faded trails, into the buffer that is not last frame's.
@@ -724,6 +742,57 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
   m_quad->draw(GL_TRIANGLES);
   glActiveTexture(GL_TEXTURE0);
   m_loop_made = true;
+}
+
+// GLSL mix(a, b, w) of two texes into m_mix, at the screen's size; every pixel is written.
+void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
+{
+  const int w = m_screen_size.x, h = m_screen_size.y;
+  if (!m_mix || m_mix->getWidth() != w || m_mix->getHeight() != h)
+    m_mix = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
+
+  auto *attrs = static_cast<MixShaderSpec::Attributes *>(m_mix_attrs.get());
+  // A camera-space tex cannot be placed while the transform has no inverse: no data.
+  auto input = [&](const std::string &name, const char *address)
+  {
+    TexRef r = resolveTex(name, address, plan, position, "mix", false);
+    if (r.channels > 0 && r.space == 0 && !m_mapped)
+      r.channels = 0;
+    return r;
+  };
+  const TexRef a = input(nm.mix_a, "/mix/a");
+  const TexRef b = input(nm.mix_b, "/mix/b");
+  attrs->a_channels = a.channels;
+  attrs->a_space = a.space;
+  attrs->a_premultiplied = a.premultiplied ? 1 : 0;
+  attrs->b_channels = b.channels;
+  attrs->b_space = b.space;
+  attrs->b_premultiplied = b.premultiplied ? 1 : 0;
+  TexRef mask;
+  attrs->mask_channels = -1;
+  if (!nm.mix_mask.empty())
+  {
+    mask = input(nm.mix_mask, "/mix/amount/mask");
+    attrs->mask_channels = mask.channels;
+    attrs->mask_space = mask.space;
+  }
+  attrs->screen_to_cam = m_screen_to_cam;
+
+  m_mix->bind();
+  glDisable(GL_BLEND); // bind() turns it on
+  cvglShader *shader = m_renderer->getShader(MixShaderSpec::tag::Name);
+  shader->use();
+  m_shader_specs.at(MixShaderSpec::tag::Name)->setupUniforms(shader, attrs, RenderContext{});
+  // Every sampler needs a complete texture, used or not.
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, a.channels > 0 ? a.id : m_no_colour->getTexID());
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, b.channels > 0 ? b.id : m_no_colour->getTexID());
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, attrs->mask_channels > 0 ? mask.id : m_absent_mask->getTexID());
+  m_quad->draw(GL_TRIANGLES);
+  glActiveTexture(GL_TEXTURE0);
+  m_mix_made = true;
 }
 
 GLuint cvglScene::resolveMask(const std::string &name, const std::string &address, const Plan &plan,
@@ -974,6 +1043,7 @@ void cvglScene::defineShaderSpecs()
   m_shader_specs[FeedbackShaderSpec::tag::Name] = std::make_unique<FeedbackShaderSpec>();
   m_shader_specs[FlowShaderSpec::tag::Name] = std::make_unique<FlowShaderSpec>();
   m_shader_specs[LumakeyShaderSpec::tag::Name] = std::make_unique<LumakeyShaderSpec>();
+  m_shader_specs[MixShaderSpec::tag::Name] = std::make_unique<MixShaderSpec>();
   m_shader_specs[MotionShaderSpec::tag::Name] = std::make_unique<MotionShaderSpec>();
   m_shader_specs[CvMaskShaderSpec::tag::Name] = std::make_unique<CvMaskShaderSpec>();
   m_shader_specs[MaskCombineShaderSpec::tag::Name] = std::make_unique<MaskCombineShaderSpec>();
@@ -1184,6 +1254,7 @@ std::vector<std::string> cvglScene::texChoices() const
     if (m.shader != CvMaskShaderSpec::tag::Name)
       out.push_back(m.name);
   out.push_back(FeedbackShaderSpec::tag::Name);
+  out.push_back(MixShaderSpec::tag::Name);
   const std::vector<std::string> targets = targetChoices();
   out.insert(out.end(), targets.begin() + 1, targets.end());
   out.push_back("camera");
@@ -1254,6 +1325,11 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
     {
       if (m_loop_made)
         screenRef(m_loop[m_loop_n]->getTexID());
+    }
+    else if (e.kind == EntryKind::Mix)
+    {
+      if (m_mix_made && m_mix)
+        screenRef(m_mix->getTexID());
     }
     else
       maskRef(findMask(e.name));
@@ -1498,6 +1574,14 @@ std::vector<Parameter> cvglScene::getParameters()
       final_params.push_back(std::move(p));
     }
   }
+  if (m_mix_attrs)
+  {
+    for (auto &p : m_shader_specs.at(MixShaderSpec::tag::Name)->bindParameters(*m_mix_attrs))
+    {
+      p.address = "/mix/" + p.address;
+      final_params.push_back(std::move(p));
+    }
+  }
   for (auto &m : m_masks)
   {
     for (auto &p : m_shader_specs.at(m.shader)->bindParameters(*m.attrs))
@@ -1509,8 +1593,8 @@ std::vector<Parameter> cvglScene::getParameters()
   final_params.push_back(param::String(
       "/chain",
       "The targets and operations in run order, separated by spaces: targets are free names "
-      "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine and feedback (listing feedback "
-      "switches the loop on). The screen is implicit and last.",
+      "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine, feedback and mix (listing "
+      "feedback switches the loop on). The screen is implicit and last.",
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_names_lock);
@@ -1569,11 +1653,22 @@ std::vector<Parameter> cvglScene::getParameters()
       "/feedback/in",
       "The target the loop takes in (\"\" = nothing: the loop holds only its trails).", [this]()
       { return targetChoices(); }, [](Names &n) -> std::string & { return n.feedback_in; }));
+  const Choices tex_choices = [this]() { return texChoices(); };
   final_params.push_back(nameParam(
       "/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",
       [this]() { return texChoices(); }, [](Names &n) -> std::string & { return n.lumakey_in; }));
+  final_params.push_back(nameParam("/mix/a",
+                                   "The tex mix reads as a: any tex name (\"\" = no data).",
+                                   tex_choices, [](Names &n) -> std::string & { return n.mix_a; }));
+  final_params.push_back(nameParam("/mix/b",
+                                   "The tex mix reads as b: any tex name (\"\" = no data).",
+                                   tex_choices, [](Names &n) -> std::string & { return n.mix_b; }));
+  final_params.push_back(nameParam("/mix/amount/mask",
+                                   "The tex that scales mix's amount: its value times its "
+                                   "coverage, a colour tex's alpha; no data is 0 (\"\" = no mask).",
+                                   tex_choices,
+                                   [](Names &n) -> std::string & { return n.mix_mask; }));
   // The tex a layer or fill names: a CV tex, a GL mask, the loop, a target or a camera frame.
-  const Choices tex_choices = [this]() { return texChoices(); };
   for (int k = 0; k < kConsumers; ++k)
   {
     const std::string what =

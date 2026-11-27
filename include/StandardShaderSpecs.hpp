@@ -594,6 +594,96 @@ public:
   }
 };
 
+// --- Definition for the "mix" shader (an operation in /chain: GLSL mix(a, b, w) of two texes) ---
+// Drawn by the scene itself into the mix target. Its parameters live under /mix/; the texes it
+// reads (/mix/a, /mix/b, /mix/amount/mask) are the scene's.
+class MixShaderSpec : public ShaderSpec
+{
+public:
+  struct tag
+  {
+    inline static constexpr const char *Name = "mix";
+    struct uniform
+    {
+      inline static constexpr const char *A = "a_tex";
+      inline static constexpr const char *B = "b_tex";
+      inline static constexpr const char *Mask = "mask_tex";
+      inline static constexpr const char *AChannels = "a_channels";
+      inline static constexpr const char *BChannels = "b_channels";
+      inline static constexpr const char *MaskChannels = "mask_channels";
+      inline static constexpr const char *ASpace = "a_space";
+      inline static constexpr const char *BSpace = "b_space";
+      inline static constexpr const char *MaskSpace = "mask_space";
+      inline static constexpr const char *APremultiplied = "a_premultiplied";
+      inline static constexpr const char *BPremultiplied = "b_premultiplied";
+      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *Amount = "amount";
+      inline static constexpr const char *MaskInvert = "mask_invert";
+    };
+  };
+
+  struct Attributes : public ShaderSpec::Attributes
+  {
+    float amount = 0.0f;      // the weight toward b, times the mask
+    float mask_invert = 0.0f; // the mask as 1 - m
+    // Written by the scene each pass, not parameters: the inputs as resolved.
+    int a_channels = 0, b_channels = 0;           // 0 no data, 1 mono, 2 mask, 3 colour
+    int mask_channels = -1;                       // -1 no mask, else as above
+    int a_space = 1, b_space = 1, mask_space = 1; // 0 camera, 1 screen
+    int a_premultiplied = 0, b_premultiplied = 0; // colour only
+    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+  };
+
+  const char *getName() const override
+  {
+    return tag::Name;
+  }
+
+  std::unique_ptr<cvglShader> createShader(const std::string & /*base_path*/) const override
+  {
+    return std::make_unique<cvglShader>(EMBEDDED_SHADERS.at("basic_vertex.vs"),
+                                        EMBEDDED_SHADERS.at("mix.fs"), true);
+  }
+
+  std::unique_ptr<ShaderSpec::Attributes> createAttributes() const override
+  {
+    return std::make_unique<Attributes>();
+  }
+
+  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+                     const RenderContext & /*context*/) const override
+  {
+    if (auto *attrs = static_cast<Attributes *>(attributes))
+    {
+      shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+      shader->setInt(tag::uniform::A, 0);
+      shader->setInt(tag::uniform::B, 1);
+      shader->setInt(tag::uniform::Mask, 2);
+      shader->setInt(tag::uniform::AChannels, attrs->a_channels);
+      shader->setInt(tag::uniform::BChannels, attrs->b_channels);
+      shader->setInt(tag::uniform::MaskChannels, attrs->mask_channels);
+      shader->setInt(tag::uniform::ASpace, attrs->a_space);
+      shader->setInt(tag::uniform::BSpace, attrs->b_space);
+      shader->setInt(tag::uniform::MaskSpace, attrs->mask_space);
+      shader->setInt(tag::uniform::APremultiplied, attrs->a_premultiplied);
+      shader->setInt(tag::uniform::BPremultiplied, attrs->b_premultiplied);
+      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setFloat(tag::uniform::Amount, attrs->amount);
+      shader->setFloat(tag::uniform::MaskInvert, attrs->mask_invert);
+    }
+  }
+
+  std::vector<Parameter> bindParameters(ShaderSpec::Attributes &attributes) const override
+  {
+    auto &a = static_cast<Attributes &>(attributes);
+    return {
+        param::Float("amount", "The weight toward b: 0 = a, 1 = b, times the mask.", a.amount, 0.0f,
+                     1.0f),
+        param::Bool("amount/invert", "The mask as 1 - m.", a.mask_invert),
+    };
+  }
+};
+
 // --- Definition for the "cvmask" shader (mask producer: a CV tex mapped into screen space) ---
 // Drawn by the scene itself into the mask target of each cv_<name> entry. No parameters.
 class CvMaskShaderSpec : public ShaderSpec

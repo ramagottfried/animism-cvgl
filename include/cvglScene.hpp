@@ -161,6 +161,7 @@ private:
     std::string layer[4] = {"cv_display", "", "", ""};
     std::string contour, hull_filled;
     std::string layer_mask[4];
+    std::string mix_a, mix_b, mix_mask; // /mix/a, /mix/b, /mix/amount/mask
     std::string chain = "input lumakey mask_combine";
     std::string feedback_in = "input", lumakey_in = "input";
     std::map<std::string, std::string> to; // drawable name -> its /to
@@ -181,7 +182,8 @@ private:
     Target,
     Lumakey,
     MaskCombine,
-    Feedback
+    Feedback,
+    Mix
   };
   struct ChainEntry
   {
@@ -224,7 +226,7 @@ private:
       Mask,      // a source mask: index in m_masks
       Entry,     // a listed entry made before the position: index in the chain
       Refused,   // a listed entry at or after the position: index in the chain
-      NotListed, // lumakey, mask_combine or feedback, not in /chain
+      NotListed, // lumakey, mask_combine, feedback or mix, not in /chain
       Unknown
     } kind = None;
     int index = -1;
@@ -275,8 +277,14 @@ private:
   std::unique_ptr<cvglFramebuffer> m_loop[2];
   int m_loop_n = 0;
   bool m_loop_made = false; // written this frame
+  // The mix operation's output (RGBA16F, at the screen's size): made when mix first runs, freed
+  // when it is not listed.
+  std::unique_ptr<cvglFramebuffer> m_mix;
+  bool m_mix_made = false; // written this frame
+  std::unique_ptr<ShaderSpec::Attributes> m_mix_attrs;
   void syncTargets(const Plan &plan);
   void runLoopPass(const Names &names, const Plan &plan, int position, float dt, bool fresh);
+  void runMixPass(const Names &names, const Plan &plan, int position);
   // Runs lumakey or mask_combine (at position) or a source mask (position -1).
   void runMaskPass(MaskProducer &mask, const Names &names, const Plan &plan, int position,
                    bool fresh);
@@ -302,8 +310,8 @@ private:
   Drawable &consumerDrawable(int k);
   const Drawable &consumerDrawable(int k) const;
   static std::string consumerAddress(int k);
-  // The tex names a reader may name, in order: "", cv_<name>, the GL masks, feedback, the targets
-  // /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
+  // The tex names a reader may name, in order: "", cv_<name>, the GL masks, feedback, mix, the
+  // targets /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
   std::vector<std::string> texChoices() const;
   std::vector<std::string> targetChoices() const;
   glm::ivec2 m_screen_size{0, 0}; // the last non-zero size render was given
