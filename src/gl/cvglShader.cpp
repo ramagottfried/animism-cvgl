@@ -31,8 +31,8 @@ cvglShader::cvglShader(const std::string &vSrc, const std::string &fSrc, const s
 }
 
 cvglShader::cvglShader(cvglShader &&other) noexcept
-    : m_shaderProgram(other.m_shaderProgram), freeShader(other.freeShader),
-      uniforms(std::move(other.uniforms))
+    : m_shaderProgram(other.m_shaderProgram), m_log(std::move(other.m_log)),
+      freeShader(other.freeShader), uniforms(std::move(other.uniforms))
 {
   // Leave the moved-from object in a valid but inert state
   other.m_shaderProgram = 0;
@@ -51,6 +51,7 @@ cvglShader &cvglShader::operator=(cvglShader &&other) noexcept
 
     // Pilfer the resources from the other object
     m_shaderProgram = other.m_shaderProgram;
+    m_log = std::move(other.m_log);
     freeShader = other.freeShader;
     uniforms = std::move(other.uniforms);
 
@@ -82,26 +83,49 @@ int cvglShader::loadShaderFiles(const std::string &vertex_file_path,
   // Pass nullptr if the geometry source is empty. This is key.
   loadShaders(vertex_src.c_str(), fragment_src.c_str(),
               geometry_src.empty() ? nullptr : geometry_src.c_str());
+  if (m_shaderProgram == 0)
+  {
+    std::cerr << "[cvglShader] " << vertex_file_path << ", " << fragment_file_path
+              << " failed to compile" << std::endl;
+    std::istringstream lines(m_log);
+    for (std::string line; std::getline(lines, line);)
+      std::cerr << "  " << line << std::endl;
+  }
   return m_shaderProgram != 0;
 }
 
-GLuint cvglShader::compileShader(GLenum type, const char *source, const char *type_str)
+namespace
+{
+// The info log with each non-empty line headed by the stage, so a multi-line log stays readable
+// when printed under the line naming the file.
+std::string tagLines(const char *stage, const std::string &text)
+{
+  std::string out;
+  std::istringstream lines(text);
+  for (std::string line; std::getline(lines, line);)
+    if (line.find_first_not_of(" \t\r") != std::string::npos)
+      out += std::string(stage) + ": " + line + "\n";
+  return out;
+}
+} // namespace
+
+GLuint cvglShader::compileShader(GLenum type, const char *source, const char *stage)
 {
   GLuint shader = glCreateShader(type);
   glShaderSource(shader, 1, &source, NULL);
   glCompileShader(shader);
 
-  int success;
-  char infoLog[1024]; // Increased buffer for more detailed errors
+  GLint success = 0;
   glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
   if (!success)
   {
-    glGetShaderInfoLog(shader, 1024, NULL, infoLog);
-    std::cout << "ERROR::SHADER::" << type_str << "::COMPILATION_FAILED\n" << infoLog << std::endl;
-    std::cout << "--- Shader Source ---" << std::endl
-              << source << std::endl
-              << "---------------------" << std::endl;
-    glDeleteShader(shader); // Clean up the failed shader object
+    // Sized by the driver: a fixed buffer cut a long log short.
+    GLint length = 0;
+    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+    std::vector<GLchar> log(std::max<GLint>(length, 1), '\0');
+    glGetShaderInfoLog(shader, GLsizei(log.size()), nullptr, log.data());
+    m_log = tagLines(stage, log.data());
+    glDeleteShader(shader);
     return 0;
   }
   return shader;
@@ -158,11 +182,12 @@ int cvglShader::loadShaders(const char *vertex_src, const char *fragment_src)
 int cvglShader::loadShaders(const char *vertex_src, const char *fragment_src,
                             const char *geometry_src)
 {
-  GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertex_src, "VERTEX");
+  m_log.clear();
+  GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertex_src, "vertex");
   if (vertexShader == 0)
     return 0;
 
-  GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragment_src, "FRAGMENT");
+  GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragment_src, "fragment");
   if (fragmentShader == 0)
   {
     glDeleteShader(vertexShader);
@@ -172,7 +197,7 @@ int cvglShader::loadShaders(const char *vertex_src, const char *fragment_src,
   GLuint geometryShader = 0;
   if (geometry_src != nullptr)
   {
-    geometryShader = compileShader(GL_GEOMETRY_SHADER, geometry_src, "GEOMETRY");
+    geometryShader = compileShader(GL_GEOMETRY_SHADER, geometry_src, "geometry");
     if (geometryShader == 0)
     {
       glDeleteShader(vertexShader);
@@ -192,13 +217,15 @@ int cvglShader::loadShaders(const char *vertex_src, const char *fragment_src,
   glLinkProgram(m_shaderProgram);
 
   // Check for linking errors
-  int success;
-  char infoLog[1024];
+  GLint success = 0;
   glGetProgramiv(m_shaderProgram, GL_LINK_STATUS, &success);
   if (!success)
   {
-    glGetProgramInfoLog(m_shaderProgram, 1024, NULL, infoLog);
-    std::cout << "ERROR::SHADER::PROGRAM::LINKING_FAILED\n" << infoLog << std::endl;
+    GLint length = 0;
+    glGetProgramiv(m_shaderProgram, GL_INFO_LOG_LENGTH, &length);
+    std::vector<GLchar> log(std::max<GLint>(length, 1), '\0');
+    glGetProgramInfoLog(m_shaderProgram, GLsizei(log.size()), nullptr, log.data());
+    m_log = tagLines("link", log.data());
     // It's good practice to clean up even on failure
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
@@ -245,8 +272,5 @@ void cvglShader::cacheUniforms()
     const std::string name(buffer.data(), size_t(length));
     GLuint location = glGetUniformLocation(m_shaderProgram, name.c_str());
     uniforms[name] = location;
-    // --- DEBUGGING: Print address, ID, and uniform info ---
-    std::cout << "Caching for Shader Obj: " << this << "\tID: " << m_shaderProgram
-              << "\tUniform: " << name << "\tLocation: " << location << std::endl;
   }
 }

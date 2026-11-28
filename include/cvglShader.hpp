@@ -62,6 +62,14 @@ public:
 
   int loadShaders(const char *vertex_src, const char *fragment_src, const char *geometry_src);
 
+  // Why the last compile or link failed: the GL info log, each line headed by its stage
+  // ("fragment: ERROR: 0:14: ..."). Empty when it succeeded. Printed by whoever knows the files
+  // (cvglScene, loadShaderFiles), never with the source.
+  const std::string &log() const
+  {
+    return m_log;
+  }
+
   inline GLuint use() const
   {
     glUseProgram(m_shaderProgram);
@@ -181,10 +189,11 @@ public:
   }
 
 private:
-  static GLuint compileShader(GLenum type, const char *source, const char *type_str);
+  GLuint compileShader(GLenum type, const char *source, const char *stage);
   void cacheUniforms();
 
   GLuint m_shaderProgram = 0;
+  std::string m_log;
 
   bool freeShader = true;
 

@@ -3534,7 +3534,7 @@ static bool test_gl_ops()
   using obj = cvglScene::object;
   std::unique_ptr<cvglScene> scene;
   std::vector<Parameter> params;
-  std::string bootLog; // what init and loadOperations printed (the GLSL logs go to stdout)
+  std::string bootLog; // what init and loadOperations printed: stderr, then stdout
   auto num = [](float v)
   {
     char b[32];
@@ -4137,6 +4137,15 @@ static bool test_gl_ops()
     const bool named = bootLog.find("0:12:") != std::string::npos;
     report("13 #line: the log names line 12", at != std::string::npos && named,
            named ? "found 0:12:" : "no 0:12: in the log: " + bootLog.substr(0, 200));
+    // The log follows the line naming the file, and nothing else is printed with it: not the
+    // assembled source (the prelude's _isf_place), not a line per cached uniform.
+    const bool after = at != std::string::npos && bootLog.find("0:12:", at) != std::string::npos;
+    const bool noSource = bootLog.find("_isf_place") == std::string::npos;
+    const bool noUniforms = bootLog.find("Caching for Shader") == std::string::npos;
+    report("13b the log follows the file's line, without the source or uniform lines",
+           after && noSource && noUniforms,
+           std::string(after ? "" : "log not after the file; ") +
+               (noSource ? "" : "source printed; ") + (noUniforms ? "" : "uniforms printed"));
   }
 
   // 14. An input whose name is longer than 27 characters is set (cvglShader once cached uniform

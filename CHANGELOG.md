@@ -6,6 +6,18 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 (b) — Shader compile errors print only the GL log
+
+- A failed compile (an operation, a built-in, the prelude) prints the line naming the file, then
+  the GL log indented under it, e.g. `fragment: ERROR: 0:14: Use of undeclared identifier 'foo'`.
+  An operation's line numbers are its file's own. The whole assembled source, prelude included, is
+  no longer printed after it.
+- Every compile, at boot and on each reload, no longer prints a `Caching for Shader Obj` line per
+  uniform.
+- `cvglShader` keeps the log (`log()`) instead of printing; the scene, or `loadShaderFiles` for the
+  legacy apps, prints it. A log longer than 1024 bytes is no longer cut short.
+- `cvgl_tests`: `test_gl_ops` 13b.
+
 ## 2026-11-28 — OSC: every engine parameter moves under `/cv`, `/gl`, `/video` or `/anim`
 
 **Breaking, for every cue that sets an engine parameter.** The root is left to cues and controllers.

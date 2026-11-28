@@ -39,6 +39,15 @@ bool readTextFile(const std::string &path, std::string &out)
   out = ss.str();
   return true;
 }
+
+// A failed compile's GL log, indented under the line naming the file. An operation's line numbers
+// are its file's own (the #line directive), so the log alone says where the error is.
+void printShaderLog(const cvglShader &shader)
+{
+  std::istringstream lines(shader.log());
+  for (std::string line; std::getline(lines, line);)
+    std::cerr << "  " << line << std::endl;
+}
 } // namespace
 
 bool cvglScene::init(const std::vector<std::string> &shader_paths)
@@ -1301,6 +1310,7 @@ bool cvglScene::loadShaders()
     {
       std::cerr << "FATAL: shader '" << name << "' failed to compile: " << vPath << ", " << fPath
                 << std::endl;
+      printShaderLog(*shader);
       return false;
     }
     m_builtin_files[name] = {vPath, fPath};
@@ -1459,7 +1469,10 @@ void cvglScene::loadOperations()
       if (program->getProgram())
         op.program = std::move(program);
       else
+      {
         std::cerr << "[cvglScene] " << path << ": failed to compile" << std::endl;
+        printShaderLog(*program);
+      }
       op.desc = std::move(desc);
       m_ops.push_back(std::move(op));
     }
@@ -1519,6 +1532,7 @@ void cvglScene::reloadBuiltIn(const std::string &name)
   {
     std::cerr << "[cvglScene] " << name << ": " << files->second.first << ", "
               << files->second.second << " failed to compile; old program kept" << std::endl;
+    printShaderLog(*shader);
     return;
   }
   m_renderer->registerShader(name, std::move(shader));
@@ -1567,6 +1581,7 @@ void cvglScene::reloadOperation(UserOperation &op)
   {
     std::cerr << "[cvglScene] " << op.path << ": failed to compile; old program kept"
               << std::endl;
+    printShaderLog(*program);
     return;
   }
 
