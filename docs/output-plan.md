@@ -20,6 +20,8 @@ first camera. Both features hit that first, so it is fixed first.
   specified (see "S2" and "S2 spec"), built 2026-11-28 (see "S2 as built").
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
   Agreed and specified 2026-11-28 (see "S3", "S3 spec"), built 2026-11-28 (see "S3 as built").
+  Open: one dropped frame at the start of the first recording after launch (deferred, see "S3 as
+  built", "Open: the first-recording drop").
 
 - **S4. Views** (raised 2026-11-28; placed after S3 the same day, not designed). Several windows
   showing the screen, each a region of it (the whole by default), on any monitor, windowed or
@@ -971,3 +973,27 @@ display runs at 120 Hz, so the loop does too, and every second update keeps a fr
 - **Ctrl-C during a recording**: the shutdown's `finish()` closed the file with a green stop line,
   and all 5.0 s read back. Stop then start made a new file each time, four in one run.
 - QuickTime Player itself was not opened; AVFoundation, which it is built on, reads every file.
+
+### Open: the first-recording drop (deferred 2026-11-28)
+
+The recorder works as specified otherwise; this is parked for later, not abandoned. Judged
+acceptable if it stays this rare, but worth fixing if the fix is cheap.
+
+Measured after landing, ffmpeg alone at 1080p with the recorder's arguments, fed as fast as it
+reads: it starts reading 20-40 ms after the spawn; frames 1 and 2 go at once; the write of frame 3
+blocks 122-149 ms (the encoder opening), then 2-3 ms a frame. The first run after idle was the
+slowest (149 ms against about 123 warm). `-thread_queue_size 64` on the input changed nothing.
+So waiting for ffmpeg to be ready before recording does not help: the launch is quick, the stall
+begins only once a frame arrives, and no warm-up frame can be sent without it landing in the file.
+
+Assumed, not measured: the cold first start (about 25 ms slower) pushes the stall past the room the
+queue gives (7 frames, about 117 ms at 60, less the readback lag). The 4K stall is unmeasured.
+
+Next, when this is picked up:
+
+1. Measure in the app: log the writer's first ~15 write durations per start, temporarily; two fresh
+   launches with four starts each (sc-dev, `/anim/record 1|0` over UDP 8888). Remove the logging.
+2. Then choose a fix with the numbers in hand. Candidates, none chosen: more frame buffers (12 give
+   about 183 ms of room, +33 MB at 1080p, +130 MB at 4K); an ffmpeg option that opens the encoder
+   before the first frame (none known yet); a throwaway encode at boot (removes only the cold
+   ~25 ms).
