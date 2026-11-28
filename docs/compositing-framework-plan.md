@@ -344,7 +344,7 @@ Each step is usable on its own.
 - **G4** (name provisional; added 2026-11-27 from To explore later, user shader operations). Fragment
   shaders loaded from folders at boot, each an operation in `/chain` with its parameters from its
   ISF header; the built-in shaders read from those folders too, nothing embedded. Discussed: see
-  G4 (in discussion). Specified 2026-11-27: see the G4 spec.
+  G4 (in discussion). Specified 2026-11-27: see the G4 spec. Built 2026-11-27 (G4 as built).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -3594,7 +3594,8 @@ several instances (W), persistent buffers (item 8), an operation's own vertex sh
 
 ## G4 spec
 
-Status: **specified 2026-11-27, not built.** From G4 (in discussion): items 1-7, 9-12 as agreed,
+Status: **built 2026-11-27**, manual check done 2026-11-28; see G4 as built, at the end of this
+spec. Specified 2026-11-27. From G4 (in discussion): items 1-7, 9-12 as agreed,
 item 8 deferred, then trimmed the same day: the files are ISF-shaped, not ISF files (Decided against,
 ISF compatibility). Points raised while writing are under "Raised while writing", all agreed.
 
@@ -4089,6 +4090,52 @@ raised too, and went with the trim: see Decided against, ISF compatibility.
   required `ISFVSN` (now allowed and ignored), the `event` type, `long` with `VALUES`/`LABELS` as a
   menu, `point2D`'s per-component ranges, and lists of ISF keys to ignore or refuse (one rule
   instead: any key not read refuses the file). These come back with ISF import, if it is wanted.
+
+### G4 as built
+
+Built to the spec, 2026-11-27, in four pieces (folders and no embedding; the parse, assembly and
+prelude; operations in `/chain`; reload), then audited against it. Spec change J (operations under
+`/gl/<name>/`) came with the OSC namespace split, 2026-11-28. Where the code says more than the spec
+did, or departs from it:
+- **Two `cvglShader` faults found on the way, both fixed:** a program that failed to LINK read as
+  success (only a compile failure was caught), so a bad built-in would have been used; it now reads
+  as a failure (program 0). Uniform names were cached through a 28-byte buffer, so a name longer than
+  27 characters was cut short and setting it did nothing; an operation's input names are the user's,
+  so this was reachable. Test 14 (an input name longer than 27 characters is set) was added for it;
+  it is not in the spec's list.
+- **Names are checked as ASCII**, whatever the locale (`[A-Za-z0-9_]` by comparison, not `isalpha`).
+- **`long` values must fit an `int32`**: a `DEFAULT`, `MIN` or `MAX` of `1e20` refuses the file
+  (it is a whole number in JSON, so the spec's rule alone accepted it, and the uniform is an `int`).
+- **`#line`**: the directive is `#line <the file's next line number>`, the adjustment measured as 0
+  by test 13 (`kIsfLineAdjust`).
+- **`values` are keyed by input name**, not by slot: a reload with the same inputs in a new order
+  keeps each value with its input.
+- **The prelude is resolved in `init`**, like a built-in's files, so a missing prelude is fatal at
+  boot rather than every operation failing to compile.
+- **`not compiled` warns only when the entry runs**, i.e. when something reads it: the warning is
+  raised where `plan` marks a running entry's inputs. A listed operation nothing reads is skipped
+  silently, as every unread stateless entry is.
+- **A `point2D` setter needs two arguments**: a message with fewer is ignored (guard added in the
+  audit), rather than reading a second value that is not there.
+- **Reload timing:** a save is applied at the next `render`, and `lua_core` renders on camera frames,
+  so with no camera (`sc-dev` without one) nothing reloads. An operation and the prelude changed in
+  one batch compile that operation once. A save in an editor arrives from efsw as `Modified`, a
+  `git checkout` of a file as `Add` then `Modified`; both are taken, and the set holds the path once
+  when the two arrive between the same two renders.
+- **The manual check key** in `feedback-test.lua` is `i` as specified, but the operation shows on
+  **layer 1**, not layer 2: `m` (G3-mix) already shows `mix` on layer 2, and two keys writing one
+  layer would undo each other. Layer 1 at order 3 sits above `mix`, so `i` composes with `l`, `s`
+  and `m` as they compose with each other. The operations are appended to whatever `/chain` the other
+  keys have built.
+- Tests: `test_isf` 1-3 and `test_gl_ops` 1-13 as specified, plus 14 (above) and 13b (below).
+- **The manual check** was done 2026-11-28 with `feedback-test.lua`'s `i`: live edits of
+  `rgb_split.fs` work. Found during it: a failed compile printed the whole assembled source (the
+  prelude included) after the GL log, and every compile, at boot and on each reload, printed a line
+  per cached uniform (a leftover debug print in `cvglShader::cacheUniforms`). Fixed the same day:
+  `cvglShader` no longer prints a failure, it keeps the GL log (`log()`, each line headed by its
+  stage), and whoever knows the files prints it indented under the line naming them (the scene's
+  four compile sites; `loadShaderFiles` for the legacy apps); the uniform print is deleted. Test 13b
+  checks the log follows the file's line with neither the source nor the uniform lines.
 
 ## To explore later
 

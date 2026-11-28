@@ -52,6 +52,60 @@ Spec and reasons: `docs/osc-namespace-plan.md`.
   that assertion was measured to fail when the check read the first segment); `test_anim_status`
   (`/anim/black` stays in the bundle) and `test_osc_config` (the five reserved names).
 
+## 2026-11-27 (d) — User shader operations; every shader read from `shader-lib/` (G4)
+
+A `.fs` file with an ISF-shaped header in a shader folder is an operation in `/gl/chain`, its
+parameters taken from the header. The engine's own shaders are read from the same folders, nothing
+is embedded, and any of them recompiles on save. Step G4 of `docs/compositing-framework-plan.md`,
+whose G4 spec has the file format and every rule. Addresses are given as they are after the next
+day's namespace change (2026-11-28).
+
+- **Config, breaking:** `paths.shaders`, an array of folders searched in order, each resolved as
+  other config paths are (project folder, its `../..`, `$ANIMISM_ROOT`, cwd); absent means
+  `["shader-lib/"]`. A project lists its own folder first: `["shaders/", "shader-lib/"]`.
+  `paths.shader_directory` is gone: a config that still has it warns once at load, and the value is
+  not used. The configs in `proj/` dropped it, `proj/sc-dev/config.json` only in the working tree
+  (it holds other uncommitted changes), so the committed copy still warns.
+- **`shader-lib/`** at the repo root, beside `lua-lib/`: `engine/` holds the built-ins' files (moved
+  from `src/shaders/`) and `isf_prelude.glsl`; `backup/` the six files no program uses (read only by
+  the legacy apps' copy step); the `.fs` files directly in it are shared operations, `invert.fs` and
+  `rgb_split.fs` to start. A file in two folders is taken from the first, and one line at boot names
+  both. A built-in whose file no folder holds stops the app at boot, printing every folder searched.
+- **Nothing is embedded:** `src/shaders/`, `scripts/generate_embedded_shaders.sh`,
+  `include/EmbeddedShaders.h` and CMake's embedding step are deleted, so a new shader file needs no
+  `cmake -B build`. `cvgl_tests` gets `shader-lib/` copied beside it, as `lua-lib/` is.
+- **An operation's file:** a `/*{ ... }*/` JSON header first (`DESCRIPTION`, `INPUTS`; `ISFVSN` is
+  allowed and ignored; any other key refuses the file), then `#version 330 core`. Input types are
+  `float`, `bool`, `long`, `color`, `point2D` and `image` (at most 8). An image input is read only
+  through `IMG_NORM_PIXEL`, `IMG_PIXEL`, `IMG_THIS_NORM_PIXEL` and `IMG_THIS_PIXEL`, which read any
+  tex as a layer at white shows it (premultiplied, no data transparent); a raw `texture()` on it does
+  not compile. The prelude supplies `TIME`, `TIMEDELTA`, `FRAMEINDEX`, `RENDERSIZE` and
+  `unpremultiply()`. The output is premultiplied. These are ISF-shaped files, not ISF files: one
+  written for another ISF host does not load as it is. A refused file is named with its reason.
+- **In `/gl/chain`:** an operation's name is the file's stem (`[a-z0-9_]+`), and it is a word like
+  `mix`: one instance, no state, run only when something reads it, earlier-only, writing the tex
+  `<name>` (screen space, `GL_RGBA16F`) that a layer shows and later entries read. Its parameters
+  are `/gl/<name>/<NAME>`: an image input takes a tex name (default `""`), any other a value with
+  the header's range and default. The tex dropdowns list operations after `mix`. Not loaded, with a
+  warning, leaving the name free for a target: a `/gl/chain` word (`mix`, `feedback`, ...), `input`,
+  a name the scene uses directly under `/gl/`, a stem an earlier folder already has, a file with no
+  header. A file whose header loads and whose code does not compile keeps its name and parameters
+  and makes nothing (`'<name>' is not compiled; it makes nothing`, once something reads it).
+- **Reload on save** (one efsw watcher over every listed folder). It applies at the next render, and
+  `lua_core` renders on camera frames, so with no camera nothing reloads. A built-in's file
+  recompiles every program using it, the prelude every operation, an operation's file that
+  operation with its values kept. A failed compile keeps the old program and prints the GLSL log,
+  whose line numbers are the file's own. Changed inputs print `<name>: inputs changed: restart to
+  apply`; changed ranges, defaults or labels apply at restart; a new `.fs` prints `new shader:
+  restart to load`.
+- **Fixes, in `cvglShader`:** a program that failed to link was used as if it had linked; it is now
+  a failure. Uniform names longer than 27 characters were cut short when cached, so setting one did
+  nothing.
+- `cvgl_tests`: `test_isf` (no GL: the header parse, its refusals, the assembled source) and
+  `test_gl_ops` 1-14 (folders, placement equal to `mix`'s, parameters, names, shadowing, the ISF
+  uniforms, reload, `#line`, a long uniform name). `proj/sc-dev/feedback-test.lua`: key `i` cycles
+  off -> `rgb_split` of the camera -> `invert` of `rgb_split` -> off.
+
 ## 2026-11-27 (c) — Fix: `lua_shape` and `lua_bezier` no longer blink
 
 - **Fix:** the Lua-drawn trail and curve went blank for a camera frame at a time. Every new camera

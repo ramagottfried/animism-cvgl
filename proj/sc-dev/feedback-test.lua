@@ -1,9 +1,10 @@
 -- Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace, the
--- masks on the two gains (docs/compositing-framework-plan.md, G2) and G3's /chain (the spec's
--- "Tests", last paragraph). init sends the starting state once: the loop listed in /chain, the frame
--- in the loop and under it (route both), held, DIS flow, lumakey on pregain (dark content stays out
--- of the loop, so the held trails show there). Set the rest from the ImGui panel, whose mask
--- dropdowns also list the CV masks (cv_display, cv_mask).
+-- masks on the two gains (docs/compositing-framework-plan.md, G2), G3's /chain (the spec's
+-- "Tests", last paragraph) and G4's user operations (the G4 spec's manual check). init sends the
+-- starting state once: the loop listed in /chain, the frame in the loop and under it (route both),
+-- held, DIS flow, lumakey on pregain (dark content stays out of the loop, so the held trails show
+-- there). Set the rest from the ImGui panel, whose mask dropdowns also list the CV masks
+-- (cv_display, cv_mask).
 -- Move the mouse: a trail of recent positions is drawn as lua_shape, routed through the loop.
 -- The loop is shown by layer 4 (/layer/4/tex feedback), at its /layer/4/order.
 --
@@ -24,6 +25,11 @@
 --      (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
 --      camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
 --      Composes with l and s.
+--   i  G4: off -> rgb_split -> rgb_split then invert -> off. Layer 1 (above layer 2) shows the last
+--      operation: rgb_split of the camera, then invert reading rgb_split. While it shows, edit
+--      shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error keeps the
+--      old program and prints the log, and a new input prints the restart line. Composes with l, s
+--      and m.
 -- Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
 -- Minimise and restore at the same size: the trails are kept.
 
@@ -36,11 +42,14 @@ local loop = true     -- `feedback` listed in /chain
 local shapes = false  -- item 1's example
 local keyLayer = false
 local mixMode = 0         -- 0 off, 1 dissolve, 2 wipe
+local opMode = 0          -- 0 off, 1 rgb_split, 2 rgb_split then invert
 
 local function chain()
     local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
     if loop then c = c .. " feedback" end
     if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " wipe mix" end
+    if opMode == 1 then c = c .. " rgb_split"
+    elseif opMode == 2 then c = c .. " rgb_split invert" end
     return c
 end
 
@@ -126,6 +135,17 @@ local function sendShapes(out)
     end
 end
 
+local function sendOps(out)
+    out:add("/gl/chain", chain())
+    out:add("/gl/rgb_split/inputImage", "camera")
+    out:add("/gl/invert/inputImage", "rgb_split")
+    out:add("/gl/layer/1/tex", opMode == 2 and "invert" or "rgb_split")
+    out:add("/gl/layer/1/to", "screen")
+    out:add("/gl/layer/1/color", 1, 1, 1, 1)
+    out:add("/gl/layer/1/order", 3)
+    out:add("/gl/layer/1/enable", opMode ~= 0 and 1 or 0)
+end
+
 local function sendKeyLayer(out)
     out:add("/gl/layer/3/tex", "lumakey")
     out:add("/gl/layer/3/color", 1, 0, 0, 0.5)
@@ -133,9 +153,10 @@ local function sendKeyLayer(out)
 end
 
 function cue.init(outputBundle, stateBundle, pieceTime)
-    printc("green", "feedback test: mouse trail through the loop. l loop, s item 1, k show the key, m mix")
+    printc("green", "feedback test: mouse trail through the loop. " ..
+        "l loop, s item 1, k show the key, m mix, i operations")
     trail = {}
-    loop, shapes, keyLayer, mixMode = true, false, false, 0
+    loop, shapes, keyLayer, mixMode, opMode = true, false, false, 0, 0
     outputBundle:add("/gl/lua_shape/enable", 1)
     outputBundle:add("/gl/lua_shape/to", "input")
     outputBundle:add("/gl/lua_shape/color", 1, 1, 0, 1)
@@ -150,6 +171,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     sendLoop(outputBundle)
     sendKeyLayer(outputBundle)
     sendMix(outputBundle)
+    sendOps(outputBundle)
 end
 
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
@@ -190,6 +212,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             sendMix(outputBundle)
             printc("green", "mix " .. ({ [0] = "off", "dissolve", "wipe" })[mixMode] ..
                 ": /chain \"" .. chain() .. "\"")
+        elseif key == "i" then
+            opMode = (opMode + 1) % 3
+            sendOps(outputBundle)
+            local what = ({ [0] = "off", "rgb_split", "rgb_split, invert" })[opMode]
+            printc("green", "operations " .. what .. ": /chain \"" .. chain() .. "\"")
         end
     end
 end

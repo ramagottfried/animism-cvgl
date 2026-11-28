@@ -79,9 +79,12 @@ Key CMake targets:
 
 Build options: `-DWITH_BLACKMAGIC=ON/OFF` (DeckLink SDK support, on by default, forced off on macOS... actually forced off only for CUDA; Blackmagic SDK path is expected at `../Blackmagic DeckLink SDK 12.4` relative to the repo), `-DWITH_CUDA=ON/OFF` (off on macOS).
 
-Shaders in `src/shaders/` are embedded into a generated `include/EmbeddedShaders.h` via
-`scripts/generate_embedded_shaders.sh`, run automatically as a CMake custom command whenever a
-shader file changes — no manual step needed, but if you add a *new* shader file, re-run `cmake -B build` so the glob picks it up.
+Shaders are not built: every one is read at boot from the folders `paths.shaders` lists (default
+`["shader-lib/"]`, resolved like other config paths), so a new or edited shader file needs no CMake
+step. `shader-lib/engine/` holds the built-ins' files and the operations' prelude; a `.fs` directly
+in a listed folder, with an ISF-shaped header, is a user operation in `/gl/chain`. Any of them
+recompiles on save while the app runs (a changed operation header needs a restart). Format and
+rules: `docs/compositing-framework-plan.md`, G4 spec.
 
 New `.cpp` files under `src/` are picked up by `GLOB_RECURSE` but CMake must be re-run
 (`cmake -B build`) to detect them. That covers CV processors too (`src/cv/processors/*.cpp`);
@@ -475,9 +478,12 @@ what matters most when making changes:
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
 - `ShaderSpec` hierarchy (`include/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
-  `bindParameters()`. Adding a new shader = adding a new `ShaderSpec` subclass + registering it
-  in `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
-  needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it).
+  `bindParameters()`. Adding a new built-in shader = its files in `shader-lib/engine/` + a new
+  `ShaderSpec` subclass naming them (`vertexFile()`/`fragmentFile()`) + registering it in
+  `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
+  needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it). A fullscreen effect
+  that reads texes needs none of that: it is a user operation, only a `.fs` file in `shader-lib/`
+  (or a project's own shader folder), its parameters from its header.
 - `SuperColliderManager` — owns SC node/buffer ID pools, exposed to Lua via FFI (`sc:nextID()`,
   `sc:poolBufferFor()`, …). Reclamation is driven by `/n_end` from scsynth, so a `doneAction: 2`
   synth releases its ID and buffers when it ends. Three things to get right, detail in
