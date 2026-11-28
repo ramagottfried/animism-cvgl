@@ -1,6 +1,7 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: **in discussion** (2026-11-28). S1 (the screen) specified, not built; S2-S4 not designed.
+Status: **in discussion** (2026-11-28). S1 (the screen) built; S2 (fit per source) agreed and
+specified, not built; S3-S4 not designed.
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -13,9 +14,10 @@ first camera. Both features hit that first, so it is fixed first.
 ## Staging
 
 - **S1. The screen.** A fixed-size offscreen image that everything routed `to screen` draws into;
-  the window only shows it. Built 2026-11-28 (see "S1 as built"); not yet run in the app.
+  the window only shows it. Built 2026-11-28 (see "S1 as built"), checked by hand in the app.
 - **S2. Fit per source.** Each source (camera, video file) placed in the screen by its own aspect,
-  each with its own camera-space mapping in place of the single `transform`. Not designed.
+  each with its own camera-space mapping in place of the single `transform`. Agreed 2026-11-28,
+  specified (see "S2" and "S2 spec"), not built.
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
   Not designed.
 
@@ -348,3 +350,209 @@ Built to the spec above with no departures. `lua_core`, `lua_cli` and `cvgl_test
   Objective-C runtime from C++); other platforms keep GLFW's monitor fullscreen.
 - Not yet checked by hand: mouse values in the bars, the inspector's object labels, and a camera of
   another aspect through `/video/source`.
+
+## S2: fit per source (agreed 2026-11-28)
+
+**Model.** A **source** is a camera id (the config index `/video/source` takes; a movie is a
+camera). Each source has a **placement**: an **area** of the screen and a **fit** inside it. Every
+camera-space image is read through the placement of the source it came from, at its own aspect:
+`camera_<n>` through camera n's; `camera`, every `cv_*` and the flow field through the analysed
+camera's (the one `/video/source` picks), as are the contours, the hull, the `frame` and the
+inspector's markers. Each image carries its own screen-to-image map in place of the single
+`m_screen_to_cam`, so `render(transform, dt)` becomes `render(dt)` and the scene computes the
+placements.
+
+**Agreed (2026-11-28), all six as recommended** ("agreed, go with your recommendations for 1-6"):
+
+1. **Placement is per source, not per reader.** A fill showing a camera image reads it by screen
+   position through that image's map, not by the mesh's texcoords: the same for the analysed
+   camera, and for another it shows the picture where it sits instead of stretched onto the
+   analysed frame. Alternative: each reader decides how its image sits (a contour could leave its
+   own picture).
+2. **The rule is `fit` (whole picture, bars) or `fill` (covers the area, crops); default `fit`.**
+   Today's fill-width goes: it crops a taller camera and bars a wider one, an artifact of the old
+   resize callback scaling Y alone. With no `screen.size` the first camera looks as now under any
+   rule. Alternatives: also `stretch`; keep fill-width as the default.
+3. **An area per source**, `[x, y, w, h]` in screen 0-1 (top-left origin, Y down, as the mouse),
+   default the whole screen, the fit applied inside it: split screen or picture-in-picture is two
+   OSC sets, and the contours follow the analysed camera into its area. Alternative: fit only, and
+   split screen through a user op, where the contours do not follow.
+4. **Set over OSC per camera, `/video/<n>/fit` and `/video/<n>/area`**, registered at startup from
+   the camera count, owned by the scene. No config key. Alternatives: `cameras[].fit` read at boot;
+   `/gl/camera/<n>/...`.
+5. **Lua shapes are in screen space**: `lua_shape` and `lua_bezier` points are screen 0-1, so a
+   shape at `mouseX(), mouseY()` sits under the cursor whatever the placement, a cue's drawing does
+   not move when `/video/source` switches, and a project with no camera draws as now. A new global
+   `cameraToScreen(x, y)` takes a point in the analysed frame's 0-1 (as contour points are) to
+   screen 0-1, for drawing at a CV position. Alternatives: keep camera space and add
+   `screenToCamera` for the mouse; a per-drawable `/gl/lua_shape/space camera|screen`.
+6. **A source with no frame yet has no placement** (its size is unknown), and its camera-space
+   images show no data: today's `m_mapped == false`, now per source.
+
+**Maps, not a placed copy (asked and answered 2026-11-28).** Texcoords are what a shader reads
+with; a map is how texcoords are made for an image placed apart from the shape being drawn. A
+full-screen pass (mix, user ops, lumakey, cvmask, motion, feedback) has only the quad's texcoords,
+which are screen coordinates, so it needs the map whatever else is chosen. Mesh texcoords stay in
+the meshes for the later shape mappings ("Texture coordinate options for textured shapes",
+compositing plan), which are per vertex and are not one map of screen position.
+
+### Not in S2
+
+- `stretch`, today's fill-width, a flip (a negative area), rotation, a perspective or corner-pin
+  placement (projection mapping).
+- A placement in config.
+- Lua shapes in camera space, or a space switch per Lua drawable (`cameraToScreen` instead).
+- Recording (S3), views (S4).
+
+### Decided against (S2)
+
+- **Placing each source into a screen-sized texture once per frame**, so that every image is
+  screen space and `space` and the maps go away: a pass and a screen-sized texture per source in
+  use, every frame, `cv_*` and flow included; and a zoom, crop or mirror reads the scaled-down copy
+  instead of the camera's pixels (a 4K camera in a quarter of the screen loses most of its detail
+  before the effect sees it). Offered in chat 2026-11-28, not taken.
+- Per-reader placement; keeping fill-width; a config key; Lua shapes in camera space (items 1-5).
+
+## S2 spec (2026-11-28)
+
+### The placement (pure, `include/ScreenFit.hpp`, unit-tested)
+
+`Placement place(glm::vec2 image, glm::vec2 screen, glm::vec4 area, Fit fit)`, `enum class Fit
+{ Fit, Fill }`. Image and screen in pixels, area in screen 0-1, top-left origin, Y down.
+
+- **Unplaced** (`placed = false`, every other field identity / zero) when a component of `image`
+  or `screen` is not positive. That is the only way to be unplaced: the area is validated at the
+  parameter (below).
+- `A = (area.x S.x, area.y S.y, area.z S.x, area.w S.y)`, pixels, top-left.
+  `s = min(A.z / i.x, A.w / i.y)` for `Fit`, `max` for `Fill`.
+  `R = (A.x + (A.z - i.x s) / 2, A.y + (A.w - i.y s) / 2, i.x s, i.y s)`: the image's rect.
+- `transform` (camera NDC -> screen NDC, the convention `transform` has today): scale
+  `(R.z / S.x, R.w / S.y)`, translate `((2 R.x + R.z) / S.x - 1, 1 - (2 R.y + R.w) / S.y)`.
+- `screen_to_image` (mat3, screen texcoords -> image texcoords): derived from `transform` by the
+  code `render` uses today (`U * A * S`), moved here, not rewritten.
+- `bounds` (vec4, min.xy max.xy in image texcoords): the area in image texcoords clamped to 0..1,
+  `((A.x - R.x) / R.z, (A.y - R.y) / R.w, (A.x + A.z - R.x) / R.z, (A.y + A.w - R.y) / R.w)`.
+  Under `Fit` it is 0..1; under `Fill` it is where the area crops. Every inside test reads it.
+- `scissor` (ivec4, GL bottom-left origin, pixels): `A` flipped to `(A.x, S.y - A.y - A.w, A.z,
+  A.w)`, each edge rounded to the nearest pixel, intersected with the screen.
+- `to_screen` (vec4, scale.xy offset.xy): camera 0-1 -> screen 0-1, both top-left, Y down:
+  `(R.z / S.x, R.w / S.y, R.x / S.x, R.y / S.y)`. What `cameraToScreen` applies.
+- Checks the tests pin: the whole-screen area with the screen's aspect gives the identity transform
+  and bounds 0..1 under either fit; area `[0.25, 0, 0.5, 1]` with a 64x128 image on a 128x128
+  screen gives today's `half` (`scale(0.5, 1, 1)`).
+
+`cameraToWindow` is unchanged (it takes a transform).
+
+### The scene
+
+- **Parameters**, registered by `setCameraCount(n)`'s count, for each id 0..n-1:
+  `/video/<id>/fit`, a `param::Choice` of `fit`, `fill` (default `fit`); `/video/<id>/area`, a
+  `param::FloatArray` of four (default `0 0 1 1`, slider range 0-1). A set of `area` with other than
+  four values, or with `w` or `h` not above 0, is refused with a warning naming the address and the
+  values; `x` and `y` take any value (an area may sit partly off the screen).
+- **`setAnalysedSource(int camera_id, glm::ivec2 size)`**: the camera that the display frame, the
+  CV textures, the flow field and the geometry come from, and the display frame's size. A size with
+  a zero component is "unknown" (unplaced). Replaces MainProcess's `m_picture_size`.
+- **Placements are computed in `render(dt)`, every frame**, from the parameters, the screen's size
+  and each image's size: the analysed one from `setAnalysedSource`, `camera_<n>` from its slot's
+  texture. No change detection.
+- **`TexRef` gains `glm::mat3 map` and `glm::vec4 bounds`**, filled by `resolveTex` for a
+  camera-space image from its source's placement. A camera-space image whose source is unplaced
+  resolves as no data (`channels = 0`), which replaces each reader's `space == 0 && !m_mapped`
+  check. `m_screen_to_cam` and `m_mapped` go; the motion mask and the loop's step test the analysed
+  placement's `placed`, and `m_vel_to_screen` comes from the analysed placement's transform.
+- **Every shader input that has a space gets a map and bounds beside it**, replacing the shared
+  `screen_to_cam` and each `0..1` inside test: fill (`fill_map`/`fill_bounds`, `mask_map`/
+  `mask_bounds`), mix (`a_`, `b_`, `mask_`), lumakey (`in_`), cvmask and motion (the analysed
+  placement), feedback (the field, the analysed placement), the ISF prelude (`_isf_map0..7`,
+  `_isf_bnd0..7`, replacing `_isf_screen_to_cam`; no user file reads it, checked). Fill's
+  camera-space image is read at `fill_map * (gl_FragCoord.xy / fill_screen_size)`, not `Texcoord`
+  (item 1).
+- **Drawables are screen space or camera space**, a fixed flag set at registration: screen space
+  are the four layers, `lua_shape` and `lua_bezier`; camera space is everything built from the
+  analysis or showing `camera` (`frame`, contour, hulls, min rect, defects, ...). The renderer
+  draws a screen-space drawable with the identity transform and no scissor, and a camera-space one
+  with the analysed placement's transform, scissored to its `scissor`; it skips camera-space
+  drawables while the analysed source is unplaced (today they draw with the identity).
+- **Layers always cover the screen** and read a camera-space image through its map and bounds, so
+  `FillShaderSpec`'s `full_window` goes (see Raised while writing, 1).
+- **Lua shapes**: `applyLuaGeometry` builds the points as screen 0-1 against a unit frame
+  (`half_w = half_h = 0.5`), so NDC is `(2x - 1, 1 - 2y)`; `m_cached_half_w`/`_h` go, and
+  `m_cached_resize_factor` if this was its only reader.
+- **`RenderContext.pictureAspect`** (the `frame`'s vignette) is the analysed image's aspect,
+  computed directly (fit and fill keep it).
+- **`analysedPlacement()`** returns the analysed source's `Placement` as of the last `render`.
+
+### CV and MainProcess
+
+- **The analysed camera's id travels with the display frame.** `cvglCV::submitFrame` takes the
+  camera id; it is kept beside `m_frame_back_time` and swapped with it; `displayFrameCamera()`
+  returns the front's. `processFrame` passes its `camera_id`. So the placement changes when the
+  displayed frame changes camera, not when `/video/source` is set.
+- `takeNewFrame`'s new-frame branch calls `m_scene->setAnalysedSource(m_cv.displayFrameCamera(),
+  {cols, rows})` where it set `m_picture_size`. `pictureTransform()` and `m_picture_size` go;
+  `render(dt)`.
+- The inspector gets `cameraToWindow(analysedPlacement().transform, ...)`.
+- After `render`, `Utility_FFI::setCameraToScreen(to_screen)` publishes the analysed placement's
+  `to_screen` under a mutex (four floats; a cue tick may run on another thread, as for the mouse).
+  `cameraToScreen(x, y)` returns two numbers. Before anything is published, and in `lua_cli`, it
+  is the identity (see Raised while writing, 4).
+
+### Tests
+
+- Unit (`test_screen_fit`, extended): the checks under "The placement", plus `Fill` of a 2:1 image
+  in a square screen (bounds x 0.25..0.75), `Fill` in area `[0, 0, 0.5, 1]` (bounds clipped by the
+  area), a zero image (unplaced), the scissor of an area at the top (GL bottom-left origin), and
+  `to_screen` agreeing with `transform` at three points.
+- GL, on a 128x128 screen:
+  1. `camera_1` from a 2:1 frame on a layer, default `fit`: y 0.1 and 0.9 clear, 0.5 coloured;
+     `/video/1/fit fill`: y 0.1 coloured.
+  2. `/video/1/area 0 0 0.5 1` with `fill`: x 0.25 coloured, x 0.75 clear (the area clips).
+  3. Analysed area `0 0 0.5 1`: a `lua_shape` at screen x 0.75 is still drawn at 0.75.
+  4. Analysed `fill` in area `0 0 0.5 1`: a contour spanning the image draws nothing right of
+     x 0.5 (the scissor).
+- **Existing tests keep every number.** `render(transform, dt)` becomes `render(dt)` with the
+  placement set through the parameters and `setAnalysedSource`, whose size need not be the test
+  frame's (only its aspect is read). Equivalents on a 128x128 screen: identity = the default with a
+  square size; `half` = area `0.25 0 0.5 1`, size 64x128; `leftHalf` = area `0 0 0.5 1`, size
+  64x128; `lb` (`scale(1, 0.5)`) = area `0 0.25 1 0.5`, size 128x64; `scale(0)` (unmapped) =
+  `setAnalysedSource(id, {0, 0})`. A test reading `camera_<n>` that relied on the analysed
+  transform sets camera n's area instead. An assertion that cannot keep its number is reported, not
+  edited.
+
+### Docs on landing
+
+- `CHANGELOG.md`: `/video/<n>/fit` and `/video/<n>/area`; a camera of another aspect is now fitted
+  (bars) instead of filling the width; `lua_shape`/`lua_bezier` points are screen 0-1 (breaking for
+  a cue drawing at CV positions: `cameraToScreen`); `cameraToScreen`.
+- `ARCHITECTURE.md`: `render(dt)` and `setAnalysedSource`; the layers-and-fills paragraph ("a
+  camera-space tex is placed by `transform`"); "through `screen_to_cam`" (grep); the §2 summaries.
+- `CLAUDE.md`: grep for `transform` and `screen_to_cam` in the summary.
+- `lua-lib/cvgl_annotations.lua` and `.luarc.json`: `cameraToScreen`; the `mouseX` note.
+- `docs/compositing-framework-plan.md`: at G2-tex item 10 and "Several video sources", that the fit
+  per source is output-plan S2.
+- This doc: S2 as built, Staging.
+
+### Raised while writing (agreed 2026-11-28)
+
+2-5 agreed as written ("agreed, take 2-5 as written").
+
+
+1. **Layers cover the screen and read through the map** (agreed 2026-11-28: "that makes sense then
+   for the split"). The split: layers and the analysis drawing are the screen-based side, an image
+   revealed where its source sits; Lua objects are where images will be attached by their own
+   texcoords (transitions, effects, projection mapping; "Texture coordinate options", compositing
+   plan, not designed), so texcoords belong to them rather than to layers. One read path for every
+   camera-space image, and the renderer needs no per-layer transform. Not taken: quads placed by
+   their source's transform with 0-1 texcoords (which chat had said "can stay"), with a per-layer
+   transform chosen each frame by the image the layer shows.
+2. **The area clips.** An image under `fill` in a partial area is cut at the area's edge (bounds),
+   and camera-space drawables are scissored to the analysed area, or split screen spills one camera
+   over the other. Under `fit` neither cuts anything.
+3. **`area` validation**: `w` and `h` above 0, `x` and `y` unrestricted. A negative size (a flip)
+   is refused rather than mirroring, which would also mirror the contours (Not in S2).
+4. **Unplaced gives the identity** for `cameraToScreen` and the inspector (nothing to place, no CV
+   data yet), and camera-space drawables are skipped rather than drawn with the identity.
+5. **Known edges, accepted:** at a camera switch, the old camera's last contours (analysed
+   asynchronously) can be drawn through the new placement for one frame; and `camera` frozen by
+   `/video/enable 0` across a switch is placed by the new camera.
