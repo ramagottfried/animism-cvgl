@@ -3,6 +3,7 @@
 #include "Drawable.hpp"
 #include "IControllable.hpp"
 #include "IsfOperation.hpp"
+#include "ScreenFit.hpp"
 #include "ShaderSpec.hpp"
 #include "cv/CvTexSet.hpp"
 #include "cvglAnalysisData.hpp"
@@ -73,8 +74,20 @@ public:
 
   // /chain lists the targets and operations in run order; each drawable is drawn into the targets
   // /<prefix>/to names, and the screen comes last. The scene binds and clears its own screen and
-  // leaves framebuffer 0 bound. dt is the seconds since the last render.
-  void render(const glm::mat4 &transform, float dt);
+  // leaves framebuffer 0 bound. dt is the seconds since the last render. Every source's placement
+  // is computed here, from /video/<n>/fit and /video/<n>/area, the screen's size and the images'
+  // sizes.
+  void render(float dt);
+
+  // The camera that the display frame, the CV textures, the flow field and the geometry come
+  // from, and the display frame's size. A size with a zero component is unknown: the source is
+  // unplaced. GL thread.
+  void setAnalysedSource(int camera_id, glm::ivec2 size);
+  // The analysed source's placement as of the last render.
+  const Placement &analysedPlacement() const
+  {
+    return m_analysed;
+  }
 
   // The last render's screen, fitted whole and centred into the window's framebuffer (the caller
   // has bound and cleared it, and passes its size in pixels). Nothing when either size is 0.
@@ -114,8 +127,9 @@ public:
   std::set<std::string> wantedCvTextures() const;
 
   // --- Camera textures ---
-  // The number of configured cameras: makes the camera_<n> slots and names. Call after init() and
-  // before getParameters(), beside setCvTexNames.
+  // The number of configured cameras: makes the camera_<n> slots and names, and the /video/<n>/fit
+  // and /video/<n>/area parameters. Call after init() and before getParameters(), beside
+  // setCvTexNames.
   void setCameraCount(int n);
   // GL thread: the analysed frame (the `camera` tex, which `frame` shows) and camera id's newest
   // frame (camera_<id>). BGR or single-channel 8-bit; an empty Mat, or another channel count,
@@ -166,11 +180,6 @@ private:
   std::vector<const Drawable *> m_draw_order_cache;
   std::vector<const Drawable *> m_pass_list; // scratch: one pass's drawables
   bool m_draw_order_dirty = true;
-
-  // Cached render context from last updateFromAnalysis
-  float m_cached_half_w = 1.0f;
-  float m_cached_half_h = 1.0f;
-  float m_cached_resize_factor = 1.0f;
 
 
   cvglContourGeometryExtractor m_geometry_extractor;
@@ -389,9 +398,13 @@ private:
   struct TexRef
   {
     int channels = 0; // 0 nothing, 1 mono, 2 mask, 3 colour
-    int space = 0;    // 0 camera, 1 screen
     bool premultiplied = false;
     GLuint id = 0;
+    // Screen texcoords -> the image's, and the area of the image that is read (min.xy, max.xy in
+    // image texcoords): the placement of a camera-space image's source. A screen-space one has the
+    // identity and no bounds, so a read past its edge gets what the texture's wrap mode gives.
+    glm::mat3 map{1.0f};
+    glm::vec4 bounds{-1e9f, -1e9f, 1e9f, 1e9f};
   };
   // reader: what the name is read from ("input, which this drawable draws into", "lumakey"),
   // drawable: whether that is a drawable (for the wording of the warning).
@@ -414,11 +427,24 @@ private:
   std::vector<std::string> targetChoices() const;
   glm::ivec2 m_screen_size{0, 0}; // the screen's size, fixed at init
   std::unique_ptr<cvglScreen> m_screen;
-  // Screen texcoords -> the Frame quad's texcoords and camera-space velocity -> screen-space, from
-  // the transform; m_mapped when the transform can be inverted.
-  glm::mat3 m_screen_to_cam{1.0f};
+  // Each source's placement: set by /video/<id>/fit and /video/<id>/area (any thread, under
+  // m_placement_lock) and read by render.
+  struct SourceView
+  {
+    Fit fit = Fit::Fit;
+    glm::vec4 area{0.0f, 0.0f, 1.0f, 1.0f}; // x, y, w, h in screen 0-1, top-left origin
+  };
+  mutable std::mutex m_placement_lock;
+  std::vector<SourceView> m_views;        // by camera id
+  SourceView viewOf(int camera_id) const; // the default for an id with no entry
+  // The analysed source, set by setAnalysedSource (GL thread) and placed in every render. A
+  // camera-space image is read through the placement of the source it came from.
+  int m_analysed_camera = -1;
+  glm::ivec2 m_analysed_size{0, 0};
+  Placement m_analysed;
+  std::vector<Placement> m_camera_placements; // by camera id: camera_<n>'s
+  // Camera-space velocity -> screen-space, from the analysed placement's transform.
   glm::mat2 m_vel_to_screen{1.0f};
-  bool m_mapped = false;
 
   // CV textures: the known names, a scene-owned texture for each and the channel count of its
   // latest upload (0 = absent from the latest set).
@@ -435,6 +461,7 @@ private:
   {
     std::unique_ptr<cvglTexture> texture;
     int channels = 0;
+    glm::ivec2 size{0, 0}; // of the latest upload
   };
   CameraSlot m_display_slot;
   std::vector<CameraSlot> m_camera_slots;

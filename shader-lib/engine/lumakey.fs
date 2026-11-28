@@ -5,9 +5,9 @@ out vec4 FragColor;
 
 uniform sampler2D in_tex;       // the tex keyed (unit 0)
 uniform int in_channels;        // 1 mono, 2 mask (R value, G coverage), 3 colour
-uniform int in_space;           // 0 camera, 1 screen
+uniform mat3 in_map;            // screen texcoords -> the input's
+uniform vec4 in_bounds;         // where the input is read: min.xy, max.xy; outside it is no data
 uniform int in_premultiplied;   // colour only
-uniform mat3 screen_to_cam;     // screen texcoords -> camera texcoords
 uniform float luma;             // the luma keyed out
 uniform float tol;              // luma distance from luma that is fully keyed (value 0)
 uniform float fade;             // luma range over which the value rises to 1; 0 = a hard edge
@@ -16,15 +16,11 @@ uniform float amount;           // /lumakey/mix: 0 = value 1 everywhere
 // R: the value, G: the coverage (0 where there is no data).
 void main()
 {
-    vec2 uv = Texcoord;
-    if (in_space == 0)
+    vec2 uv = (in_map * vec3(Texcoord, 1.0)).xy;
+    if (any(lessThan(uv, in_bounds.xy)) || any(greaterThan(uv, in_bounds.zw)))
     {
-        uv = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
-        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
-        {
-            FragColor = vec4(1.0, 0.0, 0.0, 0.0); // no data
-            return;
-        }
+        FragColor = vec4(1.0, 0.0, 0.0, 0.0); // no data
+        return;
     }
     vec4 c = textureLod(in_tex, uv, 0.0);
     float cover = 1.0, l;

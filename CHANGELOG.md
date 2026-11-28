@@ -6,6 +6,54 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 (e) — Fit per source: each camera placed by its own aspect
+
+**Breaking for a cue that draws `lua_shape` / `lua_bezier` at CV positions, and for a project that
+relied on a wider or taller camera filling the screen's width.** Spec: `docs/output-plan.md`, S2.
+
+- **`/video/<n>/fit`** (`fit` or `fill`, default `fit`) and **`/video/<n>/area`** (`x y w h` in
+  screen 0-1, top-left origin, Y down, default `0 0 1 1`; `w` and `h` above 0) for each configured
+  camera. `fit` shows the whole picture in its area with bars; `fill` covers the area and crops.
+  A bad value is refused with a warning and the old one stays. Split screen or picture-in-picture
+  is two `area` sets.
+- **Every camera-space image is read through the placement of its source**: `camera_<n>` through
+  camera n's, and `camera`, every `cv_*`, the flow field, the contours, the hulls, the `frame` and the
+  inspector's markers through the analysed camera's (the one that `/video/source` picks). The
+  camera-space drawables are scissored to the analysed area. A source with no frame yet has no
+  placement and shows no data. `render(transform, dt)` is now `render(dt)`; the scene computes the
+  placements.
+- **A camera of another aspect is fitted, not filled to the width**: before, a taller camera was
+  cropped and a wider one barred, an artifact of how the picture used to be scaled. With no
+  `screen.size` the first camera looks as before under either rule.
+- **`lua_shape` and `lua_bezier` points are screen 0-1**, so a shape at `mouseX(), mouseY()` sits
+  under the cursor whatever the placement, and a cue's drawing does not move when `/video/source`
+  switches. A project with no camera draws as before.
+- **`cameraToScreen(x, y)`** takes a position as the analysis reports it (0-1 over the analysed
+  frame, **Y up**, as `centroid_y`/`center_y` are) to screen 0-1 (Y down, as `mouseY` and shape
+  points are), through the analysed camera's placement. Before a placement exists, and in
+  `lua_cli`, it is as if the frame filled the screen: `(x, 1 - y)`. It takes the getters' Y up
+  because they are the only camera positions Lua has; a function wanting Y down would make every
+  caller remember a flip, and forgetting it draws upside down with no error.
+
+Rationale: the one scene transform placed only the analysed camera, so any other camera's image
+was stretched to its rect, and drawing in camera space tied every Lua shape to whichever
+camera was analysed. A placement per source, read by screen position, gives each image its own
+aspect and keeps screen-space drawing independent of the camera.
+
+Before and after, a cue that drew a shape through the contours' centroids
+(`proj/basic-test/cue_1.lua`, which before this drew it upside down: the points were Y down and
+`centroid_y` is Y up):
+
+```lua
+-- before: the getters' values passed straight in as points
+table.insert(points, analysis:centroid_x(i))
+table.insert(points, analysis:centroid_y(i))
+-- after: screen 0-1, through the analysed camera's placement
+local sx, sy = cameraToScreen(analysis:centroid_x(i), analysis:centroid_y(i))
+table.insert(points, sx)
+table.insert(points, sy)
+```
+
 ## 2026-11-28 (d) — Cmd+F is the window's own macOS fullscreen
 
 - **`Cmd+F` / `Cmd+W` enter and leave macOS's own fullscreen**, the same as the window's green

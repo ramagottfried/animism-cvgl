@@ -117,7 +117,8 @@ bool cvglScene::init(const std::vector<std::string> &shader_paths, glm::ivec2 sc
                     .shader = ScreenShaderSpec::tag::Name,
                     .enabled = true,
                     .is_static = true,
-                    .draw_order = 0});
+                    .draw_order = 0,
+                    .camera_space = true});
   // Layers (each shows a named tex): after the frame, before the contours.
   static const char *const layer_prefix[4] = {"layer/1", "layer/2", "layer/3", "layer/4"};
   for (int i = 0; i < 4; ++i)
@@ -131,26 +132,30 @@ bool cvglScene::init(const std::vector<std::string> &shader_paths, glm::ivec2 sc
                     .shader = FillShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.5f, 1.0f, 0.2f),
                     .draw_order = 6,
-                    .osc_prefix = "contour"});
+                    .osc_prefix = "contour",
+                    .camera_space = true});
   // The filled hull draws behind its outline.
   registerDrawable({.name = object::AutoHullFilled,
                     .shader = FillShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.0f, 1.0f, 0.3f),
                     .enabled = true,
                     .draw_order = 9,
-                    .osc_prefix = "hull/filled"});
+                    .osc_prefix = "hull/filled",
+                    .camera_space = true});
   registerDrawable({.name = object::AutoHull,
                     .shader = LineExtrudeShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f),
                     .enabled = true,
                     .draw_order = 10,
-                    .osc_prefix = "hull"});
+                    .osc_prefix = "hull",
+                    .camera_space = true});
   registerDrawable({.name = object::AutoMinRect,
                     .shader = LineExtrudeShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.9f),
                     .enabled = true,
                     .draw_order = 11,
-                    .osc_prefix = "minrect"});
+                    .osc_prefix = "minrect",
+                    .camera_space = true});
   registerDrawable({.name = object::LuaShape,
                     .shader = LineExtrudeShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 1.0f, 0.0f, 1.0f),
@@ -168,13 +173,15 @@ bool cvglScene::init(const std::vector<std::string> &shader_paths, glm::ivec2 sc
                     .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f),
                     .enabled = true,
                     .draw_order = 20,
-                    .osc_prefix = "defect/line"});
+                    .osc_prefix = "defect/line",
+                    .camera_space = true});
   registerDrawable({.name = object::DefectDots,
                     .shader = SolidShaderSpec::tag::Name,
                     .color = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f),
                     .enabled = true,
                     .draw_order = 21,
-                    .osc_prefix = "defect/dot"});
+                    .osc_prefix = "defect/dot",
+                    .camera_space = true});
 
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
   m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
@@ -227,7 +234,7 @@ void cvglScene::uploadAllStatic()
   }
 }
 
-void cvglScene::render(const glm::mat4 &transform, float dt)
+void cvglScene::render(float dt)
 {
   applyShaderChanges();
   if (m_draw_order_dirty)
@@ -251,28 +258,30 @@ void cvglScene::render(const glm::mat4 &transform, float dt)
   for (auto &op : m_ops)
     op.made = false;
 
-  // Screen texcoords -> the Frame quad's texcoords, through the inverse of transform's 2D affine
-  // part: p = 2s - 1, q = L^-1 (p - t), u = ((q.x + 1) / 2, (1 - q.y) / 2).
-  const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
-  const glm::vec2 t(transform[3][0], transform[3][1]);
-  m_mapped = std::fabs(glm::determinant(L)) > 1e-9f;
-  if (m_mapped)
+  // Each source's placement: the analysed one, and camera_<n> from its slot's frame.
+  const glm::vec2 screen(m_screen_size);
   {
-    const glm::mat2 Li = glm::inverse(L);
-    const glm::vec2 b = -(Li * t);
-    const glm::mat3 S(2, 0, 0, 0, 2, 0, -1, -1, 1);
-    const glm::mat3 A(Li[0][0], Li[0][1], 0, Li[1][0], Li[1][1], 0, b.x, b.y, 1);
-    const glm::mat3 U(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
-    m_screen_to_cam = U * A * S;
-    m_vel_to_screen = L * glm::mat2(1, 0, 0, -1);
+    const SourceView view = viewOf(m_analysed_camera);
+    m_analysed = place(glm::vec2(m_analysed_size), screen, view.area, view.fit);
   }
+  m_camera_placements.resize(m_camera_slots.size());
+  for (size_t n = 0; n < m_camera_slots.size(); ++n)
+  {
+    const SourceView view = viewOf(int(n));
+    m_camera_placements[n] = place(glm::vec2(m_camera_slots[n].size), screen, view.area, view.fit);
+  }
+  // Camera-space velocity -> screen-space: the transform's 2D part, with Y flipped.
+  m_vel_to_screen = glm::mat2(1.0f);
+  if (m_analysed.placed)
+    m_vel_to_screen = glm::mat2(m_analysed.transform[0][0], m_analysed.transform[0][1],
+                                m_analysed.transform[1][0], m_analysed.transform[1][1]) *
+                      glm::mat2(1, 0, 0, -1);
 
   RenderContext context;
   context.screenAspect = float(m_screen_size.x) / float(m_screen_size.y);
   context.screenHeight = m_screen_size.y;
-  context.pictureAspect = glm::length(L[1]) < 1e-9f
-                              ? context.screenAspect
-                              : context.screenAspect * glm::length(L[0]) / glm::length(L[1]);
+  context.pictureAspect = m_analysed.placed ? float(m_analysed_size.x) / float(m_analysed_size.y)
+                                            : context.screenAspect;
 
   // The drawables whose into holds position, in draw order.
   auto drawInto = [&](int position)
@@ -285,7 +294,7 @@ void cvglScene::render(const glm::mat4 &transform, float dt)
           std::find(it->second.begin(), it->second.end(), position) != it->second.end())
         m_pass_list.push_back(d);
     }
-    m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
+    m_renderer->draw(m_pass_list, m_shader_specs, m_analysed, context);
   };
 
   syncTargets(P);
@@ -818,11 +827,12 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
   cvglFramebuffer &previous = *m_loop[1 - m_loop_n];
 
   auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-  attrs->screen_to_cam = m_screen_to_cam;
+  attrs->field_map = m_analysed.screen_to_image;
+  attrs->field_bounds = m_analysed.bounds;
   attrs->vel_to_screen = m_vel_to_screen;
   attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
   attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
-  attrs->step = (m_mapped && fresh) ? attrs->amt * dt : 0.0f;
+  attrs->step = (m_analysed.placed && fresh) ? attrs->amt * dt : 0.0f;
 
   // What goes in: a listed target before the loop, once made this frame.
   GLuint in = m_no_colour->getTexID();
@@ -877,31 +887,25 @@ void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
     m_mix = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
 
   auto *attrs = static_cast<MixShaderSpec::Attributes *>(m_mix_attrs.get());
-  // A camera-space tex cannot be placed while the transform has no inverse: no data.
-  auto input = [&](const std::string &name, const char *address)
-  {
-    TexRef r = resolveTex(name, address, plan, position, "mix", false);
-    if (r.channels > 0 && r.space == 0 && !m_mapped)
-      r.channels = 0;
-    return r;
-  };
-  const TexRef a = input(nm.mix_a, "/gl/mix/a");
-  const TexRef b = input(nm.mix_b, "/gl/mix/b");
+  const TexRef a = resolveTex(nm.mix_a, "/gl/mix/a", plan, position, "mix", false);
+  const TexRef b = resolveTex(nm.mix_b, "/gl/mix/b", plan, position, "mix", false);
   attrs->a_channels = a.channels;
-  attrs->a_space = a.space;
+  attrs->a_map = a.map;
+  attrs->a_bounds = a.bounds;
   attrs->a_premultiplied = a.premultiplied ? 1 : 0;
   attrs->b_channels = b.channels;
-  attrs->b_space = b.space;
+  attrs->b_map = b.map;
+  attrs->b_bounds = b.bounds;
   attrs->b_premultiplied = b.premultiplied ? 1 : 0;
   TexRef mask;
   attrs->mask_channels = -1;
   if (!nm.mix_mask.empty())
   {
-    mask = input(nm.mix_mask, "/gl/mix/amount/mask");
+    mask = resolveTex(nm.mix_mask, "/gl/mix/amount/mask", plan, position, "mix", false);
     attrs->mask_channels = mask.channels;
-    attrs->mask_space = mask.space;
+    attrs->mask_map = mask.map;
+    attrs->mask_bounds = mask.bounds;
   }
-  attrs->screen_to_cam = m_screen_to_cam;
 
   m_mix->bind();
   glDisable(GL_BLEND); // bind() turns it on
@@ -939,11 +943,8 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
     if (in.type != IsfType::Image)
       continue;
     const auto it = nm.op_images.find(op.name + "/" + in.name);
-    TexRef r = resolveTex(it == nm.op_images.end() ? "" : it->second,
-                          oscAddr(op.name + "/" + in.name), plan, position, op.name, false);
-    // A camera-space tex cannot be placed while the transform has no inverse: no data.
-    if (r.channels > 0 && r.space == 0 && !m_mapped)
-      r.channels = 0;
+    const TexRef r = resolveTex(it == nm.op_images.end() ? "" : it->second,
+                                oscAddr(op.name + "/" + in.name), plan, position, op.name, false);
     images[count++] = r;
   }
 
@@ -956,7 +957,8 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
     const std::string n = std::to_string(k);
     shader.setInt("_isf_tex" + n, k);
     shader.setInt("_isf_ch" + n, images[k].channels);
-    shader.setInt("_isf_sp" + n, images[k].space);
+    shader.setMat3("_isf_map" + n, images[k].map);
+    shader.setVec4("_isf_bnd" + n, images[k].bounds);
     shader.setInt("_isf_pm" + n, images[k].premultiplied ? 1 : 0);
     // Every sampler needs a complete texture, used or not.
     glActiveTexture(GL_TEXTURE0 + k);
@@ -968,7 +970,6 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
   shader.setFloat("TIME", float(m_scene_time));
   shader.setFloat("TIMEDELTA", dt);
   shader.setInt("FRAMEINDEX", int(m_frame_index));
-  shader.setMat3("_isf_screen_to_cam", m_screen_to_cam);
   for (const IsfInput &in : op.desc->inputs)
   {
     const auto it = op.values.find(in.name);
@@ -1047,14 +1048,14 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
   const CvTexSlot *cv_slot = cv ? &m_cv_textures.at(mask.name.substr(3)) : nullptr;
-  if (cv && (!m_mapped || cv_slot->channels == 0 || !cv_slot->texture))
+  if (cv && (!m_analysed.placed || cv_slot->channels == 0 || !cv_slot->texture))
   {
     mask.target->clear(); // no data anywhere
     return;
   }
 
   const bool motion = mask.shader == MotionShaderSpec::tag::Name;
-  if (motion && !m_mapped)
+  if (motion && !m_analysed.placed)
   {
     mask.target->clear(); // no data anywhere
     return;
@@ -1064,7 +1065,8 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   if (motion)
   {
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
-    ma->screen_to_cam = m_screen_to_cam;
+    ma->field_map = m_analysed.screen_to_image;
+    ma->field_bounds = m_analysed.bounds;
     ma->aspect = m_flow ? float(m_flow->width()) / float(m_flow->height()) : 1.0f;
     ma->fresh = fresh ? 1.0f : 0.0f;
     // A stale or missing field is never read, but the sampler needs a complete texture.
@@ -1073,25 +1075,25 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   else if (cv)
   {
     auto *ca = static_cast<CvMaskShaderSpec::Attributes *>(mask.attrs.get());
-    ca->screen_to_cam = m_screen_to_cam;
+    ca->map = m_analysed.screen_to_image;
+    ca->bounds = m_analysed.bounds;
     ca->channels = cv_slot->channels;
     input = cv_slot->texture->getTexID();
   }
   else if (mask.shader == LumakeyShaderSpec::tag::Name)
   {
-    // Any tex, read where lumakey stands; one with no data, or in camera space with no mapping,
-    // leaves no data anywhere.
+    // Any tex, read where lumakey stands; one with no data leaves no data anywhere.
     const TexRef r = resolveTex(nm.lumakey_in, "/gl/lumakey/in", plan, position, "lumakey", false);
-    if (r.channels == 0 || (r.space == 0 && !m_mapped))
+    if (r.channels == 0)
     {
       mask.target->clear();
       return;
     }
     auto *la = static_cast<LumakeyShaderSpec::Attributes *>(mask.attrs.get());
     la->in_channels = r.channels;
-    la->in_space = r.space;
+    la->in_map = r.map;
+    la->in_bounds = r.bounds;
     la->in_premultiplied = r.premultiplied ? 1 : 0;
-    la->screen_to_cam = m_screen_to_cam;
     input = r.id;
   }
   else if (mask.shader == MaskCombineShaderSpec::tag::Name)
@@ -1682,6 +1684,7 @@ void cvglScene::registerDrawable(const DrawableConfig &config)
   d.enabled = config.enabled;
   d.is_static = config.is_static;
   d.draw_order = config.draw_order;
+  d.camera_space = config.camera_space;
   d.shader_name = config.shader;
   {
     std::lock_guard<std::mutex> lock(m_names_lock);
@@ -1764,6 +1767,20 @@ void cvglScene::setCameraCount(int n)
 {
   m_camera_slots.clear();
   m_camera_slots.resize(std::max(n, 0));
+  std::lock_guard<std::mutex> lock(m_placement_lock);
+  m_views.assign(m_camera_slots.size(), SourceView{});
+}
+
+void cvglScene::setAnalysedSource(int camera_id, glm::ivec2 size)
+{
+  m_analysed_camera = camera_id;
+  m_analysed_size = size;
+}
+
+cvglScene::SourceView cvglScene::viewOf(int camera_id) const
+{
+  std::lock_guard<std::mutex> lock(m_placement_lock);
+  return camera_id >= 0 && camera_id < int(m_views.size()) ? m_views[camera_id] : SourceView{};
 }
 
 int cvglScene::cameraIndex(const std::string &name)
@@ -1783,6 +1800,7 @@ int cvglScene::cameraIndex(const std::string &name)
 void cvglScene::uploadSlot(CameraSlot &slot, const cv::Mat &frame)
 {
   slot.channels = 0;
+  slot.size = glm::ivec2(0);
   const int ch = frame.channels();
   if (frame.empty() || frame.depth() != CV_8U || (ch != 1 && ch != 3))
     return;
@@ -1797,6 +1815,7 @@ void cvglScene::uploadSlot(CameraSlot &slot, const cv::Mat &frame)
   else
     slot.texture->setTexture(m);
   slot.channels = ch;
+  slot.size = glm::ivec2(m.cols, m.rows);
   glPixelStorei(GL_UNPACK_ALIGNMENT, align);
 }
 
@@ -1878,14 +1897,22 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
     if (m && m->made && m->target)
     {
       r.channels = 2;
-      r.space = 1;
       r.id = m->target->getTexID();
     }
+  };
+  // A camera-space image is read through its source's placement; an unplaced source has no data.
+  auto cameraRef = [&](const Placement &placement, int channels, GLuint id)
+  {
+    if (!placement.placed)
+      return;
+    r.channels = channels;
+    r.id = id;
+    r.map = placement.screen_to_image;
+    r.bounds = placement.bounds;
   };
   auto screenRef = [&](GLuint id)
   {
     r.channels = 3;
-    r.space = 1;
     r.premultiplied = true;
     r.id = id;
   };
@@ -1897,20 +1924,17 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
   {
     const CvTexSlot &slot = m_cv_textures.at(name.substr(3));
     if (slot.texture && slot.channels > 0)
-    {
-      r.channels = slot.channels;
-      r.id = slot.texture->getTexID();
-    }
+      cameraRef(m_analysed, slot.channels, slot.texture->getTexID());
     break;
   }
   case Lookup::Camera:
   {
     const CameraSlot &cam = l.index < 0 ? m_display_slot : m_camera_slots[l.index];
     if (cam.texture && cam.channels > 0)
-    {
-      r.channels = cam.channels;
-      r.id = cam.texture->getTexID();
-    }
+      cameraRef(l.index < 0                                 ? m_analysed
+                : l.index < int(m_camera_placements.size()) ? m_camera_placements[l.index]
+                                                            : Placement{},
+                cam.channels, cam.texture->getTexID());
     break;
   }
   case Lookup::Mask:
@@ -1989,11 +2013,10 @@ void cvglScene::resolveConsumers(const Names &names, const Plan &plan, int posit
       r = resolveTex(name, consumerAddress(k), plan, position, reader, true);
     auto *a = static_cast<FillShaderSpec::Attributes *>(d.attributes.get());
     a->channels = r.channels;
-    a->space = r.space;
+    a->fill_map = r.map;
+    a->fill_bounds = r.bounds;
     a->premultiplied = r.premultiplied;
     a->screen_size = glm::vec2(glm::max(m_screen_size, glm::ivec2(1)));
-    // A layer showing a screen-space tex covers the window; a camera-space one is placed.
-    a->full_window = k < 4 && r.channels > 0 && r.space == 1;
     // Every sampler the program declares needs a complete texture, used or not.
     d.external_texture = r.channels > 0 ? r.id : m_absent_mask->getTexID();
 
@@ -2005,10 +2028,10 @@ void cvglScene::resolveConsumers(const Names &names, const Plan &plan, int posit
       const TexRef m =
           resolveTex(names.layer_mask[k], "/gl/layer/" + std::to_string(k + 1) + "/mask", plan,
                      position, reader, true);
-      // No data hides, and so does a camera-space mask that cannot be placed.
-      a->mask_channels = (m.channels > 0 && !(m.space == 0 && !m_mapped)) ? m.channels : 0;
-      a->mask_space = m.space;
-      a->screen_to_cam = m_screen_to_cam;
+      // No data hides, and so does a camera-space mask whose source is unplaced.
+      a->mask_channels = m.channels;
+      a->mask_map = m.map;
+      a->mask_bounds = m.bounds;
       if (a->mask_channels > 0)
         a->mask_texture = m.id;
     }
@@ -2052,11 +2075,6 @@ void cvglScene::updateFromAnalysis(const AnalysisResults &results, float resize_
 
   float half_w = results.data.halfW;
   float half_h = results.data.halfH;
-
-  // Cache these for Lua geometry updates
-  m_cached_half_w = half_w;
-  m_cached_half_h = half_h;
-  m_cached_resize_factor = resize_factor;
 
   m_geometry_extractor.build(results.data, m_drawables, resize_factor, m_defect);
 
@@ -2465,6 +2483,59 @@ std::vector<Parameter> cvglScene::builtInParameters()
         m_lua_bezier_dirty = true;
       }));
 
+  // Where each camera's picture sits in the screen: its area, and the fit inside it.
+  for (int id = 0; id < int(m_camera_slots.size()); ++id)
+  {
+    const std::string base = "/video/" + std::to_string(id);
+    final_params.push_back(param::Choice(
+        base + "/fit",
+        "How camera " + std::to_string(id) +
+            "'s picture sits in its area: fit (the whole picture, bars) or fill (covers the area, "
+            "crops).",
+        std::vector<std::string>{"fit", "fill"},
+        [this, id]() { return viewOf(id).fit == Fit::Fill ? std::string("fill") : "fit"; },
+        [this, id, address = base + "/fit"](const std::string &v)
+        {
+          if (v != "fit" && v != "fill")
+          {
+            std::cerr << "\033[1;33m[cvglScene] " << address << ": '" << v
+                      << "' is not fit or fill; unchanged\033[0m" << std::endl;
+            return;
+          }
+          std::lock_guard<std::mutex> lock(m_placement_lock);
+          if (id < int(m_views.size()))
+            m_views[id].fit = v == "fill" ? Fit::Fill : Fit::Fit;
+        }));
+    final_params.push_back(param::FloatArray(
+        base + "/area",
+        "The part of the screen camera " + std::to_string(id) +
+            "'s picture is placed in: x y w h in 0-1, top-left origin, Y down (w and h above 0).",
+        [this, id]()
+        {
+          const glm::vec4 a = viewOf(id).area;
+          return std::vector<float>{a.x, a.y, a.z, a.w};
+        },
+        [this, id, address = base + "/area"](const OSCAtomVector &v)
+        {
+          std::vector<float> values;
+          for (size_t i = 0; i < v.size(); ++i)
+            values.push_back(v.get<float>(i));
+          if (values.size() != 4 || !(values[2] > 0.0f) || !(values[3] > 0.0f))
+          {
+            std::string text;
+            for (float x : values)
+              text += (text.empty() ? "" : " ") + std::to_string(x);
+            std::cerr << "\033[1;33m[cvglScene] " << address << ": '" << text
+                      << "' is not x y w h with w and h above 0; unchanged\033[0m" << std::endl;
+            return;
+          }
+          std::lock_guard<std::mutex> lock(m_placement_lock);
+          if (id < int(m_views.size()))
+            m_views[id].area = glm::vec4(values[0], values[1], values[2], values[3]);
+        },
+        0.0f, 1.0f));
+  }
+
   return final_params;
 }
 
@@ -2518,22 +2589,14 @@ void cvglScene::applyLuaGeometry()
 {
   std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
 
-  float frame_w = m_cached_half_w * 2.0f;
-  float frame_h = m_cached_half_h * 2.0f;
+  // Points are screen 0-1: a unit frame, so NDC is (2x - 1, 1 - 2y).
+  constexpr float kHalf = 0.5f;
+  constexpr float kResize = 1.0f;
 
   // Apply pending lua_shape geometry
   if (m_lua_shape_dirty && !m_lua_shape_points.empty())
   {
-    // Scale from 0-1 normalized coords to pixel coords
-    std::vector<cv::Point2f> scaled_points;
-    scaled_points.reserve(m_lua_shape_points.size());
-    for (const auto &p : m_lua_shape_points)
-    {
-      scaled_points.emplace_back(p.x * frame_w, p.y * frame_h);
-    }
-
-    updateGeometry(object::LuaShape, {scaled_points}, m_cached_half_w, m_cached_half_h,
-                   m_cached_resize_factor, false);
+    updateGeometry(object::LuaShape, {m_lua_shape_points}, kHalf, kHalf, kResize, false);
     // Upload to GPU
     if (m_drawables.count(object::LuaShape) && m_drawables.at(object::LuaShape).mesh)
       m_drawables.at(object::LuaShape).mesh->upload();
@@ -2543,16 +2606,8 @@ void cvglScene::applyLuaGeometry()
   // Apply pending lua_bezier geometry
   if (m_lua_bezier_dirty && !m_lua_bezier_points.empty())
   {
-    // Scale from 0-1 normalized coords to pixel coords
-    std::vector<cv::Point2f> scaled_points;
-    scaled_points.reserve(m_lua_bezier_points.size());
-    for (const auto &p : m_lua_bezier_points)
-    {
-      scaled_points.emplace_back(p.x * frame_w, p.y * frame_h);
-    }
-
-    updateWithBezier(object::LuaBezier, scaled_points, m_lua_bezier_resolution, m_cached_half_w,
-                     m_cached_half_h, m_cached_resize_factor);
+    updateWithBezier(object::LuaBezier, m_lua_bezier_points, m_lua_bezier_resolution, kHalf, kHalf,
+                     kResize);
     // Upload to GPU
     if (m_drawables.count(object::LuaBezier) && m_drawables.at(object::LuaBezier).mesh)
       m_drawables.at(object::LuaBezier).mesh->upload();

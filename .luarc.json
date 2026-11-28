@@ -42,6 +42,7 @@
   "diagnostics.globals": [
     "printc",
     "mouseX",
-    "mouseY"
+    "mouseY",
+    "cameraToScreen"
   ]
 }

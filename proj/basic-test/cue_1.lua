@@ -49,9 +49,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         if num_contours > 1 then
             local points_table = {}
             for i = 1, num_contours do
-                -- Flatten the points into the table: {x1, y1, x2, y2, ...}
-                table.insert(points_table, analysis:centroid_x(i))
-                table.insert(points_table, analysis:centroid_y(i))
+                -- Flatten the points into the table: {x1, y1, x2, y2, ...}, in screen 0-1
+                local sx, sy = cameraToScreen(analysis:centroid_x(i), analysis:centroid_y(i))
+                table.insert(points_table, sx)
+                table.insert(points_table, sy)
             end
 
             outputBundle:add("/gl/lua_shape/points", points_table)

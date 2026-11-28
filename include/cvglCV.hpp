@@ -45,6 +45,8 @@ public:
   const cv::UMat &getDisplayFrame() const;
   // When the display frame was captured (GL thread only, like getDisplayFrame).
   std::chrono::system_clock::time_point displayFrameTime() const;
+  // The camera id the display frame came from (GL thread only); -1 before the first frame.
+  int displayFrameCamera() const;
   cv::UMat &getCaptureFrame();
   void signalFrameReady();
 
@@ -74,10 +76,12 @@ public:
   // Every processor, active or not (their parameters are all registered at startup).
   const std::vector<std::unique_ptr<ICVProcessor>>& getProcessors() const { return m_processors; }
 
-  // Preprocesses `frame`, stores it as the next display frame and, if `analyze`, queues analysis.
+  // Preprocesses `frame` (from camera `camera_id`), stores it as the next display frame and, if
+  // `analyze`, queues analysis.
   // Returns false without doing anything when the previous frame is still in preprocess: only one
   // frame is taken at a time and the others are dropped, never queued.
-  bool submitFrame(cv::UMat frame, std::chrono::system_clock::time_point timestamp, bool analyze);
+  bool submitFrame(cv::UMat frame, int camera_id, std::chrono::system_clock::time_point timestamp,
+                   bool analyze);
 
   // Stops and joins the analysis threads. Call after the cameras have stopped and before anything
   // the result callbacks touch is destroyed.
@@ -156,6 +160,8 @@ private:
   cv::UMat m_frame_back, m_frame_front;
   // Capture times of the two display buffers; they swap with the frames, under m_frame_lock.
   std::chrono::system_clock::time_point m_frame_back_time, m_frame_front_time;
+  // The camera id of the two display buffers; they swap with the frames, under m_frame_lock.
+  int m_frame_back_camera = -1, m_frame_front_camera = -1;
   // Textures made with the two display buffers; they swap with the frames, under m_frame_lock.
   CvTexSet m_textures_back, m_textures_front;
   std::set<std::string> m_wanted;

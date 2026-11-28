@@ -8,10 +8,11 @@
      return true;
  }
 
- void cvglRenderer::draw(const std::vector<const Drawable*>& sorted_drawables, const std::unordered_map<std::string, std::unique_ptr<ShaderSpec>>& specs, const glm::mat4& transform, const RenderContext& context)
+ void cvglRenderer::draw(const std::vector<const Drawable*>& sorted_drawables, const std::unordered_map<std::string, std::unique_ptr<ShaderSpec>>& specs, const Placement& analysed, const RenderContext& context)
  {
      for (const auto* d : sorted_drawables)
      {
+        if (d->camera_space && !analysed.placed) continue;
         if (!d->enabled || !d->mesh || d->mesh->getVertexCount() == 0) {
             //std::cout << "bailing on " << d->name << " enabled " << d->enabled << " mesh " << d->mesh << " count " << d->mesh->getVertexCount() << std::endl;
             continue;
@@ -26,7 +27,15 @@
         current_shader->use();
 
         // 2. Set common uniforms that apply to all objects.
-        current_shader->setMat4(common_uniform::TransformMatrix, transform);
+        current_shader->setMat4(common_uniform::TransformMatrix,
+                                d->camera_space ? analysed.transform : glm::mat4(1.0f));
+        if (d->camera_space)
+        {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(analysed.scissor.x, analysed.scissor.y, analysed.scissor.z, analysed.scissor.w);
+        }
+        else
+            glDisable(GL_SCISSOR_TEST);
 
         // 3. Delegate to the ShaderSpec to set its specific uniforms.
         spec->setupUniforms(current_shader, d->attributes.get(), context);
@@ -42,6 +51,7 @@
          // 4. Draw the mesh
          d->mesh->draw(d->draw_mode);
      }
+     glDisable(GL_SCISSOR_TEST);
  }
 
  void cvglRenderer::registerShader(const std::string& name, std::unique_ptr<cvglShader> shader)

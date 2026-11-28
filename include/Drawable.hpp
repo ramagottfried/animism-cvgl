@@ -24,6 +24,7 @@ struct Drawable {
     GLenum draw_mode = GL_TRIANGLES;
     bool is_static = false; // not rebuilt from analysis: kept until its owner replaces it
     int draw_order = 0;
+    bool camera_space = false; // drawn through the analysed camera's placement; else screen space
     std::string shader_name;
     std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
     GLuint external_texture = 0; // when non-zero, bound instead of `texture` (an FBO's, which
@@ -42,4 +43,6 @@ struct DrawableConfig {
     bool is_static = false;         // not rebuilt from analysis: kept until its owner replaces it
     int draw_order = 0;             // higher draws later, on top
     std::string osc_prefix;         // address prefix of its parameters; empty means its name
+    bool camera_space = false;      // built from the analysis or showing `camera`: drawn through
+                                    // the analysed camera's placement; else in screen space
 };

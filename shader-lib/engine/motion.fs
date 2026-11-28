@@ -4,18 +4,19 @@ in vec2 Texcoord;
 out vec4 FragColor;
 
 uniform sampler2D field_tex; // flow field, camera texcoords per second
-uniform mat3 screen_to_cam;  // screen texcoords -> camera texcoords
+uniform mat3 field_map;      // screen texcoords -> the field's (camera) texcoords
+uniform vec4 field_bounds;   // where the field is read: min.xy, max.xy
 uniform float aspect;        // the field's width over its height
 uniform float fresh;         // 1 = the field is current; 0 reads as still
 uniform float tol;           // speed (frame heights per second) below which the value is 0
 uniform float fade;          // speed range over which the value rises to 1; 0 = a hard edge
 uniform float amount;        // /motion/mix: 0 = value 1 everywhere
 
-// R: the value, G: the coverage (0 outside the camera image).
+// R: the value, G: the coverage (0 outside the placed image).
 void main()
 {
-    vec2 u = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
-    if (!(all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0)))))
+    vec2 u = (field_map * vec3(Texcoord, 1.0)).xy;
+    if (!(all(greaterThanEqual(u, field_bounds.xy)) && all(lessThanEqual(u, field_bounds.zw))))
     {
         FragColor = vec4(1.0, 0.0, 0.0, 0.0);
         return;

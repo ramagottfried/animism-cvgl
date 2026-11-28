@@ -4,15 +4,16 @@ in vec2 Texcoord;
 out vec4 FragColor;
 
 uniform sampler2D tex;      // a CV tex: grey (GL_RED into RGB) or BGR (into RGBA)
-uniform mat3 screen_to_cam; // screen texcoords -> camera texcoords
+uniform mat3 map;           // screen texcoords -> the tex's
+uniform vec4 bounds;        // where the tex is read: min.xy, max.xy
 uniform int channels;       // 1 or 3
 
 // R: the value (the grey level; a colour tex reads as its brightness), G: the coverage (0 outside
-// the camera image).
+// the placed image).
 void main()
 {
-    vec2 u = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
-    if (!(all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0)))))
+    vec2 u = (map * vec3(Texcoord, 1.0)).xy;
+    if (!(all(greaterThanEqual(u, bounds.xy)) && all(lessThanEqual(u, bounds.zw))))
     {
         FragColor = vec4(1.0, 0.0, 0.0, 0.0);
         return;

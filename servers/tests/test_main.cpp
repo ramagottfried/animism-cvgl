@@ -41,6 +41,7 @@ using json = nlohmann::json;
 #include "MapOSC_FFI.h"
 #include "MidiParser.h"
 #include "SuperColliderManager_FFI.h"
+#include "Utility_FFI.h"
 
 // A dummy callback function that does nothing.
 void dummyFrameProcessor(cv::UMat &mat)
@@ -1459,6 +1460,42 @@ static bool test_screen_config()
   return ok;
 }
 
+// Lua's cameraToScreen(x, y): a position as the analysis reports it (Y up) to screen 0-1 (Y down),
+// through the published placement.
+static bool test_camera_to_screen()
+{
+  std::cout << "\n--- Testing cameraToScreen ---" << std::endl;
+  lua_State *L = luaL_newstate();
+  Utility_FFI::init(L);
+  bool ok = true;
+  auto at = [&](double x, double y, double wx, double wy, const char *what)
+  {
+    lua_getglobal(L, "cameraToScreen");
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    const bool called = lua_pcall(L, 2, 2, 0) == 0;
+    const double sx = called ? lua_tonumber(L, -2) : -1, sy = called ? lua_tonumber(L, -1) : -1;
+    lua_settop(L, 0);
+    const bool good = called && std::fabs(sx - wx) < 1e-6 && std::fabs(sy - wy) < 1e-6;
+    if (!good)
+    {
+      std::cerr << "  FAIL cameraToScreen: " << what << ": got " << sx << ", " << sy << " want "
+                << wx << ", " << wy << std::endl;
+      ok = false;
+    }
+  };
+  Utility_FFI::setCameraToScreen(glm::vec4(1, 1, 0, 0));
+  at(0.25, 0.9, 0.25, 0.1, "the identity placement flips Y: (x, 1 - y)");
+  // The analysed frame in the screen's middle half across (area 0.25 0 0.5 1).
+  Utility_FFI::setCameraToScreen(glm::vec4(0.5, 1, 0.25, 0));
+  at(0.5, 1.0, 0.5, 0.0, "the frame's top centre (Y up 1) is the screen's top centre");
+  at(0.0, 0.0, 0.25, 1.0, "the frame's bottom left is the screen's x 0.25, y 1");
+  Utility_FFI::setCameraToScreen(glm::vec4(1, 1, 0, 0));
+  lua_close(L);
+  std::cout << (ok ? "OK: cameraToScreen." : "cameraToScreen FAILED.") << std::endl;
+  return ok;
+}
+
 static bool test_screen_fit()
 {
   std::cout << "\n--- Testing screen fit ---" << std::endl;
@@ -1504,6 +1541,64 @@ static bool test_screen_fit()
   a = map(m, 0, 0.5f);
   check(close(a.x, 160) && close(a.y, 180),
         "half-width transform: camera x 0 at a quarter of the width");
+
+  // place(): an image's placement in an area of the screen.
+  {
+    const glm::vec2 sq(128, 128);
+    const glm::vec4 whole(0, 0, 1, 1);
+    auto isIdentity = [&](const Placement &p)
+    {
+      return p.placed && close(p.transform[0][0], 1) && close(p.transform[1][1], 1) &&
+             close(p.transform[3][0], 0) && close(p.transform[3][1], 0) &&
+             rectIs(p.bounds, 0, 0, 1, 1);
+    };
+    check(isIdentity(place({64, 64}, sq, whole, Fit::Fit)),
+          "place: whole area, the screen's aspect, fit: the identity");
+    check(isIdentity(place({64, 64}, sq, whole, Fit::Fill)),
+          "place: whole area, the screen's aspect, fill: the identity");
+
+    Placement p = place({64, 128}, sq, glm::vec4(0.25f, 0, 0.5f, 1), Fit::Fit);
+    check(p.placed && close(p.transform[0][0], 0.5) && close(p.transform[1][1], 1) &&
+              close(p.transform[3][0], 0) && close(p.transform[3][1], 0),
+          "place: area [0.25 0 0.5 1], a 64x128 image: scale(0.5, 1)");
+
+    p = place({256, 128}, sq, whole, Fit::Fit);
+    check(close(p.transform[0][0], 1) && close(p.transform[1][1], 0.5) &&
+              rectIs(p.bounds, 0, 0, 1, 1),
+          "place: fit of a 2:1 image in a square: bars top and bottom, bounds 0..1");
+
+    p = place({256, 128}, sq, whole, Fit::Fill);
+    check(close(p.transform[0][0], 2) && close(p.transform[1][1], 1) &&
+              rectIs(p.bounds, 0.25f, 0, 0.75f, 1),
+          "place: fill of a 2:1 image in a square: bounds x 0.25..0.75");
+
+    p = place({128, 128}, sq, glm::vec4(0, 0, 0.5f, 1), Fit::Fill);
+    check(rectIs(p.bounds, 0.25f, 0, 0.75f, 1) && p.scissor == glm::ivec4(0, 0, 64, 128),
+          "place: fill in area [0 0 0.5 1]: bounds clipped by the area, scissor the left half");
+
+    p = place({0, 64}, sq, whole, Fit::Fit);
+    check(!p.placed && p.scissor == glm::ivec4(0) && p.transform == glm::mat4(1.0f) &&
+              p.screen_to_image == glm::mat3(1.0f) && rectIs(p.bounds, 0, 0, 1, 1) &&
+              rectIs(p.to_screen, 1, 1, 0, 0),
+          "place: a zero image is unplaced, every other field the identity or zero");
+    check(!place({64, 64}, {128, 0}, whole, Fit::Fit).placed, "place: a zero screen is unplaced");
+
+    p = place({128, 128}, sq, glm::vec4(0, 0, 1, 0.5f), Fit::Fit);
+    check(p.scissor == glm::ivec4(0, 64, 128, 64),
+          "place: an area at the top has the scissor at GL's y 64 (bottom-left origin)");
+
+    // to_screen agrees with transform: camera 0-1 -> NDC -> transform -> screen 0-1.
+    p = place({256, 128}, sq, glm::vec4(0.1f, 0.2f, 0.6f, 0.5f), Fit::Fit);
+    bool agree = true;
+    for (glm::vec2 c : {glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0.3f, 0.8f)})
+    {
+      const glm::vec4 q = p.transform * glm::vec4(2 * c.x - 1, 1 - 2 * c.y, 0, 1);
+      const glm::vec2 want((q.x + 1) * 0.5f, (1 - q.y) * 0.5f);
+      const glm::vec2 got(c.x * p.to_screen.x + p.to_screen.z, c.y * p.to_screen.y + p.to_screen.w);
+      agree = agree && close(want.x, got.x) && close(want.y, got.y);
+    }
+    check(agree, "place: to_screen agrees with transform at three points");
+  }
 
   std::cout << (ok ? "OK: screen fit." : "screen fit FAILED.") << std::endl;
   return ok;
@@ -1820,6 +1915,32 @@ static std::array<float, 4> readScreenTexel(const cvglScene &scene, float fx, fl
   return p;
 }
 
+// Places the analysed camera (id 0) on a 128x128 screen as `transform` (a scale and a translation,
+// as the scene's render once took) did: the area is the rect the transform covers, the size has
+// that rect's pixels, so `fit` gives the transform back. A zero scale is an unknown size
+// (unplaced). The scene needs setCameraCount(>= 1) before getParameters.
+static void placeAnalysed(cvglScene &scene, std::vector<Parameter> &params,
+                          const glm::mat4 &transform)
+{
+  const float sx = transform[0][0], sy = transform[1][1];
+  const float tx = transform[3][0], ty = transform[3][1];
+  if (std::fabs(sx) < 1e-6f || std::fabs(sy) < 1e-6f)
+  {
+    scene.setAnalysedSource(0, {0, 0});
+    return;
+  }
+  OSCAtomVector av;
+  for (float v : {(tx + 1.0f) * 0.5f - sx * 0.5f, (1.0f - ty) * 0.5f - sy * 0.5f, sx, sy})
+    av.appendValue(v);
+  for (auto &p : params)
+    if (p.address == "/video/0/area")
+    {
+      p.set(av);
+      break;
+    }
+  scene.setAnalysedSource(0, {int(std::lround(sx * 128.0f)), int(std::lround(sy * 128.0f))});
+}
+
 static bool test_gl_feedback()
 {
   std::cout << "\n--- Testing GL Feedback ---" << std::endl;
@@ -1856,6 +1977,7 @@ static bool test_gl_feedback()
                         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
 
+  scene.setCameraCount(1);
   auto params = scene.getParameters();
   auto setParam = [&params](const std::string &addr, auto v)
   {
@@ -1907,7 +2029,8 @@ static bool test_gl_feedback()
 
   auto step = [&](float dt, const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    scene.render(transform, dt);
+    placeAnalysed(scene, params, transform);
+    scene.render(dt);
     glFinish();
   };
   struct Px
@@ -2395,6 +2518,7 @@ static bool test_gl_flow()
         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
 
+  scene.setCameraCount(1);
   auto params = scene.getParameters();
   auto setParam = [&params](const std::string &addr, auto v)
   {
@@ -2436,7 +2560,8 @@ static bool test_gl_flow()
   const glm::mat4 identity(1.0f);
   auto step = [&](float dt, const glm::mat4 &transform)
   {
-    scene.render(transform, dt);
+    placeAnalysed(scene, params, transform);
+    scene.render(dt);
     glFinish();
   };
   const float DT = 1.0f / 60;
@@ -3253,7 +3378,7 @@ static bool test_cv_textures()
   auto submit = [&](cvglCV &eng, int v, bool swap = true)
   {
     const auto t = now();
-    bool taken = eng.submitFrame(frame(v), t, false);
+    bool taken = eng.submitFrame(frame(v), 0, t, false);
     if (swap)
       eng.swapFrameBuffers();
     return std::make_pair(taken, t);
@@ -3575,14 +3700,23 @@ static bool test_osc_namespace_gl()
   const std::vector<Parameter> params = scene.getParameters();
   std::string bad;
   bool contourOp = false;
+  // Beside /gl/, the scene owns each camera's placement: /video/<n>/fit and /video/<n>/area.
+  std::set<std::string> placement;
+  for (int n = 0; n < 2; ++n)
+    for (const char *leaf : {"/fit", "/area"})
+      placement.insert("/video/" + std::to_string(n) + leaf);
   for (const auto &p : params)
   {
-    if (p.address.rfind("/gl/", 0) != 0)
+    if (p.address.rfind("/gl/", 0) != 0 && !placement.erase(p.address))
       bad += " " + p.address;
     contourOp = contourOp || p.address == "/gl/contour/v";
   }
-  report("1 every address cvglScene registers starts with /gl/", !params.empty() && bad.empty(),
-         bad.empty() ? std::to_string(params.size()) + " addresses" : "outside /gl/:" + bad);
+  for (const auto &missing : placement)
+    bad += " (missing " + missing + ")";
+  report("1 every address cvglScene registers starts with /gl/, but each camera's /video/<n>/fit "
+         "and /area",
+         !params.empty() && bad.empty(),
+         bad.empty() ? std::to_string(params.size()) + " addresses" : "unexpected:" + bad);
 
   std::string invertAddrs;
   for (const auto &p : params)
@@ -3765,7 +3899,8 @@ static bool test_gl_ops()
   const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
   auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    scene->render(transform, 1.0f / 60);
+    placeAnalysed(*scene, params, transform);
+    scene->render(1.0f / 60);
     glFinish();
   };
   struct Px
@@ -4350,7 +4485,8 @@ static bool test_gl_layers()
   };
   auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    scene.render(transform, 1.0f / 60);
+    placeAnalysed(scene, params, transform);
+    scene.render(1.0f / 60);
     glFinish();
   };
   auto read = [&](float fx, float fy)
@@ -5179,7 +5315,8 @@ static bool test_gl_chain()
   const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
   auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    scene->render(transform, 1.0f / 60);
+    placeAnalysed(*scene, params, transform);
+    scene->render(1.0f / 60);
     glFinish();
   };
   struct Px
@@ -5906,6 +6043,7 @@ static bool test_gl_chain()
     const bool a_ok =
         isRgb(in, 1, 1, 1) && close(in[3], 1.0f) && isRgb(bar, 0, 0, 0) && close(bar[3], 0.0f);
     text("/gl/mix/b", "camera_1");
+    setParam("/video/1/area", {0.25f, 0.0f, 0.5f, 1.0f}); // camera 1 sits where the transform did
     setParam("/gl/mix/amount", {1.0f});
     draw(half);
     Px gin = readTex("mix", MID, MID), gbar = readTex("mix", 0.1f, MID);
@@ -6176,6 +6314,117 @@ static bool test_gl_chain()
                str(bez));
   }
 
+  // S2. Fit per source. A placement is set through /video/<n>/fit and /video/<n>/area and the
+  // analysed source's size; nothing here goes through a transform.
+  auto place = [&](const std::string &fit, float x, float y, float w, float h, int sx, int sy)
+  {
+    text("/video/0/fit", fit);
+    setParam("/video/0/area", {x, y, w, h});
+    scene->setAnalysedSource(0, {sx, sy});
+    scene->render(1.0f / 60);
+    glFinish();
+  };
+
+  // S2.1 camera_1 from a 2:1 frame, on a layer: fit bars it, fill covers the screen.
+  begin();
+  {
+    scene->setCameraFrame(1, cv::Mat(16, 32, CV_8UC3, cv::Scalar(255, 255, 255)));
+    layer(1, "camera_1", "screen", 1, 1, 1, 1);
+    draw();
+    Px top = read(MID, 0.1f), mid = read(MID, MID), bottom = read(MID, 0.9f);
+    const bool fit_ok =
+        isRgb(mid, 1, 1, 1) && close(mid[3], 1.0f) && close(top[3], 0.0f) && close(bottom[3], 0.0f);
+    text("/video/1/fit", "fill");
+    draw();
+    Px filled = read(MID, 0.1f);
+    report("S2.1 camera_1, 2:1 frame: fit leaves bars (y 0.1 and 0.9 clear, 0.5 coloured), fill "
+           "covers the screen",
+           fit_ok && isRgb(filled, 1, 1, 1) && close(filled[3], 1.0f),
+           "fit: " + str(top) + " " + str(mid) + " " + str(bottom) + "; fill: " + str(filled));
+  }
+
+  // S2.2 camera_1 under fill in the area [0 0 0.5 1]: the area clips the picture.
+  begin();
+  {
+    scene->setCameraFrame(1, cv::Mat(16, 32, CV_8UC3, cv::Scalar(255, 255, 255)));
+    layer(1, "camera_1", "screen", 1, 1, 1, 1);
+    text("/video/1/fit", "fill");
+    setParam("/video/1/area", {0.0f, 0.0f, 0.5f, 1.0f});
+    draw();
+    Px in = read(0.25f, MID), out = read(0.75f, MID);
+    report("S2.2 camera_1, fill in area [0 0 0.5 1]: x 0.25 coloured, x 0.75 clear",
+           isRgb(in, 1, 1, 1) && close(in[3], 1.0f) && close(out[3], 0.0f),
+           "x 0.25 " + str(in) + ", x 0.75 " + str(out));
+  }
+
+  // S2.3 a Lua shape is in screen space: the analysed area does not move it.
+  begin();
+  {
+    enable(obj::LuaShape, true);
+    setParam("/gl/lua_shape/width", {16.0f});
+    setParam("/gl/lua_shape/points", {0.6f, 0.5f, 0.9f, 0.5f});
+    scene->applyLuaGeometry();
+    colour("lua_shape", 0, 0, 1, 1);
+    place("fit", 0.0f, 0.0f, 0.5f, 1.0f, 64, 128);
+    Px at = read(0.75f, MID), away = read(0.25f, MID);
+    report("S2.3 analysed area [0 0 0.5 1]: a lua_shape at screen x 0.75 is still drawn there",
+           isRgb(at, 0, 0, 1) && close(at[3], 1.0f) && close(away[3], 0.0f),
+           "x 0.75 " + str(at) + ", x 0.25 " + str(away));
+  }
+
+  // S2.4 camera-space drawables are scissored to the analysed area: a contour spanning a filled
+  // picture (x -32..96 px) draws nothing right of the area's edge at x 0.5.
+  begin();
+  {
+    enable(obj::AutoContour, true);
+    contourQuad(cv::Rect2f(-1, -1, 2, 2));
+    place("fill", 0.0f, 0.0f, 0.5f, 1.0f, 128, 128);
+    Px in = read(0.4f, MID), beyond = read(0.6f, MID);
+    report("S2.4 analysed fill in area [0 0 0.5 1]: the contour draws left of x 0.5, nothing right",
+           isRgb(in, 1, 0, 0) && close(in[3], 1.0f) && close(beyond[3], 0.0f),
+           "x 0.4 " + str(in) + ", x 0.6 " + str(beyond));
+  }
+
+  // S2.5 an unplaced analysed source draws no camera-space drawable.
+  begin();
+  {
+    enable(obj::AutoContour, true);
+    contourQuad(cv::Rect2f(-1, -1, 2, 2));
+    place("fit", 0.0f, 0.0f, 1.0f, 1.0f, 0, 0);
+    Px none = read(MID, MID);
+    place("fit", 0.0f, 0.0f, 1.0f, 1.0f, 128, 128);
+    Px some = read(MID, MID);
+    report("S2.5 unknown analysed size: no contour; known: the contour",
+           close(none[3], 0.0f) && isRgb(some, 1, 0, 0),
+           "unplaced " + str(none) + ", placed " + str(some));
+  }
+
+  // S2.6 a bad fit or area is refused and the old value stays.
+  begin();
+  {
+    const std::string warned = cap(
+        [&]()
+        {
+          text("/video/1/fit", "stretch");
+          setParam("/video/1/area", {0.0f, 0.0f, 0.0f, 1.0f});
+          setParam("/video/1/area", {0.0f, 0.0f, 1.0f});
+        });
+    std::string fit;
+    std::vector<float> area;
+    for (auto &p : params)
+    {
+      if (p.address == "/video/1/fit")
+        fit = std::get<std::string>(p.get());
+      if (p.address == "/video/1/area")
+        area = std::get<std::vector<float>>(p.get());
+    }
+    report("S2.6 /video/1: fit 'stretch' and an area with w 0 or three values are refused",
+           fit == "fit" && area == std::vector<float>{0, 0, 1, 1} &&
+               occurrences(warned, "/video/1/fit") == 1 &&
+               occurrences(warned, "/video/1/area") == 2,
+           "fit " + fit + ", warnings " + std::to_string(occurrences(warned, "[cvglScene]")));
+  }
+
   scene.reset();
   return ok;
 }
@@ -6204,6 +6453,7 @@ int main()
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
   all_tests_passed &= test_osc_routing();                // Named destinations: routing
   all_tests_passed &= test_screen_fit();
+  all_tests_passed &= test_camera_to_screen();
   all_tests_passed &= test_screen_config();
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler

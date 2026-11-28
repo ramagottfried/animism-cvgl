@@ -1979,6 +1979,8 @@ space; camera texes for every wanted camera; shapes filled with a tex.
       the first one's is stretched to its rect. Recommended: accept that in G2-tex; a fit per
       source is "Several video sources" (To explore later). Alternative: each camera tex
       letterboxed inside the rect by its own aspect.
+      (The fit per source is output-plan S2, built 2026-11-28: each camera is placed by its own
+      aspect, in an area of its own.)
     - A crossfade needs no `mix`: `frame` shows `/use/camera`, and a cvimage layer above it showing
       `camera_1` at `color` alpha a is `addWeighted(cam0, 1 - a, cam1, a)`, which is the legacy
       `/overlap/cameras`. `mix(a, b, mask)` stays G3's. (Corrects Staging's "a crossfade is a `mix`
@@ -4179,7 +4181,8 @@ did, or departs from it:
 - **A presence producer**: a mask from the layer's alpha (where something is drawn), for "erase
   where nothing is drawn", which the no-data rule deliberately keeps out of `lumakey`. G3 item 1's
   example does not provide it (G3 as built, the manual check).
-- **Several video sources** (discussed 2026-11-23). Every configured camera and video file
+- **Several video sources** (discussed 2026-11-23; the fit per source is output-plan S2, built
+  2026-11-28). Every configured camera and video file
   already captures; `processFrame` drops all but `/use/camera`. Needed:
   - a display-only path per source to GL, bypassing CV;
   - one drawable per configured source, registered at init;

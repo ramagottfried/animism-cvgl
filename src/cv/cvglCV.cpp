@@ -216,9 +216,7 @@ void cvglCV::stop() {
     m_shutting_down = true;
 }
 
-
-
-bool cvglCV::submitFrame(cv::UMat processed_display_frame,
+bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
                          std::chrono::system_clock::time_point frame_timestamp, bool analyze)
 {
   // Preprocess and Analyze (Protected by the submit lock)
@@ -246,6 +244,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
     std::unique_lock<std::mutex> lock(m_frame_lock);
     m_frame_back = processed_display_frame;
     m_frame_back_time = frame_timestamp;
+    m_frame_back_camera = camera_id;
     m_textures_back = CvTexSet{frame_timestamp, std::move(textures)};
   }
 
@@ -287,6 +286,7 @@ bool cvglCV::swapFrameBuffers()
   {
     std::swap(m_frame_front, m_frame_back);
     std::swap(m_frame_front_time, m_frame_back_time);
+    std::swap(m_frame_front_camera, m_frame_back_camera);
     std::swap(m_textures_front, m_textures_back);
     return true;
   }
@@ -296,6 +296,11 @@ bool cvglCV::swapFrameBuffers()
 std::chrono::system_clock::time_point cvglCV::displayFrameTime() const
 {
   return m_frame_front_time;
+}
+
+int cvglCV::displayFrameCamera() const
+{
+  return m_frame_front_camera;
 }
 
 const cv::UMat &cvglCV::getDisplayFrame() const

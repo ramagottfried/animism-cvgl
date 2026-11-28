@@ -614,7 +614,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     }
 
     // 4. Preprocess and Analyze (the frame gate lives in cvglCV)
-    if (m_cv.submitFrame(processed_display_frame, frame_timestamp, m_contour_analysis))
+    if (m_cv.submitFrame(processed_display_frame, camera_id, frame_timestamp, m_contour_analysis))
     {
       m_new_frame = true;
     }
@@ -703,7 +703,9 @@ void cvgl_lua_MainProcess::draw()
     {
       m_display_frame_pending = true;
       const cv::UMat &display = m_cv.getDisplayFrame();
-      m_picture_size = glm::ivec2(display.cols, display.rows);
+      if (m_scene)
+        m_scene->setAnalysedSource(m_cv.displayFrameCamera(),
+                                   glm::ivec2(display.cols, display.rows));
     }
   }
   else
@@ -749,7 +751,8 @@ void cvgl_lua_MainProcess::draw()
     const float dt = m_last_draw_time < 0.0 ? 0.0f : static_cast<float>(now - m_last_draw_time);
     m_last_draw_time = now;
 
-    m_scene->render(pictureTransform(), dt);
+    m_scene->render(dt);
+    Utility_FFI::setCameraToScreen(m_scene->analysedPlacement().to_screen);
   }
 
   context.bindDefaultFramebuffer();
@@ -760,7 +763,8 @@ void cvgl_lua_MainProcess::draw()
   int window_w = 0, window_h = 0;
   glfwGetWindowSize(context.getWindow(), &window_w, &window_h);
   m_gui.setCameraToWindow(
-      cameraToWindow(pictureTransform(), glm::vec2(m_screen_size), glm::vec2(window_w, window_h)));
+      cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
+                     glm::vec2(m_screen_size), glm::vec2(window_w, window_h)));
   m_gui.beginFrame();
   m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.render();
@@ -947,17 +951,6 @@ void cvgl_lua_MainProcess::normalizedCursor(double px, double py, double &nx, do
       cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size));
   nx = n.x;
   ny = n.y;
-}
-
-// The picture's placement in the screen: fills the width, its height by the two aspects.
-// Identity until a frame has arrived, and with no camera.
-glm::mat4 cvgl_lua_MainProcess::pictureTransform() const
-{
-  if (m_picture_size.x <= 0 || m_picture_size.y <= 0 || m_screen_size.y <= 0)
-    return glm::mat4(1.0f);
-  const float screen_aspect = float(m_screen_size.x) / float(m_screen_size.y);
-  const float picture_aspect = float(m_picture_size.x) / float(m_picture_size.y);
-  return glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, screen_aspect / picture_aspect, 1.0f));
 }
 
 bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const

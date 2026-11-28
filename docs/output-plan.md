@@ -17,7 +17,7 @@ first camera. Both features hit that first, so it is fixed first.
   the window only shows it. Built 2026-11-28 (see "S1 as built"), checked by hand in the app.
 - **S2. Fit per source.** Each source (camera, video file) placed in the screen by its own aspect,
   each with its own camera-space mapping in place of the single `transform`. Agreed 2026-11-28,
-  specified (see "S2" and "S2 spec"), not built.
+  specified (see "S2" and "S2 spec"), built 2026-11-28 (see "S2 as built").
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
   Not designed.
 
@@ -386,6 +386,15 @@ placements.
    `cameraToScreen(x, y)` takes a point in the analysed frame's 0-1 (as contour points are) to
    screen 0-1, for drawing at a CV position. Alternatives: keep camera space and add
    `screenToCamera` for the mouse; a per-drawable `/gl/lua_shape/space camera|screen`.
+   **Amended 2026-11-28, while building** (agreed: "(b) is the way to go for sure"): Lua sees no
+   contour points; its only camera positions are the analysis getters (`centroid_y`, `center_y`,
+   `start_centroid_y`), which are Y UP (`1 - y / height`). So `cameraToScreen` takes a position as
+   the analysis reports it, Y up, and returns screen 0-1, Y down: `cameraToScreen(
+   analysis:centroid_x(i), analysis:centroid_y(i))` lands on the centroid. Unplaced, that is
+   `(x, 1 - y)`, the identity placement. Not taken: Y down as first written (every caller passes
+   `1 - y`, and forgetting draws upside down with no error); flipping the getters to Y down
+   (breaks every cue and SC mapping reading them, Y-up mappings such as height to pitch among
+   them).
 6. **A source with no frame yet has no placement** (its size is unknown), and its camera-space
    images show no data: today's `m_mapped == false`, now per source.
 
@@ -556,3 +565,36 @@ compositing plan), which are per vertex and are not one map of screen position.
 5. **Known edges, accepted:** at a camera switch, the old camera's last contours (analysed
    asynchronously) can be drawn through the new placement for one frame; and `camera` frozen by
    `/video/enable 0` across a switch is placed by the new camera.
+
+## S2 as built (2026-11-28)
+
+Built to the S2 spec. `lua_core`, `lua_cli` and `cvgl_tests` build; `cvgl_tests` passes with no
+FAIL or SKIP, including the placement checks added to `test_screen_fit` and S2.1 to S2.6 in
+`test_gl_chain`. Where the build went beyond or apart from the spec:
+
+- **Every `space` field is gone**, not only the ones the spec names: `TexRef.space`, the fill's
+  `space` and `mask_space`, mix's `a_`/`b_`/`mask_space`, lumakey's `in_space` and the prelude's
+  `_isf_sp0..7`. With a screen-space image reading the identity map, nothing was left to read one.
+  A screen-space `TexRef` has no bounds (unbounded), so a user operation reading past its edge
+  gets the texture's wrap mode as before.
+- **`param::Choice` does not refuse an unknown value** (its choices only feed the UI), so
+  `/video/<n>/fit` refuses it in its own setter, and `area` its bad values, each with a warning on
+  stderr that leaves the old value. The setters run on the OSC thread, so they print directly
+  instead of through `warnOnce`, whose set is the GL thread's.
+- **The camera-space drawables** are `frame` and everything `cvglContourGeometryExtractor` builds
+  from the analysis: `auto_contour`, `auto_hull_filled`, `auto_hull`, `auto_min_rect`,
+  `defect_lines`, `defect_dots`. Screen space is the four layers, `lua_shape` and `lua_bezier`.
+  The flag is `DrawableConfig::camera_space`, set at registration.
+- **Scissor** is enabled only around a camera-space drawable and disabled after the draw loop;
+  every framebuffer they draw into (the screen, the chain targets) is screen-sized.
+- A `camera_<n>` with no placement entry resolves as unplaced (no data).
+- **`cameraToScreen` takes Y up** (item 5, amended): it flips Y before applying the analysed
+  placement's `to_screen`, so an unplaced source gives `(x, 1 - y)`. `proj/basic-test/cue_1.lua`,
+  the one cue that drew a shape at CV positions (through the centroids, upside down until now),
+  goes through it.
+- **Tests added** beyond the spec's four: S2.5 (an unknown analysed size draws no contour, a known
+  one does) and S2.6 (a bad fit, a zero-width area and a three-value area are refused, the old
+  value stays). The existing tests keep their numbers through `placeAnalysed`, which turns each
+  old transform into an area and a size on the 128x128 screen; test 19 sets camera 1's area.
+  The namespace assertion "every address cvglScene registers starts with /gl/" was amended to
+  allow exactly `/video/<n>/fit` and `/video/<n>/area` (S2 item 4 puts them in the scene), and fails if one is missing.

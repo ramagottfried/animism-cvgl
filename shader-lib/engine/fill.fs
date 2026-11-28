@@ -7,15 +7,21 @@ uniform sampler2D fill_tex;
 uniform vec4 fill_color;
 uniform float fill_invert;      // 0.0 = normal, 1.0 = inverted (mono and mask only)
 uniform int fill_channels;      // -1 solid colour, 0 nothing, 1 mono, 2 mask (R value, G coverage), 3 colour
-uniform int fill_space;         // 0 camera (the mesh's texcoords), 1 screen
+uniform mat3 fill_map;          // screen texcoords -> the tex's
+uniform vec4 fill_bounds;       // where the tex is read: min.xy, max.xy; nothing is drawn outside
 uniform int fill_premultiplied; // colour only: the tex holds premultiplied alpha
-uniform vec2 fill_screen_size;  // the bound framebuffer's size in pixels; read when a space is screen
+uniform vec2 fill_screen_size;  // the bound framebuffer's size in pixels
 
 uniform sampler2D mask_tex;     // the layer mask's tex (unit 1)
 uniform int mask_channels;      // -1 no mask, 0 no data, 1 mono, 2 mask, 3 colour
-uniform int mask_space;         // 0 camera, 1 screen
+uniform mat3 mask_map;          // screen texcoords -> the mask's
+uniform vec4 mask_bounds;       // where the mask is read: min.xy, max.xy; outside it is 0
 uniform float mask_invert;      // the mask as 1 - m
-uniform mat3 screen_to_cam;     // screen texcoords -> camera texcoords
+
+bool inside(vec2 uv, vec4 bounds)
+{
+    return all(greaterThanEqual(uv, bounds.xy)) && all(lessThanEqual(uv, bounds.zw));
+}
 
 // The alpha the layer mask leaves: no data hides.
 float maskAlpha()
@@ -25,14 +31,8 @@ float maskAlpha()
     float m = 0.0;
     if (mask_channels > 0)
     {
-        vec2 uv = gl_FragCoord.xy / fill_screen_size;
-        bool inside = true;
-        if (mask_space == 0)
-        {
-            uv = (screen_to_cam * vec3(uv, 1.0)).xy;
-            inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
-        }
-        if (inside)
+        vec2 uv = (mask_map * vec3(gl_FragCoord.xy / fill_screen_size, 1.0)).xy;
+        if (inside(uv, mask_bounds))
         {
             vec4 t = textureLod(mask_tex, uv, 0.0);
             m = mask_channels == 1 ? t.r : (mask_channels == 2 ? t.r * t.g : t.a);
@@ -52,7 +52,9 @@ void main()
     if (fill_channels == 0)
         discard;
 
-    vec2 uv = fill_space == 1 ? gl_FragCoord.xy / fill_screen_size : Texcoord;
+    vec2 uv = (fill_map * vec3(gl_FragCoord.xy / fill_screen_size, 1.0)).xy;
+    if (!inside(uv, fill_bounds))
+        discard;
     vec4 t = texture(fill_tex, uv);
     if (fill_channels == 3)
     {

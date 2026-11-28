@@ -9,7 +9,8 @@ uniform float fb;               // per-frame multiplier on the previous buffer
 uniform float pregain;          // how much of the new content enters the loop
 uniform sampler2D field_tex;    // flow field, camera texcoords per second
 uniform float step_amt;         // amt * dt; 0 = no displacement
-uniform mat3 screen_to_cam;     // screen texcoords -> camera texcoords
+uniform mat3 field_map;         // screen texcoords -> the field's (camera) texcoords
+uniform vec4 field_bounds;      // where the field is read: min.xy, max.xy
 uniform mat2 vel_to_screen;     // camera-space velocity -> screen-space velocity
 uniform sampler2D pregain_mask; // R value, G coverage (0 = no data: reads as 1)
 uniform sampler2D fb_mask;
@@ -28,13 +29,13 @@ void main()
     // The mask is the share of the trails that survives each 1/60 s.
     float s = (mf >= 1.0 || fb_mask_exp <= 0.0) ? 1.0 : (mf <= 0.0 ? 0.0 : pow(mf, fb_mask_exp));
 
-    // Resample the previous buffer along the field; outside the camera frame nothing moves, and a
-    // read from outside the buffer is transparent rather than edge-clamped.
+    // Resample the previous buffer along the field; outside the placed camera frame nothing moves,
+    // and a read from outside the buffer is transparent rather than edge-clamped.
     vec2 p = Texcoord;
     if (step_amt != 0.0)
     {
-        vec2 u = (screen_to_cam * vec3(Texcoord, 1.0)).xy;
-        if (all(greaterThanEqual(u, vec2(0.0))) && all(lessThanEqual(u, vec2(1.0))))
+        vec2 u = (field_map * vec3(Texcoord, 1.0)).xy;
+        if (all(greaterThanEqual(u, field_bounds.xy)) && all(lessThanEqual(u, field_bounds.zw)))
             p = Texcoord - step_amt * (vel_to_screen * textureLod(field_tex, u, 0.0).rg);
     }
     bool inside = all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)));

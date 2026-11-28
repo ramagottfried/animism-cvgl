@@ -278,7 +278,8 @@ public:
 };
 
 // --- Definition for the "fill" shader ---
-// The layers, the contour and the filled hull: a solid colour, or a named tex placed by its space.
+// The layers, the contour and the filled hull: a solid colour, or a named tex read at the screen
+// position through its map.
 class FillShaderSpec : public ShaderSpec
 {
 public:
@@ -291,14 +292,15 @@ public:
       inline static constexpr const char *Tex = "fill_tex";
       inline static constexpr const char *Invert = "fill_invert";
       inline static constexpr const char *Channels = "fill_channels";
-      inline static constexpr const char *Space = "fill_space";
+      inline static constexpr const char *Map = "fill_map";
+      inline static constexpr const char *Bounds = "fill_bounds";
       inline static constexpr const char *Premultiplied = "fill_premultiplied";
       inline static constexpr const char *ScreenSize = "fill_screen_size";
       inline static constexpr const char *MaskTex = "mask_tex";
       inline static constexpr const char *MaskChannels = "mask_channels";
-      inline static constexpr const char *MaskSpace = "mask_space";
+      inline static constexpr const char *MaskMap = "mask_map";
+      inline static constexpr const char *MaskBounds = "mask_bounds";
       inline static constexpr const char *MaskInvert = "mask_invert";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
     };
   };
 
@@ -313,18 +315,19 @@ public:
     // Set by the scene, per pass: of the tex bound. -1 the solid colour, 0 nothing (draws
     // nothing), 1 mono, 2 mask (R value, G coverage), 3 colour.
     int channels{0};
-    int space{0}; // 0 camera (the mesh's texcoords), 1 screen; set by the scene
+    // The tex is read at fill_map * the screen position, inside fill_bounds (min.xy, max.xy);
+    // set by the scene.
+    glm::mat3 fill_map{1.0f};
+    glm::vec4 fill_bounds{0.0f, 0.0f, 1.0f, 1.0f};
     bool premultiplied{false};         // the colour tex holds premultiplied alpha; set by the scene
     glm::vec2 screen_size{1.0f, 1.0f}; // the bound framebuffer's size; set by the scene
-    bool full_window{
-        false}; // draw with an identity transform, covering the window; set by the scene
     // The layer mask, set by the scene per pass: -1 no mask (a fill always), 0 no data, 1 mono,
     // 2 mask, 3 colour; mask_texture is on unit 1 (0: nothing to read).
     int mask_channels{-1};
-    int mask_space{0};
+    glm::mat3 mask_map{1.0f};
+    glm::vec4 mask_bounds{0.0f, 0.0f, 1.0f, 1.0f};
     GLuint mask_texture{0};
     float mask_invert{0.0f}; // the mask as 1 - m (the parameter, layers only)
-    glm::mat3 screen_to_cam{1.0f};
   };
 
   const char *getName() const override
@@ -349,17 +352,15 @@ public:
       shader->setInt(tag::uniform::Tex, 0);
       shader->setFloat(tag::uniform::Invert, attrs->invert);
       shader->setInt(tag::uniform::Channels, attrs->channels);
-      shader->setInt(tag::uniform::Space, attrs->space);
+      shader->setMat3(tag::uniform::Map, attrs->fill_map);
+      shader->setVec4(tag::uniform::Bounds, attrs->fill_bounds);
       shader->setInt(tag::uniform::Premultiplied, attrs->premultiplied ? 1 : 0);
       shader->setVec2(tag::uniform::ScreenSize, attrs->screen_size);
       shader->setInt(tag::uniform::MaskTex, 1);
       shader->setInt(tag::uniform::MaskChannels, attrs->mask_channels);
-      shader->setInt(tag::uniform::MaskSpace, attrs->mask_space);
+      shader->setMat3(tag::uniform::MaskMap, attrs->mask_map);
+      shader->setVec4(tag::uniform::MaskBounds, attrs->mask_bounds);
       shader->setFloat(tag::uniform::MaskInvert, attrs->mask_invert);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
-      // The renderer set the transform before this; a screen-space tex covers the window instead.
-      if (attrs->full_window)
-        shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
       // Every sampler needs a complete texture, so a mask with nothing to read gets a stand-in.
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, attrs->mask_texture);
@@ -398,7 +399,8 @@ public:
       inline static constexpr const char *Pregain = "pregain";
       inline static constexpr const char *Field = "field_tex";
       inline static constexpr const char *Step = "step_amt";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *FieldMap = "field_map";
+      inline static constexpr const char *FieldBounds = "field_bounds";
       inline static constexpr const char *VelToScreen = "vel_to_screen";
       inline static constexpr const char *PregainMask = "pregain_mask";
       inline static constexpr const char *FbMask = "fb_mask";
@@ -421,7 +423,8 @@ public:
     float k = 1.0f;
     float step = 0.0f;        // amt * dt, or 0 when there is no fresh field
     float fb_mask_exp = 0.0f; // 60 * dt, or 0 when no time has passed
-    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    glm::mat3 field_map = glm::mat3(1.0f); // screen texcoords -> the field's (camera) texcoords
+    glm::vec4 field_bounds{0.0f, 0.0f, 1.0f, 1.0f}; // where the field is read
     glm::mat2 vel_to_screen = glm::mat2(1.0f);
   };
 
@@ -463,7 +466,8 @@ public:
       shader->setFloat(tag::uniform::Pregain, attrs->pregain);
       shader->setInt(tag::uniform::Field, 2);
       shader->setFloat(tag::uniform::Step, attrs->step);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setMat3(tag::uniform::FieldMap, attrs->field_map);
+      shader->setVec4(tag::uniform::FieldBounds, attrs->field_bounds);
       shader->setMat2(tag::uniform::VelToScreen, attrs->vel_to_screen);
       shader->setInt(tag::uniform::PregainMask, 3);
       shader->setInt(tag::uniform::FbMask, 4);
@@ -507,9 +511,9 @@ public:
     {
       inline static constexpr const char *In = "in_tex";
       inline static constexpr const char *InChannels = "in_channels";
-      inline static constexpr const char *InSpace = "in_space";
+      inline static constexpr const char *InMap = "in_map";
+      inline static constexpr const char *InBounds = "in_bounds";
       inline static constexpr const char *InPremultiplied = "in_premultiplied";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
       inline static constexpr const char *Luma = "luma";
       inline static constexpr const char *Tol = "tol";
       inline static constexpr const char *Fade = "fade";
@@ -525,9 +529,9 @@ public:
     float mix = 1.0f;  // 0 = value 1 everywhere
     // Written by the scene each pass, not parameters: the input tex as resolved.
     int in_channels = 3;      // 1 mono, 2 mask, 3 colour
-    int in_space = 1;         // 0 camera, 1 screen
     int in_premultiplied = 0; // colour only
-    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    glm::mat3 in_map{1.0f};   // screen texcoords -> the input's
+    glm::vec4 in_bounds{0.0f, 0.0f, 1.0f, 1.0f}; // where the input is read
   };
 
   const char *getName() const override
@@ -551,9 +555,9 @@ public:
       shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
       shader->setInt(tag::uniform::In, 0);
       shader->setInt(tag::uniform::InChannels, attrs->in_channels);
-      shader->setInt(tag::uniform::InSpace, attrs->in_space);
+      shader->setMat3(tag::uniform::InMap, attrs->in_map);
+      shader->setVec4(tag::uniform::InBounds, attrs->in_bounds);
       shader->setInt(tag::uniform::InPremultiplied, attrs->in_premultiplied);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
       shader->setFloat(tag::uniform::Luma, attrs->luma);
       shader->setFloat(tag::uniform::Tol, attrs->tol);
       shader->setFloat(tag::uniform::Fade, attrs->fade);
@@ -592,12 +596,14 @@ public:
       inline static constexpr const char *AChannels = "a_channels";
       inline static constexpr const char *BChannels = "b_channels";
       inline static constexpr const char *MaskChannels = "mask_channels";
-      inline static constexpr const char *ASpace = "a_space";
-      inline static constexpr const char *BSpace = "b_space";
-      inline static constexpr const char *MaskSpace = "mask_space";
+      inline static constexpr const char *AMap = "a_map";
+      inline static constexpr const char *BMap = "b_map";
+      inline static constexpr const char *MaskMap = "mask_map";
+      inline static constexpr const char *ABounds = "a_bounds";
+      inline static constexpr const char *BBounds = "b_bounds";
+      inline static constexpr const char *MaskBounds = "mask_bounds";
       inline static constexpr const char *APremultiplied = "a_premultiplied";
       inline static constexpr const char *BPremultiplied = "b_premultiplied";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
       inline static constexpr const char *Amount = "amount";
       inline static constexpr const char *MaskInvert = "mask_invert";
     };
@@ -610,9 +616,11 @@ public:
     // Written by the scene each pass, not parameters: the inputs as resolved.
     int a_channels = 0, b_channels = 0;           // 0 no data, 1 mono, 2 mask, 3 colour
     int mask_channels = -1;                       // -1 no mask, else as above
-    int a_space = 1, b_space = 1, mask_space = 1; // 0 camera, 1 screen
     int a_premultiplied = 0, b_premultiplied = 0; // colour only
-    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    // Screen texcoords -> each input's, and where each is read (min.xy, max.xy).
+    glm::mat3 a_map{1.0f}, b_map{1.0f}, mask_map{1.0f};
+    glm::vec4 a_bounds{0.0f, 0.0f, 1.0f, 1.0f}, b_bounds{0.0f, 0.0f, 1.0f, 1.0f},
+        mask_bounds{0.0f, 0.0f, 1.0f, 1.0f};
   };
 
   const char *getName() const override
@@ -640,12 +648,14 @@ public:
       shader->setInt(tag::uniform::AChannels, attrs->a_channels);
       shader->setInt(tag::uniform::BChannels, attrs->b_channels);
       shader->setInt(tag::uniform::MaskChannels, attrs->mask_channels);
-      shader->setInt(tag::uniform::ASpace, attrs->a_space);
-      shader->setInt(tag::uniform::BSpace, attrs->b_space);
-      shader->setInt(tag::uniform::MaskSpace, attrs->mask_space);
+      shader->setMat3(tag::uniform::AMap, attrs->a_map);
+      shader->setMat3(tag::uniform::BMap, attrs->b_map);
+      shader->setMat3(tag::uniform::MaskMap, attrs->mask_map);
+      shader->setVec4(tag::uniform::ABounds, attrs->a_bounds);
+      shader->setVec4(tag::uniform::BBounds, attrs->b_bounds);
+      shader->setVec4(tag::uniform::MaskBounds, attrs->mask_bounds);
       shader->setInt(tag::uniform::APremultiplied, attrs->a_premultiplied);
       shader->setInt(tag::uniform::BPremultiplied, attrs->b_premultiplied);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
       shader->setFloat(tag::uniform::Amount, attrs->amount);
       shader->setFloat(tag::uniform::MaskInvert, attrs->mask_invert);
     }
@@ -673,7 +683,8 @@ public:
     struct uniform
     {
       inline static constexpr const char *Tex = "tex";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *Map = "map";
+      inline static constexpr const char *Bounds = "bounds";
       inline static constexpr const char *Channels = "channels";
     };
   };
@@ -681,7 +692,8 @@ public:
   struct Attributes : public ShaderSpec::Attributes
   {
     // Written by the scene each pass, not parameters.
-    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    glm::mat3 map{1.0f};                      // screen texcoords -> the tex's
+    glm::vec4 bounds{0.0f, 0.0f, 1.0f, 1.0f}; // where the tex is read
     int channels = 1; // the tex's channel count: 1 or 3
   };
 
@@ -705,7 +717,8 @@ public:
     {
       shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
       shader->setInt(tag::uniform::Tex, 0);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setMat3(tag::uniform::Map, attrs->map);
+      shader->setVec4(tag::uniform::Bounds, attrs->bounds);
       shader->setInt(tag::uniform::Channels, attrs->channels);
     }
   }
@@ -727,7 +740,8 @@ public:
     struct uniform
     {
       inline static constexpr const char *Field = "field_tex";
-      inline static constexpr const char *ScreenToCam = "screen_to_cam";
+      inline static constexpr const char *FieldMap = "field_map";
+      inline static constexpr const char *FieldBounds = "field_bounds";
       inline static constexpr const char *Aspect = "aspect";
       inline static constexpr const char *Fresh = "fresh";
       inline static constexpr const char *Tol = "tol";
@@ -743,7 +757,8 @@ public:
     float fade = 0.1f; // speed range over which the value rises to 1; 0 = a hard edge
     float mix = 1.0f;  // 0 = value 1 everywhere
     // Written by the scene each pass, not parameters.
-    glm::mat3 screen_to_cam = glm::mat3(1.0f);
+    glm::mat3 field_map{1.0f};                      // screen texcoords -> the field's
+    glm::vec4 field_bounds{0.0f, 0.0f, 1.0f, 1.0f}; // where the field is read
     float aspect = 1.0f; // the field's width over its height
     float fresh = 0.0f;  // 1 when the field is current
   };
@@ -768,7 +783,8 @@ public:
     {
       shader->setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
       shader->setInt(tag::uniform::Field, 0);
-      shader->setMat3(tag::uniform::ScreenToCam, attrs->screen_to_cam);
+      shader->setMat3(tag::uniform::FieldMap, attrs->field_map);
+      shader->setVec4(tag::uniform::FieldBounds, attrs->field_bounds);
       shader->setFloat(tag::uniform::Aspect, attrs->aspect);
       shader->setFloat(tag::uniform::Fresh, attrs->fresh);
       shader->setFloat(tag::uniform::Tol, attrs->tol);

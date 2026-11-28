@@ -2,6 +2,7 @@
 #include "cvglHelperFunctions.hpp"
 #include <atomic>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -11,7 +12,17 @@ namespace
 // driving a cue tick. Two atomics, no lock, no Lua call on the write side.
 std::atomic<double> g_mouse_x{0.0};
 std::atomic<double> g_mouse_y{0.0};
+
+// The analysed camera's camera 0-1 -> screen 0-1 map: scale.xy, offset.xy.
+std::mutex g_camera_to_screen_lock;
+glm::vec4 g_camera_to_screen{1.0f, 1.0f, 0.0f, 0.0f};
 } // namespace
+
+void Utility_FFI::setCameraToScreen(const glm::vec4 &to_screen)
+{
+  std::lock_guard<std::mutex> lock(g_camera_to_screen_lock);
+  g_camera_to_screen = to_screen;
+}
 
 void Utility_FFI::setMousePosition(double x, double y)
 {
@@ -27,6 +38,7 @@ void Utility_FFI::init(lua_State *L)
   // Cursor position, polled rather than pushed -- see Utility_FFI.h.
   lua_register(L, "mouseX", lua_mouseX);
   lua_register(L, "mouseY", lua_mouseY);
+  lua_register(L, "cameraToScreen", lua_cameraToScreen);
 
   // Note name -> fractional MIDI number (cvgl::ntom, cvglHelperFunctions.hpp).
   lua_register(L, "ntom", lua_ntom);
@@ -42,6 +54,22 @@ int Utility_FFI::lua_mouseY(lua_State *L)
 {
   lua_pushnumber(L, g_mouse_y.load(std::memory_order_relaxed));
   return 1;
+}
+
+int Utility_FFI::lua_cameraToScreen(lua_State *L)
+{
+  glm::vec4 m;
+  {
+    std::lock_guard<std::mutex> lock(g_camera_to_screen_lock);
+    m = g_camera_to_screen;
+  }
+  // The point is as the analysis reports it, Y up (centroid_y is 1 - y / height); the placement
+  // maps camera 0-1 with Y down.
+  const double x = luaL_checknumber(L, 1);
+  const double y = 1.0 - luaL_checknumber(L, 2);
+  lua_pushnumber(L, x * m.x + m.z);
+  lua_pushnumber(L, y * m.y + m.w);
+  return 2;
 }
 
 int Utility_FFI::lua_ntom(lua_State *L)

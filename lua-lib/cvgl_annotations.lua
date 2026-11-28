@@ -15,7 +15,8 @@ function printc(color, ...) end
 ---Cursor X, normalized 0-1 across the **screen** the piece renders -- not the window.
 ---The window shows the screen fitted inside it with black bars, and the cursor in a
 ---bar reads below 0 or above 1 (not clamped), so a shape drawn at mouseX(), mouseY()
----sits under the cursor.
+---sits under the cursor: lua_shape and lua_bezier points are screen 0-1 too, whatever the
+---camera's placement.
 ---Polled, not pushed: read it from update() at whatever rate you want (every
 ---"frame", every "timer" tick, or inside a "key"/"midi" handler). Mouse *clicks*
 ---arrive as "mouse" events instead. The value holds at its last position while
@@ -27,6 +28,18 @@ function mouseX() end
 ---over a bar, like mouseX.
 ---@return number
 function mouseY() end
+
+---A position as the analysis reports it (0-1 over the analysed frame, Y UP: centroid_x/centroid_y,
+---center_x/center_y) to screen 0-1 (top-left origin, Y down, as mouseX/mouseY and lua_shape
+---points), through the placement of that camera (/video/<n>/fit and /video/<n>/area). Use it to
+---draw a lua_shape or lua_bezier at a CV position:
+---`local sx, sy = cameraToScreen(analysis:centroid_x(i), analysis:centroid_y(i))`.
+---Before a placement exists, and in lua_cli, it is as if the frame filled the screen: (x, 1 - y).
+---@param x number
+---@param y number
+---@return number sx
+---@return number sy
+function cameraToScreen(x, y) end
 
 -- ============================================================================
 -- MAP OSC (cvgl.MapOSC)

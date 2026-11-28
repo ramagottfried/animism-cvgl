@@ -82,7 +82,6 @@ private:
   // A cursor in window points -> 0-1 over the screen (past 0-1 in the bars), Y down, as both the
   // poll store and the click event report it.
   void normalizedCursor(double px, double py, double &nx, double &ny);
-  glm::mat4 pictureTransform() const;
 
   // Registers key/mouse callbacks on the window. Called from whichever branch of
   // init() ends up creating it.
@@ -190,7 +189,6 @@ private:
   bool m_draw_frame = true;
   bool m_draw_black = false;
   glm::ivec2 m_screen_size{1280, 720}; // the screen's pixels, decided at boot
-  glm::ivec2 m_picture_size{0, 0};     // the analysed frame's size; main thread
   bool m_contour_analysis = true;
   bool m_geometry_is_stale = true;                         // Geometry from a deselected processor
   std::chrono::system_clock::time_point m_last_tex_time{}; // of the CV tex set last uploaded

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <glm/glm.hpp>
 #include <lua.hpp>
 
 class Utility_FFI
@@ -20,9 +21,19 @@ public:
    */
   static void setMousePosition(double x, double y);
 
+  /**
+   * The analysed camera's placement for Lua's cameraToScreen(x, y): camera 0-1 -> screen 0-1,
+   * both top-left origin, as (scale.xy, offset.xy). cameraToScreen takes its point as the analysis
+   * reports it (Y up) and flips Y before applying this. Written by the render loop after each
+   * render; a cue tick may run on another thread, so the four floats are read and written under a
+   * mutex. The identity until something is published.
+   */
+  static void setCameraToScreen(const glm::vec4 &to_screen);
+
 private:
   static int lua_printc(lua_State *L);
   static int lua_mouseX(lua_State *L);
   static int lua_mouseY(lua_State *L);
+  static int lua_cameraToScreen(lua_State *L);
   static int lua_ntom(lua_State *L);
 };
