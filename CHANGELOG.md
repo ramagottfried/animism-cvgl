@@ -6,6 +6,15 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 (d) — Cmd+F is the window's own macOS fullscreen
+
+- **`Cmd+F` / `Cmd+W` enter and leave macOS's own fullscreen**, the same as the window's green
+  button: on the monitor the window is on, at the display's own resolution, and macOS restores the
+  window on leaving. It used to switch the display's mode (on a Retina laptop to 1920x1200 at 1x,
+  shrinking the inspector), because GLFW lists no Retina modes to ask for the current one.
+- `Cmd+F` no longer steps to the next monitor: move the window to a monitor first, then press it.
+- Other platforms keep GLFW's monitor fullscreen. `libcvgl` links `objc` on macOS.
+
 ## 2026-11-28 (c) — The screen: a fixed output size of its own
 
 **Breaking for a cue that reads `/mouse/px`, `/mouse/py` or relies on `mouseX()`/`mouseY()` being

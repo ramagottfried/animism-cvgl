@@ -2,6 +2,12 @@
 #include "cvglContext.hpp"
 #include "ScreenFit.hpp"
 
+#if defined(__APPLE__)
+#define GLFW_EXPOSE_NATIVE_COCOA
+#include <GLFW/glfw3native.h>
+#include <objc/message.h>
+#endif
+
 using namespace std;
 
 cvglContext::cvglContext()
@@ -138,3 +144,77 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
     cout << "initializing gl with size " << width << " " << height << " " << m_window << endl;
     return true;
 }
+
+#if defined(__APPLE__)
+namespace
+{
+// NSWindowStyleMaskFullScreen: set while the window is in (or entering) its own fullscreen.
+constexpr unsigned long kStyleMaskFullScreen = 1UL << 14;
+
+bool inNativeFullScreen(GLFWwindow *window)
+{
+    id ns = glfwGetCocoaWindow(window);
+    const unsigned long mask =
+        ((unsigned long (*)(id, SEL))objc_msgSend)(ns, sel_registerName("styleMask"));
+    return (mask & kStyleMaskFullScreen) != 0;
+}
+
+void toggleNativeFullScreen(GLFWwindow *window)
+{
+    id ns = glfwGetCocoaWindow(window);
+    ((void (*)(id, SEL, id))objc_msgSend)(ns, sel_registerName("toggleFullScreen:"), nullptr);
+}
+} // namespace
+
+void cvglContext::enterFullScreen()
+{
+    if (!inNativeFullScreen(m_window))
+        toggleNativeFullScreen(m_window);
+}
+
+void cvglContext::exitFullScreen()
+{
+    if (inNativeFullScreen(m_window))
+        toggleNativeFullScreen(m_window);
+}
+
+#else
+
+void cvglContext::enterFullScreen()
+{
+    GLFWmonitor *current_monitor = glfwGetWindowMonitor(m_window);
+    if (current_monitor == NULL)
+    {
+        int count = 0;
+        GLFWmonitor **all = glfwGetMonitors(&count);
+        monitors.assign(all, all + count);
+        glfwGetWindowPos(m_window, &win_xpos, &win_ypos);
+        glfwGetWindowSize(m_window, &win_w, &win_h);
+    }
+    else
+    {
+        for (int i = 0; i < (int)monitors.size(); i++)
+            if (current_monitor == monitors[i])
+            {
+                current_monitor_index = i;
+                break;
+            }
+    }
+    if (monitors.empty())
+        return;
+    current_monitor_index = (current_monitor_index + 1) % (int)monitors.size();
+    const GLFWvidmode *mode = glfwGetVideoMode(monitors[current_monitor_index]);
+    glfwSetWindowMonitor(m_window, monitors[current_monitor_index], 0, 0, mode->width,
+                         mode->height, mode->refreshRate);
+}
+
+void cvglContext::exitFullScreen()
+{
+    if (glfwGetWindowMonitor(m_window) != NULL)
+    {
+        glfwSetWindowMonitor(m_window, NULL, win_xpos, win_ypos, win_w, win_h, 0);
+        current_monitor_index = -1;
+    }
+}
+
+#endif

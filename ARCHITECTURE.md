@@ -558,7 +558,7 @@ so a cue never sees a release with no matching press — and it has to work this
 actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
 window-level shortcuts are claimed the same way, and are all `Cmd` chords so the bare letters stay
 available as show triggers: `Cmd+C` (capture frame), `Cmd+A` (inspector), `Cmd+F` / `Cmd+W`
-(fullscreen), `Cmd+P` (print settings: console, clipboard and the run's settings log), `Cmd+Q`
+(enter / leave fullscreen: on macOS the window's own, as its green button, on the monitor it is on), `Cmd+P` (print settings: console, clipboard and the run's settings log), `Cmd+Q`
 (quit, through the macOS menu rather than the key callback: `Cmd+Esc` never reaches the key
 callback on macOS, so it cannot be a shortcut). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue. (Ctrl-C in the
 terminal quits by the same path — see §2a — but is a signal, not a key event, so no cue sees it.)

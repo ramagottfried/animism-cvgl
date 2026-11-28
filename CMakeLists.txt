@@ -157,7 +157,7 @@ target_link_libraries(libcvgl PUBLIC
 
 
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
-    target_link_libraries(libcvgl PRIVATE ${FoundationLib})
+    target_link_libraries(libcvgl PRIVATE ${FoundationLib} objc) # objc: the window's own fullscreen
 endif()
 
 # --- Handle Conditional Blackmagic SDK Dependency ---

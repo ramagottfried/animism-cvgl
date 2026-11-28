@@ -150,69 +150,25 @@ public:
     return m_window;
   }
 
-  void enterFullScreen()
-  {
-    GLFWmonitor *current_monitor = glfwGetWindowMonitor(m_window);
-
-    // null if not currently full screen
-    if (current_monitor == NULL)
-    {
-      initMonitors();
-      glfwGetWindowPos(m_window, &win_xpos, &win_ypos);
-      glfwGetWindowSize(m_window, &win_w, &win_h);
-    }
-    else
-    {
-      for (int i = 0; i < monitors.size(); i++)
-      {
-        if (current_monitor == monitors[i])
-        {
-          current_monitor_index = i;
-          break;
-        }
-      }
-    }
-
-    current_monitor_index = (current_monitor_index + 1) % monitors.size();
-
-    const GLFWvidmode *mode = glfwGetVideoMode(monitors[current_monitor_index]);
-
-    glfwSetWindowMonitor(m_window, monitors[current_monitor_index], 0, 0, mode->width, mode->height,
-                         mode->refreshRate);
-  }
-
-  void exitFullScreen()
-  {
-    // if currently full screen
-    if (glfwGetWindowMonitor(m_window) != NULL)
-    {
-      glfwSetWindowMonitor(m_window, NULL, win_xpos, win_ypos, win_w, win_h, 0);
-      current_monitor_index = -1;
-    }
-  }
-
-  void initMonitors()
-  {
-    int count = 0;
-    GLFWmonitor **monitorPtrs = glfwGetMonitors(&count);
-    for (int i = 0; i < count; i++)
-      monitors.emplace_back(monitorPtrs[i]);
-  }
+  // Cmd+F / Cmd+W. On macOS the window's own fullscreen, the green button's: it fills the monitor
+  // the window is on, keeps the display's resolution, and macOS restores the window on leaving it.
+  // Elsewhere GLFW's monitor fullscreen, each enter moving to the next monitor.
+  void enterFullScreen();
+  void exitFullScreen();
 
 private:
   GLFWwindow *m_window = nullptr;
 
-  std::vector<GLFWmonitor *> monitors;
-  int current_monitor_index = -1;
 
   GLuint m_shaderProgram = 0;
   GLuint m_vertexShader = 0;
   GLuint m_fragmentShader = 0;
 
-  int win_xpos = 0;
-  int win_ypos = 0;
-  int win_w = 0;
-  int win_h = 0;
+#if !defined(__APPLE__)
+  std::vector<GLFWmonitor *> monitors;
+  int current_monitor_index = -1;
+  int win_xpos = 0, win_ypos = 0, win_w = 0, win_h = 0; // the window, to restore on leaving
+#endif
 
   bool m_should_close = false;
 

@@ -26,7 +26,9 @@ first camera. Both features hit that first, so it is fixed first.
   idea was one window stretched across monitors; one view per monitor is the sturdier form of it
   (on macOS a window spans displays only with "Displays have separate Spaces" off, and one window
   syncs to one display's refresh). S1's split of screen and window is what makes views possible;
-  S1 itself keeps one window.
+  S1 itself keeps one window. Fullscreen is the window's own macOS fullscreen on the monitor it is on
+  (Cmd+F, as the green button); placing windows on monitors by hand is the first step for views
+  (2026-11-28).
 
 ## What exists (read 2026-11-28, at 4e33247)
 
@@ -337,6 +339,12 @@ Built to the spec above with no departures. `lua_core`, `lua_cli` and `cvgl_test
   `init`'s GPU-limit check gives the real message.
 - `setupWindow` skips the cap when there is no primary monitor (`glfwGetMonitorWorkarea` on a null
   monitor is undefined).
-- Not yet checked by hand: the app in a real window on Retina, a fullscreen toggle and Cmd+W restore,
-  the cap on a small display, mouse values in the bars, the inspector's object labels, and a camera
-  of another aspect through `/video/source`.
+- Checked by hand (2026-11-28, built-in Retina display): the window capped to 1512x850 (work area
+  1512x949); Cmd+W restores the window's size; the loop keeps running while minimized.
+- Found in the check, older than S1: Cmd+F's `glfwSetWindowMonitor` switched the built-in display to
+  1920x1200 at 1x, shrinking ImGui. GLFW lists no 2x modes for it (smallest 1920x1200; the current
+  1512x982 is not listed, measured), so it cannot ask for the current mode. The green button kept the
+  size. Cmd+F / Cmd+W now toggle the window's own macOS fullscreen (`toggleFullScreen:` through the
+  Objective-C runtime from C++); other platforms keep GLFW's monitor fullscreen.
+- Not yet checked by hand: mouse values in the bars, the inspector's object labels, and a camera of
+  another aspect through `/video/source`.
