@@ -1,7 +1,7 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
-Status: **design draft, in discussion** (2026-11-23). G1 landed 2026-11-23; G2-mask specced
-2026-11-24, not built; the rest is design. Replaces stage 2 (flow smear) of
+Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
+G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Not started: C2, C3, W. Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 ## Goal
@@ -349,6 +349,9 @@ Each step is usable on its own.
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
 - **W.** Wiring from Lua, alongside G3 and C3.
+- **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
+  ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
+  Its own doc: `docs/output-plan.md`.
 
 Later: a separate rate per stage; several cameras as stage sources (today only the `/use/camera`
 camera reaches `submitFrame`: `processFrame` drops every other camera's frame; corrected
