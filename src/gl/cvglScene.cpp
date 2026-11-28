@@ -1,5 +1,6 @@
 #include "cvglScene.hpp"
 #include "ParameterHelpers.hpp"
+#include "ScreenFit.hpp"
 #include "StandardShaderSpecs.hpp"
 #include "cvglContourGeometryExtractor.h"
 #include "cvglLineObject.h"
@@ -50,8 +51,30 @@ void printShaderLog(const cvglShader &shader)
 }
 } // namespace
 
-bool cvglScene::init(const std::vector<std::string> &shader_paths)
+bool cvglScene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen_size)
 {
+  GLint max_texture = 0, max_renderbuffer = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+  glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer);
+  const int limit = std::min(max_texture, max_renderbuffer);
+  if (screen_size.x < 1 || screen_size.y < 1 || screen_size.x > limit || screen_size.y > limit)
+  {
+    std::cerr << "FATAL: screen.size " << screen_size.x << "x" << screen_size.y
+              << " exceeds this GPU's maximum " << limit << std::endl;
+    return false;
+  }
+  try
+  {
+    m_screen = std::make_unique<cvglScreen>(screen_size.x, screen_size.y);
+  }
+  catch (const std::exception &e)
+  {
+    std::cerr << "FATAL: screen " << screen_size.x << "x" << screen_size.y << ": " << e.what()
+              << std::endl;
+    return false;
+  }
+  m_screen_size = screen_size;
+
   m_shader_paths = shader_paths;
   m_resolved.clear();
   // 1. Define all the shader blueprints for the application.
@@ -204,15 +227,13 @@ void cvglScene::uploadAllStatic()
   }
 }
 
-void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
-                       glm::ivec2 screen_size, float dt)
+void cvglScene::render(const glm::mat4 &transform, float dt)
 {
   applyShaderChanges();
   if (m_draw_order_dirty)
   {
     sortDrawables();
   }
-  RenderContext context = {aspectRatio, windowHeight};
   m_scene_time += dt;
 
   const Names nm = names();
@@ -246,6 +267,13 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     m_vel_to_screen = L * glm::mat2(1, 0, 0, -1);
   }
 
+  RenderContext context;
+  context.screenAspect = float(m_screen_size.x) / float(m_screen_size.y);
+  context.screenHeight = m_screen_size.y;
+  context.pictureAspect = glm::length(L[1]) < 1e-9f
+                              ? context.screenAspect
+                              : context.screenAspect * glm::length(L[0]) / glm::length(L[1]);
+
   // The drawables whose into holds position, in draw order.
   auto drawInto = [&](int position)
   {
@@ -260,86 +288,60 @@ void cvglScene::render(const glm::mat4 &transform, float aspectRatio, int window
     m_renderer->draw(m_pass_list, m_shader_specs, transform, context);
   };
 
-  const bool sized = screen_size.x > 0 && screen_size.y > 0;
-  if (!sized)
-  {
-    // Nothing to render into (no window, or minimized): the targets and the loop are kept as they
-    // are, and the screen's drawables draw into whatever is bound.
-    forgetFlow();
-  }
+  syncTargets(P);
+
+  // Flow: a camera frame that arrived since the last render gives a new field.
+  if (P.flow)
+    runFlowPass();
   else
+    forgetFlow();
+  const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
+
+  // The sources, then each entry that runs, in /chain order.
+  for (size_t i = 0; i < m_masks.size(); ++i)
+    if (P.sources[i])
+      runMaskPass(m_masks[i], nm, P, -1, fresh);
+  for (int position = 0; position < P.screen(); ++position)
   {
-    if (screen_size != m_screen_size)
+    if (!P.runs[position])
+      continue;
+    const ChainEntry &entry = P.chain[position];
+    switch (entry.kind)
     {
-      for (auto &[name, target] : m_targets)
-      {
-        target.fb = std::make_unique<cvglFramebuffer>(screen_size.x, screen_size.y, GL_RGBA16F);
-        target.fb->clear();
-      }
-      for (auto &buffer : m_loop)
-        if (buffer)
-        {
-          buffer = std::make_unique<cvglFramebuffer>(screen_size.x, screen_size.y, GL_RGBA32F);
-          buffer->clear();
-        }
-      m_field_valid = false; // an old field must not move the new trails
-    }
-    m_screen_size = screen_size;
-    syncTargets(P);
-
-    // Flow: a camera frame that arrived since the last render gives a new field.
-    if (P.flow)
-      runFlowPass();
-    else
-      forgetFlow();
-    const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
-
-    // The sources, then each entry that runs, in /chain order.
-    for (size_t i = 0; i < m_masks.size(); ++i)
-      if (P.sources[i])
-        runMaskPass(m_masks[i], nm, P, -1, fresh);
-    for (int position = 0; position < P.screen(); ++position)
+    case EntryKind::Target:
     {
-      if (!P.runs[position])
-        continue;
-      const ChainEntry &entry = P.chain[position];
-      switch (entry.kind)
-      {
-      case EntryKind::Target:
-      {
-        Target &target = m_targets.at(entry.name);
-        target.fb->clear();
-        target.made = true;
-        resolveConsumers(nm, P, position);
-        drawInto(position);
-        break;
-      }
-      case EntryKind::Lumakey:
-      case EntryKind::MaskCombine:
-        runMaskPass(*findMask(entry.name), nm, P, position, fresh);
-        break;
-      case EntryKind::Feedback:
-        runLoopPass(nm, P, position, dt, fresh);
-        break;
-      case EntryKind::Mix:
-        runMixPass(nm, P, position);
-        break;
-      case EntryKind::User:
-        runUserPass(m_ops[entry.op], nm, P, position, dt);
-        break;
-      }
+      Target &target = m_targets.at(entry.name);
+      target.fb->clear();
+      target.made = true;
+      resolveConsumers(nm, P, position);
+      drawInto(position);
+      break;
     }
-
-    // The default framebuffer, with the blend and viewport the rest of the app draws with. A pass
-    // above may have bound another, whether or not an entry ran.
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glViewport(0, 0, screen_size.x, screen_size.y);
+    case EntryKind::Lumakey:
+    case EntryKind::MaskCombine:
+      runMaskPass(*findMask(entry.name), nm, P, position, fresh);
+      break;
+    case EntryKind::Feedback:
+      runLoopPass(nm, P, position, dt, fresh);
+      break;
+    case EntryKind::Mix:
+      runMixPass(nm, P, position);
+      break;
+    case EntryKind::User:
+      runUserPass(m_ops[entry.op], nm, P, position, dt);
+      break;
+    }
   }
 
+  // The screen, with the blend the rest of the app draws with. A pass above may have bound
+  // another framebuffer, whether or not an entry ran.
+  m_screen->bind();
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  m_screen->clear();
   resolveConsumers(nm, P, P.screen());
   drawInto(P.screen());
+  m_screen->resolve();
   ++m_frame_index;
 }
 
@@ -349,8 +351,19 @@ void cvglScene::warnOnce(const std::string &key, const std::string &message)
     std::cerr << "\033[1;33m[cvglScene] " << message << "\033[0m" << std::endl;
 }
 
+void cvglScene::present(glm::ivec2 window_pixels)
+{
+  if (window_pixels.x <= 0 || window_pixels.y <= 0)
+    return;
+  const glm::vec4 r = fitRect(glm::vec2(m_screen_size), glm::vec2(window_pixels));
+  m_screen->blitTo(glm::ivec4(glm::round(r)));
+  glViewport(0, 0, window_pixels.x, window_pixels.y);
+}
+
 GLuint cvglScene::getTexture(const std::string &name) const
 {
+  if (name == "screen")
+    return m_screen ? m_screen->texture() : 0;
   if (name == "feedback")
     return m_loop_made && m_loop[m_loop_n] ? m_loop[m_loop_n]->getTexID() : 0;
   if (name == MixShaderSpec::tag::Name)
@@ -860,7 +873,7 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
 void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
 {
   const int w = m_screen_size.x, h = m_screen_size.y;
-  if (!m_mix || m_mix->getWidth() != w || m_mix->getHeight() != h)
+  if (!m_mix)
     m_mix = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
 
   auto *attrs = static_cast<MixShaderSpec::Attributes *>(m_mix_attrs.get());
@@ -915,7 +928,7 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
   if (!op.program || !op.desc)
     return;
   const int w = m_screen_size.x, h = m_screen_size.y;
-  if (!op.target || op.target->getWidth() != w || op.target->getHeight() != h)
+  if (!op.target)
     op.target = std::make_unique<cvglFramebuffer>(w, h, GL_RGBA16F);
 
   constexpr int kUnits = 8;
@@ -1029,7 +1042,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
 {
   mask.made = true; // also when it only clears to no data
   const int w = m_screen_size.x, h = m_screen_size.y;
-  if (!mask.target || mask.target->getWidth() != w || mask.target->getHeight() != h)
+  if (!mask.target)
     mask.target = std::make_unique<cvglFramebuffer>(w, h, GL_RG8);
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;

@@ -23,10 +23,12 @@
 
 // #include "opencv2/core/utility.hpp"
 
+// What the shader specs need to know about the screen they draw into.
 struct RenderContext
 {
-  float aspectRatio;
-  int windowHeight;
+  float screenAspect = 1;  // the screen's width / height
+  int screenHeight = 0;    // the screen's height in pixels
+  float pictureAspect = 1; // the camera picture's aspect as placed in the screen
 };
 
 class cvglContext
@@ -34,11 +36,9 @@ class cvglContext
 public:
   cvglContext();
   ~cvglContext();
-  void resize_callback(int w, int h);
 
   // False when the window or GLAD cannot be created. visible = false opens a hidden window.
   bool setupWindow(int width, int height, std::string name = "cvgl", bool visible = true);
-  void flip(bool x, bool y);
 
   void set_time_uniform(float t);
   /*
@@ -68,47 +68,9 @@ public:
     glClearColor(r, g, b, a);
   }
 
-  /*
-  inline void resetTransform()
-  {
-      glUniformMatrix4fv(m_transformAttrib, 1, GL_FALSE, &m_transform_matrix[0][0]);
-      m_update_transform_matrix = false;
-  }
-  */
-
-  inline glm::mat4 getTransform()
-  {
-    return m_transform_matrix;
-  }
-
-  inline float getScaleX()
-  {
-    return m_x_scale;
-  }
-
-  inline float getScaleY()
-  {
-    return m_y_scale;
-  }
-
   inline void clear()
   {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    if (m_update_transform_matrix)
-    {
-      //  resetTransform();
-    }
-  }
-
-  inline void updateViewport(bool force = false)
-  {
-    if (m_update_viewport || force)
-    {
-      int _vpSize[2] = {0, 0};
-      glfwGetFramebufferSize(m_window, &_vpSize[0], &_vpSize[1]);
-      glViewport(0, 0, _vpSize[0], _vpSize[1]);
-      m_update_viewport = false;
-    }
   }
 
   inline void drawAndPoll()
@@ -158,13 +120,6 @@ public:
     return m_should_close;
   }
 
-  inline double getAspectRatio()
-  {
-    return m_aspectRatio;
-  }
-
-  RenderContext getRenderContext() const;
-
   void bindDefaultFramebuffer()
   {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -204,7 +159,7 @@ public:
     {
       initMonitors();
       glfwGetWindowPos(m_window, &win_xpos, &win_ypos);
-      // log position for exiting, size is already cached
+      glfwGetWindowSize(m_window, &win_w, &win_h);
     }
     else
     {
@@ -231,7 +186,7 @@ public:
     // if currently full screen
     if (glfwGetWindowMonitor(m_window) != NULL)
     {
-      glfwSetWindowMonitor(m_window, NULL, win_xpos, win_ypos, m_wind_w, m_wind_h, 0);
+      glfwSetWindowMonitor(m_window, NULL, win_xpos, win_ypos, win_w, win_h, 0);
       current_monitor_index = -1;
     }
   }
@@ -244,11 +199,6 @@ public:
       monitors.emplace_back(monitorPtrs[i]);
   }
 
-  inline size_t getWindowHeight() const
-  {
-    return m_wind_h;
-  }
-
 private:
   GLFWwindow *m_window = nullptr;
 
@@ -259,23 +209,12 @@ private:
   GLuint m_vertexShader = 0;
   GLuint m_fragmentShader = 0;
 
-  size_t m_wind_h, m_wind_w;
   int win_xpos = 0;
   int win_ypos = 0;
-
-  double m_aspectRatio = 1.0;
-  float m_x_scale = 1;
-  float m_y_scale = 1;
-
-  GLint m_transformAttrib = 0;
-  glm::mat4 m_transform_matrix =
-      glm::scale(glm::mat4(1.0f), glm::vec3(m_x_scale, m_y_scale, 1.0f)); // glm::mat4(1.0f);
+  int win_w = 0;
+  int win_h = 0;
 
   bool m_should_close = false;
-
-  bool m_update_transform_matrix = false;
-
-  bool m_update_viewport = true;
 
   double time = glfwGetTime();
   double prevtime = time;

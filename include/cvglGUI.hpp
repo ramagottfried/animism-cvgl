@@ -12,6 +12,7 @@
 
 #include "AppConfig.hpp"
 #include <imgui.h> // Required for ImVec2
+#include <glm/glm.hpp>
 
 // Forward declarations
 struct GLFWwindow;
@@ -87,6 +88,10 @@ public:
 
     void setMirrorX(bool mirror) { m_mirror_x = mirror; }
 
+    // Camera texcoords (top-left origin) -> window points, where the camera picture sits in the
+    // window; the object labels use it. Main thread only.
+    void setCameraToWindow(const glm::mat3& m) { m_camera_to_window = m; }
+
 private:
     void mirrorQueuedMouse();
     bool m_mirror_applied = false;         // m_mirror_x as the previous frame's input saw it
@@ -105,6 +110,8 @@ private:
     void drawRawOscTable(MapOSC& bundle);
     void drawLivePlots();
     void drawOscLog();
+
+    glm::mat3 m_camera_to_window{1.0f};
 
     bool m_initialized = false;
     GLFWwindow* m_window = nullptr;

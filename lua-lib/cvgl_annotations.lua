@@ -12,8 +12,10 @@
 ---@param ... any Values to print
 function printc(color, ...) end
 
----Cursor X, normalized 0-1 across the **window** -- not the screen. If the window
----covers half the display, the other half is off its edge and reads 0 or 1.
+---Cursor X, normalized 0-1 across the **screen** the piece renders -- not the window.
+---The window shows the screen fitted inside it with black bars, and the cursor in a
+---bar reads below 0 or above 1 (not clamped), so a shape drawn at mouseX(), mouseY()
+---sits under the cursor.
 ---Polled, not pushed: read it from update() at whatever rate you want (every
 ---"frame", every "timer" tick, or inside a "key"/"midi" handler). Mouse *clicks*
 ---arrive as "mouse" events instead. The value holds at its last position while
@@ -21,7 +23,8 @@ function printc(color, ...) end
 ---@return number
 function mouseX() end
 
----Cursor Y, normalized 0-1 down the window (0 = top, as GLFW reports it).
+---Cursor Y, normalized 0-1 down the screen (0 = top, as GLFW reports it); past 0-1
+---over a bar, like mouseX.
 ---@return number
 function mouseY() end
 

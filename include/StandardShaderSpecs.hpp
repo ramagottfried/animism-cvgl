@@ -140,7 +140,7 @@ public:
       glm::vec4 vignette_params = attrs->vignette_xyr_aspect;
       // Inject aspect ratio only if user hasn't set it (default 1.0 or 0.0)
       if (vignette_params.w <= 1.0f) {
-           vignette_params.w = context.aspectRatio; 
+        vignette_params.w = context.pictureAspect;
       }
       shader->setVec4(tag::uniform::VignetteXYR, vignette_params);
 
@@ -261,9 +261,9 @@ public:
 
       shader->setVec4(tag::uniform::Color, attrs->color);
 
-      float normalized_thickness = attrs->width / ((float)context.windowHeight / 2.0f);
+      float normalized_thickness = attrs->width / ((float)context.screenHeight / 2.0f);
       shader->setFloat(tag::uniform::LineWidth, normalized_thickness);
-      shader->setFloat(tag::uniform::AspectRatio, context.aspectRatio);
+      shader->setFloat(tag::uniform::AspectRatio, context.screenAspect);
     }
   }
 

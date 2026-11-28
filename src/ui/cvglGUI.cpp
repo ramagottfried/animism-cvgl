@@ -584,8 +584,6 @@ void cvglGUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_i
         
         if (xVal && yVal && xVal->size() == current_ids.size() && yVal->size() == current_ids.size()) {
             ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-            ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-            
             for(size_t i = 0; i < current_ids.size(); ++i) {
                  float x = (*xVal)[i].getFloat();
                  float y = 1.0f - (*yVal)[i].getFloat();
@@ -595,8 +593,9 @@ void cvglGUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_i
                  // But if X/Y are not normalized, this will be wrong. 
                  // Given getPlotRange assumes 0-1 for center/x, we assume normalized.
                  
-                 float screenX = x * displaySize.x;
-                 float screenY = y * displaySize.y;
+                 const glm::vec3 w = m_camera_to_window * glm::vec3(x, y, 1.0f);
+                 float screenX = w.x;
+                 float screenY = w.y;
                  
                  int id = current_ids[i];
                  if (m_use_lua_indices) id += 1; // Lua 1-based indexing

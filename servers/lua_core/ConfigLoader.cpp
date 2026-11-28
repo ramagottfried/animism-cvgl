@@ -2,10 +2,42 @@
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
+#include <limits>
 #include <map>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
+
+// The screen section: {"size": [width, height]}, two positive integers. Prints a FATAL line
+// naming the value and returns false on anything else.
+bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
+    if (!screen.is_object()) {
+        std::cerr << "FATAL: \"screen\" must be an object" << std::endl;
+        return false;
+    }
+    for (const auto& [key, value] : screen.items()) {
+        if (key != "size") {
+            std::cerr << "FATAL: screen." << key << " is not a known key (only \"size\")"
+                      << std::endl;
+            return false;
+        }
+    }
+    if (!screen.contains("size")) return true;
+
+    const json& size = screen["size"];
+    auto positiveInt = [](const json& v) {
+        return v.is_number_integer() && v.get<long long>() > 0 &&
+               v.get<long long>() <= std::numeric_limits<int>::max();
+    };
+    if (!size.is_array() || size.size() != 2 || !positiveInt(size[0]) || !positiveInt(size[1])) {
+        std::cerr << "FATAL: screen.size must be [width, height], two positive integers; got "
+                  << size.dump() << std::endl;
+        return false;
+    }
+    out.screen_width = size[0].get<int>();
+    out.screen_height = size[1].get<int>();
+    return true;
+}
 
 // The osc section. Prints a FATAL line naming the fix and returns false on anything wrong:
 // the app must not run with routing different from what the file says.
@@ -137,6 +169,11 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
             std::cerr << "FATAL: bad \"osc\" section in " << configPath << ": " << e.what() << std::endl;
             return false;
         }
+    }
+
+    // Screen
+    if (config.contains("screen")) {
+        if (!parseScreen(config["screen"], outConfig)) return false;
     }
 
     // Lua

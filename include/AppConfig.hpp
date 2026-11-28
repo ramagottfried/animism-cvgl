@@ -8,6 +8,9 @@
 // Shared Application Configuration Structure
 // Used by both the Core Library components (like GUI) and the Application layer (ConfigLoader)
 struct AppConfig {
+    // The screen's size in pixels from "screen.size"; 0, 0 when the key is absent.
+    int screen_width = 0, screen_height = 0;
+
     // OSC Settings
     int osc_receive_port = 8888;
 

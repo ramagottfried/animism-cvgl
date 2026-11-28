@@ -3051,6 +3051,8 @@ From the design audit before building, against `cvglScene.cpp` as of 2f2f212.
   (`ready()` false: a plain frame, flow forgotten), with the targets, the pair and `m_screen_size`
   kept, and a restore at another size remakes them. The matrices move before the size check. Not
   taken: running the passes at the old size while minimised (the loop keeps advancing unseen).
+  Reversed by `docs/output-plan.md` S1 (item 8): the screen has a fixed size of its own, so the
+  passes run, and the loop advances, while the window is minimised.
 - **F. A camera-space layer mask while not `mapped` is no data**, so the layer hides, as `lumakey`
   and the CV masks treat camera space then. Not taken: no mask (alpha untouched), which C's "no
   data hides" contradicts.

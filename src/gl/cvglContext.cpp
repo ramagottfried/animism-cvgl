@@ -1,47 +1,8 @@
 
 #include "cvglContext.hpp"
-#include "cvglCallbacks.hpp"
+#include "ScreenFit.hpp"
 
 using namespace std;
-
-void cvglContext::resize_callback(int w, int h)
-{
-    std::cout << "resize " << w << " " << h << std::endl;
-
-    m_update_viewport = true;
-
-    //if( m_transformAttrib )
-    {
-        double aspect = (double)w / (double)h;
-        double adjust = aspect /  m_aspectRatio ;
-        
-        std::cout << "new aspect " << aspect << " src aspect " << m_aspectRatio << " adjust Y " << adjust << std::endl;
-        
-        m_transform_matrix = glm::scale( glm::mat4(1.0f), glm::vec3(m_x_scale, m_y_scale * adjust, 1.0f) );
-
-      //  glUniformMatrix4fv(m_transformAttrib, 1, GL_FALSE, &m_transform_matrix[0][0]);
-        
-    }
-
-    m_wind_h = h;
-    m_wind_w = w;
-
-}
-
-void cvglContext::flip( bool x, bool y)
-{
-//    if( m_transformAttrib )
-    {
-        m_x_scale = x ? -1 : 1;
-        m_y_scale = y ? -1 : 1;
-        
-        m_transform_matrix = glm::scale( m_transform_matrix, glm::vec3(m_x_scale, m_y_scale, 1.0f) );
-        
-        m_update_transform_matrix = true;
-        
-    }
-    
-}
 
 cvglContext::cvglContext()
 {
@@ -76,12 +37,8 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
 {
     cout << "setting up window " << name << " " << width <<  " " << height << endl;
     
-    m_wind_h = height;
-    m_wind_w = width;
-    m_aspectRatio = (double)width / (double)height;
-    
     glfwWindowHint(GLFW_VISIBLE, visible ? GLFW_TRUE : GLFW_FALSE);
-    glfwWindowHint(GLFW_SAMPLES, 4);
+    glfwWindowHint(GLFW_SAMPLES, 0);
 
     // --- FIX: Request an 8-bit alpha channel for the framebuffer ---
     // This is crucial for transparency to work. Without it, the window's
@@ -119,6 +76,21 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
 #endif
 
 
+    // A size larger than the primary monitor's work area shrinks to fit it, keeping the aspect.
+    {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        if (GLFWmonitor *primary = glfwGetPrimaryMonitor())
+            glfwGetMonitorWorkarea(primary, &wx, &wy, &ww, &wh);
+        if (ww > 0 && wh > 0 && (width > ww || height > wh))
+        {
+            glm::vec4 r = fitRect(glm::vec2(width, height), glm::vec2(ww, wh));
+            width = std::max(1, (int)std::floor(r.z));
+            height = std::max(1, (int)std::floor(r.w));
+            cout << "[screen] window capped to " << width << "x" << height
+                 << " (monitor work area " << ww << "x" << wh << ")" << endl;
+        }
+    }
+
     // Open a window and create its OpenGL context
     m_window = glfwCreateWindow( width, height, name.c_str(), NULL, NULL);
     if( m_window == NULL ){
@@ -128,12 +100,7 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
         return false;
     }
     
-    logWindow( m_window, this );
-    
     glfwMakeContextCurrent(m_window);
-    glfwSetWindowSizeCallback(m_window, global_resize_callback);
-
-    resize_callback(width, height);
 
     // glad: load all OpenGL function pointers
     // ---------------------------------------
@@ -170,9 +137,4 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
     
     cout << "initializing gl with size " << width << " " << height << " " << m_window << endl;
     return true;
-}
-
-RenderContext cvglContext::getRenderContext() const
-{
-    return {static_cast<float>(m_aspectRatio), static_cast<int>(m_wind_h)};
 }

@@ -1,4 +1,5 @@
 #include "json.hpp"
+#include <array>
 #include <cassert> // For assertions
 #include <chrono>
 #include <filesystem>
@@ -18,8 +19,10 @@ using json = nlohmann::json;
 // Include the Lua and FFI components
 #include "ConfigLoader.hpp"
 #include "CueRunner.h"
+#include "IsfOperation.hpp"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
+#include "ScreenFit.hpp"
 #include "SettingsDump.hpp"
 #include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
@@ -29,7 +32,6 @@ using json = nlohmann::json;
 #include "cvglContext.hpp"
 #include "cvglHelperFunctions.hpp"
 #include "cvglScene.hpp"
-#include "IsfOperation.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -1407,6 +1409,106 @@ static bool test_osc_config()
   return ok;
 }
 
+static bool test_screen_config()
+{
+  std::cout << "\n--- Testing screen config parsing ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  auto load = [&](const std::string &screenJson, AppConfig &out)
+  {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "cvgl_test_screen_config.json").string();
+    std::ofstream(path) << "{\"screen\": " << screenJson << "}";
+    return ConfigLoader::load(path, "", out);
+  };
+
+  {
+    AppConfig c;
+    check(load(R"({"size": [1920, 1080]})", c), "screen.size loads");
+    check(c.screen_width == 1920 && c.screen_height == 1080, "screen.size stored");
+  }
+  {
+    AppConfig c;
+    check(load("{}", c) && c.screen_width == 0 && c.screen_height == 0, "no size gives 0, 0");
+  }
+  {
+    // No "screen" key at all.
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "cvgl_test_screen_config_none.json").string();
+    std::ofstream(path) << "{}";
+    AppConfig c;
+    check(ConfigLoader::load(path, "", c) && c.screen_width == 0 && c.screen_height == 0,
+          "no screen key gives 0, 0");
+  }
+  for (const char *bad :
+       {R"({"size": [1920]})", R"({"size": [1920, 0]})", R"({"size": [1920.5, 1080]})",
+        R"({"size": "1920x1080"})", R"({"size": [1920, 1080], "fps": 30})"})
+  {
+    AppConfig c;
+    check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
+  }
+
+  std::cout << (ok ? "OK: screen config." : "screen config FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_screen_fit()
+{
+  std::cout << "\n--- Testing screen fit ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  auto close = [](double a, double b) { return std::fabs(a - b) < 1e-4; };
+  auto rectIs = [&](glm::vec4 r, float x, float y, float w, float h)
+  { return close(r.x, x) && close(r.y, y) && close(r.z, w) && close(r.w, h); };
+
+  check(rectIs(fitRect({1920, 1080}, {1280, 720}), 0, 0, 1280, 720), "same aspect: the whole area");
+  check(rectIs(fitRect({100, 100}, {300, 100}), 100, 0, 100, 100), "wider area: side bars");
+  check(rectIs(fitRect({100, 100}, {100, 300}), 0, 100, 100, 100),
+        "taller area: top and bottom bars");
+  check(rectIs(fitRect({0, 100}, {100, 100}), 0, 0, 0, 0), "zero screen: empty");
+  check(rectIs(fitRect({100, 100}, {0, 100}), 0, 0, 0, 0), "zero area: empty");
+
+  glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080});
+  check(close(c.x, 0.5) && close(c.y, 0.5), "cursor at the centre: 0.5, 0.5");
+  c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080});
+  check(close(c.x, 0) && close(c.y, 0), "cursor at the top-left corner, same aspect: 0, 0");
+  c = cursorToScreen({1280, 720}, {1280, 720}, {1920, 1080});
+  check(close(c.x, 1) && close(c.y, 1), "cursor at the bottom-right corner, same aspect: 1, 1");
+  c = cursorToScreen({10, 50}, {300, 100}, {100, 100});
+  check(c.x < 0 && close(c.y, 0.5), "cursor in a side bar: x below 0");
+  c = cursorToScreen({10, 10}, {0, 0}, {100, 100});
+  check(close(c.x, 0) && close(c.y, 0), "no rect: 0, 0");
+
+  const glm::vec2 screen(1280, 720), window(640, 360);
+  auto map = [&](const glm::mat3 &m, float x, float y)
+  { return glm::vec2(m * glm::vec3(x, y, 1.0f)); };
+  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window);
+  glm::vec2 a = map(m, 0, 0), b = map(m, 1, 1);
+  check(close(a.x, 0) && close(a.y, 0) && close(b.x, 640) && close(b.y, 360),
+        "identity transform: camera corners onto window corners");
+  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window);
+  a = map(m, 0, 0.5f);
+  check(close(a.x, 160) && close(a.y, 180),
+        "half-width transform: camera x 0 at a quarter of the width");
+
+  std::cout << (ok ? "OK: screen fit." : "screen fit FAILED.") << std::endl;
+  return ok;
+}
+
 // --- /anim/* status protocol (docs/app-status-protocol.md) ---
 
 static bool test_anim_status()
@@ -1698,6 +1800,26 @@ static bool test_settings_dump()
 }
 
 // --- GL feedback loop (needs a window; hidden, SKIPs without a display) ---
+// One texel of the scene's screen texture, by fraction of its width and height; row 0 is the
+// bottom, as glReadPixels. All -1 when there is none.
+static std::array<float, 4> readScreenTexel(const cvglScene &scene, float fx, float fy)
+{
+  std::array<float, 4> p{-1, -1, -1, -1};
+  const GLuint tex = scene.getTexture("screen");
+  if (!tex)
+    return p;
+  glBindTexture(GL_TEXTURE_2D, tex);
+  int w = 0, h = 0;
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+  std::vector<float> d(size_t(w) * h * 4);
+  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
+  const size_t i = (size_t(fy * h) * w + size_t(fx * w)) * 4;
+  for (int c = 0; c < 4; ++c)
+    p[c] = d[i + c];
+  return p;
+}
+
 static bool test_gl_feedback()
 {
   std::cout << "\n--- Testing GL Feedback ---" << std::endl;
@@ -1724,7 +1846,7 @@ static bool test_gl_feedback()
     return true;
   }
   cvglScene scene;
-  if (!scene.init({"shader-lib"}))
+  if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl feedback): scene.init" << std::endl;
     return false;
@@ -1785,11 +1907,7 @@ static bool test_gl_feedback()
 
   auto step = [&](float dt, const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.updateViewport(true);
-    ctx.clear();
-    scene.render(transform, 1.0f, H, ctx.framebufferSize(), dt);
+    scene.render(transform, dt);
     glFinish();
   };
   struct Px
@@ -1799,12 +1917,8 @@ static bool test_gl_feedback()
   };
   auto readScreen = [&](float fx, float fy)
   {
-    int w, h;
-    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    Px p{{-1, -1, -1, -1}};
-    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
-    return p;
+    const auto t = readScreenTexel(scene, fx, fy);
+    return Px{{t[0], t[1], t[2], t[3]}};
   };
   auto texSize = [&](int &w, int &h)
   {
@@ -1964,23 +2078,33 @@ static bool test_gl_feedback()
     scene.setEnabled(obj::Frame, true);
   }
 
-  // 8. Resize: the targets follow glfwGetFramebufferSize.
+  // 8. A window resize changes nothing rendered: the loop and the screen keep their size and the
+  // loop its colour.
   {
     reset();
+    setParam("/gl/feedback/fb", 1.0f);
+    whiteOnce(1.0f / 60);
     step(1.0f / 60);
-    int w0, h0;
-    texSize(w0, h0);
+    const float before = readFb(0.25f, 0.5f)[0];
     glfwSetWindowSize(ctx.getWindow(), W + 64, H + 32);
     glfwPollEvents();
     step(1.0f / 60);
-    int fw, fh, w1, h1;
-    glfwGetFramebufferSize(ctx.getWindow(), &fw, &fh);
+    int w1, h1;
     texSize(w1, h1);
-    report("8 resize: targets match framebuffer size", w1 == fw && h1 == fh,
-           std::to_string(w0) + "x" + std::to_string(h0) + " -> " + std::to_string(w1) + "x" +
-               std::to_string(h1) + " (framebuffer " + std::to_string(fw) + "x" +
-               std::to_string(fh) + ")");
-    report("8 resize: size actually changed", w1 != w0 || h1 != h0, "");
+    const float after = readFb(0.25f, 0.5f)[0];
+    int sw = 0, sh = 0;
+    glBindTexture(GL_TEXTURE_2D, scene.getTexture("screen"));
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &sw);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &sh);
+    report("8 window resize: the feedback and screen textures keep their size",
+           w1 == W && h1 == H && sw == W && sh == H,
+           "feedback " + std::to_string(w1) + "x" + std::to_string(h1) + ", screen " +
+               std::to_string(sw) + "x" + std::to_string(sh));
+    report("8 window resize: the held colour is still read",
+           near(before, 1.0f, 0.01f) && near(after, 1.0f, 0.01f),
+           num(before) + " -> " + num(after));
+    glfwSetWindowSize(ctx.getWindow(), W, H);
+    glfwPollEvents();
   }
 
   // 9. Order: two overlapping opaque fullscreen drawables; swapping /order swaps the colour shown.
@@ -2258,7 +2382,7 @@ static bool test_gl_flow()
     return true;
   }
   cvglScene scene;
-  if (!scene.init({"shader-lib"}))
+  if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl flow): scene.init" << std::endl;
     return false;
@@ -2312,11 +2436,7 @@ static bool test_gl_flow()
   const glm::mat4 identity(1.0f);
   auto step = [&](float dt, const glm::mat4 &transform)
   {
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.updateViewport(true);
-    ctx.clear();
-    scene.render(transform, 1.0f, H, ctx.framebufferSize(), dt);
+    scene.render(transform, dt);
     glFinish();
   };
   const float DT = 1.0f / 60;
@@ -2372,15 +2492,7 @@ static bool test_gl_flow()
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, d.data());
     return d[(size_t(fy * h) * w + size_t(fx * w)) * 4 + 3];
   };
-  auto readScreen = [&](float fx, float fy)
-  {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    int w, h;
-    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
-    float p[4] = {-1, -1, -1, -1};
-    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p);
-    return std::array<float, 4>{p[0], p[1], p[2], p[3]};
-  };
+  auto readScreen = [&](float fx, float fy) { return readScreenTexel(scene, fx, fy); };
   auto near = [](float a, float b, float rel, float abs_tol = 0.0f)
   { return std::fabs(a - b) <= std::max(std::fabs(b) * rel, abs_tol); };
 
@@ -3444,7 +3556,7 @@ static bool test_osc_namespace_gl()
   std::ostringstream err, out;
   auto *oldErr = std::cerr.rdbuf(err.rdbuf());
   auto *oldOut = std::cout.rdbuf(out.rdbuf());
-  const bool inited = scene.init({dir.string(), "shader-lib"});
+  const bool inited = scene.init({dir.string(), "shader-lib"}, {128, 128});
   if (inited)
   {
     scene.setCvTexNames({"display", "mask", "b"});
@@ -3514,7 +3626,7 @@ static bool test_gl_ops()
     std::ostringstream err, outText;
     auto *oldErr = std::cerr.rdbuf(err.rdbuf());
     auto *oldOut = std::cout.rdbuf(outText.rdbuf());
-    const bool inited = scene.init({"nowhere"});
+    const bool inited = scene.init({"nowhere"}, {128, 128});
     std::cerr.rdbuf(oldErr);
     std::cout.rdbuf(oldOut);
     const std::string text = err.str() + outText.str();
@@ -3526,7 +3638,7 @@ static bool test_gl_ops()
   }
   {
     cvglScene scene;
-    report("2 shader-lib loads", scene.init({"shader-lib"}), "init({shader-lib})");
+    report("2 shader-lib loads", scene.init({"shader-lib"}, {128, 128}), "init({shader-lib})");
   }
 
   // --- 3-13: operations, on test_gl_chain's harness. Each test starts on a fresh scene. ---
@@ -3618,7 +3730,7 @@ static bool test_gl_ops()
     auto *oldOut = std::cout.rdbuf(out.rdbuf());
     scene.reset();
     scene = std::make_unique<cvglScene>();
-    const bool inited = scene->init(folders);
+    const bool inited = scene->init(folders, {W, H});
     if (inited)
     {
       scene->setCvTexNames({"display", "mask", "b"}); // after init: it reads the cvmask spec
@@ -3653,11 +3765,7 @@ static bool test_gl_ops()
   const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
   auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.updateViewport(true);
-    ctx.clear();
-    scene->render(transform, 1.0f, H, ctx.framebufferSize(), 1.0f / 60);
+    scene->render(transform, 1.0f / 60);
     glFinish();
   };
   struct Px
@@ -3670,12 +3778,8 @@ static bool test_gl_ops()
   };
   auto read = [&](float fx, float fy)
   {
-    int w, h;
-    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    Px p{{-1, -1, -1, -1}};
-    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
-    return p;
+    const auto t = readScreenTexel(*scene, fx, fy);
+    return Px{{t[0], t[1], t[2], t[3]}};
   };
   // A tex's texel, by fraction of its width and height; row 0 is the bottom, as glReadPixels. All
   // -1 when the name has no texture.
@@ -3970,7 +4074,7 @@ static bool test_gl_ops()
     Px a = readTex("builtins", 0.25f, MID), ar = readTex("builtins", 0.75f, MID);
     draw();
     Px b = readTex("builtins", 0.25f, MID), br = readTex("builtins", 0.75f, MID);
-    const glm::ivec2 size = ctx.framebufferSize();
+    const glm::ivec2 size(W, H);
     const float dt = 1.0f / 60;
     const bool first = close(a[0], dt * 10, 0.002f) && close(a[1], 1.0f, 0.002f) &&
                        close(a[2], 0.0f, 0.002f);
@@ -4191,7 +4295,7 @@ static bool test_gl_layers()
     return true;
   }
   cvglScene scene;
-  if (!scene.init({"shader-lib"}))
+  if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl layers): scene.init" << std::endl;
     return false;
@@ -4246,21 +4350,13 @@ static bool test_gl_layers()
   };
   auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.updateViewport(true);
-    ctx.clear();
-    scene.render(transform, 1.0f, H, ctx.framebufferSize(), 1.0f / 60);
+    scene.render(transform, 1.0f / 60);
     glFinish();
   };
   auto read = [&](float fx, float fy)
   {
-    int w, h;
-    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    Px p{{-1, -1, -1, -1}};
-    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
-    return p;
+    const auto t = readScreenTexel(scene, fx, fy);
+    return Px{{t[0], t[1], t[2], t[3]}};
   };
   auto near = [](float a, float b) { return std::fabs(a - b) <= 0.03f; };
   auto isRgb = [&](const Px &p, float r, float g, float b)
@@ -5056,7 +5152,7 @@ static bool test_gl_chain()
   {
     scene.reset();
     scene = std::make_unique<cvglScene>();
-    if (!scene->init({"shader-lib"}))
+    if (!scene->init({"shader-lib"}, {W, H}))
     {
       std::cerr << "FAILED (gl chain): scene.init" << std::endl;
       ok = false;
@@ -5081,15 +5177,9 @@ static bool test_gl_chain()
 
   const glm::mat4 identity(1.0f);
   const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
-  auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f), glm::ivec2 size = glm::ivec2(-1))
+  auto draw = [&](const glm::mat4 &transform = glm::mat4(1.0f))
   {
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.updateViewport(true);
-    ctx.clear();
-    if (size.x < 0)
-      size = ctx.framebufferSize();
-    scene->render(transform, 1.0f, H, size, 1.0f / 60);
+    scene->render(transform, 1.0f / 60);
     glFinish();
   };
   struct Px
@@ -5102,12 +5192,8 @@ static bool test_gl_chain()
   };
   auto read = [&](float fx, float fy)
   {
-    int w, h;
-    glfwGetFramebufferSize(ctx.getWindow(), &w, &h);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    Px p{{-1, -1, -1, -1}};
-    glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
-    return p;
+    const auto t = readScreenTexel(*scene, fx, fy);
+    return Px{{t[0], t[1], t[2], t[3]}};
   };
   // A texture's texel, by fraction of its width and height; row 0 is the bottom, as glReadPixels.
   // None when the name has no texture. A two-channel (RG8) mask reads as R, G, 0, 0.
@@ -5737,26 +5823,36 @@ static bool test_gl_chain()
            std::to_string(wanted.size()) + " cameras");
   }
 
-  // 17. A zero size keeps the loop and draws the screen's drawables into what is bound.
+  // 17. present: the whole screen, fitted and centred in a wider window, with bars either side.
   begin();
   {
+    scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+    scene->uploadAllStatic();
     enable(obj::Frame, true);
-    chain("input feedback");
-    text("/gl/frame/to", "input");
-    layer(1, "feedback", "screen", 1, 1, 1, 1);
-    setParam("/gl/feedback/fb", {1.0f});
-    draw(); // white held in the loop
     text("/gl/frame/to", "screen");
-    draw(identity, glm::ivec2(0, 0));
-    Px bound = read(LEFT, MID);
-    const GLuint tex = scene->getTexture("feedback");
-    enable(obj::Frame, false);
     draw();
-    Px kept = read(LEFT, MID);
-    report("17 zero size: the frame draws into the bound framebuffer, no feedback texture, "
-           "then the trails are shown",
-           isRgb(bound, 1, 1, 1) && tex == 0 && isRgb(kept, 1, 1, 1),
-           "zero size " + str(bound) + ", tex " + std::to_string(tex) + "; next " + str(kept));
+    glfwSetWindowSize(ctx.getWindow(), 2 * W, H);
+    glfwPollEvents();
+    ctx.bindDefaultFramebuffer();
+    ctx.clearColor(0, 0, 0, 0);
+    ctx.clear();
+    const glm::ivec2 fb = ctx.framebufferSize();
+    scene->present(fb);
+    auto readWindow = [&](float fx)
+    {
+      Px p{{-1, -1, -1, -1}};
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glReadPixels(int(fx * fb.x), fb.y / 2, 1, 1, GL_RGBA, GL_FLOAT, p.v);
+      return p;
+    };
+    Px bar_l = readWindow(0.1f), mid = readWindow(0.5f), bar_r = readWindow(0.9f);
+    report("17 present: bars either side of the fitted screen",
+           close(bar_l[3], 0.0f) && close(bar_r[3], 0.0f) && isRgb(mid, 1, 1, 1) &&
+               close(mid[3], 1.0f),
+           "x 0.1 " + str(bar_l) + "; x 0.5 " + str(mid) + "; x 0.9 " + str(bar_r) + " (window " +
+               std::to_string(fb.x) + "x" + std::to_string(fb.y) + ")");
+    glfwSetWindowSize(ctx.getWindow(), W, H);
+    glfwPollEvents();
   }
 
   // 18. mix, a dissolve: the frame into ta, the contour into tb.
@@ -6107,6 +6203,8 @@ int main()
   all_tests_passed &= test_midi_parser();                // Verify per-device MIDI parsing, 14-bit CC
   all_tests_passed &= test_manual_bundle_construction(); // Verify manual construction
   all_tests_passed &= test_osc_routing();                // Named destinations: routing
+  all_tests_passed &= test_screen_fit();
+  all_tests_passed &= test_screen_config();
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback

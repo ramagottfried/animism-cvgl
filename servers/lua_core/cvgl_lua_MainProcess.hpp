@@ -79,9 +79,10 @@ private:
   bool isAppShortcut(int key, int mods) const;
   bool handleAppShortcut(int key, int mods);
 
-  // Cursor position normalized 0-1 over the window, as both the poll store and
-  // the click event report it.
+  // A cursor in window points -> 0-1 over the screen (past 0-1 in the bars), Y down, as both the
+  // poll store and the click event report it.
   void normalizedCursor(double px, double py, double &nx, double &ny);
+  glm::mat4 pictureTransform() const;
 
   // Registers key/mouse callbacks on the window. Called from whichever branch of
   // init() ends up creating it.
@@ -113,7 +114,6 @@ private:
 
   // --- Parameter & State Management ---
   void setMainParams(MapOSC &b);
-  void setVignette(float x, float y, float r);
   void captureFrame(int camera_id = 1, const std::string &filename = "imageCap.png");
   inline void useCameraID(int i)
   {
@@ -189,12 +189,13 @@ private:
   // The renderer now manages this state internally.
   bool m_draw_frame = true;
   bool m_draw_black = false;
+  glm::ivec2 m_screen_size{1280, 720}; // the screen's pixels, decided at boot
+  glm::ivec2 m_picture_size{0, 0};     // the analysed frame's size; main thread
   bool m_contour_analysis = true;
   bool m_geometry_is_stale = true;                         // Geometry from a deselected processor
   std::chrono::system_clock::time_point m_last_tex_time{}; // of the CV tex set last uploaded
 
   float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;
-  glm::vec4 m_vignette_xyr_aspect;
   float m_vignette_fadeSize = 0.5f;
 
   // --- ImGui State ---

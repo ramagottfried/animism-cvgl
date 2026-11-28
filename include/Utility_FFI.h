@@ -8,8 +8,8 @@ public:
   static void init(lua_State *L);
 
   /**
-   * Latest cursor position, normalized 0-1 over the window (y measured from the
-   * top, as GLFW reports it). Written from the GLFW cursor callback and read by
+   * Latest cursor position, normalized 0-1 over the screen (the rendered output, not the
+   * window; past 0-1 over the bars), y measured from the top as GLFW reports it. Written from the GLFW cursor callback and read by
    * Lua's mouseX()/mouseY().
    *
    * Continuous mouse position is deliberately poll-only: the cursor callback can

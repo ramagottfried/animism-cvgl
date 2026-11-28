@@ -75,7 +75,7 @@ Key CMake targets:
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
 - `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`n`/`p`/`r`/`q`, `.<key>` for a cue's key bindings, `h`, else Lua). Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
-- `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). Treat as reference/archive, not active development targets.
+- `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). They no longer build (they used `cvglContext`'s removed transform and resize callback); treat as reference/archive, not active development targets.
 
 Build options: `-DWITH_BLACKMAGIC=ON/OFF` (DeckLink SDK support, on by default, forced off on macOS... actually forced off only for CUDA; Blackmagic SDK path is expected at `../Blackmagic DeckLink SDK 12.4` relative to the repo), `-DWITH_CUDA=ON/OFF` (off on macOS).
 
@@ -535,8 +535,8 @@ Keyboard/mouse specifics (detail in `ARCHITECTURE.md` §7d and §8a): keys claim
 by `lua-lib/keyboard/keyboard_map.lua`, and the window's `Cmd` chords, are **eaten** and never reach
 a cue — both claimed sets are printed once at boot, so check that output before wondering why a
 binding never fires. Cursor *position* is not an event: it is polled via the `mouseX()`/`mouseY()`
-globals (normalized 0-1 over the **window**, not the screen) from whatever tick you like, while only
-clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
+globals (normalized 0-1 over the **screen** the piece renders, not the window; past 0-1 over the
+black bars) from whatever tick you like, while only clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
 there, not from `/mouse/*`.
 
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequence.lua` / `Tracker.lua` for

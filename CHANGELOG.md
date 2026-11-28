@@ -6,6 +6,43 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 (c) — The screen: a fixed output size of its own
+
+**Breaking for a cue that reads `/mouse/px`, `/mouse/py` or relies on `mouseX()`/`mouseY()` being
+over the window.** The legacy apps (`cvgl`, `zhdk`, `basic_app`, `-DBUILD_LEGACY_APPS=ON`) no longer
+build. Spec: `docs/output-plan.md`, S1.
+
+- **`"screen": { "size": [1920, 1080] }`** in the config: the size of the image the piece renders,
+  two positive integers (anything else, or another key under `screen`, fails at boot naming it; so
+  does a size over the GPU's texture limit). Without the key it is the first camera's size
+  (1280x720 with no camera), printed at boot as `[screen] WxH (config|camera N|no camera)`. On a
+  Retina display that is half the resolution the window used to render at in each direction, so a
+  project looks softer until the key is set; the RGBA32F loop is 4x cheaper.
+- **The window shows the screen**, fitted whole and centred with black bars, recomputed every
+  frame. Resizing, fullscreen or minimizing the window changes nothing rendered. Everything routed
+  `to screen` draws into an offscreen 4x-multisampled RGBA8 image that the window blits; ImGui draws
+  over the window only.
+- **The screen renders while the window is minimized** (it used to skip the passes and freeze the
+  loop).
+- **The camera picture** fills the screen's width, its height set by the two aspects, from the
+  `/video/source` camera's current size, so switching to a camera of another aspect no longer
+  stretches it.
+- **`mouseX()`/`mouseY()` are 0-1 over the screen**, not the window; over a bar they pass 0 or 1
+  (not clamped), so a shape drawn at the cursor sits under it. `/mouse/px`, `/mouse/py` are screen
+  pixels. The inspector's object labels are placed through the same fit.
+- **Line widths are screen pixels** (they were window points), and line extrusion uses the
+  screen's aspect, not the first camera's: a line is no longer thicker one way after the window's
+  aspect changes. The vignette is given the camera picture's aspect.
+- **Cmd+W restores the window's size** (it restored the monitor's after Cmd+F). The window opens
+  at the screen's size, capped to the primary monitor's work area at the screen's aspect
+  (`[screen] window capped to WxH (monitor work area WxH)`).
+- Removed: `cvglContext`'s transform, aspect, viewport and resize machinery, `cvglCallbacks.*`,
+  `cvgl_lua_MainProcess::setVignette`. `cvglScene::init(paths, screen_size)`,
+  `render(transform, dt)`, `present(window_pixels)`.
+- `cvgl_tests`: `test_screen_fit`, `test_screen_config`; the GL tests read `getTexture("screen")`;
+  `test_gl_feedback` 8 and `test_gl_chain` 17 are rewritten (resize changes nothing rendered;
+  present).
+
 ## 2026-11-28 (b) — Shader compile errors print only the GL log
 
 - A failed compile (an operation, a built-in, the prelude) prints the line naming the file, then

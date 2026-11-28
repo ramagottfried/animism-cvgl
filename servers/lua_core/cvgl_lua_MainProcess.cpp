@@ -9,6 +9,7 @@
 // Core CVGL includes
 #include "IControllable.hpp"
 #include "ParameterHelpers.hpp"
+#include "ScreenFit.hpp"
 #include "Utility_FFI.h"
 #include "cvglScene.hpp"
 
@@ -83,7 +84,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
     return false;
 
   m_scene = std::make_unique<cvglScene>();
-  if (!m_scene->init(m_shader_paths))
+  if (!m_scene->init(m_shader_paths, m_screen_size))
     return false;
 
   initGui(appConfig);
@@ -112,8 +113,9 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   return true;
 }
 
-// Creates the cameras, sizes the window to the first one found (1280x720 with none), and
-// starts them. A camera's id is its index in the config, which is what /video/source takes.
+// Creates the cameras, decides the screen's size (the config's, else the first camera found's,
+// else 1280x720), opens the window at that size and starts them. A camera's id is its index in the
+// config, which is what /video/source takes.
 bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 {
   // A camera that fails to open is reported by the factory and left without a device.
@@ -123,34 +125,49 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
   m_camera_wanted.assign(m_camera_providers.size(), 0);
   m_camera_uploaded.assign(m_camera_providers.size(), 0);
 
-  bool window_is_setup = false;
-  int id_counter = 0;
-  for (auto &cam : m_camera_providers)
-  {
-    if (cam && cam->hasCamera())
+  int first_camera = -1;
+  for (size_t i = 0; i < m_camera_providers.size(); ++i)
+    if (m_camera_providers[i] && m_camera_providers[i]->hasCamera())
     {
-      cam->setProcessFrameCallback([this, id = id_counter](cv::UMat &mat)
-                                   { this->processFrame(mat, id); });
-
-      if (!window_is_setup)
-      {
-        if (!context.setupWindow(cam->getWidth(), cam->getHeight()))
-          return false;
-        m_use_camera_id = id_counter;
-        window_is_setup = true;
-        installInputCallbacks();
-      }
-      cam->start();
+      first_camera = int(i);
+      break;
     }
-    id_counter++;
-  }
 
-  if (!window_is_setup)
+  if (appConfig.screen_width > 0 && appConfig.screen_height > 0)
+  {
+    m_screen_size = glm::ivec2(appConfig.screen_width, appConfig.screen_height);
+    std::cout << "[screen] " << m_screen_size.x << "x" << m_screen_size.y << " (config)"
+              << std::endl;
+  }
+  else if (first_camera >= 0)
+  {
+    m_screen_size = glm::ivec2(m_camera_providers[first_camera]->getWidth(),
+                               m_camera_providers[first_camera]->getHeight());
+    std::cout << "[screen] " << m_screen_size.x << "x" << m_screen_size.y << " (camera "
+              << first_camera << ")" << std::endl;
+  }
+  else
   {
     std::cout << "Warning: No camera sources found. Starting in Headless/Dummy Mode." << std::endl;
-    if (!context.setupWindow(1280, 720))
-      return false;
-    installInputCallbacks();
+    m_screen_size = glm::ivec2(1280, 720);
+    std::cout << "[screen] 1280x720 (no camera)" << std::endl;
+  }
+
+  if (!context.setupWindow(m_screen_size.x, m_screen_size.y))
+    return false;
+  if (first_camera >= 0)
+    m_use_camera_id = first_camera;
+  installInputCallbacks();
+
+  for (size_t id = 0; id < m_camera_providers.size(); ++id)
+  {
+    auto &cam = m_camera_providers[id];
+    if (cam && cam->hasCamera())
+    {
+      cam->setProcessFrameCallback([this, id = int(id)](cv::UMat &mat)
+                                   { this->processFrame(mat, id); });
+      cam->start();
+    }
   }
   return true;
 }
@@ -683,7 +700,11 @@ void cvgl_lua_MainProcess::draw()
   {
     new_camera_frame = takeNewFrame();
     if (new_camera_frame)
+    {
       m_display_frame_pending = true;
+      const cv::UMat &display = m_cv.getDisplayFrame();
+      m_picture_size = glm::ivec2(display.cols, display.rows);
+    }
   }
   else
     updateGeometryStaleness();
@@ -701,11 +722,9 @@ void cvgl_lua_MainProcess::draw()
     return;
   }
 
-  context.bindDefaultFramebuffer();
-  context.clear();
-
   // m_draw_black skips the scene only; the GUI below is always drawn.
-  if (!m_draw_black && m_scene)
+  const bool scene_drawn = !m_draw_black && m_scene;
+  if (scene_drawn)
   {
     // Flow is fed from the camera frame itself, so /video/enable does not affect it.
     if (new_camera_frame)
@@ -730,10 +749,18 @@ void cvgl_lua_MainProcess::draw()
     const float dt = m_last_draw_time < 0.0 ? 0.0f : static_cast<float>(now - m_last_draw_time);
     m_last_draw_time = now;
 
-    m_scene->render(context.getTransform(), context.getAspectRatio(), context.getWindowHeight(),
-                    context.framebufferSize(), dt);
+    m_scene->render(pictureTransform(), dt);
   }
 
+  context.bindDefaultFramebuffer();
+  context.clear();
+  if (scene_drawn)
+    m_scene->present(context.framebufferSize());
+
+  int window_w = 0, window_h = 0;
+  glfwGetWindowSize(context.getWindow(), &window_w, &window_h);
+  m_gui.setCameraToWindow(
+      cameraToWindow(pictureTransform(), glm::vec2(m_screen_size), glm::vec2(window_w, window_h)));
   m_gui.beginFrame();
   m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.render();
@@ -916,8 +943,21 @@ void cvgl_lua_MainProcess::normalizedCursor(double px, double py, double &nx, do
   glfwGetWindowSize(context.getWindow(), &w, &h);
   // Read per call rather than cached: fullscreen toggling (F/W below) resizes
   // the window, and a stale size would quietly skew every subsequent position.
-  nx = (w > 0) ? (px / (double)w) : 0.0;
-  ny = (h > 0) ? (py / (double)h) : 0.0;
+  const glm::dvec2 n =
+      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size));
+  nx = n.x;
+  ny = n.y;
+}
+
+// The picture's placement in the screen: fills the width, its height by the two aspects.
+// Identity until a frame has arrived, and with no camera.
+glm::mat4 cvgl_lua_MainProcess::pictureTransform() const
+{
+  if (m_picture_size.x <= 0 || m_picture_size.y <= 0 || m_screen_size.y <= 0)
+    return glm::mat4(1.0f);
+  const float screen_aspect = float(m_screen_size.x) / float(m_screen_size.y);
+  const float picture_aspect = float(m_picture_size.x) / float(m_picture_size.y);
+  return glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, screen_aspect / picture_aspect, 1.0f));
 }
 
 bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const
@@ -1002,19 +1042,11 @@ void cvgl_lua_MainProcess::onMouseButton(int button, int action, int mods)
   double nx = 0.0, ny = 0.0;
   normalizedCursor(px, py, nx, ny);
 
-  m_show_runner->mouseToLua(button, action, mods, nx, ny, px, py);
+  m_show_runner->mouseToLua(button, action, mods, nx, ny, nx * m_screen_size.x,
+                            ny * m_screen_size.y);
 }
 
 // --- Helper Methods ---
-void cvgl_lua_MainProcess::setVignette(float x, float y, float r)
-{
-  if (r > 0)
-  {
-    m_vignette_xyr_aspect = glm::vec4(x, y / context.getAspectRatio(), r / context.getAspectRatio(),
-                                      context.getAspectRatio());
-  }
-}
-
 void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filename)
 {
   // Capture from the thread-safe display buffer.

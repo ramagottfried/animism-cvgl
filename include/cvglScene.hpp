@@ -2,24 +2,25 @@
 
 #include "Drawable.hpp"
 #include "IControllable.hpp"
+#include "IsfOperation.hpp"
 #include "ShaderSpec.hpp"
 #include "cv/CvTexSet.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglContourGeometryExtractor.h"
 #include "cvglFramebuffer.hpp"
 #include "cvglRenderer.hpp"
+#include "cvglScreen.hpp"
 #include "cvglShader.hpp"
 #include "cvglStandardObject.h"
 #include "cvglTexture.hpp"
-#include "IsfOperation.hpp"
 #include <efsw/efsw.hpp>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <opencv2/opencv.hpp>
 #include <opencv2/video/tracking.hpp>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -54,8 +55,9 @@ public:
   ~cvglScene() override;
 
   // shader_paths: shader folders in priority order; a built-in's file is the first
-  // <folder>/<file> that exists. False if a built-in has no file or fails to compile.
-  bool init(const std::vector<std::string> &shader_paths);
+  // <folder>/<file> that exists. screen_size is the screen's size in pixels, fixed from here on.
+  // False if it exceeds the GPU's limits, or a built-in has no file or fails to compile.
+  bool init(const std::vector<std::string> &shader_paths, glm::ivec2 screen_size);
 
   // User operations: every regular .fs directly in a shader folder that starts with an ISF-style
   // header (folders in order, names sorted within each). A name is refused if it is a segment the
@@ -69,16 +71,18 @@ public:
   // Notes a changed file for the next render; any thread. Tests call it without a watcher.
   void shaderFileChanged(const std::string &path);
 
-  // The caller has bound and cleared the default framebuffer. /chain lists the targets and
-  // operations in run order; each drawable is drawn into the targets /<prefix>/to names, and the
-  // screen comes last. screen_size is the window's framebuffer in pixels, (0, 0) when there is
-  // none: with it the targets and the passes are left alone and the drawables routed to the screen
-  // draw into the bound framebuffer. dt is the seconds since the last render.
-  void render(const glm::mat4 &transform, float aspectRatio, int windowHeight,
-              glm::ivec2 screen_size, float dt);
+  // /chain lists the targets and operations in run order; each drawable is drawn into the targets
+  // /<prefix>/to names, and the screen comes last. The scene binds and clears its own screen and
+  // leaves framebuffer 0 bound. dt is the seconds since the last render.
+  void render(const glm::mat4 &transform, float dt);
+
+  // The last render's screen, fitted whole and centred into the window's framebuffer (the caller
+  // has bound and cleared it, and passes its size in pixels). Nothing when either size is 0.
+  void present(glm::ivec2 window_pixels);
 
   // The GL texture holding the named tex as of the last render (a target, feedback or a mask:
   // RGBA16F premultiplied, RGBA32F premultiplied, RG8); 0 when it has none (not made then).
+  // "screen" is the resolved screen, RGBA8.
   GLuint getTexture(const std::string &name) const;
 
   // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as
@@ -408,7 +412,8 @@ private:
                       Field field);
   std::vector<Parameter> operationParameters();
   std::vector<std::string> targetChoices() const;
-  glm::ivec2 m_screen_size{0, 0}; // the last non-zero size render was given
+  glm::ivec2 m_screen_size{0, 0}; // the screen's size, fixed at init
+  std::unique_ptr<cvglScreen> m_screen;
   // Screen texcoords -> the Frame quad's texcoords and camera-space velocity -> screen-space, from
   // the transform; m_mapped when the transform can be inverted.
   glm::mat3 m_screen_to_cam{1.0f};

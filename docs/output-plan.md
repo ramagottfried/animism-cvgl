@@ -13,7 +13,7 @@ first camera. Both features hit that first, so it is fixed first.
 ## Staging
 
 - **S1. The screen.** A fixed-size offscreen image that everything routed `to screen` draws into;
-  the window only shows it. This doc's current subject.
+  the window only shows it. Built 2026-11-28 (see "S1 as built"); not yet run in the app.
 - **S2. Fit per source.** Each source (camera, video file) placed in the screen by its own aspect,
   each with its own camera-space mapping in place of the single `transform`. Not designed.
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
@@ -74,7 +74,7 @@ first camera. Both features hit that first, so it is fixed first.
   8 asserts the targets follow `glfwGetFramebufferSize` after a resize; test_gl_ops 11 asserts
   `RENDERSIZE` equals `ctx.framebufferSize()`; test_gl_chain 17 renders with size (0, 0).
 
-## S1: the screen (in discussion, 2026-11-28)
+## S1: the screen (agreed 2026-11-28; built, see "S1 as built")
 
 **Model.** The **screen** is the image the piece makes: an offscreen framebuffer at a fixed pixel
 size from config, owned by the scene. Everything routed `to screen` draws into it, every target
@@ -325,3 +325,18 @@ Built on the agreed items above; item numbers refer to them. Line numbers are as
   fits is unchanged, and nothing grows. It prints `[screen] window capped to WxH (monitor work
   area WxH)` when it caps. Not taken: opening at the screen's size regardless, and resizing by hand
   or Cmd+F.
+
+## S1 as built (2026-11-28)
+
+Built to the spec above with no departures. `lua_core`, `lua_cli` and `cvgl_tests` build;
+`cvgl_tests` passes (188 PASS, no FAIL or SKIP), including the new `test_screen_fit` and
+`test_screen_config` and the rewritten feedback 8 (window resize) and chain 17 (present, measured
+`x 0.1 0,0,0,0; x 0.5 1,1,1,1; x 0.9 0,0,0,0` in a 2:1 window).
+
+- `parseScreen` also refuses a size past `INT_MAX`, so the conversion to `int` cannot overflow before
+  `init`'s GPU-limit check gives the real message.
+- `setupWindow` skips the cap when there is no primary monitor (`glfwGetMonitorWorkarea` on a null
+  monitor is undefined).
+- Not yet checked by hand: the app in a real window on Retina, a fullscreen toggle and Cmd+W restore,
+  the cap on a small display, mouse values in the bars, the inspector's object labels, and a camera
+  of another aspect through `/video/source`.

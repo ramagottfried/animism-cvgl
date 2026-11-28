@@ -364,8 +364,8 @@ void CueRunner::mouseToLua(int button, int action, int mods, double nx, double n
     break;
   }
   event.addMessage("/mouse/state", action == GLFW_PRESS ? 1 : 0);
-  // Normalized is what mapping code almost always wants; pixels are kept
-  // alongside for anything addressing the camera image directly.
+  // Normalized (0-1 over the screen, past it in the bars) is what mapping code almost always
+  // wants; px, py are the same position in screen pixels.
   event.addMessage("/mouse/x", (float)nx);
   event.addMessage("/mouse/y", (float)ny);
   event.addMessage("/mouse/px", (float)px);

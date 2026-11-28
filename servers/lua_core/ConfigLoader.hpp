@@ -19,6 +19,8 @@ class ConfigLoader {
 public:
     // Parses the "osc" section into outConfig; false (with a FATAL line) on an error.
     static bool parseOsc(const nlohmann::json& osc, AppConfig& outConfig);
+    // Parses the "screen" section into outConfig; false (with a FATAL line) on an error.
+    static bool parseScreen(const nlohmann::json& screen, AppConfig& outConfig);
     static bool load(const std::string& configPath, const std::string& projectRoot, AppConfig& outConfig);
     
     // Helper to rebase paths relative to project root
