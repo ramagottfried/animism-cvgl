@@ -1,7 +1,7 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: **in discussion** (2026-11-28). S1 (the screen) built; S2 (fit per source) agreed and
-specified, not built; S3-S4 not designed.
+Status: **in discussion** (2026-11-28). S1 (the screen) and S2 (fit per source) built; S3
+(recording) agreed and specified, not built; S4 not designed.
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -19,7 +19,7 @@ first camera. Both features hit that first, so it is fixed first.
   each with its own camera-space mapping in place of the single `transform`. Agreed 2026-11-28,
   specified (see "S2" and "S2 spec"), built 2026-11-28 (see "S2 as built").
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
-  Not designed.
+  Agreed and specified 2026-11-28 (see "S3", "S3 spec"); not built.
 
 - **S4. Views** (raised 2026-11-28; placed after S3 the same day, not designed). Several windows
   showing the screen, each a region of it (the whole by default), on any monitor, windowed or
@@ -598,3 +598,336 @@ FAIL or SKIP, including the placement checks added to `test_screen_fit` and S2.1
   old transform into an area and a size on the 128x128 screen; test 19 sets camera 1's area.
   The namespace assertion "every address cvglScene registers starts with /gl/" was amended to
   allow exactly `/video/<n>/fit` and `/video/<n>/area` (S2 item 4 puts them in the scene), and fails if one is missing.
+
+## S3: recording (agreed 2026-11-28)
+
+**Agreed (2026-11-28), all as recommended** ("your suggestions all seem right to me"):
+
+1. **What is recorded: the screen**, as resolved after `render`, at its own size: what the window
+   shows minus the GUI and the bars. Alpha dropped (as over black). While `/anim/black` is on,
+   black frames are written (what the audience sees; the screen texture itself keeps its last frame).
+2. **Readback without waiting:** a ring of 3 pixel-pack buffers; each frame read into one with a
+   fence, collected when the fence has signalled (normally 1-2 frames later). The render never waits
+   on the GPU. GL 3.2 core (macOS) has the fences. Alternatives: synchronous `glReadPixels` (stalls
+   every frame); Syphon (shares the texture with another app, no readback here; macOS-only and the
+   recording lives elsewhere: an output of its own later, not the way to record).
+3. **Encoder: raw frames piped to an `ffmpeg` child process.** Codec choice (ProRes through
+   `prores_videotoolbox`, H.264/HEVC through VideoToolbox, FFV1), row flip and colour tagging in
+   ffmpeg, encoding outside the process. The cost is a runtime dependency on the `ffmpeg` binary:
+   Homebrew's OpenCV already depends on the `ffmpeg` formula (its `libavcodec`), which installs the
+   binary, so nothing new is installed. Alternatives: `cv::VideoWriter` (already linked, with
+   libavcodec and AVFoundation; codec only by fourcc, quality only through an environment variable,
+   a BGR conversion per frame); AVAssetWriter in Objective-C++ (no binary, macOS-only, most code).
+4. **A config key names a preset**: `prores` (the default, ProRes 422 HQ) or `h264`. Fragmented
+   `.mov`, so a crash keeps the file readable up to its last fragment (ProRes is all keyframes); a
+   normal quit closes ffmpeg's input and waits for it. The key's shape goes in the spec (a config API
+   change, agreed in principle). Alternatives: one fixed codec, no config; raw ffmpeg arguments in
+   config.
+5. **A fixed output rate**: each output frame takes the latest frame rendered by its time on the
+   render clock, a repeat when the render is slow, a skip when fast. The duration is always right,
+   so it lines up with audio started at the same moment, and only frames that will be kept are read
+   back. Alternatives: one rendered frame per video frame (wrong duration whenever the loop is not
+   the nominal rate: 120 Hz ProMotion, a slow frame); variable rate with timestamps (through a
+   pipe they are taken on arrival, after the queue, so they jitter).
+6. **A bounded queue; the render never blocks.** A dropped frame becomes a repeat of the one before,
+   counted and reported at stop. ffmpeg dying or a full disk stops the recording with a red message;
+   the show goes on.
+7. **`/anim/record`**, a `param::Bool` beside `/anim/black`, so OSC, the panel and cues get it (the
+   panel dropped while writing the spec: "Raised while writing" 1 under "S3 spec"). Each
+   start opens a new `<project>/recordings/<date-time>.mov` beside `logs/` (no config key); the path
+   is printed at start, frame and drop counts at stop.
+8. **An indicator in the GUI** ("REC 0:12"). Not in the screen, so never in the recording.
+
+**Also agreed (2026-11-28, both as recommended):**
+
+9. **The output rate is a key** in item 4's config block, default 60 (30 halves the readback and the
+   disk). Alternative: a fixed 60 with no key.
+10. **Cmd+R toggles `/anim/record`**, an app shortcut like Cmd+F (eaten, never reaches a cue). Cmd+R
+    was free (`kAppShortcuts`: C, A, F, W, P; Cmd+C saves the camera frame, not the screen).
+    Alternative: no shortcut (OSC, the panel and cues only).
+
+Even dimensions: ProRes needs an even width, H.264 (4:2:0) an even width and height; an odd screen
+size is refused when recording starts. A spec detail.
+
+### Not in S3
+
+- Audio: SuperCollider's, recorded there. Later: `/anim/record` also starts SC's recording, so the
+  two line up.
+- The readback's other use, feeding GL into CV (compositing plan, To explore later).
+- Syphon; a recording size other than the screen's (the screen size is the knob); views (S4).
+
+### Decided against (S3)
+
+- Synchronous readback; Syphon as the way to record; `cv::VideoWriter`; AVAssetWriter (item 2-3).
+- One fixed codec with no config; raw ffmpeg arguments in config (item 4).
+- One rendered frame per video frame; variable rate with arrival timestamps (item 5).
+
+## S3 spec (2026-11-28)
+
+Built on items 1-10 above; item numbers refer to them. Line numbers are as of e15cff1. Recording is
+macOS-only: both presets are VideoToolbox encoders and the child process uses macOS spawn
+extensions; elsewhere a start is refused (`[record] recording needs macOS (VideoToolbox)`).
+
+### Measured while writing (ffmpeg 9.0.2, Homebrew, this machine)
+
+- Raw BGRA 1920x1080 through a pipe into the ProRes preset: 600 frames in 1.2-1.3 s, about 460 fps;
+  the H.264 preset the same; the test generator alone 0.38 s. So the encoder runs at about 7x the
+  60 fps it has to sustain at 1080p. Not measured at 4K.
+- Killed with SIGKILL at 3.5 s, a fragmented .mov with 1 s fragments reads in AVFoundation
+  (`avmediainfo`) as 3.000 s, ProRes and H.264 alike: a crash loses at most the fragment in progress.
+- Both presets round-trip black, white, grey 0x80, pure red and pure green to within 2/255 (ProRes
+  decodes 2 low: 0xFD for 0xFF, 0x7E for 0x80). The colour tags read back bt709 primaries, transfer
+  and matrix, limited range.
+- Both ignore alpha: a red pixel with alpha 0 records red. So the recording is the RGB channels as
+  they are, which is what the window shows (the blit to framebuffer 0 copies them, and the window is
+  opaque).
+- `prores_videotoolbox` refuses BGRA tagged with a range (`Could not get pixel format for color
+  format 'bgra' range 'tv'`), so its `setparams` names none; VideoToolbox converts to limited range
+  itself.
+- ProRes HQ at 1080p60 on the test pattern: 182 Mbit/s, about 1.4 GB a minute.
+
+### Config (items 4, 9)
+
+- `ConfigLoader::parseRecord`, in the style of `parseScreen`: `"record"` must be an object with the
+  keys `codec` and `rate`, both optional; any other key is FATAL, naming it. `codec` is `"prores"`
+  or `"h264"` (anything else, a non-string included, is FATAL listing the two). `rate` is an integer
+  from 1 to 240 (`59.94`, `"60"`, `0` or `241` is FATAL; above 240 is a typo, not a rate).
+  Example: `"record": { "codec": "h264", "rate": 30 }`.
+- `AppConfig` gains `std::string record_codec = "prores"; int record_rate = 60;`, read only by the
+  recorder's constructor.
+
+### The schedule and the presets (`include/Recording.hpp`, unit-tested)
+
+- `long recordFramesDue(double now, double t0, int rate)`: `floor((now - t0) * rate + 0.5) + 1`,
+  with `now >= t0`. This is the number of output frames due by an update at `now`, where `t0` is the
+  recording's first update. Frame k's time is `t0 + k / rate`. An update takes every frame that has
+  become due since the update before it. The `+ 0.5` is a half-frame guard (Raised while writing
+  2). With it, a loop running at the output rate takes exactly one frame per update as long as its
+  jitter stays under half a frame. Without it, an update that comes a hair early skips a frame and
+  the next update repeats one.
+- `std::vector<std::string> recordFfmpegArgs(const std::string &codec, int width, int height,
+  int rate, const std::string &path)`: the arguments after the program name:
+  `-hide_banner -loglevel error -nostats -n -f rawvideo -pix_fmt bgra -s <W>x<H> -r <rate> -i
+  pipe:0`, then the preset, then `-movflags +empty_moov+default_base_moof -frag_duration 1000000
+  <path>`.
+  - `prores`: `-vf vflip,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709 -c:v
+    prores_videotoolbox -profile:v hq`.
+  - `h264`: `-vf vflip,scale=out_color_matrix=bt709:out_range=tv,format=nv12,setparams=
+    color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv -c:v h264_videotoolbox -q:v 65
+    -g <rate>`. That is a keyframe every second, so each 1 s fragment can start on one. It measured
+    about 17 Mbit/s on the test pattern at 1080p60.
+  - `-n` means never overwrite. With neither `-n` nor `-y`, ffmpeg would ask on stdin whether to
+    overwrite an existing file, and stdin is the frame pipe.
+- `std::string recordSizeError(const std::string &codec, int width, int height)`: empty, or the
+  reason: ProRes needs an even width; H.264 needs an even width and height.
+- `std::filesystem::path recordingPath(const std::filesystem::path &folder, std::time_t when)`:
+  `<folder>/<YYYYmmdd-HHMMSS>.mov` in local time, the same stamp the settings log uses. While that
+  file exists, it adds `-2`, `-3`, ... before `.mov`. It reads the folder, so it is tested on a temp
+  folder.
+
+### The screen
+
+- `cvglScreen::readInto(GLuint pack_buffer)`: binds the resolve framebuffer as
+  `GL_READ_FRAMEBUFFER` and `pack_buffer` as `GL_PIXEL_PACK_BUFFER`, then calls `glReadPixels(0, 0,
+  w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr)`. That gives bytes B, G, R, A with rows bottom
+  up, which is ffmpeg's `bgra` plus `vflip`; a row is `4w` bytes, so the default pack alignment
+  holds. Then it binds pack buffer 0 and framebuffer 0. It returns at once; the GPU does the copy.
+- `cvglScene::screen()` returns `cvglScreen &` (`*m_screen`).
+
+### The recorder (`include/cvglRecorder.hpp`, `src/gl/cvglRecorder.cpp`)
+
+```cpp
+class cvglRecorder
+{
+public:
+  struct Settings { std::string codec; int rate; glm::ivec2 size; std::filesystem::path folder; };
+  struct Stats { std::filesystem::path path; long frames = 0, repeats = 0, drops = 0; bool ok = false; };
+  explicit cvglRecorder(Settings settings); // prints the boot line
+  ~cvglRecorder();                          // finish()
+  void request(bool on);                    // any thread
+  bool requested() const;                   // any thread
+  void update(cvglScreen *screen, double now); // main thread, once per loop
+  void finish();                            // main thread, blocking
+  std::optional<double> recordedSeconds() const; // main thread
+  const std::optional<Stats> &lastStats() const; // main thread: the last finished recording
+};
+```
+
+- **The request** is an `std::atomic<bool>`, set from any thread (OSC, a cue's tick, Cmd+R).
+  `update` acts on it. The recorder sets it back to false itself when a start is refused or a
+  recording fails, so the next Cmd+R starts a recording rather than stopping one that is not
+  running. Its readers: `update`, Cmd+R's toggle and the tests. No parameter getter reads it.
+- **States** (main thread): idle -> recording -> stopping (readbacks still pending) -> finishing (the
+  writer is draining and ffmpeg is closing) -> idle. A start requested during stopping or finishing
+  waits for idle, because the request stays set. So a stop followed quickly by a start gives two
+  files, the second begun once the first is closed.
+- **`update(screen, now)`**, in this order. `screen` is the screen rendered this loop, or null when
+  the window showed black (`/anim/black`, the wait for the first camera frame).
+  1. Collect: take the pending entries, oldest first, while the oldest is ready. A black entry is
+     always ready; a readback is ready once its fence has signalled (`glClientWaitSync(fence, 0, 0)`).
+     A ready readback is mapped (`glMapBufferRange`, `GL_MAP_READ_BIT`), copied into a free frame
+     buffer, unmapped, its fence deleted, and queued for the writer.
+  2. If the writer is done (it closed ffmpeg's input and reaped it, or it failed): join it, print
+     the stop line, free the buffers and PBOs (and the fences of any readbacks still pending, which
+     a failure leaves), and go idle. A failure also sets the request to false.
+  3. Reconcile: requested and idle starts a recording. Not requested and recording stops it: nothing
+     more is scheduled, later updates collect the pending readbacks, and the writer's queue is closed
+     when none is left.
+  4. While recording: `due = recordFramesDue(now, t0, rate)`, where `t0` is `now` at the update that
+     started it, and `n = due - scheduled`. If `n <= 0`, nothing happens (no readback). Otherwise
+     this loop's image is scheduled for `n` frames. A null `screen` gives a black entry, merged into
+     a black entry just before it. Otherwise `readInto` a free PBO and fence it. `n - 1` is counted
+     as repeats. With no free PBO (three in flight), the frames are dropped: `n` is added to the
+     newest pending entry and counted as drops.
+- **Start**: refused when not on macOS, when `ffmpeg` is not on `PATH` (searched at every start),
+  when `recordSizeError` gives a reason, when the folder cannot be created (`create_directories`;
+  the message names the folder and the error), or when `posix_spawn` fails. A refusal prints a red
+  line naming the reason and sets the request to false. Otherwise:
+  - The pipe gets `FD_CLOEXEC` on both ends. `posix_spawn` runs the resolved path with
+    `recordFfmpegArgs`, with these file actions: the read end to 0, `/dev/null` to 1, and 2
+    inherited (`posix_spawn_file_actions_addinherit_np`).
+  - Spawn attributes: `POSIX_SPAWN_CLOEXEC_DEFAULT`, so nothing else of the app's leaks into ffmpeg
+    (an inherited UDP socket in an ffmpeg still closing its file would keep the OSC port bound
+    against the next launch). And `POSIX_SPAWN_SETPGROUP` with group 0, its own process group: a
+    Ctrl-C in the terminal then reaches only the app, whose shutdown closes the file with every
+    frame in it. In the shared group, ffmpeg would stop first and the app's last writes would fail.
+  - The write end gets `F_SETNOSIGPIPE`, so a dead ffmpeg shows up as `EPIPE` from `write`, not
+    as a SIGPIPE that ends the app.
+  - It allocates 8 frame buffers and one black one (`4wh` bytes each: 8.3 MB at 1080p, 33 MB at 4K)
+    and 3 PBOs (`GL_STREAM_READ`), then starts the writer thread and prints, in green,
+    `[record] 1920x1080 prores at 60 fps -> <path>`.
+- **The writer thread** takes the oldest queued entry and writes its buffer `count` times, each write
+  whole (partial writes and `EINTR` are retried), then puts a frame buffer back on the free list.
+  The queue holds at most 8 entries. An entry that does not fit (8 already queued, or a readback with
+  no free buffer) is dropped: its count is added to the newest queued entry and counted as drops.
+  The main thread and the writer share only one mutex, and the main thread never waits on anything
+  else. When the queue is closed and empty, the writer closes the write end and waits for ffmpeg up
+  to 5 s (polling `waitpid` with `WNOHANG`). If ffmpeg is still running then, it sends `SIGKILL`
+  and waits again. Then it is done. On a write error it is failed (keeping the errno), discards the
+  queue, closes and waits the same way, and is done.
+- **The stop line** (main thread), in green when ffmpeg exited 0 and nothing failed:
+  `[record] <path>: 1234 frames, 20.6 s at 60 fps; 12 repeated (render slower than 60), 3 dropped
+  (recorder behind)`. Otherwise it is red with the cause added: `writing to ffmpeg failed: Broken
+  pipe`, `ffmpeg exited with status 1`, or `ffmpeg did not finish in 5 s and was killed`, plus `the
+  file is readable to its last whole second`. ffmpeg's own error lines appear on the terminal above
+  it, since its stderr is the app's.
+- **`finish()`** (at quit, and from the destructor) works like a stop that blocks. Each pending
+  readback is waited for (`glClientWaitSync`, `GL_SYNC_FLUSH_COMMANDS_BIT`, 1 s; one still not
+  signalled is dropped). Then the queue is closed, the writer joined (it waits for ffmpeg as above)
+  and the stop line printed. From stopping or finishing it does the rest of the same; when idle it
+  does nothing. GL objects are deleted, so it needs the context. The member is declared after
+  `m_scene`, which comes after `context`, so it is destroyed before both.
+- `recordedSeconds()`: `scheduled / rate` while recording, otherwise nullopt. `lastStats()`: set
+  at each stop line. The tests read it.
+- Main-thread cost per kept frame: one `glReadPixels` into a PBO, then later one map and a copy of
+  `4wh` bytes. There is no GL wait. This is not measured yet; the landing measures it (Tests).
+
+### MainProcess (items 7, 10)
+
+- `init`: after `m_scene->init` and before `initMainParamHandlers`, `m_recorder =
+  std::make_unique<cvglRecorder>(...)` with `appConfig.record_codec`, `appConfig.record_rate`,
+  `m_screen_size` and `path(m_project_root) / "recordings"`. Its constructor prints `[record] prores
+  at 60 fps into <folder> (ffmpeg: <path>)`, or in red `[record] ffmpeg not found on PATH:
+  /anim/record will refuse to start`. Checking at boot means a missing ffmpeg shows before the
+  show, not at the first Cmd+R.
+- `mainParameters`, beside `/anim/black`: `param::Bool("/anim/record", "Record the screen to the
+  project's recordings/ folder (1 starts, 0 stops).", nullptr, [this](bool v) {
+  m_recorder->request(v); })`. It has no getter, so it is write-only (Raised while writing 1): not
+  in the panel, and not in the settings dump. The OSC API listing printed at boot still lists it.
+- `draw()`: `m_recorder->update(scene_drawn ? &m_scene->screen() : nullptr, glfwGetTime())` after
+  the scene block, before `bindDefaultFramebuffer`. The first-frame wait path calls
+  `m_recorder->update(nullptr, glfwGetTime())` before its `drawAndPoll`: the window shows black
+  there, so the recording does too. `m_gui.setRecordedSeconds(m_recorder->recordedSeconds())`
+  before `drawInspector`.
+- `kAppShortcuts` gains `{GLFW_KEY_R, GLFW_MOD_SUPER, "cmd+r=record"}`. `handleAppShortcut` calls
+  `m_recorder->request(!m_recorder->requested())` if `m_recorder` exists (the key callback is
+  installed before it). It toggles the request, not the state, so two presses before the next
+  update cancel out.
+- `stop()`: `m_recorder->finish()` after `m_status->stop()`. SuperCollider's voices are freed
+  first, so the sound stops at once, and the file is closed during the rest of the shutdown.
+
+### cvglGUI (item 8)
+
+`setRecordedSeconds(std::optional<double>)` stores the value (main thread). While it is set,
+`drawInspector` shows red `REC m:ss` (`REC 0:12`; the minutes have no limit), first in its window,
+before the Parameters separator. It sits in the inspector so Cmd+A hides it with the rest: drawn on
+its own, it would be seen by the audience whenever the window is the projector output with the GUI
+hidden.
+
+### param::Bool (Raised while writing 1)
+
+`param::Bool(address, description, get, set)` leaves `p.get` empty when `get` is empty, instead of
+wrapping it. A wrapped empty getter would throw `bad_function_call` when the GUI calls it. That makes
+`Parameter`'s own comment ("empty: write-only, not shown in the GUI") reachable through the helper;
+the GUI and `captureSettings` already skip a parameter with no getter.
+
+### Tests
+
+- `test_recording` (no GL):
+  - `recordFramesDue` gives 1 at `t0`, 1 at `t0 + 0.49/60` and 2 at `t0 + 0.51/60`.
+  - A 60 Hz loop whose updates are jittered by up to ±0.4 frame (a fixed pattern) gains exactly one
+    frame per update over 600 updates. A 30 Hz loop gains 2 per update. A 120 Hz loop offset by a
+    quarter render (`(k + 0.25) / 120`) gains one every second update.
+  - `recordSizeError`: prores refuses 1919x1080 and accepts 1920x1081; h264 refuses 1920x1081.
+  - `recordFfmpegArgs`: each preset has its encoder and its profile or quality, h264 at 60 has
+    `-g 60`, both have `-n`, `-s 1920x1080` and `-r 60`, and the last argument is the path.
+  - `recordingPath` on a temp folder gives the timestamp name, then `-2` once that file exists.
+- `test_record_config`, through the `ConfigLoader::load` helper: `{"codec": "h264", "rate": 30}` is
+  accepted; no block gives prores and 60; `"hevc"`, `1` as codec, rate `0`, `241`, `59.94` and
+  `"60"`, and an unknown key each fail.
+- `test_gl_record` (hidden window; SKIP without a display or without ffmpeg on PATH):
+  - Setup: a 64x48 `cvglScreen`, red on its top half and blue on the bottom (scissored clears into
+    its framebuffer, then `resolve`), and a recorder at 60 into a temp folder.
+  - `request(true)`, then 30 updates at `now = k/60`, then 10 with `nullptr` (black), then 10 at
+    1/30 s spacing (20 frames). After each update, `glFinish` and a 5 ms sleep, so that no readback
+    or queue entry is dropped. Then `finish()`.
+  - `lastStats()`: ok, 60 frames, 10 repeats, 0 drops.
+  - Decoded with `cv::VideoCapture` (OpenCV's ffmpeg backend reads ProRes): 60 frames; frame 0 is
+    red on its top row and blue on its bottom row (the flip); frame 35 is black; frame 55 is red and
+    blue again.
+  - A 63x48 prores recorder: `request(true)` and one update leave `requested()` false and nothing
+    in its folder.
+  - Stop then start: `request(false)`, an update, then `request(true)`, and updates (5 ms apart)
+    until a second file exists, up to 3 s. Both files decode.
+- At landing, measured by hand rather than tested: `lua_core` on sc-dev records for a minute at the
+  screen's size. The stop line should report 0 dropped. `update`'s main-thread time per kept frame,
+  timed once and the timing then removed, should be under about 1 ms at 1080p. The file should open
+  in QuickTime Player. The numbers go in "S3 as built".
+
+### Docs on landing
+
+- `CHANGELOG.md`: the `record` config block; `/anim/record` (write-only: not in the panel or the
+  settings dump) and Cmd+R; `param::Bool` with an empty getter is write-only; the `recordings/` folder and
+  its file names; the `ffmpeg` binary needed at runtime (Homebrew; already installed with OpenCV);
+  the boot and stop lines; a crash leaves the file readable to its last whole second.
+- `ARCHITECTURE.md`: the `/anim/` list (`:249`) gains `/anim/record`; the render path (the recorder
+  after the scene, before present); threading (the writer thread, the ffmpeg child process); the §2
+  component summaries.
+- `CLAUDE.md`: under Build, the `ffmpeg` binary as a runtime dependency for recording; under
+  Running, one line saying Cmd+R records the screen to `<project>/recordings/`.
+- `.gitignore`: `proj/*/recordings/` (Raised while writing 3).
+- This doc: "S3 as built", Staging, status.
+
+### Not in S3 (added while writing)
+
+- The status protocol (`docs/app-status-protocol.md`) reporting whether the app is recording.
+
+### Raised while writing (agreed 2026-11-28)
+
+1. **`/anim/record` has no getter: it is set, never read back.** The settings dump (Cmd+P, the
+   panel's Print settings, and the autosaved `logs/cvgl-settings-*.txt`) lists every panel parameter
+   that has a getter, as an `outputBundle:set` block to paste into a cue's init. Pasted there,
+   `/anim/record = false` would stop a recording when that cue starts, and `true` would start one.
+   Agreed: no getter, so recording is not state as far as settings go, and the panel does not offer
+   it. Cmd+R, OSC and cues start and stop it; the inspector's `REC m:ss` shows it. Not taken: a
+   `Parameter` field `in_settings` read by `captureSettings` (recommended at the time); skipping
+   `/anim/record` by address in `captureSettings`, a special case inside a generic function.
+2. **Item 5's rule, stated exactly.** "The latest frame rendered by its time" can only be decided one
+   render later, so it needs every render read back, which goes against item 5's own "only frames
+   that will be kept are read back". The spec takes the render nearest each frame's time instead (the
+   half-frame guard). That is at most half a frame from the agreed rule, still one readback per kept
+   frame, and on a steady loop at the output rate exactly one render per frame despite jitter.
+   Agreed as recommended. Not taken: the literal rule, reading back every render.
+3. **`proj/*/recordings/` in `.gitignore`.** A minute of ProRes HQ at 1080p60 is about 1.4 GB, and
+   `git status` already lists the untracked `logs/` folders. Agreed: add the line. Not taken: leave
+   recordings untracked but listed, as `logs/` is.
