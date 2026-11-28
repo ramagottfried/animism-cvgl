@@ -883,6 +883,12 @@ void cvglGUI::drawInspector(MapOSC& bundle)
     ImGui::Begin("Analysis Inspector", &m_show_inspector);
     keepInspectorOnScreen();
 
+    if (m_recorded_seconds)
+    {
+        const long s = static_cast<long>(*m_recorded_seconds);
+        ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "REC %ld:%02ld", s / 60, s % 60);
+    }
+
     // --- Parameter Sections ---
     ImGui::SeparatorText("Parameters");
 

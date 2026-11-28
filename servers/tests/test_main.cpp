@@ -22,6 +22,7 @@ using json = nlohmann::json;
 #include "IsfOperation.hpp"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
+#include "Recording.hpp"
 #include "ScreenFit.hpp"
 #include "SettingsDump.hpp"
 #include "StatusSender.hpp"
@@ -31,6 +32,7 @@ using json = nlohmann::json;
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
 #include "cvglHelperFunctions.hpp"
+#include "cvglRecorder.hpp"
 #include "cvglScene.hpp"
 #include <cmath>
 
@@ -1457,6 +1459,306 @@ static bool test_screen_config()
   }
 
   std::cout << (ok ? "OK: screen config." : "screen config FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_recording()
+{
+  std::cout << "\n--- Testing recording helpers ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  const double t0 = 10.0;
+  check(recordFramesDue(t0, t0, 60) == 1, "1 due at t0");
+  check(recordFramesDue(t0 + 0.49 / 60, t0, 60) == 1, "still 1 at 0.49 frame");
+  check(recordFramesDue(t0 + 0.51 / 60, t0, 60) == 2, "2 due at 0.51 frame");
+
+  {
+    // A 60 Hz loop, jittered by up to +-0.4 frame (a fixed pattern): one frame per update.
+    const double jitter[] = {0.0, 0.4, -0.4, 0.2, -0.3, 0.35, -0.1, 0.0};
+    long last = 0;
+    bool each = true;
+    for (int k = 0; k < 600; ++k)
+    {
+      const double j = k == 0 ? 0.0 : jitter[k % 8];
+      const long due = recordFramesDue(t0 + (k + j) / 60.0, t0, 60);
+      each = each && due - last == 1;
+      last = due;
+    }
+    check(each && last == 600, "60 Hz jittered: one frame per update over 600");
+  }
+  {
+    long last = 0;
+    bool each = true;
+    for (int k = 0; k < 300; ++k)
+    {
+      const long due = recordFramesDue(t0 + k / 30.0, t0, 60);
+      each = each && (k == 0 ? due == 1 : due - last == 2);
+      last = due;
+    }
+    check(each, "30 Hz loop at 60: 2 per update");
+  }
+  {
+    // 120 Hz offset a quarter render: one frame every second update (the odd ones).
+    long last = 0;
+    bool alt = true;
+    for (int k = 0; k < 240; ++k)
+    {
+      const long due = recordFramesDue(t0 + (k + 0.25) / 120.0, t0, 60);
+      alt = alt && (k == 0 ? due == 1 : due - last == (k % 2 == 1 ? 1 : 0));
+      last = due;
+    }
+    check(alt && last == 121, "120 Hz loop at 60: one per two");
+  }
+
+  check(recordSizeError("prores", 1920, 1081).empty(), "prores accepts 1920x1081");
+  check(!recordSizeError("prores", 1919, 1080).empty(), "prores refuses 1919x1080");
+  check(!recordSizeError("h264", 1920, 1081).empty(), "h264 refuses 1920x1081");
+  check(recordSizeError("h264", 1920, 1080).empty(), "h264 accepts 1920x1080");
+
+  auto has = [](const std::vector<std::string> &a, const std::string &x)
+  { return std::find(a.begin(), a.end(), x) != a.end(); };
+  const auto pr = recordFfmpegArgs("prores", 1920, 1080, 60, "/x/a.mov");
+  const auto h = recordFfmpegArgs("h264", 1920, 1080, 60, "/x/a.mov");
+  check(has(pr, "prores_videotoolbox") && has(pr, "hq") && !has(pr, "-g"), "prores preset");
+  check(has(h, "h264_videotoolbox") && has(h, "-q:v") && has(h, "65"), "h264 preset");
+  check(has(h, "-g") && *(std::find(h.begin(), h.end(), "-g") + 1) == "60", "h264 -g 60");
+  for (const auto *a : {&pr, &h})
+  {
+    check(has(*a, "-n"), "has -n");
+    check(has(*a, "1920x1080") && has(*a, "-s"), "has -s 1920x1080");
+    check(has(*a, "-r") && *(std::find(a->begin(), a->end(), "-r") + 1) == "60", "has -r 60");
+    check(a->back() == "/x/a.mov", "last argument is the path");
+  }
+
+  {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "cvgl_test_recording_path";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::time_t when = std::time(nullptr);
+    char stamp[32];
+    std::tm tm_local{};
+    localtime_r(&when, &tm_local);
+    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm_local);
+    const fs::path first = recordingPath(dir, when);
+    check(first == dir / (std::string(stamp) + ".mov"), "recordingPath is the timestamp name");
+    std::ofstream(first) << "x";
+    check(recordingPath(dir, when) == dir / (std::string(stamp) + "-2.mov"), "then -2");
+    std::ofstream(recordingPath(dir, when)) << "x";
+    check(recordingPath(dir, when) == dir / (std::string(stamp) + "-3.mov"), "then -3");
+    fs::remove_all(dir);
+  }
+
+  std::cout << (ok ? "OK: recording helpers." : "recording helpers FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_record_config()
+{
+  std::cout << "\n--- Testing record config parsing ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  auto load = [&](const std::string &recordJson, AppConfig &out)
+  {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "cvgl_test_record_config.json").string();
+    std::ofstream(path) << "{\"record\": " << recordJson << "}";
+    return ConfigLoader::load(path, "", out);
+  };
+
+  {
+    AppConfig c;
+    check(load(R"({"codec": "h264", "rate": 30})", c), "record loads");
+    check(c.record_codec == "h264" && c.record_rate == 30, "record stored");
+  }
+  {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "cvgl_test_record_config_none.json").string();
+    std::ofstream(path) << "{}";
+    AppConfig c;
+    check(ConfigLoader::load(path, "", c) && c.record_codec == "prores" && c.record_rate == 60,
+          "no block gives prores and 60");
+  }
+  {
+    AppConfig c;
+    check(load("{}", c) && c.record_codec == "prores" && c.record_rate == 60,
+          "an empty block gives the defaults");
+  }
+  for (const char *bad :
+       {R"({"codec": "hevc"})", R"({"codec": 1})", R"({"rate": 0})", R"({"rate": 241})",
+        R"({"rate": 59.94})", R"({"rate": "60"})", R"({"fps": 30})"})
+  {
+    AppConfig c;
+    check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
+  }
+
+  std::cout << (ok ? "OK: record config." : "record config FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_gl_record()
+{
+  std::cout << "\n--- Testing GL recording ---" << std::endl;
+  namespace fs = std::filesystem;
+  {
+    bool have_ffmpeg = false;
+    if (const char *env = getenv("PATH"))
+    {
+      std::stringstream ss(env);
+      std::string dir;
+      while (std::getline(ss, dir, ':'))
+        if (!dir.empty() && access((dir + "/ffmpeg").c_str(), X_OK) == 0)
+          have_ffmpeg = true;
+    }
+    if (!have_ffmpeg)
+    {
+      std::cout << "SKIP test_gl_record: no ffmpeg on PATH" << std::endl;
+      return true;
+    }
+  }
+  bool ok = true;
+  auto check = [&](bool c, const std::string &what)
+  {
+    std::cout << (c ? "  PASS " : "  FAIL ") << what << std::endl;
+    if (!c)
+      ok = false;
+  };
+
+  cvglContext ctx;
+  if (!ctx.setupWindow(64, 48, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_record: no window/GL context available" << std::endl;
+    return true;
+  }
+
+  const fs::path root = fs::temp_directory_path() / "cvgl_test_gl_record";
+  fs::remove_all(root);
+  {
+    cvglScreen screen(64, 48);
+    screen.bind();
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 24, 64, 24); // GL's bottom-left origin: this is the top half
+    glClearColor(1.f, 0.f, 0.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(0, 0, 64, 24);
+    glClearColor(0.f, 0.f, 1.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    screen.resolve();
+
+    auto step = [&](cvglRecorder &rec, cvglScreen *s, double now)
+    {
+      rec.update(s, now);
+      glFinish();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+
+    cvglRecorder rec({"prores", 60, {64, 48}, root / "a"});
+    rec.request(true);
+    for (int k = 0; k < 30; ++k)
+    {
+      step(rec, &screen, k / 60.0);
+      // The first frame is queued by the second update, and ffmpeg's first read waits while its
+      // encoder opens (110-150 ms measured at 1080p). These updates run ~5 ms apart, so the 8-entry
+      // queue covers ~40 ms of them, not the 133 ms it covers at 60 fps: without the wait it fills.
+      if (k == 1)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    }
+    for (int k = 30; k < 40; ++k)
+      step(rec, nullptr, k / 60.0);
+    for (int k = 0; k < 10; ++k)
+      step(rec, &screen, 39 / 60.0 + (k + 1) / 30.0);
+    rec.finish();
+
+    const auto &st = rec.lastStats();
+    check(st && st->ok && st->frames == 60 && st->repeats == 10 && st->drops == 0,
+          "stats: ok, 60 frames, 10 repeats, 0 drops" +
+              (st ? " (got " + std::to_string(st->frames) + "/" + std::to_string(st->repeats) +
+                        "/" + std::to_string(st->drops) + ")"
+                  : std::string(" (none)")));
+    if (st)
+    {
+      cv::VideoCapture cap(st->path.string());
+      std::vector<cv::Mat> frames;
+      cv::Mat f;
+      while (cap.read(f))
+        frames.push_back(f.clone());
+      check(frames.size() == 60, "decodes 60 frames, got " + std::to_string(frames.size()));
+      auto px = [&](size_t i, int y, int x)
+      { return i < frames.size() ? frames[i].at<cv::Vec3b>(y, x) : cv::Vec3b(); };
+      // OpenCV gives BGR.
+      const cv::Vec3b top = px(0, 0, 32), bottom = px(0, 47, 32);
+      check(top[2] > 200 && top[0] < 60, "frame 0: red on the top row");
+      check(bottom[0] > 200 && bottom[2] < 60, "frame 0: blue on the bottom row");
+      const cv::Vec3b blk = px(35, 24, 32);
+      check(blk[0] < 30 && blk[1] < 30 && blk[2] < 30, "frame 35 is black");
+      const cv::Vec3b t55 = px(55, 0, 32), b55 = px(55, 47, 32);
+      check(t55[2] > 200 && b55[0] > 200, "frame 55 is red and blue again");
+    }
+
+    {
+      cvglRecorder odd({"prores", 60, {63, 48}, root / "odd"});
+      odd.request(true);
+      odd.update(&screen, 0.0);
+      check(!odd.requested(), "63x48 prores is refused: request set back to false");
+      check(!fs::exists(root / "odd") || fs::is_empty(root / "odd"), "nothing in its folder");
+    }
+
+    {
+      cvglRecorder two({"prores", 60, {64, 48}, root / "two"});
+      two.request(true);
+      two.update(&screen, 0.0);
+      glFinish();
+      two.request(false);
+      two.update(&screen, 1.0 / 60);
+      two.request(true);
+      double now = 2.0 / 60;
+      auto files = [&]
+      {
+        int n = 0;
+        if (fs::exists(root / "two"))
+          for (const auto &e : fs::directory_iterator(root / "two"))
+            n += e.path().extension() == ".mov";
+        return n;
+      };
+      const auto begin = std::chrono::steady_clock::now();
+      while (files() < 2 && std::chrono::steady_clock::now() - begin < std::chrono::seconds(3))
+      {
+        step(two, &screen, now);
+        now += 1.0 / 60;
+      }
+      check(files() == 2, "stop then start gives a second file");
+      two.finish();
+      int decoded = 0;
+      if (fs::exists(root / "two"))
+        for (const auto &e : fs::directory_iterator(root / "two"))
+        {
+          cv::VideoCapture cap(e.path().string());
+          cv::Mat f;
+          if (cap.isOpened() && cap.read(f) && !f.empty())
+            ++decoded;
+        }
+      check(decoded == 2, "both files decode");
+    }
+  }
+  fs::remove_all(root);
+
+  std::cout << (ok ? "OK: gl record." : "gl record FAILED.") << std::endl;
   return ok;
 }
 
@@ -6455,6 +6757,8 @@ int main()
   all_tests_passed &= test_screen_fit();
   all_tests_passed &= test_camera_to_screen();
   all_tests_passed &= test_screen_config();
+  all_tests_passed &= test_recording();
+  all_tests_passed &= test_record_config();
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
@@ -6468,6 +6772,7 @@ int main()
   all_tests_passed &= test_osc_namespace_gl(); // /gl/ roots, operation names (hidden window)
   all_tests_passed &= test_gl_ops();     // shader folders: resolution, missing built-ins (hidden window)
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
+  all_tests_passed &= test_gl_record();  // screen recording through ffmpeg (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the
   // hardware #ifdef WITH_BLACKMAGIC

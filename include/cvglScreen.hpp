@@ -104,6 +104,18 @@ public:
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
   }
 
+  // The resolved image into `pack_buffer` (a GL_PIXEL_PACK_BUFFER of at least 4 * width * height
+  // bytes): bytes B, G, R, A, rows bottom up. Returns at once; the GPU does the copy, so the caller
+  // fences it. Leaves pack buffer 0 and framebuffer 0 bound.
+  void readInto(GLuint pack_buffer)
+  {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_resolve_fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+    glReadPixels(0, 0, m_width, m_height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  }
+
   inline GLuint texture() const
   {
     return m_tex;

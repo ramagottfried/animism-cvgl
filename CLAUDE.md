@@ -77,6 +77,8 @@ Key CMake targets:
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
 - `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). They no longer build (they used `cvglContext`'s removed transform and resize callback); treat as reference/archive, not active development targets.
 
+Recording (`/anim/record`, Cmd+R) needs the `ffmpeg` binary on `PATH` at runtime (macOS, VideoToolbox encoders); Homebrew's OpenCV already depends on the `ffmpeg` formula, which installs it. The build does not.
+
 Build options: `-DWITH_BLACKMAGIC=ON/OFF` (DeckLink SDK support, on by default, forced off on macOS... actually forced off only for CUDA; Blackmagic SDK path is expected at `../Blackmagic DeckLink SDK 12.4` relative to the repo), `-DWITH_CUDA=ON/OFF` (off on macOS).
 
 Shaders are not built: every one is read at boot from the folders `paths.shaders` lists (default
@@ -96,6 +98,7 @@ there is no separate list to add them to.
 ./launch_animism.sh [project-name|folder]   # defaults to "sc-dev"; finds build/lua_core (or build/Release, etc.)
                                        # and proj/<project-name>/config.json (or a *_config.json), then execs it
 ```
+Cmd+R (or `/anim/record`) records the screen to `<project>/recordings/<date-time>.mov`; the `record` config block picks the codec (`prores` or `h264`) and rate.
 `CVGL_BIN=lua_cli rlwrap ./launch_animism.sh [project-name]` runs the windowless REPL build instead.
 Or run the binary directly with an explicit config: `./build/lua_core path/to/config.json`.
 

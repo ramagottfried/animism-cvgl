@@ -33,6 +33,7 @@ The architecture is built on several key software engineering principles:
     *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
     *   Each analysed camera frame is handed to `CueRunner::frameDataToLua()`, and what the cue wrote comes back to be routed (engine parameters, OSC out).
     *   `cvglContext` owns the window (no multisampling: only the present and ImGui draw into it); `framebufferSize()` is the window's framebuffer in pixels ((0, 0) with no window, and while it is minimised). The screen's size is decided at boot (`screen.size` in the config, else the first camera's, else 1280x720) and the window opens at it, capped to the monitor's work area. `draw()` measures `dt` between renders and hands it to `cvglScene::render(dt)`, tells the scene the analysed frame's camera and size when a new frame is taken (`setAnalysedSource`, the camera id from `cvglCV::displayFrameCamera()`), publishes the analysed placement's `to_screen` to Lua's `cameraToScreen`, then clears framebuffer 0 and calls `cvglScene::present(context.framebufferSize())` before the GUI draws over it. The scene owns the `/gl/chain` targets, the loop's buffers and their parameters (scene-owned GL objects, like its mask and flow targets).
+*   **Recording:** `cvglRecorder` (`include/cvglRecorder.hpp`, member `m_recorder`, declared after `m_scene` so it is destroyed first, while the GL context lives) records the screen. `draw()` calls `m_recorder->update(&screen, glfwGetTime())` once per loop, after the scene block and before the present (`nullptr` while the window shows black: `/anim/black`, the wait for the first camera frame). `/anim/record` and Cmd+R set its request; `update` acts on it. Each start opens `<project>/recordings/<date-time>.mov`; `stop()` calls `finish()` after the status `bye`. The `record` config block (`codec`, `rate`) is read by its constructor. `Recording.hpp` holds the pure parts (the frame schedule, the ffmpeg arguments, the size rule, the file name). Design: `docs/output-plan.md`, S3.
 *   **Shutdown:** there is one exit path, `run()` returning into `stop()` — freeing the voice group, sending `/notify 0` from the listener socket, joining the camera threads, closing the socket. `Cmd+Q` (GLFW's macOS menu turns it into a window-close request) and the window close button reach it through `context.shouldClose()`; `SIGINT` (Ctrl-C in the terminal) and `SIGTERM` reach it through a handler that does nothing but set `s_shutdown_requested`, which the same loop polls. The handler is deliberately that thin: it can run on any thread at any point, so freeing SC nodes or printing from it risks deadlocking against a lock the main thread is holding. A **second** Ctrl-C restores the default disposition and re-raises, which is the escape hatch if the graceful path wedges — before this existed the *first* Ctrl-C did that unconditionally, leaving persistent voices sounding with no client left to free them. `launch_animism.sh` `exec`s the binary so no wrapper shell sits between the terminal and the handler.
 
 #### `lua_cli` - the windowless alternative
@@ -171,6 +172,8 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
     *   **Mechanism:** `SwapBuffer<T>` (`include/SwapBuffer.hpp`): a front and a back value, a mutex held only for the move or swap, and a "ready" flag. `m_analysis_results` carries the geometry, `m_inspector_bundle` the bundle the inspector shows.
     *   **Purpose:** Hands the worker thread's results to the GL thread, which reads the front value without a lock.
 
+4.  **Recording (`cvglRecorder`):** one writer thread and one child process. The GL thread reads each kept frame back through a ring of 3 pixel-pack buffers, each with a fence, and later copies a signalled one into one of 8 frame buffers and queues it (at most 8 entries); it never waits on the GPU. The writer thread pops entries and writes them whole to the pipe of an `ffmpeg` child (`posix_spawn`, its own process group, `FD_CLOEXEC` on the pipe so nothing else leaks into it). The two share one mutex (the queue and the free list); a full queue drops the frame (a repeat of the one before, counted). When the queue is closed and empty the writer closes the pipe and waits for ffmpeg up to 5 s, then kills it. ffmpeg dying or a full disk fails the recording and the show goes on.
+
 ### c. Performance: The "Zero-Copy" Move
 To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) wherever possible.
 
@@ -246,7 +249,7 @@ processors, so one message sets it on each and the value carries over when the p
 four roots, by what it controls: `/cv/` (`cvglCV`, every processor, and `/cv/resize` from the main
 process), `/gl/` (`cvglScene` only: drawables, built-in shaders, `/gl/chain`, user operations as
 `/gl/<op>/<input>`), `/video/` (the main process: `/video/source`, `/video/flip`, `/video/enable`,
-`/video/movie/*`) and `/anim/` (the app: `/anim/black`, `/anim/mirror_gui`, and the status protocol's
+`/video/movie/*`) and `/anim/` (the app: `/anim/black`, `/anim/mirror_gui`, `/anim/record` (write-only: no getter, so not in the panel or the settings dump), and the status protocol's
 `/anim/query`). A literal address is written in full; where the scene composes or quotes one it takes
 the root from `cvglScene::kOscRoot`. An operation's name is refused only if it is a segment the scene
 already owns directly under `/gl/`, so `shader-lib/invert.fs` loads as `/gl/invert/...` beside the CV
@@ -277,6 +280,10 @@ This flow describes the sequence of calls to render a single frame.
                 | 5. spec->setupUniforms(shader, d->attributes, context)  // The expert sets its uniforms
                 | 6. texture->bind()
                 | 7. mesh->draw()                                         // The mesh draws itself
+ |
+ +-> [cvglRecorder::update(screen, now)]  (after the scene, before present: collects finished readbacks, starts/stops on the request, schedules this loop's image into a pixel-pack buffer with a fence)
+ |
+ +-> [cvglScene::present(window_pixels)]  (the screen fitted into the window)
 ```
 
 ### c. Data Flow: Handling an OSC Message (e.g., `/gl/hull/width`)

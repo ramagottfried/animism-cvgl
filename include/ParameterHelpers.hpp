@@ -95,7 +95,9 @@ inline Parameter Bool(std::string address, std::string description, std::functio
   p.description = std::move(description);
   p.type = ParamType::BOOLEAN;
   p.set = [set = std::move(set)](const OSCAtomVector &v) { set(v.getFloat() > 0.0f); };
-  p.get = [get = std::move(get)]() -> ParamValue { return get(); };
+  // An empty getter leaves p.get empty: write-only, not in the panel or the settings dump.
+  if (get)
+    p.get = [get = std::move(get)]() -> ParamValue { return get(); };
   return p;
 }
 

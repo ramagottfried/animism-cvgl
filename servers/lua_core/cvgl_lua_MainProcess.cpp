@@ -87,6 +87,10 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   if (!m_scene->init(m_shader_paths, m_screen_size))
     return false;
 
+  m_recorder = std::make_unique<cvglRecorder>(
+      cvglRecorder::Settings{appConfig.record_codec, appConfig.record_rate, m_screen_size,
+                             std::filesystem::path(m_project_root) / "recordings"});
+
   initGui(appConfig);
   initMainParamHandlers();
   m_gui.registerConfigCallback(
@@ -333,6 +337,9 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
       param::Bool("/video/enable", "Enable/disable video frame rendering.", m_draw_frame),
       param::Bool("/anim/black", "Render a black screen.", m_draw_black),
       param::Bool(
+          "/anim/record", "Record the screen to the project's recordings/ folder (1 starts, 0 stops).",
+          nullptr, [this](bool v) { m_recorder->request(v); }),
+      param::Bool(
           "/anim/mirror_gui", "Mirror the GUI horizontally for rear projection.",
           [this] { return m_gui.m_mirror_x.load(); }, [this](bool v) { m_gui.setMirrorX(v); }),
 
@@ -494,6 +501,10 @@ void cvgl_lua_MainProcess::stop()
   // Tell status listeners we are going (/anim/bye).
   if (m_status)
     m_status->stop();
+
+  // Closes the recording's file; the rest of the shutdown follows while ffmpeg finishes.
+  if (m_recorder)
+    m_recorder->finish();
 
   // Set the base shutdown flag so processors check it before queueing work
   m_cv.stop();
@@ -685,6 +696,8 @@ void cvgl_lua_MainProcess::draw()
     const bool stillWaiting = !m_new_frame.load() && !m_camera_providers.empty();
     if (stillWaiting)
     {
+      // The window shows black here, so the recording does too.
+      m_recorder->update(nullptr, glfwGetTime());
       context.bindDefaultFramebuffer();
       context.clear();
       context.drawAndPoll(); // Just clear, swap, and wait for VSync.
@@ -755,6 +768,8 @@ void cvgl_lua_MainProcess::draw()
     Utility_FFI::setCameraToScreen(m_scene->analysedPlacement().to_screen);
   }
 
+  m_recorder->update(scene_drawn ? &m_scene->screen() : nullptr, glfwGetTime());
+
   context.bindDefaultFramebuffer();
   context.clear();
   if (scene_drawn)
@@ -766,6 +781,7 @@ void cvgl_lua_MainProcess::draw()
       cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
                      glm::vec2(m_screen_size), glm::vec2(window_w, window_h)));
   m_gui.beginFrame();
+  m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
   m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.render();
 
@@ -874,6 +890,7 @@ const AppShortcut kAppShortcuts[] = {
     {GLFW_KEY_F, GLFW_MOD_SUPER, "cmd+f=fullscreen"},
     {GLFW_KEY_W, GLFW_MOD_SUPER, "cmd+w=exit fullscreen"},
     {GLFW_KEY_P, GLFW_MOD_SUPER, "cmd+p=print settings"},
+    {GLFW_KEY_R, GLFW_MOD_SUPER, "cmd+r=record"},
 };
 } // namespace
 
@@ -991,6 +1008,11 @@ bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
     return true;
   case GLFW_KEY_P:
     printSettings();
+    return true;
+  case GLFW_KEY_R:
+    // Toggles the request, not the state: two presses before the next update cancel out.
+    if (m_recorder)
+      m_recorder->request(!m_recorder->requested());
     return true;
   }
   return false;

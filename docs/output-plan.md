@@ -1,7 +1,7 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: **in discussion** (2026-11-28). S1 (the screen) and S2 (fit per source) built; S3
-(recording) agreed and specified, not built; S4 not designed.
+Status: **in discussion** (2026-11-28). S1 (the screen), S2 (fit per source) and S3 (recording)
+built; S4 not designed.
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -19,7 +19,7 @@ first camera. Both features hit that first, so it is fixed first.
   each with its own camera-space mapping in place of the single `transform`. Agreed 2026-11-28,
   specified (see "S2" and "S2 spec"), built 2026-11-28 (see "S2 as built").
 - **S3. Recording.** The screen read back without stalling the render, encoded on its own thread.
-  Agreed and specified 2026-11-28 (see "S3", "S3 spec"); not built.
+  Agreed and specified 2026-11-28 (see "S3", "S3 spec"), built 2026-11-28 (see "S3 as built").
 
 - **S4. Views** (raised 2026-11-28; placed after S3 the same day, not designed). Several windows
   showing the screen, each a region of it (the whole by default), on any monitor, windowed or
@@ -931,3 +931,43 @@ the GUI and `captureSettings` already skip a parameter with no getter.
 3. **`proj/*/recordings/` in `.gitignore`.** A minute of ProRes HQ at 1080p60 is about 1.4 GB, and
    `git status` already lists the untracked `logs/` folders. Agreed: add the line. Not taken: leave
    recordings untracked but listed, as `logs/` is.
+
+## S3 as built (2026-11-28)
+
+Built to the S3 spec. `lua_core` and `cvgl_tests` build; `cvgl_tests` passes, with
+`test_gl_record` running rather than skipped. Where the build went beyond or apart from the spec:
+
+- **`Stats.frames` is the frames written to ffmpeg** (whole writes only), so the stop line's
+  seconds are the file's length. The spec named the field without saying what it counts.
+- **`finish()`**: a readback still not signalled after 1 s adds its count to the newest queued
+  entry and is counted as dropped. A readback that does not fit the queue is dropped, as during a
+  recording; `finish()` does not wait for room.
+- **The writer holds one frame buffer while it writes**, so with 8 frame buffers at most 7
+  readbacks queue behind it. The queue's limit of 8 is reached only by black entries.
+- **ffmpeg ended by a signal** is reported as `ffmpeg ended on signal N`, beside the spec's exit
+  status and 5 s kill.
+- **`test_gl_record` waits 1 s after its second update.** ffmpeg's first read waits while its
+  encoder opens: 110-150 ms at 1080p, measured by feeding the same arguments from a simulation
+  of the queue at 60 fps. The test's updates run about 5 ms apart, so its 8 entries cover about
+  40 ms, not 133 ms, and without the wait the queue filled (13-32 drops). Its last phase runs at
+  `39/60 + (k + 1)/30`, which gives the 20 frames the spec states. The 120 Hz check asserts the
+  alternation itself (a frame on every odd update, 121 over 240), not only the total.
+
+Measured at landing, `lua_core` on sc-dev: the screen 1920x1080 from camera 0, ProRes at 60. The
+display runs at 120 Hz, so the loop does too, and every second update keeps a frame.
+
+- **A 62 s recording**: 3723 frames, 62.0 s, 2 repeated, 1 dropped. The file is ProRes 422 HQ,
+  1920x1080, 60 fps, tagged bt709 with limited range, and 62.050 s long in both ffprobe and
+  AVFoundation (`avmediainfo`). It is 3.0 GB, about 2.9 GB a minute on a camera image. The test
+  pattern's 1.4 GB was low.
+- **Main-thread time**, timed once and the timing then removed: `update` 0.05-0.1 ms on average;
+  `readInto` plus its fence 0.04 ms mean and 0.6 ms max; the map and copy of a kept frame 0.14 ms
+  mean and 0.72 ms max. The largest update, 4.6 ms, is the start (the buffer allocation and the
+  spawn).
+- **The one drop is ffmpeg's start.** The first recording after launch dropped one frame, at output
+  frame 11 (about 0.18 s in), with 7 entries queued and no free buffer. Three later recordings in the
+  same run dropped none. So the spec's "0 dropped" holds, except for one frame of the first
+  recording after launch.
+- **Ctrl-C during a recording**: the shutdown's `finish()` closed the file with a green stop line,
+  and all 5.0 s read back. Stop then start made a new file each time, four in one run.
+- QuickTime Player itself was not opened; AVFoundation, which it is built on, reads every file.

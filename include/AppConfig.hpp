@@ -11,6 +11,11 @@ struct AppConfig {
     // The screen's size in pixels from "screen.size"; 0, 0 when the key is absent.
     int screen_width = 0, screen_height = 0;
 
+    // The "record" section: the preset ("prores" or "h264") and the output rate in frames per
+    // second (1-240). Read only by the recorder's constructor.
+    std::string record_codec = "prores";
+    int record_rate = 60;
+
     // OSC Settings
     int osc_receive_port = 8888;
 

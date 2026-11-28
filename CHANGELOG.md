@@ -6,6 +6,37 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 (g) — Recording the screen (`/anim/record`, Cmd+R)
+
+Spec: `docs/output-plan.md`, S3.
+
+- **`/anim/record`** (1 starts, 0 stops) and **Cmd+R** (toggles it; eaten, never reaches a cue)
+  record the screen as it is after `render`, at its own size: what the window shows minus the GUI
+  and the bars. While `/anim/black` is on, black frames are written. Alpha is dropped.
+- **Write-only.** `/anim/record` has no getter, so it is not in the panel and not in the settings
+  dump (a pasted `outputBundle:set` would otherwise start or stop a recording when a cue starts).
+  `param::Bool(address, description, get, set)` with an empty `get` now leaves `p.get` empty
+  (write-only) instead of wrapping it, which would throw when the GUI called it.
+- **The `record` config block**, both keys optional: `"record": { "codec": "h264", "rate": 30 }`.
+  `codec` is `"prores"` (default, ProRes 422 HQ) or `"h264"`; `rate` is an integer from 1 to 240
+  (default 60). Anything else, an unknown key included, is FATAL at load.
+- **Files:** each start opens `<project>/recordings/<YYYYmmdd-HHMMSS>.mov` (`-2`, `-3`, ... if it
+  exists), beside `logs/`; `proj/*/recordings/` is in `.gitignore`. Output is a fixed rate: each
+  output frame takes the render nearest its time, a repeat when the render is slow, a skip when
+  fast, so the duration is right. The render never waits on the GPU or the encoder; a frame the
+  recorder cannot take is dropped (a repeat of the one before) and counted.
+- **ffmpeg** (the binary, on `PATH`) encodes: raw frames are piped to a child process, with the
+  VideoToolbox encoders, so recording is macOS-only (elsewhere a start is refused). Homebrew's OpenCV
+  already installs it. A start is refused (red line, the request goes back to 0) when it is missing,
+  when the screen's size is odd (ProRes needs an even width, H.264 an even width and height), or when
+  the folder cannot be made.
+- **Lines:** at boot `[record] prores at 60 fps into <folder> (ffmpeg: <path>)`, or in red that
+  ffmpeg was not found; at start `[record] 1920x1080 prores at 60 fps -> <path>`; at stop the path,
+  frames, seconds, repeats and drops, in red with the cause when ffmpeg or the disk failed. The
+  inspector shows `REC m:ss` while recording (so Cmd+A hides it with the rest).
+- **A crash** (even SIGKILL) leaves the file readable up to its last whole second (fragmented
+  `.mov`). A normal quit closes the file; Ctrl-C reaches only the app, so its shutdown does.
+
 ## 2026-11-28 (e) — Fit per source: each camera placed by its own aspect
 
 **Breaking for a cue that draws `lua_shape` / `lua_bezier` at CV positions, and for a project that

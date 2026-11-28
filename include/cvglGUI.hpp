@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <atomic>
 #include <string>
 #include <unordered_map>
@@ -40,6 +41,10 @@ public:
 
     // UI Content
     void drawInspector(MapOSC& bundle);
+
+    // While set, the inspector shows red "REC m:ss" first in its window (it is the GUI, so it is
+    // never in the recording or on a projector whose GUI is hidden). Main thread.
+    void setRecordedSeconds(std::optional<double> seconds) { m_recorded_seconds = seconds; }
 
     // Configuration Setter
     // Uses the shared AppConfig struct to avoid duplication
@@ -176,4 +181,5 @@ private:
     class cvglCV* m_cv = nullptr;
     
     std::function<void()> m_custom_config_draw;
+    std::optional<double> m_recorded_seconds;
 };

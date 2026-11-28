@@ -39,6 +39,42 @@ bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
     return true;
 }
 
+// The record section: {"codec": "prores" | "h264", "rate": 1-240}, both optional. Prints a FATAL
+// line naming the value and returns false on anything else.
+bool ConfigLoader::parseRecord(const json& record, AppConfig& out) {
+    if (!record.is_object()) {
+        std::cerr << "FATAL: \"record\" must be an object" << std::endl;
+        return false;
+    }
+    for (const auto& [key, value] : record.items()) {
+        if (key != "codec" && key != "rate") {
+            std::cerr << "FATAL: record." << key << " is not a known key (\"codec\", \"rate\")"
+                      << std::endl;
+            return false;
+        }
+    }
+    if (record.contains("codec")) {
+        const json& codec = record["codec"];
+        if (!codec.is_string() || (codec.get<std::string>() != "prores" &&
+                                   codec.get<std::string>() != "h264")) {
+            std::cerr << "FATAL: record.codec must be \"prores\" or \"h264\"; got "
+                      << codec.dump() << std::endl;
+            return false;
+        }
+        out.record_codec = codec.get<std::string>();
+    }
+    if (record.contains("rate")) {
+        const json& rate = record["rate"];
+        if (!rate.is_number_integer() || rate.get<long long>() < 1 || rate.get<long long>() > 240) {
+            std::cerr << "FATAL: record.rate must be an integer from 1 to 240; got " << rate.dump()
+                      << std::endl;
+            return false;
+        }
+        out.record_rate = rate.get<int>();
+    }
+    return true;
+}
+
 // The osc section. Prints a FATAL line naming the fix and returns false on anything wrong:
 // the app must not run with routing different from what the file says.
 bool ConfigLoader::parseOsc(const json& osc, AppConfig& out) {
@@ -174,6 +210,11 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
     // Screen
     if (config.contains("screen")) {
         if (!parseScreen(config["screen"], outConfig)) return false;
+    }
+
+    // Record
+    if (config.contains("record")) {
+        if (!parseRecord(config["record"], outConfig)) return false;
     }
 
     // Lua

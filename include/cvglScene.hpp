@@ -93,6 +93,12 @@ public:
   // has bound and cleared it, and passes its size in pixels). Nothing when either size is 0.
   void present(glm::ivec2 window_pixels);
 
+  // The screen itself, for the recorder to read back. Only after init.
+  cvglScreen &screen()
+  {
+    return *m_screen;
+  }
+
   // The GL texture holding the named tex as of the last render (a target, feedback or a mask:
   // RGBA16F premultiplied, RGBA32F premultiplied, RG8); 0 when it has none (not made then).
   // "screen" is the resolved screen, RGBA8.

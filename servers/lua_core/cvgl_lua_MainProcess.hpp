@@ -23,6 +23,7 @@
 #include "cvglContext.hpp"
 #include "cvglGUI.hpp"
 #include "cvglProfile.hpp"
+#include "cvglRecorder.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"
 #include "cvglUDPServer.hpp"
@@ -155,6 +156,8 @@ private:
   std::unique_ptr<CueRunner> m_show_runner;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;
   std::unique_ptr<cvglScene> m_scene;
+  // After m_scene (and context): destroyed first, while the GL context lives.
+  std::unique_ptr<cvglRecorder> m_recorder;
 
   // Each camera's newest frame, kept while a layer or fill names camera_<n> (m_camera_wanted,
   // published by the GL thread). Sized to m_camera_providers before the first camera starts and
