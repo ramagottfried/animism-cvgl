@@ -42,10 +42,13 @@ listener must respect:
   routing (`sendCueOutput`), `setMainParams`, or the `/sc/` handling.
 - **The console listens on 7773** for the app; 7772 stays sclang's. It learns the app's
   receive port from `/anim/hello`.
-- **Inbound `/anim/*`** is removed from the bundle by the receive callback, after
+- **Inbound `/anim/query`** is removed from the bundle by the receive callback, after
   `stripSCInternalMessages` and before `setMainParams`/`oscToLua`, so it never fires a cue tick
-  or reaches `state`. Both servers duplicate the receive sequence
-  (`cvgl_lua_MainProcess.cpp:436-457`, `LuaCliProcess.cpp:81-90`), so the handler is one shared
+  or reaches `state`. Every other `/anim/*` (`/anim/black`, `/anim/mirror_gui`) is a parameter: it
+  stays in the bundle and reaches `setMainParams` and beyond like any parameter message (in
+  `lua_cli`, which has no registry, it reaches the cue as an ordinary message). Both servers
+  duplicate the receive sequence (`cvgl_lua_MainProcess.cpp:436-457`, `LuaCliProcess.cpp:81-90`),
+  so the handler is one shared
   function in `cue_app` that both call. A test like `test_main.cpp:867-915` (`/sc/groups`) checks
   it.
 - **One address per device/camera.** Outbound `MapOSC` overwrites a second message to the same
@@ -60,7 +63,7 @@ listener must respect:
 | `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after any cue load that changed it, in a snapshot |
 | `/anim/cue/current` | `number:i name:s loaded:i` | every time a cue is loaded, in a snapshot |
 | `/anim/midi/<device>` | `open:i port:s mapPath:s` | when ports are opened (startup), in a snapshot |
-| `/anim/camera/<id>` | `name:s type:s found:i active:i w:i h:i` | at startup, in a snapshot |
+| `/anim/video/<id>` | `name:s type:s found:i active:i w:i h:i` | at startup, in a snapshot |
 | `/anim/bye` | none | on clean shutdown |
 
 - `loaded` = 0 when the cue's Lua failed to load (or the number has no cue). A reload (file
@@ -98,7 +101,7 @@ and only sent on request, so the other listeners getting it too costs nothing.
    instead of one bool (`include/MidiManager.h:33`). The map path comes from `config.midi`.
 5. Cameras: from what `updateCameraStatus` receives (`CameraRuntimeParams`: id, width, height,
    active, found) plus name/type from the `cameras` config.
-6. A shared `/anim/*` receive handler (removes the keys, answers `/anim/query`), called by both
+6. A shared `/anim/*` receive handler (removes `/anim/query` and answers it), called by both
    servers.
 
 ## As implemented

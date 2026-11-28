@@ -67,6 +67,10 @@ to the inspector console as well as to sclang and scsynth.
   `/sc/*` goes through `processSCMessages` exactly as now (sort by `/sc/NNNNN/`, `/sc/sc_timetag`,
   one raw bundle). No Lua change. No `scsynth` destination = `/sc/*` is warned and dropped like
   any other unrouted address.
+- **Later (2026-11-28): `cv`, `gl`, `video` and `anim` are refused as destination names too**,
+  alongside `sc`, because they are the roots of the engine's own parameters
+  (`docs/osc-namespace-plan.md`). A destination with one of those names would take every message
+  meant for that root.
 - **`sclang` is the destination the boot handshake uses:** `/getBuffers` is sent to it from the
   listener socket so sclang replies to `receive_port`, as now. `/notify` and the other scsynth
   queries likewise go to `scsynth` from the listener socket.

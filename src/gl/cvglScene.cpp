@@ -14,6 +14,13 @@
 
 namespace
 {
+// The scene's address for `rest`: oscAddr("mix/a") is "/gl/mix/a". kOscRoot is the one place
+// the root is written for addresses the scene composes or quotes.
+std::string oscAddr(const std::string &rest)
+{
+  return std::string(cvglScene::kOscRoot) + "/" + rest;
+}
+
 std::string canonicalPath(const std::filesystem::path &p)
 {
   std::error_code ec;
@@ -396,7 +403,10 @@ cvglScene::parseChain(const std::string &chain,
   static constexpr int kMaxTargets = 8;
   std::vector<ChainEntry> entries;
   auto refuse = [&](const std::string &word, const std::string &why)
-  { warnings.emplace_back("/chain " + word, "/chain: '" + word + "' " + why + "; ignored"); };
+  {
+    warnings.emplace_back(oscAddr("chain ") + word,
+                          oscAddr("chain") + ": '" + word + "' " + why + "; ignored");
+  };
   auto listed = [&](const std::string &word)
   {
     return std::any_of(entries.begin(), entries.end(),
@@ -591,9 +601,10 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
           if (p.chain[q].kind == EntryKind::Target && p.chain[q].name == word)
             position = q;
       if (position < 0)
-        p.warnings.emplace_back("/" + d.osc_prefix + "/to " + word,
-                                "/" + d.osc_prefix + "/to: '" + word +
-                                    "' is not a target in /chain; not drawn there");
+        p.warnings.emplace_back(oscAddr(d.osc_prefix + "/to " + word),
+                                oscAddr(d.osc_prefix + "/to") + ": '" + word +
+                                    "' is not a target in " + oscAddr("chain") +
+                                    "; not drawn there");
       else if (std::find(dr.positions.begin(), dr.positions.end(), position) == dr.positions.end())
         dr.positions.push_back(position);
     }
@@ -676,8 +687,9 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
       const UserOperation &op = m_ops[p.chain[position].op];
       if (!op.program || !op.desc)
       {
-        p.warnings.emplace_back("/chain " + op.name + " not compiled",
-                                "/chain: '" + op.name + "' is not compiled; it makes nothing");
+        p.warnings.emplace_back(oscAddr("chain ") + op.name + " not compiled",
+                                oscAddr("chain") + ": '" + op.name +
+                                    "' is not compiled; it makes nothing");
         break;
       }
       for (const IsfInput &in : op.desc->inputs)
@@ -720,7 +732,7 @@ cvglScene::Plan cvglScene::plan(const Names &nm) const
       std::string targets;
       for (int position : dr.positions)
         targets += (targets.empty() ? "" : ", ") + p.chain[position].name;
-      p.warnings.emplace_back("/" + dr.d->osc_prefix + "/to unread",
+      p.warnings.emplace_back(oscAddr(dr.d->osc_prefix + "/to unread"),
                               dr.d->osc_prefix + ": drawn only into " + targets +
                                   ", which nothing reads");
     }
@@ -799,18 +811,18 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
       if (plan.chain[i].kind == EntryKind::Target && plan.chain[i].name == nm.feedback_in)
         q = i;
     if (q < 0)
-      warnOnce("/feedback/in " + nm.feedback_in,
-               "/feedback/in: '" + nm.feedback_in +
-                   "' is not a target in /chain; the loop takes in nothing");
+      warnOnce("/gl/feedback/in " + nm.feedback_in,
+               "/gl/feedback/in: '" + nm.feedback_in +
+                   "' is not a target in " + oscAddr("chain") + "; the loop takes in nothing");
     else if (q > position)
-      warnOnce("/feedback/in " + nm.feedback_in,
-               "/feedback/in: '" + nm.feedback_in +
+      warnOnce("/gl/feedback/in " + nm.feedback_in,
+               "/gl/feedback/in: '" + nm.feedback_in +
                    "' is not made before feedback; the loop takes in nothing");
     else if (const Target &t = m_targets.at(nm.feedback_in); t.made && t.fb)
       in = t.fb->getTexID();
   }
-  GLuint pregain = resolveMask(nm.pregain, "/feedback/pregain/mask", plan, position, "feedback");
-  GLuint fb = resolveMask(nm.fb, "/feedback/fb/mask", plan, position, "feedback");
+  GLuint pregain = resolveMask(nm.pregain, "/gl/feedback/pregain/mask", plan, position, "feedback");
+  GLuint fb = resolveMask(nm.fb, "/gl/feedback/fb/mask", plan, position, "feedback");
 
   cvglShader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
   const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
@@ -851,8 +863,8 @@ void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
       r.channels = 0;
     return r;
   };
-  const TexRef a = input(nm.mix_a, "/mix/a");
-  const TexRef b = input(nm.mix_b, "/mix/b");
+  const TexRef a = input(nm.mix_a, "/gl/mix/a");
+  const TexRef b = input(nm.mix_b, "/gl/mix/b");
   attrs->a_channels = a.channels;
   attrs->a_space = a.space;
   attrs->a_premultiplied = a.premultiplied ? 1 : 0;
@@ -863,7 +875,7 @@ void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
   attrs->mask_channels = -1;
   if (!nm.mix_mask.empty())
   {
-    mask = input(nm.mix_mask, "/mix/amount/mask");
+    mask = input(nm.mix_mask, "/gl/mix/amount/mask");
     attrs->mask_channels = mask.channels;
     attrs->mask_space = mask.space;
   }
@@ -906,7 +918,7 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
       continue;
     const auto it = nm.op_images.find(op.name + "/" + in.name);
     TexRef r = resolveTex(it == nm.op_images.end() ? "" : it->second,
-                          "/" + op.name + "/" + in.name, plan, position, op.name, false);
+                          oscAddr(op.name + "/" + in.name), plan, position, op.name, false);
     // A camera-space tex cannot be placed while the transform has no inverse: no data.
     if (r.channels > 0 && r.space == 0 && !m_mapped)
       r.channels = 0;
@@ -986,7 +998,7 @@ GLuint cvglScene::resolveMask(const std::string &name, const std::string &addres
     warn("'" + name + "' is not made before " + reader);
     break;
   case Lookup::NotListed:
-    warn("'" + name + "' is not in /chain");
+    warn("'" + name + "' is not in " + oscAddr("chain"));
     break;
   case Lookup::Unknown:
   {
@@ -1047,7 +1059,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   {
     // Any tex, read where lumakey stands; one with no data, or in camera space with no mapping,
     // leaves no data anywhere.
-    const TexRef r = resolveTex(nm.lumakey_in, "/lumakey/in", plan, position, "lumakey", false);
+    const TexRef r = resolveTex(nm.lumakey_in, "/gl/lumakey/in", plan, position, "lumakey", false);
     if (r.channels == 0 || (r.space == 0 && !m_mapped))
     {
       mask.target->clear();
@@ -1063,8 +1075,10 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   else if (mask.shader == MaskCombineShaderSpec::tag::Name)
   {
     // Two masks, by earlier-only at this position; one that is not there is no data.
-    const GLuint a = resolveMask(nm.combine_a, "/mask_combine/a", plan, position, "mask_combine");
-    const GLuint b = resolveMask(nm.combine_b, "/mask_combine/b", plan, position, "mask_combine");
+    const GLuint a =
+        resolveMask(nm.combine_a, "/gl/mask_combine/a", plan, position, "mask_combine");
+    const GLuint b =
+        resolveMask(nm.combine_b, "/gl/mask_combine/b", plan, position, "mask_combine");
     input = a ? a : m_absent_mask->getTexID();
     second = b ? b : m_absent_mask->getTexID();
   }
@@ -1299,13 +1313,14 @@ bool cvglScene::loadShaders()
 
 namespace
 {
-// The first address segment: "/mix/amount" -> "mix".
-std::string firstSegment(const std::string &address)
+// The segment directly after the root: "/gl/mix/amount" -> "mix". "" if the address is not
+// under the root.
+std::string segmentAfterRoot(const std::string &address)
 {
-  const size_t start = address.find_first_not_of('/');
-  if (start == std::string::npos)
+  const std::string root = oscAddr("");
+  if (address.compare(0, root.size(), root) != 0)
     return "";
-  return address.substr(start, address.find('/', start) - start);
+  return address.substr(root.size(), address.find('/', root.size()) - root.size());
 }
 
 bool nameFits(const std::string &stem)
@@ -1328,11 +1343,11 @@ bool reservedName(const std::string &stem)
 constexpr int kIsfLineAdjust = 0;
 } // namespace
 
-void cvglScene::loadOperations(const std::set<std::string> &taken)
+void cvglScene::loadOperations()
 {
-  std::set<std::string> owned = taken;
+  std::set<std::string> owned;
   for (const Parameter &p : builtInParameters())
-    owned.insert(firstSegment(p.address));
+    owned.insert(segmentAfterRoot(p.address));
 
   std::string vertexSource;
   if (!readTextFile(resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
@@ -1790,8 +1805,8 @@ const Drawable &cvglScene::consumerDrawable(int k) const
 std::string cvglScene::consumerAddress(int k)
 {
   if (k < 4)
-    return "/layer/" + std::to_string(k + 1) + "/tex";
-  return k == 4 ? "/contour/tex" : "/hull/filled/tex";
+    return "/gl/layer/" + std::to_string(k + 1) + "/tex";
+  return k == 4 ? "/gl/contour/tex" : "/gl/hull/filled/tex";
 }
 
 std::vector<std::string> cvglScene::targetChoices() const
@@ -1908,8 +1923,9 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
                  (drawable ? "; drawing nothing there" : "; no data"));
     break;
   case Lookup::NotListed:
-    warnOnce(address + " " + name, address + ": '" + name + "' is not in /chain; " +
-                                       (drawable ? "drawing nothing" : "no data"));
+    warnOnce(address + " " + name,
+             address + ": '" + name + "' is not in " + oscAddr("chain") + "; " +
+                 (drawable ? "drawing nothing" : "no data"));
     break;
   case Lookup::Unknown:
   {
@@ -1958,8 +1974,9 @@ void cvglScene::resolveConsumers(const Names &names, const Plan &plan, int posit
     a->mask_texture = m_absent_mask->getTexID();
     if (k < 4 && !names.layer_mask[k].empty())
     {
-      const TexRef m = resolveTex(names.layer_mask[k], "/layer/" + std::to_string(k + 1) + "/mask",
-                                  plan, position, reader, true);
+      const TexRef m =
+          resolveTex(names.layer_mask[k], "/gl/layer/" + std::to_string(k + 1) + "/mask", plan,
+                     position, reader, true);
       // No data hides, and so does a camera-space mask that cannot be placed.
       a->mask_channels = (m.channels > 0 && !(m.space == 0 && !m_mapped)) ? m.channels : 0;
       a->mask_space = m.space;
@@ -2089,7 +2106,7 @@ std::vector<Parameter> cvglScene::operationParameters()
       continue;
     for (const IsfInput &in : op.desc->inputs)
     {
-      const std::string address = "/" + op.name + "/" + in.name;
+      const std::string address = oscAddr(op.name + "/" + in.name);
       auto describe = [&](const char *type)
       { return (in.label.empty() ? in.name : in.label) + " [" + type + "]"; };
       if (in.type == IsfType::Image)
@@ -2165,7 +2182,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
 
     // Every drawable can be switched on and off. The name is captured, not the map element.
     final_params.push_back(param::Bool(
-        "/" + prefix + "/enable", "Enable/disable " + prefix + ".",
+        oscAddr(prefix + "/enable"), "Enable/disable " + prefix + ".",
         [this, name = obj_name]()
         {
           auto it = m_drawables.find(name);
@@ -2175,7 +2192,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
 
     // Stacking order, on every drawable.
     final_params.push_back(param::Int(
-        "/" + prefix + "/order", "Draw order of " + prefix + " (higher draws later, on top).",
+        oscAddr(prefix + "/order"), "Draw order of " + prefix + " (higher draws later, on top).",
         [this, name = obj_name]()
         {
           auto it = m_drawables.find(name);
@@ -2194,9 +2211,10 @@ std::vector<Parameter> cvglScene::builtInParameters()
     // Where it is drawn: "screen" and/or the targets /chain lists, separated by spaces; "" draws
     // it nowhere.
     final_params.push_back(param::String(
-        "/" + prefix + "/to",
+        oscAddr(prefix + "/to"),
         "Where " + prefix +
-            " is drawn: screen and/or targets listed in /chain, separated by spaces "
+            " is drawn: screen and/or targets listed in " + oscAddr("chain") +
+            ", separated by spaces "
             "(\"\" = nowhere).",
         [this, name = obj_name]()
         {
@@ -2215,7 +2233,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
       const auto &spec = m_shader_specs.at(drawable.shader_name);
       for (auto &p : spec->bindParameters(*drawable.attributes))
       {
-        p.address = "/" + prefix + "/" + p.address;
+        p.address = oscAddr(prefix + "/" + p.address);
         final_params.push_back(std::move(p));
       }
     }
@@ -2226,7 +2244,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
   {
     for (auto &p : m_shader_specs.at(FeedbackShaderSpec::tag::Name)->bindParameters(*m_feedback_attrs))
     {
-      p.address = "/feedback/" + p.address;
+      p.address = "/gl/feedback/" + p.address;
       final_params.push_back(std::move(p));
     }
   }
@@ -2234,7 +2252,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
   {
     for (auto &p : m_shader_specs.at(FlowShaderSpec::tag::Name)->bindParameters(*m_flow_attrs))
     {
-      p.address = "/flow/" + p.address;
+      p.address = "/gl/flow/" + p.address;
       final_params.push_back(std::move(p));
     }
   }
@@ -2242,7 +2260,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
   {
     for (auto &p : m_shader_specs.at(MixShaderSpec::tag::Name)->bindParameters(*m_mix_attrs))
     {
-      p.address = "/mix/" + p.address;
+      p.address = "/gl/mix/" + p.address;
       final_params.push_back(std::move(p));
     }
   }
@@ -2250,7 +2268,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
   {
     for (auto &p : m_shader_specs.at(m.shader)->bindParameters(*m.attrs))
     {
-      p.address = "/" + m.name + "/" + p.address;
+      p.address = oscAddr(m.name + "/" + p.address);
       final_params.push_back(std::move(p));
     }
   }
@@ -2267,7 +2285,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
                                                               : "");
   }
   final_params.push_back(param::String(
-      "/chain", chain_help,
+      "/gl/chain", chain_help,
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_names_lock);
@@ -2293,32 +2311,32 @@ std::vector<Parameter> cvglScene::builtInParameters()
   auto fixed = [](std::vector<std::string> v) -> Choices
   { return [v = std::move(v)]() { return v; }; };
   final_params.push_back(
-      nameParam("/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).",
+      nameParam("/gl/feedback/pregain/mask", "Name of the mask on pregain (\"\" = none).",
                 fixed(mask_choices), [](Names &n) -> std::string & { return n.pregain; }));
-  final_params.push_back(nameParam("/feedback/fb/mask", "Name of the mask on fb (\"\" = none).",
+  final_params.push_back(nameParam("/gl/feedback/fb/mask", "Name of the mask on fb (\"\" = none).",
                                    fixed(mask_choices),
                                    [](Names &n) -> std::string & { return n.fb; }));
   final_params.push_back(
-      nameParam("/mask_combine/a", "Name of mask_combine's first mask (\"\" = none).",
+      nameParam("/gl/mask_combine/a", "Name of mask_combine's first mask (\"\" = none).",
                 fixed(input_choices), [](Names &n) -> std::string & { return n.combine_a; }));
   final_params.push_back(
-      nameParam("/mask_combine/b", "Name of mask_combine's second mask (\"\" = none).",
+      nameParam("/gl/mask_combine/b", "Name of mask_combine's second mask (\"\" = none).",
                 fixed(input_choices), [](Names &n) -> std::string & { return n.combine_b; }));
   final_params.push_back(nameParam(
-      "/feedback/in",
+      "/gl/feedback/in",
       "The target the loop takes in (\"\" = nothing: the loop holds only its trails).", [this]()
       { return targetChoices(); }, [](Names &n) -> std::string & { return n.feedback_in; }));
   const Choices tex_choices = [this]() { return texChoices(); };
   final_params.push_back(nameParam(
-      "/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",
+      "/gl/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",
       [this]() { return texChoices(); }, [](Names &n) -> std::string & { return n.lumakey_in; }));
-  final_params.push_back(nameParam("/mix/a",
+  final_params.push_back(nameParam("/gl/mix/a",
                                    "The tex mix reads as a: any tex name (\"\" = no data).",
                                    tex_choices, [](Names &n) -> std::string & { return n.mix_a; }));
-  final_params.push_back(nameParam("/mix/b",
+  final_params.push_back(nameParam("/gl/mix/b",
                                    "The tex mix reads as b: any tex name (\"\" = no data).",
                                    tex_choices, [](Names &n) -> std::string & { return n.mix_b; }));
-  final_params.push_back(nameParam("/mix/amount/mask",
+  final_params.push_back(nameParam("/gl/mix/amount/mask",
                                    "The tex that scales mix's amount: its value times its "
                                    "coverage, a colour tex's alpha; no data is 0 (\"\" = no mask).",
                                    tex_choices,
@@ -2332,7 +2350,8 @@ std::vector<Parameter> cvglScene::builtInParameters()
     final_params.push_back(param::Choice(
         consumerAddress(k),
         "Name of the tex " + what +
-            " (cv_<name>: a CV tex; a mask; feedback: the loop; a target listed in /chain; camera: "
+            " (cv_<name>: a CV tex; a mask; feedback: the loop; a target listed in " +
+            oscAddr("chain") + "; camera: "
             "the analysed frame; camera_<n>: camera n's newest frame; \"\" = none for a layer, its "
             "colour for a fill).",
         tex_choices,
@@ -2349,7 +2368,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
     if (k < 4)
     {
       // A crop: the layer's alpha is multiplied by what the named tex would show as alpha.
-      const std::string layer = "/layer/" + std::to_string(k + 1) + "/mask";
+      const std::string layer = "/gl/layer/" + std::to_string(k + 1) + "/mask";
       final_params.push_back(param::Choice(
           layer,
           "Name of the tex that crops layer " + std::to_string(k + 1) +
@@ -2373,16 +2392,17 @@ std::vector<Parameter> cvglScene::builtInParameters()
                                          attrs->mask_invert));
     }
   }
-  final_params.push_back(param::Float("/defect/line/width", "Line width for defects (pixels).",
+  final_params.push_back(param::Float("/gl/defect/line/width", "Line width for defects (pixels).",
                                       m_defect.line_width, 0.f, 10.f));
-  final_params.push_back(param::Float("/defect/dot/radius", "Dot radius for defects (pixels).",
+  final_params.push_back(param::Float("/gl/defect/dot/radius", "Dot radius for defects (pixels).",
                                       m_defect.dot_radius, 0.f, 20.f));
-  final_params.push_back(param::Float("/defect/min_depth", "Minimum depth threshold for defects.",
-                                      m_defect.min_depth, 0.f, 20.f));
+  final_params.push_back(param::Float("/gl/defect/min_depth",
+                                      "Minimum depth threshold for defects.", m_defect.min_depth,
+                                      0.f, 20.f));
 
   // Lua Drawables
   final_params.push_back(param::Raw(
-      "/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).",
+      "/gl/lua_shape/points", "Set lua shape points (x1,y1,x2,y2,...).",
       [this](const auto &v)
       {
         std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
@@ -2396,7 +2416,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
       }));
 
   // lua_bezier
-  final_params.push_back(param::Raw("/lua_bezier/resolution", "Set bezier curve resolution.",
+  final_params.push_back(param::Raw("/gl/lua_bezier/resolution", "Set bezier curve resolution.",
                                     [this](const auto &v)
                                     {
                                       std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
@@ -2404,7 +2424,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
                                     }));
 
   final_params.push_back(param::Raw(
-      "/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
+      "/gl/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
       [this](const auto &v)
       {
         std::lock_guard<std::mutex> lock(m_lua_geometry_lock);

@@ -11,22 +11,22 @@ ProcessorSEEDS::ProcessorSEEDS() {
 
 std::vector<Parameter> ProcessorSEEDS::getParameters() {
     return {
-        param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
+        param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
                    0.0f, 2.0f),
-        param::Int("/seeds/num_superpixels", "Target number of superpixels.", m_num_superpixels,
+        param::Int("/cv/seeds/num_superpixels", "Target number of superpixels.", m_num_superpixels,
                    10.0f, 2000.0f),
-        param::Int("/seeds/num_levels", "Number of block levels (higher = better but slower).",
+        param::Int("/cv/seeds/num_levels", "Number of block levels (higher = better but slower).",
                    m_num_levels, 1.0f, 10.0f),
-        param::Int("/seeds/iterations", "Number of pixel-level iterations.", m_num_iterations,
+        param::Int("/cv/seeds/iterations", "Number of pixel-level iterations.", m_num_iterations,
                    1.0f, 20.0f),
 
         // RAG Parameters
-        param::Float("/seeds/merge_thresh",
+        param::Float("/cv/seeds/merge_thresh",
                      "Euclidean distance threshold to merge adjacent superpixels.", m_merge_thresh,
                      0.0f, 255.0f),
-        param::Float("/seeds/weight_color", "Weight of color distance in merging.", m_weight_color,
-                     0.0f, 10.0f),
-        param::Float("/seeds/weight_texture", "Weight of directional texture (GOH) in merging.",
+        param::Float("/cv/seeds/weight_color", "Weight of color distance in merging.",
+                     m_weight_color, 0.0f, 10.0f),
+        param::Float("/cv/seeds/weight_texture", "Weight of directional texture (GOH) in merging.",
                      m_weight_texture, 0.0f, 10.0f),
     };
 }

@@ -18,24 +18,25 @@ public:
         
     std::vector<Parameter> getParameters() override {
         return {
-            param::Bool("/invert", "Invert input.", m_invert),
-            param::Float("/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f),
-            param::Float("/canny/max", "Set Canny max threshold.", m_max_thresh, 0.0f, 255.0f),
+            param::Bool("/cv/invert", "Invert input.", m_invert),
+            param::Float("/cv/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f),
+            param::Float("/cv/canny/max", "Set Canny max threshold.", m_max_thresh, 0.0f, 255.0f),
 
             // Separate Horizontal and Vertical Edge Masks
-            param::Int("/canny/edge_mask/h", "Set horizontal pixels to trim (Left/Right).",
+            param::Int("/cv/canny/edge_mask/h", "Set horizontal pixels to trim (Left/Right).",
                        m_edge_mask_h, 0.0f, 400.0f),
-            param::Int("/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).",
+            param::Int("/cv/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).",
                        m_edge_mask_v, 0.0f, 400.0f),
             param::Int(
-                "/gauss/sigma", "Set Gaussian blur sigma.", [this] { return m_gauss_sigma.load(); },
+                "/cv/gauss/sigma", "Set Gaussian blur sigma.",
+                [this] { return m_gauss_sigma.load(); },
                 [this](int v)
                 {
                     m_gauss_sigma = v;
                     m_gauss_ksize = m_gauss_sigma * 5;
                 },
                 0.0f, 20.0f),
-            param::Float("/thresh", "Set post-Canny threshold.", m_thresh, 0.0f, 255.0f),
+            param::Float("/cv/thresh", "Set post-Canny threshold.", m_thresh, 0.0f, 255.0f),
         };
     }
 

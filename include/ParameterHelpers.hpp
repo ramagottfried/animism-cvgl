@@ -11,7 +11,7 @@
  *
  *   param::Float("/canny/min", "Set Canny min threshold.", m_min_thresh, 0, 255);
  *   param::Bool("/invert", "Invert input.", m_invert);
- *   param::Int("/use/camera", "...", [this] { return id(); }, [this](int v) { use(v); }, 0, 4);
+ *   param::Int("/video/source", "...", [this] { return id(); }, [this](int v) { use(v); }, 0, 4);
  *
  * Each type takes either a variable (plain or std::atomic) that it reads and writes directly,
  * or a get/set pair when setting has to do more than assign. The variable is captured by

@@ -5,13 +5,13 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print("hello from cue 1")
     
     outputBundle:set({
-        ["/lua_bezier/enable"] = 1,
-        ["/use/preprocess"] = "basic",
-        ["/gauss/sigma"] = 5,  
-        ["/threshold"] = 100,
-        ["/layer/1/enable"] = 0,
-        ["/hull/enable"] = 1,    
-        ["/minrect/enable"] = 1  
+        ["/gl/lua_bezier/enable"] = 1,
+        ["/cv/use/preprocess"] = "basic",
+        ["/cv/gauss/sigma"] = 5,  
+        ["/cv/thresh"] = 100,
+        ["/gl/layer/1/enable"] = 0,
+        ["/gl/hull/enable"] = 1,    
+        ["/gl/minrect/enable"] = 1  
     })
     -- You can perform one-time setup here if needed.
 end
@@ -32,17 +32,17 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
         -- --- Declarative control of C++ managed 'hull' ---
         if num_contours > 5 then
-            outputBundle:add("/hull/color", 0, 0, 1, 1) -- Blue
+            outputBundle:add("/gl/hull/color", 0, 0, 1, 1) -- Blue
         else
-            outputBundle:add("/hull/color", 0, 1, 0, 1) -- Green
+            outputBundle:add("/gl/hull/color", 0, 1, 0, 1) -- Green
         end
 
         -- --- Declarative control for the filled contour ---
         if num_contours > 0 then
-            outputBundle:add("/contour/enable", true)
-            outputBundle:add("/contour/color", 0.25, 0.5, 1.0, 0.2)
+            outputBundle:add("/gl/contour/enable", true)
+            outputBundle:add("/gl/contour/color", 0.25, 0.5, 1.0, 0.2)
         else
-            outputBundle:add("/contour/enable", false)
+            outputBundle:add("/gl/contour/enable", false)
         end
 
         -- --- Declarative control of Lua-managed 'lua_shape' ---
@@ -54,11 +54,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 table.insert(points_table, analysis:centroid_y(i))
             end
 
-            outputBundle:add("/lua_shape/points", points_table)
-            outputBundle:add("/lua_shape/enable", 1)
-            outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
+            outputBundle:add("/gl/lua_shape/points", points_table)
+            outputBundle:add("/gl/lua_shape/enable", 1)
+            outputBundle:add("/gl/lua_shape/color", 1, 1, 0, 1)
         else
-            outputBundle:add("/lua_shape/enable", 0)
+            outputBundle:add("/gl/lua_shape/enable", 0)
         end
 
         -- --- Declarative control of Lua-managed 'lua_bezier' ---
@@ -66,10 +66,10 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- Flatten the points for the bundle
         local bezier_points = { 0.1, 0.1, 0.5, control_y, 0.5, 1.0 - control_y, 0.9, 0.9 }
 
-        outputBundle:add("/lua_bezier/points", unpack(bezier_points))
-        outputBundle:add("/lua_bezier/resolution", 64)
-        outputBundle:add("/lua_bezier/color", 0, 1, 1, 0.25)
-        outputBundle:add("/lua_bezier/width", 2)
+        outputBundle:add("/gl/lua_bezier/points", unpack(bezier_points))
+        outputBundle:add("/gl/lua_bezier/resolution", 64)
+        outputBundle:add("/gl/lua_bezier/color", 0, 1, 1, 0.25)
+        outputBundle:add("/gl/lua_bezier/width", 2)
 
         -- --- Dynamically register and draw a line for EACH contour ---
         if num_contours > 0 then

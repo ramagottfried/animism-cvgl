@@ -117,10 +117,11 @@ private:
   bool m_closed = false;  // set by stop(), after the bye
 };
 
-// Removes every "/anim/*" message from `b`. On "/anim/query" sends one snapshot to every status
-// destination. Returns false when nothing is left in the bundle, like
-// SuperColliderManager::stripSCInternalMessages: the caller then returns, so a status request
-// never fires a cue tick. Call it after stripSCInternalMessages and before setMainParams/oscToLua.
+// Removes "/anim/query" from `b` and sends one snapshot to every status destination. Every other
+// "/anim/*" (/anim/black, ...) stays: it is a parameter. Returns false when nothing is left in the
+// bundle, like SuperColliderManager::stripSCInternalMessages: the caller then returns, so a status
+// request never fires a cue tick. Call it after stripSCInternalMessages and before
+// setMainParams/oscToLua.
 bool handleAnimMessages(MapOSC &b, StatusSender &status);
 
 // Name and type of each entry in the `cameras` config, with the name the GUI shows when the

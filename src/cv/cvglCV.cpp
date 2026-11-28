@@ -39,7 +39,8 @@ cvglCV::cvglCV()
 
   printf("cv optimization %i\n", cv::useOptimized());
 
-  // Initialize Processors. The key is what /use/preprocess selects by; order only sets the GUI list.
+  // Initialize Processors. The key is what /cv/use/preprocess selects by; order only sets the GUI
+  // list.
   auto add = [this](const char* key, std::unique_ptr<ICVProcessor> p) {
     m_processor_keys.push_back(key);
     m_processors.push_back(std::move(p));
@@ -68,7 +69,7 @@ std::vector<Parameter> cvglCV::getStrategyParams()
   std::vector<std::string> choices{"none"};
   choices.insert(choices.end(), m_processor_keys.begin(), m_processor_keys.end());
   return {param::Choice(
-      "/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
+      "/cv/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
       std::move(choices),
       [this]() -> std::string {
         int i = m_use_preprocess.load();
@@ -87,12 +88,13 @@ std::vector<Parameter> cvglCV::getStrategyParams()
         }
         std::string known = "none";
         for (const auto& k : m_processor_keys) known += ", " + k;
-        std::cerr << "\033[1;31m[cvglCV] /use/preprocess: no processor \"" << key
+        std::cerr << "\033[1;31m[cvglCV] /cv/use/preprocess: no processor \"" << key
                   << "\". Known: " << known << "\033[0m" << std::endl;
       })};
 }
 
-// Re-selecting the current processor (a cue that sends the same /use/preprocess) is not a change.
+// Re-selecting the current processor (a cue that sends the same /cv/use/preprocess) is not a
+// change.
 void cvglCV::selectProcessor(int index, ICVProcessor* proc)
 {
   m_use_preprocess = index;
@@ -194,7 +196,7 @@ std::vector<Parameter> cvglCV::getParameters()
 {
     // Tracking Parameters - now synchronized to processors
     return {
-        param::Float("/track_radius", "Tracking search radius (normalized 0-1)",
+        param::Float("/cv/track_radius", "Tracking search radius (normalized 0-1)",
             [this]() { return (float)m_track_radius; },
             [this](float val) {
                 m_track_radius = val;
@@ -202,10 +204,10 @@ std::vector<Parameter> cvglCV::getParameters()
                 for(auto& p : m_processors) p->setTrackRadius(val);
             },
             0.0f, 1.0f),
-        param::Float("/min_size", "Minimum contour size", m_minsize, 0.0f, 1.0f),
-        param::Float("/max_size", "Maximum contour size", m_maxsize, 0.0f, 1.0f),
-        param::Bool("/parents_only", "Only track parent contours", m_parents_only),
-        param::Trigger("/track/reset", "Reset tracking history and IDs.",
+        param::Float("/cv/min_size", "Minimum contour size", m_minsize, 0.0f, 1.0f),
+        param::Float("/cv/max_size", "Maximum contour size", m_maxsize, 0.0f, 1.0f),
+        param::Bool("/cv/parents_only", "Only track parent contours", m_parents_only),
+        param::Trigger("/cv/track/reset", "Reset tracking history and IDs.",
             [this]() { for(auto& p : m_processors) p->resetTracking(); }),
     };
 }
@@ -227,7 +229,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame,
     return false;
 
   // The generation before the processor: see m_processor_generation. Loaded once, so the analysis
-  // runs on the processor that preprocessed this frame even if /use/preprocess lands in between.
+  // runs on the processor that preprocessed this frame even if /cv/use/preprocess lands in between.
   const uint64_t generation = m_processor_generation.load();
   ICVProcessor *proc = m_active_processor.load();
   std::set<std::string> wanted;

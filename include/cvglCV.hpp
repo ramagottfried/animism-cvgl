@@ -63,12 +63,12 @@ public:
   // Allow GUI to inspect active processor
   ICVProcessor* getActiveProcessor() const { return m_active_processor.load(); }
 
-  // Counts real processor changes (/use/preprocess), from 1. Analysis results carry the value in
+  // Counts real processor changes (/cv/use/preprocess), from 1. Analysis results carry the value in
   // force when their frame was preprocessed, so geometry from a deselected processor can be told
   // apart from the current one's (AnalysisData::processor_generation).
   uint64_t processorGeneration() const { return m_processor_generation.load(); }
 
-  // Names /use/preprocess accepts, in m_processors order; "none" (passthrough) is not listed.
+  // Names /cv/use/preprocess accepts, in m_processors order; "none" (passthrough) is not listed.
   const std::vector<std::string>& getProcessorKeys() const { return m_processor_keys; }
 
   // Every processor, active or not (their parameters are all registered at startup).
@@ -123,7 +123,8 @@ protected:
   // We hold all available strategies. (Moved up for safe destruction order: ThreadPool dies first)
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
   std::vector<std::string> m_processor_keys; // parallel to m_processors
-  // Written by /use/preprocess on whichever thread sets it; read by the camera thread and the GUI.
+  // Written by /cv/use/preprocess on whichever thread sets it; read by the camera thread and the
+  // GUI.
   std::atomic<ICVProcessor*> m_active_processor{nullptr};
   // Bumped after m_active_processor is stored and read before it is loaded, so a result stamped
   // with the new generation was always made by the new processor (the reverse only over-blanks).

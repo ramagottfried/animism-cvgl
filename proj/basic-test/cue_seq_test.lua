@@ -5,11 +5,11 @@ local cue = {}
 -- A sequence of state changes. Each event is a table of OSC address -> value;
 -- the event holds until the next one, so re-sending every tick is safe.
 local my_seq = Sequence.times{
-    [0.0] = { ["/hull/color"] = {1, 0, 0, 1}, ["/hull/width"] = 2.0 },     -- Red at start
-    [1.0] = { ["/hull/color"] = {0, 1, 0, 1}, ["/hull/width"] = 5.0 },     -- Green at 1s, thicker
-    [2.0] = { ["/hull/color"] = {0, 0, 1, 1}, ["/hull/width"] = 2.0 },     -- Blue at 2s, thinner
-    [3.0] = { ["/contour/enable"] = false },                               -- Disable contour
-    [4.0] = { ["/contour/enable"] = true, ["/contour/color"] = {1, 1, 0, 1} }, -- Enable contour (Yellow)
+    [0.0] = { ["/gl/hull/color"] = {1, 0, 0, 1}, ["/gl/hull/width"] = 2.0 },     -- Red at start
+    [1.0] = { ["/gl/hull/color"] = {0, 1, 0, 1}, ["/gl/hull/width"] = 5.0 },     -- Green at 1s, thicker
+    [2.0] = { ["/gl/hull/color"] = {0, 0, 1, 1}, ["/gl/hull/width"] = 2.0 },     -- Blue at 2s, thinner
+    [3.0] = { ["/gl/contour/enable"] = false },                               -- Disable contour
+    [4.0] = { ["/gl/contour/enable"] = true, ["/gl/contour/color"] = {1, 1, 0, 1} }, -- Enable contour (Yellow)
 }
 
 -- A read needs no playhead object: my_seq:at(t) is the same for the same t.
@@ -20,13 +20,13 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print("Sequence Test Cue Initialized")
 
     outputBundle:set({
-    ["/lua_bezier/enable"] = 0,
-    ["/use/preprocess"] = "basic",
-    ["/gauss/sigma"] = 5,
-    ["/threshold"] = 100,
-    ["/layer/1/enable"] = 0,
-    ["/hull/enable"] = 1,
-    ["/minrect/enable"] = 1
+    ["/gl/lua_bezier/enable"] = 0,
+    ["/cv/use/preprocess"] = "basic",
+    ["/cv/gauss/sigma"] = 5,
+    ["/cv/thresh"] = 100,
+    ["/gl/layer/1/enable"] = 0,
+    ["/gl/hull/enable"] = 1,
+    ["/gl/minrect/enable"] = 1
     })
     last = nil
 end

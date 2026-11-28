@@ -63,9 +63,6 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   }
 
   m_shader_paths = appConfig.shader_paths;
-  m_osc_destination_names.clear();
-  for (const auto &[name, dest] : appConfig.osc_destinations)
-    m_osc_destination_names.insert(name);
 
   // The order of these steps matters; each one says what it needs from the ones before it.
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
@@ -116,7 +113,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
 }
 
 // Creates the cameras, sizes the window to the first one found (1280x720 with none), and
-// starts them. A camera's id is its index in the config, which is what /use/camera takes.
+// starts them. A camera's id is its index in the config, which is what /video/source takes.
 bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 {
   // A camera that fails to open is reported by the factory and left without a device.
@@ -183,7 +180,7 @@ void cvgl_lua_MainProcess::initGui(const AppConfig &appConfig)
   }
   m_gui.updateCameraStatus(camStatuses);
 
-  // The same status to /anim/camera/<id>; names and types come from the config.
+  // The same status to /anim/video/<id>; names and types come from the config.
   const auto labels = cue_app::cameraLabelsFromConfig(appConfig.camera_configs);
   for (const auto &st : camStatuses)
   {
@@ -235,7 +232,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
 
   std::vector<Parameter> params = {
       param::Int(
-          "/use/camera", "Switch to a different camera source by ID.", 
+          "/video/source", "Switch to a different camera source by ID.", 
           [this](){ return m_use_camera_id.load(); }, 
           [this](int v) { useCameraID(v); }, 
           0.0f, max_cam_id),
@@ -293,7 +290,7 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
           })),
 
       param::Int(
-          "/camera/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
+          "/video/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
           [this]()
           {
             int cam_id = m_use_camera_id.load();
@@ -317,32 +314,21 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
 
       // 2. Global Toggles
       param::Bool("/video/enable", "Enable/disable video frame rendering.", m_draw_frame),
-      param::Bool("/video/black", "Render a black screen.", m_draw_black),
+      param::Bool("/anim/black", "Render a black screen.", m_draw_black),
       param::Bool(
-          "/video/mirror_gui", "Mirror the GUI horizontally for rear projection.",
+          "/anim/mirror_gui", "Mirror the GUI horizontally for rear projection.",
           [this] { return m_gui.m_mirror_x.load(); }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
-      param::Float("/analysis/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
+      param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
                    0.1f, 1.0f),
   };
-  /*
-      // Alias for backwards compatibility
-      params.push_back({"/resize_scale", "Set the CV analysis resize factor (alias).",
-                        [this](const auto &v) { m_resize = v.getFloat(); },
-                        ParamType::FLOAT,
-                        [this]() { return m_resize.load(); }, nullptr, 0.1f, 1.0f});
-  */
   // 4. Strategy Selection (from Base)
   std::vector<Parameter> strat = m_cv.getStrategyParams();
   params.insert(params.end(), strat.begin(), strat.end());
 
   return params;
 }
-
-// Incoming OSC namespaces handled outside the parameter registry: SuperColliderManager's ("sc")
-// and handleAnimMessages' ("anim").
-static const char *const kExternalOscNames[] = {"sc", "anim"};
 
 void cvgl_lua_MainProcess::initMainParamHandlers()
 {
@@ -367,17 +353,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     // The tex choices are read by getParameters(), so the names and the camera count go first.
     m_scene->setCvTexNames(m_cv.texNames());
     m_scene->setCameraCount(int(m_camera_providers.size()));
-    // An operation's name is an address prefix: it must not be one another subsystem owns.
-    std::set<std::string> taken(m_osc_destination_names);
-    taken.insert(std::begin(kExternalOscNames), std::end(kExternalOscNames));
-    for (const auto &section : m_params.sections())
-      for (const auto &p : section.params)
-      {
-        const size_t start = p.address.find_first_not_of('/');
-        if (start != std::string::npos)
-          taken.insert(p.address.substr(start, p.address.find('/', start) - start));
-      }
-    m_scene->loadOperations(taken);
+    m_scene->loadOperations();
     m_params.add("Scene / Shaders", m_scene->getParameters());
     m_scene->watchShaders();
   }
@@ -556,12 +532,12 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   if (!m_sc_manager.stripSCInternalMessages(b))
     return;
 
-  // 2b. /anim/* is for the app itself (docs/app-status-protocol.md): removed here so it never
-  // fires a cue tick or reaches state, and /anim/query is answered.
+  // 2b. /anim/query is for the status protocol (docs/app-status-protocol.md): removed here so it
+  // never fires a cue tick or reaches state, and answered. Every other /anim/* is a parameter.
   if (!cue_app::handleAnimMessages(b, *m_status))
     return;
 
-  // 3. Process System Parameters immediately (e.g. /thresh, /size/min)
+  // 3. Process System Parameters immediately (e.g. /cv/thresh, /anim/black)
   // This allows direct control even if Lua logic doesn't explicitly pass them through.
   setMainParams(b);
 

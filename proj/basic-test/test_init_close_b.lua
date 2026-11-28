@@ -8,17 +8,17 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     awaiting_first_frame = true
     
     outputBundle:set({
-        ["/use/preprocess"] = "canny",
-        ["/canny/min"] = 30,
-        ["/canny/max"] = 100,
-        ["/gauss/sigma"] = 1,
-        ["/threshold"] = 10,
-        ["/layer/1/enable"] = 1,
-        ["/layer/1/invert"] = 0,
-        ["/layer/1/color"] = {1, 0, 1, 0.8},
-        ["/hull/enable"] = 0,
-        ["/contour/enable"] = 1,
-        ["/minrect/enable"] = 0
+        ["/cv/use/preprocess"] = "canny",
+        ["/cv/canny/min"] = 30,
+        ["/cv/canny/max"] = 100,
+        ["/cv/gauss/sigma"] = 1,
+        ["/cv/thresh"] = 10,
+        ["/gl/layer/1/enable"] = 1,
+        ["/gl/layer/1/invert"] = 0,
+        ["/gl/layer/1/color"] = {1, 0, 1, 0.8},
+        ["/gl/hull/enable"] = 0,
+        ["/gl/contour/enable"] = 1,
+        ["/gl/minrect/enable"] = 0
     })
 end
 

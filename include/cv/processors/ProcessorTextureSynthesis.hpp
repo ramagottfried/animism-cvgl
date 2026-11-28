@@ -22,7 +22,7 @@ public:
         return {
             // Model Path
             param::String(
-                "/model/path", "Path to ONNX model file.", [this]() { return m_model_path; },
+                "/cv/model/path", "Path to ONNX model file.", [this]() { return m_model_path; },
                 [this](const std::string &s)
                 {
                     // Replaying the loaded path (a cue init, the settings dump) must not
@@ -41,7 +41,7 @@ public:
             // Note: m_layer_names only changes on model load.
             // We will lock to be safe and consistent with m_layer_name update.
             param::Int(
-                "/model/layer/index", "Select output layer by index.",
+                "/cv/model/layer/index", "Select output layer by index.",
                 [this]() { return m_layer_index.load(); },
                 [this](int idx)
                 {
@@ -55,7 +55,7 @@ public:
 
             // Output Layer Name (Read-Only Display mostly)
             param::String(
-                "/model/layer", "Active layer name (updates with slider).",
+                "/cv/model/layer", "Active layer name (updates with slider).",
                 [this]()
                 {
                     std::lock_guard<std::mutex> lock(m_net_mutex);
@@ -68,31 +68,31 @@ public:
                 }),
 
             // Input Dimensions
-            param::Int("/model/width", "Input Width (e.g. 256, 512).", m_input_width, 64.0f,
+            param::Int("/cv/model/width", "Input Width (e.g. 256, 512).", m_input_width, 64.0f,
                        1024.0f),
-            param::Int("/model/height", "Input Height (e.g. 256, 512).", m_input_height, 64.0f,
+            param::Int("/cv/model/height", "Input Height (e.g. 256, 512).", m_input_height, 64.0f,
                        1024.0f),
 
             // Intensity/Scaling
-            param::Float("/model/scale", "Scalar multiplier for output visualization.",
+            param::Float("/cv/model/scale", "Scalar multiplier for output visualization.",
                          m_output_scale, 0.1f, 10.0f),
 
             // Threshold for Contour Detection
-            param::Int("/model/threshold",
+            param::Int("/cv/model/threshold",
                        "Threshold for binary output (0=off, 1-255=threshold value).", m_threshold,
                        0.0f, 255.0f),
 
             // Channel Selection
-            param::Int("/model/channel", "View channel (-1=combined, 0+=specific channel).",
+            param::Int("/cv/model/channel", "View channel (-1=combined, 0+=specific channel).",
                        m_channel, -1.0f, 512.0f),
 
             // Combine Mode (when channel == -1)
-            param::Int("/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).", m_combine_mode,
+            param::Int("/cv/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).", m_combine_mode,
                        0.0f, 2.0f),
 
             // Spatial Blur
-            param::Float("/model/blur", "Spatial blur sigma on feature map (0=off).", m_blur_sigma,
-                         0.0f, 20.0f),
+            param::Float("/cv/model/blur", "Spatial blur sigma on feature map (0=off).",
+                         m_blur_sigma, 0.0f, 20.0f),
         };
     }
 

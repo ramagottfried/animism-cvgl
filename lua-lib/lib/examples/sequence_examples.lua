@@ -126,7 +126,7 @@ end
 -- when splatting a segment out as OSC -- a payload key named "dur" is just data.
 
 function M.build_metadata()
-    local seg = { ["/hull/width"] = 2.0, dur = 0.9, _dur = 0.1, _ease = easing.linear }
+    local seg = { ["/gl/hull/width"] = 2.0, dur = 0.9, _dur = 0.1, _ease = easing.linear }
     print("[meta] isMeta('_dur')  :", Sequence.isMeta("_dur"))
     print("[meta] isMeta('dur')   :", Sequence.isMeta("dur"), "(payload -- a synth arg, say)")
     print("[meta] payload(seg)    :", fmt(Sequence.payload(seg)))

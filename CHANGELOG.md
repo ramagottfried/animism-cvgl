@@ -6,6 +6,40 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-28 — OSC: every engine parameter moves under `/cv`, `/gl`, `/video` or `/anim`
+
+**Breaking, for every cue that sets an engine parameter.** The root is left to cues and controllers.
+Spec and reasons: `docs/osc-namespace-plan.md`.
+
+- **`/cv/`**: every CV processor and `cvglCV` parameter, leaf unchanged (`/thresh` -> `/cv/thresh`,
+  `/use/preprocess` -> `/cv/use/preprocess`, `/track/reset` -> `/cv/track/reset`), except
+  `/analysis/color_mode` -> `/cv/color_mode` and `/analysis/resize` -> `/cv/resize` (the
+  commented-out `/resize_scale` alias is gone). `/gauss_sigma`, `ProcessorBasic`'s alias of
+  `/gauss/sigma`, is deleted: use `/cv/gauss/sigma`. One address still sets every processor that
+  registers it, so a cue reaches the active processor without knowing which it is.
+- **`/gl/`**: everything the scene registers: `/feedback/fade` -> `/gl/feedback/fade`, `/chain` ->
+  `/gl/chain`, `/layer/N/...` -> `/gl/layer/N/...`, `/mix/a` -> `/gl/mix/a`, and user operations,
+  `/<op>/<input>` -> `/gl/<op>/<input>`.
+- **`/video/`**: `/use/camera` -> `/video/source`, `/camera/flip` -> `/video/flip`;
+  `/video/movie/frame|loop|hold` and `/video/enable` are unchanged.
+- **`/anim/`**: `/video/black` -> `/anim/black`, `/video/mirror_gui` -> `/anim/mirror_gui`. An
+  incoming `/anim/*` other than `/anim/query` now reaches parameter dispatch (it used to be removed
+  before it, with all of `/anim/*`).
+- **Status:** `/anim/camera/<id>` -> `/anim/video/<id>`, arguments unchanged (the inspector console
+  in the SuperCollider repo reads the new address).
+- **Config:** `osc.destinations` refuses `cv`, `gl`, `video` and `anim` as names, as it refuses `sc`:
+  a destination with a root's name would take every message meant for that root.
+- **Operation names** only have to avoid the scene's own names under `/gl/` (`feedback`, `mix`,
+  `chain`, ...), so `shader-lib/invert.fs` loads as `/gl/invert/...` beside the CV `/cv/invert`. G4
+  spec change J in `docs/compositing-framework-plan.md`.
+- `proj/basic-test`'s `/threshold` lines, which never matched a parameter, now send `/cv/thresh`.
+- `/flow/` was shared and now splits: `/flow/preset` (the DenseFlow processor) -> `/cv/flow/preset`,
+  every other `/flow/*` (the scene's flow pass) -> `/gl/flow/*`.
+- `cvgl_tests`: `test_osc_namespace_cv` and `test_osc_namespace_gl` (every address under its root;
+  `invert` loads as an operation beside `/cv/invert`; `contour`, a scene name, is still refused, and
+  that assertion was measured to fail when the check read the first segment); `test_anim_status`
+  (`/anim/black` stays in the bundle) and `test_osc_config` (the five reserved names).
+
 ## 2026-11-27 (c) — Fix: `lua_shape` and `lua_bezier` no longer blink
 
 - **Fix:** the Lua-drawn trail and curve went blank for a camera frame at a time. Every new camera

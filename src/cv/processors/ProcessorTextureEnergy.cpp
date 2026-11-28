@@ -11,16 +11,17 @@ ProcessorTextureEnergy::ProcessorTextureEnergy() {
 
 std::vector<Parameter> ProcessorTextureEnergy::getParameters() {
     return {
-        param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
+        param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
                    0.0f, 2.0f),
-        param::Float("/texture/sigma", "Gaussian sigma for texture scale (small=fine, large=coarse).",
-                     m_sigma, 1.0f, 100.0f),
-        param::Float("/thresh", "Variance threshold for texture detection.", m_thresh, 0.0f,
+        param::Float("/cv/texture/sigma",
+                     "Gaussian sigma for texture scale (small=fine, large=coarse).", m_sigma, 1.0f,
+                     100.0f),
+        param::Float("/cv/thresh", "Variance threshold for texture detection.", m_thresh, 0.0f,
                      255.0f),
-        param::Bool("/invert", "Invert the threshold (0=texture regions, 1=smooth regions).",
+        param::Bool("/cv/invert", "Invert the threshold (0=texture regions, 1=smooth regions).",
                     m_invert),
-        param::Int("/erosion", "Erosion size.", m_erosion_size, 0.0f, 10.0f),
-        param::Int("/dilation", "Dilation size.", m_dilation_size, 0.0f, 10.0f),
+        param::Int("/cv/erosion", "Erosion size.", m_erosion_size, 0.0f, 10.0f),
+        param::Int("/cv/dilation", "Dilation size.", m_dilation_size, 0.0f, 10.0f),
     };
 }
 

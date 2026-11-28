@@ -47,6 +47,9 @@ public:
     static constexpr const char *DefectDots = "defect_dots";
   };
 
+  // The root of every address the scene registers: "/gl/<name>/...".
+  static constexpr const char *kOscRoot = "/gl";
+
   cvglScene() = default;
   ~cvglScene() override;
 
@@ -55,10 +58,10 @@ public:
   bool init(const std::vector<std::string> &shader_paths);
 
   // User operations: every regular .fs directly in a shader folder that starts with an ISF-style
-  // header (folders in order, names sorted within each). taken is the first address segments other
-  // subsystems own. GL thread, once, after init() and before getParameters(); m_ops does not change
-  // size after it.
-  void loadOperations(const std::set<std::string> &taken);
+  // header (folders in order, names sorted within each). A name is refused if it is a segment the
+  // scene already owns directly under kOscRoot. GL thread, once, after init() and before
+  // getParameters(); m_ops does not change size after it.
+  void loadOperations();
 
   // Reload on save: one watcher over every shader folder (recursive). A change is noted on the
   // watcher's thread and acted on at the start of the next render. Call after loadOperations().

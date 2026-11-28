@@ -18,14 +18,14 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     prevTime = pieceTime
     print("Test Fixture Cue 1 Initialized.")
     outputBundle:set({
-        ["/use/preprocess"] = "basic",
-        ["/gauss/sigma"] = 5,
+        ["/cv/use/preprocess"] = "basic",
+        ["/cv/gauss/sigma"] = 5,
         ["/threshold"] = 100,
-        ["/layer/1/enable"] = 1,
-        ["/layer/1/color"] = {1, 0, 1, 0.3},
-        ["/layer/1/invert"] = 1,
-        ["/hull/enable"] = 1,
-        ["/minrect/enable"] = 1
+        ["/gl/layer/1/enable"] = 1,
+        ["/gl/layer/1/color"] = {1, 0, 1, 0.3},
+        ["/gl/layer/1/invert"] = 1,
+        ["/gl/hull/enable"] = 1,
+        ["/gl/minrect/enable"] = 1
     })
     outputBundle:add("/filter/resonance", 0.7)
 
@@ -58,9 +58,9 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
         local num_contours = analysis:num_contours()
         if num_contours > 5 then
-            outputBundle:add("/hull/color", 1, 0, 0, 1) -- Red
+            outputBundle:add("/gl/hull/color", 1, 0, 0, 1) -- Red
         else
-            outputBundle:add("/hull/color", 0, 1, 0, 1) -- Green
+            outputBundle:add("/gl/hull/color", 0, 1, 0, 1) -- Green
         end
         
         -- Timetag test hook

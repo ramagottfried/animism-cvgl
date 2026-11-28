@@ -2,6 +2,7 @@
 #include <fstream>
 #include <iostream>
 #include <cstdlib>
+#include <map>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -43,11 +44,25 @@ bool ConfigLoader::parseOsc(const json& osc, AppConfig& out) {
                 std::cerr << "FATAL: osc.destinations." << name << " must be an object {ip, port}" << std::endl;
                 return false;
             }
-            // "/sc/" always means scsynth, and a name is matched as one address segment.
-            if (name.empty() || name == "sc" || name.find('/') != std::string::npos) {
+            // A root the engine owns always means that subsystem, and a name is matched as one
+            // address segment.
+            if (name.empty() || name.find('/') != std::string::npos) {
                 std::cerr << "FATAL: osc.destinations." << name
-                          << ": a destination name must be one non-empty address segment, not \"sc\" "
-                             "(/sc/ is scsynth's prefix; name that destination \"scsynth\")" << std::endl;
+                          << ": a destination name must be one non-empty address segment"
+                          << std::endl;
+                return false;
+            }
+            static const std::map<std::string, std::string> reserved = {
+                {"sc", "scsynth's"},
+                {"cv", "CV analysis's"},
+                {"gl", "the scene's"},
+                {"video", "the video source's"},
+                {"anim", "the app's"}};
+            if (auto r = reserved.find(name); r != reserved.end()) {
+                std::cerr << "FATAL: osc.destinations." << name << ": /" << name << "/ is "
+                          << r->second << " root, so no destination can use that name"
+                          << (name == "sc" ? " (name that destination \"scsynth\")" : "")
+                          << std::endl;
                 return false;
             }
             AppConfig::OscDestination dest;

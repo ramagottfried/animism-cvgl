@@ -6,20 +6,20 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     
     -- defaults
     outputBundle:set({
-        ["/minrect/enable"] = 1,
-        ["/minrect/width"] = 0.5,
-        ["/minrect/color"] = {1, 1, 1, 0.25},
-        ["/layer/1/enable"] = 0,
-        ["/hull/enable"] = 1,
-        ["/hull/width"] = 1,
-        ["/hull/color"] = {1, 1, 1, 0.25},
-        ["/hull/filled/enable"] = 0,
-        ["/contour/enable"] = 0,
-        ["/parents_only"] = 1,
+        ["/gl/minrect/enable"] = 1,
+        ["/gl/minrect/width"] = 0.5,
+        ["/gl/minrect/color"] = {1, 1, 1, 0.25},
+        ["/gl/layer/1/enable"] = 0,
+        ["/gl/hull/enable"] = 1,
+        ["/gl/hull/width"] = 1,
+        ["/gl/hull/color"] = {1, 1, 1, 0.25},
+        ["/gl/hull/filled/enable"] = 0,
+        ["/gl/contour/enable"] = 0,
+        ["/cv/parents_only"] = 1,
         ["/defects/enable"] = 1,
-        ["/defect/line/color"] = {1, 1, 1, 0.25},
-        ["/defect/dot/color"] = {1, 1, 1, 0.25},
-        ["/defect/dot/radius"] = 3,
+        ["/gl/defect/line/color"] = {1, 1, 1, 0.25},
+        ["/gl/defect/dot/color"] = {1, 1, 1, 0.25},
+        ["/gl/defect/dot/radius"] = 3,
     })
     
 end
@@ -74,8 +74,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             if fade < 0 then fade = 0 end
             if fade > 1 then fade = 1 end
             
-            outputBundle:add("/frame/vignette/xyr", 0.5, 0.5, fade)
-            outputBundle:add("/frame/vignette/fadeSize", 0.1)
+            outputBundle:add("/gl/frame/vignette/xyr", 0.5, 0.5, fade)
+            outputBundle:add("/gl/frame/vignette/fadeSize", 0.1)
             -- outputBundle:print() -- Comment out print to avoid spamming console
             
             -- Stop if we hit the target

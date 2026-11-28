@@ -3607,7 +3607,7 @@ ISF compatibility). Points raised while writing are under "Raised while writing"
   when nothing reads it, and writes the tex `<name>` (screen space, premultiplied), which a layer
   shows and any later reader reads.
 - Its `image` inputs are tex names read at its position (earlier-only). Its other inputs are
-  parameters. All of them sit under `/<name>/`.
+  parameters. All of them sit under `/gl/<name>/` (J).
 - Saving a file recompiles it at the next render: an operation, a built-in's source, or the
   prelude. A failed compile keeps the old program. A changed header asks for a restart.
 
@@ -3785,7 +3785,7 @@ The prelude uses only function-like macros, no token pasting.
 
 ### Parameters from inputs
 
-Under `/<name>/<NAME>`, in file order, after the built-in parameters, with `LABEL` (else `NAME`) as
+Under `/gl/<name>/<NAME>` (J), in file order, after the built-in parameters, with `LABEL` (else `NAME`) as
 the description, ended by the type in brackets (`"Amount [float]"`):
 
 | `TYPE` | parameter | default when the header gives none |
@@ -3805,8 +3805,8 @@ the description, ended by the type in brackets (`"Amount [float]"`):
 
 ### Loading operations (`cvglScene::loadOperations`)
 
-`void loadOperations(const std::set<std::string> &taken)`, on the GL thread, after `init` and before
-`getParameters`. `taken` is the address prefixes other subsystems own (MainProcess, below). It:
+`void loadOperations()`, on the GL thread, after `init` and before `getParameters` (J: it took the
+address prefixes other subsystems own, which `/gl/` made irrelevant). It:
 
 1. Lists, in each folder in order, the regular files directly in it (not recursive) ending `.fs`,
    sorted by name. Their stem is the candidate name.
@@ -3814,8 +3814,8 @@ the description, ended by the type in brackets (`"Amount [float]"`):
    - a stem that is not `[a-z0-9_]+`;
    - a stem that is a `/chain` word or reserved (`lumakey`, `mask_combine`, `feedback`, `mix`,
      `screen`, `motion`, `cv_*`, `camera*`), or `input` (A);
-   - a stem in `taken`, or the first address segment of a built-in scene parameter (from
-     `builtInParameters()`, below);
+   - a stem equal to the segment after `/gl/` of a built-in scene parameter (from
+     `builtInParameters()`, below) (J);
    - a stem already claimed by an earlier folder (the shadow line, as for any file);
    - a file that does not start with an ISF header ("not an operation: no ISF header").
 3. Every other file **claims its name**. It becomes a `UserOperation` in `m_ops` (the vector order is
@@ -3913,11 +3913,9 @@ Names (added to G3's table):
 ### MainProcess and config
 
 - `AppConfig::shader_paths` replaces `shader_dir_path`. `cvgl_lua_MainProcess` stores it (as
-  `m_shader_paths`) and calls `m_scene->init(m_shader_paths)`. It keeps the destination names from
-  `appConfig.osc_destinations` for the next step.
+  `m_shader_paths`) and calls `m_scene->init(m_shader_paths)`.
 - `initMainParamHandlers`, before `m_params.add("Scene / Shaders", m_scene->getParameters())`:
-  `m_scene->loadOperations(taken)`, where `taken` is the first address segment of every parameter
-  already in `m_params`, every `osc_destinations` name, and `sc`. After it: `m_scene->watchShaders()`.
+  `m_scene->loadOperations()` (J). After it: `m_scene->watchShaders()`.
 - `cvglScene::getParameters()` becomes `builtInParameters()` (today's body) plus the operations'
   parameters. `loadOperations` reads `builtInParameters()` only for its address segments.
 
@@ -3968,8 +3966,8 @@ compile, every program swap, and `m_ops`' targets are on the GL thread.
   that moves pixels, right on premultiplied colour.
 
 Manual check, `proj/sc-dev/feedback-test.lua`: a key `i` that cycles
-`/chain "input lumakey mask_combine rgb_split"` (layer 2 showing `rgb_split`, `/rgb_split/inputImage
-"camera"`), then `invert` reading `rgb_split`, then off. Then edit `rgb_split.fs` while it runs: a
+`/gl/chain "input lumakey mask_combine rgb_split"` (layer 2 showing `rgb_split`,
+`/gl/rgb_split/inputImage "camera"`) (J), then `invert` reading `rgb_split`, then off. Then edit `rgb_split.fs` while it runs: a
 change to the code shows at once, a syntax error keeps it running and prints the log, and a new
 input prints the restart line.
 
@@ -4055,7 +4053,14 @@ Importing external ISF files: the dialect translation (`gl_FragColor`, `texture2
 - **I. `color` takes no `MIN`/`MAX`**: `param::Color` has no range, so they would be read by nothing,
   and any key not read refuses the file. Not taken: a range on `param::Color`, which nothing asks for.
 
-H and I were raised during the build (piece 2), agreed 2026-11-27.
+- **J. Operations sit under `/gl/<name>/`**, because every engine parameter moved under a root per
+  subsystem (`docs/osc-namespace-plan.md`). An operation's name then only has to avoid the scene's own
+  segments under `/gl/`: `loadOperations` takes no argument, and MainProcess no longer collects other
+  subsystems' prefixes, destination names and `sc` for it. Raised when `invert.fs` was refused for
+  clashing with the CV `/invert`. Not taken: renaming the operation, or loosening the check to exact
+  addresses (see the namespace plan's Decided against).
+
+H and I were raised during the build (piece 2), agreed 2026-11-27. J was agreed 2026-11-27/28.
 
 D (a required `ISFVSN`), E (when an `event` input is true) and F (an unknown `long` label) were
 raised too, and went with the trim: see Decided against, ISF compatibility.

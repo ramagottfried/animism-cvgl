@@ -26,21 +26,18 @@ public:
         auto gauss_sigma_get = [this]() { return m_gauss_sigma.load(); };
 
         return {
-            param::Int("/analysis/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)",
+            param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)",
                        m_color_mode, 0.0f, 2.0f),
-            param::Bool("/invert", "Invert the threshold image.", m_invert),
-            param::Int("/gauss/sigma", "Set Gaussian blur sigma.", gauss_sigma_get,
-                       gauss_sigma_set, 0.0f, 20.0f),
-            // Alias for backwards compatibility
-            param::Int("/gauss_sigma", "Set Gaussian blur sigma (alias).", gauss_sigma_get,
+            param::Bool("/cv/invert", "Invert the threshold image.", m_invert),
+            param::Int("/cv/gauss/sigma", "Set Gaussian blur sigma.", gauss_sigma_get,
                        gauss_sigma_set, 0.0f, 20.0f),
             param::Int(
-                "/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
+                "/cv/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
                 [this](int v) { setKernel(m_erosion_size, m_er_element, v); }, 0.0f, 10.0f),
             param::Int(
-                "/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
+                "/cv/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
                 [this](int v) { setKernel(m_dilation_size, m_di_element, v); }, 0.0f, 10.0f),
-            param::Float("/thresh", "Set the threshold value.", m_thresh, 0.0f, 255.0f),
+            param::Float("/cv/thresh", "Set the threshold value.", m_thresh, 0.0f, 255.0f),
         };
     }
 

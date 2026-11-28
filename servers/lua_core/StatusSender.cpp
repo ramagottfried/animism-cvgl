@@ -65,7 +65,7 @@ void StatusSender::putMidi(MapOSC &b, const std::string &device, const Midi &m)
 
 void StatusSender::putCamera(MapOSC &b, int id, const Camera &c)
 {
-  b.addMessage("/anim/camera/" + std::to_string(id), c.name, c.type, c.found ? 1 : 0,
+  b.addMessage("/anim/video/" + std::to_string(id), c.name, c.type, c.found ? 1 : 0,
                c.active ? 1 : 0, c.width, c.height);
 }
 
@@ -216,21 +216,11 @@ void StatusSender::stop()
 
 bool handleAnimMessages(MapOSC &b, StatusSender &status)
 {
-  std::vector<std::string> anim;
-  for (const auto &[addr, val] : b.getMap())
-    if (addr.rfind("/anim/", 0) == 0)
-      anim.push_back(addr);
+  if (!b.addressExists("/anim/query"))
+    return !b.getMap().empty();
 
-  bool query = false;
-  for (const auto &addr : anim)
-  {
-    if (addr == "/anim/query")
-      query = true;
-    b.removeMessage(addr);
-  }
-
-  if (query)
-    status.sendSnapshot();
+  b.removeMessage("/anim/query");
+  status.sendSnapshot();
   return !b.getMap().empty();
 }
 

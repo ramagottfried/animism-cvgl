@@ -10,7 +10,7 @@ local cue = {}
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "test cue, looping sequence")
     -- You can perform one-time setup here if needed.
-    --outputBundle:add("/track/reset", 1)
+    --outputBundle:add("/cv/track/reset", 1)
 
     --outputBundle:print()
 end

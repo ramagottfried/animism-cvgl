@@ -329,7 +329,7 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
             int val = std::get<int>(p.get());
 
             // Special Handling for Camera Selection: Show Name
-            if (p.address == "/use/camera") {
+            if (p.address == "/video/source") {
                 std::string camName = "Unknown";
                 bool found = false;
                 if (!m_parsed_cameras.empty()) {

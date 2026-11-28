@@ -20,14 +20,14 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     prevTime = pieceTime
     print("Minimal Test Cue Initialized 2.")
     outputBundle:set({
-        ["/use/preprocess"] = "basic",
-        ["/gauss/sigma"] = 5,  -- smaller blur to preserve edges
-        ["/threshold"] = 100,
-        ["/layer/1/enable"] = 1,
-        ["/layer/1/color"] = {1, 0, 1, 0.3},
-        ["/layer/1/invert"] = 1,
-        ["/hull/enable"] = 1,    -- Explicitly re-enable in case previous cue disabled it
-        ["/minrect/enable"] = 1  -- Explicitly re-enable
+        ["/cv/use/preprocess"] = "basic",
+        ["/cv/gauss/sigma"] = 5,  -- smaller blur to preserve edges
+        ["/cv/thresh"] = 100,
+        ["/gl/layer/1/enable"] = 1,
+        ["/gl/layer/1/color"] = {1, 0, 1, 0.3},
+        ["/gl/layer/1/invert"] = 1,
+        ["/gl/hull/enable"] = 1,    -- Explicitly re-enable in case previous cue disabled it
+        ["/gl/minrect/enable"] = 1  -- Explicitly re-enable
     })
     
     -- In a real scenario, we might want to ensure the synth is running on init?
@@ -118,15 +118,15 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         -- --- Declarative control of C++ managed 'auto_hull' ---
         -- This simply changes the color of the hull based on the number of contours.
         if num_contours > 5 then
-            outputBundle:add("/hull/color", 1, 0, 0, 1) -- Red
+            outputBundle:add("/gl/hull/color", 1, 0, 0, 1) -- Red
         else
-            outputBundle:add("/hull/color", 0, 1, 0, 1) -- Green
+            outputBundle:add("/gl/hull/color", 0, 1, 0, 1) -- Green
         end
 
         -- --- Declarative control for the C++ managed filled contour ---
         -- This enables or disables the filled contour based on presence.
-        outputBundle:add("/contour/enable", 0)
-        outputBundle:add("/contour/color", 0, 1, 1, 0.1)
+        outputBundle:add("/gl/contour/enable", 0)
+        outputBundle:add("/gl/contour/color", 0, 1, 1, 0.1)
 
 
         -- All dynamic, per-contour drawing loops have been removed for this test.

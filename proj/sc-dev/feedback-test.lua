@@ -47,106 +47,106 @@ end
 -- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop.
 local function sendTrail(out)
     if mixMode == 2 then
-        out:add("/lua_shape/to", "wipe")
-        out:add("/lua_shape/width", 30)
+        out:add("/gl/lua_shape/to", "wipe")
+        out:add("/gl/lua_shape/width", 30)
     elseif shapes then
-        out:add("/lua_shape/to", "shapes")
-        out:add("/lua_shape/width", 30)
+        out:add("/gl/lua_shape/to", "shapes")
+        out:add("/gl/lua_shape/width", 30)
     else
-        out:add("/lua_shape/to", "input")
-        out:add("/lua_shape/width", 4)
+        out:add("/gl/lua_shape/to", "input")
+        out:add("/gl/lua_shape/width", 4)
     end
 end
 
 local function sendMix(out)
-    out:add("/chain", chain())
-    out:add("/layer/2/tex", "mix")
-    out:add("/layer/2/to", "screen")
-    out:add("/layer/2/color", 1, 1, 1, 1)
-    out:add("/layer/2/order", 2)
-    out:add("/layer/2/enable", mixMode ~= 0 and 1 or 0)
-    out:add("/mix/a", "camera")
-    out:add("/mix/b", "feedback")
-    out:add("/mix/amount/invert", 0)
+    out:add("/gl/chain", chain())
+    out:add("/gl/layer/2/tex", "mix")
+    out:add("/gl/layer/2/to", "screen")
+    out:add("/gl/layer/2/color", 1, 1, 1, 1)
+    out:add("/gl/layer/2/order", 2)
+    out:add("/gl/layer/2/enable", mixMode ~= 0 and 1 or 0)
+    out:add("/gl/mix/a", "camera")
+    out:add("/gl/mix/b", "feedback")
+    out:add("/gl/mix/amount/invert", 0)
     if mixMode == 2 then
-        out:add("/mix/amount/mask", "wipe")
-        out:add("/mix/amount", 1.0)
+        out:add("/gl/mix/amount/mask", "wipe")
+        out:add("/gl/mix/amount", 1.0)
     else
-        out:add("/mix/amount/mask", "")
+        out:add("/gl/mix/amount/mask", "")
     end
     sendTrail(out)
 end
 
 local function sendLoop(out)
-    out:add("/chain", chain())
-    out:add("/feedback/decay", 1.0)
-    out:add("/feedback/fb", 1) -- held
-    out:add("/feedback/pregain", 1.0)
-    out:add("/feedback/displace/amt", 1.0)
-    out:add("/flow/method", 2)
-    out:add("/feedback/pregain/mask", "lumakey")
-    out:add("/feedback/fb/mask", "")
-    out:add("/feedback/pregain/invert", 0)
-    out:add("/feedback/fb/invert", 0)
-    out:add("/lumakey/in", "input")
-    out:add("/lumakey/luma", 0.0)
-    out:add("/lumakey/tol", 0.35)
-    out:add("/lumakey/fade", 0.1)
-    out:add("/motion/tol", 0.05)
-    out:add("/motion/fade", 0.1)
-    out:add("/mask_combine/a", "lumakey")
-    out:add("/mask_combine/b", "motion")
-    out:add("/mask_combine/a/invert", 0)
-    out:add("/mask_combine/b/invert", 0)
-    out:add("/mask_combine/op", "multiply")
-    out:add("/frame/to", "input screen") -- both: the frame also under the loop on screen
-    out:add("/layer/4/tex", "feedback")
-    out:add("/layer/4/enable", 1)
-    out:add("/layer/4/color", 1, 1, 1, 1)
-    out:add("/layer/4/order", 1)
+    out:add("/gl/chain", chain())
+    out:add("/gl/feedback/decay", 1.0)
+    out:add("/gl/feedback/fb", 1) -- held
+    out:add("/gl/feedback/pregain", 1.0)
+    out:add("/gl/feedback/displace/amt", 1.0)
+    out:add("/gl/flow/method", 2)
+    out:add("/gl/feedback/pregain/mask", "lumakey")
+    out:add("/gl/feedback/fb/mask", "")
+    out:add("/gl/feedback/pregain/invert", 0)
+    out:add("/gl/feedback/fb/invert", 0)
+    out:add("/gl/lumakey/in", "input")
+    out:add("/gl/lumakey/luma", 0.0)
+    out:add("/gl/lumakey/tol", 0.35)
+    out:add("/gl/lumakey/fade", 0.1)
+    out:add("/gl/motion/tol", 0.05)
+    out:add("/gl/motion/fade", 0.1)
+    out:add("/gl/mask_combine/a", "lumakey")
+    out:add("/gl/mask_combine/b", "motion")
+    out:add("/gl/mask_combine/a/invert", 0)
+    out:add("/gl/mask_combine/b/invert", 0)
+    out:add("/gl/mask_combine/op", "multiply")
+    out:add("/gl/frame/to", "input screen") -- both: the frame also under the loop on screen
+    out:add("/gl/layer/4/tex", "feedback")
+    out:add("/gl/layer/4/enable", 1)
+    out:add("/gl/layer/4/color", 1, 1, 1, 1)
+    out:add("/gl/layer/4/order", 1)
 end
 
 local function sendShapes(out)
     if shapes then
-        out:add("/chain", chain())
-        out:add("/contour/to", "shapes")
-        out:add("/contour/enable", 1)
-        out:add("/lumakey/in", "shapes")
-        out:add("/feedback/pregain/invert", 1)
-        out:add("/feedback/fb", 0.9)
+        out:add("/gl/chain", chain())
+        out:add("/gl/contour/to", "shapes")
+        out:add("/gl/contour/enable", 1)
+        out:add("/gl/lumakey/in", "shapes")
+        out:add("/gl/feedback/pregain/invert", 1)
+        out:add("/gl/feedback/fb", 0.9)
         sendTrail(out)
-        out:add("/lua_bezier/to", "input")
+        out:add("/gl/lua_bezier/to", "input")
     else
         sendLoop(out)
-        out:add("/contour/to", "screen")
-        out:add("/contour/enable", 0)
+        out:add("/gl/contour/to", "screen")
+        out:add("/gl/contour/enable", 0)
         sendTrail(out)
-        out:add("/lua_bezier/to", "screen")
-        out:add("/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
+        out:add("/gl/lua_bezier/to", "screen")
+        out:add("/gl/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
     end
 end
 
 local function sendKeyLayer(out)
-    out:add("/layer/3/tex", "lumakey")
-    out:add("/layer/3/color", 1, 0, 0, 0.5)
-    out:add("/layer/3/enable", keyLayer and 1 or 0)
+    out:add("/gl/layer/3/tex", "lumakey")
+    out:add("/gl/layer/3/color", 1, 0, 0, 0.5)
+    out:add("/gl/layer/3/enable", keyLayer and 1 or 0)
 end
 
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "feedback test: mouse trail through the loop. l loop, s item 1, k show the key, m mix")
     trail = {}
     loop, shapes, keyLayer, mixMode = true, false, false, 0
-    outputBundle:add("/lua_shape/enable", 1)
-    outputBundle:add("/lua_shape/to", "input")
-    outputBundle:add("/lua_shape/color", 1, 1, 0, 1)
-    outputBundle:add("/lua_shape/width", 4)
-    outputBundle:add("/lua_bezier/enable", 1)
-    outputBundle:add("/lua_bezier/to", "screen")
-    outputBundle:add("/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
-    outputBundle:add("/lua_bezier/width", 8)
-    outputBundle:add("/lua_bezier/color", 0, 1, 1, 1)
-    outputBundle:add("/contour/to", "screen")
-    outputBundle:add("/contour/enable", 0)
+    outputBundle:add("/gl/lua_shape/enable", 1)
+    outputBundle:add("/gl/lua_shape/to", "input")
+    outputBundle:add("/gl/lua_shape/color", 1, 1, 0, 1)
+    outputBundle:add("/gl/lua_shape/width", 4)
+    outputBundle:add("/gl/lua_bezier/enable", 1)
+    outputBundle:add("/gl/lua_bezier/to", "screen")
+    outputBundle:add("/gl/lua_bezier/points", 0.1, 0.1, 0.5, 0.9, 0.9, 0.1)
+    outputBundle:add("/gl/lua_bezier/width", 8)
+    outputBundle:add("/gl/lua_bezier/color", 0, 1, 1, 1)
+    outputBundle:add("/gl/contour/to", "screen")
+    outputBundle:add("/gl/contour/enable", 0)
     sendLoop(outputBundle)
     sendKeyLayer(outputBundle)
     sendMix(outputBundle)
@@ -162,21 +162,21 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 pts[#pts + 1] = p[1]
                 pts[#pts + 1] = p[2]
             end
-            outputBundle:add("/lua_shape/points", unpack(pts))
+            outputBundle:add("/gl/lua_shape/points", unpack(pts))
         end
         if mixMode == 1 then
-            outputBundle:add("/mix/amount", mouseX())
+            outputBundle:add("/gl/mix/amount", mouseX())
         end
         if shapes then -- swept, so something enters the loop without a camera
             local m = 0.5 + 0.4 * math.sin(cueTime * 1.5)
-            outputBundle:add("/lua_bezier/points", 0.1, 0.1, m, 0.9, 0.9, 0.1)
+            outputBundle:add("/gl/lua_bezier/points", 0.1, 0.1, m, 0.9, 0.9, 0.1)
         end
     elseif source == "key" and event:get("/key/state", 0) == 1 then
         local key = event:get("/key/name", "?")
         if key == "l" then
             loop = not loop
-            outputBundle:add("/chain", chain())
-            printc("green", "/chain \"" .. chain() .. "\"")
+            outputBundle:add("/gl/chain", chain())
+            printc("green", "/gl/chain \"" .. chain() .. "\"")
         elseif key == "s" then
             shapes = not shapes
             sendShapes(outputBundle)

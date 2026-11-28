@@ -27,9 +27,9 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print("Sequence Test Cue Initialized (Cue 3).")
     play:reset()
     outputBundle:set({
-        ["/layer/1/enable"] = 1,
-        ["/layer/1/color"] = {0, 1, 1, 0.3}, -- Cyan
-        ["/layer/1/invert"] = 0
+        ["/gl/layer/1/enable"] = 1,
+        ["/gl/layer/1/color"] = {0, 1, 1, 0.3}, -- Cyan
+        ["/gl/layer/1/invert"] = 0
     })
 end
 
@@ -58,7 +58,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 })
 
                 -- Visual feedback (immediate)
-                outputBundle:add("/layer/1/color", 0, 1, 1, evt.amp + 0.2)
+                outputBundle:add("/gl/layer/1/color", 0, 1, 1, evt.amp + 0.2)
             end
         end
     end

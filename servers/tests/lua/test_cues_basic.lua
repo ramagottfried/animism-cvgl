@@ -88,7 +88,7 @@ local c3 = addressCounts(out3)
 check("fires once per step, 3 cycles",        triggers, 24)
 check("one synth spawned per step",           c3["/sc/<n>/s_new"], 24)
 check("three pooled buffers per step",        c3["/sc/<n>/b_setn"], 72)
-check("visual feedback per step",             c3["/layer/1/color"], 24)
+check("visual feedback per step",             c3["/gl/layer/1/color"], 24)
 -- lib.sc owns the ordered "/sc/<counter>/" prefixes; the cue must not type them.
 local cue3_src = io.open("proj/basic-test/cue_3.lua")
 local cue3_text = cue3_src:read("*a")
@@ -128,8 +128,8 @@ for _, m in ipairs(outS.msgs) do
 end
 local cS = addressCounts(outS)
 check("no metadata leaked as OSC addresses",  #leaked, 0)
-check("hull colour held across its segments", cS["/hull/color"] > 0, true)
-check("contour enabled in the last segment",  cS["/contour/color"] > 0, true)
+check("hull colour held across its segments", cS["/gl/hull/color"] > 0, true)
+check("contour enabled in the last segment",  cS["/gl/contour/color"] > 0, true)
 check("emits state every frame tick",         #outS.msgs > 500, true)
 
 print(fails == 0 and "\nALL PASS" or ("\n" .. fails .. " FAILURE(S)"))

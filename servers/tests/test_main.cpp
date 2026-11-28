@@ -1284,9 +1284,10 @@ static bool test_osc_routing()
     b.addMessage("/sc/00100/s_new", 1);
     b.addMessage("/bare", 1);
     b.addMessage("/nope/x", 1);
-    b.addMessage("/hull/color", 1);
-    auto r = osc_routing::routeCueOutput(b, has({"scsynth", "sclang", "max"}),
-                                         [](const std::string &a) { return a == "/hull/color"; });
+    b.addMessage("/gl/hull/color", 1);
+    auto r = osc_routing::routeCueOutput(
+        b, has({"scsynth", "sclang", "max"}),
+        [](const std::string &a) { return a == "/gl/hull/color"; });
     check(r.perDestination.size() == 2, "two destinations receive messages");
     MapOSC *sc = find(r, "sclang");
     check(sc && sc->getMap().count("/vca/gain") && sc->getMap().count("/filter/cutoff") &&
@@ -1396,7 +1397,9 @@ static bool test_osc_config()
     check(!load(R"({"destinations": [1]})", c), "destinations must be an object");
     check(!load(R"({"destinations": {"sclang": {}}})", c), "missing port is an error");
     check(!load(R"({"status": "sclang"})", c), "status must be a list");
-    check(!load(R"({"destinations": {"sc": {"port": 1}}})", c), "\"sc\" is not a destination name");
+    for (const char *reserved : {"sc", "cv", "gl", "video", "anim"})
+      check(!load(std::string(R"({"destinations": {")") + reserved + R"(": {"port": 1}}})", c),
+            (std::string("\"") + reserved + "\" is not a destination name").c_str());
     check(!load(R"({"destinations": {"a/b": {"port": 1}}})", c), "a name is one address segment");
   }
 
@@ -1486,7 +1489,7 @@ static bool test_anim_status()
   MapOSC snap = st.buildSnapshot();
   check(snap.addressExists("/anim/hello") && snap.addressExists("/anim/cue/list") &&
             snap.addressExists("/anim/cue/current") && snap.addressExists("/anim/midi/EC4") &&
-            snap.addressExists("/anim/midi/Gone") && snap.addressExists("/anim/camera/0"),
+            snap.addressExists("/anim/midi/Gone") && snap.addressExists("/anim/video/0"),
         "snapshot holds hello, cue list, current cue, each MIDI device and camera");
   check(!snap.addressExists("/anim/bye"), "snapshot has no bye");
   const OSCAtomVector *hello = lastTo("console", "/anim/hello");
@@ -1496,17 +1499,17 @@ static bool test_anim_status()
         "/anim/hello is receivePort projectDir");
   check(snap.getSerializedSizeInBytes() > 8, "snapshot serializes");
 
-  // The receive handler: /anim keys are stripped, show data survives, /anim/query answers once to
-  // every destination.
+  // The receive handler: /anim/query is stripped and answered once to every destination; every
+  // other /anim/* (a parameter such as /anim/black) and show data survive.
   sent.clear();
   MapOSC in;
   in.addMessage("/anim/query");
-  in.addMessage("/anim/hello", 1, "x", "y"); // an inbound /anim key is stripped, not stored
+  in.addMessage("/anim/black", 1); // a parameter: stays in the bundle
   in.addMessage("/myCue/hit", 1);
   bool left = cue_app::handleAnimMessages(in, st);
   check(left, "a bundle with show data left reports non-empty");
-  check(!in.addressExists("/anim/query") && !in.addressExists("/anim/hello"),
-        "/anim/* must not reach the cue tick");
+  check(!in.addressExists("/anim/query"), "/anim/query must not reach the cue tick");
+  check(in.addressExists("/anim/black"), "/anim/black stays in the bundle");
   check(in.addressExists("/myCue/hit"), "stripping must leave show data alone");
   check(sent.size() == 2 && countFor("console") == 1 && countFor("other") == 1,
         "/anim/query sends one snapshot to every status destination");
@@ -1514,7 +1517,7 @@ static bool test_anim_status()
   sent.clear();
   MapOSC only;
   only.addMessage("/anim/query");
-  check(!cue_app::handleAnimMessages(only, st), "a bundle of only /anim is empty afterwards");
+  check(!cue_app::handleAnimMessages(only, st), "a bundle of only /anim/query is empty afterwards");
 
   // Heartbeat: hello right away, bye once on stop.
   sent.clear();
@@ -1650,7 +1653,7 @@ static bool test_settings_dump()
                      makeSettingParam("/shared", ParamType::FLOAT, 9.0f)},
           [&hiddenVisible] { return hiddenVisible; });
   reg.add("Scene / Shaders",
-          {makeSettingParam("/hull/color", ParamType::COLOR, std::vector<float>{0, 0, 1, 0.5f}),
+          {makeSettingParam("/gl/hull/color", ParamType::COLOR, std::vector<float>{0, 0, 1, 0.5f}),
            makeSettingParam("/shared", ParamType::FLOAT, 0.1f),
            makeSettingParam("/flag", ParamType::BOOLEAN, true),
            makeSettingParam("/label", ParamType::STRING, std::string("a\"b\\c\nd"))});
@@ -1668,7 +1671,7 @@ static bool test_settings_dump()
   check(contains(text, "    -- Scene / Shaders\n"), "second section header");
   check(contains(text, "[\"/threshold\"] = 112,"), "int");
   check(contains(text, "[\"/use/preprocess\"] = \"basic\","), "string");
-  check(contains(text, "[\"/hull/color\"] = { 0, 0, 1, 0.5 },"), "colour as table");
+  check(contains(text, "[\"/gl/hull/color\"] = { 0, 0, 1, 0.5 },"), "colour as table");
   check(contains(text, "[\"/flag\"] = true,"), "bool");
   check(contains(text, "= \"a\\\"b\\\\c\\nd\","), "string escaping");
   check(formatSettingValue(0.1f) == "0.1", "shortest float");
@@ -1754,13 +1757,14 @@ static bool test_gl_feedback()
   // The loop is on while /chain lists feedback; layer 1 shows it on the screen at alpha 1.
   auto setLoop = [&](bool on)
   {
-    setParam("/chain", on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
+    setParam("/gl/chain",
+             on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
     scene.setEnabled(obj::Layer[0], on);
   };
-  setParam("/layer/1/tex", "feedback");
-  setParam("/layer/1/order", 1.0f);
+  setParam("/gl/layer/1/tex", "feedback");
+  setParam("/gl/layer/1/order", 1.0f);
   for (auto &p : params)
-    if (p.address == "/layer/1/color")
+    if (p.address == "/gl/layer/1/color")
     {
       OSCAtomVector av;
       for (float v : {1.0f, 1.0f, 1.0f, 1.0f})
@@ -1771,7 +1775,7 @@ static bool test_gl_feedback()
   scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
   // The contour, a plain colour fill here, is the red drawable the Frame is compared with.
   for (auto &p : params)
-    if (p.address == "/contour/color")
+    if (p.address == "/gl/contour/color")
     {
       OSCAtomVector av;
       for (float v : {1.0f, 0.0f, 0.0f, 1.0f})
@@ -1825,10 +1829,10 @@ static bool test_gl_feedback()
   {
     setLoop(false);
     step(1.0f / 60);
-    setParam("/feedback/decay", 1.0f);
-    setParam("/feedback/fb", 0.0f);
-    setParam("/feedback/pregain", 1.0f);
-    setParam("/frame/to", "input");
+    setParam("/gl/feedback/decay", 1.0f);
+    setParam("/gl/feedback/fb", 0.0f);
+    setParam("/gl/feedback/pregain", 1.0f);
+    setParam("/gl/frame/to", "input");
     scene.setEnabled(obj::Frame, true);
     setLoop(true);
   };
@@ -1854,7 +1858,7 @@ static bool test_gl_feedback()
   for (float dt : {1.0f / 60, 1.0f / 120})
   {
     reset();
-    setParam("/feedback/decay", 0.5f);
+    setParam("/gl/feedback/decay", 0.5f);
     whiteOnce(dt);
     float v0 = readFb(0.5f, 0.5f)[0];
     int n = int(std::lround(0.5f / dt));
@@ -1872,7 +1876,7 @@ static bool test_gl_feedback()
   // 3. A slow decay still falls every frame (the half-float stall).
   {
     reset();
-    setParam("/feedback/decay", 120.0f);
+    setParam("/gl/feedback/decay", 120.0f);
     const float dt = 1.0f / 120;
     whiteOnce(dt);
     float prev = readFb(0.5f, 0.5f)[0];
@@ -1894,7 +1898,7 @@ static bool test_gl_feedback()
   for (float dt : {1.0f / 60, 1.0f / 30})
   {
     reset();
-    setParam("/feedback/fb", 0.5f);
+    setParam("/gl/feedback/fb", 0.5f);
     whiteOnce(dt);
     for (int i = 0; i < 3; ++i)
       step(dt);
@@ -1902,8 +1906,8 @@ static bool test_gl_feedback()
     report(dt > 0.02f ? "4 fb 0.5 -> 0.125 after 3 frames (30 Hz)"
                       : "4 fb 0.5 -> 0.125 after 3 frames (60 Hz)",
            near(v, 0.125f, 0.002f), num(v));
-    setParam("/feedback/fb", 0.0f);
-    setParam("/feedback/decay", 0.5f);
+    setParam("/gl/feedback/fb", 0.0f);
+    setParam("/gl/feedback/decay", 0.5f);
     step(dt);
     float v2 = readFb(0.5f, 0.5f)[0];
     float want = v * std::pow(0.001f, dt / 0.5f);
@@ -1914,7 +1918,7 @@ static bool test_gl_feedback()
   // 5. pregain = 0.5 into an empty loop.
   {
     reset();
-    setParam("/feedback/pregain", 0.5f);
+    setParam("/gl/feedback/pregain", 0.5f);
     step(1.0f / 60);
     Px p = readFb(0.5f, 0.5f);
     report("5 pregain 0.5 -> 0.5 premultiplied rgb and alpha",
@@ -1931,7 +1935,7 @@ static bool test_gl_feedback()
   scene.uploadAllDynamic();
   {
     reset();
-    setParam("/contour/to", "screen");
+    setParam("/gl/contour/to", "screen");
     step(1.0f / 60);
     Px fl = readFb(0.25f, 0.5f), fr = readFb(0.75f, 0.5f);
     Px sl = readScreen(0.25f, 0.5f), sr = readScreen(0.75f, 0.5f);
@@ -1986,13 +1990,13 @@ static bool test_gl_feedback()
     scene.uploadAllStatic();
     scene.uploadAllDynamic();
     setLoop(false);
-    setParam("/frame/to", "screen"); // routed to input, with the loop off it would not be drawn
+    setParam("/gl/frame/to", "screen"); // routed to input, with the loop off it would not be drawn
     scene.setEnabled(obj::Frame, true);
-    setParam("/frame/order", 0.0f);
-    setParam("/contour/order", 7.0f);
+    setParam("/gl/frame/order", 0.0f);
+    setParam("/gl/contour/order", 7.0f);
     step(1.0f / 60);
     Px a = readScreen(0.5f, 0.5f);
-    setParam("/frame/order", 20.0f);
+    setParam("/gl/frame/order", 20.0f);
     step(1.0f / 60);
     Px b = readScreen(0.5f, 0.5f);
     report("9 order swap",
@@ -2004,7 +2008,7 @@ static bool test_gl_feedback()
   // grey 204 (luma 0.8); read at x 0.25 and 0.75.
   {
     scene.setEnabled(obj::AutoContour, false);
-    setParam("/frame/order", 0.0f);
+    setParam("/gl/frame/order", 0.0f);
     scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene.uploadAllStatic();
 
@@ -2041,15 +2045,15 @@ static bool test_gl_feedback()
     auto resetMask = [&]()
     {
       reset();
-      setParam("/feedback/pregain/mask", "");
-      setParam("/feedback/fb/mask", "");
-      setParam("/feedback/pregain/invert", 0.0f);
-      setParam("/feedback/fb/invert", 0.0f);
-      setParam("/lumakey/luma", 0.2f);
-      setParam("/lumakey/tol", 0.1f);
-      setParam("/lumakey/fade", 0.1f);
-      setParam("/lumakey/mix", 1.0f);
-      setParam("/feedback/fb", 1.0f);
+      setParam("/gl/feedback/pregain/mask", "");
+      setParam("/gl/feedback/fb/mask", "");
+      setParam("/gl/feedback/pregain/invert", 0.0f);
+      setParam("/gl/feedback/fb/invert", 0.0f);
+      setParam("/gl/lumakey/luma", 0.2f);
+      setParam("/gl/lumakey/tol", 0.1f);
+      setParam("/gl/lumakey/fade", 0.1f);
+      setParam("/gl/lumakey/mix", 1.0f);
+      setParam("/gl/feedback/fb", 1.0f);
       scene.setDisplayFrame(grey(255));
     };
     // White into the loop once (fb a hold, so it stays), then the given Frame stays on.
@@ -2066,9 +2070,9 @@ static bool test_gl_feedback()
     for (float inv : {0.0f, 1.0f})
     {
       resetMask();
-      setParam("/feedback/fb", 0.5f);
-      setParam("/feedback/pregain/invert", inv);
-      setParam("/feedback/fb/invert", inv);
+      setParam("/gl/feedback/fb", 0.5f);
+      setParam("/gl/feedback/pregain/invert", inv);
+      setParam("/gl/feedback/fb/invert", inv);
       whiteOnce(1.0f / 60);
       for (int i = 0; i < 3; ++i)
         step(1.0f / 60);
@@ -2080,7 +2084,7 @@ static bool test_gl_feedback()
     // 11. lumakey: values, mix, a hard edge, and no data where nothing is drawn.
     {
       resetMask();
-      setParam("/feedback/pregain/mask", "lumakey");
+      setParam("/gl/feedback/pregain/mask", "lumakey");
       scene.setDisplayFrame(twoTone());
       step(1.0f / 60);
       Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
@@ -2088,12 +2092,12 @@ static bool test_gl_feedback()
              near(l.value, 0.0f, 0.05f) && near(r.value, 1.0f, 0.05f) &&
                  near(l.coverage, 1.0f, 0.05f) && near(r.coverage, 1.0f, 0.05f),
              "left " + mk(l) + " right " + mk(r));
-      setParam("/lumakey/mix", 0.5f);
+      setParam("/gl/lumakey/mix", 0.5f);
       step(1.0f / 60);
       l = readMask("lumakey", 0.25f, 0.5f);
       report("11 lumakey: mix 0.5 gives 0.5 on the keyed side", near(l.value, 0.5f, 0.05f), mk(l));
-      setParam("/lumakey/mix", 1.0f);
-      setParam("/lumakey/fade", 0.0f);
+      setParam("/gl/lumakey/mix", 1.0f);
+      setParam("/gl/lumakey/fade", 0.0f);
       scene.setDisplayFrame(grey(75)); // luma 0.294: 0.094 from the target, inside tol
       step(1.0f / 60);
       Mk in = readMask("lumakey", 0.5f, 0.5f);
@@ -2103,8 +2107,8 @@ static bool test_gl_feedback()
       report("11 lumakey: fade 0 is a hard edge at tol",
              near(in.value, 0.0f, 0.01f) && near(out.value, 1.0f, 0.01f),
              "inside " + mk(in) + " outside " + mk(out));
-      setParam("/lumakey/fade", 0.1f);
-      setParam("/lumakey/luma", 0.0f);
+      setParam("/gl/lumakey/fade", 0.1f);
+      setParam("/gl/lumakey/luma", 0.0f);
       scene.setDisplayFrame(twoTone());
       step(1.0f / 60, leftHalf);
       l = readMask("lumakey", 0.25f, 0.5f);
@@ -2118,9 +2122,9 @@ static bool test_gl_feedback()
     for (float inv : {0.0f, 1.0f})
     {
       resetMask();
-      setParam("/feedback/fb", 0.0f);
-      setParam("/feedback/pregain/mask", "lumakey");
-      setParam("/feedback/pregain/invert", inv);
+      setParam("/gl/feedback/fb", 0.0f);
+      setParam("/gl/feedback/pregain/mask", "lumakey");
+      setParam("/gl/feedback/pregain/invert", inv);
       scene.setDisplayFrame(twoTone());
       step(1.0f / 60);
       float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
@@ -2135,9 +2139,9 @@ static bool test_gl_feedback()
     {
       resetMask();
       whiteThen(twoTone());
-      setParam("/feedback/pregain", 0.0f);
-      setParam("/feedback/fb/mask", "lumakey");
-      setParam("/feedback/fb/invert", inv);
+      setParam("/gl/feedback/pregain", 0.0f);
+      setParam("/gl/feedback/fb/mask", "lumakey");
+      setParam("/gl/feedback/fb/invert", inv);
       step(1.0f / 60);
       float l1 = readFb(0.25f, 0.5f)[0], r1 = readFb(0.75f, 0.5f)[0];
       for (int i = 0; i < 30; ++i)
@@ -2157,11 +2161,11 @@ static bool test_gl_feedback()
     // 14. fb with a decay: the keyed side clears at once, the rest reaches -60 dB at 1 s.
     {
       resetMask();
-      setParam("/feedback/fb", 0.0f);
-      setParam("/feedback/decay", 1.0f);
+      setParam("/gl/feedback/fb", 0.0f);
+      setParam("/gl/feedback/decay", 1.0f);
       whiteThen(twoTone());
-      setParam("/feedback/pregain", 0.0f);
-      setParam("/feedback/fb/mask", "lumakey");
+      setParam("/gl/feedback/pregain", 0.0f);
+      setParam("/gl/feedback/fb/mask", "lumakey");
       step(1.0f / 60);
       float l1 = readFb(0.25f, 0.5f)[0];
       for (int i = 1; i < 60; ++i)
@@ -2176,10 +2180,10 @@ static bool test_gl_feedback()
     for (float dt : {1.0f / 60, 1.0f / 120})
     {
       resetMask();
-      setParam("/lumakey/fade", 0.4f);
+      setParam("/gl/lumakey/fade", 0.4f);
       whiteThen(grey(158));
-      setParam("/feedback/pregain", 0.0f);
-      setParam("/feedback/fb/mask", "lumakey");
+      setParam("/gl/feedback/pregain", 0.0f);
+      setParam("/gl/feedback/fb/mask", "lumakey");
       int n = int(std::lround(0.25f / dt));
       for (int i = 0; i < n; ++i)
         step(dt);
@@ -2196,10 +2200,10 @@ static bool test_gl_feedback()
     {
       resetMask();
       whiteThen(grey(204));
-      setParam("/feedback/pregain", 0.0f);
-      setParam("/lumakey/luma", 0.8f);
-      setParam("/feedback/fb/mask", "lumakey");
-      setParam("/feedback/fb/invert", 1.0f);
+      setParam("/gl/feedback/pregain", 0.0f);
+      setParam("/gl/lumakey/luma", 0.8f);
+      setParam("/gl/feedback/fb/mask", "lumakey");
+      setParam("/gl/feedback/fb/invert", 1.0f);
       for (int i = 0; i < 30; ++i)
         step(1.0f / 60, leftHalf);
       float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
@@ -2210,11 +2214,11 @@ static bool test_gl_feedback()
     // 17. Unknown name: as no mask (the warning is printed, not asserted).
     {
       resetMask();
-      setParam("/feedback/fb", 0.5f);
-      setParam("/feedback/pregain/mask", "nope");
-      setParam("/feedback/fb/mask", "nope");
-      setParam("/feedback/pregain/invert", 1.0f);
-      setParam("/feedback/fb/invert", 1.0f);
+      setParam("/gl/feedback/fb", 0.5f);
+      setParam("/gl/feedback/pregain/mask", "nope");
+      setParam("/gl/feedback/fb/mask", "nope");
+      setParam("/gl/feedback/pregain/invert", 1.0f);
+      setParam("/gl/feedback/fb/invert", 1.0f);
       whiteOnce(1.0f / 60);
       for (int i = 0; i < 3; ++i)
         step(1.0f / 60);
@@ -2290,13 +2294,14 @@ static bool test_gl_flow()
   // The loop is on while /chain lists feedback; layer 1 shows it on the screen at alpha 1.
   auto setLoop = [&](bool on)
   {
-    setParam("/chain", on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
+    setParam("/gl/chain",
+             on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
     scene.setEnabled(obj::Layer[0], on);
   };
-  setParam("/layer/1/tex", "feedback");
-  setParam("/layer/1/order", 1.0f);
+  setParam("/gl/layer/1/tex", "feedback");
+  setParam("/gl/layer/1/order", 1.0f);
   for (auto &p : params)
-    if (p.address == "/layer/1/color")
+    if (p.address == "/gl/layer/1/color")
     {
       OSCAtomVector av;
       for (float v : {1.0f, 1.0f, 1.0f, 1.0f})
@@ -2385,16 +2390,16 @@ static bool test_gl_flow()
   {
     setLoop(false);
     step(DT, identity);
-    setParam("/feedback/displace/amt", 0.0f);
-    setParam("/feedback/fb", 1.0f);
-    setParam("/feedback/pregain", 1.0f);
-    setParam("/frame/to", "input");
-    setParam("/flow/method", 1);
-    setParam("/flow/radius", 0.05f);
-    setParam("/flow/lambda", 1e-6f);
-    setParam("/flow/height", 270);
-    setParam("/feedback/pregain/mask", "");
-    setParam("/feedback/fb/mask", "");
+    setParam("/gl/feedback/displace/amt", 0.0f);
+    setParam("/gl/feedback/fb", 1.0f);
+    setParam("/gl/feedback/pregain", 1.0f);
+    setParam("/gl/frame/to", "input");
+    setParam("/gl/flow/method", 1);
+    setParam("/gl/flow/radius", 0.05f);
+    setParam("/gl/flow/lambda", 1e-6f);
+    setParam("/gl/flow/height", 270);
+    setParam("/gl/feedback/pregain/mask", "");
+    setParam("/gl/feedback/fb/mask", "");
     scene.setEnabled(obj::Frame, false);
     setLoop(true);
   };
@@ -2430,16 +2435,16 @@ static bool test_gl_flow()
   for (int method : {0, 1})
   {
     reset();
-    setParam("/flow/method", float(method));
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/flow/method", float(method));
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(128, 128, 2, 0, 1, 0, 0.0, 1.0 / 30);
     V2 f = readField(0.5f, 0.5f);
     report(method ? "1 direction: normal, right gives x > 0"
                   : "1 direction: hsflow, right gives x > 0",
            f.x > 0 && std::fabs(f.y) < 0.1f * f.x, num(f.x) + "," + num(f.y));
     reset();
-    setParam("/flow/method", float(method));
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/flow/method", float(method));
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(128, 128, 0, 2, 0, 1, 0.0, 1.0 / 30);
     f = readField(0.5f, 0.5f);
     report(method ? "1 direction: normal, down gives y > 0"
@@ -2450,7 +2455,7 @@ static bool test_gl_flow()
   // 2. Normal flow magnitude, and isotropy on a non-square frame.
   {
     reset();
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
     V2 f = readField(0.5f, 0.5f);
     float want = 4.0f / 320 * 30;
@@ -2458,7 +2463,7 @@ static bool test_gl_flow()
            near(f.x, want, 0.1f) && std::fabs(f.y) < 0.1f * want,
            "x " + num(f.x) + " want " + num(want) + ", y " + num(f.y));
     reset();
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(320, 180, 3, 3, 1, 1, 0.0, 1.0 / 30);
     f = readField(0.5f, 0.5f);
     float wx = 3.0f / 320 * 30, wy = 3.0f / 180 * 30;
@@ -2470,15 +2475,15 @@ static bool test_gl_flow()
   for (int method : {0, 1})
   {
     reset();
-    setParam("/flow/method", float(method));
-    setParam("/flow/lambda", 0.5f);
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/flow/method", float(method));
+    setParam("/gl/flow/lambda", 0.5f);
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(128, 128, 2, 0, 1, 0, 0.0, 1.0 / 30);
     V2 a = readField(0.5f, 0.5f);
     reset();
-    setParam("/flow/method", float(method));
-    setParam("/flow/lambda", 0.5f);
-    setParam("/feedback/displace/amt", 0.5f);
+    setParam("/gl/flow/method", float(method));
+    setParam("/gl/flow/lambda", 0.5f);
+    setParam("/gl/feedback/displace/amt", 0.5f);
     pair(128, 128, 4, 0, 1, 0, 0.0, 1.0 / 15);
     V2 b = readField(0.5f, 0.5f);
     report(method ? "3 rate independence: normal" : "3 rate independence: hsflow",
@@ -2513,8 +2518,8 @@ static bool test_gl_flow()
     for (const Case &c : {Case{6, 0, "right"}, Case{0, 4, "down"}})
     {
       reset();
-      setParam("/flow/method", 2);
-      setParam("/feedback/displace/amt", 0.5f);
+      setParam("/gl/flow/method", 2);
+      setParam("/gl/feedback/displace/amt", 0.5f);
       scene.newCameraFrame(textured(FW, FH, 0, 0), 0.0);
       step(DT, identity);
       scene.newCameraFrame(textured(FW, FH, c.sx, c.sy), interval);
@@ -2538,7 +2543,7 @@ static bool test_gl_flow()
       put(rampTex(true), identity);
       float v0 = readFb(0.5f, 0.5f);
       float slope = (readFb(0.6f, 0.5f) - readFb(0.4f, 0.5f)) / 0.2f;
-      setParam("/feedback/displace/amt", amt);
+      setParam("/gl/feedback/displace/amt", amt);
       scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
       step(DT, identity);
       scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
@@ -2559,7 +2564,7 @@ static bool test_gl_flow()
       put(rampTex(false), identity);
       float v0 = readFb(0.5f, 0.5f);
       float slope = (readFb(0.5f, 0.6f) - readFb(0.5f, 0.4f)) / 0.2f;
-      setParam("/feedback/displace/amt", 1.0f);
+      setParam("/gl/feedback/displace/amt", 1.0f);
       scene.newCameraFrame(ramp(128, 128, 0, 0, 0, 1), 0.0);
       step(DT, identity);
       scene.newCameraFrame(ramp(128, 128, 0, 4, 0, 1), 1.0 / 30);
@@ -2593,7 +2598,7 @@ static bool test_gl_flow()
   {
     reset();
     put(rampTex(true), identity);
-    setParam("/feedback/displace/amt", 0.2f);
+    setParam("/gl/feedback/displace/amt", 0.2f);
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(0.3f, identity);
     scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
@@ -2614,7 +2619,7 @@ static bool test_gl_flow()
 
     reset();
     put(rampTex(true), identity);
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/feedback/displace/amt", 1.0f);
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(DT, identity);
     scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.5);
@@ -2632,7 +2637,7 @@ static bool test_gl_flow()
     put(rampTex(true), identity);
     float in0 = readFb(0.5f, 0.5f), bar0 = readFb(0.5f, 0.1f);
     float slope = (readFb(0.6f, 0.5f) - readFb(0.4f, 0.5f)) / 0.2f;
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/feedback/displace/amt", 1.0f);
     const glm::mat4 lb = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 0.5f, 1.0f));
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(DT, lb);
@@ -2651,7 +2656,7 @@ static bool test_gl_flow()
   {
     reset();
     put(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)), identity);
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/feedback/displace/amt", 1.0f);
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(DT, identity);
     scene.newCameraFrame(ramp(128, 128, 4, 0, 1, 0), 1.0 / 30);
@@ -2676,7 +2681,7 @@ static bool test_gl_flow()
     put(rampTex(true), identity);
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(DT, identity);
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/feedback/displace/amt", 1.0f);
     bool second = movedOver(
         [&]()
         {
@@ -2696,7 +2701,7 @@ static bool test_gl_flow()
     // A frame of a different size, then a changed /flow/height.
     reset();
     put(rampTex(true), identity);
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/feedback/displace/amt", 1.0f);
     scene.newCameraFrame(ramp(128, 128, 0, 0, 1, 0), 0.0);
     step(DT, identity);
     bool pairMoved = movedOver(
@@ -2721,7 +2726,7 @@ static bool test_gl_flow()
            pairMoved && !resized && resizedNext,
            std::string("pair ") + (pairMoved ? "1" : "0") + ", resized " + (resized ? "1" : "0") +
                ", next " + (resizedNext ? "1" : "0"));
-    setParam("/flow/height", 64);
+    setParam("/gl/flow/height", 64);
     bool heightMoved = movedOver(
         [&]()
         {
@@ -2735,8 +2740,8 @@ static bool test_gl_flow()
   // 9. The Frame drawable's texture is not touched by flow.
   {
     reset();
-    setParam("/frame/to", "screen"); // straight to the screen, so it can be read there
-    setParam("/feedback/displace/amt", 1.0f);
+    setParam("/gl/frame/to", "screen"); // straight to the screen, so it can be read there
+    setParam("/gl/feedback/displace/amt", 1.0f);
     scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
     scene.setEnabled(obj::Frame, true);
     step(DT, identity);
@@ -2775,9 +2780,9 @@ static bool test_gl_flow()
     auto mk = [&](const Mk &m) { return num(m.value) + "/" + num(m.coverage); };
     auto setMotion = [&](float tol, float fade)
     {
-      setParam("/motion/tol", tol);
-      setParam("/motion/fade", fade);
-      setParam("/motion/mix", 1.0f);
+      setParam("/gl/motion/tol", tol);
+      setParam("/gl/motion/fade", fade);
+      setParam("/gl/motion/mix", 1.0f);
     };
     // The same pair, drawn through a transform.
     auto pairT = [&](float sx, const glm::mat4 &transform)
@@ -2791,7 +2796,7 @@ static bool test_gl_flow()
     // 18. motion value: tol 0.3 passes a 0.667 speed, tol 1.0 does not, a still pair reads 0.
     {
       reset();
-      setParam("/feedback/pregain/mask", "motion");
+      setParam("/gl/feedback/pregain/mask", "motion");
       setMotion(0.3f, 0.0f);
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
       Mk a = readMask("motion", 0.5f, 0.5f);
@@ -2803,7 +2808,7 @@ static bool test_gl_flow()
                  near(a.coverage, 1.0f, 0.0f, 0.05f),
              "tol 0.3 " + mk(a) + ", tol 1.0 " + mk(b));
       reset();
-      setParam("/feedback/pregain/mask", "motion");
+      setParam("/gl/feedback/pregain/mask", "motion");
       setMotion(0.3f, 0.0f);
       pair(320, 180, 0, 0, 1, 0, 0.0, 1.0 / 30);
       Mk c = readMask("motion", 0.5f, 0.5f);
@@ -2814,7 +2819,7 @@ static bool test_gl_flow()
     // 19. No data outside the camera image, and a stale field reads as still.
     {
       reset();
-      setParam("/feedback/pregain/mask", "motion");
+      setParam("/gl/feedback/pregain/mask", "motion");
       setMotion(0.3f, 0.0f);
       const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
       pairT(4, half);
@@ -2834,13 +2839,13 @@ static bool test_gl_flow()
     {
       reset();
       setMotion(0.3f, 0.0f);
-      setParam("/feedback/fb/mask", "motion");
+      setParam("/gl/feedback/fb/mask", "motion");
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
       Mk on = readMask("motion", 0.5f, 0.5f);
       reset();
       setMotion(0.3f, 0.0f);
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30); // no names: flow forgets, no field is written
-      setParam("/feedback/fb/mask", "motion");
+      setParam("/gl/feedback/fb/mask", "motion");
       step(DT, identity); // no new frame
       Mk off = readMask("motion", 0.5f, 0.5f);
       report("20 motion turns flow on: moving with the name set first, still when set after",
@@ -2855,13 +2860,13 @@ static bool test_gl_flow()
       tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
       scene.setDisplayFrame(tone);
       scene.setEnabled(obj::Frame, true);
-      setParam("/lumakey/luma", 0.2f);
-      setParam("/lumakey/tol", 0.1f);
-      setParam("/lumakey/fade", 0.1f);
-      setParam("/lumakey/mix", 1.0f);
+      setParam("/gl/lumakey/luma", 0.2f);
+      setParam("/gl/lumakey/tol", 0.1f);
+      setParam("/gl/lumakey/fade", 0.1f);
+      setParam("/gl/lumakey/mix", 1.0f);
       setMotion(0.3f, 0.0f);
-      setParam("/feedback/pregain/mask", "lumakey");
-      setParam("/feedback/fb/mask", "motion");
+      setParam("/gl/feedback/pregain/mask", "lumakey");
+      setParam("/gl/feedback/fb/mask", "motion");
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
       scene.setEnabled(obj::Frame, false);
       Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
@@ -2878,17 +2883,17 @@ static bool test_gl_flow()
     auto resetCombine = [&](const char *a, const char *b, const char *op, float lumaMix)
     {
       reset();
-      setParam("/lumakey/luma", 0.2f);
-      setParam("/lumakey/tol", 0.1f);
-      setParam("/lumakey/fade", 0.1f);
-      setParam("/lumakey/mix", lumaMix);
+      setParam("/gl/lumakey/luma", 0.2f);
+      setParam("/gl/lumakey/tol", 0.1f);
+      setParam("/gl/lumakey/fade", 0.1f);
+      setParam("/gl/lumakey/mix", lumaMix);
       setMotion(0.3f, 0.0f);
-      setParam("/mask_combine/a", a);
-      setParam("/mask_combine/b", b);
-      setParam("/mask_combine/a/invert", 0.0f);
-      setParam("/mask_combine/b/invert", 0.0f);
-      setParam("/mask_combine/op", op);
-      setParam("/feedback/pregain/mask", "mask_combine");
+      setParam("/gl/mask_combine/a", a);
+      setParam("/gl/mask_combine/b", b);
+      setParam("/gl/mask_combine/a/invert", 0.0f);
+      setParam("/gl/mask_combine/b/invert", 0.0f);
+      setParam("/gl/mask_combine/op", op);
+      setParam("/gl/feedback/pregain/mask", "mask_combine");
     };
     const glm::mat4 leftHalf = glm::translate(glm::mat4(1.0f), glm::vec3(-0.5f, 0.0f, 0.0f)) *
                                glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
@@ -2917,7 +2922,7 @@ static bool test_gl_flow()
              same && near(k.value, 0.0f, 0.0f, 0.02f) && near(u.value, 1.0f, 0.0f, 0.02f) &&
                  near(readMask("mask_combine", xs[2], 0.5f).coverage, 0.0f, 0.0f, 0.02f),
              "lumakey=combine" + detail);
-      setParam("/mask_combine/a/invert", 1.0f);
+      setParam("/gl/mask_combine/a/invert", 1.0f);
       step(DT, leftHalf);
       Mk ki = readMask("mask_combine", xs[0], 0.5f), ui = readMask("mask_combine", xs[1], 0.5f),
          ei = readMask("mask_combine", xs[2], 0.5f);
@@ -2943,7 +2948,7 @@ static bool test_gl_flow()
         bool allOk = true;
         for (int i = 0; i < 3; ++i)
         {
-          setParam("/mask_combine/op", ops[i]);
+          setParam("/gl/mask_combine/op", ops[i]);
           step(DT, identity);
           Mk c = readMask("mask_combine", 0.5f, 0.5f);
           allOk = allOk && near(c.value, (moving ? wantMoving : wantStill)[i], 0.0f, 0.02f) &&
@@ -2952,8 +2957,8 @@ static bool test_gl_flow()
         }
         if (!moving)
         {
-          setParam("/mask_combine/op", "multiply");
-          setParam("/mask_combine/b/invert", 1.0f);
+          setParam("/gl/mask_combine/op", "multiply");
+          setParam("/gl/mask_combine/b/invert", 1.0f);
           step(DT, identity);
           Mk c = readMask("mask_combine", 0.5f, 0.5f);
           allOk = allOk && near(c.value, 0.502f, 0.0f, 0.02f);
@@ -2977,7 +2982,7 @@ static bool test_gl_flow()
       bool allOk = true;
       for (const char *op : {"multiply", "min", "max"})
       {
-        setParam("/mask_combine/op", op);
+        setParam("/gl/mask_combine/op", op);
         step(DT, identity);
         Mk c = readMask("mask_combine", 0.5f, 0.5f);
         allOk = allOk && near(c.value, moving ? 1.0f : 0.0f, 0.0f, 0.02f) &&
@@ -2995,10 +3000,10 @@ static bool test_gl_flow()
     // stays off: a wrong coverage of 1 would clear there and the test could fail.
     {
       resetCombine("lumakey", "motion", "max", 1.0f);
-      setParam("/feedback/pregain/mask", "");
+      setParam("/gl/feedback/pregain/mask", "");
       put(grey(255), identity); // white into the loop, then held
-      setParam("/feedback/pregain", 0.0f);
-      setParam("/feedback/fb/mask", "mask_combine");
+      setParam("/gl/feedback/pregain", 0.0f);
+      setParam("/gl/feedback/fb/mask", "mask_combine");
       const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
       pairT(4, half);
       for (int i = 0; i < 10; ++i)
@@ -3018,12 +3023,12 @@ static bool test_gl_flow()
     // Both targets are first cleared to no data, then the names are set before a moving pair.
     {
       resetCombine("", "", "multiply", 1.0f);
-      setParam("/feedback/pregain/mask", "lumakey");
-      setParam("/feedback/fb/mask", "motion");
+      setParam("/gl/feedback/pregain/mask", "lumakey");
+      setParam("/gl/feedback/fb/mask", "motion");
       step(DT, glm::scale(glm::mat4(1.0f), glm::vec3(0.0f))); // lumakey: empty; motion: unmapped
       Mk l0 = readMask("lumakey", 0.5f, 0.5f), m0 = readMask("motion", 0.5f, 0.5f);
       resetCombine("lumakey", "motion", "multiply", 1.0f);
-      setParam("/feedback/fb/mask", "");
+      setParam("/gl/feedback/fb/mask", "");
       scene.setDisplayFrame(grey(51));
       scene.setEnabled(obj::Frame, true);
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
@@ -3122,7 +3127,7 @@ static bool test_cv_textures()
   auto choose = [](cvglCV &eng, const std::string &key)
   {
     for (auto &p : eng.getStrategyParams())
-      if (p.address == "/use/preprocess")
+      if (p.address == "/cv/use/preprocess")
       {
         OSCAtomVector av;
         av.appendValue(key);
@@ -3359,6 +3364,133 @@ static bool test_isf()
   return ok;
 }
 
+// --- OSC namespace: /cv/ (CV analysis) and /gl/ (the scene), docs/osc-namespace-plan.md ---
+
+static bool test_osc_namespace_cv()
+{
+  std::cout << "\n--- Testing OSC namespace: /cv/ ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  cvglCV eng;
+  std::vector<Parameter> all = eng.getParameters();
+  for (auto &p : eng.getStrategyParams())
+    all.push_back(p);
+  bool hasInvert = false;
+  for (const auto &proc : eng.getProcessors())
+  {
+    if (!proc)
+      continue;
+    for (auto &p : proc->getParameters())
+    {
+      hasInvert = hasInvert || p.address == "/cv/invert";
+      all.push_back(p);
+    }
+  }
+  std::string bad;
+  for (const auto &p : all)
+    if (p.address.rfind("/cv/", 0) != 0)
+      bad += " " + p.address;
+  report("1 every address cvglCV and its processors register starts with /cv/",
+         !all.empty() && bad.empty(), bad.empty() ? std::to_string(all.size()) + " addresses"
+                                                  : "outside /cv/:" + bad);
+  bool colorMode = false, oldColorMode = false;
+  for (const auto &p : all)
+  {
+    colorMode = colorMode || p.address == "/cv/color_mode";
+    oldColorMode = oldColorMode || p.address == "/cv/analysis/color_mode";
+  }
+  report("2 /analysis/color_mode became /cv/color_mode", colorMode && !oldColorMode && hasInvert,
+         std::string(colorMode ? "color_mode" : "no color_mode") + ", " +
+             (hasInvert ? "/cv/invert" : "no /cv/invert"));
+  return ok;
+}
+
+static bool test_osc_namespace_gl()
+{
+  std::cout << "\n--- Testing OSC namespace: /gl/ ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  cvglContext ctx;
+  if (!ctx.setupWindow(128, 128, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_osc_namespace_gl: no window/GL context available" << std::endl;
+    return true;
+  }
+
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "cvgl_test_osc_namespace_ops";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  // contour is a scene segment (a drawable) and not a reserved /chain word, so only the
+  // segment-after-/gl/ check can refuse it.
+  std::ofstream(dir / "contour.fs", std::ios::binary | std::ios::trunc)
+      << "/*{ \"INPUTS\": [ { \"NAME\": \"v\", \"TYPE\": \"float\", \"DEFAULT\": 0.2, "
+         "\"MIN\": 0, \"MAX\": 1 } ] }*/\n#version 330 core\nout vec4 FragColor;\n"
+         "void main()\n{\n  FragColor = vec4(v);\n}\n";
+
+  cvglScene scene;
+  std::ostringstream err, out;
+  auto *oldErr = std::cerr.rdbuf(err.rdbuf());
+  auto *oldOut = std::cout.rdbuf(out.rdbuf());
+  const bool inited = scene.init({dir.string(), "shader-lib"});
+  if (inited)
+  {
+    scene.setCvTexNames({"display", "mask", "b"});
+    scene.setCameraCount(2);
+    scene.loadOperations();
+  }
+  std::cerr.rdbuf(oldErr);
+  std::cout.rdbuf(oldOut);
+  fs::remove_all(dir);
+  if (!inited)
+  {
+    std::cerr << "FAILED (osc namespace): scene.init" << std::endl;
+    return false;
+  }
+
+  const std::vector<Parameter> params = scene.getParameters();
+  std::string bad;
+  bool contourOp = false;
+  for (const auto &p : params)
+  {
+    if (p.address.rfind("/gl/", 0) != 0)
+      bad += " " + p.address;
+    contourOp = contourOp || p.address == "/gl/contour/v";
+  }
+  report("1 every address cvglScene registers starts with /gl/", !params.empty() && bad.empty(),
+         bad.empty() ? std::to_string(params.size()) + " addresses" : "outside /gl/:" + bad);
+
+  std::string invertAddrs;
+  for (const auto &p : params)
+    if (p.address.rfind("/gl/invert/", 0) == 0)
+      invertAddrs += " " + p.address;
+  cvglCV eng;
+  bool cvInvert = false;
+  for (const auto &proc : eng.getProcessors())
+    if (proc)
+      for (auto &p : proc->getParameters())
+        cvInvert = cvInvert || p.address == "/cv/invert";
+  report("2 the operation invert loads as /gl/invert/... while CV registers /cv/invert",
+         !invertAddrs.empty() && cvInvert, "scene:" + invertAddrs);
+  const std::string log = err.str() + out.str();
+  report("3 an operation named contour (a scene segment) is still refused",
+         !contourOp && log.find("contour.fs") != std::string::npos,
+         contourOp ? "contour loaded" : "refused, logged");
+  return ok;
+}
+
 static bool test_gl_ops()
 {
   std::cout << "\n--- Testing GL ops ---" << std::endl;
@@ -3443,16 +3575,16 @@ static bool test_gl_ops()
     return n;
   };
   auto text = [&](const std::string &addr, const std::string &v) { setParam(addr, {}, v); };
-  auto chain = [&](const std::string &v) { text("/chain", v); };
+  auto chain = [&](const std::string &v) { text("/gl/chain", v); };
   auto colour = [&](const std::string &prefix, float r, float g, float b, float a)
-  { setParam("/" + prefix + "/color", {r, g, b, a}); };
+  { setParam("/gl/" + prefix + "/color", {r, g, b, a}); };
   auto enable = [&](const char *name, bool on) { scene->setEnabled(name, on); };
   auto layer =
       [&](int n, const std::string &tex, const std::string &to, float r, float g, float b, float a)
   {
     const std::string p = "layer/" + std::to_string(n);
-    text("/" + p + "/tex", tex);
-    text("/" + p + "/to", to);
+    text("/gl/" + p + "/tex", tex);
+    text("/gl/" + p + "/to", to);
     colour(p, r, g, b, a);
     enable(obj::Layer[n - 1], true);
   };
@@ -3479,8 +3611,7 @@ static bool test_gl_ops()
     return n;
   };
   // A fresh scene over the folders; its boot output is kept in bootLog.
-  auto begin = [&](const std::vector<std::string> &folders,
-                   const std::set<std::string> &taken = {})
+  auto begin = [&](const std::vector<std::string> &folders)
   {
     std::ostringstream err, out;
     auto *oldErr = std::cerr.rdbuf(err.rdbuf());
@@ -3492,7 +3623,7 @@ static bool test_gl_ops()
     {
       scene->setCvTexNames({"display", "mask", "b"}); // after init: it reads the cvmask spec
       scene->setCameraCount(2);
-      scene->loadOperations(taken);
+      scene->loadOperations();
     }
     std::cerr.rdbuf(oldErr);
     std::cout.rdbuf(oldOut);
@@ -3515,7 +3646,7 @@ static bool test_gl_ops()
     scene->updateWithQuad(obj::AutoContour, cv::Rect2f(0, -1, 1, 2));
     scene->uploadAllDynamic();
     colour("contour", 1, 0, 0, 1);
-    setParam("/feedback/decay", {0.0f});
+    setParam("/gl/feedback/decay", {0.0f});
   };
   const std::vector<std::string> kFolders{"fixtures/shaders", "shader-lib"};
 
@@ -3580,12 +3711,12 @@ static bool test_gl_ops()
   {
     enable(obj::Frame, true);
     chain("ta copy");
-    text("/frame/to", "ta");
-    text("/copy/inputImage", "ta");
+    text("/gl/frame/to", "ta");
+    text("/gl/copy/inputImage", "ta");
     layer(1, "copy", "screen", 1, 1, 1, 1);
     draw();
     Px cl = read(LEFT, MID), cr = read(RIGHT, MID);
-    text("/layer/1/tex", "ta");
+    text("/gl/layer/1/tex", "ta");
     draw();
     Px tl = read(LEFT, MID), tr = read(RIGHT, MID);
     report("3 copy equals its target", isRgb(cl, 1, 1, 1) && isRgb(cr, 0, 0, 0) && same(cl, tl) &&
@@ -3601,19 +3732,19 @@ static bool test_gl_ops()
     scene->setCvTextures(set);
     enable(obj::Frame, true);
     chain("ta lumakey mix copy");
-    text("/frame/to", "ta");
-    text("/lumakey/in", "ta");
-    setParam("/lumakey/luma", {1.0f});
-    setParam("/lumakey/mix", {0.5f});
-    setParam("/mix/amount", {0.0f});
+    text("/gl/frame/to", "ta");
+    text("/gl/lumakey/in", "ta");
+    setParam("/gl/lumakey/luma", {1.0f});
+    setParam("/gl/lumakey/mix", {0.5f});
+    setParam("/gl/mix/amount", {0.0f});
     layer(1, "mix", "screen", 1, 1, 1, 1);
     layer(2, "copy", "screen", 1, 1, 1, 1);
     bool pass = true;
     std::string got;
     for (const char *tex : {"ta", "camera", "cv_mask", "lumakey", ""})
     {
-      text("/mix/a", tex);
-      text("/copy/inputImage", tex);
+      text("/gl/mix/a", tex);
+      text("/gl/copy/inputImage", tex);
       draw(half);
       std::string row = std::string("'") + tex + "':";
       bool any = false;
@@ -3629,8 +3760,8 @@ static bool test_gl_ops()
       got += row + "; ";
     }
     // No inverse: camera-space reads as no data.
-    text("/mix/a", "camera");
-    text("/copy/inputImage", "camera");
+    text("/gl/mix/a", "camera");
+    text("/gl/copy/inputImage", "camera");
     draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)));
     Px flat = readTex("copy", MID, MID);
     pass = pass && isRgb(flat, 0, 0, 0) && close(flat[3], 0.0f);
@@ -3643,14 +3774,14 @@ static bool test_gl_ops()
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
     chain("ta tb mix mix_isf");
-    text("/frame/to", "ta");
-    text("/contour/to", "tb");
-    text("/mix/a", "ta");
-    text("/mix/b", "tb");
-    setParam("/mix/amount", {0.25f});
-    text("/mix_isf/startImage", "ta");
-    text("/mix_isf/endImage", "tb");
-    setParam("/mix_isf/progress", {0.25f});
+    text("/gl/frame/to", "ta");
+    text("/gl/contour/to", "tb");
+    text("/gl/mix/a", "ta");
+    text("/gl/mix/b", "tb");
+    setParam("/gl/mix/amount", {0.25f});
+    text("/gl/mix_isf/startImage", "ta");
+    text("/gl/mix_isf/endImage", "tb");
+    setParam("/gl/mix_isf/progress", {0.25f});
     layer(1, "mix", "screen", 1, 1, 1, 1);
     layer(2, "mix_isf", "screen", 1, 1, 1, 1);
     draw();
@@ -3682,23 +3813,24 @@ static bool test_gl_ops()
       const Parameter *p = findParam(addr);
       return p ? std::make_pair(p->min_val, p->max_val) : std::make_pair(-99.0f, -99.0f);
     };
-    const auto rf = rangeOf("/all_types/f"), rg = rangeOf("/all_types/g"),
-               rl = rangeOf("/all_types/l"), rp = rangeOf("/all_types/p");
-    const std::vector<float> c0 = asVec(get("/all_types/c")), p0 = asVec(get("/all_types/p"));
-    bool pass = close(asFloat(get("/all_types/f")), 0.25f, 1e-6f) && rf == std::make_pair(0.0f, 2.0f) &&
-                asFloat(get("/all_types/g")) == 0.0f && rg == std::make_pair(0.0f, 1.0f) &&
-                asBool(get("/all_types/on")) && asInt(get("/all_types/l")) == 3 &&
+    const auto rf = rangeOf("/gl/all_types/f"), rg = rangeOf("/gl/all_types/g"),
+               rl = rangeOf("/gl/all_types/l"), rp = rangeOf("/gl/all_types/p");
+    const std::vector<float> c0 = asVec(get("/gl/all_types/c")), p0 = asVec(get("/gl/all_types/p"));
+    bool pass = close(asFloat(get("/gl/all_types/f")), 0.25f, 1e-6f) &&
+                rf == std::make_pair(0.0f, 2.0f) &&
+                asFloat(get("/gl/all_types/g")) == 0.0f && rg == std::make_pair(0.0f, 1.0f) &&
+                asBool(get("/gl/all_types/on")) && asInt(get("/gl/all_types/l")) == 3 &&
                 rl == std::make_pair(1.0f, 5.0f) && c0.size() == 4 &&
                 close(c0[0], 0.2f, 1e-6f) && close(c0[3], 1.0f, 1e-6f) && p0.size() == 2 &&
                 p0[0] == 0.0f && p0[1] == 0.0f && rp == std::make_pair(-2.0f, 4.0f) &&
-                std::get<std::string>(get("/all_types/img")).empty();
-    const Parameter *f = findParam("/all_types/f"), *img = findParam("/all_types/img"),
-                    *pp = findParam("/all_types/p");
+                std::get<std::string>(get("/gl/all_types/img")).empty();
+    const Parameter *f = findParam("/gl/all_types/f"), *img = findParam("/gl/all_types/img"),
+                    *pp = findParam("/gl/all_types/p");
     const bool described = f && f->description == "Level [float]" && img &&
                            img->description.find("img [image]") == 0 && pp &&
                            pp->description == "p [point2D]" && img->type == ParamType::STRING &&
                            pp->type == ParamType::FLOAT_ARRAY;
-    const std::vector<std::string> choices = choicesOf("/all_types/img");
+    const std::vector<std::string> choices = choicesOf("/gl/all_types/img");
     const bool listed = std::find(choices.begin(), choices.end(), "copy") != choices.end() &&
                         std::find(choices.begin(), choices.end(), "mix") != choices.end();
 
@@ -3706,7 +3838,7 @@ static bool test_gl_ops()
     scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene->uploadAllStatic();
     chain("ta all_types");
-    text("/frame/to", "ta");
+    text("/gl/frame/to", "ta");
     layer(1, "all_types", "screen", 1, 1, 1, 1);
     draw();
     Px s0 = readTex("all_types", 0.1f, MID), s1 = readTex("all_types", 0.3f, MID),
@@ -3716,13 +3848,13 @@ static bool test_gl_ops()
                         close(s2[0], 0.3f) && same(s3, Px{{0.2f, 0.4f, 0.6f, 1.0f}}, 0.01f) &&
                         isRgb(s4, 0, 0, 0) && close(s4[3], 1.0f) && isRgb(s5, 0, 0, 0) &&
                         close(s5[3], 0.0f);
-    setParam("/all_types/f", {1.5f});
-    setParam("/all_types/g", {0.5f});
-    setParam("/all_types/on", {0.0f});
-    setParam("/all_types/l", {4.0f});
-    setParam("/all_types/c", {0.1f, 0.2f, 0.3f, 0.5f});
-    setParam("/all_types/p", {1.0f, 2.0f});
-    text("/all_types/img", "ta");
+    setParam("/gl/all_types/f", {1.5f});
+    setParam("/gl/all_types/g", {0.5f});
+    setParam("/gl/all_types/on", {0.0f});
+    setParam("/gl/all_types/l", {4.0f});
+    setParam("/gl/all_types/c", {0.1f, 0.2f, 0.3f, 0.5f});
+    setParam("/gl/all_types/p", {1.0f, 2.0f});
+    text("/gl/all_types/img", "ta");
     draw();
     Px t0 = readTex("all_types", 0.1f, MID), t1 = readTex("all_types", 0.3f, MID),
        t2 = readTex("all_types", 0.5f, MID), t3 = readTex("all_types", 0.7f, MID),
@@ -3744,15 +3876,15 @@ static bool test_gl_ops()
   {
     enable(obj::Frame, true);
     chain("copy ta");
-    text("/frame/to", "ta");
-    text("/copy/inputImage", "ta");
+    text("/gl/frame/to", "ta");
+    text("/gl/copy/inputImage", "ta");
     layer(1, "copy", "screen", 1, 1, 1, 1);
     const std::string w1 = cap([&] { draw(); });
     const bool refused = occurrences(w1, "'ta' is not made before copy") == 1;
 
     chain("ta");
     const std::string w2 = cap([&] { draw(); });
-    const bool unlisted = occurrences(w2, "'copy' is not in /chain") == 1;
+    const bool unlisted = occurrences(w2, "'copy' is not in /gl/chain") == 1;
 
     chain("ta copy");
     enable(obj::Layer[0], false);
@@ -3766,27 +3898,27 @@ static bool test_gl_ops()
   }
 
   // 8. Names at boot.
-  begin({"fixtures/shaders_names", "fixtures/shaders", "shader-lib"}, {"takenname"});
+  begin({"fixtures/shaders_names", "fixtures/shaders", "shader-lib"});
   {
     bool logged = true;
-    for (const char *f : {"Bad-Name.fs", "mix.fs", "input.fs", "takenname.fs", "nohdr.fs"})
+    for (const char *f : {"Bad-Name.fs", "mix.fs", "input.fs", "nohdr.fs"})
       logged = logged && bootLog.find(f) != std::string::npos;
     const bool reason = bootLog.find("no ISF header") != std::string::npos;
-    const bool none = count("/input/") == 0 && count("/takenname/") == 0 &&
-                      count("/nohdr/") == 0 && count("/Bad-Name/") == 0 &&
+    const bool none = count("/gl/input/") == 0 && count("/gl/nohdr/") == 0 &&
+                      count("/gl/Bad-Name/") == 0 &&
                       std::count_if(params.begin(), params.end(), [](const Parameter &p)
-                                    { return p.address == "/mix/amount"; }) == 1;
+                                    { return p.address == "/gl/mix/amount"; }) == 1;
     // The no-header stem is a target.
     enable(obj::Frame, true);
     chain("nohdr");
-    text("/frame/to", "nohdr");
+    text("/gl/frame/to", "nohdr");
     layer(1, "nohdr", "screen", 1, 1, 1, 1);
     draw();
     Px l = read(LEFT, MID);
-    const std::vector<std::string> targets = choicesOf("/feedback/in");
+    const std::vector<std::string> targets = choicesOf("/gl/feedback/in");
     const bool target =
         std::find(targets.begin(), targets.end(), "nohdr") != targets.end() && isRgb(l, 1, 1, 1);
-    report("8 names at boot: five refused with a warning, the no-header stem is a target",
+    report("8 names at boot: four refused with a warning, the no-header stem is a target",
            logged && reason && none && target,
            std::string(logged ? "all named" : "a file not named") + ", " +
                (reason ? "reason" : "no header reason") + ", " +
@@ -3801,17 +3933,17 @@ static bool test_gl_ops()
                         bootLog.find("failed to compile") != std::string::npos;
     enable(obj::Frame, true);
     chain("ta broken");
-    text("/frame/to", "ta");
+    text("/gl/frame/to", "ta");
     layer(1, "broken", "screen", 1, 1, 1, 1);
     const std::string w = cap([&] { draw(); });
     Px l = read(LEFT, MID);
-    const std::vector<std::string> targets = choicesOf("/feedback/in");
+    const std::vector<std::string> targets = choicesOf("/gl/feedback/in");
     const bool entry = std::find(targets.begin(), targets.end(), "broken") == targets.end() &&
                        std::find(targets.begin(), targets.end(), "ta") != targets.end();
     const bool warned = occurrences(w, "'broken' is not compiled; it makes nothing") == 1;
     report("9 no compile: an entry not a target, warns, shows nothing, keeps its parameters",
            logged && entry && warned && isRgb(l, 0, 0, 0) && scene->getTexture("broken") == 0 &&
-               findParam("/broken/amount") != nullptr,
+               findParam("/gl/broken/amount") != nullptr,
            std::string(logged ? "boot log ok" : "boot log lacks it") + ", " +
                (entry ? "entry" : "target") + ", " + (warned ? "warned" : "no warning") +
                ", layer " + str(l));
@@ -3824,9 +3956,9 @@ static bool test_gl_ops()
                       bootLog.find("shaders_shadow_a") != std::string::npos &&
                       bootLog.find("shaders_shadow_b") != std::string::npos;
     report("10 shadowing loads the first and prints the shadow line",
-           line && findParam("/dup/from_a") != nullptr && findParam("/dup/from_b") == nullptr,
+           line && findParam("/gl/dup/from_a") != nullptr && findParam("/gl/dup/from_b") == nullptr,
            std::string(line ? "line printed" : "no shadow line") + ", " +
-               (findParam("/dup/from_a") ? "a loaded" : "a missing"));
+               (findParam("/gl/dup/from_a") ? "a loaded" : "a missing"));
   }
 
   // 11. TIME, TIMEDELTA, FRAMEINDEX and RENDERSIZE.
@@ -3912,7 +4044,7 @@ static bool test_gl_ops()
 
     // 12a. Same inputs, new code: new output; the value set before the reload still applies.
     fresh(preludeOrig);
-    setParam("/rl_a/v", {0.6f});
+    setParam("/gl/rl_a/v", {0.6f});
     draw();
     Px before = readTex("rl_a", 0.5f, MID);
     put(opFile, opText(vIn, "FragColor = vec4(v, 0.5, 0.0, 1.0);"));
@@ -3925,7 +4057,7 @@ static bool test_gl_ops()
 
     // 12b. A syntax error: the old output, and the GLSL log.
     fresh(preludeOrig);
-    setParam("/rl_a/v", {0.6f});
+    setParam("/gl/rl_a/v", {0.6f});
     draw();
     put(opFile, opText(vIn, "FragColor = vec4(v, 0.5, 0.0, 1.0)")); // no semicolon
     const std::string logB = reload(opFile.string());
@@ -3938,7 +4070,7 @@ static bool test_gl_ops()
 
     // 12c. A new input: the old output and the restart line.
     fresh(preludeOrig);
-    setParam("/rl_a/v", {0.6f});
+    setParam("/gl/rl_a/v", {0.6f});
     draw();
     put(opFile, opText(vIn + ", { \"NAME\": \"w\", \"TYPE\": \"float\" }",
                        "FragColor = vec4(v, w, 0.0, 1.0);"));
@@ -4015,7 +4147,7 @@ static bool test_gl_ops()
     layer(1, "long_name", "screen", 1, 1, 1, 1);
     draw();
     const Px d = readTex("long_name", 0.5f, MID);
-    setParam("/long_name/aVeryLongInputNameThatPassesTheOldLimit", {0.75f});
+    setParam("/gl/long_name/aVeryLongInputNameThatPassesTheOldLimit", {0.75f});
     draw();
     const Px s = readTex("long_name", 0.5f, MID);
     report("14 a long input name is set: its default, then a new value",
@@ -4083,13 +4215,13 @@ static bool test_gl_layers()
     assert(false);
   };
   auto setTex = [&](int n, const std::string &name)
-  { setParam("/layer/" + std::to_string(n) + "/tex", {}, name); };
+  { setParam("/gl/layer/" + std::to_string(n) + "/tex", {}, name); };
   auto enable = [&](int n, bool on)
-  { setParam("/layer/" + std::to_string(n) + "/enable", {on ? 1.0f : 0.0f}); };
+  { setParam("/gl/layer/" + std::to_string(n) + "/enable", {on ? 1.0f : 0.0f}); };
   auto color = [&](int n, float r, float g, float b, float a)
-  { setParam("/layer/" + std::to_string(n) + "/color", {r, g, b, a}); };
+  { setParam("/gl/layer/" + std::to_string(n) + "/color", {r, g, b, a}); };
   auto invert = [&](int n, bool on)
-  { setParam("/layer/" + std::to_string(n) + "/invert", {on ? 1.0f : 0.0f}); };
+  { setParam("/gl/layer/" + std::to_string(n) + "/invert", {on ? 1.0f : 0.0f}); };
 
   // display: mono, white on its left half. mask: colour, solid green.
   cv::Mat mono(32, 32, CV_8UC1, cv::Scalar(0));
@@ -4131,14 +4263,14 @@ static bool test_gl_layers()
   auto showLoop = [&]()
   {
     setTex(4, "feedback");
-    setParam("/layer/4/order", {1.0f});
+    setParam("/gl/layer/4/order", {1.0f});
     color(4, 1, 1, 1, 1);
     enable(4, true);
   };
   auto setLoop = [&](bool on)
   {
     loop_on = on;
-    setParam("/chain", {},
+    setParam("/gl/chain", {},
              on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
     if (on)
       showLoop();
@@ -4284,16 +4416,16 @@ static bool test_gl_layers()
     {
       setLoop(false);
       draw();
-      name("/feedback/pregain/mask", "");
-      name("/feedback/fb/mask", "");
-      name("/mask_combine/a", "");
-      name("/mask_combine/b", "");
-      setParam("/feedback/pregain/invert", {0.0f});
-      setParam("/feedback/fb/invert", {0.0f});
-      setParam("/feedback/decay", {1.0f});
-      setParam("/feedback/fb", {0.0f});
-      setParam("/feedback/pregain", {1.0f});
-      setParam("/frame/to", {}, "input");
+      name("/gl/feedback/pregain/mask", "");
+      name("/gl/feedback/fb/mask", "");
+      name("/gl/mask_combine/a", "");
+      name("/gl/mask_combine/b", "");
+      setParam("/gl/feedback/pregain/invert", {0.0f});
+      setParam("/gl/feedback/fb/invert", {0.0f});
+      setParam("/gl/feedback/decay", {1.0f});
+      setParam("/gl/feedback/fb", {0.0f});
+      setParam("/gl/feedback/pregain", {1.0f});
+      setParam("/gl/frame/to", {}, "input");
       setLoop(true);
     };
     allOff();
@@ -4309,7 +4441,7 @@ static bool test_gl_layers()
       quad.copyTo(set["display"]);
       scene.setCvTextures(set);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_display");
+      name("/gl/feedback/pregain/mask", "cv_display");
       draw();
       Mk tl = readMask("cv_display", LEFT, TOP), tr = readMask("cv_display", RIGHT, TOP);
       Mk bl = readMask("cv_display", LEFT, BOTTOM), br = readMask("cv_display", RIGHT, BOTTOM);
@@ -4327,7 +4459,7 @@ static bool test_gl_layers()
       cv::Mat(32, 32, CV_8UC3, cv::Scalar(0, 0, 255)).copyTo(set["mask"]);
       scene.setCvTextures(set);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_mask");
+      name("/gl/feedback/pregain/mask", "cv_mask");
       draw();
       Mk c = readMask("cv_mask", 0.5f, 0.5f);
       report("16 colour as brightness: red reads 0.299",
@@ -4340,7 +4472,7 @@ static bool test_gl_layers()
       mono.copyTo(set["display"]);
       scene.setCvTextures(set);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_mask");
+      name("/gl/feedback/pregain/mask", "cv_mask");
       draw();
       Mk l = readMask("cv_mask", LEFT, 0.5f), r = readMask("cv_mask", RIGHT, 0.5f);
       const float loopL = readLoop(LEFT, 0.5f), loopR = readLoop(RIGHT, 0.5f);
@@ -4359,7 +4491,7 @@ static bool test_gl_layers()
     {
       scene.setCvTextures(both);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_display");
+      name("/gl/feedback/pregain/mask", "cv_display");
       const glm::mat4 half = glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f));
       draw(half);
       Mk bar = readMask("cv_display", 0.1f, 0.5f), bar2 = readMask("cv_display", 0.9f, 0.5f);
@@ -4378,8 +4510,8 @@ static bool test_gl_layers()
     {
       scene.setCvTextures(both);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_display");
-      setParam("/feedback/pregain/invert", {inv});
+      name("/gl/feedback/pregain/mask", "cv_display");
+      setParam("/gl/feedback/pregain/invert", {inv});
       draw();
       const float l = readLoop(LEFT, 0.5f), r = readLoop(RIGHT, 0.5f);
       report(inv > 0 ? "19 into the loop, inverted: 0 left, 1 right"
@@ -4394,15 +4526,15 @@ static bool test_gl_layers()
       { return a == std::set<std::string>(b.begin(), b.end()); };
       auto count = [](const std::set<std::string> &s) { return std::to_string(s.size()); };
       resetLoop();
-      name("/feedback/fb/mask", "cv_mask");
+      name("/gl/feedback/fb/mask", "cv_mask");
       auto on = scene.wantedCvTextures();
       setLoop(false);
       auto off = scene.wantedCvTextures();
       setLoop(true);
-      name("/feedback/fb/mask", "mask_combine");
-      name("/mask_combine/a", "cv_display");
+      name("/gl/feedback/fb/mask", "mask_combine");
+      name("/gl/mask_combine/a", "cv_display");
       auto viaCombine = scene.wantedCvTextures();
-      name("/feedback/fb/mask", "");
+      name("/gl/feedback/fb/mask", "");
       auto unnamed = scene.wantedCvTextures();
       report("20 wanted", sameSet(on, {"mask"}) && sameSet(off, {}) &&
                               sameSet(viaCombine, {"display"}) && sameSet(unnamed, {}),
@@ -4414,8 +4546,8 @@ static bool test_gl_layers()
     {
       scene.setCvTextures(both);
       resetLoop();
-      name("/feedback/pregain/mask", "mask_combine");
-      name("/mask_combine/a", "cv_display");
+      name("/gl/feedback/pregain/mask", "mask_combine");
+      name("/gl/mask_combine/a", "cv_display");
       draw();
       Mk cl = readMask("cv_display", LEFT, 0.5f), cr = readMask("cv_display", RIGHT, 0.5f);
       Mk ml = readMask("mask_combine", LEFT, 0.5f), mr = readMask("mask_combine", RIGHT, 0.5f);
@@ -4437,13 +4569,13 @@ static bool test_gl_layers()
       const std::vector<std::string> gain{"", "cv_display", "cv_mask", "lumakey", "motion",
                                           "mask_combine"};
       const std::vector<std::string> input{"", "cv_display", "cv_mask", "lumakey", "motion"};
-      const bool names = choicesOf("/feedback/pregain/mask") == gain &&
-                         choicesOf("/feedback/fb/mask") == gain &&
-                         choicesOf("/mask_combine/a") == input &&
-                         choicesOf("/mask_combine/b") == input;
+      const bool names = choicesOf("/gl/feedback/pregain/mask") == gain &&
+                         choicesOf("/gl/feedback/fb/mask") == gain &&
+                         choicesOf("/gl/mask_combine/a") == input &&
+                         choicesOf("/gl/mask_combine/b") == input;
       scene.setCvTextures(both);
       resetLoop();
-      name("/feedback/pregain/mask", "cv_bogus");
+      name("/gl/feedback/pregain/mask", "cv_bogus");
       draw();
       const float v = readLoop(0.5f, 0.5f);
       report("22 table", names && within(v, 1.0f, 0.01f),
@@ -4483,17 +4615,17 @@ static bool test_gl_layers()
     {
       setTex(n, tex);
       color(n, r, g, b, 1.0f);
-      setParam("/layer/" + std::to_string(n) + "/to", {}, routeOf(to));
+      setParam("/gl/layer/" + std::to_string(n) + "/to", {}, routeOf(to));
       enable(n, true);
     };
     auto layerReset = [&]()
     {
       allOff();
       for (int n = 1; n <= 3; ++n)
-        setParam("/layer/" + std::to_string(n) + "/to", {}, "screen");
-      setParam("/contour/tex", {}, "");
-      setParam("/contour/to", {}, "screen");
-      setParam("/contour/invert", {0.0f});
+        setParam("/gl/layer/" + std::to_string(n) + "/to", {}, "screen");
+      setParam("/gl/contour/tex", {}, "");
+      setParam("/gl/contour/to", {}, "screen");
+      setParam("/gl/contour/invert", {0.0f});
       scene.setEnabled(obj::AutoContour, false);
     };
     auto contourQuad = [&](const cv::Rect2f &ndc, const cv::Rect2f &uv)
@@ -4507,13 +4639,14 @@ static bool test_gl_layers()
       bool oldNames = false, newNames = false;
       for (auto &p : params)
       {
-        oldNames = oldNames || p.address.rfind("/cvimage/", 0) == 0 ||
-                   p.address.rfind("/textured_contour/", 0) == 0;
-        newNames = newNames || p.address == "/layer/4/tex";
+        oldNames = oldNames || p.address.rfind("/gl/cvimage/", 0) == 0 ||
+                   p.address.rfind("/gl/textured_contour/", 0) == 0;
+        newNames = newNames || p.address == "/gl/layer/4/tex";
       }
       bool fills = true;
       for (const char *a :
-           {"/contour/tex", "/contour/invert", "/hull/filled/tex", "/hull/filled/invert"})
+           {"/gl/contour/tex", "/gl/contour/invert", "/gl/hull/filled/tex",
+            "/gl/hull/filled/invert"})
       {
         bool found = false;
         for (auto &p : params)
@@ -4535,7 +4668,7 @@ static bool test_gl_layers()
                                           "input",  "camera",       "camera_0", "camera_1"};
       bool pass = true;
       std::string got;
-      for (const char *a : {"/layer/1/tex", "/contour/tex", "/hull/filled/tex"})
+      for (const char *a : {"/gl/layer/1/tex", "/gl/contour/tex", "/gl/hull/filled/tex"})
       {
         std::vector<std::string> c{"<missing>"};
         for (auto &p : params)
@@ -4640,9 +4773,9 @@ static bool test_gl_layers()
       // A mask_combine of CV masks is refused in input under the default order, which lists it
       // after input.
       layerReset();
-      name("/mask_combine/a", "cv_display");
+      name("/gl/mask_combine/a", "cv_display");
       layer(1, "mask_combine", 1, 1, 1, 1);
-      setParam("/feedback/decay", {0.0f}); // no trails: the loop is this frame's alone
+      setParam("/gl/feedback/decay", {0.0f}); // no trails: the loop is this frame's alone
       std::string w3 = cap(draw);
       const float lr = readLoop(LEFT, 0.5f);
       report("28 into input naming a mask_combine listed after it: refused, one warning",
@@ -4651,7 +4784,7 @@ static bool test_gl_layers()
                  std::to_string(occurrences(w3, "is not made before input")));
       // Listed before input, it is this frame's value there: the picture changes between two
       // frames.
-      setParam("/chain", {}, "mask_combine input lumakey feedback");
+      setParam("/gl/chain", {}, "mask_combine input lumakey feedback");
       draw();
       const float l1 = readLoop(LEFT, 0.5f), r1 = readLoop(RIGHT, 0.5f);
       scene.setCvTextures(rightSet);
@@ -4662,13 +4795,13 @@ static bool test_gl_layers()
                  within(r2, 1, 0.02f),
              "frame 1 " + num(l1) + "," + num(r1) + "; frame 2 " + num(l2) + "," + num(r2));
       scene.setCvTextures(both);
-      setParam("/feedback/decay", {1.0f});
-      setParam("/chain", {}, "input lumakey mask_combine feedback");
+      setParam("/gl/feedback/decay", {1.0f});
+      setParam("/gl/chain", {}, "input lumakey mask_combine feedback");
 
       // A mask_combine fed by lumakey, listed before input: lumakey cannot read input, so it has no
       // data and nothing is drawn.
-      setParam("/chain", {}, "lumakey mask_combine input feedback");
-      name("/mask_combine/a", "lumakey");
+      setParam("/gl/chain", {}, "lumakey mask_combine input feedback");
+      name("/gl/mask_combine/a", "lumakey");
       layerReset();
       layer(2, "cv_display", 1, 1, 1, 1);
       layer(1, "mask_combine", 0, 1, 0, 1);
@@ -4683,8 +4816,8 @@ static bool test_gl_layers()
              within(lc, 1.0f, 0.02f) && occurrences(w4, "'input' is not made before lumakey") == 1,
              "loop R " + num(lc) + ", warnings " +
                  std::to_string(occurrences(w4, "'input' is not made before lumakey")));
-      setParam("/chain", {}, "input lumakey mask_combine feedback");
-      name("/mask_combine/a", "");
+      setParam("/gl/chain", {}, "input lumakey mask_combine feedback");
+      name("/gl/mask_combine/a", "");
     }
 
     // 29. Needed: a layer naming lumakey makes it with pregain and fb naming nothing; off, nothing
@@ -4719,26 +4852,26 @@ static bool test_gl_layers()
       setLoop(false);
       contourQuad(cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 0.5f, -1));
       scene.setEnabled(obj::AutoContour, true);
-      setParam("/contour/color", {1, 0, 0, 1});
-      setParam("/contour/tex", {}, "cv_mask");
+      setParam("/gl/contour/color", {1, 0, 0, 1});
+      setParam("/gl/contour/tex", {}, "cv_mask");
       scene.setCvTextures(topSet);
       draw();
       Px tl = read(LEFT, TOP), bl = read(LEFT, BOTTOM), tr = read(RIGHT, TOP);
       report("30 fill: colour inside top-left, nothing bottom-left or right",
              isRgb(tl, 1, 0, 0) && isRgb(bl, 0, 0, 0) && isRgb(tr, 0, 0, 0),
              "tl " + str(tl) + " bl " + str(bl) + " right " + str(tr));
-      setParam("/contour/tex", {}, "");
+      setParam("/gl/contour/tex", {}, "");
       draw();
       Px sbl = read(LEFT, BOTTOM), sr = read(RIGHT, BOTTOM);
       report("30 fill: \"\" is the solid colour", isRgb(sbl, 1, 0, 0) && isRgb(sr, 0, 0, 0),
              "left " + str(sbl) + " right " + str(sr));
-      setParam("/contour/tex", {}, "cv_mask");
+      setParam("/gl/contour/tex", {}, "cv_mask");
       scene.setCvTextures(noMask);
       draw();
       Px absent = read(LEFT, TOP);
       report("30 fill: a CV tex absent from the set draws nothing", isRgb(absent, 0, 0, 0),
              str(absent));
-      setParam("/contour/tex", {}, "bogus");
+      setParam("/gl/contour/tex", {}, "bogus");
       Px unk;
       const std::string w = cap(
           [&]
@@ -4761,8 +4894,8 @@ static bool test_gl_layers()
       resetLoop();
       layerReset();
       scene.setEnabled(obj::AutoContour, true);
-      setParam("/contour/color", {1, 0, 0, 1});
-      setParam("/contour/tex", {}, "lumakey");
+      setParam("/gl/contour/color", {1, 0, 0, 1});
+      setParam("/gl/contour/tex", {}, "lumakey");
       layer(2, "cv_display", 1, 1, 1, 1);
       contourQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
       draw(half);
@@ -4790,7 +4923,7 @@ static bool test_gl_layers()
       const cv::Mat red(16, 16, CV_8UC3, cv::Scalar(0, 0, 255));
       scene.setDisplayFrame(green);
       scene.setEnabled(obj::Frame, true);
-      setParam("/frame/to", {}, "screen");
+      setParam("/gl/frame/to", {}, "screen");
       draw();
       Px f = read(0.5f, 0.5f);
       scene.setEnabled(obj::Frame, false);
@@ -4820,7 +4953,7 @@ static bool test_gl_layers()
     // 33. Wanted CV textures: an enabled contour naming cv_mask.
     {
       layerReset();
-      setParam("/contour/tex", {}, "cv_mask");
+      setParam("/gl/contour/tex", {}, "cv_mask");
       const auto off = scene.wantedCvTextures();
       scene.setEnabled(obj::AutoContour, true);
       const auto on = scene.wantedCvTextures();
@@ -4828,7 +4961,7 @@ static bool test_gl_layers()
              off.empty() && on == std::set<std::string>{"mask"},
              "disabled " + std::to_string(off.size()) + " names; enabled " +
                  std::to_string(on.size()));
-      setParam("/contour/tex", {}, "");
+      setParam("/gl/contour/tex", {}, "");
       scene.setEnabled(obj::AutoContour, false);
     }
 
@@ -4888,16 +5021,16 @@ static bool test_gl_chain()
     assert(false);
   };
   auto text = [&](const std::string &addr, const std::string &v) { setParam(addr, {}, v); };
-  auto chain = [&](const std::string &v) { text("/chain", v); };
+  auto chain = [&](const std::string &v) { text("/gl/chain", v); };
   auto colour = [&](const std::string &prefix, float r, float g, float b, float a)
-  { setParam("/" + prefix + "/color", {r, g, b, a}); };
+  { setParam("/gl/" + prefix + "/color", {r, g, b, a}); };
   auto enable = [&](const char *name, bool on) { scene->setEnabled(name, on); };
   auto layer =
       [&](int n, const std::string &tex, const std::string &to, float r, float g, float b, float a)
   {
     const std::string p = "layer/" + std::to_string(n);
-    text("/" + p + "/tex", tex);
-    text("/" + p + "/to", to);
+    text("/gl/" + p + "/tex", tex);
+    text("/gl/" + p + "/to", to);
     colour(p, r, g, b, a);
     enable(obj::Layer[n - 1], true);
   };
@@ -4934,7 +5067,7 @@ static bool test_gl_chain()
     scene->updateWithQuad(obj::AutoContour, cv::Rect2f(0, -1, 1, 2));
     scene->uploadAllDynamic();
     colour("contour", 1, 0, 0, 1);
-    setParam("/feedback/decay", {0.0f});
+    setParam("/gl/feedback/decay", {0.0f});
   };
 
   const glm::mat4 identity(1.0f);
@@ -5041,7 +5174,7 @@ static bool test_gl_chain()
     enable(obj::AutoContour, true);
     colour("contour", 1, 0, 0, 0.8f);
     chain("shapes");
-    text("/contour/to", "shapes");
+    text("/gl/contour/to", "shapes");
     layer(1, "shapes", "screen", 1, 1, 1, 0.5f);
     draw();
     Px in = read(RIGHT, MID), out = read(LEFT, MID);
@@ -5049,7 +5182,7 @@ static bool test_gl_chain()
     report("2 routing: the contour at half its alpha over the background",
            isRgb(in, 1, 0.6f, 0.6f) && isRgb(out, 1, 1, 1),
            "inside " + str(in) + " outside " + str(out));
-    text("/contour/to", "shapes screen");
+    text("/gl/contour/to", "shapes screen");
     draw();
     Px both = read(RIGHT, MID);
     report("2 routing: shapes screen also draws it at its own alpha", isRgb(both, 1, 0.12f, 0.12f),
@@ -5066,7 +5199,7 @@ static bool test_gl_chain()
     draw();
     Px direct = read(RIGHT, MID);
     chain("shapes");
-    text("/contour/to", "shapes");
+    text("/gl/contour/to", "shapes");
     layer(1, "shapes", "screen", 1, 1, 1, 1.0f);
     draw();
     Px via = read(RIGHT, MID);
@@ -5086,7 +5219,7 @@ static bool test_gl_chain()
           draw();
           draw();
         });
-    const std::vector<std::string> tex = choicesOf("/layer/1/tex");
+    const std::vector<std::string> tex = choicesOf("/gl/layer/1/tex");
     std::string targets;
     for (const std::string &n : tex)
       if (n != "" && n != "cv_display" && n != "cv_mask" && n != "cv_b" && n != "lumakey" &&
@@ -5097,12 +5230,12 @@ static bool test_gl_chain()
     std::string seen;
     for (const char *word : {"'input'", "'screen'", "'cv_a'", "'Bad'", "'x8'"})
     {
-      once = once && occurrences(w, std::string("/chain: ") + word) == 1;
+      once = once && occurrences(w, std::string("/gl/chain: ") + word) == 1;
       seen += std::string(word) + "=" +
-              std::to_string(occurrences(w, std::string("/chain: ") + word)) + " ";
+              std::to_string(occurrences(w, std::string("/gl/chain: ") + word)) + " ";
     }
     report("4 parsing: input and x1..x7 accepted, each refused word warns once",
-           targets == "input x1 x2 x3 x4 x5 x6 x7 " && once && occurrences(w, "/chain: '") == 5,
+           targets == "input x1 x2 x3 x4 x5 x6 x7 " && once && occurrences(w, "/gl/chain: '") == 5,
            "targets " + targets + "; warnings " + seen);
   }
 
@@ -5110,7 +5243,7 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::AutoContour, true);
-    text("/contour/to", "bogus");
+    text("/gl/contour/to", "bogus");
     Px r;
     const std::string w = cap(
         [&]
@@ -5120,9 +5253,9 @@ static bool test_gl_chain()
           r = read(RIGHT, MID);
         });
     report("5 dangling: not drawn, one warning",
-           isRgb(r, 0, 0, 0) && occurrences(w, "'bogus' is not a target in /chain") == 1,
+           isRgb(r, 0, 0, 0) && occurrences(w, "'bogus' is not a target in /gl/chain") == 1,
            "screen " + str(r) + ", warnings " +
-               std::to_string(occurrences(w, "'bogus' is not a target in /chain")));
+               std::to_string(occurrences(w, "'bogus' is not a target in /gl/chain")));
   }
 
   // 6. Unread: routed only into a target nothing reads.
@@ -5131,7 +5264,7 @@ static bool test_gl_chain()
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
     chain("input");
-    text("/frame/to", "input");
+    text("/gl/frame/to", "input");
     Px l, r;
     const std::string w = cap(
         [&]
@@ -5153,7 +5286,7 @@ static bool test_gl_chain()
   {
     begin();
     enable(obj::Frame, true);
-    text("/frame/to", "input");
+    text("/gl/frame/to", "input");
     chain("input lumakey feedback");
     layer(1, "lumakey", "input", 0, 1, 0, 1);
     Px fb, s;
@@ -5170,7 +5303,7 @@ static bool test_gl_chain()
                occurrences(w, "'lumakey' is not made before input") == 1,
            "feedback " + str(fb) + ", warnings " +
                std::to_string(occurrences(w, "'lumakey' is not made before input")));
-    text("/layer/1/to", "input screen");
+    text("/gl/layer/1/to", "input screen");
     draw();
     s = read(LEFT, MID);
     Px sr = read(RIGHT, MID);
@@ -5180,7 +5313,7 @@ static bool test_gl_chain()
   {
     begin();
     enable(obj::Frame, true);
-    text("/frame/to", "input");
+    text("/gl/frame/to", "input");
     chain("lumakey input");
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
     Px k;
@@ -5206,7 +5339,7 @@ static bool test_gl_chain()
       begin();
       scene->setCvTextures(set);
       chain(chain_str);
-      text("/mask_combine/a", "cv_display");
+      text("/gl/mask_combine/a", "cv_display");
       layer(1, "mask_combine", "input", 1, 1, 1, 1);
       warned = cap(
           [&]
@@ -5233,7 +5366,7 @@ static bool test_gl_chain()
     draw();
     Px dl = read(LEFT, MID), dr = read(RIGHT, MID);
     chain("input feedback");
-    text("/frame/to", "input");
+    text("/gl/frame/to", "input");
     layer(1, "feedback", "screen", 1, 1, 1, 1);
     draw();
     Px l = read(LEFT, MID), r = read(RIGHT, MID);
@@ -5246,7 +5379,7 @@ static bool test_gl_chain()
            scene->getTexture("feedback") == 0, std::to_string(scene->getTexture("feedback")));
 
     // Listed again after content was held: the first frame holds only its own input.
-    setParam("/feedback/fb", {1.0f});
+    setParam("/gl/feedback/fb", {1.0f});
     chain("input feedback");
     draw(); // white held
     Px held = readTex("feedback", LEFT, MID);
@@ -5256,7 +5389,7 @@ static bool test_gl_chain()
     enable(obj::AutoContour, true);
     colour("contour", 1, 0, 0, 0.5f);
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
-    text("/contour/to", "input");
+    text("/gl/contour/to", "input");
     chain("input feedback");
     draw();
     Px again = readTex("feedback", LEFT, MID);
@@ -5271,8 +5404,8 @@ static bool test_gl_chain()
   {
     enable(obj::AutoContour, true);
     chain("input feedback");
-    text("/contour/to", "input");
-    setParam("/feedback/fb", {1.0f});
+    text("/gl/contour/to", "input");
+    setParam("/gl/feedback/fb", {1.0f});
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
     draw();
     contourQuad(cv::Rect2f(0, -1, 1, 2));
@@ -5287,19 +5420,19 @@ static bool test_gl_chain()
   {
     enable(obj::AutoContour, true);
     chain("shapes feedback");
-    text("/contour/to", "shapes");
-    text("/feedback/in", "shapes");
+    text("/gl/contour/to", "shapes");
+    text("/gl/feedback/in", "shapes");
     draw();
     Px in = readTex("feedback", RIGHT, MID);
     report("10 /feedback/in: the loop takes in shapes", close(in[0], 1.0f) && close(in[3], 1.0f),
            str(in));
 
     // camera: nothing goes in, the trails stay.
-    setParam("/feedback/fb", {1.0f});
-    text("/feedback/in", "shapes");
+    setParam("/gl/feedback/fb", {1.0f});
+    text("/gl/feedback/in", "shapes");
     draw(); // red held on the right
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
-    text("/feedback/in", "camera");
+    text("/gl/feedback/in", "camera");
     Px kept, fresh;
     const std::string w = cap(
         [&]
@@ -5311,16 +5444,16 @@ static bool test_gl_chain()
         });
     report("10 /feedback/in camera: one warning, the buffer holds only its trails",
            close(kept[3], 1.0f) && close(fresh[3], 0.0f) &&
-               occurrences(w, "'camera' is not a target in /chain") == 1,
+               occurrences(w, "'camera' is not a target in /gl/chain") == 1,
            "trails " + str(kept) + " new " + str(fresh) + ", warnings " +
-               std::to_string(occurrences(w, "'camera' is not a target in /chain")));
+               std::to_string(occurrences(w, "'camera' is not a target in /gl/chain")));
   }
   begin();
   {
     enable(obj::AutoContour, true);
     chain("feedback shapes");
-    text("/contour/to", "shapes");
-    text("/feedback/in", "shapes");
+    text("/gl/contour/to", "shapes");
+    text("/gl/feedback/in", "shapes");
     Px in;
     const std::string w = cap(
         [&]
@@ -5357,14 +5490,14 @@ static bool test_gl_chain()
   begin();
   {
     scene->setDisplayFrame(grey(204)); // luma 0.8
-    text("/lumakey/in", "camera");
-    setParam("/lumakey/luma", {0.0f});
+    text("/gl/lumakey/in", "camera");
+    setParam("/gl/lumakey/luma", {0.0f});
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
     draw(half);
     Px in = read(MID, MID), bar = read(0.1f, MID);
     Px mi = readTex("lumakey", MID, MID, true), mb = readTex("lumakey", 0.1f, MID, true);
     // Luma 0.8 against 0.65: d = 0.15, halfway up the fade (tol 0.1, fade 0.1), so value 0.5.
-    setParam("/lumakey/luma", {0.65f});
+    setParam("/gl/lumakey/luma", {0.65f});
     draw(half);
     Px mp = readTex("lumakey", MID, MID, true);
     report("12 /lumakey/in camera, no loop: the key inside the picture, no data in the bars",
@@ -5380,8 +5513,8 @@ static bool test_gl_chain()
     mono(cv::Rect(0, 0, 16, 32)).setTo(255);
     mono.copyTo(set["b"]);
     scene->setCvTextures(set);
-    text("/lumakey/in", "cv_b");
-    setParam("/lumakey/luma", {0.0f});
+    text("/gl/lumakey/in", "cv_b");
+    setParam("/gl/lumakey/luma", {0.0f});
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
     draw();
     Px l = read(LEFT, MID), r = read(RIGHT, MID);
@@ -5393,13 +5526,13 @@ static bool test_gl_chain()
     enable(obj::AutoContour, true);
     colour("contour", 0.8f, 0.8f, 0.8f, 0.5f);
     chain("shapes lumakey");
-    text("/contour/to", "shapes");
-    text("/lumakey/in", "shapes");
+    text("/gl/contour/to", "shapes");
+    text("/gl/lumakey/in", "shapes");
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
-    setParam("/lumakey/luma", {0.8f});
+    setParam("/gl/lumakey/luma", {0.8f});
     draw();
     Px keyed = readTex("lumakey", RIGHT, MID, true);
-    setParam("/lumakey/luma", {0.4f});
+    setParam("/gl/lumakey/luma", {0.4f});
     draw();
     Px shown = readTex("lumakey", RIGHT, MID, true);
     report("12 /lumakey/in a target: keyed by the un-premultiplied luma",
@@ -5421,8 +5554,8 @@ static bool test_gl_chain()
   auto line = [&]()
   {
     enable(obj::LuaShape, true);
-    setParam("/lua_shape/width", {16.0f});
-    setParam("/lua_shape/points", {-0.5f, 0.5f, 1.5f, 0.5f});
+    setParam("/gl/lua_shape/width", {16.0f});
+    setParam("/gl/lua_shape/points", {-0.5f, 0.5f, 1.5f, 0.5f});
     scene->applyLuaGeometry();
     colour("lua_shape", 0, 0, 1, 1);
   };
@@ -5430,11 +5563,11 @@ static bool test_gl_chain()
   {
     line();
     chain("shapes");
-    text("/lua_shape/to", "shapes");
+    text("/gl/lua_shape/to", "shapes");
     layer(1, "shapes", "screen", 1, 1, 1, 1);
     draw(half);
     Px out = read(0.1f, MID), in = read(MID, MID);
-    text("/layer/1/tex", "camera");
+    text("/gl/layer/1/tex", "camera");
     draw(half);
     Px cout = read(0.1f, MID), cin = read(MID, MID);
     report(
@@ -5448,18 +5581,18 @@ static bool test_gl_chain()
   begin();
   {
     chain("a b feedback");
-    auto tex = choicesOf("/layer/1/tex");
+    auto tex = choicesOf("/gl/layer/1/tex");
     auto position = [&](const std::string &n)
     { return int(std::find(tex.begin(), tex.end(), n) - tex.begin()); };
     const bool order = position("feedback") < position("a") && position("a") + 1 == position("b") &&
                        position("b") < position("camera");
     chain("c");
-    tex = choicesOf("/layer/1/tex");
+    tex = choicesOf("/gl/layer/1/tex");
     const bool only = std::find(tex.begin(), tex.end(), "c") != tex.end() &&
                       std::find(tex.begin(), tex.end(), "a") == tex.end() &&
                       std::find(tex.begin(), tex.end(), "b") == tex.end();
     chain("a b feedback");
-    const std::vector<std::string> fb = choicesOf("/feedback/in");
+    const std::vector<std::string> fb = choicesOf("/gl/feedback/in");
     report("14 choices: the targets in /chain order after feedback; /feedback/in lists them",
            order && only && fb == std::vector<std::string>{"", "a", "b"},
            std::string(order ? "order ok" : "order differs") + (only ? ", c only" : ", c differs") +
@@ -5472,14 +5605,14 @@ static bool test_gl_chain()
     layer(1, "camera_1", "shapes", 1, 1, 1, 1);
     chain("shapes");
     const auto unread = scene->wantedCameras();
-    text("/layer/1/to", "screen");
+    text("/gl/layer/1/to", "screen");
     const auto shown = scene->wantedCameras();
     enable(obj::Layer[0], false);
     layer(2, "lumakey", "screen", 1, 1, 1, 1);
-    text("/lumakey/in", "camera_1");
+    text("/gl/lumakey/in", "camera_1");
     chain("input lumakey mask_combine");
     const auto keyed = scene->wantedCameras();
-    text("/lumakey/in", "cv_b");
+    text("/gl/lumakey/in", "cv_b");
     const auto cv = scene->wantedCvTextures();
     report("15 wanted: only through a reader that runs",
            unread.empty() && shown == std::set<int>{1} && keyed == std::set<int>{1} &&
@@ -5494,11 +5627,11 @@ static bool test_gl_chain()
   {
     line();
     chain("shapes circle lumakey");
-    text("/lua_shape/to", "shapes");
-    text("/layer/1/tex", "shapes");
+    text("/gl/lua_shape/to", "shapes");
+    text("/gl/layer/1/tex", "shapes");
     colour("layer/1", 0, 0, 1, 1);
     enable(obj::Layer[0], true);
-    text("/layer/1/to", "screen");
+    text("/gl/layer/1/to", "screen");
   };
   auto visibleAt = [&](float fx) { return isRgb(read(fx, MID), 0, 0, 1); };
   auto hiddenAt = [&](float fx) { return isRgb(read(fx, MID), 0, 0, 0); };
@@ -5507,10 +5640,10 @@ static bool test_gl_chain()
     maskedLine();
     draw(half);
     const bool whole = visibleAt(0.1f) && visibleAt(MID);
-    text("/layer/1/mask", "camera");
+    text("/gl/layer/1/mask", "camera");
     draw(half);
     const bool crop = visibleAt(MID) && hiddenAt(0.1f) && hiddenAt(0.9f);
-    setParam("/layer/1/mask/invert", {1.0f});
+    setParam("/gl/layer/1/mask/invert", {1.0f});
     draw(half);
     const bool inverted = hiddenAt(MID) && visibleAt(0.1f);
     report("16 layer mask camera: the line only inside the picture's rect; invert only outside",
@@ -5524,20 +5657,20 @@ static bool test_gl_chain()
     enable(obj::AutoContour, true);
     colour("contour", 1, 1, 1, 1);
     contourQuad(cv::Rect2f(-0.5f, -1, 1, 2)); // screen x 0.375-0.625 under the transform
-    text("/contour/to", "circle");
-    text("/layer/1/mask", "circle");
+    text("/gl/contour/to", "circle");
+    text("/gl/layer/1/mask", "circle");
     draw(half);
     const bool target = visibleAt(MID) && hiddenAt(0.7f) && hiddenAt(0.1f);
-    text("/layer/1/mask", "lumakey");
-    text("/lumakey/in", "circle");
-    setParam("/lumakey/luma", {0.0f});
+    text("/gl/layer/1/mask", "lumakey");
+    text("/gl/lumakey/in", "circle");
+    setParam("/gl/lumakey/luma", {0.0f});
     draw(half);
     const bool keyed = visibleAt(MID) && hiddenAt(0.7f) && hiddenAt(0.1f);
-    setParam("/lumakey/luma", {1.0f}); // the polygon's luma keyed out: value 0 inside
+    setParam("/gl/lumakey/luma", {1.0f}); // the polygon's luma keyed out: value 0 inside
     draw(half);
     const bool value = hiddenAt(MID) && hiddenAt(0.7f);
     // Luma 1 against 0.85: value 0.5, so the line shows at half its alpha over black.
-    setParam("/lumakey/luma", {0.85f});
+    setParam("/gl/lumakey/luma", {0.85f});
     draw(half);
     const Px half_line = read(MID, MID);
     const bool partial = isRgb(half_line, 0, 0, 0.5f) && hiddenAt(0.7f);
@@ -5550,10 +5683,10 @@ static bool test_gl_chain()
   begin();
   {
     maskedLine();
-    text("/layer/1/mask", "");
+    text("/gl/layer/1/mask", "");
     draw(half);
     const bool whole = visibleAt(0.1f) && visibleAt(0.9f);
-    text("/layer/1/mask", "nope");
+    text("/gl/layer/1/mask", "nope");
     Px gone;
     const std::string w = cap(
         [&]
@@ -5571,7 +5704,7 @@ static bool test_gl_chain()
   {
     chain("input lumakey feedback");
     layer(1, "camera", "input", 1, 1, 1, 1);
-    text("/layer/1/mask", "lumakey");
+    text("/gl/layer/1/mask", "lumakey");
     Px fb;
     const std::string w = cap(
         [&]
@@ -5588,7 +5721,7 @@ static bool test_gl_chain()
   begin();
   {
     layer(1, "shapes", "screen", 1, 1, 1, 1);
-    text("/layer/1/mask", "camera_1");
+    text("/gl/layer/1/mask", "camera_1");
     chain("shapes");
     const auto wanted = scene->wantedCameras();
     report("16 layer mask camera_1: 1 is wanted", wanted == std::set<int>{1},
@@ -5600,11 +5733,11 @@ static bool test_gl_chain()
   {
     enable(obj::Frame, true);
     chain("input feedback");
-    text("/frame/to", "input");
+    text("/gl/frame/to", "input");
     layer(1, "feedback", "screen", 1, 1, 1, 1);
-    setParam("/feedback/fb", {1.0f});
+    setParam("/gl/feedback/fb", {1.0f});
     draw(); // white held in the loop
-    text("/frame/to", "screen");
+    text("/gl/frame/to", "screen");
     draw(identity, glm::ivec2(0, 0));
     Px bound = read(LEFT, MID);
     const GLuint tex = scene->getTexture("feedback");
@@ -5623,26 +5756,26 @@ static bool test_gl_chain()
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
     chain("ta tb mix");
-    text("/frame/to", "ta");
-    text("/contour/to", "tb");
-    text("/mix/a", "ta");
-    text("/mix/b", "tb");
+    text("/gl/frame/to", "ta");
+    text("/gl/contour/to", "tb");
+    text("/gl/mix/a", "ta");
+    text("/gl/mix/b", "tb");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
     Px l0 = read(LEFT, MID), r0 = read(RIGHT, MID);
     const bool zero = isRgb(l0, 1, 1, 1) && isRgb(r0, 0, 0, 0);
-    setParam("/mix/amount", {1.0f});
+    setParam("/gl/mix/amount", {1.0f});
     draw();
     Px l1 = read(LEFT, MID), r1 = read(RIGHT, MID);
     const bool one = isRgb(l1, 0, 0, 0) && isRgb(r1, 1, 0, 0);
-    setParam("/mix/amount", {0.5f});
+    setParam("/gl/mix/amount", {0.5f});
     draw();
     Px ml = readTex("mix", LEFT, MID), mr = readTex("mix", RIGHT, MID);
     Px sl = read(LEFT, MID), sr = read(RIGHT, MID);
     const bool half_way = isRgb(ml, 0.5f, 0.5f, 0.5f) && close(ml[3], 0.5f) &&
                           isRgb(mr, 0.5f, 0, 0) && close(mr[3], 0.5f) &&
                           isRgb(sl, 0.5f, 0.5f, 0.5f) && isRgb(sr, 0.5f, 0, 0);
-    setParam("/mix/amount", {2.0f});
+    setParam("/gl/mix/amount", {2.0f});
     draw();
     Px l2 = read(LEFT, MID), r2 = read(RIGHT, MID);
     const bool clamped = isRgb(l2, 0, 0, 0) && isRgb(r2, 1, 0, 0);
@@ -5662,13 +5795,13 @@ static bool test_gl_chain()
     scene->setCameraFrame(1, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
     chain("mix");
     layer(1, "mix", "screen", 1, 1, 1, 1);
-    text("/mix/a", "camera");
+    text("/gl/mix/a", "camera");
     draw(half);
     Px in = readTex("mix", MID, MID), bar = readTex("mix", 0.1f, MID);
     const bool a_ok =
         isRgb(in, 1, 1, 1) && close(in[3], 1.0f) && isRgb(bar, 0, 0, 0) && close(bar[3], 0.0f);
-    text("/mix/b", "camera_1");
-    setParam("/mix/amount", {1.0f});
+    text("/gl/mix/b", "camera_1");
+    setParam("/gl/mix/amount", {1.0f});
     draw(half);
     Px gin = readTex("mix", MID, MID), gbar = readTex("mix", 0.1f, MID);
     const bool b_ok =
@@ -5677,11 +5810,11 @@ static bool test_gl_chain()
     enable(obj::Layer[0], false);
     const auto wantedOff = scene->wantedCameras();
     enable(obj::Layer[0], true);
-    text("/mix/b", "cv_b");
+    text("/gl/mix/b", "cv_b");
     const auto cv = scene->wantedCvTextures();
-    text("/mix/b", "");
-    setParam("/mix/amount", {0.0f});
-    text("/mix/a", "camera");
+    text("/gl/mix/b", "");
+    setParam("/gl/mix/amount", {0.0f});
+    text("/gl/mix/a", "camera");
     draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)));
     Px flat = readTex("mix", MID, MID);
     report("19 placed by space: camera inside the picture only, wanted by a running mix, "
@@ -5701,12 +5834,12 @@ static bool test_gl_chain()
     mono.copyTo(set["mask"]);
     scene->setCvTextures(set);
     chain("mix");
-    text("/mix/a", "cv_mask");
+    text("/gl/mix/a", "cv_mask");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw(half);
     Px in = readTex("mix", MID, MID), bar = readTex("mix", 0.1f, MID);
     Px sin = read(MID, MID), sbar = read(0.1f, MID);
-    text("/layer/1/tex", "cv_mask");
+    text("/gl/layer/1/tex", "cv_mask");
     draw(half);
     Px din = read(MID, MID), dbar = read(0.1f, MID);
     const float t = 2.0f / 255.0f;
@@ -5724,11 +5857,11 @@ static bool test_gl_chain()
   {
     enable(obj::Frame, true);
     chain("input lumakey mix");
-    text("/frame/to", "input");
-    text("/lumakey/in", "input");
-    setParam("/lumakey/luma", {1.0f});
-    setParam("/lumakey/mix", {0.5f});
-    text("/mix/a", "lumakey");
+    text("/gl/frame/to", "input");
+    text("/gl/lumakey/in", "input");
+    setParam("/gl/lumakey/luma", {1.0f});
+    setParam("/gl/lumakey/mix", {0.5f});
+    text("/gl/mix/a", "lumakey");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
     Px l = readTex("mix", LEFT, MID), r = readTex("mix", RIGHT, MID);
@@ -5745,36 +5878,36 @@ static bool test_gl_chain()
     scene->setCameraFrame(1, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
     enable(obj::AutoContour, true);
     colour("contour", 1, 1, 1, 1);
-    text("/mix/a", "camera_0");
-    text("/mix/b", "camera_1");
+    text("/gl/mix/a", "camera_0");
+    text("/gl/mix/b", "camera_1");
     chain("shape mix");
-    text("/contour/to", "shape");
-    text("/mix/amount/mask", "shape");
-    setParam("/mix/amount", {1.0f});
+    text("/gl/contour/to", "shape");
+    text("/gl/mix/amount/mask", "shape");
+    setParam("/gl/mix/amount", {1.0f});
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
     Px l = read(LEFT, MID), r = read(RIGHT, MID);
     const bool plain = isRgb(l, 1, 0, 0) && isRgb(r, 0, 1, 0);
-    setParam("/mix/amount/invert", {1.0f});
+    setParam("/gl/mix/amount/invert", {1.0f});
     draw();
     Px il = read(LEFT, MID), ir = read(RIGHT, MID);
     const bool inverted = isRgb(il, 0, 1, 0) && isRgb(ir, 1, 0, 0);
-    setParam("/mix/amount/invert", {0.0f});
-    setParam("/mix/amount", {0.5f});
+    setParam("/gl/mix/amount/invert", {0.0f});
+    setParam("/gl/mix/amount", {0.5f});
     draw();
     Px hl = read(LEFT, MID), hr = read(RIGHT, MID);
     const bool half_amount = isRgb(hl, 1, 0, 0) && isRgb(hr, 0.5f, 0.5f, 0);
-    setParam("/mix/amount", {1.0f});
+    setParam("/gl/mix/amount", {1.0f});
     colour("contour", 1, 1, 1, 0.5f);
     draw();
     Px al = read(LEFT, MID), ar = read(RIGHT, MID);
     const bool soft = isRgb(al, 1, 0, 0) && isRgb(ar, 0.5f, 0.5f, 0);
     colour("contour", 1, 1, 1, 1);
-    text("/mix/amount/mask", "");
+    text("/gl/mix/amount/mask", "");
     draw();
     Px nl = read(LEFT, MID), nr = read(RIGHT, MID);
     const bool none = isRgb(nl, 0, 1, 0) && isRgb(nr, 0, 1, 0);
-    text("/mix/amount/mask", "bogus");
+    text("/gl/mix/amount/mask", "bogus");
     Px bl, br, bil, bir;
     const std::string w = cap(
         [&]
@@ -5784,13 +5917,13 @@ static bool test_gl_chain()
           bl = read(LEFT, MID);
           br = read(RIGHT, MID);
         });
-    setParam("/mix/amount/invert", {1.0f});
+    setParam("/gl/mix/amount/invert", {1.0f});
     draw();
     bil = read(LEFT, MID);
     bir = read(RIGHT, MID);
     const bool bogus = isRgb(bl, 1, 0, 0) && isRgb(br, 1, 0, 0) && isRgb(bil, 0, 1, 0) &&
                        isRgb(bir, 0, 1, 0) &&
-                       occurrences(w, "/mix/amount/mask: no tex named 'bogus'") == 1;
+                       occurrences(w, "/gl/mix/amount/mask: no tex named 'bogus'") == 1;
     report("21 wipe: b through the shape and a around it; invert swaps; the mask is read, not "
            "thresholded; \"\" is no mask; an unknown name is no data, one warning",
            plain && inverted && half_amount && soft && none && bogus,
@@ -5801,7 +5934,7 @@ static bool test_gl_chain()
                (none ? "ok" : "differs") + " " + str(nl) + " " + str(nr) + ", bogus " +
                (bogus ? "ok" : "differs") + " " + str(bl) + " " + str(br) + " " + str(bil) + " " +
                str(bir) + " warnings " +
-               std::to_string(occurrences(w, "/mix/amount/mask: no tex named 'bogus'")));
+               std::to_string(occurrences(w, "/gl/mix/amount/mask: no tex named 'bogus'")));
   }
 
   // 22. Earlier-only and listing.
@@ -5809,8 +5942,8 @@ static bool test_gl_chain()
   {
     enable(obj::Frame, true);
     chain("mix ta");
-    text("/frame/to", "ta");
-    text("/mix/a", "ta");
+    text("/gl/frame/to", "ta");
+    text("/gl/mix/a", "ta");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     Px m;
     const std::string w = cap(
@@ -5820,8 +5953,8 @@ static bool test_gl_chain()
           draw();
           m = readTex("mix", LEFT, MID);
         });
-    const int n = occurrences(w, "/mix/a: 'ta' is not made before mix; no data");
-    text("/mix/a", "mix");
+    const int n = occurrences(w, "/gl/mix/a: 'ta' is not made before mix; no data");
+    text("/gl/mix/a", "mix");
     Px self;
     const std::string w2 = cap(
         [&]
@@ -5830,7 +5963,7 @@ static bool test_gl_chain()
           draw();
           self = readTex("mix", LEFT, MID);
         });
-    const int n2 = occurrences(w2, "/mix/a: 'mix' is not made before mix; no data");
+    const int n2 = occurrences(w2, "/gl/mix/a: 'mix' is not made before mix; no data");
     report("22 earlier-only: mix naming a later target, or itself, is refused once with no data",
            n == 1 && n2 == 1 && isRgb(m, 0, 0, 0) && close(m[3], 0.0f) && isRgb(self, 0, 0, 0) &&
                close(self[3], 0.0f),
@@ -5847,7 +5980,7 @@ static bool test_gl_chain()
           draw();
           draw();
         });
-    const int n = occurrences(w, "/layer/1/tex: 'mix' is not in /chain");
+    const int n = occurrences(w, "/gl/layer/1/tex: 'mix' is not in /gl/chain");
     report("22 mix not listed: a layer naming it warns once, and mix has no texture",
            n == 1 && scene->getTexture("mix") == 0,
            "warnings " + std::to_string(n) + ", tex " + std::to_string(scene->getTexture("mix")));
@@ -5861,16 +5994,17 @@ static bool test_gl_chain()
           draw();
           draw();
         });
-    const int n = occurrences(w, "/chain: 'mix' is already listed");
-    report("22 mix listed twice: the repeat warns once", n == 1 && occurrences(w, "/chain: '") == 1,
+    const int n = occurrences(w, "/gl/chain: 'mix' is already listed");
+    report("22 mix listed twice: the repeat warns once",
+           n == 1 && occurrences(w, "/gl/chain: '") == 1,
            "warnings " + std::to_string(n));
   }
   begin();
   {
     enable(obj::Frame, true);
     chain("input feedback mix");
-    text("/frame/to", "input");
-    text("/mix/a", "feedback");
+    text("/gl/frame/to", "input");
+    text("/gl/mix/a", "feedback");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
     Px f = readTex("feedback", LEFT, MID), m = readTex("mix", LEFT, MID);
@@ -5884,17 +6018,17 @@ static bool test_gl_chain()
   // 23. Choices.
   begin();
   {
-    const std::vector<std::string> want = choicesOf("/layer/1/tex");
+    const std::vector<std::string> want = choicesOf("/gl/layer/1/tex");
     const auto at = std::find(want.begin(), want.end(), "feedback");
     const bool after = at != want.end() && at + 1 != want.end() && *(at + 1) == "mix";
     bool same = true;
-    for (const char *a : {"/mix/a", "/mix/b", "/mix/amount/mask"})
+    for (const char *a : {"/gl/mix/a", "/gl/mix/b", "/gl/mix/amount/mask"})
       same = same && choicesOf(a) == want;
     chain("a b");
-    const std::vector<std::string> listed = choicesOf("/layer/1/tex");
+    const std::vector<std::string> listed = choicesOf("/gl/layer/1/tex");
     const auto at2 = std::find(listed.begin(), listed.end(), "feedback");
     const bool after2 = at2 != listed.end() && at2 + 1 != listed.end() && *(at2 + 1) == "mix";
-    for (const char *a : {"/mix/a", "/mix/b", "/mix/amount/mask"})
+    for (const char *a : {"/gl/mix/a", "/gl/mix/b", "/gl/mix/amount/mask"})
       same = same && choicesOf(a) == listed;
     report("23 choices: /mix/a, /mix/b and /mix/amount/mask match /layer/1/tex, mix after feedback",
            after && after2 && same,
@@ -5921,8 +6055,8 @@ static bool test_gl_chain()
 
     enable(obj::LuaShape, false);
     enable(obj::LuaBezier, true);
-    setParam("/lua_bezier/width", {16.0f});
-    setParam("/lua_bezier/points", {-0.5f, 0.5f, 0.5f, 0.5f, 1.5f, 0.5f});
+    setParam("/gl/lua_bezier/width", {16.0f});
+    setParam("/gl/lua_bezier/points", {-0.5f, 0.5f, 0.5f, 0.5f, 1.5f, 0.5f});
     scene->applyLuaGeometry();
     colour("lua_bezier", 0, 0, 1, 1);
     draw(half);
@@ -5973,6 +6107,8 @@ int main()
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_isf();        // ISF operation files: parse + assembly (no GL)
+  all_tests_passed &= test_osc_namespace_cv(); // /cv/ roots
+  all_tests_passed &= test_osc_namespace_gl(); // /gl/ roots, operation names (hidden window)
   all_tests_passed &= test_gl_ops();     // shader folders: resolution, missing built-ins (hidden window)
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
 
