@@ -997,3 +997,49 @@ Next, when this is picked up:
    about 183 ms of room, +33 MB at 1080p, +130 MB at 4K); an ffmpeg option that opens the encoder
    before the first frame (none known yet); a throwaway encode at boot (removes only the cold
    ~25 ms).
+
+## S4: views (in discussion)
+
+Not agreed yet. Proposed 2026-11-28 in chat, numbered for the discussion: (1) views declared in
+config at boot, `"views": [...]`, none = today's one window; (2) a region in screen 0-1, top-left
+origin, Y down, as `mouseX()`/`mouseY()`; (3) the GUI always on the first view; (4) placement by
+hand (drag, Cmd+F); (5) input from every view, mapped through its region; (6) cursor hidden except
+over the GUI's view (as now: ImGui's backend shows it every frame, `imgui_impl_glfw.cpp:1040`);
+(7) the first view's swap paces the loop, the others don't wait; (8) closing a view other than the
+first does nothing. Proposed out: edge blending, warping, per-view colour, runtime views, placement
+in config or remembered, a view of a target other than the screen.
+
+Facts read before proposing: one window, one GL context (`cvglContext.cpp`); `present` blits the
+screen's resolve FBO into framebuffer 0 (`cvglScreen.hpp` `blitTo`); ImGui bound to that window
+(`cvglGUI.cpp:53`, multi-viewport commented out); input callbacks on that window only.
+
+### Probe (measured 2026-11-28)
+
+A standalone GLFW 3.5.1 program, not the app: window A renders a colour coded by frame number into
+a texture and blits it to its window; window B, whose context shares A's objects, blits the same
+texture through its own FBO. Displays: built-in Retina 120 Hz (1512x982 points, scale 2), BenQ
+PD2700U 60 Hz (1920x1080 points, scale 2). 4-6 s a case, the first 1.5-3 s discarded.
+
+- **The shared texture works.** B showed the current frame in every frame read (300 of 300) with
+  only a `glFlush` in A after rendering; the same with a fence, and with B on the other display
+  (298 of 298). The readback was checked in the same run: A's own back buffer read the current
+  frame every time.
+- **A view's present is cheap**: switching context, blitting and swapping without vsync took
+  0.3-0.6 ms mean, p95 up to 3.4-3.9 ms with B on the 60 Hz display.
+- **Vsync on two views compounds.** Both waiting, one display: 64 Hz, p50 16.6 ms (half the
+  rate). Two displays: 85 Hz.
+- **A swap that waits does not lock the loop to its display.** B on the 60 Hz display pacing,
+  A not waiting: 95 Hz windowed, 90 Hz with B in native fullscreen. So choosing "the display that
+  paces" by which window waits does not work.
+- **One window does not pace evenly either.** With vsync, periods split between 8.3 and 16.7 ms,
+  79-83 Hz mean over five repeats. A readback every frame made it a steady ~119 Hz. Not S4's own
+  question, but the app's loop rate outside a recording is unmeasured.
+- **The pacing window minimized, or in another Space** (a view fullscreened on the same display):
+  exactly 60 Hz; macOS throttles the swap.
+- **The pacing window covered by another window in the same Space: the loop spins**, ~1800 Hz,
+  swap 0.24 ms. Measured with the probe's own window B on top; covering by another app's window
+  not measured. This applies to today's single window as well.
+
+Bearing on proposal 7: vsync on every view is out (it halves the rate); a key choosing the pacing
+display is out (it does not lock). Vsync on the first view alone works but spins when that view is
+covered, so it needs a guard (a minimum loop period, say) or another pacing source. To discuss.
