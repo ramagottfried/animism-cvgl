@@ -6,6 +6,48 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-29 (a) — Views: the screen in several windows, paced by a display
+
+Spec: `docs/output-plan.md`, S4.
+
+- **`screen.views`** declares the app's windows, each a region of the one screen:
+  ```json
+  "screen": { "size": [3840, 1080],
+              "views": [ { "name": "operator" },
+                         { "name": "left",  "region": [0,   0, 0.5, 1], "paces": true },
+                         { "name": "right", "region": [0.5, 0, 0.5, 1] } ] }
+  ```
+  `name` (required, non-empty, unique) is the window's title. `region` is `[x, y, w, h]` in screen
+  0-1, top-left origin, Y down (the units of `area` and `mouseX()`), inside the screen; default the
+  whole screen. `paces` marks the view whose display paces the loop: at most one, the first when
+  none. The first view is the inspector's and the app's one GL context; the others are windows
+  sharing it. No `views` is one view named `cvgl` of the whole screen, as before. An empty list, a
+  bad region, a duplicate name, two `paces` or an unknown key under `screen` or a view is FATAL.
+- **Placement is by hand**: drag each window to its display, Cmd+F makes it fullscreen. Cmd+F and
+  Cmd+W act on the focused view. A view other than the first cannot be closed (the close button
+  does nothing); closing the first, or Cmd+Q, quits. Views open cascaded 40 points apart, and all
+  but the first hide the cursor.
+- **The loop is paced by the pacing view's display and presents on its tick**, for every config
+  including no `views`: poll, render, draw every view, wait for the refresh, swap. On macOS this is
+  a `CVDisplayLink` that follows the pacing window to the display it is on. The cost is one refresh
+  more between camera and light (16.7 ms at 60 Hz). The loop runs at the display's rate when a
+  render fits in one refresh: 60.0 Hz on a 60 Hz projector, every loop within 0.7 ms of 16.7 ms
+  (p05-p95). On the 120 Hz built-in display it measured about 100 Hz, a render that overruns a
+  refresh waiting for the next. With no link (not macOS, or one cannot be made) the pacing view's
+  swap, at interval 1, paces it as before.
+- **`mouseX()`/`mouseY()` and clicks go through the view's region**: a click at the centre of
+  `right` above is `mouseX() = 0.75`. Over a view's black bars the value spills into the neighbouring
+  region's coordinates. Keys arrive from every view; the inspector's want-keyboard / want-mouse
+  gating applies to the first view only.
+- **Lines:** at boot `[views] operator 1512x425 (gui), left 1920x1080 [0, 0, 0.5, 1] (paces), ...`
+  in green; each display link made prints `[views] left paced by <display name> (display <id>),
+  60.00 Hz`; in yellow, once per streak, `[views] no refresh from display <id> for 100 ms: presenting
+  without waiting`; in red when no display link can be made.
+- Removed with it: `cvglScene::present`, `cvglScreen::blitTo`, `cvglContext::drawAndPoll`, the
+  context's fullscreen methods (now per view in `cvglViews`), `cvglGUI::render` (now `buildFrame` and
+  `drawFrame`) and the GUI's multi-viewport block. `cursorToScreen` and `cameraToWindow` take a
+  required `region`. The legacy apps that called `drawAndPoll` already did not build.
+
 ## 2026-11-28 (g) — Recording the screen (`/anim/record`, Cmd+R)
 
 Spec: `docs/output-plan.md`, S3.

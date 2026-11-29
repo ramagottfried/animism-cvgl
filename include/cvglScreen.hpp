@@ -94,16 +94,6 @@ public:
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
   }
 
-  // The resolved texture into framebuffer 0's rect (x, y, w, h in GL pixels), scaled linearly.
-  void blitTo(glm::ivec4 rect)
-  {
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_resolve_fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glBlitFramebuffer(0, 0, m_width, m_height, rect.x, rect.y, rect.x + rect.z, rect.y + rect.w,
-                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  }
-
   // The resolved image into `pack_buffer` (a GL_PIXEL_PACK_BUFFER of at least 4 * width * height
   // bytes): bytes B, G, R, A, rows bottom up. Returns at once; the GPU does the copy, so the caller
   // fences it. Leaves pack buffer 0 and framebuffer 0 bound.

@@ -1,7 +1,7 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: **in discussion** (2026-11-28). S1 (the screen), S2 (fit per source) and S3 (recording)
-built; S4 not designed.
+Status: **built** (2026-11-29). S1 (the screen), S2 (fit per source), S3 (recording) and S4 (views)
+built. Open items: "S3 as built" (the first-recording drop) and "S4 as built" (not yet checked).
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -23,7 +23,8 @@ first camera. Both features hit that first, so it is fixed first.
   Open: one dropped frame at the start of the first recording after launch (deferred, see "S3 as
   built", "Open: the first-recording drop").
 
-- **S4. Views** (raised 2026-11-28; placed after S3 the same day, not designed). Several windows
+- **S4. Views** (raised 2026-11-28; agreed and specified 2026-11-29, see "S4" and "S4 spec"; built
+  2026-11-29, see "S4 as built"). Several windows
   showing the screen, each a region of it (the whole by default), on any monitor, windowed or
   fullscreen: an operator window with the GUI beside a projector window without it, or one screen
   spread over several monitors as one view per monitor, each showing its slice. The user's first
@@ -998,7 +999,7 @@ Next, when this is picked up:
    before the first frame (none known yet); a throwaway encode at boot (removes only the cold
    ~25 ms).
 
-## S4: views (agreed 2026-11-29, not built)
+## S4: views (agreed 2026-11-29; built, see "S4 as built")
 
 All eight proposals agreed 2026-11-29, with the use cases and the screen model: 7 revised, the
 others as refined in the chat (Agreed, below). Proposed
@@ -1679,3 +1680,44 @@ The first pass draws before it waits, so no view ever swaps a back buffer nothin
    Agreed as the alternative raised in chat. Not taken (the draft's recommendation): draw and swap
    each view on the tick, the pacing view first; with the GUI on the pacing view (the default), the
    GUI's draw then delays that swap.
+
+## S4 as built (2026-11-29)
+
+Built to the S4 spec, then the diff read against it. `lua_core` and `cvgl_tests` build;
+`cvgl_tests` passes, with `test_gl_views` running rather than skipped. Where the build went beyond
+or apart from the spec:
+
+- **`test_gl_views` opens the views before it makes the screen**: `open` makes view 0's window, and
+  with it the context the screen needs. The spec's Setup lists the two the other way round.
+- **A display link that cannot be remade** after the pacing window moves also falls back to the
+  swap's pacing for the rest of the run, as a first link that cannot be made does.
+- **`setupWindow`'s cap line** no longer names the monitor's work area: `capToWorkArea` returns only
+  the size.
+- `test_gl_feedback`'s cases keep their numbers, so 16 is followed by 18.
+- **The CHANGELOG's rate line differs from "Docs on landing"**, which said the loop ran at about
+  80 Hz on the built-in display. The 80.8 Hz in probe 2 is vsync on the BenQ, so the entry gives
+  the rates measured below instead.
+
+Measured at landing, `lua_core` in the user's terminal with two views, `operator` and `stage`
+(pacing). The loop's period came from a temporary print (removed), each row 600 loops:
+
+| Pacing display | p05 | p50 | p95 | Rate at p50 |
+|---|---|---|---|---|
+| BenQ PD2700U, 60.00 Hz | 15.99 ms | 16.67 ms | 17.32 ms | 59.99 Hz |
+| Built-in Retina, 120.00 Hz (3 rows) | 6.0-6.4 ms | 9.7-10.2 ms | 14.5-15.8 ms | 98.5-103.0 Hz |
+
+- **On the BenQ the loop holds the refresh**: p05-p95 within 0.7 ms of 16.67 ms.
+- **On the built-in display it does not hold 120 Hz.** The median period, about 10 ms, lies between
+  one refresh (8.3 ms) and two (16.7 ms), so some renders overrun a refresh and wait for the next,
+  as Raised 3 decides. Periods under one refresh (p05 about 6 ms) mean that the time from a tick
+  to the end of the swaps varies by a few ms there. Not looked into: probe 4 measured 60 Hz only,
+  and this matters only if a 120 Hz display paces for an audience.
+- The 600 loops spanning the drag between the two displays (p50 16.63 ms) are left out.
+- **The display link follows the window**: dragging `stage` from the BenQ to the built-in display
+  printed `[views] stage paced by Built-in Retina Display (display 1), 120.00 Hz`. So GLFW's window
+  positions and CG's display coordinates agree (assumed in the spec).
+- **Confirmed by hand** (assumed in the spec): Cmd+Q from `stage` quits; `stage`'s close button
+  does nothing; Cmd+F fullscreens the focused view.
+- **Not yet checked**: `mouseX()`/`mouseY()` over a view that is not focused (the spec's "To
+  confirm when built"); a view swapping in another Space; what a view that does not pace shows
+  (S4 Agreed, "Open"). The phone take was not made.

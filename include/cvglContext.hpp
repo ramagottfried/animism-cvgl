@@ -31,6 +31,10 @@ struct RenderContext
   float pictureAspect = 1; // the camera picture's aspect as placed in the screen
 };
 
+// A window size larger than the primary monitor's work area shrinks to fit it, keeping the aspect.
+// Unchanged when it fits or there is no monitor.
+glm::ivec2 capToWorkArea(glm::ivec2 size);
+
 class cvglContext
 {
 public:
@@ -71,12 +75,6 @@ public:
   inline void clear()
   {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-  }
-
-  inline void drawAndPoll()
-  {
-    glfwSwapBuffers(m_window);
-    glfwPollEvents();
   }
 
   // the glfw loop can only be on the main thread!
@@ -150,25 +148,12 @@ public:
     return m_window;
   }
 
-  // Cmd+F / Cmd+W. On macOS the window's own fullscreen, the green button's: it fills the monitor
-  // the window is on, keeps the display's resolution, and macOS restores the window on leaving it.
-  // Elsewhere GLFW's monitor fullscreen, each enter moving to the next monitor.
-  void enterFullScreen();
-  void exitFullScreen();
-
 private:
   GLFWwindow *m_window = nullptr;
-
 
   GLuint m_shaderProgram = 0;
   GLuint m_vertexShader = 0;
   GLuint m_fragmentShader = 0;
-
-#if !defined(__APPLE__)
-  std::vector<GLFWmonitor *> monitors;
-  int current_monitor_index = -1;
-  int win_xpos = 0, win_ypos = 0, win_w = 0, win_h = 0; // the window, to restore on leaving
-#endif
 
   bool m_should_close = false;
 

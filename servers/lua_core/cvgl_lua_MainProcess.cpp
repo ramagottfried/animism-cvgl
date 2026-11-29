@@ -86,6 +86,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   m_scene = std::make_unique<cvglScene>();
   if (!m_scene->init(m_shader_paths, m_screen_size))
     return false;
+  m_views->setSource(m_scene->screen().texture());
 
   m_recorder = std::make_unique<cvglRecorder>(
       cvglRecorder::Settings{appConfig.record_codec, appConfig.record_rate, m_screen_size,
@@ -157,7 +158,8 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
     std::cout << "[screen] 1280x720 (no camera)" << std::endl;
   }
 
-  if (!context.setupWindow(m_screen_size.x, m_screen_size.y))
+  m_views = std::make_unique<cvglViews>();
+  if (!m_views->open(context, m_screen_size, appConfig.screen_views))
     return false;
   if (first_camera >= 0)
     m_use_camera_id = first_camera;
@@ -467,7 +469,11 @@ void cvgl_lua_MainProcess::run()
 {
   while (!context.shouldClose() && !shutdownRequested())
   {
+    glfwPollEvents();
     draw();
+    m_views->drawAll(m_present_picture, [this] { m_gui.drawFrame(); });
+    m_views->waitForTick();
+    m_views->swapAll();
   }
 }
 
@@ -696,11 +702,9 @@ void cvgl_lua_MainProcess::draw()
     const bool stillWaiting = !m_new_frame.load() && !m_camera_providers.empty();
     if (stillWaiting)
     {
-      // The window shows black here, so the recording does too.
+      // The windows show black here, so the recording does too.
       m_recorder->update(nullptr, glfwGetTime());
-      context.bindDefaultFramebuffer();
-      context.clear();
-      context.drawAndPoll(); // Just clear, swap, and wait for VSync.
+      m_present_picture = false;
       return;
     }
     m_has_received_first_frame = true;
@@ -729,13 +733,6 @@ void cvgl_lua_MainProcess::draw()
 
   // From here on a frame is rendered every loop from the last good data, so the display stays
   // smooth when the camera stutters.
-
-  if (!context.isActive())
-  {
-    // Still need to poll events even if not drawing.
-    context.drawAndPoll();
-    return;
-  }
 
   // m_draw_black skips the scene only; the GUI below is always drawn.
   const bool scene_drawn = !m_draw_black && m_scene;
@@ -769,23 +766,23 @@ void cvgl_lua_MainProcess::draw()
   }
 
   m_recorder->update(scene_drawn ? &m_scene->screen() : nullptr, glfwGetTime());
+  m_present_picture = scene_drawn;
 
-  context.bindDefaultFramebuffer();
-  context.clear();
-  if (scene_drawn)
-    m_scene->present(context.framebufferSize());
-
+  // The GUI frame is built here and drawn by drawAll, on view 0.
   int window_w = 0, window_h = 0;
   glfwGetWindowSize(context.getWindow(), &window_w, &window_h);
   m_gui.setCameraToWindow(
       cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
-                     glm::vec2(m_screen_size), glm::vec2(window_w, window_h)));
+                     glm::vec2(m_screen_size), glm::vec2(window_w, window_h),
+                     m_views->views().front().region));
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
   m_gui.drawInspector(m_inspector_bundle.front());
-  m_gui.render();
+  m_gui.buildFrame();
 
-  context.drawAndPoll();
+  // The other views' contexts read the screen's texture: a change to a shared object reaches
+  // another context after a flush in the context that made it.
+  glFlush();
 }
 
 // Geometry a deselected processor made (or none yet: generation 0) is not drawn. Other CV
@@ -896,10 +893,13 @@ const AppShortcut kAppShortcuts[] = {
 
 void cvgl_lua_MainProcess::installInputCallbacks()
 {
-  glfwSetWindowUserPointer(context.getWindow(), this);
-  glfwSetKeyCallback(context.getWindow(), KeyCallback);
-  glfwSetMouseButtonCallback(context.getWindow(), MouseButtonCallback);
-  glfwSetCursorPosCallback(context.getWindow(), CursorPosCallback);
+  for (const auto &view : m_views->views())
+  {
+    glfwSetWindowUserPointer(view.window, this);
+    glfwSetKeyCallback(view.window, KeyCallback);
+    glfwSetMouseButtonCallback(view.window, MouseButtonCallback);
+    glfwSetCursorPosCallback(view.window, CursorPosCallback);
+  }
 
   // Seed the poll store: the cursor callback does not fire until the mouse
   // actually moves over the window, and until then mouseX()/mouseY() would
@@ -907,7 +907,7 @@ void cvgl_lua_MainProcess::installInputCallbacks()
   double px = 0.0, py = 0.0;
   glfwGetCursorPos(context.getWindow(), &px, &py);
   double nx = 0.0, ny = 0.0;
-  normalizedCursor(px, py, nx, ny);
+  normalizedCursor(context.getWindow(), px, py, nx, ny);
   Utility_FFI::setMousePosition(nx, ny);
 
   // Companion to the cue-nav list CueRunner prints: between them they are
@@ -932,7 +932,7 @@ void cvgl_lua_MainProcess::KeyCallback(GLFWwindow *window, int key, int scancode
   auto *app = static_cast<cvgl_lua_MainProcess *>(glfwGetWindowUserPointer(window));
   if (app)
   {
-    app->onKey(key, scancode, action, mods);
+    app->onKey(window, key, scancode, action, mods);
   }
 }
 
@@ -941,7 +941,7 @@ void cvgl_lua_MainProcess::MouseButtonCallback(GLFWwindow *window, int button, i
   auto *app = static_cast<cvgl_lua_MainProcess *>(glfwGetWindowUserPointer(window));
   if (app)
   {
-    app->onMouseButton(button, action, mods);
+    app->onMouseButton(window, button, action, mods);
   }
 }
 
@@ -954,18 +954,21 @@ void cvgl_lua_MainProcess::CursorPosCallback(GLFWwindow *window, double xpos, do
   // Store only -- no Lua call. This fires faster than the frame rate during a
   // drag, and cues read it when they tick (see Utility_FFI::setMousePosition).
   double nx = 0.0, ny = 0.0;
-  app->normalizedCursor(xpos, ypos, nx, ny);
+  app->normalizedCursor(window, xpos, ypos, nx, ny);
   Utility_FFI::setMousePosition(nx, ny);
 }
 
-void cvgl_lua_MainProcess::normalizedCursor(double px, double py, double &nx, double &ny)
+void cvgl_lua_MainProcess::normalizedCursor(GLFWwindow *window, double px, double py, double &nx,
+                                            double &ny)
 {
   int w = 0, h = 0;
-  glfwGetWindowSize(context.getWindow(), &w, &h);
+  glfwGetWindowSize(window, &w, &h);
+  const cvglViews::View *view = m_views->viewOf(window);
+  const glm::vec4 region = view ? view->region : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
   // Read per call rather than cached: fullscreen toggling (F/W below) resizes
   // the window, and a stale size would quietly skew every subsequent position.
   const glm::dvec2 n =
-      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size));
+      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size), region);
   nx = n.x;
   ny = n.y;
 }
@@ -984,7 +987,7 @@ bool cvgl_lua_MainProcess::isAppShortcut(int key, int mods) const
   return false;
 }
 
-bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
+bool cvgl_lua_MainProcess::handleAppShortcut(GLFWwindow *window, int key, int mods)
 {
   // The chord check lives in one place. Without this the bare letter would fire
   // the window action whenever it reached here by the other route -- a key
@@ -1001,10 +1004,10 @@ bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
     m_gui.m_show_inspector = !m_gui.m_show_inspector;
     return true;
   case GLFW_KEY_F:
-    context.enterFullScreen();
+    m_views->enterFullScreen(window);
     return true;
   case GLFW_KEY_W:
-    context.exitFullScreen();
+    m_views->exitFullScreen(window);
     return true;
   case GLFW_KEY_P:
     printSettings();
@@ -1018,7 +1021,7 @@ bool cvgl_lua_MainProcess::handleAppShortcut(int key, int mods)
   return false;
 }
 
-void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
+void cvgl_lua_MainProcess::onKey(GLFWwindow *window, int key, int scancode, int action, int mods)
 {  // Auto-repeat is not trigger data -- holding a key would otherwise flood the
   // cue with presses that no finger actually made.
   if (action == GLFW_REPEAT)
@@ -1035,27 +1038,27 @@ void cvgl_lua_MainProcess::onKey(int key, int scancode, int action, int mods)
     {
       if (m_show_runner && m_show_runner->processKeyPress(key, mods))
         return;
-      handleAppShortcut(key, mods);
+      handleAppShortcut(window, key, mods);
     }
     return;
   }
 
   // Everything else is the cue's, press and release alike -- unless the
   // inspector is being typed into, where the keystroke is an edit, not a cue.
-  if (m_show_runner && !m_gui.wantsKeyboard())
+  if (m_show_runner && !(m_views->isGui(window) && m_gui.wantsKeyboard()))
     m_show_runner->keyToLua(key, action, mods);
 }
 
-void cvgl_lua_MainProcess::onMouseButton(int button, int action, int mods)
+void cvgl_lua_MainProcess::onMouseButton(GLFWwindow *window, int button, int action, int mods)
 {
   // A click on an inspector widget is aimed at the GUI, not the show.
-  if (!m_show_runner || m_gui.wantsMouse())
+  if (!m_show_runner || (m_views->isGui(window) && m_gui.wantsMouse()))
     return;
 
   double px = 0.0, py = 0.0;
-  glfwGetCursorPos(context.getWindow(), &px, &py);
+  glfwGetCursorPos(window, &px, &py);
   double nx = 0.0, ny = 0.0;
-  normalizedCursor(px, py, nx, ny);
+  normalizedCursor(window, px, py, nx, ny);
 
   m_show_runner->mouseToLua(button, action, mods, nx, ny, nx * m_screen_size.x,
                             ny * m_screen_size.y);

@@ -1,15 +1,30 @@
 #pragma once
 #include "json.hpp"
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
 #include <unordered_map>
+
+// One window of the screen's output (docs/output-plan.md, S4): `name` is its title, `region` the
+// part of the screen it shows as [x, y, w, h] in screen 0-1 (top-left origin, Y down), `paces`
+// whether its display paces the loop.
+struct ViewConfig {
+    std::string name;
+    std::array<float, 4> region{0, 0, 1, 1};
+    bool paces = false;
+};
 
 // Shared Application Configuration Structure
 // Used by both the Core Library components (like GUI) and the Application layer (ConfigLoader)
 struct AppConfig {
     // The screen's size in pixels from "screen.size"; 0, 0 when the key is absent.
     int screen_width = 0, screen_height = 0;
+
+    // The views from "screen.views". Never empty, and exactly one paces: the default is one view
+    // of the whole screen, and the loader sets `paces` on the first when none does. Read only by
+    // cvglViews::open.
+    std::vector<ViewConfig> screen_views{{"cvgl", {0, 0, 1, 1}, true}};
 
     // The "record" section: the preset ("prores" or "h264") and the output rate in frames per
     // second (1-240). Read only by the recorder's constructor.

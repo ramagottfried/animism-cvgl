@@ -360,15 +360,6 @@ void cvglScene::warnOnce(const std::string &key, const std::string &message)
     std::cerr << "\033[1;33m[cvglScene] " << message << "\033[0m" << std::endl;
 }
 
-void cvglScene::present(glm::ivec2 window_pixels)
-{
-  if (window_pixels.x <= 0 || window_pixels.y <= 0)
-    return;
-  const glm::vec4 r = fitRect(glm::vec2(m_screen_size), glm::vec2(window_pixels));
-  m_screen->blitTo(glm::ivec4(glm::round(r)));
-  glViewport(0, 0, window_pixels.x, window_pixels.y);
-}
-
 GLuint cvglScene::getTexture(const std::string &name) const
 {
   if (name == "screen")

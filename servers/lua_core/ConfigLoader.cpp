@@ -8,34 +8,116 @@
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-// The screen section: {"size": [width, height]}, two positive integers. Prints a FATAL line
-// naming the value and returns false on anything else.
+// The screen section: {"size": [width, height], "views": [...]}, both optional. size is two
+// positive integers; views a non-empty array of {"name", "region", "paces"} (docs/output-plan.md,
+// S4). Prints a FATAL line naming the value and returns false on anything else.
 bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
     if (!screen.is_object()) {
         std::cerr << "FATAL: \"screen\" must be an object" << std::endl;
         return false;
     }
     for (const auto& [key, value] : screen.items()) {
-        if (key != "size") {
-            std::cerr << "FATAL: screen." << key << " is not a known key (only \"size\")"
-                      << std::endl;
+        if (key != "size" && key != "views") {
+            std::cerr << "FATAL: screen." << key
+                      << " is not a known key (only \"size\", \"views\")" << std::endl;
             return false;
         }
     }
-    if (!screen.contains("size")) return true;
+    if (screen.contains("size")) {
+        const json& size = screen["size"];
+        auto positiveInt = [](const json& v) {
+            return v.is_number_integer() && v.get<long long>() > 0 &&
+                   v.get<long long>() <= std::numeric_limits<int>::max();
+        };
+        if (!size.is_array() || size.size() != 2 || !positiveInt(size[0]) ||
+            !positiveInt(size[1])) {
+            std::cerr << "FATAL: screen.size must be [width, height], two positive integers; got "
+                      << size.dump() << std::endl;
+            return false;
+        }
+        out.screen_width = size[0].get<int>();
+        out.screen_height = size[1].get<int>();
+    }
+    if (!screen.contains("views")) return true;
 
-    const json& size = screen["size"];
-    auto positiveInt = [](const json& v) {
-        return v.is_number_integer() && v.get<long long>() > 0 &&
-               v.get<long long>() <= std::numeric_limits<int>::max();
-    };
-    if (!size.is_array() || size.size() != 2 || !positiveInt(size[0]) || !positiveInt(size[1])) {
-        std::cerr << "FATAL: screen.size must be [width, height], two positive integers; got "
-                  << size.dump() << std::endl;
+    const json& views = screen["views"];
+    if (!views.is_array() || views.empty()) {
+        std::cerr << "FATAL: screen.views must be a non-empty array of views; got "
+                  << views.dump() << std::endl;
         return false;
     }
-    out.screen_width = size[0].get<int>();
-    out.screen_height = size[1].get<int>();
+    std::vector<ViewConfig> parsed;
+    int paces = -1;
+    for (size_t i = 0; i < views.size(); ++i) {
+        const json& v = views[i];
+        const std::string at = "screen.views[" + std::to_string(i) + "]";
+        if (!v.is_object()) {
+            std::cerr << "FATAL: " << at << " must be an object; got " << v.dump() << std::endl;
+            return false;
+        }
+        for (const auto& [key, value] : v.items()) {
+            if (key != "name" && key != "region" && key != "paces") {
+                std::cerr << "FATAL: " << at << "." << key
+                          << " is not a known key (\"name\", \"region\", \"paces\")" << std::endl;
+                return false;
+            }
+        }
+        ViewConfig view;
+        if (!v.contains("name") || !v["name"].is_string() || v["name"].get<std::string>().empty()) {
+            std::cerr << "FATAL: " << at << ".name is required and must be a non-empty string"
+                      << std::endl;
+            return false;
+        }
+        view.name = v["name"].get<std::string>();
+        for (const ViewConfig& other : parsed) {
+            if (other.name == view.name) {
+                std::cerr << "FATAL: " << at << ".name \"" << view.name
+                          << "\" is used by an earlier view; names must be unique" << std::endl;
+                return false;
+            }
+        }
+        if (v.contains("region")) {
+            const json& r = v["region"];
+            bool good = r.is_array() && r.size() == 4;
+            for (size_t k = 0; good && k < 4; ++k) good = r[k].is_number();
+            if (good) {
+                const double x = r[0].get<double>(), y = r[1].get<double>();
+                const double w = r[2].get<double>(), h = r[3].get<double>();
+                constexpr double slack = 1e-6;
+                good = w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= 1 + slack &&
+                       y + h <= 1 + slack;
+                if (good)
+                    view.region = {float(x), float(y), float(w), float(h)};
+            }
+            if (!good) {
+                std::cerr << "FATAL: " << at << " (\"" << view.name
+                          << "\").region must be [x, y, w, h] in screen 0-1, w and h above 0, "
+                             "inside the screen; got "
+                          << r.dump() << std::endl;
+                return false;
+            }
+        }
+        if (v.contains("paces")) {
+            if (!v["paces"].is_boolean()) {
+                std::cerr << "FATAL: " << at << " (\"" << view.name
+                          << "\").paces must be true or false; got " << v["paces"].dump()
+                          << std::endl;
+                return false;
+            }
+            view.paces = v["paces"].get<bool>();
+            if (view.paces) {
+                if (paces >= 0) {
+                    std::cerr << "FATAL: at most one view paces; both \"" << parsed[paces].name
+                              << "\" and \"" << view.name << "\" do" << std::endl;
+                    return false;
+                }
+                paces = int(parsed.size());
+            }
+        }
+        parsed.push_back(std::move(view));
+    }
+    if (paces < 0) parsed.front().paces = true;
+    out.screen_views = std::move(parsed);
     return true;
 }
 

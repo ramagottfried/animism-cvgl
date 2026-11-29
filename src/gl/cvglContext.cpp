@@ -2,12 +2,6 @@
 #include "cvglContext.hpp"
 #include "ScreenFit.hpp"
 
-#if defined(__APPLE__)
-#define GLFW_EXPOSE_NATIVE_COCOA
-#include <GLFW/glfw3native.h>
-#include <objc/message.h>
-#endif
-
 using namespace std;
 
 cvglContext::cvglContext()
@@ -32,6 +26,19 @@ cvglContext::~cvglContext()
 }
 
 
+
+glm::ivec2 capToWorkArea(glm::ivec2 size)
+{
+    int wx = 0, wy = 0, ww = 0, wh = 0;
+    if (GLFWmonitor *primary = glfwGetPrimaryMonitor())
+        glfwGetMonitorWorkarea(primary, &wx, &wy, &ww, &wh);
+    if (ww > 0 && wh > 0 && (size.x > ww || size.y > wh))
+    {
+        glm::vec4 r = fitRect(glm::vec2(size), glm::vec2(ww, wh));
+        return glm::ivec2(std::max(1, (int)std::floor(r.z)), std::max(1, (int)std::floor(r.w)));
+    }
+    return size;
+}
 
 void context_error_callback(int error, const char* description)
 {
@@ -82,18 +89,13 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
 #endif
 
 
-    // A size larger than the primary monitor's work area shrinks to fit it, keeping the aspect.
     {
-        int wx = 0, wy = 0, ww = 0, wh = 0;
-        if (GLFWmonitor *primary = glfwGetPrimaryMonitor())
-            glfwGetMonitorWorkarea(primary, &wx, &wy, &ww, &wh);
-        if (ww > 0 && wh > 0 && (width > ww || height > wh))
+        const glm::ivec2 capped = capToWorkArea(glm::ivec2(width, height));
+        if (capped.x != width || capped.y != height)
         {
-            glm::vec4 r = fitRect(glm::vec2(width, height), glm::vec2(ww, wh));
-            width = std::max(1, (int)std::floor(r.z));
-            height = std::max(1, (int)std::floor(r.w));
-            cout << "[screen] window capped to " << width << "x" << height
-                 << " (monitor work area " << ww << "x" << wh << ")" << endl;
+            width = capped.x;
+            height = capped.y;
+            cout << "[screen] window capped to " << width << "x" << height << endl;
         }
     }
 
@@ -139,82 +141,6 @@ bool cvglContext::setupWindow(int width, int height, std::string name, bool visi
 
     glfwSetErrorCallback(context_error_callback);
     
-    glfwSwapInterval(1);
-    
     cout << "initializing gl with size " << width << " " << height << " " << m_window << endl;
     return true;
 }
-
-#if defined(__APPLE__)
-namespace
-{
-// NSWindowStyleMaskFullScreen: set while the window is in (or entering) its own fullscreen.
-constexpr unsigned long kStyleMaskFullScreen = 1UL << 14;
-
-bool inNativeFullScreen(GLFWwindow *window)
-{
-    id ns = glfwGetCocoaWindow(window);
-    const unsigned long mask =
-        ((unsigned long (*)(id, SEL))objc_msgSend)(ns, sel_registerName("styleMask"));
-    return (mask & kStyleMaskFullScreen) != 0;
-}
-
-void toggleNativeFullScreen(GLFWwindow *window)
-{
-    id ns = glfwGetCocoaWindow(window);
-    ((void (*)(id, SEL, id))objc_msgSend)(ns, sel_registerName("toggleFullScreen:"), nullptr);
-}
-} // namespace
-
-void cvglContext::enterFullScreen()
-{
-    if (!inNativeFullScreen(m_window))
-        toggleNativeFullScreen(m_window);
-}
-
-void cvglContext::exitFullScreen()
-{
-    if (inNativeFullScreen(m_window))
-        toggleNativeFullScreen(m_window);
-}
-
-#else
-
-void cvglContext::enterFullScreen()
-{
-    GLFWmonitor *current_monitor = glfwGetWindowMonitor(m_window);
-    if (current_monitor == NULL)
-    {
-        int count = 0;
-        GLFWmonitor **all = glfwGetMonitors(&count);
-        monitors.assign(all, all + count);
-        glfwGetWindowPos(m_window, &win_xpos, &win_ypos);
-        glfwGetWindowSize(m_window, &win_w, &win_h);
-    }
-    else
-    {
-        for (int i = 0; i < (int)monitors.size(); i++)
-            if (current_monitor == monitors[i])
-            {
-                current_monitor_index = i;
-                break;
-            }
-    }
-    if (monitors.empty())
-        return;
-    current_monitor_index = (current_monitor_index + 1) % (int)monitors.size();
-    const GLFWvidmode *mode = glfwGetVideoMode(monitors[current_monitor_index]);
-    glfwSetWindowMonitor(m_window, monitors[current_monitor_index], 0, 0, mode->width,
-                         mode->height, mode->refreshRate);
-}
-
-void cvglContext::exitFullScreen()
-{
-    if (glfwGetWindowMonitor(m_window) != NULL)
-    {
-        glfwSetWindowMonitor(m_window, NULL, win_xpos, win_ypos, win_w, win_h, 0);
-        current_monitor_index = -1;
-    }
-}
-
-#endif

@@ -89,10 +89,6 @@ public:
     return m_analysed;
   }
 
-  // The last render's screen, fitted whole and centred into the window's framebuffer (the caller
-  // has bound and cleared it, and passes its size in pixels). Nothing when either size is 0.
-  void present(glm::ivec2 window_pixels);
-
   // The screen itself, for the recorder to read back. Only after init.
   cvglScreen &screen()
   {

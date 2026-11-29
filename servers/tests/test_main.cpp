@@ -34,6 +34,7 @@ using json = nlohmann::json;
 #include "cvglHelperFunctions.hpp"
 #include "cvglRecorder.hpp"
 #include "cvglScene.hpp"
+#include "cvglViews.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -1458,7 +1459,170 @@ static bool test_screen_config()
     check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
   }
 
+  // screen.views
+  {
+    AppConfig c;
+    check(c.screen_views.size() == 1 && c.screen_views[0].name == "cvgl" &&
+              c.screen_views[0].paces && c.screen_views[0].region[2] == 1.0f,
+          "default: one view, cvgl, whole, pacing");
+    check(load("{}", c) && c.screen_views.size() == 1 && c.screen_views[0].name == "cvgl" &&
+              c.screen_views[0].paces,
+          "no views: cvgl, whole, pacing");
+  }
+  {
+    AppConfig c;
+    check(load(R"({"views": [{"name": "a"}]})", c) && c.screen_views.size() == 1 &&
+              c.screen_views[0].name == "a" && c.screen_views[0].paces &&
+              c.screen_views[0].region[2] == 1.0f && c.screen_views[0].region[3] == 1.0f,
+          "one view: whole screen, paces");
+  }
+  {
+    AppConfig c;
+    check(load(R"({"size": [3840, 1080], "views": [{"name": "operator"},
+                {"name": "left", "region": [0, 0, 0.5, 1], "paces": true},
+                {"name": "right", "region": [0.5, 0, 0.5, 1]}]})",
+               c) &&
+              c.screen_width == 3840 && c.screen_views.size() == 3 && !c.screen_views[0].paces &&
+              c.screen_views[1].paces && !c.screen_views[2].paces &&
+              c.screen_views[2].region[0] == 0.5f && c.screen_views[2].name == "right",
+          "three views, the second pacing");
+  }
+  {
+    AppConfig c;
+    check(load(R"({"views": [{"name": "a"}, {"name": "b"}]})", c) && c.screen_views[0].paces &&
+              !c.screen_views[1].paces,
+          "no paces: the first paces");
+  }
+  {
+    AppConfig c;
+    check(load(R"({"views": [{"name": "a", "region": [0.6667, 0, 0.3333, 1]}]})", c),
+          "thirds written to four places pass");
+  }
+  for (const char *bad :
+       {R"({"views": []})", R"({"views": [{}]})", R"({"views": [{"name": ""}]})",
+        R"({"views": [{"name": "a"}, {"name": "a"}]})", R"({"views": [{"name": "a", "x": 1}]})",
+        R"({"views": [{"name": "a", "region": [0, 0, 1]}]})",
+        R"({"views": [{"name": "a", "region": [0, 0, 0, 1]}]})",
+        R"({"views": [{"name": "a", "region": [-0.1, 0, 0.5, 1]}]})",
+        R"({"views": [{"name": "a", "region": [0.5, 0, 0.51, 1]}]})",
+        R"({"views": [{"name": "a", "paces": true}, {"name": "b", "paces": true}]})",
+        R"({"views": [{"name": "a", "paces": 1}]})", R"({"views": {"name": "a"}})",
+        R"({"windows": []})"})
+  {
+    AppConfig c;
+    check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
+  }
+
   std::cout << (ok ? "OK: screen config." : "screen config FAILED.") << std::endl;
+  return ok;
+}
+
+static bool test_gl_views()
+{
+  std::cout << "\n--- Testing GL views ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const std::string &what)
+  {
+    std::cout << (c ? "  PASS " : "  FAIL ") << what << std::endl;
+    if (!c)
+      ok = false;
+  };
+
+  cvglContext ctx;
+  cvglViews views;
+  const std::vector<ViewConfig> config{{"a", {0, 0, 0.5f, 1}, true}, {"b", {0.5f, 0, 0.5f, 1}, false}};
+  if (!views.open(ctx, {64, 32}, config, false))
+  {
+    std::cout << "SKIP test_gl_views: no window/GL context available" << std::endl;
+    return true;
+  }
+
+  {
+    // Left half red, right half blue (GL's scissor, bottom-left origin).
+    cvglScreen screen(64, 32);
+    auto fill = [&](float r, float g, float b, int x, int w)
+    {
+      screen.bind();
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(x, 0, w, 32);
+      glClearColor(r, g, b, 1.f);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glDisable(GL_SCISSOR_TEST);
+    };
+    fill(1, 0, 0, 0, 32);
+    fill(0, 0, 1, 32, 32);
+    screen.resolve();
+    views.setSource(screen.texture());
+
+    struct Px
+    {
+      float v[4];
+    };
+    auto readAt = [&](size_t i, float fx)
+    {
+      Px p{{-1, -1, -1, -1}};
+      glfwMakeContextCurrent(views.views()[i].window);
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      int w = 0, h = 0;
+      glfwGetFramebufferSize(views.views()[i].window, &w, &h);
+      glReadPixels(int(fx * w), h / 2, 1, 1, GL_RGBA, GL_FLOAT, p.v);
+      return p;
+    };
+    auto isRgba = [](const Px &p, float r, float g, float b, float a)
+    {
+      return std::abs(p.v[0] - r) < 0.02f && std::abs(p.v[1] - g) < 0.02f &&
+             std::abs(p.v[2] - b) < 0.02f && std::abs(p.v[3] - a) < 0.02f;
+    };
+
+    int guiCalls = 0;
+    const std::function<void()> gui = [&] { ++guiCalls; };
+    views.drawView(0, true, gui);
+    check(isRgba(readAt(0, 0.5f), 1, 0, 0, 1) && guiCalls == 1,
+          "view 0 shows the left half (red) and calls the GUI once");
+    views.drawView(1, true, gui);
+    check(isRgba(readAt(1, 0.5f), 0, 0, 1, 1) && guiCalls == 1,
+          "view 1 shows the right half (blue) and does not call the GUI");
+
+    // View b twice as wide: bars either side, blue in the middle (S2's old case 17).
+    {
+      GLFWwindow *wb = views.views()[1].window;
+      int w = 0, h = 0;
+      glfwGetWindowSize(wb, &w, &h);
+      glfwSetWindowSize(wb, 2 * w, h);
+      glfwPollEvents();
+      views.drawView(1, true, nullptr);
+      const Px bar_l = readAt(1, 0.1f), mid = readAt(1, 0.5f), bar_r = readAt(1, 0.9f);
+      check(isRgba(bar_l, 0, 0, 0, 0) && isRgba(bar_r, 0, 0, 0, 0) && isRgba(mid, 0, 0, 1, 1),
+            "view b twice as wide: bars either side, blue in the middle");
+      glfwSetWindowSize(wb, w, h);
+      glfwPollEvents();
+    }
+
+    // Another context sees a change made in view 0's, after a flush.
+    {
+      glfwMakeContextCurrent(views.views()[0].window);
+      screen.bind();
+      glClearColor(0, 1, 0, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      screen.resolve();
+      glFlush();
+      views.drawView(1, true, nullptr);
+      check(isRgba(readAt(1, 0.5f), 0, 1, 0, 1), "a change in view 0's context shows in view 1");
+    }
+
+    views.drawView(0, false, nullptr);
+    check(isRgba(readAt(0, 0.5f), 0, 0, 0, 0), "no picture: transparent black");
+
+    check(views.viewOf(views.views()[1].window) &&
+              views.viewOf(views.views()[1].window)->name == "b" &&
+              views.viewOf(nullptr) == nullptr,
+          "viewOf finds b by its window, and nothing for no window");
+    check(views.isGui(views.views()[0].window) && !views.isGui(views.views()[1].window),
+          "isGui: view 0's window only");
+    glfwMakeContextCurrent(views.views()[0].window);
+  }
+
+  std::cout << (ok ? "OK: GL views." : "GL views FAILED.") << std::endl;
   return ok;
 }
 
@@ -1821,33 +1985,62 @@ static bool test_screen_fit()
   check(rectIs(fitRect({0, 100}, {100, 100}), 0, 0, 0, 0), "zero screen: empty");
   check(rectIs(fitRect({100, 100}, {0, 100}), 0, 0, 0, 0), "zero area: empty");
 
-  glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080});
+  const glm::vec4 whole(0, 0, 1, 1);
+  glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080}, whole);
   check(close(c.x, 0.5) && close(c.y, 0.5), "cursor at the centre: 0.5, 0.5");
-  c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080});
+  c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080}, whole);
   check(close(c.x, 0) && close(c.y, 0), "cursor at the top-left corner, same aspect: 0, 0");
-  c = cursorToScreen({1280, 720}, {1280, 720}, {1920, 1080});
+  c = cursorToScreen({1280, 720}, {1280, 720}, {1920, 1080}, whole);
   check(close(c.x, 1) && close(c.y, 1), "cursor at the bottom-right corner, same aspect: 1, 1");
-  c = cursorToScreen({10, 50}, {300, 100}, {100, 100});
+  c = cursorToScreen({10, 50}, {300, 100}, {100, 100}, whole);
   check(c.x < 0 && close(c.y, 0.5), "cursor in a side bar: x below 0");
-  c = cursorToScreen({10, 10}, {0, 0}, {100, 100});
+  c = cursorToScreen({10, 10}, {0, 0}, {100, 100}, whole);
   check(close(c.x, 0) && close(c.y, 0), "no rect: 0, 0");
 
   const glm::vec2 screen(1280, 720), window(640, 360);
   auto map = [&](const glm::mat3 &m, float x, float y)
   { return glm::vec2(m * glm::vec3(x, y, 1.0f)); };
-  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window);
+  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window, whole);
   glm::vec2 a = map(m, 0, 0), b = map(m, 1, 1);
   check(close(a.x, 0) && close(a.y, 0) && close(b.x, 640) && close(b.y, 360),
         "identity transform: camera corners onto window corners");
-  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window);
+  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window, whole);
   a = map(m, 0, 0.5f);
   check(close(a.x, 160) && close(a.y, 180),
         "half-width transform: camera x 0 at a quarter of the width");
 
+  // Regions: a view's part of the screen.
+  {
+    const glm::vec4 right(0.5f, 0, 0.5f, 1), middle(0, 0.25f, 1, 0.5f);
+    const glm::ivec4 rp = regionPixels(right, {3840, 1080});
+    check(rp == glm::ivec4(1920, 0, 1920, 1080), "regionPixels: right half of 3840x1080");
+    check(regionPixels(middle, {1920, 1080}) == glm::ivec4(0, 270, 1920, 540),
+          "regionPixels: the middle band of 1920x1080 (GL origin)");
+    const glm::ivec4 t0 = regionPixels({0, 0, 1.0f / 3, 1}, {1000, 10});
+    const glm::ivec4 t1 = regionPixels({1.0f / 3, 0, 1.0f / 3, 1}, {1000, 10});
+    check(t0.x + t0.z == 333 && t1.x == 333, "regionPixels: thirds meet at one pixel");
+    check(rectIs(regionInWindow(right, {3840, 1080}, {1920, 1200}), 0, 60, 1920, 1080),
+          "regionInWindow: bars above and below");
+
+    c = cursorToScreen({960, 540}, {1920, 1080}, {3840, 1080}, right);
+    check(close(c.x, 0.75) && close(c.y, 0.5), "cursor at the centre of the right view: 0.75, 0.5");
+    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right);
+    check(close(c.x, 0.5) && close(c.y, 0), "cursor at the right view's top-left: 0.5, 0");
+    c = cursorToScreen({960, 60}, {1920, 1200}, {3840, 1080}, right);
+    check(close(c.x, 0.75) && close(c.y, 0), "cursor in a bar-letterboxed right view: 0.75, 0");
+
+    auto at = [&](const glm::mat3 &mm, float x, float y)
+    { return glm::vec2(mm * glm::vec3(x, y, 1.0f)); };
+    const glm::mat3 mr = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right);
+    glm::vec2 q = at(mr, 0.75f, 0.5f);
+    check(close(q.x, 960) && close(q.y, 540), "cameraToWindow, right view: (0.75, 0.5) at the centre");
+    q = at(mr, 0.5f, 0.5f);
+    check(close(q.x, 0) && close(q.y, 540), "cameraToWindow, right view: (0.5, 0.5) at the left edge");
+  }
+
   // place(): an image's placement in an area of the screen.
   {
     const glm::vec2 sq(128, 128);
-    const glm::vec4 whole(0, 0, 1, 1);
     auto isIdentity = [&](const Placement &p)
     {
       return p.placed && close(p.transform[0][0], 1) && close(p.transform[1][1], 1) &&
@@ -6262,38 +6455,6 @@ static bool test_gl_chain()
            std::to_string(wanted.size()) + " cameras");
   }
 
-  // 17. present: the whole screen, fitted and centred in a wider window, with bars either side.
-  begin();
-  {
-    scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
-    scene->uploadAllStatic();
-    enable(obj::Frame, true);
-    text("/gl/frame/to", "screen");
-    draw();
-    glfwSetWindowSize(ctx.getWindow(), 2 * W, H);
-    glfwPollEvents();
-    ctx.bindDefaultFramebuffer();
-    ctx.clearColor(0, 0, 0, 0);
-    ctx.clear();
-    const glm::ivec2 fb = ctx.framebufferSize();
-    scene->present(fb);
-    auto readWindow = [&](float fx)
-    {
-      Px p{{-1, -1, -1, -1}};
-      glBindFramebuffer(GL_FRAMEBUFFER, 0);
-      glReadPixels(int(fx * fb.x), fb.y / 2, 1, 1, GL_RGBA, GL_FLOAT, p.v);
-      return p;
-    };
-    Px bar_l = readWindow(0.1f), mid = readWindow(0.5f), bar_r = readWindow(0.9f);
-    report("17 present: bars either side of the fitted screen",
-           close(bar_l[3], 0.0f) && close(bar_r[3], 0.0f) && isRgb(mid, 1, 1, 1) &&
-               close(mid[3], 1.0f),
-           "x 0.1 " + str(bar_l) + "; x 0.5 " + str(mid) + "; x 0.9 " + str(bar_r) + " (window " +
-               std::to_string(fb.x) + "x" + std::to_string(fb.y) + ")");
-    glfwSetWindowSize(ctx.getWindow(), W, H);
-    glfwPollEvents();
-  }
-
   // 18. mix, a dissolve: the frame into ta, the contour into tb.
   begin();
   {
@@ -6772,6 +6933,7 @@ int main()
   all_tests_passed &= test_osc_namespace_gl(); // /gl/ roots, operation names (hidden window)
   all_tests_passed &= test_gl_ops();     // shader folders: resolution, missing built-ins (hidden window)
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
+  all_tests_passed &= test_gl_views();   // the views' windows and their regions (hidden windows)
   all_tests_passed &= test_gl_record();  // screen recording through ffmpeg (hidden window)
 
   // We can add a placeholder for the DeckLink test for when you have the

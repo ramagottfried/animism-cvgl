@@ -158,6 +158,8 @@ target_link_libraries(libcvgl PUBLIC
 
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     target_link_libraries(libcvgl PRIVATE ${FoundationLib} objc) # objc: the window's own fullscreen
+    # cvglViews: the display link that paces the loop, and the display under a window.
+    target_link_libraries(libcvgl PRIVATE "-framework CoreVideo" "-framework CoreGraphics")
 endif()
 
 # --- Handle Conditional Blackmagic SDK Dependency ---

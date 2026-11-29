@@ -538,8 +538,8 @@ Keyboard/mouse specifics (detail in `ARCHITECTURE.md` §7d and §8a): keys claim
 by `lua-lib/keyboard/keyboard_map.lua`, and the window's `Cmd` chords, are **eaten** and never reach
 a cue — both claimed sets are printed once at boot, so check that output before wondering why a
 binding never fires. Cursor *position* is not an event: it is polled via the `mouseX()`/`mouseY()`
-globals (normalized 0-1 over the **screen** the piece renders, not the window; past 0-1 over the
-black bars) from whatever tick you like, while only clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
+globals (normalized 0-1 over the **screen** the piece renders, not the window, through the view's
+region; past 0-1 over the black bars) from whatever tick you like, while only clicks dispatch as `"mouse"`. On a `"timer"` tick `event` is empty, so read position from the poll
 there, not from `/mouse/*`.
 
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequence.lua` / `Tracker.lua` for

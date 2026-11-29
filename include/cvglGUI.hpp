@@ -31,7 +31,11 @@ public:
 
     // Frame Loop
     void beginFrame();
-    void render();
+    // buildFrame ends the ImGui frame (and mirrors it); drawFrame sends the result to the bound
+    // framebuffer, nothing before the first buildFrame. Draw data stays valid until the next
+    // beginFrame.
+    void buildFrame();
+    void drawFrame();
 
     // True while the inspector owns the input -- typing a value into a drag
     // field, or clicking a widget. Input handling checks these before handing a

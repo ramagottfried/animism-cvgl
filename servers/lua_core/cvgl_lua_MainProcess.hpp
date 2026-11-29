@@ -27,6 +27,7 @@
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"
 #include "cvglUDPServer.hpp"
+#include "cvglViews.hpp"
 
 // Forward-declare some classes to keep the header clean
 class cvglCameraBase;
@@ -66,10 +67,10 @@ private:
   void uploadCameraTextures(); // the display frame and the wanted cameras' frames, into the scene
 
   // --- Input Handling (Event-driven) ---
-  void onKey(int key, int scancode, int action, int mods);
+  void onKey(GLFWwindow *window, int key, int scancode, int action, int mods);
   static void KeyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
-  void onMouseButton(int button, int action, int mods);
+  void onMouseButton(GLFWwindow *window, int button, int action, int mods);
   static void MouseButtonCallback(GLFWwindow *window, int button, int action, int mods);
 
   // Cursor position is stored, not dispatched -- see Utility_FFI::setMousePosition.
@@ -78,11 +79,11 @@ private:
   // Window-level shortcuts (fullscreen, quit, capture, inspector). Claimed the
   // same way keyboard_map.lua's keys are, so they never reach a cue either.
   bool isAppShortcut(int key, int mods) const;
-  bool handleAppShortcut(int key, int mods);
+  bool handleAppShortcut(GLFWwindow *window, int key, int mods);
 
-  // A cursor in window points -> 0-1 over the screen (past 0-1 in the bars), Y down, as both the
-  // poll store and the click event report it.
-  void normalizedCursor(double px, double py, double &nx, double &ny);
+  // A cursor in `window`'s points -> 0-1 over the screen through that view's region (past the
+  // region's edge over its bars), Y down, as both the poll store and the click event report it.
+  void normalizedCursor(GLFWwindow *window, double px, double py, double &nx, double &ny);
 
   // Registers key/mouse callbacks on the window. Called from whichever branch of
   // init() ends up creating it.
@@ -158,6 +159,10 @@ private:
   std::unique_ptr<cvglScene> m_scene;
   // After m_scene (and context): destroyed first, while the GL context lives.
   std::unique_ptr<cvglRecorder> m_recorder;
+  // After m_recorder: destroyed before it, the scene and `context`.
+  std::unique_ptr<cvglViews> m_views;
+  // Read only by run(): whether this pass's draw() rendered a screen for the views to show.
+  bool m_present_picture = false;
 
   // Each camera's newest frame, kept while a layer or fill names camera_<n> (m_camera_wanted,
   // published by the GL thread). Sized to m_camera_providers before the first camera starts and

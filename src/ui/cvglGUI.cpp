@@ -193,7 +193,7 @@ void cvglGUI::mirrorQueuedMouse()
     }
 }
 
-void cvglGUI::render()
+void cvglGUI::buildFrame()
 {
     if (!m_initialized) return;
 
@@ -229,17 +229,13 @@ void cvglGUI::render()
             }
         }
     }
+}
 
-    ImGui_ImplOpenGL3_RenderDrawData(draw_data);
-    
-    // Update and Render additional Platform Windows (if Viewports enabled, currently commented out in Init)
-    if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
-    {
-        GLFWwindow* backup_current_context = glfwGetCurrentContext();
-        ImGui::UpdatePlatformWindows();
-        ImGui::RenderPlatformWindowsDefault();
-        glfwMakeContextCurrent(backup_current_context);
-    }
+void cvglGUI::drawFrame()
+{
+    if (!m_initialized) return;
+    if (ImDrawData* draw_data = ImGui::GetDrawData())
+        ImGui_ImplOpenGL3_RenderDrawData(draw_data);
 }
 
 // Window-move request set by keepInspectorOnScreen(), applied by placeInspectorWindow() next frame.

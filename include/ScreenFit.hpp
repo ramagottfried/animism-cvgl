@@ -20,31 +20,67 @@ inline glm::vec4 fitRect(glm::vec2 screen, glm::vec2 area)
   return glm::vec4((area.x - w) * 0.5f, (area.y - h) * 0.5f, w, h);
 }
 
-// A cursor in window points (top-left origin, as GLFW gives it) -> the screen's 0-1, top-left
-// origin, Y down, through fitRect(screen, window). Not clamped: in a bar the value passes 0 or 1.
-// (0, 0) when the screen has no rect in the window.
-inline glm::dvec2 cursorToScreen(glm::dvec2 cursor, glm::dvec2 window, glm::dvec2 screen)
+// The pixels of `region` in a screen of `screen` pixels, GL's bottom-left origin. `region` is (x, y,
+// w, h) in screen 0-1, top-left origin, Y down. Each edge is rounded on its own, as place's scissor
+// does, so two regions that meet at the same value meet at the same pixel.
+inline glm::ivec4 regionPixels(glm::vec4 region, glm::ivec2 screen)
 {
-  const glm::vec4 r = fitRect(glm::vec2(screen), glm::vec2(window));
+  const double W = screen.x, H = screen.y;
+  const int x0 = int(std::lround(double(region.x) * W));
+  const int x1 = int(std::lround((double(region.x) + double(region.z)) * W));
+  const int y0 = int(std::lround((1.0 - double(region.y) - double(region.w)) * H));
+  const int y1 = int(std::lround((1.0 - double(region.y)) * H));
+  return glm::ivec4(x0, y0, x1 - x0, y1 - y0);
+}
+
+// Where a view's picture sits in a window measured in `window`'s units (points or pixels): the
+// region's pixels fitted whole and centred, bars either side.
+inline glm::vec4 regionInWindow(glm::vec4 region, glm::ivec2 screen, glm::vec2 window)
+{
+  const glm::ivec4 p = regionPixels(region, screen);
+  return fitRect(glm::vec2(float(p.z), float(p.w)), window);
+}
+
+// A cursor in window points (top-left origin, as GLFW gives it) -> the screen's 0-1, top-left
+// origin, Y down, through the view's region fitted in the window. Not clamped: past the region's
+// edge the value is in the neighbouring region's coordinates. (0, 0) when the region has no rect
+// in the window.
+inline glm::dvec2 cursorToScreen(glm::dvec2 cursor, glm::dvec2 window, glm::dvec2 screen,
+                                 glm::vec4 region)
+{
+  const glm::ivec2 S(screen);
+  const glm::ivec4 p = regionPixels(region, S);
+  const glm::vec4 r = regionInWindow(region, S, glm::vec2(window));
   if (r.z <= 0.0f || r.w <= 0.0f)
     return glm::dvec2(0.0);
-  return glm::dvec2((cursor.x - r.x) / r.z, (cursor.y - r.y) / r.w);
+  const glm::dvec2 local((cursor.x - r.x) / r.z, (cursor.y - r.y) / r.w);
+  return glm::dvec2((p.x + local.x * p.z) / screen.x,
+                    (screen.y - p.y - p.w + local.y * p.w) / screen.y);
 }
 
 // Camera texcoords (top-left origin, Y down) -> window points, through `transform`'s 2D affine
-// part as the scene's screen-to-camera map reads it, then the screen's rect in the window.
+// part as the scene's screen-to-camera map reads it, then the view's region in the window.
 // p = (2c.x - 1, 1 - 2c.y), q = L p + t, s = ((q.x + 1) / 2, (1 - q.y) / 2), window = rect.xy +
-// s * rect.zw.
-inline glm::mat3 cameraToWindow(const glm::mat4 &transform, glm::vec2 screen, glm::vec2 window)
+// (s * screen - topLeft) * (rect.zw / region pixels.zw), where topLeft is the region's top-left
+// corner in screen pixels.
+inline glm::mat3 cameraToWindow(const glm::mat4 &transform, glm::vec2 screen, glm::vec2 window,
+                                glm::vec4 region)
 {
   const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
   const glm::vec2 t(transform[3][0], transform[3][1]);
-  const glm::vec4 r = fitRect(screen, window);
+  const glm::ivec2 S(screen);
+  const glm::ivec4 p = regionPixels(region, S);
+  const glm::vec4 r = regionInWindow(region, S, window);
   const glm::mat3 P(2, 0, 0, 0, -2, 0, -1, 1, 1);
   const glm::mat3 A(L[0][0], L[0][1], 0, L[1][0], L[1][1], 0, t.x, t.y, 1);
-  const glm::mat3 S(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
-  const glm::mat3 R(r.z, 0, 0, 0, r.w, 0, r.x, r.y, 1);
-  return R * S * A * P;
+  const glm::mat3 Sm(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
+  const glm::vec2 topLeft(float(p.x), screen.y - float(p.y) - float(p.w));
+  const glm::vec2 k = p.z > 0 && p.w > 0 ? glm::vec2(r.z / float(p.z), r.w / float(p.w))
+                                         : glm::vec2(0.0f);
+  // window = r.xy + (screen * s - topLeft) * k
+  const glm::mat3 R(screen.x * k.x, 0, 0, 0, screen.y * k.y, 0, r.x - topLeft.x * k.x,
+                    r.y - topLeft.y * k.y, 1);
+  return R * Sm * A * P;
 }
 
 // How an image sits in the screen. Fit shows the whole picture inside its area (bars); Fill covers
