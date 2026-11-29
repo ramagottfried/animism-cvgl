@@ -15,6 +15,7 @@ using json = nlohmann::json;
 // Include the headers for the classes we want to test
 #include "cvglCVCamera.hpp"
 #include "cvglVideoPlayer.hpp"
+#include "cvglCameraBase.hpp"
 
 // Include the Lua and FFI components
 #include "ConfigLoader.hpp"
@@ -1413,6 +1414,54 @@ static bool test_osc_config()
   return ok;
 }
 
+// applyFlip's mapping onto cv::flip's codes: a 2x2 frame of four colours.
+static bool test_camera_flip()
+{
+  std::cout << "\n--- Testing camera flip ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  struct FlipCamera : cvglCameraBase
+  {
+    using cvglCameraBase::applyFlip;
+  };
+  // Top-left 1, top-right 2, bottom-left 3, bottom-right 4 (one channel).
+  auto flipped = [](Flip f)
+  {
+    FlipCamera cam;
+    cam.setFlip(f);
+    uchar data[4] = {1, 2, 3, 4};
+    cv::Mat m(2, 2, CV_8UC1, data);
+    cv::UMat u;
+    m.copyTo(u);
+    cam.applyFlip(u);
+    cv::Mat out;
+    u.copyTo(out);
+    return std::array<int, 4>{out.at<uchar>(0, 0), out.at<uchar>(0, 1), out.at<uchar>(1, 0),
+                              out.at<uchar>(1, 1)};
+  };
+  check(flipped(Flip::None) == std::array<int, 4>{1, 2, 3, 4}, "applyFlip None: unchanged");
+  check(flipped(Flip::X) == std::array<int, 4>{2, 1, 4, 3}, "applyFlip X: columns swap");
+  check(flipped(Flip::Y) == std::array<int, 4>{3, 4, 1, 2}, "applyFlip Y: rows swap");
+  check(flipped(Flip::XY) == std::array<int, 4>{4, 3, 2, 1}, "applyFlip XY: both");
+  {
+    FlipCamera cam;
+    cam.setFlip(Flip::X);
+    cv::UMat empty;
+    cam.applyFlip(empty);
+    check(empty.empty() && cam.getFlip() == Flip::X, "applyFlip on an empty frame does nothing");
+  }
+
+  std::cout << (ok ? "OK: camera flip." : "camera flip FAILED.") << std::endl;
+  return ok;
+}
+
 static bool test_screen_config()
 {
   std::cout << "\n--- Testing screen config parsing ---" << std::endl;
@@ -1513,6 +1562,42 @@ static bool test_screen_config()
     check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
   }
 
+  // flip: a view's and a camera's, strings only
+  {
+    AppConfig c;
+    check(load(R"({"views": [{"name": "a", "flip": "x"}, {"name": "b", "flip": "none"},
+                {"name": "c"}]})",
+               c) &&
+              c.screen_views[0].flip == Flip::X && c.screen_views[1].flip == Flip::None &&
+              c.screen_views[2].flip == Flip::None,
+          "view flip: x, none, and none given");
+  }
+  for (const char *bad : {R"({"views": [{"name": "a", "flip": 1}]})",
+                          R"({"views": [{"name": "a", "flip": "X"}]})",
+                          R"({"views": [{"name": "a", "flip": "h"}]})"})
+  {
+    AppConfig c;
+    check(!load(bad, c), (std::string("rejected: ") + bad).c_str());
+  }
+  auto loadCameras = [&](const std::string &camerasJson, AppConfig &out)
+  {
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "cvgl_test_cameras_config.json").string();
+    std::ofstream(path) << "{\"cameras\": " << camerasJson << "}";
+    return ConfigLoader::load(path, "", out);
+  };
+  {
+    AppConfig c;
+    check(loadCameras(R"([{"type": "cv", "flip": "xy"}, {"type": "cv"}])", c) &&
+              c.camera_configs.size() == 2 && c.camera_configs[0]["flip"] == "xy",
+          "camera flip: xy, and a camera without one");
+  }
+  for (const char *bad : {R"([{"type": "cv", "flip": 1}])", R"([{"type": "cv", "flip": "H"}])"})
+  {
+    AppConfig c;
+    check(!loadCameras(bad, c), (std::string("rejected: ") + bad).c_str());
+  }
+
   std::cout << (ok ? "OK: screen config." : "screen config FAILED.") << std::endl;
   return ok;
 }
@@ -1530,7 +1615,10 @@ static bool test_gl_views()
 
   cvglContext ctx;
   cvglViews views;
-  const std::vector<ViewConfig> config{{"a", {0, 0, 0.5f, 1}, true}, {"b", {0.5f, 0, 0.5f, 1}, false}};
+  const std::vector<ViewConfig> config{{"a", {0, 0, 0.5f, 1}, true},
+                                       {"b", {0.5f, 0, 0.5f, 1}, false},
+                                       {"mx", {0, 0, 1, 1}, false, Flip::X},
+                                       {"my", {0, 0, 1, 1}, false, Flip::Y}};
   if (!views.open(ctx, {64, 32}, config, false))
   {
     std::cout << "SKIP test_gl_views: no window/GL context available" << std::endl;
@@ -1558,14 +1646,14 @@ static bool test_gl_views()
     {
       float v[4];
     };
-    auto readAt = [&](size_t i, float fx)
+    auto readAt = [&](size_t i, float fx, float fy = 0.5f)
     {
       Px p{{-1, -1, -1, -1}};
       glfwMakeContextCurrent(views.views()[i].window);
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
       int w = 0, h = 0;
       glfwGetFramebufferSize(views.views()[i].window, &w, &h);
-      glReadPixels(int(fx * w), h / 2, 1, 1, GL_RGBA, GL_FLOAT, p.v);
+      glReadPixels(int(fx * w), int(fy * h), 1, 1, GL_RGBA, GL_FLOAT, p.v);
       return p;
     };
     auto isRgba = [](const Px &p, float r, float g, float b, float a)
@@ -1598,6 +1686,19 @@ static bool test_gl_views()
       glfwPollEvents();
     }
 
+    // A view flipped in x over the whole screen: the left of its framebuffer shows the right of
+    // the screen (blue), the right shows the left (red). The unflipped views a and b read the
+    // opposite colours at the same screen points.
+    {
+      views.drawView(2, true, nullptr);
+      check(isRgba(readAt(2, 0.25f), 0, 0, 1, 1) && isRgba(readAt(2, 0.75f), 1, 0, 0, 1),
+            "view mx (flip x): blue a quarter across, red three quarters across");
+      views.drawView(0, true, nullptr);
+      views.drawView(1, true, nullptr);
+      check(isRgba(readAt(0, 0.5f), 1, 0, 0, 1) && isRgba(readAt(1, 0.5f), 0, 0, 1, 1),
+            "unflipped, the same screen points (a quarter, three quarters) read red, blue");
+    }
+
     // Another context sees a change made in view 0's, after a flush.
     {
       glfwMakeContextCurrent(views.views()[0].window);
@@ -1608,6 +1709,28 @@ static bool test_gl_views()
       glFlush();
       views.drawView(1, true, nullptr);
       check(isRgba(readAt(1, 0.5f), 0, 1, 0, 1), "a change in view 0's context shows in view 1");
+    }
+
+    // A view flipped in y: the screen re-cleared green above (GL's upper half), black below.
+    {
+      glfwMakeContextCurrent(views.views()[0].window);
+      screen.bind();
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(0, 16, 64, 16);
+      glClearColor(0, 1, 0, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glScissor(0, 0, 64, 16);
+      glClearColor(0, 0, 0, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glDisable(GL_SCISSOR_TEST);
+      screen.resolve();
+      glFlush();
+      views.drawView(3, true, nullptr);
+      views.drawView(0, true, nullptr);
+      check(isRgba(readAt(3, 0.5f, 0.25f), 0, 1, 0, 1) && isRgba(readAt(3, 0.5f, 0.75f), 0, 0, 0, 1),
+            "view my (flip y): green a quarter of the way up, black three quarters up");
+      check(isRgba(readAt(0, 0.5f, 0.25f), 0, 0, 0, 1) && isRgba(readAt(0, 0.5f, 0.75f), 0, 1, 0, 1),
+            "unflipped, the same points read black a quarter up, green three quarters up");
     }
 
     views.drawView(0, false, nullptr);
@@ -1986,28 +2109,48 @@ static bool test_screen_fit()
   check(rectIs(fitRect({100, 100}, {0, 100}), 0, 0, 0, 0), "zero area: empty");
 
   const glm::vec4 whole(0, 0, 1, 1);
-  glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080}, whole);
+  glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080}, whole, Flip::None);
   check(close(c.x, 0.5) && close(c.y, 0.5), "cursor at the centre: 0.5, 0.5");
-  c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080}, whole);
+  c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080}, whole, Flip::None);
   check(close(c.x, 0) && close(c.y, 0), "cursor at the top-left corner, same aspect: 0, 0");
-  c = cursorToScreen({1280, 720}, {1280, 720}, {1920, 1080}, whole);
+  c = cursorToScreen({1280, 720}, {1280, 720}, {1920, 1080}, whole, Flip::None);
   check(close(c.x, 1) && close(c.y, 1), "cursor at the bottom-right corner, same aspect: 1, 1");
-  c = cursorToScreen({10, 50}, {300, 100}, {100, 100}, whole);
+  c = cursorToScreen({10, 50}, {300, 100}, {100, 100}, whole, Flip::None);
   check(c.x < 0 && close(c.y, 0.5), "cursor in a side bar: x below 0");
-  c = cursorToScreen({10, 10}, {0, 0}, {100, 100}, whole);
+  c = cursorToScreen({10, 10}, {0, 0}, {100, 100}, whole, Flip::None);
   check(close(c.x, 0) && close(c.y, 0), "no rect: 0, 0");
 
   const glm::vec2 screen(1280, 720), window(640, 360);
   auto map = [&](const glm::mat3 &m, float x, float y)
   { return glm::vec2(m * glm::vec3(x, y, 1.0f)); };
-  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window, whole);
+  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window, whole, Flip::None);
   glm::vec2 a = map(m, 0, 0), b = map(m, 1, 1);
   check(close(a.x, 0) && close(a.y, 0) && close(b.x, 640) && close(b.y, 360),
         "identity transform: camera corners onto window corners");
-  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window, whole);
+  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window,
+                     whole, Flip::None);
   a = map(m, 0, 0.5f);
   check(close(a.x, 160) && close(a.y, 180),
         "half-width transform: camera x 0 at a quarter of the width");
+
+  // Flip names.
+  {
+    bool roundTrip = true;
+    for (Flip f : {Flip::None, Flip::X, Flip::Y, Flip::XY})
+    {
+      const std::optional<Flip> back = flipFromName(flipName(f));
+      roundTrip = roundTrip && back && *back == f;
+    }
+    check(roundTrip, "flipFromName(flipName(f)) round-trips the four flips");
+    check(std::string(flipName(Flip::None)) == "none" && std::string(flipName(Flip::X)) == "x" &&
+              std::string(flipName(Flip::Y)) == "y" && std::string(flipName(Flip::XY)) == "xy",
+          "flipName: none x y xy");
+    check(!flipFromName("X") && !flipFromName("h") && !flipFromName("1") && !flipFromName(""),
+          "flipFromName: X, h, 1 and the empty string are nullopt");
+    check(flipsX(Flip::X) && flipsX(Flip::XY) && !flipsX(Flip::Y) && !flipsX(Flip::None) &&
+              flipsY(Flip::Y) && flipsY(Flip::XY) && !flipsY(Flip::X) && !flipsY(Flip::None),
+          "flipsX / flipsY");
+  }
 
   // Regions: a view's part of the screen.
   {
@@ -2022,20 +2165,44 @@ static bool test_screen_fit()
     check(rectIs(regionInWindow(right, {3840, 1080}, {1920, 1200}), 0, 60, 1920, 1080),
           "regionInWindow: bars above and below");
 
-    c = cursorToScreen({960, 540}, {1920, 1080}, {3840, 1080}, right);
+    c = cursorToScreen({960, 540}, {1920, 1080}, {3840, 1080}, right, Flip::None);
     check(close(c.x, 0.75) && close(c.y, 0.5), "cursor at the centre of the right view: 0.75, 0.5");
-    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right);
+    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right, Flip::None);
     check(close(c.x, 0.5) && close(c.y, 0), "cursor at the right view's top-left: 0.5, 0");
-    c = cursorToScreen({960, 60}, {1920, 1200}, {3840, 1080}, right);
+    c = cursorToScreen({960, 60}, {1920, 1200}, {3840, 1080}, right, Flip::None);
     check(close(c.x, 0.75) && close(c.y, 0), "cursor in a bar-letterboxed right view: 0.75, 0");
 
     auto at = [&](const glm::mat3 &mm, float x, float y)
     { return glm::vec2(mm * glm::vec3(x, y, 1.0f)); };
-    const glm::mat3 mr = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right);
+    const glm::mat3 mr = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::None);
     glm::vec2 q = at(mr, 0.75f, 0.5f);
     check(close(q.x, 960) && close(q.y, 540), "cameraToWindow, right view: (0.75, 0.5) at the centre");
     q = at(mr, 0.5f, 0.5f);
     check(close(q.x, 0) && close(q.y, 540), "cameraToWindow, right view: (0.5, 0.5) at the left edge");
+
+    // Flips: the cursor reads the point under it in the flipped picture; the camera overlay is
+    // reflected about the centre of the view's rect.
+    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right, Flip::X);
+    check(close(c.x, 1.0) && close(c.y, 0), "cursorToScreen, X: (0, 0) is (1.0, 0)");
+    c = cursorToScreen({480, 270}, {1920, 1080}, {3840, 1080}, right, Flip::X);
+    check(close(c.x, 0.875) && close(c.y, 0.25), "cursorToScreen, X: (480, 270) is (0.875, 0.25)");
+    c = cursorToScreen({960, 540}, {1920, 1080}, {3840, 1080}, right, Flip::X);
+    check(close(c.x, 0.75) && close(c.y, 0.5), "cursorToScreen, X: the centre stays (0.75, 0.5)");
+    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right, Flip::Y);
+    check(close(c.x, 0.5) && close(c.y, 1.0), "cursorToScreen, Y: (0, 0) is (0.5, 1.0)");
+    c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right, Flip::XY);
+    check(close(c.x, 1.0) && close(c.y, 1.0), "cursorToScreen, XY: (0, 0) is (1.0, 1.0)");
+
+    const glm::mat3 mx = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::X);
+    q = at(mx, 0.5f, 0.5f);
+    check(close(q.x, 1920) && close(q.y, 540), "cameraToWindow, X: (0.5, 0.5) at the right edge");
+    q = at(mx, 0.75f, 0.5f);
+    check(close(q.x, 960) && close(q.y, 540), "cameraToWindow, X: (0.75, 0.5) stays at the centre");
+    const glm::mat3 my = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::Y);
+    q = at(my, 0.75f, 0.25f);
+    check(close(q.x, 960) && close(q.y, 810), "cameraToWindow, Y: (0.75, 0.25) at (960, 810)");
+    q = at(mr, 0.75f, 0.25f);
+    check(close(q.x, 960) && close(q.y, 270), "cameraToWindow, unflipped: (0.75, 0.25) at (960, 270)");
   }
 
   // place(): an image's placement in an area of the screen.
@@ -6918,6 +7085,7 @@ int main()
   all_tests_passed &= test_screen_fit();
   all_tests_passed &= test_camera_to_screen();
   all_tests_passed &= test_screen_config();
+  all_tests_passed &= test_camera_flip();
   all_tests_passed &= test_recording();
   all_tests_passed &= test_record_config();
   all_tests_passed &= test_osc_config();                 // Named destinations: config

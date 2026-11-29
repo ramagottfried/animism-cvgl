@@ -5,6 +5,8 @@
 #include <functional>
 #include <atomic>
 
+#include "Flip.hpp"
+
 class cvglCameraBase
 {
 public:
@@ -24,8 +26,8 @@ public:
 
     inline const std::string& getTypeName() const { return m_type; }
     
-    inline void setFlip(int mode) { m_flip = mode; }
-    inline int getFlip() const { return m_flip; }
+    inline void setFlip(Flip flip) { m_flip = flip; }
+    inline Flip getFlip() const { return m_flip; }
 
     // These methods should all be virtual to allow for polymorphic control.
     // We use a consistent signature for pause() across all cameras.
@@ -36,7 +38,7 @@ public:
 protected:
     std::function<void (cv::UMat&)> m_processFrameCallback;
     
-    // Helper to apply flip based on m_flip state
+    // Turns the frame by m_flip; nothing for None or an empty frame
     void applyFlip(cv::UMat& frame);
 
     int m_width = 0;
@@ -46,5 +48,5 @@ protected:
 
     std::string m_type = "none";
     
-    std::atomic<int> m_flip{0}; // 0=None, 1=H, 2=V, 3=Both
+    std::atomic<Flip> m_flip{Flip::None};
 };

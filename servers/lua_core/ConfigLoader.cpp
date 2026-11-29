@@ -9,8 +9,9 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 // The screen section: {"size": [width, height], "views": [...]}, both optional. size is two
-// positive integers; views a non-empty array of {"name", "region", "paces"} (docs/output-plan.md,
-// S4). Prints a FATAL line naming the value and returns false on anything else.
+// positive integers; views a non-empty array of {"name", "region", "paces", "flip"}
+// (docs/output-plan.md, S4, S5). Prints a FATAL line naming the value and returns false on
+// anything else.
 bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
     if (!screen.is_object()) {
         std::cerr << "FATAL: \"screen\" must be an object" << std::endl;
@@ -56,9 +57,11 @@ bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
             return false;
         }
         for (const auto& [key, value] : v.items()) {
-            if (key != "name" && key != "region" && key != "paces") {
+            if (key != "name" && key != "region" && key != "paces" &&
+                key != "flip") {
                 std::cerr << "FATAL: " << at << "." << key
-                          << " is not a known key (\"name\", \"region\", \"paces\")" << std::endl;
+                          << " is not a known key (\"name\", \"region\", \"paces\", \"flip\")"
+                          << std::endl;
                 return false;
             }
         }
@@ -96,6 +99,17 @@ bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
                           << r.dump() << std::endl;
                 return false;
             }
+        }
+        if (v.contains("flip")) {
+            const std::optional<Flip> flip =
+                v["flip"].is_string() ? flipFromName(v["flip"].get<std::string>()) : std::nullopt;
+            if (!flip) {
+                std::cerr << "FATAL: " << at << " (\"" << view.name
+                          << "\").flip must be \"none\", \"x\", \"y\" or \"xy\"; got "
+                          << v["flip"].dump() << std::endl;
+                return false;
+            }
+            view.flip = *flip;
         }
         if (v.contains("paces")) {
             if (!v["paces"].is_boolean()) {
@@ -358,6 +372,19 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
     // Cameras
     if (config.contains("cameras")) {
         outConfig.camera_configs = config["cameras"];
+        if (outConfig.camera_configs.is_array()) {
+            for (size_t i = 0; i < outConfig.camera_configs.size(); ++i) {
+                const json& cam = outConfig.camera_configs[i];
+                if (!cam.is_object() || !cam.contains("flip")) continue;
+                const json& f = cam["flip"];
+                if (!f.is_string() || !flipFromName(f.get<std::string>())) {
+                    std::cerr << "FATAL: cameras[" << i
+                              << "].flip must be \"none\", \"x\", \"y\" or \"xy\"; got "
+                              << f.dump() << std::endl;
+                    return false;
+                }
+            }
+        }
     }
 
     return true;

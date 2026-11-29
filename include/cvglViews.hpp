@@ -18,8 +18,9 @@ class cvglViews
 public:
   struct View
   {
-    std::string name; // the window's title; the boot and pacing lines
-    glm::vec4 region; // screen 0-1, top-left origin, Y down
+    std::string name;       // the window's title; the boot and pacing lines
+    glm::vec4 region;       // screen 0-1, top-left origin, Y down
+    Flip flip = Flip::None; // how this view's copy of the screen is turned
     GLFWwindow *window = nullptr;
     GLuint read_fbo = 0; // made in this view's context: the source texture as colour attachment 0
   };

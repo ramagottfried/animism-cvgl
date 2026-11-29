@@ -312,43 +312,46 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
               player->setHold(v);
           })),
 
-      param::Int(
-          "/video/flip", "Set flip mode for active camera (0:None, 1:Horiz, 2:Vert, 3:Both)",
-          [this]()
-          {
-            int cam_id = m_use_camera_id.load();
-            if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
-                m_camera_providers[cam_id])
-            {
-              return m_camera_providers[cam_id]->getFlip();
-            }
-            return 0;
-          },
-          [this](int v)
-          {
-            int cam_id = m_use_camera_id.load();
-            if (cam_id >= 0 && static_cast<size_t>(cam_id) < m_camera_providers.size() &&
-                m_camera_providers[cam_id])
-            {
-              m_camera_providers[cam_id]->setFlip(v);
-            }
-          },
-          0.0f, 3.0f),
-
       // 2. Global Toggles
       param::Bool("/video/enable", "Enable/disable video frame rendering.", m_draw_frame),
       param::Bool("/anim/black", "Render a black screen.", m_draw_black),
       param::Bool(
           "/anim/record", "Record the screen to the project's recordings/ folder (1 starts, 0 stops).",
           nullptr, [this](bool v) { m_recorder->request(v); }),
-      param::Bool(
-          "/anim/mirror_gui", "Mirror the GUI horizontally for rear projection.",
-          [this] { return m_gui.m_mirror_x.load(); }, [this](bool v) { m_gui.setMirrorX(v); }),
 
       // 3. Analysis Configuration
       param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
                    0.1f, 1.0f),
   };
+  // How each camera's frames are flipped as they arrive. A camera that failed to open is a null
+  // provider: nothing to flip, no address. The providers exist by now (init starts the cameras
+  // before the handlers). The setter runs on the OSC thread; applyFlip reads the flip once a frame.
+  for (size_t n = 0; n < m_camera_providers.size(); ++n)
+  {
+    std::shared_ptr<cvglCameraBase> cam = m_camera_providers[n];
+    if (!cam)
+      continue;
+    const std::string address = "/video/" + std::to_string(n) + "/flip";
+    params.push_back(param::Choice(
+        address,
+        "How camera " + std::to_string(n) +
+            "'s frames are flipped as they arrive, before analysis: none, x (left-right mirror), "
+            "y (upside down) or xy (both).",
+        std::vector<std::string>{"none", "x", "y", "xy"},
+        [cam]() { return std::string(flipName(cam->getFlip())); },
+        [cam, address](const std::string &v)
+        {
+          const std::optional<Flip> flip = flipFromName(v);
+          if (!flip)
+          {
+            std::cerr << "\033[1;33m[MainProcess] " << address << ": '" << v
+                      << "' is not none, x, y or xy; unchanged\033[0m" << std::endl;
+            return;
+          }
+          cam->setFlip(*flip);
+        }));
+  }
+
   // 4. Strategy Selection (from Base)
   std::vector<Parameter> strat = m_cv.getStrategyParams();
   params.insert(params.end(), strat.begin(), strat.end());
@@ -774,7 +777,7 @@ void cvgl_lua_MainProcess::draw()
   m_gui.setCameraToWindow(
       cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
                      glm::vec2(m_screen_size), glm::vec2(window_w, window_h),
-                     m_views->views().front().region));
+                     m_views->views().front().region, m_views->views().front().flip));
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
   m_gui.drawInspector(m_inspector_bundle.front());
@@ -965,10 +968,11 @@ void cvgl_lua_MainProcess::normalizedCursor(GLFWwindow *window, double px, doubl
   glfwGetWindowSize(window, &w, &h);
   const cvglViews::View *view = m_views->viewOf(window);
   const glm::vec4 region = view ? view->region : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+  const Flip flip = view ? view->flip : Flip::None;
   // Read per call rather than cached: fullscreen toggling (F/W below) resizes
   // the window, and a stale size would quietly skew every subsequent position.
   const glm::dvec2 n =
-      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size), region);
+      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size), region, flip);
   nx = n.x;
   ny = n.y;
 }

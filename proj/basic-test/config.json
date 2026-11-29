@@ -27,17 +27,17 @@
     {
       "type": "decklink",
       "id": 1,
-      "flip": 0
+      "flip": "none"
     },
     {
       "type": "decklink",
       "id": 2,
-      "flip": 0
+      "flip": "none"
     },
     {
       "type": "cv",
       "id": 1,
-      "flip": 1
+      "flip": "x"
     },
     {
       "type": "movie",

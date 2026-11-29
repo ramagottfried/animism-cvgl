@@ -48,9 +48,10 @@ bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs,
         }
 
         if (cam) {
-            int flip_val = cam_config.value("flip", 0);
-            cam->setFlip(flip_val);
-            if(flip_val != 0) std::cout << "Camera " << camera_instance_id << " (" << type << ") flip set to " << flip_val << std::endl;
+            // ConfigLoader::load has already checked the value
+            const Flip flip = flipFromName(cam_config.value("flip", "none")).value_or(Flip::None);
+            cam->setFlip(flip);
+            if(flip != Flip::None) std::cout << "Camera " << camera_instance_id << " (" << type << ") flip " << flipName(flip) << std::endl;
             outProviders.push_back(cam);
         } else {
              outProviders.push_back(nullptr); // Placeholder

@@ -102,7 +102,10 @@ void cvglVideoPlayer::cvCamLoop()
                 }
 
                 if( do_callback && m_processFrameCallback && !m_stop_cv_loop.load() )
+                {
+                    applyFlip( _frame );
                     m_processFrameCallback( _frame );
+                }
 
                 prevTime = current_time;
             }

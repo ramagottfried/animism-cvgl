@@ -31,7 +31,7 @@ public:
 
     // Frame Loop
     void beginFrame();
-    // buildFrame ends the ImGui frame (and mirrors it); drawFrame sends the result to the bound
+    // buildFrame ends the ImGui frame; drawFrame sends the result to the bound
     // framebuffer, nothing before the first buildFrame. Draw data stays valid until the next
     // beginFrame.
     void buildFrame();
@@ -92,20 +92,11 @@ public:
     bool m_show_labels = false;   
     bool m_autofit_y = true;      
     bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
-    // Horizontal flip for rear projection. Atomic: /video/mirror_gui also arrives on the OSC thread.
-    std::atomic<bool> m_mirror_x{false};
-
-    void setMirrorX(bool mirror) { m_mirror_x = mirror; }
-
     // Camera texcoords (top-left origin) -> window points, where the camera picture sits in the
     // window; the object labels use it. Main thread only.
     void setCameraToWindow(const glm::mat3& m) { m_camera_to_window = m; }
 
 private:
-    void mirrorQueuedMouse();
-    bool m_mirror_applied = false;         // m_mirror_x as the previous frame's input saw it
-    unsigned int m_last_mirrored_event = 0; // newest ImGui input event mirrorQueuedMouse has seen
-
     // The steps of drawInspector(), in call order
     void placeInspectorWindow();
     void keepInspectorOnScreen();

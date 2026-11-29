@@ -1,4 +1,5 @@
 #pragma once
+#include "Flip.hpp"
 #include "json.hpp"
 #include <array>
 #include <map>
@@ -8,11 +9,12 @@
 
 // One window of the screen's output (docs/output-plan.md, S4): `name` is its title, `region` the
 // part of the screen it shows as [x, y, w, h] in screen 0-1 (top-left origin, Y down), `paces`
-// whether its display paces the loop.
+// whether its display paces the loop, `flip` how its copy of the screen is turned (S5).
 struct ViewConfig {
     std::string name;
     std::array<float, 4> region{0, 0, 1, 1};
     bool paces = false;
+    Flip flip = Flip::None;
 };
 
 // Shared Application Configuration Structure

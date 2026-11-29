@@ -26,12 +26,12 @@
     {
       "type": "decklink",
       "id": 1,
-      "flip": 0
+      "flip": "none"
     },
     {
       "type": "cv",
       "id": 0,
-      "flip": 1
+      "flip": "x"
     },
     {
       "type": "movie",
@@ -40,7 +40,7 @@
     {
       "type": "decklink",
       "id": 2,
-      "flip": 0
+      "flip": "none"
     }
   ]
 }

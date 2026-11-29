@@ -6,6 +6,34 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-29 (b) — Flips: a camera's and a view's, one notation
+
+Spec: `docs/output-plan.md`, S5.
+
+- **`cameras[].flip` is a string**: `"none"`, `"x"` (left-right mirror), `"y"` (upside down) or
+  `"xy"` (both), replacing the numbers 0-3. Anything else, a number included, is FATAL at load.
+  ```json
+  "cameras": [ { "type": "cv", "id": 0, "flip": 1 } ]     // before
+  "cameras": [ { "type": "cv", "id": 0, "flip": "x" } ]   // after
+  ```
+  The camera's frames are turned as they arrive, before analysis, so the picture, the contours and
+  every analysis value agree. Existing configs are migrated (`0` to `"none"`, `1` `"x"`, `2` `"y"`,
+  `3` `"xy"`).
+- **`/video/flip` becomes `/video/<n>/flip`**, per camera (it reached only the camera shown), a
+  choice `none x y xy`, live from OSC and the panel. A camera that failed to open has no address.
+- **A view's `flip`**: `screen.views[].flip`, the same four names, config only. It turns that view's
+  copy of the screen (for a projector hung from the ceiling, say) and nothing else: the other
+  views and the recording are untouched. The cursor over a flipped view gives the point under it
+  (`mouseX()`/`mouseY()`), and view 0's camera overlay follows the flip. The boot line adds
+  `flip x` to the view's tags. A bad value is FATAL.
+- **`/anim/mirror_gui` is removed**; the panel never flips. Put the GUI on a view of its own (the
+  operator's) so it never reads through a flip.
+- **Movie sources now flip too**: `cvglVideoPlayer` never applied the flip, so one set on a movie did
+  nothing. A held frame is flipped at delivery, so a change during a hold shows at once.
+- API: `Flip` (`include/Flip.hpp`: `flipFromName`, `flipName`, `flipsX`, `flipsY`);
+  `cvglCameraBase::setFlip`/`getFlip` take and return a `Flip`; `cursorToScreen` and
+  `cameraToWindow` take a required `Flip`.
+
 ## 2026-11-29 (a) — Views: the screen in several windows, paced by a display
 
 Spec: `docs/output-plan.md`, S4.

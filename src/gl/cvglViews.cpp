@@ -175,6 +175,7 @@ bool cvglViews::open(cvglContext &context, glm::ivec2 screen, const std::vector<
     View v;
     v.name = c.name;
     v.region = region;
+    v.flip = c.flip;
     if (i == 0)
     {
       if (!context.setupWindow(size.x, size.y, c.name, visible))
@@ -229,6 +230,8 @@ bool cvglViews::open(cvglContext &context, glm::ivec2 screen, const std::vector<
       tags += "gui";
     if (i == m_pacing_view)
       tags += std::string(tags.empty() ? "" : ", ") + "paces";
+    if (v.flip != Flip::None)
+      tags += std::string(tags.empty() ? "" : ", ") + "flip " + flipName(v.flip);
     if (!tags.empty())
       line += " (" + tags + ")";
   }
@@ -286,8 +289,13 @@ void cvglViews::drawView(size_t i, bool picture, const std::function<void()> &dr
     {
       glBindFramebuffer(GL_READ_FRAMEBUFFER, v.read_fbo);
       glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-      glBlitFramebuffer(src.x, src.y, src.x + src.z, src.y + src.w, dst.x, dst.y, dst.x + dst.z,
-                        dst.y + dst.w, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+      // The blit mirrors when source and destination run opposite ways: swap the edges to flip.
+      const int dx0 = flipsX(v.flip) ? dst.x + dst.z : dst.x;
+      const int dx1 = flipsX(v.flip) ? dst.x : dst.x + dst.z;
+      const int dy0 = flipsY(v.flip) ? dst.y + dst.w : dst.y;
+      const int dy1 = flipsY(v.flip) ? dst.y : dst.y + dst.w;
+      glBlitFramebuffer(src.x, src.y, src.x + src.z, src.y + src.w, dx0, dy0, dx1, dy1,
+                        GL_COLOR_BUFFER_BIT, GL_LINEAR);
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
   }

@@ -44,7 +44,7 @@ listener must respect:
   receive port from `/anim/hello`.
 - **Inbound `/anim/query`** is removed from the bundle by the receive callback, after
   `stripSCInternalMessages` and before `setMainParams`/`oscToLua`, so it never fires a cue tick
-  or reaches `state`. Every other `/anim/*` (`/anim/black`, `/anim/mirror_gui`) is a parameter: it
+  or reaches `state`. Every other `/anim/*` (`/anim/black`) is a parameter: it
   stays in the bundle and reaches `setMainParams` and beyond like any parameter message (in
   `lua_cli`, which has no registry, it reaches the cue as an ordinary message). Both servers
   duplicate the receive sequence (`cvgl_lua_MainProcess.cpp:436-457`, `LuaCliProcess.cpp:81-90`),

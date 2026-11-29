@@ -5,6 +5,8 @@
 
 #include <glm/glm.hpp>
 
+#include "Flip.hpp"
+
 // Where the screen sits in a window, and the maps between the two. Pure functions, no GL.
 
 // The screen scaled uniformly to fit whole inside `area`, centred: (x, y, w, h) in `area`'s units.
@@ -20,9 +22,9 @@ inline glm::vec4 fitRect(glm::vec2 screen, glm::vec2 area)
   return glm::vec4((area.x - w) * 0.5f, (area.y - h) * 0.5f, w, h);
 }
 
-// The pixels of `region` in a screen of `screen` pixels, GL's bottom-left origin. `region` is (x, y,
-// w, h) in screen 0-1, top-left origin, Y down. Each edge is rounded on its own, as place's scissor
-// does, so two regions that meet at the same value meet at the same pixel.
+// The pixels of `region` in a screen of `screen` pixels, GL's bottom-left origin. `region` is (x,
+// y, w, h) in screen 0-1, top-left origin, Y down. Each edge is rounded on its own, as place's
+// scissor does, so two regions that meet at the same value meet at the same pixel.
 inline glm::ivec4 regionPixels(glm::vec4 region, glm::ivec2 screen)
 {
   const double W = screen.x, H = screen.y;
@@ -44,16 +46,21 @@ inline glm::vec4 regionInWindow(glm::vec4 region, glm::ivec2 screen, glm::vec2 w
 // A cursor in window points (top-left origin, as GLFW gives it) -> the screen's 0-1, top-left
 // origin, Y down, through the view's region fitted in the window. Not clamped: past the region's
 // edge the value is in the neighbouring region's coordinates. (0, 0) when the region has no rect
-// in the window.
+// in the window. A flipped view shows its region turned, so the cursor's place in the picture is
+// reflected first: the value is the screen point under the cursor in the flipped picture.
 inline glm::dvec2 cursorToScreen(glm::dvec2 cursor, glm::dvec2 window, glm::dvec2 screen,
-                                 glm::vec4 region)
+                                 glm::vec4 region, Flip flip)
 {
   const glm::ivec2 S(screen);
   const glm::ivec4 p = regionPixels(region, S);
   const glm::vec4 r = regionInWindow(region, S, glm::vec2(window));
   if (r.z <= 0.0f || r.w <= 0.0f)
     return glm::dvec2(0.0);
-  const glm::dvec2 local((cursor.x - r.x) / r.z, (cursor.y - r.y) / r.w);
+  glm::dvec2 local((cursor.x - r.x) / r.z, (cursor.y - r.y) / r.w);
+  if (flipsX(flip))
+    local.x = 1.0 - local.x;
+  if (flipsY(flip))
+    local.y = 1.0 - local.y;
   return glm::dvec2((p.x + local.x * p.z) / screen.x,
                     (screen.y - p.y - p.w + local.y * p.w) / screen.y);
 }
@@ -62,9 +69,10 @@ inline glm::dvec2 cursorToScreen(glm::dvec2 cursor, glm::dvec2 window, glm::dvec
 // part as the scene's screen-to-camera map reads it, then the view's region in the window.
 // p = (2c.x - 1, 1 - 2c.y), q = L p + t, s = ((q.x + 1) / 2, (1 - q.y) / 2), window = rect.xy +
 // (s * screen - topLeft) * (rect.zw / region pixels.zw), where topLeft is the region's top-left
-// corner in screen pixels.
+// corner in screen pixels. A flipped view then reflects the result about the centre of its rect in
+// the window.
 inline glm::mat3 cameraToWindow(const glm::mat4 &transform, glm::vec2 screen, glm::vec2 window,
-                                glm::vec4 region)
+                                glm::vec4 region, Flip flip)
 {
   const glm::mat2 L(transform[0][0], transform[0][1], transform[1][0], transform[1][1]);
   const glm::vec2 t(transform[3][0], transform[3][1]);
@@ -75,12 +83,15 @@ inline glm::mat3 cameraToWindow(const glm::mat4 &transform, glm::vec2 screen, gl
   const glm::mat3 A(L[0][0], L[0][1], 0, L[1][0], L[1][1], 0, t.x, t.y, 1);
   const glm::mat3 Sm(0.5f, 0, 0, 0, -0.5f, 0, 0.5f, 0.5f, 1);
   const glm::vec2 topLeft(float(p.x), screen.y - float(p.y) - float(p.w));
-  const glm::vec2 k = p.z > 0 && p.w > 0 ? glm::vec2(r.z / float(p.z), r.w / float(p.w))
-                                         : glm::vec2(0.0f);
+  const glm::vec2 k =
+      p.z > 0 && p.w > 0 ? glm::vec2(r.z / float(p.z), r.w / float(p.w)) : glm::vec2(0.0f);
   // window = r.xy + (screen * s - topLeft) * k
   const glm::mat3 R(screen.x * k.x, 0, 0, 0, screen.y * k.y, 0, r.x - topLeft.x * k.x,
                     r.y - topLeft.y * k.y, 1);
-  return R * Sm * A * P;
+  const float sx = flipsX(flip) ? -1.0f : 1.0f, tx = flipsX(flip) ? 2.0f * r.x + r.z : 0.0f;
+  const float sy = flipsY(flip) ? -1.0f : 1.0f, ty = flipsY(flip) ? 2.0f * r.y + r.w : 0.0f;
+  const glm::mat3 F(sx, 0, 0, 0, sy, 0, tx, ty, 1);
+  return F * R * Sm * A * P;
 }
 
 // How an image sits in the screen. Fit shows the whole picture inside its area (bars); Fill covers

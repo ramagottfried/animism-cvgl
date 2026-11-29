@@ -1,8 +1,8 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: S1 (the screen), S2 (fit per source), S3 (recording) and S4 (views) **built**
-(2026-11-29); S5 (flips) **agreed and specified** (2026-11-29), not built. Open items: "S3 as
-built" (the first-recording drop) and "S4 as built" (not yet checked).
+Status: S1 (the screen), S2 (fit per source), S3 (recording), S4 (views) and S5 (flips)
+**built** (2026-11-29). Open items: "S3 as built" (the first-recording drop), and in "S4 as built"
+and "S5 as built", what is not yet checked by hand.
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -35,7 +35,8 @@ first camera. Both features hit that first, so it is fixed first.
   S1 itself keeps one window. Fullscreen is the window's own macOS fullscreen on the monitor it is on
   (Cmd+F, as the green button); placing windows on monitors by hand is the first step for views
   (2026-11-28).
-- **S5. Flips** (raised, agreed and specified 2026-11-29, see "S5" and "S5 spec"). A flip per
+- **S5. Flips** (raised, agreed and specified 2026-11-29, see "S5" and "S5 spec"; built
+  2026-11-29, see "S5 as built"). A flip per
   camera, at capture, for the audience, and a flip per view, for a performers' monitor or a ceiling
   projector, both written `none`/`x`/`y`/`xy`; `/anim/mirror_gui` removed.
 
@@ -1726,7 +1727,7 @@ Measured at landing, `lua_core` in the user's terminal with two views, `operator
   confirm when built"); a view swapping in another Space; what a view that does not pace shows
   (S4 Agreed, "Open"). The phone take was not made.
 
-## S5. Flips (agreed 2026-11-29)
+## S5. Flips (agreed 2026-11-29; built, see "S5 as built")
 
 The setup they are for: the audience's image is on a gauze at the front of the stage, which the
 performers also see from behind. Each camera's orientation is chosen for the audience first; the
@@ -1890,3 +1891,26 @@ them back.
   camera capture is described. Grep the docs for `/video/flip`, `mirror_gui` and `flip` before
   finishing.
 - This doc: "S5 as built", Staging, status.
+
+## S5 as built (2026-11-29)
+
+Built to the S5 spec, then the diff read against it. `lua_core`, `lua_cli` and `cvgl_tests` build;
+`cvgl_tests` passes, with `test_gl_views` running rather than skipped. Where the build went beyond
+or apart from the spec:
+
+- **Agreed 7 did not apply**: `proj/sc-dev/config.json` had been committed by then, so it was
+  migrated like the other configs, with no hunk to stage apart.
+- **The `applyFlip` test was written** (the spec made it conditional): exposing it needed only a
+  `using` in a subclass. It is `test_camera_flip`, a test of its own.
+- **`test_gl_views` also reads the unflipped views at the same screen points** (views `a`/`b` for
+  x, view 0 for y), which read the opposite colours, so the flipped reads cannot pass with the
+  scissored clear the wrong way up.
+- **`docs/app-status-protocol.md`** listed `/anim/mirror_gui` as an example `/anim/*` parameter;
+  removed. Older CHANGELOG entries and earlier plan docs keep the old addresses as history.
+- **A camera object now lives until the parameter registry goes** (the `/video/<n>/flip` lambdas
+  hold its `shared_ptr`, as specified). The destructor stops every camera and clears its callback
+  before it lets go of the providers, so only a stopped object is kept.
+
+**Not yet checked**: the spec's "By hand, at landing" list (a mirrored camera with its contours,
+`/video/0/flip` live from the panel, the cursor over a flipped view, view 0 flipped with the panel
+and the overlay labels, a movie source flipping while held, the panel taking clicks).
