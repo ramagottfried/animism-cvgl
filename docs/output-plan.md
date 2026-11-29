@@ -998,10 +998,10 @@ Next, when this is picked up:
    before the first frame (none known yet); a throwaway encode at boot (removes only the cold
    ~25 ms).
 
-## S4: views (in discussion)
+## S4: views (agreed 2026-11-29, not built)
 
-Proposals 1-6 and 8 not agreed yet; the use cases, the screen model and the pacing (7, revised)
-are (2026-11-29, below). Proposed
+All eight proposals agreed 2026-11-29, with the use cases and the screen model: 7 revised, the
+others as refined in the chat (Agreed, below). Proposed
 2026-11-28 in chat, numbered for the discussion: (1) views declared in config at boot, `"views":
 [...]`, none = today's one window; (2) a region in screen 0-1, top-left origin, Y down, as
 `mouseX()`/`mouseY()`; (3) the GUI always on the first view; (4) placement by hand (drag, Cmd+F);
@@ -1048,10 +1048,50 @@ screen's resolve FBO into framebuffer 0 (`cvglScreen.hpp` `blitTo`); ImGui bound
   next frame. The hand-off to the display then sits ~1 ms after the tick whatever the render
   takes, where probe 4 found every frame shown once. Accepted with it: one refresh more between
   camera and light (16.7 ms at 60 Hz), "noticeable from an HCI standpoint", hopefully not to the
-  audience. Open: which projector paces when there are two, and what the other shows (two outputs
-  not on one clock drift apart; not measured). Floated, not agreed: start rendering as late before
-  the next tick as the measured render time allows, cutting the added latency toward the render
-  time.
+  audience. Which projector paces is the config's choice (`paces`, below). Open: what the other
+  shows (two outputs not on one clock drift apart; not measured). Floated, not agreed: start
+  rendering as late before the next tick as the measured render time allows, cutting the added
+  latency toward the render time.
+
+Proposals 1-6 and 8, as recommended in the chat ("i agree with all of your suggestions here",
+2026-11-29):
+
+- **Views are declared in config at boot, under `screen`** (1). A view is a region of the screen:
+  ```json
+  "screen": { "size": [3840, 1080],
+              "views": [ { "name": "operator" },
+                         { "name": "left",  "region": [0,   0, 0.5, 1], "paces": true },
+                         { "name": "right", "region": [0.5, 0, 0.5, 1] } ] }
+  ```
+  `name` is the window's title, which is how the windows are told apart while placing them.
+  `region` defaults to the whole screen. `paces` marks the view whose display paces the loop: at
+  most one view, the first when none does. No `views` is one view of the whole screen that paces:
+  today's app, on the same path. `ConfigLoader` admits `views` beside `size` in `screen`.
+- **A region is `[x, y, w, h]` in screen 0-1, top-left origin, Y down** (2): the units of S2's
+  `area` and of `mouseX()`/`mouseY()`. A view shows its region scaled to fit its window,
+  letterboxed as `present` does today.
+- **The GUI is on the first view** (3). ImGui stays bound to that one window, multi-viewport off.
+  The inspector's camera overlays (`cameraToWindow`) take that view's region into account.
+- **Placement by hand** (4): each view dragged to its display; Cmd+F and Cmd+W act on the focused
+  view. **The display link follows the pacing view's window**: made for the display that window is
+  on, made again when it moves. So until placed, the loop paces by whatever display the pacing view
+  sits on, and an unplugged projector takes the pacing with its window (macOS moves it) rather than
+  stopping it. Accepted: every boot is a drag and a Cmd+F per view.
+- **Input from every view** (5). Keys from every view: GLFW sends keys only to the focused window,
+  and Cmd+F gives a projector's view the focus, so keys from the first view alone would go deaf
+  once placed. Clicks and cursor position are mapped through the view's region: a click at the
+  centre of `right` above is `mouseX() = 0.75`. ImGui's want-keyboard / want-mouse is consulted
+  only for events from the GUI's view, so a focused inspector field does not eat a key typed into
+  a projector's view. Accepted: over a view's letterbox bars, positions past its region spill into
+  the neighbouring region's coordinates.
+- **The cursor is hidden over every view but the GUI's** (6); over the GUI's view, as today
+  (ImGui's backend shows it every frame, `imgui_impl_glfw.cpp:1040`, and touches only its own
+  window).
+- **Closing a view other than the first is refused** and the window stays (8); closing the first
+  quits, as today. Cmd+Q should quit from any view, GLFW's Cocoa backend turning Quit into a close
+  request on every window: from memory of its source, not checked; confirm when built.
+- **Out, confirmed**: edge blending, warping, per-view colour, runtime views, placement in config or
+  remembered, a view of a target other than the screen.
 
 ### Decided against (S4)
 
@@ -1070,6 +1110,22 @@ screen's resolve FBO into framebuffer 0 (`cvglScreen.hpp` `blitTo`); ImGui bound
   the render time, and 4-8 ms after the tick gave the hold-then-skip beat in 5 of 6 runs (probe 4).
 - **Vsync on the first view** (proposal 7 as first proposed; (a) of the 2026-11-29 chat): on the
   projector two thirds of refreshes skip (probe 3).
+- **`views` at the top level** of the config: a view is a region of the screen.
+- **Regions in screen pixels** (`[1920, 0, 1920, 1080]`): exact side by side and easier for an
+  overlap, but a second unit beside S2's `area` and the mouse.
+- **The GUI's view named by a key** (`"gui": true`), **or ImGui multi-viewport** (the inspector
+  as its own OS window).
+- **Placement remembered at quit**: wrong as soon as the set of displays changes. Not now, and
+  addable later without changing the rest: **placement in config** (`"display": "<name>"`,
+  fullscreened at boot); two identical projectors share a name, and display indices change across
+  reboots.
+- **Mouse from the GUI's view only**: costs the same as every view, and the operator's view may be
+  a small window.
+- **Cursor visible over every view** (it would show in the projection), **or hidden over the GUI's
+  view while the inspector is closed** (a change from today; a cue played with `mouseX()` on the
+  operator's view wants the cursor seen).
+- **Closing any view quits** (a stray click ends the show); **closing hides the view** (with no
+  runtime views it cannot come back).
 
 ### Probe (measured 2026-11-28)
 
