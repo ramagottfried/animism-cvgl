@@ -1911,6 +1911,8 @@ or apart from the spec:
   hold its `shared_ptr`, as specified). The destructor stops every camera and clears its callback
   before it lets go of the providers, so only a stopped object is kept.
 
-**Not yet checked**: the spec's "By hand, at landing" list (a mirrored camera with its contours,
-`/video/0/flip` live from the panel, the cursor over a flipped view, view 0 flipped with the panel
-and the overlay labels, a movie source flipping while held, the panel taking clicks).
+**Checked by hand** (2026-11-29), from the spec's "By hand, at landing" list: a mirrored camera
+with its contours, `/video/0/flip` live from the panel, view 0 flipped with the panel and the
+overlay labels, the panel taking clicks — all as specified.
+
+**Not yet checked**: the cursor over a flipped view, and a movie source flipping while held.
