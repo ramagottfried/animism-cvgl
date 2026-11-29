@@ -104,6 +104,15 @@ so `-a ^ 2` is `-(a ^ 2)` and `a ^ b ^ c` is `a ^ (b ^ c)`.
 So several signals into **one** inlet is `a + b`; one signal into **each** inlet is
 `p.mul(a, b)`.
 
+`p:sum(list)` is `list[1] + list[2] + ...` over a list of signals, for a list built by a loop
+or `lib.mapFn`. Like `a + b` it builds no stage. (`lib.sum` would start from the number 0, and
+`0 + a` builds a `scaleOffset`.)
+
+```lua
+local oscs = lib.mapFn(midi, function(m) return p.sawtooth{ freq = lib.mtof(m), amp = 0.2 } end)
+local lp   = p.lowpass(p:sum(oscs), { freq = 800 })
+```
+
 Each operator that builds a stage builds one every time it runs. Store a result you use twice
 (`local modHz = car * harm`) so that it is one stage read in two places.
 

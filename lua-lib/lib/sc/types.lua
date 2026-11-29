@@ -178,6 +178,12 @@ local SynthPatch = {}
 ---@return SynthStage[]
 function SynthPatch:stages(sig, ...) end
 
+--- The sum of a list of signals, `list[1] + list[2] + ...`: no stage, a cable from
+--- each to whatever reads it. For a list built by a loop or lib.mapFn.
+---@param list SynthSignal[]
+---@return SynthSignal
+function SynthPatch:sum(list) end
+
 --- Prints what the patch compiled to, one line per stage in spawn order:
 --- `name = def(inlets){ args }  -> targets`. `tostring(p)` gives the same text.
 ---@return SynthPatch

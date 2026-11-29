@@ -26,6 +26,7 @@
 --   a % b, a ^ b  a `mod` / `pow` stage, for signals and numbers on either side.
 --   a + b         two signals: no stage. Whatever reads the sum gets a cable from
 --                 each, and a destination hears the sum of its cables (chain.lua).
+--   p:sum(list)   the same sum over a list of signals (a loop's or lib.mapFn's result).
 --   sig:to("mainPre", "rev")   cables to a ~sends bus, or to a stage of the same
 --                 chain written in the stage list form ("rev", "rev.in2", "flt.freq").
 --   sig:out("done")            a named output (phraseDriver's `doneOut`).
@@ -351,6 +352,33 @@ end
 function Patch:print()
     print(describe(self))
     return self
+end
+
+--- The sum of a list of signals, `list[1] + list[2] + ...`: no stage, so whatever
+--- reads it gets a cable from each. For a list from a loop or lib.mapFn, where
+--- lib.sum would start from the number 0 and `0 + sig` builds a scaleOffset.
+function Patch:sum(list)
+    if type(self) ~= "table" or rawget(self, "counts") == nil then
+        error("p:sum is a method: write p:sum{ a, b, c } (a colon, not a dot)", 2)
+    end
+    if type(list) ~= "table" or is_signal(list) then
+        error("p:sum: takes a list of signals, e.g. p:sum{ a, b, c }", 2)
+    end
+    local n = table.maxn(list)
+    if n == 0 then error("p:sum: the list is empty", 2) end
+    local terms = {}
+    for i = 1, n do
+        local v = list[i]
+        if not is_signal(v) then
+            error(("p:sum: entry %d is %s"):format(i,
+                v == nil and "nil (a signal that was never made?)" or ("a " .. type(v))), 2)
+        end
+        if v.patch ~= self then
+            error(("p:sum: entry %d belongs to a different sc_lib.patch() object"):format(i), 2)
+        end
+        for _, t in ipairs(v.terms) do terms[#terms + 1] = t end
+    end
+    return signal(self, terms)
 end
 
 --- The stage list, for `sc_lib.chain{ stages = ... }`, in the order the stages

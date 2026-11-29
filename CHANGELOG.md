@@ -79,6 +79,19 @@ Spec: `docs/output-plan.md`, S3.
 - **A crash** (even SIGKILL) leaves the file readable up to its last whole second (fragmented
   `.mov`). A normal quit closes the file; Ctrl-C reaches only the app, so its shutdown does.
 
+## 2026-11-28 (f) — `p:sum(list)` in a patch
+
+`lib.sc.patch` gains `p:sum(list)`: the sum of a list of signals, the same as writing
+`list[1] + list[2] + ...`, so it builds no stage and whatever reads it gets a cable from each.
+It is for a list built by a loop or `lib.mapFn`, where `lib.sum` would start from the number 0
+and `0 + sig` builds a `scaleOffset`. An empty list, a hole, a non-signal entry, a signal from
+another patch, or `p.sum` with a dot is an error. `docs/sc-patch.md` §3.
+
+```lua
+local oscs = lib.mapFn(midi, function(m) return p.sawtooth{ freq = lib.mtof(m), amp = 0.2 } end)
+local lp   = p.lowpass(p:sum(oscs), { freq = 800 })
+```
+
 ## 2026-11-28 (e) — Fit per source: each camera placed by its own aspect
 
 **Breaking for a cue that draws `lua_shape` / `lua_bezier` at CV positions, and for a project that

@@ -197,6 +197,27 @@ do
     check("sig:to takes strings", fails_with(function() a:to(a) end, "a target is a string"), true)
     check("p:stages(sig) needs a target", fails_with(function() p:stages(a) end, "say where"), true)
     check("signal * string", fails_with(function() return a * "x" end, "a signal and a string"), true)
+    ---@diagnostic disable-next-line: missing-parameter, assign-type-mismatch
+    check("p:sum with a dot", fails_with(function() return p.sum{ a } end, "a colon"), true)
+    check("p:sum of nothing", fails_with(function() return p:sum{} end, "empty"), true)
+    check("p:sum with a hole", fails_with(function() return p:sum{ a, nil, a } end, "entry 2 is nil"), true)
+    ---@diagnostic disable-next-line: missing-parameter, assign-type-mismatch
+    check("p:sum of a number", fails_with(function() return p:sum{ a, 1 } end, "entry 2 is a number"), true)
+    check("p:sum across patches", fails_with(function() return p:sum{ a, b } end, "different sc_lib.patch"), true)
+end
+
+-- 5. p:sum is a + b + ... over a list: no stage, one cable per term
+do
+    local p = patch.new()
+    local oscs = {}
+    for i = 1, 3 do oscs[i] = p.osc{ freq = 100 * i } end
+    local q = patch.new()
+    local qo = {}
+    for i = 1, 3 do qo[i] = q.osc{ freq = 100 * i } end
+    q.lpf(qo[1] + qo[2] + qo[3], { freq = 800 })
+    p.lpf(p:sum(oscs), { freq = 800 })
+    check("p:sum builds the same stages as a + b + c", tostring(p), tostring(q))
+    check("p:sum adds no stage", #p:stages(), 4)
 end
 
 if fails > 0 then print(fails .. " FAILED"); os.exit(1) end
