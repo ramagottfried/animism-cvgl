@@ -1046,7 +1046,8 @@ screen's resolve FBO into framebuffer 0 (`cvglScreen.hpp` `blitTo`); ImGui bound
   revised, "ok let's go for a", 2026-11-29). The loop waits for that display's CVDisplayLink tick,
   blits the frame already rendered into every view and swaps (no swap waits), then renders the
   next frame. The hand-off to the display then sits ~1 ms after the tick whatever the render
-  takes, where probe 4 found every frame shown once. Accepted with it: one refresh more between
+  takes, where probe 4 found every frame shown once. (Refined in the S4 spec, Raised 7: the blits
+  moved before the wait, so only the swaps follow the tick.) Accepted with it: one refresh more between
   camera and light (16.7 ms at 60 Hz), "noticeable from an HCI standpoint", hopefully not to the
   audience. Which projector paces is the config's choice (`paces`, below). Open: what the other
   shows (two outputs not on one clock drift apart; not measured). Floated, not agreed: start
@@ -1344,3 +1345,337 @@ and skipped refreshes in equal number, except CVDisplayLink at 12 ms (one or two
   move the commit with the load. Presenting on the tick avoids that: blit and swap the frame
   already rendered, then render the next. It costs one refresh of latency.
 - Files (untracked): take 2 and its decode in `.claude/probes/takes/` (`run2.txt`, `decode2.txt`).
+
+## S4 spec (2026-11-29)
+
+Built on S4's Agreed above. Line numbers are as of a18ef3b. One new class, `cvglViews`, owns the
+views' windows and the pacing. The region maths is pure, in `ScreenFit.hpp`. The loop becomes:
+poll, render, draw every view, wait for the tick, swap.
+
+### Config (`ConfigLoader::parseScreen`)
+
+- `screen` admits `size` and `views`. Any other key is FATAL, naming it (`only "size", "views"`).
+- `views` is a non-empty array of objects. Each has `name` (required, a non-empty string),
+  `region` (optional) and `paces` (optional, a boolean). Any other key is FATAL, naming it and the
+  view's index. Names are unique (Raised 1). A name is only a window title and appears in the
+  boot and pacing lines; it is never an address or a file name, so any non-empty string is allowed.
+- `region` is four numbers `[x, y, w, h]` with `w > 0`, `h > 0`, `x >= 0`, `y >= 0`, `x + w <= 1`
+  and `y + h <= 1`, each sum with 1e-6 of slack so that thirds written to four places pass
+  (Raised 2). Anything else is FATAL, naming the view and the value.
+- At most one view has `paces: true`. Two is FATAL, naming both. With none, the first view paces.
+- `views: []` is FATAL (Raised 2).
+- `AppConfig` gains:
+  ```cpp
+  struct ViewConfig { std::string name; std::array<float, 4> region{0, 0, 1, 1}; bool paces = false; };
+  std::vector<ViewConfig> screen_views{{"cvgl", {0, 0, 1, 1}, true}}; // never empty; one paces
+  ```
+  The default is today's window: title `cvgl`, the whole screen. `parseScreen` replaces it when
+  `views` is given, and sets `paces` on the first view when none has it. So the list always has
+  exactly one pacing view, and no reader resolves a default itself. Its one reader is
+  `cvglViews::open`.
+
+### The region maths (`include/ScreenFit.hpp`, pure, unit-tested)
+
+A region is a `glm::vec4` `(x, y, w, h)` in screen 0-1, top-left origin, Y down.
+
+- `glm::ivec4 regionPixels(glm::vec4 region, glm::ivec2 screen)`: the region in screen pixels,
+  GL's bottom-left origin. Each edge is rounded the way `place`'s scissor rounds: `x0 = lround(x
+  W)`, `x1 = lround((x + w) W)`, `y0 = lround((1 - y - h) H)`, `y1 = lround((1 - y) H)`. The
+  result is `(x0, y0, x1 - x0, y1 - y0)`. Two regions that meet at the same value meet at the same
+  pixel.
+- `glm::vec4 regionInWindow(glm::vec4 region, glm::ivec2 screen, glm::vec2 window)` is
+  `fitRect(regionPixels(region, screen).zw, window)`. It gives where the view's picture sits in a
+  window measured in `window`'s units (points or pixels): centred, with bars.
+- `cursorToScreen(cursor, window, screen, region)` gains `region`. With `p =
+  regionPixels(region, screen)` and `r = regionInWindow(region, screen, window)`: `local = (cursor -
+  r.xy) / r.zw`, and the result is `((p.x + local.x p.z) / W, (H - p.y - p.w + local.y p.w) / H)`.
+  It is not clamped, as now: past the region's edge the value is in the neighbouring region's
+  coordinates (Agreed, 5). It gives `(0, 0)` when `r` has no area. With the whole-screen region it
+  is exactly today's function.
+- `cameraToWindow(transform, screen, window, region)` gains `region`. It is the same
+  composition, with `R` replaced by screen 0-1 to window through the region: `window = r.xy + (s
+  * screen - topLeft) * (r.zw / p.zw)`, where `topLeft = (p.x, H - p.y - p.w)`. With the
+  whole-screen region this is today's `R`.
+- `region` has no default argument. Every caller passes it, and the existing tests pass
+  `{0, 0, 1, 1}`.
+- The blit: the source is `regionPixels(region, screen)` and the destination is
+  `round(regionInWindow(region, screen, framebuffer pixels))`.
+
+### cvglViews (`include/cvglViews.hpp`, `src/gl/cvglViews.cpp`)
+
+```cpp
+class cvglViews
+{
+public:
+  struct View
+  {
+    std::string name;   // the window's title; the boot and pacing lines
+    glm::vec4 region;   // screen 0-1
+    GLFWwindow *window = nullptr;
+    GLuint read_fbo = 0; // made in this view's context: the source texture as colour attachment 0
+  };
+  ~cvglViews();
+  bool open(cvglContext &context, glm::ivec2 screen, const std::vector<ViewConfig> &views,
+            bool visible = true);
+  void setSource(GLuint texture);
+  const std::vector<View> &views() const;
+  const View *viewOf(GLFWwindow *window) const; // nullptr for a window that is not a view's
+  bool isGui(GLFWwindow *window) const;         // view 0's window
+  void drawAll(bool picture, const std::function<void()> &drawGui);
+  void waitForTick();
+  void swapAll();
+  void drawView(size_t i, bool picture, const std::function<void()> &drawGui);
+  void enterFullScreen(GLFWwindow *window);
+  void exitFullScreen(GLFWwindow *window);
+};
+```
+
+All of it runs on the main thread. The display link's callback runs on a thread of its own and
+touches only the tick state (Pacing).
+
+- **`open`**: view 0's window is made by `context.setupWindow(size, name, visible)`. Its context is
+  the app's one context, where the scene, ImGui and the recorder live. Each other view's window is
+  made by `glfwCreateWindow(size, name, nullptr, <view 0's window>)`, so its context shares view
+  0's objects: textures, but not FBOs or VAOs (probe 1). The window hints `setupWindow` set are
+  still in force (GLFW keeps them until `glfwDefaultWindowHints`), so every view gets the same
+  pixel format.
+  - `size` is `regionPixels(region, screen).zw` in screen coordinates, capped to the primary
+    monitor's work area keeping the aspect. That is `setupWindow`'s cap, moved into a function
+    both use.
+  - Each view after the first opens 40 points right of and below the one before (Raised 6).
+  - Every view but the first gets a hidden cursor (`GLFW_CURSOR_HIDDEN`) and a close callback that
+    sets the close flag back to false (Agreed, 8).
+  - Swap interval 0 on every view, each context made current in turn. `setupWindow` no longer
+    sets one.
+  - It leaves view 0's context current and prints one green line, for example `[views] operator
+    1512x425 (gui), left 1920x1080 [0, 0, 0.5, 1] (paces), right 1920x1080 [0.5, 0, 0.5, 1]`. The
+    region is left out when it is the whole screen.
+  - It returns false when a window cannot be made, and destroys the windows already made.
+- **`setSource(texture)`**: for each view, in that view's context, `glGenFramebuffers` and the
+  texture attached as `GL_COLOR_ATTACHMENT0` of `GL_READ_FRAMEBUFFER`. It is called once, after
+  the scene and its screen exist. The screen's texture lives for the whole run: it is made once,
+  in `cvglScene::init`. It leaves view 0's context current.
+- **`drawView(i, picture, drawGui)`**: makes view i's context current, binds framebuffer 0, sets
+  the viewport to the framebuffer and clears it to (0, 0, 0, 0), black as today. If `picture` and a
+  source is set, it blits from the view's read FBO by the rects above, `GL_LINEAR`. If `i == 0`
+  and `drawGui` is set, it calls `drawGui()`. It does not swap, and leaves view i's context
+  current. `drawAll` and the tests call it.
+- **`drawAll(picture, drawGui)`**: `drawView` for every view in config order, each followed by
+  `glFlush()` in that view's context, so the blits and the GUI are sent to the GPU before the wait
+  rather than at the swap (Raised 7). It ends with view 0's context current.
+- **`waitForTick`**: see Pacing.
+- **`swapAll()`**: `glfwSwapBuffers` for the pacing view first, then for the others in config
+  order, each with its context made current (Raised 7). Nothing else runs between the tick and
+  the swaps. It ends with view 0's context current.
+- **Fullscreen** moves here from `cvglContext`, unchanged, but per view. On macOS it is the
+  window's native fullscreen. Elsewhere it is GLFW monitor fullscreen, with the restore position
+  and monitor list kept per view.
+- **`~cvglViews`** stops the display link. Then, for each view in its own context, it deletes the
+  view's FBO. It destroys every window but view 0's, which is the context's own and goes with
+  `glfwTerminate`. It ends with view 0's context current. In MainProcess it is declared after
+  `context`, so it is destroyed before `glfwTerminate` runs.
+
+### Pacing (`cvglViews::waitForTick`)
+
+- **On macOS** it is a `CVDisplayLink` on the display that the pacing view's window is on. Its
+  callback takes a mutex, increments a tick count and notifies a condition variable (probe 2's
+  code). `waitForTick` does three things:
+  1. **Follow.** It finds the display under the pacing window's centre (`glfwGetWindowPos` and
+     `glfwGetWindowSize`, then `CGGetDisplaysWithPoint`). If that differs from the link's display,
+     it stops and releases the old link, and makes and starts a new one
+     (`CVDisplayLinkCreateWithCGDisplay`). A centre on no display keeps the current link. The
+     first call makes the first link, using `CGMainDisplayID()` if the centre is on no display.
+     Each new link prints in green, for example `[views] left paced by BenQ PD2700U (display 2),
+     60.00 Hz`. The name comes from the GLFW monitor whose `glfwGetCocoaMonitor` is that display,
+     and the rate from `CVDisplayLinkGetNominalOutputVideoRefreshPeriod`.
+  2. **Wait for a tick that comes after this call starts** (Raised 3). The count at entry is
+     `seen`, and the wait ends when `ticks > seen`, or after 100 ms. So a render that overruns a
+     tick shows the previous frame for one more refresh, and the swap keeps its phase.
+  3. **On timeout it presents anyway.** It prints in yellow once, then stays quiet until a tick
+     arrives again: `[views] no refresh from display 2 for 100 ms: presenting without waiting`
+     (Raised 4).
+- The tick count and the timing-out flag belong to the class (a pimpl), not to a link, so a
+  remade link keeps the count. CVDisplayLink is deprecated from macOS 15, so the file silences
+  `-Wdeprecated-declarations` around its calls with a pragma.
+- **With no display link** (not macOS, or `CVDisplayLinkCreateWithCGDisplay` fails, printed in
+  red), the pacing view's swap paces the loop for the rest of the run: interval 1 on its context,
+  0 on the others, and `waitForTick` returns at once (Raised 5). That is today's pacing (probe 3:
+  uneven on a projector). It is kept as the fallback because it needs nothing.
+- **Lifecycle**: the link is stopped (`CVDisplayLinkStop`) and released in the destructor body,
+  before the mutex and the condition variable are destroyed. This assumes `CVDisplayLinkStop` does
+  not return while a callback is running. That is not documented; the probe stopped and released
+  links between cases without fault.
+- **CMake**: on `APPLE`, `libcvgl` links `-framework CoreVideo -framework CoreGraphics`. The file
+  is a `.cpp` (C APIs only, plus `glfw3native.h` as `cvglContext.cpp` already uses it), so the
+  `src/*.cpp` glob picks it up. Re-run `cmake -B build`.
+
+### MainProcess
+
+The loop (`run`, :466) becomes:
+```cpp
+while (!context.shouldClose() && !shutdownRequested())
+{
+  glfwPollEvents();
+  draw();
+  m_views->drawAll(m_present_picture, [this] { m_gui.drawFrame(); });
+  m_views->waitForTick();
+  m_views->swapAll();
+}
+```
+The first pass draws before it waits, so no view ever swaps a back buffer nothing drew.
+- **`draw()`** renders the next frame and no longer swaps or polls.
+  - It sets `m_present_picture` (new, a `bool`, read only by `run`) to `scene_drawn`. It sets it to
+    false on the first-frame wait, where today it clears, swaps and returns (:694-705).
+  - The `!context.isActive()` branch (:733-738) goes: the context is current after `swapAll`.
+  - At its end, after the recorder's update, it calls `glFlush()`. The other views' contexts read
+    the screen's texture, and a change to a shared object reaches another context after a flush
+    in the context that made it (probe 1 measured this with a flush alone).
+  - The picture shown at a tick is the one `draw` rendered just after the tick before it. That is
+    the one refresh of added latency (Agreed).
+- **The GUI frame is built in `draw()` and drawn in `drawAll`.** `draw()` (:778-786) calls
+  `setCameraToWindow(cameraToWindow(transform, screen, <the GUI window's size>, <view 0's
+  region>))`, `beginFrame`, `setRecordedSeconds`, `drawInspector` and `buildFrame`. Nothing is
+  presented from inside `draw`.
+- **`startCamerasAndWindow`** (:160) replaces `setupWindow` with `m_views =
+  std::make_unique<cvglViews>(); if (!m_views->open(context, m_screen_size,
+  appConfig.screen_views)) return false;`. `init` calls `m_views->setSource(m_scene->screen()
+  .texture())` after `m_scene->init` (:87). `m_views` is declared after `m_recorder`, so it is
+  destroyed before the recorder, the scene and `context`.
+- **`installInputCallbacks`** (:897) installs the three callbacks and the user pointer on every
+  view's window. It still runs before `m_gui.init`, so ImGui chains to them on view 0. The poll
+  store is seeded from view 0's window.
+- **The callbacks pass the window on**: `onKey(window, ...)`, `onMouseButton(window, ...)`,
+  `normalizedCursor(window, ...)`.
+- **`normalizedCursor(window, px, py, nx, ny)`** (:961) takes the region from `viewOf(window)` (the
+  whole screen when null) and the size from that window, then calls `cursorToScreen(...,
+  region)`.
+- **`onKey`** (:1045) gives the cue the key unless `m_views->isGui(window) &&
+  m_gui.wantsKeyboard()`. **`onMouseButton`** (:1052) does the same with `wantsMouse`, and reads the
+  cursor with `glfwGetCursorPos(window)`.
+- **`handleAppShortcut(window, key, mods)`**: Cmd+F and Cmd+W call `m_views->enterFullScreen(window)`
+  and `exitFullScreen(window)`. A key's window is the focused one, because GLFW sends keys to the
+  focused window. Cmd+C, Cmd+A, Cmd+P and Cmd+R are unchanged.
+- `shouldClose` still reads view 0's window, which is `context`'s.
+
+### cvglContext
+
+- `setupWindow` no longer sets a swap interval; cvglViews sets one per view. Its size cap moves
+  into a free function, `glm::ivec2 capToWorkArea(glm::ivec2)` in `cvglContext.hpp`, which
+  `open` also uses. `setupWindow` keeps its print.
+- Removed: `drawAndPoll`, `enterFullScreen`/`exitFullScreen` and the non-Apple fullscreen members,
+  which move to cvglViews. The legacy apps call `drawAndPoll`, and they already do not build.
+
+### cvglScene, cvglScreen
+
+- Removed: `cvglScene::present` and `cvglScreen::blitTo`. Every view, view 0 included, blits
+  through its own read FBO: one path.
+
+### cvglGUI
+
+- `render()` splits in two. `buildFrame()` is `ImGui::Render()` and the mirror (:201-231).
+  `drawFrame()` is `ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData())`, skipped while
+  `GetDrawData()` is null, as it is before the first build. ImGui's draw data stays valid from
+  `Render` to the next `NewFrame`.
+- The multi-viewport block (:235 on) goes, since multi-viewport is off (Decided against).
+
+### Tests
+
+- **`test_screen_fit`** (no GL):
+  - `regionPixels`: `[0.5, 0, 0.5, 1]` of 3840x1080 is (1920, 0, 1920, 1080), and `[0, 0.25, 1,
+    0.5]` of 1920x1080 is (0, 270, 1920, 540). For thirds of 1000x10, `[0, 0, 1/3, 1]` and `[1/3, 0,
+    1/3, 1]` meet at 333.
+  - `cursorToScreen` through `right` (`[0.5, 0, 0.5, 1]`, screen 3840x1080, window 1920x1080): the
+    centre is (0.75, 0.5) and the top-left corner (0.5, 0). In a 1920x1200 window (bars above and
+    below), (960, 60) is (0.75, 0). The existing assertions pass with the whole region.
+  - `cameraToWindow` through `right`, identity transform: camera texcoord (0.75, 0.5) is at window
+    (960, 540), and (0.5, 0.5) at (0, 540).
+- **`test_screen_config`**:
+  - Accepted: one view; three views with the second pacing; no `paces`, giving the first; no
+    `views`, giving `cvgl`, whole, pacing; thirds `[0.6667, 0, 0.3333, 1]`.
+  - FATAL: `views: []`, a view without `name`, `""`, two views with the same name, an unknown view
+    key, a `region` of 3 numbers, `w` 0, `x` -0.1, `x + w` 1.01, two `paces`, `paces: 1`, an
+    unknown `screen` key.
+- **`test_gl_views`** (hidden windows; SKIP without a display):
+  - Setup: a context; a 64x32 `cvglScreen` with its left half red and its right half blue
+    (scissored clears, then `resolve`, as in `test_gl_record`); views `a` `[0, 0, 0.5, 1]` and `b`
+    `[0.5, 0, 0.5, 1]` opened hidden; `setSource`.
+  - `drawView(0, true, gui)`, then a read at the centre of view 0's framebuffer: red, and `gui`
+    called once. `drawView(1, true, gui)`: blue at the centre, and `gui` not called.
+  - View b's window resized to twice its width: bars either side, blue in the middle. This is the
+    old case 17's assertion, moved here.
+  - The screen cleared green in view 0's context, `glFlush`, then `drawView(1, ...)`: green. So
+    another context sees the change, as in probe 1.
+  - `drawView(0, false, nullptr)`: black.
+  - `viewOf(<b's window>)->name == "b"`, and `isGui` is true for a's window only.
+- `test_gl_feedback`'s case 17 (present) is removed along with `cvglScene::present`.
+- **At landing, by hand.** The user runs these in their own terminal, because the sandbox cannot
+  run windows. The numbers go into "S4 as built".
+  - The loop's period, p05/p50/p95, from a temporary print that is removed afterwards: one view on
+    the BenQ (60.0 Hz expected) and on the built-in display (120.0 Hz expected).
+  - Two views, the GUI on the built-in and the pacing view on the BenQ.
+  - The pacing view dragged to the other display prints the pacing line, and the rate follows.
+  - Cmd+Q from a projector view quits. The close button on a projector view does nothing. Cmd+F
+    fullscreens the focused view.
+  - If the phone instrument is at hand: one take of the app's own loop on the BenQ, expecting probe
+    4's 0 ms result.
+
+### To confirm when built (assumed)
+
+- Cmd+Q sends a close request to every window (GLFW's Cocoa `applicationShouldTerminate:`), so it
+  quits from any view. This is from memory of GLFW's source.
+- Cursor movement over a view that is not focused. macOS sends mouse-moved events to the key
+  window, so the position may arrive from the focused view's window and be mapped through its
+  region (spill) until the hovered view is clicked. If so, raise it. The candidate fix is to map
+  by the view under the cursor's global position.
+- A view in another Space, or hidden, swapping with interval 0 does not block. Minimized was
+  measured in probe 2; another Space was not measured with interval 0.
+- GLFW window positions and CG global display coordinates share an origin and units, which the
+  Follow step relies on.
+
+### Docs on landing
+
+- `CHANGELOG.md`:
+  - `screen.views`, with an example.
+  - The loop is paced by the pacing view's display and presents on its tick, for every config
+    including no views. That costs one refresh more latency and runs the loop at the display's
+    rate: 120 Hz on the built-in display, where today it runs at about 80.
+  - Cmd+F and Cmd+W act on the focused view, and a view other than the first cannot be closed.
+  - `mouseX()`/`mouseY()` and clicks go through the view's region, with spill over a view's bars.
+  - The boot and pacing lines.
+- `ARCHITECTURE.md`: the main loop (poll, render, draw the views, wait, swap); the §2 summaries for cvglContext
+  and the new cvglViews; threading: the display link's callback thread.
+- `CLAUDE.md`: the cue-system paragraph's `mouseX()`/`mouseY()` sentence ("over the screen ... past
+  0-1 over the black bars") gains "through the view's region".
+- This doc: "S4 as built", Staging, status.
+
+### Not in S4 (added while writing)
+
+- The status protocol reporting the views or the pacing display.
+
+### Raised while writing (agreed 2026-11-29)
+
+1. **View names are required, non-empty and unique.** The name is how the windows are told apart
+   while placing them, and a default `view 2` tells nothing. Agreed as recommended. Not taken:
+   optional, defaulting to `view <n>`.
+2. **Region and list rules**: four numbers, a positive size, inside the screen with 1e-6 slack;
+   `views: []` is FATAL. Agreed as recommended. Not taken: a region past the screen's edge (black
+   there); `[]` as no views.
+3. **A render that overruns a tick waits for the next tick.** The previous frame is held one more
+   refresh, and the swap keeps its phase, because probe 4 shows that the commit's phase decides
+   the hold-then-skip beat. Agreed as recommended. Not taken: take the tick that passed and swap
+   at once, which avoids the hold but lands the commit at an arbitrary phase.
+4. **No tick for 100 ms** (the display asleep, its link stalled): swap anyway, one yellow line per
+   streak. Agreed as recommended. Not taken: another timeout; no line.
+5. **No display link** (not macOS, or one cannot be made): the pacing view's swap paces the loop,
+   interval 1, as today. Agreed as recommended. Not taken: refuse to start.
+6. **Views open cascaded**, 40 points from the one before. Agreed as recommended. Not taken:
+   stacked exactly on top of each other (GLFW centres every new window on the primary display).
+7. **Only the swaps follow the tick.** Every view is drawn (its blit, and the GUI on view 0) and
+   flushed before the wait; on the tick the loop only swaps, the pacing view first, then the others
+   in config order. The GUI's draw time then never sits between the tick and the hand-off, where
+   probe 4 leaves little room: clean with the swaps 1-4 ms after the tick, the beat in 5 of 6 runs
+   with 4 or 8 ms more. The latency is unchanged, since the picture shown at a tick is still the one
+   rendered after the tick before. This refines proposal 7, which blits and swaps on the tick.
+   Agreed as the alternative raised in chat. Not taken (the draft's recommendation): draw and swap
+   each view on the tick, the pacing view first; with the GUI on the pacing view (the default), the
+   GUI's draw then delays that swap.
