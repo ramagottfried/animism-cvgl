@@ -1,7 +1,8 @@
 # Output: the screen, fit per source, recording, views — plan
 
-Status: **built** (2026-11-29). S1 (the screen), S2 (fit per source), S3 (recording) and S4 (views)
-built. Open items: "S3 as built" (the first-recording drop) and "S4 as built" (not yet checked).
+Status: S1 (the screen), S2 (fit per source), S3 (recording) and S4 (views) **built**
+(2026-11-29); S5 (flips) **agreed and specified** (2026-11-29), not built. Open items: "S3 as
+built" (the first-recording drop) and "S4 as built" (not yet checked).
 Follows the GL compositing framework (`docs/compositing-framework-plan.md`, G1-G4 built),
 whose "To explore later" raised both "Several video sources" and "GPU-to-CPU readback: recording".
 
@@ -34,6 +35,9 @@ first camera. Both features hit that first, so it is fixed first.
   S1 itself keeps one window. Fullscreen is the window's own macOS fullscreen on the monitor it is on
   (Cmd+F, as the green button); placing windows on monitors by hand is the first step for views
   (2026-11-28).
+- **S5. Flips** (raised, agreed and specified 2026-11-29, see "S5" and "S5 spec"). A flip per
+  camera, at capture, for the audience, and a flip per view, for a performers' monitor or a ceiling
+  projector, both written `none`/`x`/`y`/`xy`; `/anim/mirror_gui` removed.
 
 ## What exists (read 2026-11-28, at 4e33247)
 
@@ -1721,3 +1725,168 @@ Measured at landing, `lua_core` in the user's terminal with two views, `operator
 - **Not yet checked**: `mouseX()`/`mouseY()` over a view that is not focused (the spec's "To
   confirm when built"); a view swapping in another Space; what a view that does not pace shows
   (S4 Agreed, "Open"). The phone take was not made.
+
+## S5. Flips (agreed 2026-11-29)
+
+The setup they are for: the audience's image is on a gauze at the front of the stage, which the
+performers also see from behind. Each camera's orientation is chosen for the audience first; the
+performers' monitor may then need flipping again to make performing easier; and a projector hung
+from the ceiling shows the screen reversed. The GUI goes on a view of its own (the operator's
+laptop), so it never has to read through a flip.
+
+### Agreed (chat, 2026-11-29)
+
+1. **Two flips, in two places, applied one after the other.** A camera's flip turns its frames as
+   they arrive, before analysis, so the picture, the contours, the centroids and every analysis
+   value agree with it (`applyFlip`, which exists). A view's flip turns that view's copy of the
+   screen and nothing else: the other views and the recording are untouched. A view flipped back
+   against a mirrored camera shows the camera unmirrored, and any text a cue draws reversed.
+2. **One notation for both: `none`, `x`, `y`, `xy`.** `x` reverses x (a left-right mirror), `y`
+   reverses y (upside down), `xy` both (a half turn). It replaces the camera's 0-3 numbers.
+3. **Camera flip**: `cameras[].flip` in config, a string; `/video/<n>/flip` over OSC (and so in
+   the panel), per camera, in place of `/video/flip`, which reached only the camera shown.
+4. **View flip**: config only, a `flip` key on a view. A flip is a fact about the room, set up once.
+5. **`/anim/mirror_gui` is deleted.** The panel never flips.
+6. **Video files flip too.** `cvglVideoPlayer` never called `applyFlip`, so a flip on a movie
+   source did nothing (found while reading). Fixed here, so a rehearsal video behaves like the
+   camera it stands in for.
+7. **Configs are migrated**, `proj/sc-dev/config.json` included, though it holds other
+   uncommitted changes: only its `flip` line is edited, and only that hunk is staged.
+
+### Decided against (S5)
+
+- **A per-camera flip in the placement** (`place()`, a negative scale; free on the GPU, the maps
+  following through the inverse). Offered in chat, then withdrawn once the capture flip was read:
+  it would be a second mechanism for the same thing, and it leaves the raw analysis
+  (`analysis:centroid_x(i)`) unmirrored, so only cues going through `cameraToScreen` would agree
+  with the picture.
+- **Rotating a view by 90 or 270 degrees** (a projector on its side). A blit cannot rotate: it
+  would need a textured draw per view, and the window's shape swaps. Left to macOS's own display
+  rotation (System Settings, Displays, Rotation), whose effect on pacing is not measured.
+- **A live view flip** (a panel toggle, a key chord on the focused view, OSC by view name or
+  index): a flip is set once at setup, and view names are not addresses (S4).
+- **Keeping `/anim/mirror_gui`** as a separate switch: with the GUI on its own view nothing needs
+  it, and on a flipped view 0 it would flip the camera overlay (drawn on ImGui's background list)
+  a second time.
+- **`mirror: true` per camera** in place of the four values: one notation in both places.
+- **Rendering the scene twice** (the camera mirrored for the performers and not for the audience,
+  with text reading right on both): neither flip does that, and this setup does not need it.
+
+## S5 spec (2026-11-29)
+
+### Flip (`include/Flip.hpp`, new, pure)
+
+```cpp
+enum class Flip { None, X, Y, XY };
+std::optional<Flip> flipFromName(std::string_view name); // "none" "x" "y" "xy", case-sensitive
+const char *flipName(Flip f);                            // the inverse
+inline bool flipsX(Flip f) { return f == Flip::X || f == Flip::XY; }
+inline bool flipsY(Flip f) { return f == Flip::Y || f == Flip::XY; }
+```
+
+Anything but the four names is `nullopt`, `"X"`, `"h"` and `"1"` included.
+
+### Camera flip
+
+- **`cvglCameraBase`**: `std::atomic<Flip> m_flip{Flip::None}`, `setFlip(Flip)`, `Flip getFlip()
+  const`. `applyFlip` maps X to `cv::flip` code 1, Y to 0, XY to -1, and does nothing for None or
+  an empty frame. The `0=None, 1=H, 2=V, 3=Both` comment goes.
+- **`cvglVideoPlayer::cvCamLoop`**: `applyFlip(_frame)` immediately before
+  `m_processFrameCallback(_frame)`, inside that `if`, not after `cap.read`. A held frame is stored
+  unflipped and delivered as a fresh clone each time, so flipping at delivery flips each copy once
+  and a flip changed during a hold shows at once. DeckLink and `cvglCVCamera` are unchanged.
+- **Config** (`ConfigLoader::load`, where `cameras` is copied): for each object in `cameras` with
+  a `flip`, the value must be a string `flipFromName` accepts. Anything else, a number included, is
+  `FATAL: cameras[<i>].flip must be "none", "x", "y" or "xy"; got <dump>`, and load returns false.
+  Nothing else in a camera entry is checked here.
+- **`CameraFactory::createProviders`**: `flipFromName(cam_config.value("flip", "none"))`, which
+  load has already checked, then `setFlip`. The print becomes `Camera <i> (<type>) flip <name>`,
+  when not none.
+- **OSC**: `/video/flip` is removed. In `mainParameters()`, for each camera id `n` whose provider
+  is not null, `param::Choice("/video/<n>/flip", ...)` with choices `none x y xy`, the description
+  `How camera <n>'s frames are flipped as they arrive, before analysis: none, x (left-right
+  mirror), y (upside down) or xy (both).`, a getter `flipName(cam->getFlip())`, and a setter that
+  refuses an unknown value with a yellow stderr line naming the address and the value, leaving the
+  old one (as `/video/<n>/fit` does). The lambdas capture the provider's `shared_ptr` by value. A
+  null provider (a camera that failed to open) gets no address: there is nothing to flip. The
+  providers exist by then (`init` runs `startCamerasAndWindow` before `initMainParamHandlers`).
+  The setter runs on the OSC thread; `m_flip` is atomic and `applyFlip` reads it once a frame.
+
+### View flip
+
+- **`ViewConfig`** gains `Flip flip = Flip::None`. `parseScreen` accepts `flip` on a view: a
+  string `flipFromName` accepts, or `FATAL: <at> ("<name>").flip must be "none", "x", "y" or
+  "xy"; got <dump>`. The unknown-key FATAL and the header comment (`ConfigLoader.cpp:12`) list
+  `flip`.
+- **`cvglViews::View`** gains `Flip flip`, copied in `open`.
+- **`drawView`**: the destination's x edges are swapped when `flipsX`, and its y edges when
+  `flipsY` (`glBlitFramebuffer` mirrors when source and destination run opposite ways). The source
+  and `dst` themselves are unchanged: bars are symmetric, so a flip moves nothing.
+- **The boot line** adds `flip <name>` to a view's tags when not none: `stage 1920x1080 (paces,
+  flip x)`.
+- **`cursorToScreen(cursor, window, screen, region, Flip flip)`**: after `local = (cursor - r.xy) /
+  r.zw`, `local.x = 1 - local.x` when `flipsX` and `local.y = 1 - local.y` when `flipsY`; the rest
+  as now, still unclamped. So the value is the screen point under the cursor in the flipped
+  picture.
+- **`cameraToWindow(transform, screen, window, region, Flip flip)`**: today's result, then
+  reflected about the centre of `r`: `x -> 2 r.x + r.z - x` when `flipsX`, `y -> 2 r.y + r.w - y`
+  when `flipsY`. As a matrix, `mat3(sx, 0, 0, 0, sy, 0, tx, ty, 1) * <today's>`, with `sx = -1, tx
+  = 2 r.x + r.z` when flipping x and `1, 0` otherwise (likewise y). Its one reader is view 0's
+  camera overlay.
+- No default arguments: every caller passes the flip, and the existing tests pass `Flip::None`.
+  `MainProcess::draw` passes `views().front().flip`; `normalizedCursor` passes `view ? view->flip :
+  Flip::None`.
+
+### `/anim/mirror_gui` removed
+
+- `cvglGUI`: `m_mirror_x` (and its comment, which named the wrong address), `setMirrorX`,
+  `m_mirror_applied`, `m_last_mirrored_event`, `mirrorQueuedMouse` and its call in `beginFrame`,
+  and the draw-data mirroring in `buildFrame`. `imgui_internal.h` goes if nothing else uses it.
+- `MainProcess`: the `/anim/mirror_gui` parameter.
+
+### Config migration
+
+`"flip": 0` becomes `"none"` (kept, so the key stays visible in a config set up at a venue), `1`
+becomes `"x"`, `2` `"y"`, `3` `"xy"`, in `proj/apo-basic-send/config.json`,
+`proj/basic-test/config.json`, `servers/lua_core/config.json` and `proj/sc-dev/config.json` (only
+its `flip` line; Agreed 7). No other config, fixture or cue uses `flip` or `/video/flip`
+(checked). The settings logs (`proj/*/logs/cvgl-settings-*.txt`) keep old addresses; nothing reads
+them back.
+
+### Tests
+
+- **`test_screen_fit`**:
+  - `flipFromName`/`flipName` round-trip the four names; `"X"`, `"h"`, `"1"` and `""` are nullopt.
+  - `cursorToScreen` through `right` (`[0.5, 0, 0.5, 1]`, screen 3840x1080, window 1920x1080):
+    with X, (0, 0) is (1.0, 0), (480, 270) is (0.875, 0.25), and the centre stays (0.75, 0.5);
+    with Y, (0, 0) is (0.5, 1.0); with XY, (1.0, 1.0). With None, the existing values.
+  - `cameraToWindow` through `right`, identity transform: with X, camera (0.5, 0.5) is at window
+    (1920, 540), where it is (0, 540) unflipped, and (0.75, 0.5) stays at (960, 540); with Y,
+    (0.75, 0.25) is at (960, 810), where it is (960, 270) unflipped.
+- **`test_screen_config`** (temp configs through `ConfigLoader::load`, as now):
+  - Accepted: a view with `flip: "x"` (gives X), `"none"`, and none given (None); a camera with
+    `flip: "xy"`, and one without.
+  - FATAL: a view `flip` of `1`, `"X"` and `"h"`; a camera `flip` of `1` and `"H"`.
+- **`applyFlip`**, if `cvglCameraBase` can be subclassed in the test without more than stubs: a 2x2
+  frame of four colours, X swaps the columns, Y the rows, XY both, None nothing. This pins the
+  mapping onto `cv::flip`'s codes, which is the confusing part.
+- **`test_gl_views`**: two more views opened hidden, over the whole screen: `mx` with `flip: x`
+  and `my` with `flip: y`. With the existing left-red, right-blue screen, `mx` reads blue a quarter
+  of the way across its framebuffer and red three quarters across. With the screen re-cleared green
+  above and black below (scissored, then `resolve`), `my` reads green a quarter of the way up its
+  framebuffer (GL origin).
+- **By hand, at landing** (the user's run, outside the sandbox): a camera with `flip: "x"` shows
+  mirrored with its contours on it, and `/video/0/flip` from the panel changes it live; a flipped
+  view beside an unflipped one, the cursor over the flipped one giving the point under it (a cue
+  printing `mouseX()`); view 0 flipped, the panel readable and the overlay labels on their objects;
+  a movie source flipping, also while held; the panel still taking clicks with the mirror code gone.
+
+### Docs on landing
+
+- `CHANGELOG.md`: `cameras[].flip` as a string (before/after), `/video/flip` to `/video/<n>/flip`,
+  a view's `flip`, `/anim/mirror_gui` removed (put the GUI on a view of its own), movie sources now
+  flip.
+- `ARCHITECTURE.md`: the views section (the flip in the blit and the cursor map) and wherever
+  camera capture is described. Grep the docs for `/video/flip`, `mirror_gui` and `flip` before
+  finishing.
+- This doc: "S5 as built", Staging, status.
