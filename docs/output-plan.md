@@ -1000,18 +1000,76 @@ Next, when this is picked up:
 
 ## S4: views (in discussion)
 
-Not agreed yet. Proposed 2026-11-28 in chat, numbered for the discussion: (1) views declared in
-config at boot, `"views": [...]`, none = today's one window; (2) a region in screen 0-1, top-left
-origin, Y down, as `mouseX()`/`mouseY()`; (3) the GUI always on the first view; (4) placement by
-hand (drag, Cmd+F); (5) input from every view, mapped through its region; (6) cursor hidden except
-over the GUI's view (as now: ImGui's backend shows it every frame, `imgui_impl_glfw.cpp:1040`);
-(7) the first view's swap paces the loop, the others don't wait; (8) closing a view other than the
-first does nothing. Proposed out: edge blending, warping, per-view colour, runtime views, placement
-in config or remembered, a view of a target other than the screen.
+Proposals 1-6 and 8 not agreed yet; the use cases, the screen model and the pacing (7, revised)
+are (2026-11-29, below). Proposed
+2026-11-28 in chat, numbered for the discussion: (1) views declared in config at boot, `"views":
+[...]`, none = today's one window; (2) a region in screen 0-1, top-left origin, Y down, as
+`mouseX()`/`mouseY()`; (3) the GUI always on the first view; (4) placement by hand (drag, Cmd+F);
+(5) input from every view, mapped through its region; (6) cursor hidden except over the GUI's view
+(as now: ImGui's backend shows it every frame, `imgui_impl_glfw.cpp:1040`); (7) the first view's
+swap paces the loop, the others don't wait; (8) closing a view other than the first does nothing.
+Proposed out: edge blending, warping, per-view colour, runtime views, placement in config or
+remembered, a view of a target other than the screen.
 
 Facts read before proposing: one window, one GL context (`cvglContext.cpp`); `present` blits the
 screen's resolve FBO into framebuffer 0 (`cvglScreen.hpp` `blitTo`); ImGui bound to that window
 (`cvglGUI.cpp:53`, multi-viewport commented out); input callbacks on that window only.
+
+### Use cases (stated 2026-11-29)
+
+1. **A stage monitor**: performers see the output on a monitor on stage. A view of the whole
+   screen; it need not pace.
+2. **Several projectors**, both definite: (i) one picture across them, side by side or
+   overlapping; (ii) a different picture on each, e.g. one camera on one projector and another
+   camera on the other. Not a use case: a projector running a piece of its own (own cues, own
+   timeline) that only shares the camera.
+
+### Agreed (2026-11-29)
+
+- **One process** for every view ("i and ii are definites", then "yes wide screen"). The camera,
+  its analysis, the cue and the GL objects are shared for free, and (i) needs both projectors in
+  one picture anyway.
+- **One wide screen, a view per projector showing its region** ("yes wide screen"). (ii) is a
+  layout of the screen: each camera placed in its own area (S2's `/video/<n>/area`), each view
+  showing the region its projector covers. Two 1920x1080 projectors side by side make a 3840x1080
+  screen, and the recording is both side by side. Accepted with it: an effect that reads
+  neighbouring pixels (displace, blur, a loop's zoom) can cross the seam between regions, and an
+  effect on one projector alone is masked to its region but costs the whole width; projectors of
+  different resolutions share one pixel grid, each region scaled to its view; overlapping
+  projectors are twice as bright in the overlap while edge blending is out.
+- **Analysis stays on one camera** ("analysis of one camera is fine for now"), the one
+  `/video/source` picks. Other cameras' images are shown (`camera_<n>`, placed per source) but not
+  analysed; analysing several is the compositing plan's "Later". Floated, not agreed: analyse
+  several cameras as one wide image, as the screen does for projectors ("maybe we could do a
+  similar wide image approach, idk tbd").
+- **The loop is paced by a projector's display link and presents on the tick** (proposal 7
+  revised, "ok let's go for a", 2026-11-29). The loop waits for that display's CVDisplayLink tick,
+  blits the frame already rendered into every view and swaps (no swap waits), then renders the
+  next frame. The hand-off to the display then sits ~1 ms after the tick whatever the render
+  takes, where probe 4 found every frame shown once. Accepted with it: one refresh more between
+  camera and light (16.7 ms at 60 Hz), "noticeable from an HCI standpoint", hopefully not to the
+  audience. Open: which projector paces when there are two, and what the other shows (two outputs
+  not on one clock drift apart; not measured). Floated, not agreed: start rendering as late before
+  the next tick as the measured render time allows, cutting the added latency toward the render
+  time.
+
+### Decided against (S4)
+
+- **A process per projector**, the second getting the first's camera (asked 2026-11-29, answered
+  one process). Frames would cross processes (IOSurface/Syphon, new), the analysis would run twice
+  or its results be sent across (a new protocol), two cue runners kept in step (cue changes, key
+  presses, the one OSC listen port), and the pictures would drift apart with no shared frame tick
+  (feedback, randomness, motion across projectors). It would buy isolation from a crash or shader
+  hang, and each process pacing its own display.
+- **Several screens, each its own size**, for (ii): the cleanest separation, but every target, the
+  loop, the placements and the chain are made against one screen.
+- Not now, kept as the fallback if the seam matters: **a view of a target other than the screen**,
+  for (ii). Each picture's effects stay inside it, but targets are the screen's size, not
+  antialiased and not recorded.
+- **Rendering on the tick** (choice (B), 2026-11-29): no added latency, but the hand-off moves with
+  the render time, and 4-8 ms after the tick gave the hold-then-skip beat in 5 of 6 runs (probe 4).
+- **Vsync on the first view** (proposal 7 as first proposed; (a) of the 2026-11-29 chat): on the
+  projector two thirds of refreshes skip (probe 3).
 
 ### Probe (measured 2026-11-28)
 
@@ -1043,3 +1101,190 @@ PD2700U 60 Hz (1920x1080 points, scale 2). 4-6 s a case, the first 1.5-3 s disca
 Bearing on proposal 7: vsync on every view is out (it halves the rate); a key choosing the pacing
 display is out (it does not lock). Vsync on the first view alone works but spins when that view is
 covered, so it needs a guard (a minimum loop period, say) or another pacing source. To discuss.
+
+Bearing of the use cases (2026-11-29): the display that should pace is a projector, while
+proposals 3 and 7 put the GUI and the pacing on the same first view, the operator's. Locking the
+loop to a projector is what a waiting swap cannot do (above), so the candidate is the display's
+own refresh signal (CVDisplayLink), measured in probe 2 below. The other candidate of the
+2026-11-29 chat, (a): vsync on the first view plus a minimum loop period against the
+covered-window spin.
+
+### Probe 2: pacing by a display's refresh signal (measured 2026-11-29)
+
+Standalone again (GLFW 3.5.1, same two displays). Window A on the built-in display, B on the BenQ,
+C a plain window placed over A to cover it. In the link cases no swap waits (interval 0 on every
+window): the loop waits on a condition variable that a `CVDisplayLink` callback for the chosen
+display notifies. 5 s a case, the first 2-3 s discarded. Known answers in the same run: the
+single-window baseline twice (85.2, 83.9 Hz, as probe 1's 79-83), and C covering a vsync-paced A
+spins (1570 Hz), so C does cover.
+
+| Case | Loop | Period ms p05 / p50 / p95 / max |
+|---|---|---|
+| 1 window on the BenQ (60 Hz), vsync | 75.6 Hz | 1.91 / 16.45 / 17.65 / 21.36 |
+| vsync B only, B fullscreen on the BenQ | 80.8 Hz | 2.75 / 14.51 / 16.92 / 19.24 |
+| link BenQ, A + B, no swap waits | 60.0 Hz | 15.88 / 16.67 / 17.47 / 17.66 |
+| link BenQ, B fullscreen | 60.0 Hz | 15.87 / 16.67 / 17.42 / 17.65 |
+| link BenQ, A covered by C | 60.0 Hz | 15.87 / 16.66 / 17.62 / 17.66 |
+| link BenQ, A minimized | 60.0 Hz | 15.81 / 16.67 / 17.62 / 17.65 |
+| link built-in (120 Hz), A + B | 120.0 Hz | 8.22 / 8.33 / 8.44 / 9.34 |
+| link built-in, 1 window | 120.0 Hz | 8.12 / 8.33 / 8.58 / 9.36 |
+
+- **A waiting swap does not pace even alone on a 60 Hz display**: 75.6 Hz, a quarter of the
+  periods under 6 ms. So today's single window on a projector is unevenly paced too (probe, not
+  the app).
+- **The link paces at exactly the chosen display's rate**, one loop per tick in every link case
+  (ticks skipped 0, waits timed out 0), the loop awake 0.01 ms after the callback. The +-0.8 ms
+  spread is the callback's own timing.
+- **Covered or minimized, the link keeps the rate**: no spin, no throttling to another rate.
+- **It also makes the 120 Hz display even** (8.33 ms, against probe 1's 8.3/16.7 split).
+- Swaps that do not wait cost 0.1-1.3 ms each.
+- `CVDisplayLink` is deprecated from macOS 15 (built with `-Wno-deprecated-declarations`).
+
+**Watched** (B fullscreen on the BenQ, a white bar moving a fixed step per frame, 12 s a case):
+CVDisplayLink "a bit of jitter"; vsync on A or on B (93, 86 Hz) "slightly more blurry" with
+"some slight jumps". A doubled or skipped frame is what the jumps look like: the BenQ shows an
+uneven subset of 86-93 frames a second.
+
+**The macOS 14 display links** (`NSScreen`'s and `NSView`'s `displayLinkWithTarget:selector:`, a
+`CADisplayLink`): made on the main thread, added to a run loop on a thread of their own, notifying
+the same condition variable, so the loop is unchanged. CVDisplayLink rerun in the same batch as the
+reference (15.74 / 16.67 / 17.58).
+
+| Case | Loop | Period ms p05 / p50 / p95 / max |
+|---|---|---|
+| NSScreen link BenQ, A + B | 60.0 Hz | 16.65 / 16.67 / 16.69 / 16.72 |
+| ... B fullscreen | 60.0 Hz | 16.63 / 16.67 / 16.70 / 16.76 |
+| ... A covered by C | 60.0 Hz | 16.64 / 16.67 / 16.69 / 16.71 |
+| ... A minimized | 59.6 Hz | 16.63 / 16.67 / 16.71 / 34.24 (one tick skipped) |
+| NSView link on B (BenQ), A + B | 60.0 Hz | 16.63 / 16.67 / 16.71 / 16.72 |
+| ... B fullscreen | 60.0 Hz | 16.63 / 16.66 / 16.70 / 16.71 |
+| NSView link on A (built-in), A covered | 120.0 Hz | 8.29 / 8.33 / 8.37 / 8.45 |
+| NSView link on A, A minimized | **no ticks** | the loop ran on its 100 ms wait timeout |
+
+- **The new links' loop is 30 times steadier than CVDisplayLink's**: +-0.03 ms around the period
+  against +-0.9 ms. It did not look smoother (watched, below): even loop timing is not even display.
+- **An NSView link follows its window**: B moved from the BenQ to the built-in mid-case went from
+  60.0 to 120.0 Hz with nothing retargeted. An NSScreen link stays on its screen (60.0 before and
+  after the same move).
+- **An NSView link stops while its window is minimized**, and keeps running while covered. An
+  NSScreen link keeps running in both.
+- The covering window's known answer (a vsync-paced A under C spins) is from the CVDisplayLink
+  batch, same code; not rerun with these.
+- Building it in: the library's glob takes `src/*.cpp` only, so an `.mm` needs a glob change
+  (`camera_probe.mm` is a tool target of its own).
+- Probe source: `.claude/probes/probe_pacing.mm` (untracked), modes `measure`, `measure2`, `watch`,
+  `watch2`; probe 1 beside it, `probe_views.cpp`.
+- Not measured: two external displays (the pictures of a wide screen across two projectors), where
+  only one display can pace and the other takes frames at its own refresh.
+
+**Watched, second batch** (same bar): CVDisplayLink, B fullscreen, "smooth that time"; NSScreen
+link, B fullscreen, "many ghost lines"; through the `measure2` cases (mostly B windowed on the
+BenQ, every link kind) "many little jumps in the movement, vs the laptop screen which was smooth".
+So the BenQ showed uneven motion under every pacing tried, windowed, while the built-in looked
+smooth throughout.
+
+The ghost lines, described: "a semi opaque bar to the right of the main bar, or maybe two bars
+moving with some overlap in the middle (vertically, not tearing)", the right edge "flashing
+slightly", consistently; "the overall movement was smooth but it was flashing with the motion
+blur, whereas that time the blue was very smooth and had no extra flashing". Checked against a
+known source on the BenQ (testufo.com in Safari): its 60 Hz bar is smooth ("sometimes the 60hz
+image jumps, but I think it is due to my eyes catching up"), and **its 30 Hz bar "has the ghost
+motion blur I am describing"**. So the eye and the BenQ do tell 60 from 30, and under the NSScreen
+link, B fullscreen, the BenQ looked like 30 distinct frames a second, consistently, while the loop
+made 60 evenly: about every other frame not shown, each shown one held for two refreshes (read
+from the look, not measured). Even loop timing at a bad phase is evenly bad.
+
+### Probe 3: what the projector shows, filmed (measured 2026-11-29)
+
+The eye and the loop timings disagreed, so the light itself was measured: a phone filming the
+BenQ in slow motion (240 fps, 1080p, the original file with real-time timestamps). The probe's
+`phone` mode draws two ArUco markers and a strip carrying the case id and the shown frame number
+(Gray code, each bit over its complement); `phone_decode.py` finds the strip in every video frame,
+reads the number, and classes each refresh by how far it moved: 1 a new frame, 0 the previous one
+held, 2+ frames skipped. The decoder was checked first on a synthetic video (keystone, noise, an
+LCD slower to darken than to brighten, known holds and skips: all read exactly), and it fails that
+test when given the wrong refresh period or no Gray decoding. 12 cases of 10 s, ~6 s of each
+analysed.
+
+**Known answers, same take**: a new frame every 30th tick reads as 30-refresh holds exactly; a new
+frame every 2nd tick as `1010` exactly; +2 per tick as `2222` with one hold+skip pair in 366
+refreshes (a real one, see below). The instrument reads what it is shown.
+
+**Camera misses**: the phone dropped two frames at a time 805 times in 156 s (12.5 ms gaps, about
+5 a second; 229.7 fps on average). A frame shown inside such a gap is never seen and reads as a
+skip. Their signature is exact: 29 ms between two readings with a drop inside, where a real skip
+has the ordinary 12-17 ms change-over (take 1: 156 change-overs with a drop inside at 12-14 ms, 101
+at 16-18, 8 at 20-22, 19 at 28-30). The decoder counts a change-over longer than 1.5 refreshes
+with a drop inside as one unseen refresh (last column), tested on synthetic readings with known
+answers (`phone_miss_test.py`).
+
+| Case | Loop | Refreshes | New frame once | Held | Skipped | Camera misses |
+|---|---|---|---|---|---|---|
+| Today: 1 window fullscreen on the BenQ, vsync | 84.2 Hz | 370 | 0.8% | 30.3% | 68.9% | 2 |
+| vsync A (built-in) only, B fullscreen | 105.9 Hz | 376 | 30.9% | 7.4% | 61.7% | 3 |
+| vsync B only, B fullscreen | 83.3 Hz | 372 | 26.6% | 17.5% | 55.9% | 0 |
+| NSScreen link, B fullscreen, run 1 | 60.0 Hz | 364 | 53.8% | 23.1% | 23.1% | 0 |
+| ... run 2 | 60.0 Hz | 376 | 65.7% | 17.6% | 16.8% | 2 |
+| NSScreen link, B windowed | 60.0 Hz | 328 | 72.0% | 14.0% | 14.0% | 1 |
+| CVDisplayLink, B fullscreen, run 1 | 60.0 Hz | 373 | 96.8% | 1.6% | 1.6% | 1 |
+| ... run 2 | 60.0 Hz | 375 | 100% | 0 | 0 | 3 |
+| CVDisplayLink, B windowed | 60.0 Hz | 324 | 100% | 0 | 0 | 6 |
+
+- **A waiting swap does not pace a 60 Hz display, measured at the glass**: the loop runs faster
+  than the display and the BenQ shows an uneven pick of its frames, two thirds of refreshes
+  skipping one and a third repeating one. The first row is today's single window on a projector
+  (probe, not the app; the app's window swaps with interval 1 the same way). Candidate (a) of
+  proposal 7, vsync on the first view, is out on this, not only on loop timing.
+- **The NSScreen link holds then skips, regularly, in every run**: `1120 1120 11120 ...`, a pair
+  every 4-5 refreshes, 14-23% of refreshes each, with the steadiest loop timing of any pacing
+  (+-0.03 ms). This corrects the reading of the look above ("about every other frame"): one in
+  four or five, and regular, which looks like a beat between two clocks rather than jitter. Cause
+  not measured.
+- **CVDisplayLink showed every frame exactly once in two runs of three** (fullscreen run 2, and
+  windowed); run 1 had 6 hold+skip pairs in ~6 s, about one a second. That is the eye's "jittery,
+  then smooth". What decides between the two runs is not known; the render delay after the tick
+  (probe 2's `sweep`, to be redone by phone) is the next measurement.
+- **Windowed is not the problem**: CVDisplayLink windowed was perfect. The eye's "many little
+  jumps" windowed came from `measure2`, whose cases were mostly NSScreen and NSView links.
+- Not measured by phone: the NSView link, two external displays.
+- Files (untracked): `.claude/probes/phone_decode.py`, `phone_synth.py`, `phone_miss_test.py`; the take and its
+  decodes in `.claude/probes/takes/`.
+
+### Probe 4: render delay after the tick, filmed (measured 2026-11-29)
+
+Same instrument as probe 3 (take 2, 16 cases of 10 s, ~7 s of each analysed). B fullscreen on the
+BenQ; the loop waits for the link's tick, waits a further delay, then renders and swaps both
+windows (~1-4 ms from the delay to the last swap, per the probe log). CVDisplayLink at 0/4/8/12 ms
+in three interleaved rounds, so run-to-run spread is seen at each delay; the NSScreen link at
+4/8/12 ms (0 ms is probe 3). Known answer first: `1010` exactly.
+
+New frame exactly once, % of ~370 refreshes (camera misses in brackets):
+
+| Pacing, delay | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|
+| CVDisplayLink, 0 ms | 100 (1) | 100 (2) | 100 (2) |
+| CVDisplayLink, 4 ms | 100 (0) | 83.6 (2) | 79.1 (1) |
+| CVDisplayLink, 8 ms | 76.4 (2) | 95.7 (2) | 97.3 (11) |
+| CVDisplayLink, 12 ms | 99.7 (2) | 100 (0) | 99.4 (11) |
+
+NSScreen link, one run each: 4 ms 100 (1), 8 ms 100 (2), 12 ms 93.6 (23). Every shortfall is held
+and skipped refreshes in equal number, except CVDisplayLink at 12 ms (one or two skips, no hold).
+
+- **When the frame is committed within the refresh decides, more than which link paces.**
+  CVDisplayLink is clean at 0 ms in 3 of 3 (5 of 6 fullscreen runs with probe 3) and shows the
+  hold-then-skip beat at 4 and 8 ms in 5 of 6; the NSScreen link has that beat at 0 ms (3 of 3,
+  probe 3) and none at 4 or 8 ms. The beat is the same `11120`, every 4-5 refreshes, for both: it
+  belongs to a commit near the display's latch, not to the NSScreen link. Consistent with one
+  latch point that the two links' ticks sit at different phases of; that point was not measured.
+- **Loop timing does not predict it**: CVDisplayLink at 8 ms has the steadiest loop of the four
+  delays (p05-p95 16.65-16.69 ms) and is the worst; at 0 ms the loop varies +-0.75 ms and is clean.
+- **Camera misses** (probe 3) were steady at ~5 drops a second through the take; how many of them
+  hide a refresh (0 to 23 per case) follows the phase between the camera's sampling and the
+  refresh, with only ~2 clean readings per refresh. A hidden refresh is counted as two new frames,
+  so a run's hold+skip count can be low by up to its miss count: 1-2 for the 0 ms runs.
+- Unexplained: probe 3's CVDisplayLink 0 ms run with 6 hold+skip pairs.
+- Bearing on proposal 7 (agreed 2026-11-29, see Agreed): the commit should sit at a fixed point just after
+  the tick. In the app a frame's render time varies with load, so rendering on the tick would
+  move the commit with the load. Presenting on the tick avoids that: blit and swap the frame
+  already rendered, then render the next. It costs one refresh of latency.
+- Files (untracked): take 2 and its decode in `.claude/probes/takes/` (`run2.txt`, `decode2.txt`).
