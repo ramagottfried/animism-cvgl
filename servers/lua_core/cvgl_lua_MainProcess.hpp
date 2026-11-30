@@ -88,6 +88,8 @@ private:
   // Registers key/mouse callbacks on the window. Called from whichever branch of
   // init() ends up creating it.
   void installInputCallbacks();
+  // User pointer and key callback only: all the Analysis window gets (see installInputCallbacks).
+  void installKeyCallbacks(GLFWwindow *window);
 
   // --- Thread Callbacks & Processing ---
 

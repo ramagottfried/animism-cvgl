@@ -29,7 +29,7 @@ function mouseX() end
 ---@return number
 function mouseY() end
 
----Plot a value in the GUI's Plots window: one plot per `name`, one line per `id`, overlaid.
+---Plot a value in the Analysis window's plots: one plot per `name`, one line per `id`, overlaid.
 ---Pass `analysis:id(i)` as `id` to line up with the analysis plots' labels; without it the
 ---name is a single series. Non-finite values are dropped. Callable from any tick source
 ---(frame, midi, osc, timer, key, mouse). The window opens the first time a name appears.

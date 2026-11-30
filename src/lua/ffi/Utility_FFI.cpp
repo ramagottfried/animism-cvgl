@@ -45,7 +45,7 @@ void Utility_FFI::init(lua_State *L)
   // Note name -> fractional MIDI number (cvgl::ntom, cvglHelperFunctions.hpp).
   lua_register(L, "ntom", lua_ntom);
 
-  // plot(name, value [, id]) -> the GUI's Plots window, from any thread.
+  // plot(name, value [, id]) -> the Analysis window's plots, from any thread.
   lua_register(L, "plot", lua_plot);
 }
 

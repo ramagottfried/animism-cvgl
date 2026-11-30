@@ -9,6 +9,7 @@
 #include <deque>
 #include <mutex>
 #include <cfloat> 
+#include <functional>
 #include "MapOSC.hpp"
 #include "PlotStore.hpp"
 
@@ -19,6 +20,7 @@
 // Forward declarations
 struct GLFWwindow;
 struct Parameter;
+struct ImPlotContext;
 
 class cvglGUI
 {
@@ -26,8 +28,13 @@ public:
     cvglGUI();
     ~cvglGUI();
 
-    // Lifecycle
-    void init(GLFWwindow* window);
+    // Lifecycle. Two ImGui + ImPlot contexts: the operator window's (the picture, the inspector)
+    // and the Analysis window's own OS window, which is not a view. installAppCallbacks gives
+    // the Analysis window the app's key callback and user pointer; it runs before that window's
+    // ImGui init, which chains to whatever callback was set first. Every public call that touches
+    // ImGui sets the context it means and leaves the operator one current.
+    void init(GLFWwindow* operatorWindow,
+              const std::function<void(GLFWwindow*)>& installAppCallbacks);
     void shutdown();
 
     // Frame Loop
@@ -38,18 +45,26 @@ public:
     void buildFrame();
     void drawFrame();
 
-    // True while the inspector owns the input -- typing a value into a drag
+    // True while the GUI of that window's context owns the input -- typing a value into a drag
     // field, or clicking a widget. Input handling checks these before handing a
-    // key/click to a cue, so editing the GUI doesn't also fire show triggers.
-    bool wantsKeyboard() const;
-    bool wantsMouse() const;
+    // key/click to a cue, so editing the GUI doesn't also fire show triggers. Read from the io of
+    // the context the window belongs to; false for any other window, and after shutdown.
+    bool wantsKeyboard(GLFWwindow* window) const;
+    bool wantsMouse(GLFWwindow* window) const;
     // True only while a text field is being typed into (a slider in its edit box included).
     // Cue-navigation keys go to the field then, not to the cue runner.
-    bool wantsTextInput() const;
+    bool wantsTextInput(GLFWwindow* window) const;
 
     // UI Content
-    // fresh: the bundle is new since the last call; monitored addresses are recorded only then.
-    void drawInspector(MapOSC& bundle, bool fresh);
+    // Data, once per frame, whichever windows are shown. fresh: the bundle is new since the last
+    // call; monitored addresses are recorded only then.
+    void update(MapOSC& bundle, bool fresh);
+    // Operator context, between beginFrame and buildFrame.
+    void drawInspector(MapOSC& bundle);
+    // Analysis context: builds the frame on the CPU (no-op while hidden); presentAnalysis renders
+    // it in the Analysis window's GL context and swaps (never waits), after the views' swap.
+    void buildAnalysis(MapOSC& bundle);
+    void presentAnalysis();
 
     // While set, the inspector shows red "REC m:ss" first in its window (it is the GUI, so it is
     // never in the recording or on a projector whose GUI is hidden). Main thread.
@@ -95,7 +110,7 @@ public:
     // Public State (Flags)
     bool m_show_inspector = true; 
     bool m_show_labels = false;   
-    bool m_show_plots = false;    // the Plots window (drawn only while the inspector is shown)
+    bool m_show_analysis = false; // the Analysis window: Plots, Raw OSC, OSC log, CV Analysis
     bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
     // Camera texcoords (top-left origin) -> window points, where the camera picture sits in the
     // window; the object labels use it. Main thread only.
@@ -104,15 +119,18 @@ public:
 private:
     // The steps of drawInspector(), in call order
     void placeInspectorWindow();
-    void keepInspectorOnScreen();
     void drawConfigurationSection();
-    void drawParameterSections();
+    // only: draw just the section of that name; nullptr draws every section
+    void drawParameterSections(const char* only = nullptr);
     void drawParameterWidgets(const std::vector<const Parameter*>& params);
     void drawPlotControls();
     std::vector<int> extractObjectIds(MapOSC& bundle);
     void drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_ids);
     void updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_ids);
-    void drawPlotsWindow();
+    void drawPlotsContent();
+    void drawAnalysisWindow(MapOSC& bundle);
+    void syncAnalysisVisibility();
+    void placeAnalysisWindow();
     void drawRawOscTable(MapOSC& bundle);
     void drawOscLog();
 
@@ -134,11 +152,30 @@ private:
     };
     std::vector<CameraEntry> m_parsed_cameras;
 
-    // State for String Input
-    std::unordered_map<std::string, std::string> m_string_buffers;
-    std::string m_active_string_param_addr;
+    // The two contexts; useContext makes one current (ImGui and ImPlot together).
+    struct Context {
+        ImGuiContext* imgui = nullptr;
+        ImPlotContext* plot = nullptr;
+    };
+    void useContext(const Context& c) const;
+    Context m_op_ctx;
+    Context m_an_ctx;
+    GLFWwindow* m_an_window = nullptr; // the Analysis window; not a view
+    bool m_an_placed = false;          // placed beside the operator window on this launch
+    ImDrawData* m_an_draw = nullptr;   // built by buildAnalysis, rendered by presentAnalysis
 
-    // Plots window: the samples, and the window's own state (main thread)
+    // State for String Input, one per context: the context not editing would otherwise clear the
+    // address every frame. m_edit is the one of the context being drawn.
+    struct StringEdit {
+        std::unordered_map<std::string, std::string> buffers;
+        std::string activeAddr;
+    };
+    StringEdit m_op_edit;
+    StringEdit m_an_edit;
+    StringEdit* m_edit = &m_op_edit;
+    std::vector<int> m_current_ids; // the bundle's /ids, read by update()
+
+    // Plots (Analysis window): the samples, and the window's own state (main thread)
     PlotStore &m_plot_store = PlotStore::global(); // process-wide: Lua's plot() writes to it
     float m_plot_window_s = 10.0f;
     bool m_plot_paused = false;
@@ -165,9 +202,6 @@ private:
 
     const class ParameterRegistry* m_registry = nullptr;
 
-    
-    // Window management
-    ImVec2 m_last_display_size = ImVec2(-1, -1);
 
     // CV Reference for Active Processor Access
     class cvglCV* m_cv = nullptr;

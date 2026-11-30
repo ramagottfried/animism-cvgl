@@ -182,7 +182,7 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 // Needs the window. Must run on the main thread.
 void cvgl_lua_MainProcess::initGui(const AppConfig &appConfig)
 {
-  m_gui.init(context.getWindow());
+  m_gui.init(context.getWindow(), [this](GLFWwindow *window) { installKeyCallbacks(window); });
   m_gui.setConfig(appConfig);
   m_gui.setCV(&m_cv);
 
@@ -319,10 +319,6 @@ std::vector<Parameter> cvgl_lua_MainProcess::mainParameters()
       param::Bool(
           "/anim/record", "Record the screen to the project's recordings/ folder (1 starts, 0 stops).",
           nullptr, [this](bool v) { m_recorder->request(v); }),
-
-      // 3. Analysis Configuration
-      param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
-                   0.1f, 1.0f),
   };
   // How each camera's frames are flipped as they arrive. A camera that failed to open is a null
   // provider: nothing to flip, no address. The providers exist by now (init starts the cameras
@@ -366,6 +362,9 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   // all read m_params.
   m_params.add("Main", this->mainParameters()); // Main + strategy selection
   m_params.add("CV Analysis", m_cv.getParameters());
+  m_params.add("CV Analysis",
+               {param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
+                             0.1f, 1.0f)});
 
   // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
   // active processor's.
@@ -497,6 +496,7 @@ void cvgl_lua_MainProcess::run()
     m_views->drawAll(m_present_picture, [this] { m_gui.drawFrame(); });
     m_views->waitForTick();
     m_views->swapAll();
+    m_gui.presentAnalysis(); // after the paced swap, so it never delays it
   }
 }
 
@@ -798,11 +798,13 @@ void cvgl_lua_MainProcess::draw()
       cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
                      glm::vec2(m_screen_size), glm::vec2(window_w, window_h),
                      m_views->views().front().region, m_views->views().front().flip));
+  m_gui.update(m_inspector_bundle.front(), m_inspector_fresh);
+  m_inspector_fresh = false;
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
-  m_gui.drawInspector(m_inspector_bundle.front(), m_inspector_fresh);
-  m_inspector_fresh = false;
+  m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.buildFrame();
+  m_gui.buildAnalysis(m_inspector_bundle.front()); // presented after swapAll
 
   // The other views' contexts read the screen's texture: a change to a shared object reaches
   // another context after a flush in the context that made it.
@@ -909,7 +911,8 @@ struct AppShortcut
 // and esc are too useful as show triggers to spend on window management.
 const AppShortcut kAppShortcuts[] = {
     {GLFW_KEY_C, GLFW_MOD_SUPER, "cmd+c=capture frame"},
-    {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=inspector"},
+    {GLFW_KEY_I, GLFW_MOD_SUPER, "cmd+i=inspector"},
+    {GLFW_KEY_A, GLFW_MOD_SUPER, "cmd+a=analysis window"},
     {GLFW_KEY_F, GLFW_MOD_SUPER, "cmd+f=fullscreen"},
     {GLFW_KEY_W, GLFW_MOD_SUPER, "cmd+w=exit fullscreen"},
     {GLFW_KEY_P, GLFW_MOD_SUPER, "cmd+p=print settings"},
@@ -917,12 +920,19 @@ const AppShortcut kAppShortcuts[] = {
 };
 } // namespace
 
+// The part every window with key input gets. The Analysis window gets only this: a click or the
+// cursor there has no place on the screen picture.
+void cvgl_lua_MainProcess::installKeyCallbacks(GLFWwindow *window)
+{
+  glfwSetWindowUserPointer(window, this);
+  glfwSetKeyCallback(window, KeyCallback);
+}
+
 void cvgl_lua_MainProcess::installInputCallbacks()
 {
   for (const auto &view : m_views->views())
   {
-    glfwSetWindowUserPointer(view.window, this);
-    glfwSetKeyCallback(view.window, KeyCallback);
+    installKeyCallbacks(view.window);
     glfwSetMouseButtonCallback(view.window, MouseButtonCallback);
     glfwSetCursorPosCallback(view.window, CursorPosCallback);
   }
@@ -1027,14 +1037,19 @@ bool cvgl_lua_MainProcess::handleAppShortcut(GLFWwindow *window, int key, int mo
   case GLFW_KEY_C:
     captureFrame(m_use_camera_id);
     return true;
-  case GLFW_KEY_A:
+  case GLFW_KEY_I:
     m_gui.m_show_inspector = !m_gui.m_show_inspector;
     return true;
+  case GLFW_KEY_A:
+    m_gui.m_show_analysis = !m_gui.m_show_analysis;
+    return true;
   case GLFW_KEY_F:
-    m_views->enterFullScreen(window);
+    if (m_views->viewOf(window))
+      m_views->enterFullScreen(window);
     return true;
   case GLFW_KEY_W:
-    m_views->exitFullScreen(window);
+    if (m_views->viewOf(window))
+      m_views->exitFullScreen(window);
     return true;
   case GLFW_KEY_P:
     printSettings();
@@ -1059,7 +1074,7 @@ void cvgl_lua_MainProcess::onKey(GLFWwindow *window, int key, int scancode, int 
   // actions below tear down the very cue the event would have gone to.
   // While an inspector field is being typed into, a cue-navigation key (a digit, say) is part of
   // the value: it is not reserved then. The Cmd chords stay the app's.
-  const bool typing = m_views->isGui(window) && m_gui.wantsTextInput();
+  const bool typing = m_gui.wantsTextInput(window);
   bool reserved = (m_show_runner && !typing && m_show_runner->isReservedKey(key)) ||
                   isAppShortcut(key, mods);
 
@@ -1076,14 +1091,14 @@ void cvgl_lua_MainProcess::onKey(GLFWwindow *window, int key, int scancode, int 
 
   // Everything else is the cue's, press and release alike -- unless the
   // inspector is being typed into, where the keystroke is an edit, not a cue.
-  if (m_show_runner && !(m_views->isGui(window) && m_gui.wantsKeyboard()))
+  if (m_show_runner && !m_gui.wantsKeyboard(window))
     m_show_runner->keyToLua(key, action, mods);
 }
 
 void cvgl_lua_MainProcess::onMouseButton(GLFWwindow *window, int button, int action, int mods)
 {
   // A click on an inspector widget is aimed at the GUI, not the show.
-  if (!m_show_runner || (m_views->isGui(window) && m_gui.wantsMouse()))
+  if (!m_show_runner || m_gui.wantsMouse(window))
     return;
 
   double px = 0.0, py = 0.0;

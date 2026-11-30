@@ -1,3 +1,5 @@
+#define GL_SILENCE_DEPRECATION
+#include <glad/glad.h> // before GLFW, which would pull in the system GL header
 #include "cvglGUI.hpp"
 #include <iostream>
 #include <algorithm> // for sort
@@ -11,6 +13,7 @@
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"
+#include "imgui_internal.h" // ImGui::GetIO(ImGuiContext*)
 #include "implot.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -30,57 +33,184 @@ cvglGUI::~cvglGUI()
     shutdown();
 }
 
-void cvglGUI::init(GLFWwindow* window)
+namespace
+{
+// The close button of the Analysis window hides it. GLFW's close callback carries only the window.
+cvglGUI* s_closeTarget = nullptr;
+
+void hideAnalysisOnClose(GLFWwindow* window)
+{
+    glfwSetWindowShouldClose(window, GLFW_FALSE);
+    if (s_closeTarget) s_closeTarget->m_show_analysis = false;
+}
+
+void setupStyle()
+{
+    ImGui::StyleColorsDark();
+    ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 0.75f; // Transparent background
+    ImGui::GetStyle().Colors[ImGuiCol_TitleBg].w = 0.85f;
+}
+
+// The monitor holding the point, else the primary one.
+GLFWmonitor* monitorAt(double x, double y)
+{
+    int count = 0;
+    GLFWmonitor** monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; ++i) {
+        int mx = 0, my = 0, mw = 0, mh = 0;
+        glfwGetMonitorWorkarea(monitors[i], &mx, &my, &mw, &mh);
+        if (x >= mx && x < mx + mw && y >= my && y < my + mh) return monitors[i];
+    }
+    return glfwGetPrimaryMonitor();
+}
+
+// Before Begin of a free-floating window: no larger than the display.
+void capWindowToDisplay()
+{
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    if (d.x > 0 && d.y > 0) ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), d);
+}
+
+// After Begin: if any part of the window is off the display, move it to the nearest position
+// inside. Every frame, so a startup position from imgui.ini is corrected at once, while a window
+// the user drops on the display stays where it is.
+void keepWindowOnDisplay()
+{
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    if (d.x <= 0 || d.y <= 0) return;
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const ImVec2 want(std::clamp(pos.x, 0.0f, std::max(0.0f, d.x - size.x)),
+                      std::clamp(pos.y, 0.0f, std::max(0.0f, d.y - size.y)));
+    if (want.x != pos.x || want.y != pos.y) ImGui::SetWindowPos(want);
+}
+} // namespace
+
+void cvglGUI::useContext(const Context& c) const
+{
+    ImGui::SetCurrentContext(c.imgui);
+    ImPlot::SetCurrentContext(c.plot);
+}
+
+void cvglGUI::init(GLFWwindow* operatorWindow,
+                   const std::function<void(GLFWwindow*)>& installAppCallbacks)
 {
     if (m_initialized) return;
-    
-    m_window = window;
+
+    m_window = operatorWindow;
 
     IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImPlot::CreateContext();
+
+    // 1. The operator context
+    m_op_ctx.imgui = ImGui::CreateContext();
+    m_op_ctx.plot = ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;         // Enable Docking
     // io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;    // Enable Multi-Viewport
-
-    // Setup Dear ImGui style
-    ImGui::StyleColorsDark();
-    ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 0.75f; // Transparent background
-    ImGui::GetStyle().Colors[ImGuiCol_TitleBg].w = 0.85f;
-
+    setupStyle();
 
     // Setup Platform/Renderer backends
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplGlfw_InitForOpenGL(operatorWindow, true);
     ImGui_ImplOpenGL3_Init("#version 410");
-    
+
+    // 2. The Analysis window: hidden, sharing the operator window's GL context
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetWindowPos(operatorWindow, &wx, &wy);
+        glfwGetWindowSize(operatorWindow, &ww, &wh);
+        if (GLFWmonitor* mon = monitorAt(wx + ww / 2.0, wy + wh / 2.0))
+            glfwGetMonitorWorkarea(mon, &mx, &my, &mw, &mh);
+    }
+    const int w = (mw > 0) ? std::min(900, mw) : 900;
+    const int h = (mh > 0) ? std::min(700, mh) : 700;
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    m_an_window = glfwCreateWindow(w, h, "Analysis", nullptr, operatorWindow);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    if (!m_an_window) {
+        std::cerr << "\033[1;31m[gui] could not create the Analysis window\033[0m" << std::endl;
+    } else {
+        // 3. Closing hides it, never ends the app
+        s_closeTarget = this;
+        glfwSetWindowCloseCallback(m_an_window, hideAnalysisOnClose);
+        // 4. The app's callbacks before ImGui's init, which chains to them
+        installAppCallbacks(m_an_window);
+        // 5. Its own contexts
+        glfwMakeContextCurrent(m_an_window);
+        glfwSwapInterval(0); // its swap never waits
+        m_an_ctx.imgui = ImGui::CreateContext();
+        m_an_ctx.plot = ImPlot::CreateContext();
+        // Neither CreateContext makes its context current when one already is
+        useContext(m_an_ctx);
+        ImGuiIO& an_io = ImGui::GetIO();
+        an_io.IniFilename = nullptr; // one imgui.ini, the operator context's
+        an_io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        setupStyle();
+        ImGui_ImplGlfw_InitForOpenGL(m_an_window, true);
+        ImGui_ImplOpenGL3_Init("#version 410");
+        // 6. Back to the operator
+        glfwMakeContextCurrent(operatorWindow);
+        useContext(m_op_ctx);
+    }
+
     m_initialized = true;
 }
 
-bool cvglGUI::wantsKeyboard() const
+bool cvglGUI::wantsKeyboard(GLFWwindow* window) const
 {
-    return m_initialized && ImGui::GetIO().WantCaptureKeyboard;
+    ImGuiContext* c = !m_initialized ? nullptr
+                      : (window == m_window)    ? m_op_ctx.imgui
+                      : (window == m_an_window) ? m_an_ctx.imgui
+                                                : nullptr;
+    return c && window && ImGui::GetIO(c).WantCaptureKeyboard;
 }
 
-bool cvglGUI::wantsMouse() const
+bool cvglGUI::wantsMouse(GLFWwindow* window) const
 {
-    return m_initialized && ImGui::GetIO().WantCaptureMouse;
+    ImGuiContext* c = !m_initialized ? nullptr
+                      : (window == m_window)    ? m_op_ctx.imgui
+                      : (window == m_an_window) ? m_an_ctx.imgui
+                                                : nullptr;
+    return c && window && ImGui::GetIO(c).WantCaptureMouse;
 }
 
-bool cvglGUI::wantsTextInput() const
+bool cvglGUI::wantsTextInput(GLFWwindow* window) const
 {
-    return m_initialized && ImGui::GetIO().WantTextInput;
+    ImGuiContext* c = !m_initialized ? nullptr
+                      : (window == m_window)    ? m_op_ctx.imgui
+                      : (window == m_an_window) ? m_an_ctx.imgui
+                                                : nullptr;
+    return c && window && ImGui::GetIO(c).WantTextInput;
 }
 
 void cvglGUI::shutdown()
 {
-    if (m_initialized) {
+    if (!m_initialized) return;
+
+    // The Analysis context first, with its own GL context current
+    if (m_an_window) {
+        s_closeTarget = nullptr;
+        glfwMakeContextCurrent(m_an_window);
+        useContext(m_an_ctx);
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
-        ImPlot::DestroyContext();
-        ImGui::DestroyContext();
-        m_initialized = false;
+        ImPlot::DestroyContext(m_an_ctx.plot);
+        ImGui::DestroyContext(m_an_ctx.imgui);
+        m_an_ctx = Context();
+        m_an_draw = nullptr;
+        glfwMakeContextCurrent(m_window);
+        glfwDestroyWindow(m_an_window);
+        m_an_window = nullptr;
     }
+
+    useContext(m_op_ctx);
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+    m_op_ctx = Context();
+    m_initialized = false;
 }
 
 void cvglGUI::setConfig(const AppConfig& config) 
@@ -156,6 +286,8 @@ void cvglGUI::beginFrame()
 {
     if (!m_initialized) return;
 
+    useContext(m_op_ctx);
+    m_edit = &m_op_edit;
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
@@ -165,76 +297,24 @@ void cvglGUI::buildFrame()
 {
     if (!m_initialized) return;
 
-    // Rendering
+    useContext(m_op_ctx);
     ImGui::Render();
 }
 
 void cvglGUI::drawFrame()
 {
     if (!m_initialized) return;
+    useContext(m_op_ctx);
     if (ImDrawData* draw_data = ImGui::GetDrawData())
         ImGui_ImplOpenGL3_RenderDrawData(draw_data);
 }
 
-// Window-move request set by keepInspectorOnScreen(), applied by placeInspectorWindow() next frame.
-static ImVec2 target_pos = ImVec2(-1, -1);
-
-// Sets the inspector's default and pending position/size; must be called before Begin.
+// Sets the inspector's default position/size and its display cap; must be called before Begin.
 void cvglGUI::placeInspectorWindow()
 {
-    // Initial Default Position
     ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(400, 600), ImGuiCond_FirstUseEver);
-    
-    // Dynamic Constraint: "Keep on screen"
-    // If we detected clipping last frame, apply correction this frame.
-    if (target_pos.x >= 0) {
-        ImGui::SetNextWindowPos(target_pos, ImGuiCond_Always);
-        target_pos = ImVec2(-1, -1); // Reset
-    }
-}
-
-// Records the inspector's bounds after a display resize; must be called between Begin and End.
-void cvglGUI::keepInspectorOnScreen()
-{
-    ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-
-    // Check bounds for NEXT frame
-    ImVec2 winPos = ImGui::GetWindowPos();
-    ImVec2 winSize = ImGui::GetWindowSize();
-    // ImVec2 displaySize = ImGui::GetIO().DisplaySize; // already declared above (line 99)
-    
-    // Only enforce constraints if the DISPLAY size changes (window resize/monitor switch)
-    // OR if it's the very first run.
-    // This prevents fighting the user if they move the window themselves.
-    bool displayResized = (displaySize.x != m_last_display_size.x || displaySize.y != m_last_display_size.y);
-    
-    if (displayResized && m_last_display_size.x != -1) {
-         bool clipped = false;
-         float newX = winPos.x;
-         float newY = winPos.y;
-
-         // Stick to Right Edge if clipped
-         if (winPos.x + winSize.x > displaySize.x) {
-             newX = std::max(0.0f, displaySize.x - winSize.x);
-             clipped = true;
-         }
-         // Stick to Bottom Edge if clipped
-         if (winPos.y + winSize.y > displaySize.y) {
-             newY = std::max(0.0f, displaySize.y - winSize.y);
-             clipped = true;
-         }
-         // Stick to Left/Top if off-screen (Rescue)
-         if (winPos.x < 0) { newX = 20; clipped = true; }
-         if (winPos.y < 0) { newY = 20; clipped = true; }
-
-         if (clipped) {
-             target_pos = ImVec2(newX, newY);
-         }
-    }
-    
-    // Update state
-    m_last_display_size = displaySize;
+    capWindowToDisplay();
 }
 
 // Draws the widgets for a list of parameters.
@@ -323,10 +403,10 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
           }
           else
           {
-            std::string &buf = m_string_buffers[p.address];
+            std::string &buf = m_edit->buffers[p.address];
 
             // Sync buffer from source if we are NOT currently editing it
-            bool is_active = (m_active_string_param_addr == p.address);
+            bool is_active = (m_edit->activeAddr == p.address);
             if (!is_active)
             {
               buf = std::get<std::string>(p.get());
@@ -345,12 +425,12 @@ void cvglGUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
             // Track Active State to prevent overwriting while typing
             if (ImGui::IsItemActive())
             {
-              m_active_string_param_addr = p.address;
+              m_edit->activeAddr = p.address;
             }
-            else if (m_active_string_param_addr == p.address)
+            else if (m_edit->activeAddr == p.address)
             {
               // Only clear if we were the one active
-              m_active_string_param_addr = "";
+              m_edit->activeAddr = "";
             }
           }
         } else if (p.type == ParamType::COLOR) {
@@ -432,8 +512,8 @@ void cvglGUI::drawConfigurationSection()
     }
 }
 
-// Draws one header per registered parameter section name.
-void cvglGUI::drawParameterSections()
+// Draws one header per registered parameter section name (only that one, when `only` is given).
+void cvglGUI::drawParameterSections(const char* only)
 {
     // 2. Registered Sections (Main, CV Analysis, Scene, etc.)
     // Sections sharing a name are drawn under one header, in first-appearance order.
@@ -447,6 +527,7 @@ void cvglGUI::drawParameterSections()
         }
 
         for (const auto& header : header_order) {
+            if (only && header != only) continue;
             if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
                 continue;
 
@@ -477,11 +558,10 @@ void cvglGUI::drawPlotControls()
     // --- Controls ---
     ImGui::Checkbox("Show Object Labels", &m_show_labels);
     ImGui::SameLine();
-    ImGui::Checkbox("Show Plots window", &m_show_plots);
-    ImGui::SameLine();
     ImGui::Checkbox("Lua Indices (+1)", &m_use_lua_indices);
+    if (ImGui::Button("Analysis window (Cmd+A)")) m_show_analysis = !m_show_analysis;
     ImGui::Separator();
-    
+
     float frame_time_ms = 1000.0f / ImGui::GetIO().Framerate;
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", frame_time_ms, ImGui::GetIO().Framerate);
 }
@@ -620,7 +700,7 @@ void cvglGUI::drawRawOscTable(MapOSC& bundle)
                 } else {
                     if (ImGui::SmallButton(("Plot##" + addr).c_str())) {
                         m_monitored_addresses.insert(addr);
-                        m_show_plots = true;
+                        m_show_analysis = true;
                     }
                 }
 
@@ -663,15 +743,10 @@ static std::string plotSeriesText(const PlotStore::Series& s, bool lua_indices)
     return s.group;
 }
 
-// Draws the "Plots" window: one ImPlot plot per monitored address with a stats table under it.
-void cvglGUI::drawPlotsWindow()
+// Draws the plots: one ImPlot plot per monitored address with a stats table under it. The caller
+// owns the window.
+void cvglGUI::drawPlotsContent()
 {
-    ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Plots", &m_show_plots)) {
-        ImGui::End();
-        return;
-    }
-
     ImGui::SetNextItemWidth(160);
     ImGui::SliderFloat("Window (s)", &m_plot_window_s, 2.0f, 60.0f, "%.0f");
     ImGui::SameLine();
@@ -687,9 +762,8 @@ void cvglGUI::drawPlotsWindow()
     if (!m_plot_paused) m_plot_snapshot = m_plot_store.snapshot(now - m_plot_window_s);
 
     if (m_plot_snapshot.empty()) {
-        ImGui::TextDisabled("No active plots. Click 'Plot' in the inspector's Raw OSC Data table.");
+        ImGui::TextDisabled("No active plots. Click 'Plot' in the Raw OSC Data table.");
         m_plot_group_ui.clear();
-        ImGui::End();
         return;
     }
 
@@ -798,8 +872,6 @@ void cvglGUI::drawPlotsWindow()
         }
         ImGui::PopID();
     }
-
-    ImGui::End();
 }
 
 // Draws the "OSC Log" header with its freeze/clear/filter controls and table.
@@ -845,22 +917,29 @@ void cvglGUI::drawOscLog()
     }
 }
 
-void cvglGUI::drawInspector(MapOSC& bundle, bool fresh)
+void cvglGUI::update(MapOSC& bundle, bool fresh)
 {
-    // A plot name seen for the first time (Lua's plot()) opens the Plots window
-    if (m_plot_store.takeNewGroup()) m_show_plots = true;
+    // A plot name seen for the first time (Lua's plot()) opens the Analysis window
+    if (m_plot_store.takeNewGroup()) m_show_analysis = true;
 
     if (!m_initialized) return;
 
-    // Data update, independent of which windows are open
-    std::vector<int> current_ids = extractObjectIds(bundle);
-    if (fresh) updateMonitoredData(bundle, current_ids);
+    m_current_ids = extractObjectIds(bundle);
+    if (fresh) updateMonitoredData(bundle, m_current_ids);
     if (!m_plot_paused) m_plot_store.prune(m_plot_store.now() - m_plot_window_s);
+}
+
+void cvglGUI::drawInspector(MapOSC& bundle)
+{
+    if (!m_initialized) return;
+
+    useContext(m_op_ctx);
+    m_edit = &m_op_edit;
 
     if (m_show_inspector) {
         placeInspectorWindow();
         ImGui::Begin("Analysis Inspector", &m_show_inspector);
-        keepInspectorOnScreen();
+        keepWindowOnDisplay();
 
         if (m_recorded_seconds)
         {
@@ -874,16 +953,144 @@ void cvglGUI::drawInspector(MapOSC& bundle, bool fresh)
         drawConfigurationSection();
         drawParameterSections();
         drawPlotControls();
-        drawObjectLabels(bundle, current_ids);
-
-        drawRawOscTable(bundle);
-        drawOscLog();
+        drawObjectLabels(bundle, m_current_ids);
 
         ImGui::End();
     }
+}
 
-    // The inspector toggle hides the whole GUI, so the Plots window goes with it
-    if (m_show_inspector && m_show_plots) drawPlotsWindow();
+// Shows or hides the Analysis window to match m_show_analysis; the first show of a launch places it.
+void cvglGUI::syncAnalysisVisibility()
+{
+    const bool visible = glfwGetWindowAttrib(m_an_window, GLFW_VISIBLE) == GLFW_TRUE;
+    if (m_show_analysis == visible) return;
+    if (m_show_analysis) {
+        if (!m_an_placed) {
+            placeAnalysisWindow();
+            m_an_placed = true;
+        }
+        glfwShowWindow(m_an_window);
+    } else {
+        glfwHideWindow(m_an_window);
+    }
+}
+
+// To the right of the operator window's frame if that fits its monitor's work area, else to the
+// left, else top-left of the work area.
+void cvglGUI::placeAnalysisWindow()
+{
+    constexpr int kGap = 8;
+    int wx = 0, wy = 0, ww = 0, wh = 0, fl = 0, ft = 0, fr = 0, fb = 0;
+    glfwGetWindowPos(m_window, &wx, &wy);
+    glfwGetWindowSize(m_window, &ww, &wh);
+    glfwGetWindowFrameSize(m_window, &fl, &ft, &fr, &fb);
+    const int x0 = wx - fl, y0 = wy - ft, x1 = wx + ww + fr;
+
+    int ax = 0, ay = 0, aw = 0, ah = 0;
+    glfwGetWindowSize(m_an_window, &aw, &ah);
+    const int outer_w = aw + fl + fr, outer_h = ah + ft + fb; // its frame, as the operator's
+
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    if (GLFWmonitor* mon = monitorAt(wx + ww / 2.0, wy + wh / 2.0))
+        glfwGetMonitorWorkarea(mon, &mx, &my, &mw, &mh);
+
+    int ox = mx, oy = my; // outer top-left of the Analysis window
+    if (x1 + kGap + outer_w <= mx + mw) {
+        ox = x1 + kGap;
+        oy = y0;
+    } else if (x0 - kGap - outer_w >= mx) {
+        ox = x0 - kGap - outer_w;
+        oy = y0;
+    }
+    oy = std::max(my, std::min(oy, my + mh - outer_h));
+    ax = ox + fl;
+    ay = oy + ft;
+    glfwSetWindowPos(m_an_window, ax, ay);
+}
+
+// The one ImGui window filling the OS window: a resizable two-column table, the parameter and data
+// sections on the left, the plots on the right.
+void cvglGUI::drawAnalysisWindow(MapOSC& bundle)
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (ImGui::Begin("##analysis", nullptr, flags)) {
+        const float avail_h = ImGui::GetContentRegionAvail().y;
+        const float child_h = std::max(0.0f, avail_h - 2.0f * ImGui::GetStyle().CellPadding.y);
+        if (ImGui::BeginTable("##analysis_cols", 2,
+                              ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
+                                  ImGuiTableFlags_NoSavedSettings)) {
+            ImGui::TableSetupColumn("Data", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+            ImGui::TableSetupColumn("Plots", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, avail_h);
+
+            ImGui::TableSetColumnIndex(0);
+            if (ImGui::BeginChild("##analysis_left", ImVec2(0, child_h))) {
+                drawParameterSections("CV Analysis");
+                drawRawOscTable(bundle);
+                drawOscLog();
+            }
+            ImGui::EndChild();
+
+            ImGui::TableSetColumnIndex(1);
+            if (ImGui::BeginChild("##analysis_right", ImVec2(0, child_h)))
+                drawPlotsContent();
+            ImGui::EndChild();
+
+            ImGui::EndTable();
+        }
+    }
+    ImGui::End();
+}
+
+void cvglGUI::buildAnalysis(MapOSC& bundle)
+{
+    m_an_draw = nullptr;
+    if (!m_initialized || !m_an_window) return;
+
+    syncAnalysisVisibility();
+    if (!m_show_analysis) return;
+
+    // The backend's NewFrame may create GL objects: in this window's GL context
+    glfwMakeContextCurrent(m_an_window);
+    useContext(m_an_ctx);
+    m_edit = &m_an_edit;
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+    drawAnalysisWindow(bundle);
+    ImGui::Render();
+    m_an_draw = ImGui::GetDrawData();
+
+    m_edit = &m_op_edit;
+    useContext(m_op_ctx);
+    glfwMakeContextCurrent(m_window);
+}
+
+void cvglGUI::presentAnalysis()
+{
+    if (!m_initialized || !m_an_window || !m_an_draw || !m_show_analysis) return;
+    ImDrawData* draw = m_an_draw;
+    m_an_draw = nullptr;
+
+    glfwMakeContextCurrent(m_an_window);
+    useContext(m_an_ctx);
+    int fw = 0, fh = 0;
+    glfwGetFramebufferSize(m_an_window, &fw, &fh);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, fw, fh);
+    glClearColor(0.08f, 0.08f, 0.08f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(draw);
+    glfwSwapBuffers(m_an_window); // interval 0: does not wait
+
+    useContext(m_op_ctx);
+    glfwMakeContextCurrent(m_window); // what swapAll leaves
 }
 
 void cvglGUI::addOSCLog(const MapOSC& bundle)

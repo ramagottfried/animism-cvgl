@@ -6,6 +6,27 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (h) — Analysis window; Cmd+I inspector; off-screen fix
+
+- **Cmd+I toggles the inspector (was Cmd+A); Cmd+A toggles the new Analysis window.** The boot
+  line reads `cmd+i=inspector, cmd+a=analysis window`. The inspector has a button for it too.
+- **The Analysis window** is its own OS window (own ImGui + ImPlot context, not a `cvglViews` view:
+  no picture, no pacing, swap interval 0, presented after `swapAll`). It holds the "CV Analysis"
+  parameters (also still in the inspector), Raw OSC Data, the OSC log and the plots, in a resizable
+  two-column table. The inspector loses Raw OSC Data, the OSC log and the `Show Plots window`
+  checkbox; the separate Plots window is gone. It opens beside the operator window on a `Plot`
+  click or a first-seen `plot()` name, and its close button hides it. Placement is worked out on
+  the first show of each launch (nothing is saved). Keys typed there reach cues as in the operator
+  window; clicks and the cursor do not, and Cmd+F / Cmd+W are ignored there.
+  `cvglGUI::init(operatorWindow, installAppCallbacks)`, `update` / `drawInspector(bundle)` /
+  `buildAnalysis` / `presentAnalysis`, and `wantsKeyboard/Mouse/TextInput(window)` replace the old
+  signatures; `m_show_plots` became `m_show_analysis`. `docs/analysis-window-plan.md`.
+- **Inspector windows no longer run off the screen.** Each frame an ImGui window is capped to its
+  display and moved back onto it (startup included); `keepInspectorOnScreen` only moved on a display
+  resize.
+- **`/cv/resize` moved from the "Main" section to "CV Analysis"** (address unchanged), so it shows
+  in both windows.
+
 ## 2026-11-30 (g) — Lua `plot()`
 
 - **`plot(name, value [, id])` draws a cue's value in the Plots window.** `plot("amp", amp)` is one

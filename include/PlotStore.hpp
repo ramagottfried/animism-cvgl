@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-// Timestamped time series for the GUI's Plots window. Any thread may push; the GUI takes a
+// Timestamped time series for the Analysis window's plots. Any thread may push; the GUI takes a
 // snapshot of a time window and draws from the copy, so it never draws while holding the lock.
 // A series is identified by (group, order); each keeps its newest kCapacity samples.
 class PlotStore
