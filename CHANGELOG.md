@@ -6,6 +6,19 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (e) — DenseFlow's flow stats over the moving pixels; `edge_strength`
+
+- **DenseFlow's flow stats average over the contour's moving pixels only**: `flow_x`, `flow_y`,
+  `magnitude`, `divergence`, `curl` (`/pix/<layer>/mean|var|std|max`, `layer_stat_*`) count a
+  pixel only where the motion mask (flow above `/thresh`) is set. A contour is measured filled, and
+  a smooth surface shows almost no flow inside its moving outline, so the plain mean read well
+  below the real motion (a ring moving at 0.5 inside its filled square read 0.28). The focus layers
+  still use the whole contour. `measureStats` takes the mask and which layers it applies to;
+  other processors are unchanged.
+- `gradient_energy` (entry (c) below) is now called **`edge_strength`**: `/pix/edge_strength/...`.
+- `ProcessorDenseFlow::computeFlowLayers` builds the five flow layers on its own, tested on
+  synthetic flow (`test_cv_flow_layers`: units, the y flip, divergence and curl signs).
+
 ## 2026-11-30 (d) — Typing into an inspector field no longer changes the cue
 
 - **Cue-navigation keys go to the field while an inspector text field is active** (a slider in its
@@ -23,7 +36,7 @@ Open items are collected in [Future improvements](#future-improvements) at the e
   when the light or the material's brightness changes. Near-black contours (mean < 1/255) read 0.
   Same value on `/focus` over OSC.
 - **The `sobel` layer is gone**, replaced in every processor that had it by two layers:
-  **`gradient_energy`** (Gx² + Gy²) and **`intensity`** (gray, 0-255). `focus` is computed from these
+  **`edge_strength`** (Gx² + Gy²) and **`intensity`** (gray, 0-255). `focus` is computed from these
   by name. SEEDS takes both from the Lab L channel before its CLAHE.
 - Fixed: in HLS and Lab color modes the shared stats took "gray" from the already-converted image,
   so focus was measured on hue/lightness/saturation as if they were RGB.
@@ -38,7 +51,7 @@ Open items are collected in [Future improvements](#future-improvements) at the e
    `/thresh` cut is unchanged: still pixels per frame.
 4. **`divergence`** (new): positive = expanding or approaching the camera, negative = contracting.
 5. **`curl`** (new): rotation, positive = counter-clockwise on screen.
-6. `gradient_energy`, 7. `intensity`: the focus layers above (were 4 `sobel`).
+6. `edge_strength`, 7. `intensity`: the focus layers above (were 4 `sobel`).
 
 Divergence and curl come from the pixel-space flow, so they are per frame and independent of
 resolution and aspect: a uniform expansion reads 2 x its rate, a rotation 2 x its angular rate

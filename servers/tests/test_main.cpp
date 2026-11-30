@@ -30,6 +30,7 @@ using json = nlohmann::json;
 #include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
+#include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cvglAnalysisData.hpp"
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
@@ -4223,10 +4224,131 @@ public:
     return d;
   }
 
+  // measureStats with a mask, on contours found in `contours_from`.
+  AnalysisData measure(const cv::Mat &contours_from, const std::vector<cv::UMat> &layers,
+                       const std::vector<std::string> &names, const cv::Mat &mask,
+                       const std::vector<bool> &masked)
+  {
+    AnalysisData d = analyzeContour(contours_from.getUMat(cv::ACCESS_READ),
+                                    std::chrono::system_clock::now(), 0.001f, 1.0f, true);
+    measureStats(d, layers, names, mask.getUMat(cv::ACCESS_READ), masked);
+    return d;
+  }
+
 protected:
   AnalysisJob takeAnalysisJob() override { return {}; }
 };
 } // namespace
+
+// DenseFlow's case: the motion mask is a ring (edges move, the smooth middle shows no flow), the
+// contour is measured filled. A masked layer averages over the ring only; an unmasked one over all.
+static bool test_cv_masked_stats()
+{
+  std::cout << "\n--- Testing CV masked layer stats ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  FocusTestProcessor proc;
+  const int N = 200;
+  cv::Mat ring = cv::Mat::zeros(N, N, CV_8UC1);
+  cv::rectangle(ring, cv::Point(40, 40), cv::Point(160, 160), cv::Scalar(255), cv::FILLED);
+  cv::rectangle(ring, cv::Point(60, 60), cv::Point(140, 140), cv::Scalar(0), cv::FILLED);
+
+  // "flow": -0.5 (leftward) on the ring, 0 inside. A second, identical layer left unmasked.
+  cv::Mat flow = cv::Mat::zeros(N, N, CV_32F);
+  flow.setTo(-0.5f, ring);
+  std::vector<cv::UMat> layers{flow.getUMat(cv::ACCESS_READ), flow.getUMat(cv::ACCESS_READ)};
+  std::vector<std::string> names{"masked", "whole"};
+  AnalysisData d = proc.measure(ring, layers, names, ring, {true, false});
+
+  report("1 one contour", d.ncontours == 1, std::to_string(d.ncontours));
+  if (d.ncontours != 1)
+    return false;
+  const PixStats &m = d.pix_channel_stats[0][0], &w = d.pix_channel_stats[0][1];
+  report("2 masked mean is the ring's value", std::abs(m.mean + 0.5) < 1e-6 && m.variance < 1e-9,
+         "mean " + std::to_string(m.mean) + ", var " + std::to_string(m.variance));
+  report("3 masked counts only the ring", m.count < w.count,
+         std::to_string(m.count) + " vs " + std::to_string(w.count));
+  report("4 unmasked mean is diluted", w.mean > -0.45 && w.mean < 0,
+         "mean " + std::to_string(w.mean));
+
+  // A contour with no masked pixel: its masked stats are 0, not NaN.
+  AnalysisData e = proc.measure(ring, layers, names, cv::Mat::zeros(N, N, CV_8UC1), {true, false});
+  const PixStats &z = e.pix_channel_stats[0][0];
+  report("5 empty mask reads 0", z.count == 0 && z.mean == 0 && z.max == 0 && z.min == 0,
+         "count " + std::to_string(z.count) + ", mean " + std::to_string(z.mean));
+  return ok;
+}
+
+// computeFlowLayers on synthetic DIS-style flow (pixels per frame, image y down): the y flip,
+// the frame-fraction units, and the signs of divergence and curl.
+static bool test_cv_flow_layers()
+{
+  std::cout << "\n--- Testing CV flow layers ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  const int W = 160, H = 120;
+  const float cx = W / 2.0f, cy = H / 2.0f;
+  // fn(x, y) -> image-space (fx, fy). Returns the five layers' values at the centre.
+  auto at = [&](auto fn)
+  {
+    cv::Mat f(H, W, CV_32FC2);
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        f.at<cv::Vec2f>(y, x) = fn(x - cx, y - cy);
+    std::vector<cv::UMat> layers;
+    std::vector<std::string> names;
+    ProcessorDenseFlow::computeFlowLayers(f.getUMat(cv::ACCESS_READ), layers, names);
+    std::vector<float> v;
+    for (auto &l : layers)
+      v.push_back(l.getMat(cv::ACCESS_READ).at<float>(H / 2, W / 2));
+    return std::make_pair(names, v);
+  };
+  auto str = [](const std::vector<float> &v)
+  {
+    std::string out;
+    for (float x : v)
+      out += std::to_string(x) + " ";
+    return out;
+  };
+
+  {
+    auto [names, v] = at([](float, float) { return cv::Vec2f(0, 0); });
+    const std::vector<std::string> want{"flow_x", "flow_y", "magnitude", "divergence", "curl"};
+    report("1 layer names", names == want, std::to_string(names.size()) + " layers");
+  }
+  {
+    // 4 px right, 6 px up (image y down): frame fractions 4/W right, 6/H up.
+    auto [n, v] = at([](float, float) { return cv::Vec2f(4, -6); });
+    const bool pass = std::abs(v[0] - 4.0f / W) < 1e-6 && std::abs(v[1] - 6.0f / H) < 1e-6 &&
+                      std::abs(v[2] - std::hypot(4.0f / W, 6.0f / H)) < 1e-6 &&
+                      std::abs(v[3]) < 1e-5 && std::abs(v[4]) < 1e-5;
+    report("2 translation right and up", pass, str(v));
+  }
+  {
+    const float s = 0.1f; // expansion: div = 2s
+    auto [n, v] = at([s](float x, float y) { return cv::Vec2f(s * x, s * y); });
+    report("3 expansion: divergence +2s, curl 0",
+           std::abs(v[3] - 2 * s) < 1e-4 && std::abs(v[4]) < 1e-4, str(v));
+  }
+  {
+    // Counter-clockwise on screen (y up) at w rad/frame, written in image coordinates.
+    const float w = 0.05f;
+    auto [n, v] = at([w](float x, float y) { return cv::Vec2f(w * y, -w * x); });
+    report("4 CCW rotation: curl +2w, divergence 0",
+           std::abs(v[4] - 2 * w) < 1e-4 && std::abs(v[3]) < 1e-4, str(v));
+  }
+  return ok;
+}
 
 static bool test_cv_focus()
 {
@@ -4267,7 +4389,7 @@ static bool test_cv_focus()
   {
     cv::Mat img = checker(64, 192);
     auto names = proc.layerNames(img, 0);
-    const std::vector<std::string> want{"b", "g", "r", "gradient_energy", "intensity"};
+    const std::vector<std::string> want{"b", "g", "r", "edge_strength", "intensity"};
     std::string got;
     for (auto &n : names)
       got += n + " ";
@@ -7280,6 +7402,8 @@ int main()
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
+  all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
+  all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_isf();        // ISF operation files: parse + assembly (no GL)
   all_tests_passed &= test_osc_namespace_cv(); // /cv/ roots

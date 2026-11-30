@@ -76,13 +76,13 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     std::vector<std::string> names;
     if (mode == 0) {
         feat_img = input_mat;
-        names = {"b", "g", "r", "gradient_energy", "intensity"};
+        names = {"b", "g", "r", "edge_strength", "intensity"};
     } else if (mode == 1) {
         cv::cvtColor(input_mat, feat_img, cv::COLOR_BGR2HLS_FULL);
-        names = {"h", "l", "s", "gradient_energy", "intensity"};
+        names = {"h", "l", "s", "edge_strength", "intensity"};
     } else {
         feat_img = lab_img;
-        names = {"l", "a", "b", "gradient_energy", "intensity"};
+        names = {"l", "a", "b", "edge_strength", "intensity"};
     }
     m_cached_names = names;
     

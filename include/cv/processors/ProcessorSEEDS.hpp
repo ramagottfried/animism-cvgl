@@ -17,7 +17,7 @@ public:
         
     std::vector<Parameter> getParameters() override;
 
-    // Per-superpixel stats, one slot per layer: 3 color channels, gradient_energy, intensity.
+    // Per-superpixel stats, one slot per layer: 3 color channels, edge_strength, intensity.
     static constexpr int kStatChannels = 5;
     struct SpStats {
         double count = 0;

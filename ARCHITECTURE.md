@@ -154,8 +154,11 @@ threshold image contours are found in, and a `stats` callback that fills per-con
 statistics on the worker. Processors whose stats are "color channels + focus layers of one image" build
 that callback with `colorStats(image, color_mode)`; the others (Canny, DenseFlow,
 TextureSynthesis, SEEDS) write their own. `focus(i)` is computed afterwards, in
-`analysisThread`, from the layers named `gradient_energy` and `intensity` (`appendFocusLayers`), so
-a processor without them reads focus 0. An empty threshold returns an empty job and must leave
+`analysisThread`, from the layers named `edge_strength` and `intensity` (`appendFocusLayers`), so
+a processor without them reads focus 0. `measureStats` measures each contour filled; it can also
+take a mask and the layers it applies to, which then count only the masked pixels (DenseFlow masks
+its flow layers with its motion mask, so a still interior does not dilute them). An empty
+threshold returns an empty job and must leave
 the processor's other buffers untouched, so a skipped frame costs nothing.
 
 ### b. Thread Safety Strategy

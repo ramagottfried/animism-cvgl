@@ -53,9 +53,12 @@ void ICVProcessor::publishImpl(const std::string& name, const cv::UMat& img, boo
 }
 
 // This replaces the old generic "getStatsTemplate" logic
-void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names)
+void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers,
+                                const std::vector<std::string>& names, const cv::UMat& mask,
+                                const std::vector<bool>& masked)
 {
-    if (layers.empty() || layers.size() != names.size()) {
+    if (layers.empty() || layers.size() != names.size() ||
+        (!masked.empty() && masked.size() != layers.size())) {
         std::cerr << "ICVProcessor::measureStats: Layer mismatch or empty." << std::endl;
         return;
     }
@@ -88,6 +91,17 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
 
     // Access imgSize from the first layer
     const cv::Size& imgSize = layer_mats[0].size();
+
+    // The mask applies only to the layers flagged in `masked`.
+    cv::Mat mask_mat;
+    const bool use_mask = !mask.empty() && std::find(masked.begin(), masked.end(), true) != masked.end();
+    if (use_mask) {
+        mask_mat = mask.getMat(cv::ACCESS_READ);
+        if (mask_mat.size() != imgSize || mask_mat.type() != CV_8UC1) {
+            std::cerr << "ICVProcessor::measureStats: mask must be CV_8UC1 at the layers' size." << std::endl;
+            return;
+        }
+    }
 
 
 
@@ -133,6 +147,7 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
             // Iterate ROI
             for (int r = roi.y; r < roi.y + roi.height; ++r) {
                 const int* label_ptr = labelMap.ptr<int>(r);
+                const uchar* mask_ptr = use_mask ? mask_mat.ptr<uchar>(r) : nullptr;
                 
                 // Update layer pointers for this ROW (thread-local)
                 for(size_t l=0; l<layers.size(); ++l) {
@@ -146,7 +161,9 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
                     if (label_ptr[c] == target_label) {
                         n_pixels++;
                         
+                        const bool in_mask = !mask_ptr || mask_ptr[c] != 0;
                         for(size_t l=0; l<layers.size(); ++l) {
+                            if (!in_mask && masked[l]) continue;
                             double val = 0;
                             const auto& info = layer_infos[l];
                             
@@ -178,15 +195,14 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     for (size_t i = 0; i < num_contours; ++i) {
         if (data.pix_channel_stats[i].empty()) continue;
         
-        long count = data.pix_channel_stats[i][0].count; // Assume consistent count across layers
-        if (count > 0) {
-            for(size_t l=0; l<layers.size(); ++l) {
-                auto& s = data.pix_channel_stats[i][l];
-                s.mean = s.sum / count;
-                double mean_sq = s.dev_sum / count;
-                s.variance = mean_sq - (s.mean * s.mean);
-                if(s.variance < 0) s.variance = 0;
-            }
+        // Per layer: a masked layer counts fewer pixels than the rest.
+        for(size_t l=0; l<layers.size(); ++l) {
+            auto& s = data.pix_channel_stats[i][l];
+            if (s.count == 0) { s.min = 0; s.max = 0; continue; }
+            s.mean = s.sum / s.count;
+            double mean_sq = s.dev_sum / s.count;
+            s.variance = mean_sq - (s.mean * s.mean);
+            if(s.variance < 0) s.variance = 0;
         }
     }
 }
@@ -228,7 +244,7 @@ void ICVProcessor::appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>
     cv::add(gx, gy, energy);
 
     out_layers.push_back(energy);
-    out_names.push_back("gradient_energy");
+    out_names.push_back("edge_strength");
     out_layers.push_back(gray);
     out_names.push_back("intensity");
 }
@@ -355,7 +371,7 @@ void ICVProcessor::analysisThread(AnalysisData& data)
     // Layers the focus metric is computed from (appendFocusLayers)
     int energy_idx = -1, intensity_idx = -1;
     for(size_t k=0; k<data.layer_names.size(); ++k) {
-        if(data.layer_names[k] == "gradient_energy") energy_idx = (int)k;
+        if(data.layer_names[k] == "edge_strength") energy_idx = (int)k;
         else if(data.layer_names[k] == "intensity") intensity_idx = (int)k;
     }
 

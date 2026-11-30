@@ -69,10 +69,14 @@ private:
 
 protected:
     /**
-     * @brief Helper to calculate pixel statistics across multiple layers.
-     * This replaces the old generic getStats function.
+     * @brief Per-contour statistics of each layer over the contour's filled area.
+     * @param mask optional CV_8U, same size as the layers. A layer whose masked[l] is true counts
+     *        only the contour's pixels where mask != 0 (its stats are 0 if there are none); every
+     *        other layer counts the whole filled contour. masked empty = no layer masked.
      */
-    virtual void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
+    void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers,
+                      const std::vector<std::string>& names, const cv::UMat& mask = cv::UMat(),
+                      const std::vector<bool>& masked = {});
     
     /**
      * @brief Helper to prepare feature layers (color channels + the focus layers) for analysis.
@@ -81,7 +85,7 @@ protected:
     virtual void computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
 
     /**
-     * @brief Appends the two layers focus(i) is computed from: "gradient_energy" (Gx^2 + Gy^2,
+     * @brief Appends the two layers focus(i) is computed from: "edge_strength" (Gx^2 + Gy^2,
      * per-pixel derivatives) and "intensity" (gray itself). gray must be unblurred, single channel.
      */
     static void appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);

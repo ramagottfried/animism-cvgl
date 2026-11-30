@@ -130,53 +130,67 @@ ICVProcessor::AnalysisJob ProcessorDenseFlow::takeAnalysisJob()
 
     cv::UMat flow = std::move(m_flow);
     cv::UMat gray = std::move(m_gray);
+    // The motion mask the contours are found in (magnitude above /thresh). A contour is measured
+    // filled, so without it a moving outline's still interior (smooth surfaces show almost no
+    // flow) would dilute the flow stats. Shared, not copied: process() allocates a new one.
+    cv::UMat moving = m_threshold_output;
 
-    return {std::move(m_threshold_output), [this, flow, gray](AnalysisData &data) mutable {
+    return {std::move(m_threshold_output), [this, flow, gray, moving](AnalysisData &data) mutable {
         if (!flow.empty()) {
             std::vector<cv::UMat> layers;
             std::vector<std::string> names;
+            computeFlowLayers(flow, layers, names);
 
-            std::vector<cv::UMat> flow_vec;
-            cv::split(flow, flow_vec);
-
-            // Flow in the contours' frame: fraction of the frame per frame, y up (centroid_x/y are
-            // x / width and 1 - y / height). A blob translating as one piece then has mean flow
-            // equal to its delta_centroid_x/y.
-            const double w = flow.cols, h = flow.rows;
-            cv::UMat flow_x, flow_y;
-            flow_vec[0].convertTo(flow_x, -1, 1.0 / w);
-            flow_vec[1].convertTo(flow_y, -1, -1.0 / h);
-            layers.push_back(flow_x);
-            names.push_back("flow_x");
-            layers.push_back(flow_y);
-            names.push_back("flow_y");
-
-            // Same units as delta_centroid_dist.
-            cv::UMat mag;
-            cv::magnitude(flow_x, flow_y, mag);
-            layers.push_back(mag);
-            names.push_back("magnitude");
-
-            // Divergence and curl, from the pixel-space flow so they are isotropic whatever the
-            // frame's aspect. Both are per frame and independent of the CV resolution. Sobel
-            // ksize 3 with scale 1/8 is a per-pixel derivative. Image y is down, so in the y-up
-            // frame curl = dfx/dy - dfy/dx (image derivatives): positive = counter-clockwise.
-            cv::UMat dfx_dx, dfx_dy, dfy_dx, dfy_dy;
-            cv::Sobel(flow_vec[0], dfx_dx, CV_32F, 1, 0, 3, 1.0 / 8);
-            cv::Sobel(flow_vec[0], dfx_dy, CV_32F, 0, 1, 3, 1.0 / 8);
-            cv::Sobel(flow_vec[1], dfy_dx, CV_32F, 1, 0, 3, 1.0 / 8);
-            cv::Sobel(flow_vec[1], dfy_dy, CV_32F, 0, 1, 3, 1.0 / 8);
-            cv::UMat divergence, curl;
-            cv::add(dfx_dx, dfy_dy, divergence);
-            cv::subtract(dfx_dy, dfy_dx, curl);
-            layers.push_back(divergence);
-            names.push_back("divergence");
-            layers.push_back(curl);
-            names.push_back("curl");
-
+            // The five flow layers average over the moving pixels only; the focus layers over the
+            // whole contour.
+            const size_t n_flow = layers.size();
             if (!gray.empty()) appendFocusLayers(gray, layers, names);
+            std::vector<bool> masked(layers.size(), false);
+            std::fill(masked.begin(), masked.begin() + n_flow, true);
 
-            measureStats(data, layers, names);
+            measureStats(data, layers, names, moving, masked);
         }
     }};
+}
+
+void ProcessorDenseFlow::computeFlowLayers(const cv::UMat& flow, std::vector<cv::UMat>& out_layers,
+                                           std::vector<std::string>& out_names)
+{
+    std::vector<cv::UMat> flow_vec;
+    cv::split(flow, flow_vec);
+
+    // Flow in the contours' frame: fraction of the frame per frame, y up (centroid_x/y are
+    // x / width and 1 - y / height). A blob translating as one piece then has mean flow
+    // equal to its delta_centroid_x/y.
+    const double w = flow.cols, h = flow.rows;
+    cv::UMat flow_x, flow_y;
+    flow_vec[0].convertTo(flow_x, -1, 1.0 / w);
+    flow_vec[1].convertTo(flow_y, -1, -1.0 / h);
+    out_layers.push_back(flow_x);
+    out_names.push_back("flow_x");
+    out_layers.push_back(flow_y);
+    out_names.push_back("flow_y");
+
+    // Same units as delta_centroid_dist.
+    cv::UMat mag;
+    cv::magnitude(flow_x, flow_y, mag);
+    out_layers.push_back(mag);
+    out_names.push_back("magnitude");
+
+    // Divergence and curl, from the pixel-space flow so they are isotropic whatever the
+    // frame's aspect. Both are per frame and independent of the CV resolution. Sobel
+    // ksize 3 with scale 1/8 is a per-pixel derivative. Image y is down, so in the y-up
+    // frame curl = dfx/dy - dfy/dx (image derivatives): positive = counter-clockwise.
+    cv::UMat dfx_dx, dfx_dy, dfy_dx, dfy_dy;
+    cv::Sobel(flow_vec[0], dfx_dx, CV_32F, 1, 0, 3, 1.0 / 8);
+    cv::Sobel(flow_vec[0], dfx_dy, CV_32F, 0, 1, 3, 1.0 / 8);
+    cv::Sobel(flow_vec[1], dfy_dx, CV_32F, 1, 0, 3, 1.0 / 8);
+    cv::Sobel(flow_vec[1], dfy_dy, CV_32F, 0, 1, 3, 1.0 / 8);
+    cv::UMat divergence, curl;
+    cv::add(dfx_dx, dfy_dy, divergence);
+    cv::subtract(dfx_dy, dfy_dx, curl);
+    out_layers.push_back(divergence);
+    out_names.push_back("divergence");
+    out_layers.push_back(curl);
+    out_names.push_back("curl");
 }
