@@ -1,6 +1,7 @@
 // in servers/lua_core/SettingsDump.cpp
 #include "SettingsDump.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -84,6 +85,21 @@ std::vector<SettingEntry> captureSettings(const ParameterRegistry &registry)
       entries.push_back({section.name, p.address, p.type, p.get()});
     }
   }
+
+  // The panel's order (cvglGUI::drawParameterSections): one header per section name, in
+  // first-appearance order, addresses sorted within it.
+  std::vector<std::string> header_order;
+  for (const auto &section : registry.sections())
+    if (std::find(header_order.begin(), header_order.end(), section.name) == header_order.end())
+      header_order.push_back(section.name);
+  auto rank = [&](const std::string &name)
+  { return std::find(header_order.begin(), header_order.end(), name) - header_order.begin(); };
+  std::stable_sort(entries.begin(), entries.end(),
+                   [&](const SettingEntry &a, const SettingEntry &b)
+                   {
+                     const auto ra = rank(a.section), rb = rank(b.section);
+                     return ra != rb ? ra < rb : a.address < b.address;
+                   });
   return entries;
 }
 

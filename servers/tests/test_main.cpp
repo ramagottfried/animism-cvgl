@@ -2580,6 +2580,8 @@ static bool test_settings_dump()
            makeSettingParam("/shared", ParamType::FLOAT, 0.1f),
            makeSettingParam("/flag", ParamType::BOOLEAN, true),
            makeSettingParam("/label", ParamType::STRING, std::string("a\"b\\c\nd"))});
+  // A second section under an earlier name joins that header, as in the panel.
+  reg.add("CV Analysis", {makeSettingParam("/aaa", ParamType::FLOAT, 4.0f)});
 
   auto entries = captureSettings(reg);
   std::string text = formatSettingsBlock(entries, nullptr);
@@ -2589,6 +2591,11 @@ static bool test_settings_dump()
   check(!contains(text, "/nogetter"), "no-getter skipped");
   check(!contains(text, "/fire"), "trigger skipped");
   check(count(text, "\"/shared\"") == 1, "shared address once");
+  check(count(text, "    -- CV Analysis\n") == 1, "one header per section name");
+  check(text.find("\"/aaa\"") < text.find("\"/threshold\"") &&
+            text.find("\"/threshold\"") < text.find("-- Scene / Shaders"),
+        "a later section of an earlier name sorts into its header");
+  check(text.find("\"/flag\"") < text.find("\"/gl/hull/color\""), "addresses sorted in a header");
   check(contains(text, "[\"/shared\"] = 0.1,"), "first visible shared wins (hidden is not visible)");
   check(contains(text, "    -- CV Analysis\n"), "section header");
   check(contains(text, "    -- Scene / Shaders\n"), "second section header");

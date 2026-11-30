@@ -23,9 +23,9 @@ struct SettingEntry
 // Address -> value, as it stood when a cue's init settings had been applied.
 using SettingsBaseline = std::unordered_map<std::string, ParamValue>;
 
-// What the panel shows, in registration order: visible sections only; parameters with no getter
-// and triggers are left out; an address shared by several sections appears once, at the first
-// visible one.
+// What the panel shows, in the panel's order (sections by name in first-appearance order,
+// addresses sorted within each): visible sections only; parameters with no getter and triggers are
+// left out; an address shared by several sections appears once, at the first visible one.
 std::vector<SettingEntry> captureSettings(const ParameterRegistry &registry);
 
 SettingsBaseline baselineOf(const std::vector<SettingEntry> &entries);

@@ -34,6 +34,8 @@ accidental quit: every run keeps a log of its latest settings.
 - **What is printed:** visible sections only (what the panel shows), in registration order, a
   `-- <section>` comment whenever the section name changes. Skipped: parameters with no getter,
   `TRIGGER`s. An address shared by several sections prints once, first visible one wins.
+  *Changed 2026-11-30:* printed in the panel's order instead (one header per section name, in
+  first-appearance order, addresses sorted within it), so the dump reads alongside the GUI.
 - **Values:** float = shortest round-trip (`std::to_chars`), int, `true`/`false`, string as a
   quoted Lua literal (escape `\`, `"`, control chars), colour/array = `{ a, b, c }`
   (`outputBundle:set` takes a table there, `MapOSC_FFI.cpp:142`).

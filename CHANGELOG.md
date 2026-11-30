@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (b) — Settings dump in the panel's order
+
+- **The settings dump (Cmd+P, the settings log) lists parameters in the GUI's order**: one
+  `-- <section>` header per section name, in first-appearance order, addresses sorted
+  alphabetically within it. Before, it followed registration order, so a section registered in
+  several pieces (`Scene / Shaders`) printed as one jumble and did not line up with the panel.
+  Which entries print, and the `-- was` marks, are unchanged.
+
 ## 2026-11-30 — OSC address completion in cues
 
 Spec: `docs/osc-completion-plan.md`.
