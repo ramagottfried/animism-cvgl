@@ -19,7 +19,8 @@ Spec: `docs/osc-completion-plan.md`.
   root or `/sc/...`, still passes; it merges with the generated alias). `MapOSC:add`, `exists` and
   `get` take an `OscAddress`.
 - **`scripts/nvim/animism-dev.lua`** completes the same addresses in table keys
-  (`output:set({ ["/gl/fe`), the one place lua_ls offers nothing.
+  (`output:set({ ["/gl/fe`), the one place lua_ls offers nothing. Tab inside such a key finishes it and
+  puts the cursor on the value: `["/gl/feedback/fb"] = |,`.
 
 ## 2026-11-29 (b) — Flips: a camera's and a view's, one notation
 

@@ -1,6 +1,6 @@
 # OSC address completion in cues — plan
 
-Status: **built** 2026-11-30, booted against a real project (tzara-spaces-falling): `osc_types.lua` written, `output:add("/` completes in nvim. Not yet checked by hand: the `["/` menu in `set{}`, and that an unchanged reboot leaves the file alone. Built as specified, plus a `---@diagnostic disable: duplicate-doc-alias` line in the generated file: per-project `.luarc.json` files do not disable that diagnostic, and the merge is intended.
+Status: **built** 2026-11-30, booted against a real project (tzara-spaces-falling): `osc_types.lua` written, `output:add("/` completes in nvim, and the `["/` key and Tab-to-value work in `set{}`. Not yet checked by hand: that an unchanged reboot leaves the file alone. Built as specified, plus a `---@diagnostic disable: duplicate-doc-alias` line in the generated file: per-project `.luarc.json` files do not disable that diagnostic, and the merge is intended.
 
 ## Goal
 
@@ -74,7 +74,9 @@ matches `%[%s*"(/[^"]*)$`, offer the addresses via `vim.fn.complete`, narrowed w
 - lua_ls's own (irrelevant) items in that position would replace the menu: wrap `vim.fn.complete`
   as the stage helper does, dropping non-`osc_addr` menus only while in this key context. Chain to
   whatever `vim.fn.complete` is at load time (the personal config wraps it first).
-- Accepting completes the string only; no ` = value` skeleton.
+- Accepting completes the string only; no ` = value` skeleton. Added on request after the first hand check: **Tab** inside `["/addr|"]` (the menu
+  open or not) finishes the key and leaves the cursor on the value, `["/addr"] = |,` (no placeholder);
+  past an existing ` = ` it only jumps. Elsewhere Tab keeps its default (next snippet field, else a tab).
 
 `add("/` is left to lua_ls (no second menu there). Added after the first hand check: `/` is not a lua_ls trigger character, so the menu the quote
 opened closed on the slash; right after `"/` (not `["/`) the helper calls `vim.lsp.completion.get()`.
@@ -95,7 +97,6 @@ registry is described; one line in `CLAUDE.md` beside the parameter-registry sum
 
 - Value completion (string choices, `true`/`false`).
 - Addresses not in the registry: a cue's own root, `/sc/...`.
-- A ` = ` value placeholder on accept inside `set{}`.
 
 ## Decided against
 

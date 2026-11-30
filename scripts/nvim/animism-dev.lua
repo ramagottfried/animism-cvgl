@@ -144,3 +144,46 @@ vim.api.nvim_create_autocmd({ 'TextChangedI', 'CursorMovedI' }, {
     if #items > 0 then vim.fn.complete(vim.api.nvim_win_get_cursor(0)[2] - #typed + 1, items) end
   end,
 })
+
+-- Tab inside  ["/addr|"]  : finish the key and go to the value,  ["/addr"] = |,
+-- With the address menu open, Tab first takes the highlighted item (or keeps what was typed).
+-- Anywhere else Tab is unchanged: the next snippet field, else a tab.
+local function osc_key_to_value()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  local line = vim.api.nvim_get_current_line()
+  local before, after = line:sub(1, col), line:sub(col + 1)
+  local done = after:match('^"%s*%]%s*=%s*')                -- the key already has its  = : jump past it
+  if done then
+    vim.api.nvim_win_set_cursor(0, { row, col + #done })
+    return
+  end
+  local close = after:match('^"%s*%]') or after:match('^"') or ''  -- what autopairs left after the cursor
+  local rest = after:sub(#close + 1)
+  local head = before .. '"] = '
+  vim.api.nvim_set_current_line(head .. (rest:match('^%s*,') and '' or ',') .. rest)
+  vim.api.nvim_win_set_cursor(0, { row, #head })
+end
+
+local function osc_tab()
+  if osc_key_typed() then
+    if vim.fn.pumvisible() == 1 then
+      local key = vim.fn.complete_info({ 'selected' }).selected ~= -1 and '<C-y>' or '<C-e>'
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), 'n', false)
+      vim.schedule(function() if osc_key_typed() then osc_key_to_value() end end)
+    else
+      osc_key_to_value()
+    end
+  elseif vim.snippet.active({ direction = 1 }) then
+    vim.snippet.jump(1)
+  else
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Tab>', true, false, true), 'n', false)
+  end
+end
+
+local function map_osc_tab(buf)
+  vim.keymap.set('i', '<Tab>', osc_tab, { buffer = buf, desc = 'OSC key: go to the value' })
+end
+vim.api.nvim_create_autocmd('FileType', { pattern = 'lua', callback = function(ev) map_osc_tab(ev.buf) end })
+for _, b in ipairs(vim.api.nvim_list_bufs()) do
+  if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].filetype == 'lua' then map_osc_tab(b) end
+end
