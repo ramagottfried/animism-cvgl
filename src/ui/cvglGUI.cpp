@@ -65,6 +65,11 @@ bool cvglGUI::wantsMouse() const
     return m_initialized && ImGui::GetIO().WantCaptureMouse;
 }
 
+bool cvglGUI::wantsTextInput() const
+{
+    return m_initialized && ImGui::GetIO().WantTextInput;
+}
+
 void cvglGUI::shutdown()
 {
     if (m_initialized) {

@@ -584,6 +584,7 @@ return {
 **A key in this map is claimed, and never reaches a cue.** It is eaten on release as well as press,
 so a cue never sees a release with no matching press — and it has to work this way, since these
 actions call `loadCue()`, tearing down the very cue the event would have been delivered to. The
+exception is an inspector text field being typed into: the cue-nav keys go to the field then. The
 window-level shortcuts are claimed the same way, and are all `Cmd` chords so the bare letters stay
 available as show triggers: `Cmd+C` (capture frame), `Cmd+A` (inspector), `Cmd+F` / `Cmd+W`
 (enter / leave fullscreen of the focused view: on macOS the window's own, as its green button, on the monitor it is on), `Cmd+P` (print settings: console, clipboard and the run's settings log), `Cmd+Q`

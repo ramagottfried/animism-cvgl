@@ -6,6 +6,12 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (d) — Typing into an inspector field no longer changes the cue
+
+- **Cue-navigation keys go to the field while an inspector text field is active** (a slider in its
+  edit box included): typing `1` into `/video/source` used to load cue 1, because reserved keys
+  were taken before the GUI was asked. The Cmd shortcuts still work while typing.
+
 ## 2026-11-30 (c) — Dense flow in the contours' frame, divergence and curl; a new `focus`
 
 ### `focus(i)` is a contrast-normalized Tenengrad (values change: remap anything tuned to it)

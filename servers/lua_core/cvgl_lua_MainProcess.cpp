@@ -1054,7 +1054,11 @@ void cvgl_lua_MainProcess::onKey(GLFWwindow *window, int key, int scancode, int 
   // Reserved keys are eaten on release as well as press, so a cue never sees a
   // release with no matching press. Checked before acting, since the cue-nav
   // actions below tear down the very cue the event would have gone to.
-  bool reserved = (m_show_runner && m_show_runner->isReservedKey(key)) || isAppShortcut(key, mods);
+  // While an inspector field is being typed into, a cue-navigation key (a digit, say) is part of
+  // the value: it is not reserved then. The Cmd chords stay the app's.
+  const bool typing = m_views->isGui(window) && m_gui.wantsTextInput();
+  bool reserved = (m_show_runner && !typing && m_show_runner->isReservedKey(key)) ||
+                  isAppShortcut(key, mods);
 
   if (reserved)
   {

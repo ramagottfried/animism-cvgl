@@ -42,6 +42,9 @@ public:
     // key/click to a cue, so editing the GUI doesn't also fire show triggers.
     bool wantsKeyboard() const;
     bool wantsMouse() const;
+    // True only while a text field is being typed into (a slider in its edit box included).
+    // Cue-navigation keys go to the field then, not to the cue runner.
+    bool wantsTextInput() const;
 
     // UI Content
     void drawInspector(MapOSC& bundle);
