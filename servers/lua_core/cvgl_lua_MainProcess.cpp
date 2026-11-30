@@ -800,7 +800,8 @@ void cvgl_lua_MainProcess::draw()
                      m_views->views().front().region, m_views->views().front().flip));
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
-  m_gui.drawInspector(m_inspector_bundle.front());
+  m_gui.drawInspector(m_inspector_bundle.front(), m_inspector_fresh);
+  m_inspector_fresh = false;
   m_gui.buildFrame();
 
   // The other views' contexts read the screen's texture: a change to a shared object reaches
@@ -823,7 +824,9 @@ bool cvgl_lua_MainProcess::takeNewFrame()
   const bool swapped = m_cv.swapFrameBuffers(); // takes m_frame_lock itself
 
   m_analysis_results.takeLatest();
-  m_inspector_bundle.takeLatest();
+  // Stays set until drawInspector has seen it, since a draw can come with no new frame taken.
+  if (m_inspector_bundle.takeLatest())
+    m_inspector_fresh = true;
 
   updateGeometryStaleness();
   if (m_geometry_is_stale)

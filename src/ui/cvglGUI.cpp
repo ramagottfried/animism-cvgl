@@ -11,6 +11,7 @@
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"
+#include "implot.h"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 #include "misc/cpp/imgui_stdlib.h"
@@ -37,6 +38,7 @@ void cvglGUI::init(GLFWwindow* window)
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;         // Enable Docking
@@ -75,6 +77,7 @@ void cvglGUI::shutdown()
     if (m_initialized) {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
+        ImPlot::DestroyContext();
         ImGui::DestroyContext();
         m_initialized = false;
     }
@@ -156,8 +159,6 @@ void cvglGUI::beginFrame()
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
-
-    m_frame_count++;
 }
 
 void cvglGUI::buildFrame()
@@ -476,7 +477,7 @@ void cvglGUI::drawPlotControls()
     // --- Controls ---
     ImGui::Checkbox("Show Object Labels", &m_show_labels);
     ImGui::SameLine();
-    ImGui::Checkbox("Auto-Fit Y-Range", &m_autofit_y);
+    ImGui::Checkbox("Show Plots window", &m_show_plots);
     ImGui::SameLine();
     ImGui::Checkbox("Lua Indices (+1)", &m_use_lua_indices);
     ImGui::Separator();
@@ -524,7 +525,7 @@ void cvglGUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_i
                  // Assume normalized [0,1]. Flip Y if needed? Usually ImGui Y is top-down. 
                  // CV usually is top-down too. 
                  // But if X/Y are not normalized, this will be wrong. 
-                 // Given getPlotRange assumes 0-1 for center/x, we assume normalized.
+                 // Center/x are assumed normalized.
                  
                  const glm::vec3 w = m_camera_to_window * glm::vec3(x, y, 1.0f);
                  float screenX = w.x;
@@ -541,57 +542,36 @@ void cvglGUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_i
     }
 }
 
-// Feeds monitored addresses into the plot history and drops stale plots; runs every frame.
+// Records every numeric element of each monitored address into the plot store. Called once per
+// new bundle, not per render frame.
 void cvglGUI::updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_ids)
 {
     for(const auto& addr : m_monitored_addresses) {
-        if (bundle.addressExists(addr)) {
-             const OSCAtomVector& val = bundle.getMessage(addr.c_str());
-             
-             // Heuristic: If sizes match, use ID mapping
-             bool use_ids = (!current_ids.empty() && val.size() == current_ids.size());
+        if (!bundle.addressExists(addr)) continue;
+        const OSCAtomVector& val = bundle.getMessage(addr.c_str());
 
-             for(size_t i=0; i < val.size(); ++i) {
-                 char t = val.typetag(i);
-                 if (t == 'f' || t == 'd' || t == 'i') {
-                     
-                     // Generate Key: Use ID if available, else Index
-                     std::string suffix;
-                     int objID = -1;
-                     
-                     if (use_ids) {
-                         objID = current_ids[i];
-                         int displayID = objID + (m_use_lua_indices ? 1 : 0);
-                         suffix = "[ID:" + std::to_string(displayID) + "]";
-                     } else {
-                         // If no ID, we can treat index as a pseudo-ID for sorting if we wanted, 
-                         // but let's keep it clean.
-                         // Also offset index if using Lua mode?
-                         int displayIndex = (int)i + (m_use_lua_indices ? 1 : 0);
-                         suffix = (val.size() == 1) ? "" : ("[" + std::to_string(displayIndex) + "]");
-                         objID = (int)i; // Fallback to index as ID
-                     }
-                     
-                     std::string key = addr + suffix;
-                     float v = val[i].getFloat();
-                     updatePlotData(key, v, 0.0f, 1.0f, objID, addr);
-                 }
-             }
+        // Heuristic: if the size matches /ids, the elements are per object
+        const bool use_ids = (!current_ids.empty() && val.size() == current_ids.size());
+
+        for(size_t i=0; i < val.size(); ++i) {
+            const char t = val.typetag(i);
+            if (t != 'f' && t != 'd' && t != 'i') continue;
+
+            PlotStore::Kind kind;
+            int order;
+            if (use_ids) {
+                kind = PlotStore::Kind::ObjectID;
+                order = current_ids[i];
+            } else if (val.size() == 1) {
+                kind = PlotStore::Kind::Scalar;
+                order = 0;
+            } else {
+                kind = PlotStore::Kind::Index;
+                order = (int)i;
+            }
+            m_plot_store.push(addr, kind, order, val[i].getFloat());
         }
     }
-    
-    // --- Cleanup Stale Plots ---
-    // Moved here so it runs every frame regardless of table visibility
-    for(auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
-          auto& [key, pd] = *it;
-          
-          // Cleanup stale plots (not updated for > 5 frames)
-          if (m_frame_count > pd.last_update_frame + 5) {
-              it = m_plot_history.erase(it);
-              continue;
-          }
-          ++it;
-     }
 }
 
 // Draws the "Raw OSC Data" header and its table with Plot/Stop buttons.
@@ -634,23 +614,13 @@ void cvglGUI::drawRawOscTable(MapOSC& bundle)
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.7f, 0.2f, 1.0f));
                     if (ImGui::SmallButton(("Stop##" + addr).c_str())) {
                         m_monitored_addresses.erase(addr);
-                        // Cleanup plots: remove exact match or array children (Index or ID style)
-                        for (auto it = m_plot_history.begin(); it != m_plot_history.end(); ) {
-                            // Match "addr" OR "addr[..."
-                            bool match = (it->first == addr) || 
-                                         (it->first.size() > addr.size() && it->first.substr(0, addr.size()) == addr && it->first[addr.size()] == '[');
-                            
-                            if (match) {
-                                it = m_plot_history.erase(it);
-                            } else {
-                                ++it;
-                            }
-                        }
+                        m_plot_store.removeGroup(addr);
                     }
                     ImGui::PopStyleColor();
                 } else {
                     if (ImGui::SmallButton(("Plot##" + addr).c_str())) {
                         m_monitored_addresses.insert(addr);
+                        m_show_plots = true;
                     }
                 }
 
@@ -681,88 +651,155 @@ void cvglGUI::drawRawOscTable(MapOSC& bundle)
     }
 }
 
-// Draws the "Live Plots" header and one plot per entry in the plot history.
-void cvglGUI::drawLivePlots()
+// Text of a series' label; built at draw time so the Lua-indices toggle relabels in place.
+static std::string plotSeriesText(const PlotStore::Series& s, bool lua_indices)
 {
-    if(ImGui::CollapsingHeader("Live Plots")) {
-         // Iterate through active plots in sorted order (by ID)
-         std::vector<std::string> plotKeys;
-         for(auto& [key, pd] : m_plot_history) {
-             plotKeys.push_back(key);
-         }
-
-         // Custom Sort: Base Address asc, then ID asc (using stored metadata)
-         std::sort(plotKeys.begin(), plotKeys.end(), [this](const std::string& a, const std::string& b) {
-             const auto& pdA = m_plot_history.at(a);
-             const auto& pdB = m_plot_history.at(b);
-             
-             // 1. Compare cached Base Address
-             if (pdA.baseAddress != pdB.baseAddress) {
-                 return pdA.baseAddress < pdB.baseAddress;
-             }
-             
-             // 2. Same base, compare stored objectIDs
-             return pdA.objectID < pdB.objectID;
-         });
-
-         for(const auto& key : plotKeys) {
-              PlotData& pd = m_plot_history[key];
-              
-              float scaleMin = 0.0f;
-              float scaleMax = 1.0f;
-
-              if (m_autofit_y) {
-                  // Dynamic Mode: Scan the circular buffer for current min/max
-                  // This allows zooming in on small signals and adapting to changes
-                  float localMin = FLT_MAX;
-                  float localMax = -FLT_MAX;
-                  
-                  for(int i=0; i<PLOT_HISTORY_SIZE; ++i) {
-                      float v = pd.values[i];
-                      if (v < localMin) localMin = v;
-                      if (v > localMax) localMax = v;
-                  }
-                  
-                  // Add 10% padding
-                  float range = localMax - localMin;
-                  if (range < 0.001f) range = 0.1f; // Prevent flat line zoom-in to infinity
-                  
-                  scaleMin = localMin - range * 0.1f;
-                  scaleMax = localMax + range * 0.1f;
-              } else {
-                  // Stable Mode: Latch to the Preset Range, but Expand if signal goes outside.
-                  scaleMin = pd.min; // Preset Min
-                  scaleMax = pd.max; // Preset Max
-                  
-                  // Expand if history exceeds preset
-                  if (pd.global_min < scaleMin) scaleMin = pd.global_min;
-                  if (pd.global_max > scaleMax) scaleMax = pd.global_max;
-                  
-                  // Safety padding if range is zero
-                  if (scaleMax - scaleMin < 0.001f) { scaleMax += 0.5f; scaleMin -= 0.5f; }
-              }
-
-              float currentVal = pd.values[(pd.offset - 1 + PLOT_HISTORY_SIZE) % PLOT_HISTORY_SIZE];
-
-              // Construct label with stats
-              // Refactored to display stats on a second line to prevent truncation
-              ImGui::Text("%s", key.c_str());
-              
-              // Use a slightly dimmed color for stats
-              ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(180, 180, 180, 255));
-              ImGui::Text("Cur: %.3f | Min: %.3f | Max: %.3f", currentVal, pd.global_min, pd.global_max);
-              ImGui::PopStyleColor();
-
-              // Plot with hidden label "##Key" so it doesn't duplicate the text
-              std::string hiddenLabel = "##" + key;
-              ImGui::PlotLines(hiddenLabel.c_str(), pd.values, PLOT_HISTORY_SIZE, pd.offset,
-                               nullptr, scaleMin, scaleMax, ImVec2(0, 80.0f));
-         }
-         
-         if (m_plot_history.empty()) {
-             ImGui::TextDisabled("No active plots. Click 'Plot' in the table above.");
-         }
+    const int shown = s.order + (lua_indices ? 1 : 0);
+    switch (s.kind) {
+        case PlotStore::Kind::ObjectID: return "ID:" + std::to_string(shown);
+        case PlotStore::Kind::Index:    return "[" + std::to_string(shown) + "]";
+        case PlotStore::Kind::Scalar:   break;
     }
+    return s.group;
+}
+
+// Draws the "Plots" window: one ImPlot plot per monitored address with a stats table under it.
+void cvglGUI::drawPlotsWindow()
+{
+    ImGui::SetNextWindowSize(ImVec2(520, 480), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Plots", &m_show_plots)) {
+        ImGui::End();
+        return;
+    }
+
+    ImGui::SetNextItemWidth(160);
+    ImGui::SliderFloat("Window (s)", &m_plot_window_s, 2.0f, 60.0f, "%.0f");
+    ImGui::SameLine();
+    ImGui::Checkbox("Pause", &m_plot_paused);
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) {
+        m_plot_store.clear();
+        m_plot_snapshot.clear();
+    }
+
+    const double now = m_plot_store.now();
+    // Paused keeps the last snapshot, so panning does not lose what was on screen.
+    if (!m_plot_paused) m_plot_snapshot = m_plot_store.snapshot(now - m_plot_window_s);
+
+    if (m_plot_snapshot.empty()) {
+        ImGui::TextDisabled("No active plots. Click 'Plot' in the inspector's Raw OSC Data table.");
+        m_plot_group_ui.clear();
+        ImGui::End();
+        return;
+    }
+
+    // Groups, in snapshot order (sorted by address): [begin, end) ranges of series
+    std::vector<std::pair<size_t, size_t>> groups;
+    for (size_t i = 0; i < m_plot_snapshot.size();) {
+        size_t j = i;
+        while (j < m_plot_snapshot.size() && m_plot_snapshot[j].group == m_plot_snapshot[i].group) ++j;
+        groups.push_back({i, j});
+        i = j;
+    }
+    for (auto it = m_plot_group_ui.begin(); it != m_plot_group_ui.end();) {
+        const std::string& g = it->first;
+        const bool alive = std::any_of(groups.begin(), groups.end(), [&](const auto& r) {
+            return m_plot_snapshot[r.first].group == g;
+        });
+        it = alive ? std::next(it) : m_plot_group_ui.erase(it);
+    }
+
+    for (const auto& [begin, end] : groups) {
+        const std::string& group = m_plot_snapshot[begin].group;
+        PlotGroupUi& ui = m_plot_group_ui[group];
+
+        ImGui::PushID(group.c_str());
+        ImGui::SeparatorText(group.c_str());
+
+        // Y mode: fit (autofit to the visible data) or hold (every sample seen, never shrinking)
+        int mode = ui.yMode;
+        ImGui::RadioButton("fit", &mode, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton("hold", &mode, 1);
+        if (mode != ui.yMode) {
+            ui.yMode = mode;
+            ui.hasHold = false;
+        }
+        if (ui.yMode == 1) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset")) ui.hasHold = false;
+            for (size_t k = begin; k < end; ++k) {
+                for (float v : m_plot_snapshot[k].v) {
+                    if (!ui.hasHold) {
+                        ui.holdMin = ui.holdMax = v;
+                        ui.hasHold = true;
+                    } else {
+                        ui.holdMin = std::min(ui.holdMin, (double)v);
+                        ui.holdMax = std::max(ui.holdMax, (double)v);
+                    }
+                }
+            }
+        }
+
+        if (ImPlot::BeginPlot("##plot", ImVec2(-1, 160))) {
+            ImPlotAxisFlags yflags = ImPlotAxisFlags_None;
+            if (ui.yMode == 0) yflags |= ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit;
+            ImPlot::SetupAxes("t (s)", nullptr, ImPlotAxisFlags_None, yflags);
+            if (!m_plot_paused)
+                ImPlot::SetupAxisLimits(ImAxis_X1, now - m_plot_window_s, now, ImPlotCond_Always);
+            if (ui.yMode == 1 && ui.hasHold) {
+                double range = ui.holdMax - ui.holdMin;
+                if (range < 1e-6) range = 1e-3; // a flat line still gets a visible axis
+                const double pad = range * 0.05;
+                ImPlot::SetupAxisLimits(ImAxis_Y1, ui.holdMin - pad, ui.holdMax + pad,
+                                        ImPlotCond_Always);
+            }
+            std::vector<double> y_values;
+            for (size_t k = begin; k < end; ++k) {
+                const PlotStore::Series& s = m_plot_snapshot[k];
+                // Text after ### is the item's identity, so a relabel keeps its hidden state
+                const std::string label =
+                    plotSeriesText(s, m_use_lua_indices) + "###" + std::to_string(s.order);
+                // PlotLine wants both axes one type; the store keeps values as float
+                y_values.assign(s.v.begin(), s.v.end());
+                ImPlot::PlotLine(label.c_str(), s.t.data(), y_values.data(), (int)s.t.size());
+            }
+            ImPlot::EndPlot();
+        }
+
+        // Stats over the samples in the snapshot (the window; the frozen one while paused)
+        if (ImGui::BeginTable("##stats", 6, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+            const char* heads[] = {"Series", "cur", "min", "max", "p5", "p95"};
+            for (const char* h : heads) ImGui::TableSetupColumn(h);
+            ImGui::TableHeadersRow();
+            std::vector<float> sorted;
+            for (size_t k = begin; k < end; ++k) {
+                const PlotStore::Series& s = m_plot_snapshot[k];
+                sorted = s.v;
+                auto percentile = [&](float p) {
+                    const size_t n = (size_t)(p * (float)(sorted.size() - 1) + 0.5f);
+                    std::nth_element(sorted.begin(), sorted.begin() + n, sorted.end());
+                    return sorted[n];
+                };
+                const auto [mn, mx] = std::minmax_element(s.v.begin(), s.v.end());
+                const float p5 = percentile(0.05f);
+                const float p95 = percentile(0.95f);
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(plotSeriesText(s, m_use_lua_indices).c_str());
+                const float vals[] = {s.v.back(), *mn, *mx, p5, p95};
+                for (int c = 0; c < 5; ++c) {
+                    ImGui::TableSetColumnIndex(c + 1);
+                    ImGui::Text("%.4g", vals[c]);
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID();
+    }
+
+    ImGui::End();
 }
 
 // Draws the "OSC Log" header with its freeze/clear/filter controls and table.
@@ -808,116 +845,45 @@ void cvglGUI::drawOscLog()
     }
 }
 
-void cvglGUI::drawInspector(MapOSC& bundle)
+void cvglGUI::drawInspector(MapOSC& bundle, bool fresh)
 {
-    if (!m_initialized || !m_show_inspector) return;
+    // A plot name seen for the first time (Lua's plot()) opens the Plots window
+    if (m_plot_store.takeNewGroup()) m_show_plots = true;
 
-    placeInspectorWindow();
-    ImGui::Begin("Analysis Inspector", &m_show_inspector);
-    keepInspectorOnScreen();
+    if (!m_initialized) return;
 
-    if (m_recorded_seconds)
-    {
-        const long s = static_cast<long>(*m_recorded_seconds);
-        ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "REC %ld:%02ld", s / 60, s % 60);
-    }
-
-    // --- Parameter Sections ---
-    ImGui::SeparatorText("Parameters");
-
-    drawConfigurationSection();
-    drawParameterSections();
-    drawPlotControls();
-
-    // Data update (independent of UI visibility); labels draw between the ID extract and the update
+    // Data update, independent of which windows are open
     std::vector<int> current_ids = extractObjectIds(bundle);
-    drawObjectLabels(bundle, current_ids);
-    updateMonitoredData(bundle, current_ids);
+    if (fresh) updateMonitoredData(bundle, current_ids);
+    if (!m_plot_paused) m_plot_store.prune(m_plot_store.now() - m_plot_window_s);
 
-    drawRawOscTable(bundle);
-    drawLivePlots();
-    drawOscLog();
+    if (m_show_inspector) {
+        placeInspectorWindow();
+        ImGui::Begin("Analysis Inspector", &m_show_inspector);
+        keepInspectorOnScreen();
 
-    ImGui::End();
-}
+        if (m_recorded_seconds)
+        {
+            const long s = static_cast<long>(*m_recorded_seconds);
+            ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "REC %ld:%02ld", s / 60, s % 60);
+        }
 
-// Helper to determine stable plot ranges based on OSC address
-static void getPlotRange(const std::string& addr, float& outMin, float& outMax) {
-    // Default: 0..1 (Safe for most normalized CV data)
-    outMin = 0.0f;
-    outMax = 1.0f;
+        // --- Parameter Sections ---
+        ImGui::SeparatorText("Parameters");
 
-    // --- Normalized [0, 1] ---
-    if (addr.find("/area") != std::string::npos || 
-        addr.find("/eccentricity") != std::string::npos ||
-        addr.find("/elongation") != std::string::npos ||
-        addr.find("/verticality") != std::string::npos || 
-        addr.find("/focus") != std::string::npos ||
-        addr.find("/centroid/x") != std::string::npos || 
-        addr.find("/centroid/y") != std::string::npos || 
-        addr.find("/center/x") != std::string::npos || 
-        addr.find("/center/y") != std::string::npos ||
-        addr.find("/isconvex") != std::string::npos ||
-        addr.find("/convex") != std::string::npos) 
-    {
-        outMin = 0.0f; outMax = 1.0f;
-        return;
+        drawConfigurationSection();
+        drawParameterSections();
+        drawPlotControls();
+        drawObjectLabels(bundle, current_ids);
+
+        drawRawOscTable(bundle);
+        drawOscLog();
+
+        ImGui::End();
     }
 
-    // --- Angles [0, 180/360] ---
-    if (addr.find("/angle") != std::string::npos) {
-        outMin = 0.0f; outMax = 360.0f; // Safe upper bound
-        return;
-    }
-
-    // --- Pixel Stats [0, 255] ---
-    if (addr.find("/pix/") != std::string::npos) {
-        // Most channels (R,G,B, L,A,B, S) are 0-255 in 8-bit.
-        // H is 0-180 but 0-255 covers it.
-        // Sobel/Flow might be float and smaller/larger, but 255 is a reasonable start
-        // compared to 0-1.
-        outMin = 0.0f; outMax = 255.0f;
-        return;
-    }
-
-    // --- Counts [0, 10+] ---
-    if (addr.find("/count") != std::string::npos) {
-        outMin = 0.0f; outMax = 10.0f;
-        return;
-    }
-    
-    // --- Large / Unknown (Pixels, etc.) ---
-    if (addr.find("/parimeter") != std::string::npos || 
-        addr.find("/dist") != std::string::npos )
-    {
-        outMin = 0.0f; outMax = 1000.0f; // Arbitrary starts, will expand
-        return;
-    }
-}
-
-void cvglGUI::updatePlotData(const std::string& key, float value, float minHint, float maxHint, int objectID, const std::string& baseAddress)
-{
-    PlotData& pd = m_plot_history[key];
-    pd.values[pd.offset] = value;
-    pd.offset = (pd.offset + 1) % PLOT_HISTORY_SIZE;
-    
-    // Store metadata
-    if (objectID != -1) pd.objectID = objectID;
-    if (!baseAddress.empty()) pd.baseAddress = baseAddress;
-
-    // Use the preset logic if minHint/maxHint are default, or override them
-    // Actually, we should just use our new helper to set the "Base" range if not set
-    // But updatePlotData takes hints. Let's just calculate presets here.
-    float pMin, pMax;
-    getPlotRange(key, pMin, pMax);
-    
-    pd.min = pMin;
-    pd.max = pMax;
-    pd.last_update_frame = m_frame_count;
-    
-    // Update global stable ranges
-    if (value < pd.global_min) pd.global_min = value;
-    if (value > pd.global_max) pd.global_max = value;
+    // The inspector toggle hides the whole GUI, so the Plots window goes with it
+    if (m_show_inspector && m_show_plots) drawPlotsWindow();
 }
 
 void cvglGUI::addOSCLog(const MapOSC& bundle)

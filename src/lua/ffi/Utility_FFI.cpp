@@ -1,5 +1,7 @@
 #include "Utility_FFI.h"
+#include "PlotStore.hpp"
 #include "cvglHelperFunctions.hpp"
+#include <cmath>
 #include <atomic>
 #include <iostream>
 #include <mutex>
@@ -42,6 +44,26 @@ void Utility_FFI::init(lua_State *L)
 
   // Note name -> fractional MIDI number (cvgl::ntom, cvglHelperFunctions.hpp).
   lua_register(L, "ntom", lua_ntom);
+
+  // plot(name, value [, id]) -> the GUI's Plots window, from any thread.
+  lua_register(L, "plot", lua_plot);
+}
+
+int Utility_FFI::lua_plot(lua_State *L)
+{
+  const char *name = luaL_checkstring(L, 1);
+  const double value = luaL_checknumber(L, 2);
+  PlotStore::Kind kind = PlotStore::Kind::Scalar;
+  int order = 0;
+  if (!lua_isnoneornil(L, 3))
+  {
+    kind = PlotStore::Kind::ObjectID;
+    order = static_cast<int>(luaL_checkinteger(L, 3));
+  }
+  if (!std::isfinite(value))
+    return 0;
+  PlotStore::global().push(name, kind, order, static_cast<float>(value));
+  return 0;
 }
 
 int Utility_FFI::lua_mouseX(lua_State *L)

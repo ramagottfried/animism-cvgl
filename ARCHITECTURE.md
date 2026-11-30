@@ -175,7 +175,7 @@ The system uses a "Three-Lock" strategy to manage concurrency between the Camera
 
 3.  **`SwapBuffer` (Result Sync):**
     *   **Scope:** `processGeometry` / `processMapping` (the app's handlers for `cvglCV`'s geometry and mapping callbacks) publish; `takeNewFrame` takes.
-    *   **Mechanism:** `SwapBuffer<T>` (`include/SwapBuffer.hpp`): a front and a back value, a mutex held only for the move or swap, and a "ready" flag. `m_analysis_results` carries the geometry, `m_inspector_bundle` the bundle the inspector shows.
+    *   **Mechanism:** `SwapBuffer<T>` (`include/SwapBuffer.hpp`): a front and a back value, a mutex held only for the move or swap, and a "ready" flag. `m_analysis_results` carries the geometry, `m_inspector_bundle` the bundle the inspector shows (`m_inspector_fresh` tells `drawInspector` the bundle is new, so the Plots window's `PlotStore` records each bundle once).
     *   **Purpose:** Hands the worker thread's results to the GL thread, which reads the front value without a lock.
 
     **The display link's thread (not a lock, one more thread).** On macOS `cvglViews` runs a `CVDisplayLink` for the pacing view's display; its callback runs on a thread of its own and does one thing: takes the tick mutex, increments the tick count and notifies a condition variable. `waitForTick` (main thread) waits on that count. Nothing else is shared. The link is stopped before the mutex and the condition variable are destroyed.
@@ -543,6 +543,12 @@ The `update` function is called multiple times per "tick" from different context
 | `/mouse/x`, `/mouse/y` | float | normalized 0-1 over the window (y from the top) |
 | `/mouse/px`, `/mouse/py` | float | pixels, for addressing the camera image directly |
 | `/mouse/mods` + `shift`/`ctrl`/`alt`/`cmd` | int | as for keys |
+
+**`plot(name, value [, id])`** (`Utility_FFI`, with `printc`, `mouseX`, `ntom`, `cameraToScreen`) records a
+post-mapping value in the GUI's Plots window from any tick source. It writes to `PlotStore::global()`, a
+process-wide store (mutex-guarded rings): the GUI is destroyed before the cue runner's timer thread is
+joined, so a store owned by the GUI would be written after its destruction. A first-seen name opens the
+window (`PlotStore::takeNewGroup`, read in `drawInspector`); under `lua_cli` nothing reads it.
 
 **Mouse position is polled, not pushed.** Continuous cursor movement does *not* call `update` — the
 GLFW cursor callback only stores the position (two atomics, no Lua call), and cues read it via the

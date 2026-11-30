@@ -109,6 +109,7 @@ private:
   // Written by the analysis threads, taken by the GL thread once per draw (takeNewFrame).
   SwapBuffer<AnalysisResults> m_analysis_results; // contour geometry for the scene
   SwapBuffer<MapOSC> m_inspector_bundle;          // analysis data + Lua output, for the inspector
+  bool m_inspector_fresh = false; // GL thread: front() is a bundle drawInspector has not seen yet
 
   // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> mainParameters();

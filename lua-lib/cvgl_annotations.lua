@@ -29,6 +29,15 @@ function mouseX() end
 ---@return number
 function mouseY() end
 
+---Plot a value in the GUI's Plots window: one plot per `name`, one line per `id`, overlaid.
+---Pass `analysis:id(i)` as `id` to line up with the analysis plots' labels; without it the
+---name is a single series. Non-finite values are dropped. Callable from any tick source
+---(frame, midi, osc, timer, key, mouse). The window opens the first time a name appears.
+---@param name string
+---@param value number
+---@param id? integer
+function plot(name, value, id) end
+
 ---A position as the analysis reports it (0-1 over the analysed frame, Y UP: centroid_x/centroid_y,
 ---center_x/center_y) to screen 0-1 (top-left origin, Y down, as mouseX/mouseY and lua_shape
 ---points), through the placement of that camera (/video/<n>/fit and /video/<n>/area). Use it to

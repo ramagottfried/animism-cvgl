@@ -36,4 +36,5 @@ private:
   static int lua_mouseY(lua_State *L);
   static int lua_cameraToScreen(lua_State *L);
   static int lua_ntom(lua_State *L);
+  static int lua_plot(lua_State *L);
 };

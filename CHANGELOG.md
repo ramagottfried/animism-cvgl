@@ -6,6 +6,37 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (g) — Lua `plot()`
+
+- **`plot(name, value [, id])` draws a cue's value in the Plots window.** `plot("amp", amp)` is one
+  series in its own plot; `plot("amp", amp, analysis:id(i))` is one plot `amp` with a line per id,
+  overlaid and labelled `ID:<id>` like the analysis plots. Non-finite values are dropped. Callable
+  from every tick source (frame, MIDI, OSC, timer, key, mouse).
+- **The Plots window opens the first time a name appears** in a session (`PlotStore::takeNewGroup`);
+  closing it keeps it closed, even when the series is pruned and comes back.
+- **The store is process-wide** (`PlotStore::global()`): `cvglGUI` is destroyed before the cue
+  runner's timer thread is joined, so a GUI-owned store could be written after its destruction.
+  Under `lua_cli` (no GUI) `plot()` still writes to it; rings are bounded and nothing reads them.
+
+## 2026-11-30 (f) — Plots window on ImPlot
+
+- **The inspector's "Live Plots" is now a separate "Plots" window built on ImPlot** (fetched next to
+  ImGui, built into the `imgui` library). It opens on the first `Plot` click (or the inspector's
+  `Show Plots window` checkbox) and hides with the inspector. One plot per monitored
+  address (Raw OSC Data, `Plot`/`Stop`), its series overlaid, X in seconds over a `Window (s)`
+  of 2-60 (default 10), `Pause` (pan/zoom the frozen window) and `Clear`.
+- **Samples are timestamped and kept in `PlotStore`** (`include/PlotStore.hpp`): a mutex-guarded
+  ring of 4096 samples per series, writable from any thread. A series is recorded only when a new
+  bundle arrives (before, the same values were re-recorded every render frame), and it persists for
+  the whole window instead of being dropped after 5 frames without an update, so plots of
+  contours that come and go no longer blink. Recording runs whether or not the inspector is shown.
+- **Y axis per plot**: `fit` (autofit on the visible data) or `hold` (min/max of everything seen
+  since chosen or `Reset`, never shrinking). A table under each plot gives cur, min, max, p5 and
+  p95 of the window's samples (`%.4g`; flow values are ~0.01).
+- **Removed**: the address-guessed ranges (`getPlotRange` assumed `/pix` was 0-255; `/pix` layers
+  are floats) and the `Auto-Fit Y-Range` checkbox. `drawInspector(bundle, fresh)` takes whether the
+  bundle is new.
+
 ## 2026-11-30 (e) — DenseFlow's flow stats over the moving pixels; `edge_strength`
 
 - **DenseFlow's flow stats average over the contour's moving pixels only**: `flow_x`, `flow_y`,

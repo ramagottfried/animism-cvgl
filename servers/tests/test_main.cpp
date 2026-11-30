@@ -23,6 +23,7 @@ using json = nlohmann::json;
 #include "IsfOperation.hpp"
 #include "MapOSC.hpp"
 #include "OscRouting.hpp"
+#include "PlotStore.hpp"
 #include "Recording.hpp"
 #include "ScreenFit.hpp"
 #include "OscTypes.hpp"
@@ -2048,6 +2049,45 @@ static bool test_gl_record()
   fs::remove_all(root);
 
   std::cout << (ok ? "OK: gl record." : "gl record FAILED.") << std::endl;
+  return ok;
+}
+
+// Lua's plot(name, value [, id]) -> PlotStore::global().
+static bool test_lua_plot()
+{
+  std::cout << "\n--- Testing Lua plot() ---" << std::endl;
+  lua_State *L = luaL_newstate();
+  luaL_openlibs(L);
+  Utility_FFI::init(L);
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAIL: plot() " << what << std::endl;
+      ok = false;
+    }
+  };
+  const int rc = luaL_dostring(
+      L, "plot('__test_plot', 0.5, 7); plot('__test_plot_s', 2.0); plot('__test_plot_s', 0/0)");
+  check(rc == 0, "calls run");
+  bool found_id = false, found_s = false;
+  for (const auto &s : PlotStore::global().snapshot(-1e9))
+  {
+    if (s.group == "__test_plot")
+      found_id = s.order == 7 && s.kind == PlotStore::Kind::ObjectID && s.v.size() == 1 &&
+                 s.v[0] == 0.5f;
+    else if (s.group == "__test_plot_s")
+      found_s = s.kind == PlotStore::Kind::Scalar && s.v.size() == 1 && s.v[0] == 2.0f;
+  }
+  check(found_id, "id series: order 7, ObjectID, 0.5");
+  check(found_s, "scalar series: one sample, NaN dropped");
+  check(luaL_dostring(L, "plot('x')") != 0, "missing value is an error");
+  lua_settop(L, 0);
+  PlotStore::global().removeGroup("__test_plot");
+  PlotStore::global().removeGroup("__test_plot_s");
+  lua_close(L);
+  std::cout << (ok ? "Lua plot() OK" : "Lua plot() FAILED") << std::endl;
   return ok;
 }
 
@@ -4431,6 +4471,98 @@ static bool test_cv_focus()
 
 // --- shader folders and operations (needs a window; hidden, SKIPs without a display) ---
 // --- ISF operation files: header parse and source assembly (no GL) ---
+static bool test_plot_store()
+{
+  std::cout << "--- Testing PlotStore ---" << std::endl;
+  using K = PlotStore::Kind;
+  bool ok = true;
+  auto check = [&](bool c, const char* what) {
+    if (!c)
+    {
+      std::cerr << "FAIL: PlotStore " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  PlotStore st;
+  st.push("/b", K::Index, 1, 10.0f, 1.0);
+  st.push("/a", K::ObjectID, 7, 1.0f, 1.0);
+  st.push("/b", K::Index, 0, 20.0f, 2.0);
+  st.push("/a", K::ObjectID, 3, 2.0f, 3.0);
+  st.push("/a", K::ObjectID, 7, 3.0f, 2.0);
+  st.push("/a", K::ObjectID, 7, 4.0f, 4.0);
+
+  auto all = st.snapshot(0.0);
+  check(all.size() == 4, "series count");
+  if (all.size() == 4)
+  {
+    check(all[0].group == "/a" && all[0].order == 3, "sorted: /a 3 first");
+    check(all[1].group == "/a" && all[1].order == 7, "sorted: /a 7 second");
+    check(all[2].group == "/b" && all[2].order == 0, "sorted: /b 0 third");
+    check(all[3].group == "/b" && all[3].order == 1, "sorted: /b 1 last");
+    check(all[1].kind == K::ObjectID && all[2].kind == K::Index, "kind kept");
+    check(all[1].t.size() == 3 && all[1].t[0] == 1.0 && all[1].t[1] == 2.0 && all[1].t[2] == 4.0 &&
+              all[1].v[0] == 1.0f && all[1].v[1] == 3.0f && all[1].v[2] == 4.0f,
+          "oldest first");
+  }
+
+  // since is inclusive; a series with nothing in range is omitted
+  auto win = st.snapshot(2.0);
+  check(win.size() == 3, "window omits /b 1 (newest sample t=1)");
+  if (win.size() == 3)
+    check(win[1].t.size() == 2 && win[1].t[0] == 2.0, "window keeps t >= since");
+
+  // capacity wrap keeps the newest kCapacity, in order
+  PlotStore wrap;
+  const size_t n = PlotStore::kCapacity + 100;
+  for (size_t i = 0; i < n; ++i)
+    wrap.push("/w", K::Scalar, 0, (float)i, (double)i);
+  auto w = wrap.snapshot(0.0);
+  check(w.size() == 1 && w[0].t.size() == PlotStore::kCapacity, "wrap size");
+  if (w.size() == 1 && w[0].t.size() == PlotStore::kCapacity)
+  {
+    bool ordered = w[0].t.front() == 100.0 && w[0].t.back() == (double)(n - 1) &&
+                   w[0].v.front() == 100.0f;
+    for (size_t i = 1; i < w[0].t.size(); ++i)
+      ordered = ordered && w[0].t[i] == w[0].t[i - 1] + 1.0;
+    check(ordered, "wrap keeps newest in order");
+  }
+
+  // prune drops a series only when its NEWEST sample is older
+  st.prune(2.5);
+  auto pr = st.snapshot(0.0);
+  check(pr.size() == 2, "prune keeps series with a newer sample"); // /a 3 (t=3), /a 7 (t=4)
+  if (pr.size() == 2)
+    check(pr[0].order == 3 && pr[1].order == 7 && pr[1].t.size() == 3,
+          "prune keeps the old samples of a surviving series");
+
+  st.removeGroup("/a");
+  check(st.snapshot(0.0).empty(), "removeGroup");
+  st.push("/c", K::Scalar, 0, 1.0f, 1.0);
+  check(st.snapshot(0.0).size() == 1, "push after removeGroup");
+  st.clear();
+  check(st.snapshot(0.0).empty(), "clear");
+
+  {
+    PlotStore ng;
+    ng.push("/g", K::Scalar, 0, 1.0f, 1.0);
+    check(ng.takeNewGroup(), "takeNewGroup after first push");
+    check(!ng.takeNewGroup(), "takeNewGroup cleared once taken");
+    ng.push("/g", K::Scalar, 1, 1.0f, 1.0);
+    check(!ng.takeNewGroup(), "takeNewGroup false for a second series of the group");
+    ng.clear();
+    ng.push("/g", K::Scalar, 0, 1.0f, 1.0);
+    check(!ng.takeNewGroup(), "takeNewGroup false after clear + same group");
+    ng.push("/h", K::Scalar, 0, 1.0f, 1.0);
+    check(ng.takeNewGroup(), "takeNewGroup true for a new group");
+  }
+
+  check(st.now() >= 0.0 && st.now() <= st.now(), "now monotonic");
+
+  std::cout << (ok ? "PlotStore OK" : "PlotStore FAILED") << std::endl;
+  return ok;
+}
+
 static bool test_isf()
 {
   std::cout << "\n--- Testing ISF ---" << std::endl;
@@ -7405,6 +7537,8 @@ int main()
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
+  all_tests_passed &= test_lua_plot();
+  all_tests_passed &= test_plot_store();  // PlotStore: window, order, wrap, prune
   all_tests_passed &= test_isf();        // ISF operation files: parse + assembly (no GL)
   all_tests_passed &= test_osc_namespace_cv(); // /cv/ roots
   all_tests_passed &= test_osc_namespace_gl(); // /gl/ roots, operation names (hidden window)

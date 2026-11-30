@@ -43,6 +43,7 @@
     "printc",
     "mouseX",
     "mouseY",
+    "plot",
     "cameraToScreen"
   ]
 }

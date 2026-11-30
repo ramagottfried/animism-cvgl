@@ -98,7 +98,8 @@ Reported from use (2026-10-26), not yet investigated:
 
 - **Data plots are hard to use because of a bug.** The plot display (`ImGui::PlotLines`,
   ~line 757, the `PLOT_HISTORY_SIZE` ring buffer) misbehaves in a way that makes it hard to read
-  or work with. Reproduce and describe the symptom first.
+  or work with. Reproduce and describe the symptom first. (Superseded 2026-11-30: the plotter was
+  rebuilt on ImPlot as the "Plots" window; see CHANGELOG.)
 - **Alpha in the colour picker behaves strangely.** `ImGui::ColorEdit4` (~line 389, `Float`
   flag): something is off in how the alpha channel is handled — check whether alpha round-trips
   between the picker, the stored value and what reaches the shader/Lua.

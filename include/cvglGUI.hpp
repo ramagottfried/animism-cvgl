@@ -10,6 +10,7 @@
 #include <mutex>
 #include <cfloat> 
 #include "MapOSC.hpp"
+#include "PlotStore.hpp"
 
 #include "AppConfig.hpp"
 #include <imgui.h> // Required for ImVec2
@@ -47,7 +48,8 @@ public:
     bool wantsTextInput() const;
 
     // UI Content
-    void drawInspector(MapOSC& bundle);
+    // fresh: the bundle is new since the last call; monitored addresses are recorded only then.
+    void drawInspector(MapOSC& bundle, bool fresh);
 
     // While set, the inspector shows red "REC m:ss" first in its window (it is the GUI, so it is
     // never in the recording or on a projector whose GUI is hidden). Main thread.
@@ -93,7 +95,7 @@ public:
     // Public State (Flags)
     bool m_show_inspector = true; 
     bool m_show_labels = false;   
-    bool m_autofit_y = true;      
+    bool m_show_plots = false;    // the Plots window (drawn only while the inspector is shown)
     bool m_use_lua_indices = true; // Default to Lua (1-based) indexing for display
     // Camera texcoords (top-left origin) -> window points, where the camera picture sits in the
     // window; the object labels use it. Main thread only.
@@ -110,8 +112,8 @@ private:
     std::vector<int> extractObjectIds(MapOSC& bundle);
     void drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_ids);
     void updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_ids);
+    void drawPlotsWindow();
     void drawRawOscTable(MapOSC& bundle);
-    void drawLivePlots();
     void drawOscLog();
 
     glm::mat3 m_camera_to_window{1.0f};
@@ -136,25 +138,18 @@ private:
     std::unordered_map<std::string, std::string> m_string_buffers;
     std::string m_active_string_param_addr;
 
-    // ImGui plotting buffers (Ring Buffers)
-    static const int PLOT_HISTORY_SIZE = 90; // 90 Frames
-    struct PlotData {
-        float values[PLOT_HISTORY_SIZE];
-        int offset = 0;
-        float min = 0.0f;
-        float max = 1.0f;
-        uint64_t last_update_frame = 0;
-        // Tracking lifetime min/max for stable scaling
-        float global_min = FLT_MAX;
-        float global_max = -FLT_MAX;
-        
-        // Metadata for sorting
-        int objectID = -1;
-        std::string baseAddress; // Cached base address for sorting (e.g. "/area")
+    // Plots window: the samples, and the window's own state (main thread)
+    PlotStore &m_plot_store = PlotStore::global(); // process-wide: Lua's plot() writes to it
+    float m_plot_window_s = 10.0f;
+    bool m_plot_paused = false;
+    std::vector<PlotStore::Series> m_plot_snapshot; // what is drawn; kept while paused
+    struct PlotGroupUi {
+        int yMode = 0;           // 0 = fit, 1 = hold
+        bool hasHold = false;
+        double holdMin = 0.0, holdMax = 0.0; // hold mode: every sample seen, never shrinking
     };
-    std::unordered_map<std::string, PlotData> m_plot_history;
+    std::unordered_map<std::string, PlotGroupUi> m_plot_group_ui;
     std::unordered_set<std::string> m_monitored_addresses;
-    uint64_t m_frame_count = 0;
     
     // --- OSC Log ---
     struct OSCLogItem {
@@ -170,7 +165,6 @@ private:
 
     const class ParameterRegistry* m_registry = nullptr;
 
-    void updatePlotData(const std::string& key, float value, float minHint = 0.0f, float maxHint = 1.0f, int objectID = -1, const std::string& baseIndetifier = "");
     
     // Window management
     ImVec2 m_last_display_size = ImVec2(-1, -1);
