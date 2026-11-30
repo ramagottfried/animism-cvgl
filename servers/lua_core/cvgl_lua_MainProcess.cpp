@@ -8,6 +8,7 @@
 
 // Core CVGL includes
 #include "IControllable.hpp"
+#include "OscTypes.hpp"
 #include "ParameterHelpers.hpp"
 #include "ScreenFit.hpp"
 #include "Utility_FFI.h"
@@ -411,6 +412,25 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
     std::cout << p->address << "\t\t" << p->description << std::endl;
   }
   std::cout << "--------------------------" << std::endl;
+
+  // The project's osc_types.lua, for cue-editor completion. Written only when it changed: the
+  // project folder is the watched cue folder, and a rewrite is a cue reload.
+  {
+    const std::string text = cue_app::formatOscTypes(m_params);
+    const auto path = std::filesystem::path(m_project_root) / "osc_types.lua";
+    std::string existing;
+    {
+      std::ifstream in(path, std::ios::binary);
+      if (in)
+        existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (existing != text)
+    {
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      out << text;
+      std::cout << "[osc] wrote " << path.string() << std::endl;
+    }
+  }
 
   m_gui.setParameters(&m_params);
   m_paramsReady.store(true, std::memory_order_release);

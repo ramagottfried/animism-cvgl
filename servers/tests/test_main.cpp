@@ -25,6 +25,7 @@ using json = nlohmann::json;
 #include "OscRouting.hpp"
 #include "Recording.hpp"
 #include "ScreenFit.hpp"
+#include "OscTypes.hpp"
 #include "SettingsDump.hpp"
 #include "StatusSender.hpp"
 #include "SuperColliderManager.hpp"
@@ -2461,6 +2462,69 @@ static bool test_cue_status_callback()
 
   if (ok)
     std::cout << "OK: CueRunner status callback." << std::endl;
+  return ok;
+}
+
+// --- OSC types file (servers/lua_core/OscTypes) ---
+
+static bool test_osc_types()
+{
+  std::cout << "\n--- Testing OSC Types ---" << std::endl;
+  using namespace cue_app;
+  bool ok = true;
+  auto check = [&ok](bool cond, const char *what)
+  {
+    if (!cond)
+    {
+      std::cerr << "FAILED (osc types): " << what << std::endl;
+      ok = false;
+    }
+  };
+  auto contains = [](const std::string &hay, const std::string &needle)
+  { return hay.find(needle) != std::string::npos; };
+
+  auto mk = [](const std::string &addr, ParamType type, const std::string &desc, float lo = 0.f,
+               float hi = 1.f)
+  {
+    Parameter p;
+    p.address = addr;
+    p.description = desc;
+    p.type = type;
+    p.min_val = lo;
+    p.max_val = hi;
+    p.set = [](const OSCAtomVector &) {};
+    return p;
+  };
+
+  ParameterRegistry reg;
+  reg.add("gl",
+          {mk("/gl/b", ParamType::FLOAT, "second\nline"), mk("/gl/a", ParamType::INT, "", 0, 8),
+           mk("/gl/go", ParamType::TRIGGER, "fire")});
+  // Hidden section: still listed. Duplicate address: once.
+  reg.add("cv",
+          {mk("/cv/on", ParamType::BOOLEAN, "enable"), mk("/cv/name", ParamType::STRING, "a name"),
+           mk("/cv/col", ParamType::COLOR, "tint"), mk("/cv/arr", ParamType::FLOAT_ARRAY, "list"),
+           mk("/gl/a", ParamType::FLOAT, "dup")},
+          [] { return false; });
+
+  const std::string out = formatOscTypes(reg);
+  std::cout << out;
+
+  check(contains(out, "---@alias OscAddress\n"), "alias header");
+  check(contains(out, "---| \"/gl/a\" # int 0..8\n"), "int with range, empty description");
+  check(contains(out, "---| \"/gl/b\" # float 0..1 — second line\n"), "newline folded");
+  check(contains(out, "---| \"/gl/go\" # trigger — fire\n"), "trigger, no range");
+  check(contains(out, "---| \"/cv/on\" # bool — enable\n"), "bool, hidden section listed");
+  check(contains(out, "# string — a name"), "string, no range");
+  check(contains(out, "# color — tint"), "color");
+  check(contains(out, "# float[] — list"), "float array");
+  check(out.find("/gl/a\" # float") == std::string::npos, "duplicate address kept once, first wins");
+  check(out.find("\"/cv/arr\"") < out.find("\"/cv/col\"") &&
+            out.find("\"/cv/col\"") < out.find("\"/gl/a\""),
+        "sorted by address");
+
+  if (ok)
+    std::cout << "OK: OSC types." << std::endl;
   return ok;
 }
 
@@ -7091,6 +7155,7 @@ int main()
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
+  all_tests_passed &= test_osc_types();                  // osc_types.lua formatting
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)

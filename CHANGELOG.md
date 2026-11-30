@@ -6,6 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 — OSC address completion in cues
+
+Spec: `docs/osc-completion-plan.md`.
+
+- **`<project>/osc_types.lua` is generated at boot** by `lua_core` from the parameter registry: a
+  LuaLS `---@alias OscAddress` with one literal per OSC address, each with type, range (float/int)
+  and description. Typing `output:add("/` in a cue offers them. It is rewritten only when its text
+  differs (the project folder is the watched cue folder, so a rewrite would reload the cue), and
+  `lua_cli` does not write it. Commit it like `synth_types.lua`.
+- **`lua-lib/cvgl_annotations.lua`**: `---@alias OscAddress string` (any other address, a cue's own
+  root or `/sc/...`, still passes; it merges with the generated alias). `MapOSC:add`, `exists` and
+  `get` take an `OscAddress`.
+- **`scripts/nvim/animism-dev.lua`** completes the same addresses in table keys
+  (`output:set({ ["/gl/fe`), the one place lua_ls offers nothing.
+
 ## 2026-11-29 (b) — Flips: a camera's and a view's, one notation
 
 Spec: `docs/output-plan.md`, S5.

@@ -45,11 +45,15 @@ function cameraToScreen(x, y) end
 -- MAP OSC (cvgl.MapOSC)
 -- ============================================================================
 
+---An OSC address. Any string passes; the project's generated osc_types.lua adds the engine's
+---addresses as literals, which is what the editor completes.
+---@alias OscAddress string
+
 ---@class cvgl.MapOSC
 local MapOSC = {}
 
 ---Add a message to the bundle.
----@param address string OSC Address pattern (e.g., "/freq")
+---@param address OscAddress OSC Address pattern (e.g., "/freq")
 ---@param ... number|string|boolean Values to add
 function MapOSC:add(address, ...) end
 
@@ -64,12 +68,12 @@ function MapOSC:clear() end
 function MapOSC:print() end
 
 ---Check if an address exists in the bundle.
----@param address string
+---@param address OscAddress
 ---@return boolean
 function MapOSC:exists(address) end
 
 ---Get values for an address.
----@param address string
+---@param address OscAddress
 ---@param default? any Optional default value if address doesn't exist
 ---@return any|table # If one value, returns it; if multiple, returns table.
 function MapOSC:get(address, default) end

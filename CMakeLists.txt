@@ -275,6 +275,7 @@ add_executable(lua_core
         "${APP_DIR}/CueAppSetup.cpp"
         "${APP_DIR}/StatusSender.cpp"
         "${APP_DIR}/SettingsDump.cpp"
+        "${APP_DIR}/OscTypes.cpp"
         "${APP_DIR}/CameraFactory.cpp"
 )
 target_include_directories(lua_core PRIVATE "${APP_DIR}")
@@ -318,6 +319,7 @@ add_executable(cvgl_tests
         "servers/lua_core/ConfigLoader.cpp"
         "servers/lua_core/StatusSender.cpp"
         "servers/lua_core/SettingsDump.cpp"
+        "servers/lua_core/OscTypes.cpp"
 )
 target_include_directories(cvgl_tests PRIVATE "servers/lua_core")
 

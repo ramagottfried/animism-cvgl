@@ -498,7 +498,7 @@ what matters most when making changes:
 - `IControllable` / `Parameter` — the pattern subsystems (`cvglScene`, `cvglCV`, processors)
   implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
   (`include/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
-  that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read.
+  that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks:

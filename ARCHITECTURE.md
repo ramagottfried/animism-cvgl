@@ -248,6 +248,15 @@ processors, so one message sets it on each and the value carries over when the p
 
 **Result:** A single O(1) lookup (`m_params.handlers(address)`) dispatches any OSC address.
 
+**Editor completion** (`docs/osc-completion-plan.md`). Right after the API printout,
+`initMainParamHandlers()` writes `<project>/osc_types.lua` from the finished registry
+(`cue_app::formatOscTypes`, `servers/lua_core/OscTypes.{hpp,cpp}`): a LuaLS `OscAddress` alias with one
+literal per address (every section, visible or not, triggers and write-only included; sorted; each
+with type, range and description). The file is rewritten only when its text differs, since the
+project folder is the watched cue folder and a rewrite is a cue reload. `lua_cli` builds no registry
+and writes none. `lua-lib/cvgl_annotations.lua` types `MapOSC:add/exists/get` with `OscAddress`;
+`scripts/nvim/animism-dev.lua` completes `["/...` table keys, which lua_ls does not.
+
 **Address roots** (`docs/osc-namespace-plan.md`). Every engine parameter address starts with one of
 four roots, by what it controls: `/cv/` (`cvglCV`, every processor, and `/cv/resize` from the main
 process), `/gl/` (`cvglScene` only: drawables, built-in shaders, `/gl/chain`, user operations as
