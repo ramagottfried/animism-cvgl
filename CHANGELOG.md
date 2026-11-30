@@ -6,6 +6,39 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-11-30 (c) — Dense flow in the contours' frame, divergence and curl; a new `focus`
+
+### `focus(i)` is a contrast-normalized Tenengrad (values change: remap anything tuned to it)
+
+- **`focus(i)` = RMS gradient / mean intensity over the contour** (Gx, Gy per-pixel derivatives of
+  the unblurred gray). It was the variance of `Sobel(gray, 1, 1)`, the mixed x-y derivative, which
+  reads ~0 on a straight horizontal or vertical edge (a sharp silhouette scored as blurred) and
+  scaled with lighting and contrast. The new value sees edges in every direction and is unchanged
+  when the light or the material's brightness changes. Near-black contours (mean < 1/255) read 0.
+  Same value on `/focus` over OSC.
+- **The `sobel` layer is gone**, replaced in every processor that had it by two layers:
+  **`gradient_energy`** (Gx² + Gy²) and **`intensity`** (gray, 0-255). `focus` is computed from these
+  by name. SEEDS takes both from the Lab L channel before its CLAHE.
+- Fixed: in HLS and Lab color modes the shared stats took "gray" from the already-converted image,
+  so focus was measured on hue/lightness/saturation as if they were RGB.
+
+### `ProcessorDenseFlow`'s layers, by index (`layer_stat_mean/var/max(layer, i)`)
+
+1. **`flow_x`**, 2. **`flow_y`**: now in the frame `centroid_x/y` use, **fraction of the frame per
+   frame, y up**. They were pixels per frame at the CV resolution, with OpenCV's y-down sign. A blob
+   translating as one piece now has mean flow equal to its `delta_centroid_x/y`, and resizing the
+   CV input no longer rescales them.
+3. **`magnitude`**: from the normalized components, so in the units of `delta_centroid_dist`. The
+   `/thresh` cut is unchanged: still pixels per frame.
+4. **`divergence`** (new): positive = expanding or approaching the camera, negative = contracting.
+5. **`curl`** (new): rotation, positive = counter-clockwise on screen.
+6. `gradient_energy`, 7. `intensity`: the focus layers above (were 4 `sobel`).
+
+Divergence and curl come from the pixel-space flow, so they are per frame and independent of
+resolution and aspect: a uniform expansion reads 2 x its rate, a rotation 2 x its angular rate
+(radians per frame). Like every layer stat they average over the whole filled contour, smooth
+interior included.
+
 ## 2026-11-30 (b) — Settings dump in the panel's order
 
 - **The settings dump (Cmd+P, the settings log) lists parameters in the GUI's order**: one

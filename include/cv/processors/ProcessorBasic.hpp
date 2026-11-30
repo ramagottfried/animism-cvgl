@@ -73,7 +73,6 @@ private:
 
     // pixel stats channels
     cv::UMat m_src_color_sized;
-    cv::UMat m_sob;
     
     std::atomic<int> m_color_mode{2}; // Lab
 };

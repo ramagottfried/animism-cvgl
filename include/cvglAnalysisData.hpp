@@ -37,7 +37,7 @@ struct AnalysisData
 
   // vector 1: contour id
   // vector 2: stats for each input channel
-  // note: a focus channel is added for the focus mean for each contour
+  // note: focus(i) is derived from the "gradient_energy" and "intensity" layers (appendFocusLayers)
   std::vector<std::vector<PixStats>> pix_channel_stats;
   std::vector<std::string> layer_names; // Names of the analysis layers (e.g. "red", "flow_x")
 

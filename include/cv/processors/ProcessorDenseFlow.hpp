@@ -63,7 +63,7 @@ private:
     
     // pixel stats channels
     cv::UMat m_flow;
-    cv::UMat m_sob; 
+    cv::UMat m_gray; // unblurred, for the focus layers
     
     // Params
     std::atomic<bool> m_invert{false};

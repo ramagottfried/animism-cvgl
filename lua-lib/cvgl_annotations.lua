@@ -349,6 +349,8 @@ function AnalysisData:rotrect_minor(i) end
 ---@return number
 function AnalysisData:rotrect_major(i) end
 
+--- Sharpness: RMS image gradient / mean intensity over the contour. Independent of lighting and
+--- contrast; 0 for near-black contours or a processor without the focus layers.
 ---@param i integer  1-based contour index; out of range returns 0
 ---@return number
 function AnalysisData:focus(i) end
@@ -463,6 +465,9 @@ function AnalysisData:num_layers() end
 ---@return string?
 function AnalysisData:layer_name(idx) end
 
+--- Mean of a layer over the contour's filled area. Layers depend on the processor; DenseFlow:
+--- 1 flow_x, 2 flow_y (frame fractions per frame, y up), 3 magnitude, 4 divergence, 5 curl,
+--- 6 gradient_energy, 7 intensity. Color processors: 3 channels, then gradient_energy, intensity.
 ---@param layer_idx integer Layer index (1-based)
 ---@param contour_idx integer Contour index (1-based)
 ---@return number

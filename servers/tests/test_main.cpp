@@ -4195,6 +4195,118 @@ static bool test_cv_textures()
   return ok;
 }
 
+// --- CV focus: contrast-normalized Tenengrad per contour (no window) ---
+namespace
+{
+class FocusTestProcessor : public ICVProcessor
+{
+public:
+  void process(const cv::UMat &, cv::UMat &output) override { output = cv::UMat(); }
+  std::string getName() const override { return "FocusTest"; }
+  std::vector<Parameter> getParameters() override { return {}; }
+
+  std::vector<std::string> layerNames(const cv::Mat &bgr, int mode)
+  {
+    cv::UMat src = bgr.getUMat(cv::ACCESS_READ);
+    std::vector<cv::UMat> layers;
+    std::vector<std::string> names;
+    computeFeatureLayers(src, mode, layers, names);
+    return names;
+  }
+  // The pipeline path: analyzeContour -> stats -> analysisThread.
+  AnalysisData run(const cv::Mat &bgr, const cv::Mat &mask, int mode)
+  {
+    AnalysisData d = analyzeContour(mask.getUMat(cv::ACCESS_READ),
+                                    std::chrono::system_clock::now(), 0.001f, 1.0f, false);
+    colorStats(bgr.getUMat(cv::ACCESS_READ), mode)(d);
+    analysisThread(d);
+    return d;
+  }
+
+protected:
+  AnalysisJob takeAnalysisJob() override { return {}; }
+};
+} // namespace
+
+static bool test_cv_focus()
+{
+  std::cout << "\n--- Testing CV focus ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  ThreadPool pool(2);
+  FocusTestProcessor proc;
+  proc.setThreadPools(nullptr, &pool);
+
+  const int N = 200;
+  cv::Mat mask = cv::Mat::zeros(N, N, CV_8UC1);
+  cv::rectangle(mask, cv::Point(40, 40), cv::Point(160, 160), cv::Scalar(255), cv::FILLED);
+
+  auto checker = [&](int lo, int hi)
+  {
+    cv::Mat g(N, N, CV_8UC1);
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++)
+        g.at<uchar>(y, x) = (((x / 8) + (y / 8)) % 2) ? hi : lo;
+    cv::Mat bgr;
+    cv::cvtColor(g, bgr, cv::COLOR_GRAY2BGR);
+    return bgr;
+  };
+  auto focusOf = [&](const cv::Mat &img, int mode, const char *what)
+  {
+    AnalysisData d = proc.run(img, mask, mode);
+    if (d.ncontours != 1)
+      report(what, false, "expected 1 contour, got " + std::to_string(d.ncontours));
+    return d.ncontours >= 1 ? d.focus(0) : -1.0;
+  };
+
+  {
+    cv::Mat img = checker(64, 192);
+    auto names = proc.layerNames(img, 0);
+    const std::vector<std::string> want{"b", "g", "r", "gradient_energy", "intensity"};
+    std::string got;
+    for (auto &n : names)
+      got += n + " ";
+    report("1 layer names", names == want, got);
+  }
+
+  const cv::Mat sharp = checker(64, 192);
+  cv::Mat blurred;
+  cv::GaussianBlur(sharp, blurred, cv::Size(0, 0), 3);
+  const double fSharp = focusOf(sharp, 0, "2 setup");
+  const double fBlur = focusOf(blurred, 0, "2 setup");
+  report("2 sharp vs blurred", fSharp > 2.0 * fBlur && fSharp > 0,
+         "sharp " + std::to_string(fSharp) + ", blurred " + std::to_string(fBlur));
+
+  {
+    const double fHalf = focusOf(checker(32, 96), 0, "3 setup");
+    const double rel = std::abs(fHalf - fSharp) / fSharp;
+    report("3 brightness invariance", rel < 0.05,
+           "x0.5 " + std::to_string(fHalf) + " vs " + std::to_string(fSharp) +
+               ", rel diff " + std::to_string(rel));
+  }
+  {
+    cv::Mat img(N, N, CV_8UC3, cv::Scalar(50, 50, 50));
+    img(cv::Rect(100, 0, 100, N)).setTo(cv::Scalar(200, 200, 200));
+    const double f = focusOf(img, 0, "4 setup");
+    report("4 straight edge", f > 0.01, "focus " + std::to_string(f));
+  }
+  {
+    const double f = focusOf(cv::Mat(N, N, CV_8UC3, cv::Scalar(0, 0, 0)), 0, "5 setup");
+    report("5 black", f == 0.0, "focus " + std::to_string(f));
+  }
+  {
+    const double f = focusOf(sharp, 1, "6 setup");
+    report("6 HLS matches BGR", std::abs(f - fSharp) < 1e-6,
+           "mode1 " + std::to_string(f) + " mode0 " + std::to_string(fSharp));
+  }
+  return ok;
+}
+
 // --- shader folders and operations (needs a window; hidden, SKIPs without a display) ---
 // --- ISF operation files: header parse and source assembly (no GL) ---
 static bool test_isf()
@@ -7167,6 +7279,7 @@ int main()
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
+  all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_isf();        // ISF operation files: parse + assembly (no GL)
   all_tests_passed &= test_osc_namespace_cv(); // /cv/ roots

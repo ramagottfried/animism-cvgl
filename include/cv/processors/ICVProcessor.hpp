@@ -75,10 +75,16 @@ protected:
     virtual void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers, const std::vector<std::string>& names);
     
     /**
-     * @brief Helper to prepare feature layers (Color channels + Sobel) for analysis.
+     * @brief Helper to prepare feature layers (color channels + the focus layers) for analysis.
      * Shared by all processors to ensure consistent stats.
      */
     virtual void computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
+
+    /**
+     * @brief Appends the two layers focus(i) is computed from: "gradient_energy" (Gx^2 + Gy^2,
+     * per-pixel derivatives) and "intensity" (gray itself). gray must be unblurred, single channel.
+     */
+    static void appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
 
 public:
     /**
@@ -135,7 +141,7 @@ protected:
     virtual AnalysisJob takeAnalysisJob() = 0;
 
     /**
-     * @brief The usual stats callback: color channels + Sobel of color_src (computeFeatureLayers),
+     * @brief The usual stats callback: color channels + focus layers of color_src (computeFeatureLayers),
      * measured per contour. A no-op when color_src is empty.
      */
     std::function<void(AnalysisData &)> colorStats(cv::UMat color_src, int color_mode);

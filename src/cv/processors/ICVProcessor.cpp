@@ -1,5 +1,6 @@
 #include "cv/processors/ICVProcessor.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/geometry.hpp>
@@ -194,31 +195,42 @@ void ICVProcessor::computeFeatureLayers(cv::UMat& color_src, int color_mode, std
 {
     if (color_src.empty()) return;
 
-    // 1. Perform deferred color conversion (in-place if safely movable, but here we modify the ref)
+    // 1. Gray for the focus layers, taken BEFORE the color conversion below replaces color_src.
+    cv::UMat gray;
+    if (color_src.channels() == 3) cv::cvtColor(color_src, gray, cv::COLOR_RGB2GRAY);
+    else gray = color_src.clone();
+
+    // 2. Perform deferred color conversion (in place: color_src is this job's own copy)
     if (color_mode == 1) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2HLS_FULL);
     else if (color_mode == 2) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2Lab);
 
-    // 2. Compute deferred Sobel
-    cv::UMat sob_async;
-    cv::UMat gray_for_sob;
-    if (color_src.channels() == 3) cv::cvtColor(color_src, gray_for_sob, cv::COLOR_RGB2GRAY);
-    else gray_for_sob = color_src;
-    
-    cv::Sobel(gray_for_sob, sob_async, CV_32F, 1, 1);
-
-    // 3. Populate Layers
+    // 3. Color channel layers
     std::vector<cv::UMat> channels;
     cv::split(color_src, channels);
-
     for(const auto& c : channels) out_layers.push_back(c);
-    out_layers.push_back(sob_async);
 
-    // 4. Populate Names
     if (color_mode == 0)      out_names = {"b", "g", "r"};
     else if (color_mode == 1) out_names = {"h", "l", "s"};
     else                      out_names = {"l", "a", "b"};
-    
-    out_names.push_back("sobel");
+
+    // 4. Focus layers
+    appendFocusLayers(gray, out_layers, out_names);
+}
+
+void ICVProcessor::appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names)
+{
+    // Tenengrad: squared gradient magnitude. ksize 3 with scale 1/8 is a per-pixel derivative.
+    cv::UMat gx, gy, energy;
+    cv::Sobel(gray, gx, CV_32F, 1, 0, 3, 1.0 / 8);
+    cv::Sobel(gray, gy, CV_32F, 0, 1, 3, 1.0 / 8);
+    cv::multiply(gx, gx, gx);
+    cv::multiply(gy, gy, gy);
+    cv::add(gx, gy, energy);
+
+    out_layers.push_back(energy);
+    out_names.push_back("gradient_energy");
+    out_layers.push_back(gray);
+    out_names.push_back("intensity");
 }
 
 AnalysisData ICVProcessor::analyzeContour(
@@ -340,13 +352,11 @@ void ICVProcessor::analysisThread(AnalysisData& data)
 
     data.centroids.resize(data.ncontours);
 
-    // Find index of "sobel" layer for focus metric
-    int focus_idx = -1;
+    // Layers the focus metric is computed from (appendFocusLayers)
+    int energy_idx = -1, intensity_idx = -1;
     for(size_t k=0; k<data.layer_names.size(); ++k) {
-        if(data.layer_names[k] == "sobel") {
-            focus_idx = (int)k;
-            break;
-        }
+        if(data.layer_names[k] == "gradient_energy") energy_idx = (int)k;
+        else if(data.layer_names[k] == "intensity") intensity_idx = (int)k;
     }
 
     // Parallel Geometry Calculation
@@ -358,15 +368,19 @@ void ICVProcessor::analysisThread(AnalysisData& data)
         for (size_t i = 0; i < data.ncontours; i++)
         {
             futures.emplace_back(m_contour_pool->enqueue(
-                [this, &data, i, src_width, src_height, npix, focus_idx]()
+                [this, &data, i, src_width, src_height, npix, energy_idx, intensity_idx]()
                 {
                     const Mat &contour = data.contours[data.contour_idx[i]];
 
-                    // Focus metric from stats
-                    if (focus_idx >= 0 && i < data.pix_channel_stats.size() && focus_idx < data.pix_channel_stats[i].size()) {
-                        data.focus(i) = data.pix_channel_stats[i][focus_idx].variance;
-                    } else {
-                        data.focus(i) = 0.0;
+                    // Focus: contrast-normalized Tenengrad, RMS gradient / mean intensity over the
+                    // contour, so it does not scale with lighting or the material's brightness.
+                    // Near-black regions (mean below 1 of 255) read 0 rather than dividing by ~0.
+                    data.focus(i) = 0.0;
+                    if (energy_idx >= 0 && intensity_idx >= 0 && i < data.pix_channel_stats.size()
+                        && std::max(energy_idx, intensity_idx) < (int)data.pix_channel_stats[i].size()) {
+                        const double e = data.pix_channel_stats[i][energy_idx].mean;
+                        const double m = data.pix_channel_stats[i][intensity_idx].mean;
+                        if (m >= 1.0) data.focus(i) = std::sqrt(e) / m;
                     }
 
                     data.parent(i) = data.hierarchy[data.contour_idx[i]][3];

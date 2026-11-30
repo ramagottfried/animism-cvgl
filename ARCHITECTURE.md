@@ -151,9 +151,11 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
 
 A processor's whole part in this is `takeAnalysisJob()`, which returns an `AnalysisJob`: the
 threshold image contours are found in, and a `stats` callback that fills per-contour pixel
-statistics on the worker. Processors whose stats are "color channels + Sobel of one image" build
+statistics on the worker. Processors whose stats are "color channels + focus layers of one image" build
 that callback with `colorStats(image, color_mode)`; the others (Canny, DenseFlow,
-TextureSynthesis, SEEDS) write their own. An empty threshold returns an empty job and must leave
+TextureSynthesis, SEEDS) write their own. `focus(i)` is computed afterwards, in
+`analysisThread`, from the layers named `gradient_energy` and `intensity` (`appendFocusLayers`), so
+a processor without them reads focus 0. An empty threshold returns an empty job and must leave
 the processor's other buffers untouched, so a skipped frame costs nothing.
 
 ### b. Thread Safety Strategy

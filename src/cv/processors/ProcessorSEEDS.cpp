@@ -76,13 +76,13 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     std::vector<std::string> names;
     if (mode == 0) {
         feat_img = input_mat;
-        names = {"b", "g", "r", "sobel"};
+        names = {"b", "g", "r", "gradient_energy", "intensity"};
     } else if (mode == 1) {
         cv::cvtColor(input_mat, feat_img, cv::COLOR_BGR2HLS_FULL);
-        names = {"h", "l", "s", "sobel"};
+        names = {"h", "l", "s", "gradient_energy", "intensity"};
     } else {
         feat_img = lab_img;
-        names = {"l", "a", "b", "sobel"};
+        names = {"l", "a", "b", "gradient_energy", "intensity"};
     }
     m_cached_names = names;
     
@@ -90,6 +90,12 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     cv::Mat grad_x, grad_y;
     cv::Sobel(l_enhanced, grad_x, CV_16S, 1, 0, 3);
     cv::Sobel(l_enhanced, grad_y, CV_16S, 0, 1, 3);
+
+    // Focus layers (see ICVProcessor::appendFocusLayers): from the L channel BEFORE CLAHE, since
+    // contrast enhancement would undo focus's normalization by mean intensity.
+    cv::Mat focus_gx, focus_gy;
+    cv::Sobel(l_channel, focus_gx, CV_32F, 1, 0, 3, 1.0 / 8);
+    cv::Sobel(l_channel, focus_gy, CV_32F, 0, 1, 3, 1.0 / 8);
 
     double t1 = (double)cv::getTickCount();
 
@@ -170,6 +176,9 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
                 const cv::Vec3b* feat_ptr = feat_img.ptr<cv::Vec3b>(y);
                 const short* gx_ptr = grad_x.ptr<short>(y);
                 const short* gy_ptr = grad_y.ptr<short>(y);
+                const float* fgx_ptr = focus_gx.ptr<float>(y);
+                const float* fgy_ptr = focus_gy.ptr<float>(y);
+                const uchar* l_ptr = l_channel.ptr<uchar>(y);
                 
                 const int* label_down_ptr = (y < h - 1) ? labels_mat.ptr<int>(y + 1) : nullptr;
                 const cv::Vec3b* lab_down_ptr = (y < h - 1) ? lab_img.ptr<cv::Vec3b>(y + 1) : nullptr;
@@ -199,9 +208,11 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
                     ln[lbl].bins[bin] += m;
                     ln[lbl].count++;
                     
-                    double vals[4] = { (double)feat_ptr[x][0], (double)feat_ptr[x][1], (double)feat_ptr[x][2], (double)m };
+                    const double fgx = fgx_ptr[x], fgy = fgy_ptr[x];
+                    double vals[kStatChannels] = { (double)feat_ptr[x][0], (double)feat_ptr[x][1], (double)feat_ptr[x][2],
+                                                   fgx * fgx + fgy * fgy, (double)l_ptr[x] };
                     ls[lbl].count += 1;
-                    for(int c=0; c<4; c++) {
+                    for(int c=0; c<kStatChannels; c++) {
                         ls[lbl].sum[c] += vals[c];
                         ls[lbl].sq_sum[c] += vals[c] * vals[c];
                         if(vals[c] < ls[lbl].min_val[c]) ls[lbl].min_val[c] = vals[c];
@@ -256,7 +267,7 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             nodes[i].count += t_nodes[t][i].count;
             
             stats[i].count += t_stats[t][i].count;
-            for(int c=0; c<4; c++) {
+            for(int c=0; c<kStatChannels; c++) {
                 stats[i].sum[c] += t_stats[t][i].sum[c];
                 stats[i].sq_sum[c] += t_stats[t][i].sq_sum[c];
                 if(t_stats[t][i].min_val[c] < stats[i].min_val[c]) stats[i].min_val[c] = t_stats[t][i].min_val[c];
@@ -465,7 +476,7 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             
             // Merge Stats
             stats[r_v].count += stats[r_u].count;
-            for(int c=0; c<4; c++) {
+            for(int c=0; c<kStatChannels; c++) {
                 stats[r_v].sum[c] += stats[r_u].sum[c];
                 stats[r_v].sq_sum[c] += stats[r_u].sq_sum[c];
                 if(stats[r_u].min_val[c] < stats[r_v].min_val[c]) stats[r_v].min_val[c] = stats[r_u].min_val[c];

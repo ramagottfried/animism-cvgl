@@ -54,7 +54,6 @@ private:
     // pixel stats channels
     cv::UMat m_resized; // Often used as base for color/gray
     cv::UMat m_diff;
-    cv::UMat m_sob;
 
     std::atomic<int> m_color_mode{2}; // Lab by default
     
