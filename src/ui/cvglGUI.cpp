@@ -818,7 +818,8 @@ void cvglGUI::drawPlotsContent()
         if (ImPlot::BeginPlot("##plot", ImVec2(-1, 160))) {
             ImPlotAxisFlags yflags = ImPlotAxisFlags_None;
             if (ui.yMode == 0) yflags |= ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_RangeFit;
-            ImPlot::SetupAxes("t (s)", nullptr, ImPlotAxisFlags_None, yflags);
+            // X inverted: the newest sample is at the left edge and the trace moves rightward
+            ImPlot::SetupAxes("t (s)", nullptr, ImPlotAxisFlags_Invert, yflags);
             if (!m_plot_paused)
                 ImPlot::SetupAxisLimits(ImAxis_X1, now - m_plot_window_s, now, ImPlotCond_Always);
             if (ui.yMode == 1 && ui.hasHold) {

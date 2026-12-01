@@ -6,6 +6,12 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-01 — Plots scroll left to right
+
+- **A plot's time axis is inverted**: the newest sample is at the left edge and older samples move
+  off to the right (before, newest at the right, scrolling leftward). Pause, pan and zoom are
+  unchanged.
+
 ## 2026-11-30 (h) — Analysis window; Cmd+I inspector; off-screen fix
 
 - **Cmd+I toggles the inspector (was Cmd+A); Cmd+A toggles the new Analysis window.** The boot
