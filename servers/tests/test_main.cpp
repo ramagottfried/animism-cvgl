@@ -718,14 +718,91 @@ bool test_supercollider_pool()
 // Chain-bus pool ownership.
 //
 // Private buses for runtime synth chains. Same ownership shape as the envelope
-// pool above -- a slot held by one (node, name) pair, released on /n_end -- but
+// pool above -- a claim held by one (node, name) pair, released on /n_end -- but
 // with no server round-trip, because a bus is an integer: the whole allocator
-// is `base + slot * width` from the three numbers /sc/chainBusPool carries.
+// is a first-fit over the (base, channels) run /sc/chainBusPool carries.
 //
 // The owning node is normally the chain's GROUP, and scsynth sends /n_end for a
 // freed group as it does for a synth (measured, tests/sc/test_chain.scd), which
 // is why nothing here has to be group-aware.
 // ---------------------------------------------------------------------------
+bool test_sc_leak_sweep_gate()
+{
+  std::cout << "\n--- Running Test: SuperColliderManager leak sweep gate ---" << std::endl;
+  bool success = true;
+
+  // ids allocated; backdated 3 s or not; /status.reply reports synths + groups
+  auto wanted = [](int ids, bool backdate, int synths, int groups)
+  {
+    SuperColliderManager mgr;
+    for (int i = 0; i < ids; i++)
+      mgr.getNextId("t");
+    if (backdate)
+      mgr.backdateIdsForTest(std::chrono::seconds(3));
+    MapOSC b;
+    b.addMessage("/status.reply", 1, 0, synths, groups, 0, 0.f, 0.f, 48000.0, 48000.0);
+    mgr.processInputBundle(b);
+    return mgr.queryTreeWanted();
+  };
+  auto check = [&](const char *name, bool got, bool want)
+  {
+    if (got != want)
+    {
+      std::cerr << "FAILED: leak sweep gate: " << name << " (got " << got << ")" << std::endl;
+      success = false;
+    }
+  };
+
+  check("10 old IDs, 3 synths + 2 groups", wanted(10, true, 3, 2), true);
+  check("10 old IDs, 6 synths + 4 groups", wanted(10, true, 6, 4), false);
+  check("10 old IDs, 0 synths + 10 groups", wanted(10, true, 0, 10), false);
+  check("10 old IDs, 10 synths + 0 groups", wanted(10, true, 10, 0), false);
+  check("10 old IDs, 9 synths + 0 groups", wanted(10, true, 9, 0), true);
+  check("10 old IDs, 0 synths + 9 groups", wanted(10, true, 0, 9), true);
+  check("10 young IDs, 0 nodes", wanted(10, false, 0, 0), false);
+  check("201 old IDs, 200 nodes", wanted(201, true, 150, 50), true);
+  check("202 old IDs, 201 nodes", wanted(202, true, 150, 51), false);
+
+  {
+    SuperColliderManager mgr;
+    for (int i = 0; i < 10; i++)
+      mgr.getNextId("t");
+    mgr.backdateIdsForTest(std::chrono::seconds(3));
+    MapOSC shortReply;
+    shortReply.addMessage("/status.reply", 1, 0, 0);
+    mgr.processInputBundle(shortReply);
+    check("only 3 args", mgr.queryTreeWanted(), false);
+    MapOSC badType;
+    badType.addMessage("/status.reply", 1, 0, std::string("x"), 4, 0);
+    mgr.processInputBundle(badType);
+    check("string where numSynths belongs", mgr.queryTreeWanted(), false);
+  }
+
+  {
+    // IDs allocated after the /status went out count against the 200-node gate at send time.
+    SuperColliderManager mgr;
+    for (int i = 0; i < 10; i++)
+      mgr.getNextId("t");
+    mgr.backdateIdsForTest(std::chrono::seconds(3));
+    mgr.markStatusSentForTest();
+    MapOSC b;
+    b.addMessage("/status.reply", 1, 0, 3, 2, 0, 0.f, 0.f, 48000.0, 48000.0);
+    mgr.processInputBundle(b);
+    check("flag raised", mgr.queryTreeWanted(), true);
+    for (int i = 0; i < 195; i++)
+      mgr.getNextId("t");
+    mgr.tick();
+    check("5 nodes + 195 since = 200 keeps the request", mgr.queryTreeWanted(), true);
+    mgr.getNextId("t");
+    mgr.tick();
+    check("5 nodes + 196 since = 201 drops the request", mgr.queryTreeWanted(), false);
+  }
+
+  if (success)
+    std::cout << "OK: leak sweep gate tests passed." << std::endl;
+  return success;
+}
+
 bool test_supercollider_chain_buses();
 
 // ---------------------------------------------------------------------------
@@ -795,116 +872,122 @@ bool test_supercollider_chain_buses()
 
   SuperColliderManager mgr;
 
+  auto sendPool = [&mgr](int base, int channels)
+  {
+    MapOSC m;
+    m.addMessage("/sc/chainBusPool", base, channels);
+    mgr.processInputBundle(m);
+  };
+
   // --- unconfigured degrades cleanly --------------------------------------
-  if (mgr.poolChainBusFor(7001, "link1").first != -1)
+  if (mgr.poolChainBusFor(7001, "a", 1).first != -1)
     fail("an unconfigured pool must report -1, not hand out bus 0");
-  if (mgr.chainBusWidth() != 0)
-    fail("an unconfigured pool has no width");
+  if (mgr.chainBusPool().channels != 0)
+    fail("an unconfigured pool has no channels");
 
   // --- the boot message configures it -------------------------------------
-  MapOSC boot;
-  boot.addMessage("/sc/chainBusPool", 200, 2, 3);
-  mgr.processInputBundle(boot);
+  sendPool(100, 32);
+  if (mgr.chainBusPool().channels != 32)
+    fail("channels should come from /sc/chainBusPool");
 
-  if (mgr.chainBusWidth() != 2)
-    fail("width should come from /sc/chainBusPool");
-
-  // --- claiming ------------------------------------------------------------
-  auto a1 = mgr.poolChainBusFor(7001, "link1");
-  if (a1.first != 200 || !a1.second)
+  // --- claiming, each at its own width ------------------------------------
+  auto a1 = mgr.poolChainBusFor(7001, "a", 1);
+  if (a1.first != 100 || !a1.second)
     fail("first claim should be base and report isNew; got " + std::to_string(a1.first));
 
-  auto a2 = mgr.poolChainBusFor(7001, "link1");
-  if (a2.first != a1.first)
-    fail("same (node,name) must return the same bus");
-  if (a2.second)
-    fail("a repeat request must report isNew = false");
+  auto a2 = mgr.poolChainBusFor(7001, "a", 1);
+  if (a2.first != 100 || a2.second)
+    fail("a repeat request must return the same bus with isNew = false");
 
-  auto b1 = mgr.poolChainBusFor(7001, "link2");
-  if (b1.first != 202)
-    fail("the second link of one chain must be a whole width along; got " +
-         std::to_string(b1.first));
+  auto b1 = mgr.poolChainBusFor(7001, "b", 16);
+  if (b1.first != 101 || !b1.second)
+    fail("a 16-wide claim must pack right after the 1-wide one; got " + std::to_string(b1.first));
 
-  auto c1 = mgr.poolChainBusFor(7002, "link1");
-  if (c1.first != 204)
+  auto c1 = mgr.poolChainBusFor(7002, "c", 4);
+  if (c1.first != 117)
     fail("a concurrent chain must not collide; got " + std::to_string(c1.first));
 
-  if (mgr.chainBusesInUse() != 3)
-    fail("expected 3 buses in use, got " + std::to_string(mgr.chainBusesInUse()));
+  if (mgr.chainBusPool().inUse != 21)
+    fail("expected 21 channels in use, got " + std::to_string(mgr.chainBusPool().inUse));
 
-  // --- exhaustion reports rather than recycling ---------------------------
-  if (mgr.poolChainBusFor(7003, "link1").first != -1)
-    fail("an exhausted pool must return -1, not recycle a bus a chain is using");
-  if (mgr.poolChainBusFor(7001, "link1").first != a1.first)
-    fail("a live chain's bus changed after pool exhaustion");
+  // --- width rules ---------------------------------------------------------
+  if (mgr.poolChainBusFor(7001, "a", 2).first != -1)
+    fail("the same key at another width must be refused");
+  if (mgr.poolChainBusFor(7001, "a", 1).first != 100)
+    fail("a refused width change must leave the claim intact");
+  if (mgr.poolChainBusFor(7005, "z", 0).first != -1)
+    fail("width 0 must be refused");
+  if (mgr.chainBusPool().inUse != 21)
+    fail("refused claims must not occupy channels");
 
-  // --- release on node end ------------------------------------------------
-  // 7001 is a chain group holding two links; ending it frees both. This is the
-  // whole reason the buses are owned by the group rather than by a stage.
+  // --- release on node end, the freed run is reused whole ------------------
   mgr.onNodeEnd(7001);
-  if (mgr.chainBusesInUse() != 1)
-    fail("onNodeEnd should release both of the chain's buses; got " +
-         std::to_string(mgr.chainBusesInUse()));
+  if (mgr.chainBusPool().inUse != 4)
+    fail("onNodeEnd should release both of the chain's runs; got " +
+         std::to_string(mgr.chainBusPool().inUse));
 
-  auto reused = mgr.poolChainBusFor(7003, "link1");
-  if (reused.first != 200 && reused.first != 202)
-    fail("a released bus must become available again; got " + std::to_string(reused.first));
-  if (!reused.second)
-    fail("a fresh claim on a released slot must report isNew");
+  auto d1 = mgr.poolChainBusFor(7003, "d", 17);
+  if (d1.first != 100 || !d1.second)
+    fail("the freed 17-channel run should be reused whole; got " + std::to_string(d1.first));
 
-  int before = mgr.chainBusesInUse();
+  int before = mgr.chainBusPool().inUse;
   mgr.onNodeEnd(7099);
-  if (mgr.chainBusesInUse() != before)
+  if (mgr.chainBusPool().inUse != before)
     fail("ending an unknown node must not change chain-bus occupancy");
 
+  // --- fragmentation: enough free in total, no run long enough --------------
+  // used: d 100..116, e 121..124 (after c is freed: free 117..120 and 125..131)
+  auto e1 = mgr.poolChainBusFor(7004, "e", 4);
+  if (e1.first != 121)
+    fail("e should take the run after c; got " + std::to_string(e1.first));
+  mgr.onNodeEnd(7002);
+  auto frag = mgr.chainBusPool();
+  if (frag.channels != 32 || frag.inUse != 21 || frag.largestFree != 7)
+    fail("fragmented state wrong: channels " + std::to_string(frag.channels) + ", in use " +
+         std::to_string(frag.inUse) + ", largest free " + std::to_string(frag.largestFree));
+  if (mgr.poolChainBusFor(7006, "f", 9).first != -1)
+    fail("a width above the largest free run must be refused although 11 channels are free");
+  if (mgr.poolChainBusFor(7006, "g", 7).first != 125)
+    fail("a run that fits exactly must be found past the gap");
+
+  // --- reconfigure ---------------------------------------------------------
+  int live = mgr.chainBusPool().inUse;
+  sendPool(100, 32);
+  if (mgr.chainBusPool().inUse != live)
+    fail("an identical /sc/chainBusPool must not clear live claims");
+  if (mgr.poolChainBusFor(7003, "d", 17).first != 100)
+    fail("a live chain's bus changed after a repeated /sc/chainBusPool");
+
+  sendPool(300, 8);
+  if (mgr.chainBusPool().inUse != 0 || mgr.chainBusPool().channels != 8)
+    fail("a different /sc/chainBusPool must clear claims and resize");
+  if (mgr.poolChainBusFor(7022, "h", 8).first != 300)
+    fail("a reconfigured pool should start from its new base");
+
   // --- server reset --------------------------------------------------------
-  // The claims are stale; the GEOMETRY is not -- base/width/count are the boot
-  // script's numbers and still true, unlike the envelope pool's bufnum map.
+  // The claims are stale; the GEOMETRY is not.
   mgr.clearAllNodes();
-  if (mgr.chainBusesInUse() != 0)
+  if (mgr.chainBusPool().inUse != 0)
     fail("clearAllNodes must release every chain bus");
-  if (mgr.chainBusWidth() != 2)
+  if (mgr.chainBusPool().channels != 8)
     fail("clearAllNodes must NOT forget the pool geometry");
-  if (mgr.poolChainBusFor(7010, "link1").first != 200)
+  if (mgr.poolChainBusFor(7010, "a", 1).first != 300)
     fail("the pool must be usable straight after a clear, from the base again");
 
-  // --- a repeated identical config keeps live claims -----------------------
-  // The boot script re-sends /sc/chainBusPool in answer to /getBuffers, after
-  // the first cue may already hold buses.
-  auto live = mgr.poolChainBusFor(7020, "link1");
-  int liveInUse = mgr.chainBusesInUse();
-  MapOSC repeat;
-  repeat.addMessage("/sc/chainBusPool", 200, 2, 3);
-  mgr.processInputBundle(repeat);
-  if (mgr.chainBusesInUse() != liveInUse)
-    fail("an identical /sc/chainBusPool must not clear live claims");
-  if (mgr.poolChainBusFor(7020, "link1").first != live.first)
-    fail("a live chain's bus changed after a repeated /sc/chainBusPool");
-  if (mgr.poolChainBusFor(7021, "link1").first == live.first)
-    fail("a repeated /sc/chainBusPool let a second chain share a live bus");
-
-  // different geometry does reconfigure and clear
-  MapOSC regeo;
-  regeo.addMessage("/sc/chainBusPool", 300, 2, 4);
-  mgr.processInputBundle(regeo);
-  if (mgr.chainBusesInUse() != 0)
-    fail("a different /sc/chainBusPool must clear claims");
-  if (mgr.poolChainBusFor(7022, "link1").first != 300)
-    fail("a reconfigured pool should start from its new base");
-  mgr.clearAllNodes();
-  MapOSC back;
-  back.addMessage("/sc/chainBusPool", 200, 2, 3);
-  mgr.processInputBundle(back);
-
   // --- a nonsense pool is refused, not half-applied ------------------------
-  MapOSC bad;
-  bad.addMessage("/sc/chainBusPool", 200, 0, 8);
-  mgr.processInputBundle(bad);
-  if (mgr.chainBusWidth() != 2)
-    fail("a zero-width pool message must be ignored, leaving the good one");
+  sendPool(200, 0);
+  if (mgr.chainBusPool().channels != 8)
+    fail("a zero-channel pool message must be ignored, leaving the good one");
+
+  // --- the old 3-integer message is rejected -------------------------------
+  MapOSC old;
+  old.addMessage("/sc/chainBusPool", 200, 2, 3);
+  mgr.processInputBundle(old);
+  if (mgr.chainBusPool().channels != 8)
+    fail("a 3-integer /sc/chainBusPool must be rejected");
 
   if (success)
-    std::cout << "OK: Chain bus pool works (configure, claim, release, exhaustion)." << std::endl;
+    std::cout << "OK: Chain bus pool works (configure, claim, release, fragmentation)." << std::endl;
   return success;
 }
 
@@ -935,14 +1018,14 @@ bool test_supercollider_boot_messages()
 
   MapOSC bundle;
   bundle.addMessage("/sc/groups", "fx", 1601, "decode", 1602);
-  bundle.addMessage("/sc/chainBusPool", 200, 2, 8);
+  bundle.addMessage("/sc/chainBusPool", 200, 8);
   bundle.addMessage("/myCue/hit", 1); // show data, must survive
 
   mgr.processInputBundle(bundle);
 
   if (mgr.groupID("fx") != 1601 || mgr.groupID("decode") != 1602)
     fail("/sc/groups should fill the name -> ID map");
-  if (mgr.chainBusWidth() != 2)
+  if (mgr.chainBusPool().channels != 8)
     fail("/sc/chainBusPool should configure the pool");
 
   bool anythingLeft = mgr.stripSCInternalMessages(bundle);
@@ -7514,6 +7597,7 @@ int main()
   all_tests_passed &= test_supercollider_pool();         // Verify buffer pool ownership
   all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
   all_tests_passed &= test_supercollider_reset_reload(); // /sc/reset -> cue re-entry, once
+  all_tests_passed &= test_sc_leak_sweep_gate();         // Verify the /status gate
   all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup
   all_tests_passed &= test_midi_parser();                // Verify per-device MIDI parsing, 14-bit CC

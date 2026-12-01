@@ -30,6 +30,7 @@ private:
   void onChainBusPool(const OSCAtomVector &args);
   void onNodeEndMessage(const OSCAtomVector &args);
   void onQueryTreeReply(const OSCAtomVector &args);
+  void onStatusReply(const OSCAtomVector &args);
   void onServerFail(const OSCAtomVector &args);
   void onSampleMap(const OSCAtomVector &args);
   void onEnvBufMap(const OSCAtomVector &args);
@@ -50,16 +51,24 @@ private:
   std::vector<bool> idAllocationMap;
 
   // Parallel to idAllocationMap: what each allocated ID was for, and when it was
-  // handed out. Used only by the full-pool leak sweep (names the leaked IDs, and
-  // skips ones too young for their /s_new to have reached the server).
+  // handed out. The leak sweep reads them: the age gates (pollStatusForSweep,
+  // onStatusReply, and the young rule in onQueryTreeReply) and the type that
+  // names a reclaimed ID in the log.
   std::vector<std::string> m_idType;
   std::vector<std::chrono::steady_clock::time_point> m_idAllocTime;
 
-  // Leak sweep: /g_queryTree is rate-limited like the buffer-map request. The
-  // pool-full branch of getNextId runs under managerMutex, so it only raises
-  // m_sweepWanted and tick() sends.
+  // Leak sweep (see pollStatusForSweep). m_lastStatusCheckNs stamps the last /status poll
+  // check (steady_clock ns). onStatusReply runs on the UDP receive thread and only raises
+  // m_queryTreeWanted; tick() sends the /g_queryTree and stamps m_lastSweepSendNs, which
+  // onQueryTreeReply reads as "now" for its young rule (an ID allocated within 2 s of
+  // that moment may not have reached the server yet).
+  std::atomic<int64_t> m_lastStatusCheckNs{0};
+  std::atomic<bool> m_queryTreeWanted{false};
+  // When /status was last actually sent, and the node count its reply reported (written before
+  // m_queryTreeWanted is raised); sendQueryTreeIfWanted bounds the tree's growth with them.
+  std::atomic<int64_t> m_lastStatusSendNs{0};
+  std::atomic<int> m_statusNodes{0};
   std::atomic<int64_t> m_lastSweepSendNs{0};
-  std::atomic<bool> m_sweepWanted{false};
 
   // Track owned resources (Buffer IDs) per Node ID
   // Key: Node ID, Value: List of Buffer IDs owned by this node
@@ -137,10 +146,15 @@ private:
   // Private buses for runtime synth chains: a cue assembles source ->
   // distortion -> filter at spawn time and each stage writes the next one's
   // input through one of these. Same ownership shape as the envelope-buffer
-  // pool above -- a slot is held by one (node, arg) pair and released when
-  // that node ends -- but with no server round-trip at all, because a bus is
-  // an integer: `bus = base + slot * width`, from the three numbers the boot
-  // script sends once as "/sc/chainBusPool".
+  // pool above -- a claim is held by one (node, link name) pair and released
+  // when that node ends -- but with no server round-trip at all, because a bus
+  // is an integer.
+  //
+  // The pool is a contiguous run of `m_chainBusChannels` channels starting at
+  // bus `m_chainBusBase`, the two numbers the boot script sends once as
+  // "/sc/chainBusPool". A claim is a run of exactly the width the caller asks
+  // for, found first-fit in the per-channel occupancy array; its bus is
+  // `base + start`.
   //
   // The owning node is normally the chain's GROUP, not a stage: the bus
   // belongs to the chain, and the chain is the group. scsynth sends /n_end
@@ -148,16 +162,22 @@ private:
   // buses back through exactly the same path a voice's buffers take.
   // ---------------------------------------------------------------------
   int m_chainBusBase = -1;
-  int m_chainBusWidth = 0;
-  int m_chainBusCount = 0;
+  int m_chainBusChannels = 0; // 0 = not configured
 
-  // slot index -> owning node ID, or -1 when free.
-  std::vector<int> m_chainBusSlotOwner;
+  // Per channel: 1 claimed, 0 free.
+  std::vector<uint8_t> m_chainBusUsed;
 
-  // (node ID, link name) -> slot index.
-  std::map<std::pair<int, std::string>, int> m_chainBusSlotByNodeArg;
+  // A claimed run; `start` is relative to m_chainBusBase.
+  struct ChainBusClaim
+  {
+    int start;
+    int width;
+  };
 
-  // node ID -> the link names it holds slots for, so onNodeEnd can release them.
+  // (node ID, link name) -> its claimed run.
+  std::map<std::pair<int, std::string>, ChainBusClaim> m_chainBusClaims;
+
+  // node ID -> the link names it holds claims for, so onNodeEnd can release them.
   std::unordered_map<int, std::vector<std::string>> m_chainBusArgsByNode;
 
   // Said once, not once per claim: the pool is unusable until the boot script
@@ -181,8 +201,8 @@ private:
   int m_sc_port = -1;
 
   // One-time confirmation that /n_end is actually arriving. Without it, a
-  // failed /notify registration is invisible: reclamation silently falls back
-  // to the Janitor's timeout and nothing says so.
+  // failed /notify registration is invisible: no /n_end ever arrives, so IDs are
+  // reclaimed only by the leak sweep, and nothing says so.
   bool m_reportedNodeEnd = false;
 
   // Last time each distinct scsynth /fail was reported, so a condition that
@@ -371,27 +391,34 @@ public:
   /**
    * Configure the chain-bus pool from the boot script's "/sc/chainBusPool"
    * message. Unlike the envelope pool there is nothing to wait for: a bus is
-   * an integer, so these three numbers are the whole allocator.
-   * Drops existing claims, same as configurePool.
+   * an integer, so these two numbers are the whole allocator.
+   * Drops existing claims when the numbers change, same as configurePool; the
+   * same numbers again change nothing.
    */
-  void configureChainBusPool(int base, int width, int count);
+  void configureChainBusPool(int base, int channels);
 
   /**
-   * Get the chain bus this (node, link name) pair uses, claiming a slot on
-   * first request. Same contract as poolBufferFor: the same pair always gets
-   * the same bus for the lifetime of the node, and {bus, isNew} says whether
-   * this call is the one that claimed it.
+   * Get the chain bus this (node, link name) pair uses, claiming a run of
+   * `width` channels on first request. Same contract as poolBufferFor: the same
+   * pair always gets the same bus for the lifetime of the node, and
+   * {bus, isNew} says whether this call is the one that claimed it.
    *
-   * Returns {-1, false} if the pool is exhausted (concurrent chains x links
-   * per chain) or if the boot script has not been heard from yet.
+   * Returns {-1, false} if `width` < 1, if the pair already holds a different
+   * width, if no free run of `width` channels is left, or if the boot script
+   * has not been heard from yet.
    */
-  std::pair<int, bool> poolChainBusFor(int nodeID, const std::string &argName);
+  std::pair<int, bool> poolChainBusFor(int nodeID, const std::string &argName, int width);
 
-  /** Channels per chain-bus slot, or 0 if the pool is unconfigured. */
-  int chainBusWidth() const;
+  /** Chain-bus pool occupancy. `channels` == 0 means unconfigured. */
+  struct ChainBusPoolState
+  {
+    int channels;
+    int inUse;
+    int largestFree;
+  };
 
-  /** Number of chain-bus slots currently claimed. For diagnostics/tests. */
-  int chainBusesInUse() const;
+  /** For diagnostics/tests and chain.lua's exhaustion warning. */
+  ChainBusPoolState chainBusPool() const;
 
   /**
    * Get (or create) a persistent ID associated with a unique name string.
@@ -459,8 +486,9 @@ public:
 
   /**
    * Periodic housekeeping, called at a low throttled rate: re-requests the
-   * envelope buffer map if unmapped, and runs the leak sweep when the ID pool
-   * is nearly full. IDs are NOT reclaimed on a timeout -- only on a real /n_end.
+   * envelope buffer map if unmapped, polls /status for the leak sweep, and sends
+   * the /g_queryTree that onStatusReply asked for. IDs are NOT reclaimed on a
+   * timeout -- only on a real /n_end, or by the sweep when one was lost.
    */
   void tick();
 
@@ -485,11 +513,27 @@ public:
   bool readyForFirstCueInit();
 
   /**
-   * If >= 75% of the ID pool is allocated (or getNextId found it full), ask
-   * scsynth for its node tree (rate-limited). The /g_queryTree.reply handler
-   * reclaims IDs the server confirms it does not have.
+   * Leak sweep, step 1. At most every 2 s, and only while an allocated ID is more
+   * than 2 s old, sends /status (answered to the listener socket). onStatusReply
+   * decides whether the server is small enough to ask for its node tree.
    */
-  void sweepIfNearlyFull();
+  void pollStatusForSweep();
+
+  /**
+   * Leak sweep, step 2. If onStatusReply raised the request flag, sends
+   * /g_queryTree 0 0; the reply handler reclaims IDs the server confirms it does
+   * not have (chain buses included, through onNodeEnd).
+   */
+  void sendQueryTreeIfWanted();
+
+  /** Test only: whether onStatusReply has requested a node tree. */
+  bool queryTreeWanted() const { return m_queryTreeWanted.load(); }
+
+  /** Test only: make every allocated ID look `by` older than it is. */
+  void backdateIdsForTest(std::chrono::steady_clock::duration by);
+
+  /** Test only: record that /status was sent just now. */
+  void markStatusSentForTest();
 
   /**
    * Generates a 64-bit NTP timestamp for OSC Bundles using MapOSC util.

@@ -54,18 +54,26 @@ function Pool:persistentID(key, create)
     return self.keys[key], true
 end
 function Pool:clearPersistentID(key) self.keys[key] = nil end
--- Chain-bus pool, as test_sc_lib.lua's FakePool: `bus = base + slot * width`.
--- No limit: nothing here frees a bus (that is /n_end's job on the real server).
-Pool.chainBase, Pool.chainWidth = 200, 2
-function Pool:poolChainBusFor(node_id, arg_name)
+-- Chain-bus pool: each key gets exactly `width` channels, packed upward from
+-- chainBase. Nothing here frees a bus (that is /n_end's job on the real server),
+-- so the pool is just large enough never to run out.
+Pool.chainBase, Pool.chainChannels = 200, 1000000
+function Pool:poolChainBusFor(node_id, arg_name, width)
     self.chainSlots = self.chainSlots or {}
+    self.chainUsed = self.chainUsed or 0
     local key = tostring(node_id) .. "/" .. arg_name
-    if self.chainSlots[key] then return self.chainSlots[key], false end
-    self.chainNext = (self.chainNext or 0) + 1
-    self.chainSlots[key] = self.chainBase + (self.chainNext - 1) * self.chainWidth
-    return self.chainSlots[key], true
+    local c = self.chainSlots[key]
+    if c then return (c.width == width) and c.bus or -1, false end
+    if not width or width < 1 or self.chainUsed + width > self.chainChannels then return -1, false end
+    c = { bus = self.chainBase + self.chainUsed, width = width }
+    self.chainUsed = self.chainUsed + width
+    self.chainSlots[key] = c
+    return c.bus, true
 end
-function Pool:chainBusWidth() return self.chainWidth end
+function Pool:chainBusPool()
+    local used = self.chainUsed or 0
+    return self.chainChannels, used, self.chainChannels - used
+end
 -- Sample map (the boot script's curves SampleManager): every name resolves, to a
 -- stable fake buffer id, so bezier phrases spawn and print.
 function Pool:getSampleBufferIdByName(name)

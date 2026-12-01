@@ -1,7 +1,8 @@
 # Chain bus pool plan: width-aware, sized by the server
 
-Status: **agreed 2026-12-01, not started.** Sections 3-10 were agreed in discussion. The two
-items marked *proposed* came up while writing this and have not been discussed yet. Spans both
+Status: **built 2026-12-01; unit suites green; booted on tzara (sclang and the app agree: 4028 ch at 68..4095).** Sections 3-10 were agreed in discussion. Two items
+that came up while writing it were settled in chat afterwards (2026-12-01): `sendsTop` has no floor
+at `firstPrivateBus`, and the boot throws on an empty pool. Spans both
 repos: `animism-cvgl` (C++ allocator, FFI, `lua-lib/lib/sc/chain.lua`) and `~/Documents/SuperCollider`
 (`lib/` boot and routing). Both halves land together, because the `/sc/chainBusPool` message
 changes shape.
@@ -46,8 +47,8 @@ after:   hardware + ~sends | ~nodes link buses | chain pool (everything up to nu
 `lib/FrameworkRouting.scd`:
 - New `sendsTop: { |self, sends, server| }`: the first bus above every `~sends` entry (`bus + chans`,
   the expression now inline in `packChainBusPool`, including its "run packSends first" throw).
-  *Proposed:* never below `server.options.firstPrivateBus` when `server` is given. Today an empty
-  `~sends` puts the pool at bus 0, on the hardware outputs.
+  No floor at `firstPrivateBus`: `validateSends` runs first and already throws on an empty `~sends`
+  and on any destination in the hardware range, so the boot never reaches the case.
 - `packChainBusPool: { |self, base, numAudioBusChannels| }` returns `( base:, channels: )`, where
   `channels = numAudioBusChannels - base`. It throws when `channels < 1`, naming
   `serverOptions.numAudioBusChannels`. It prints `---- chain buses: <channels> ch at <base>..<last>`.
@@ -264,6 +265,11 @@ nothing further, since `driveCueTick` checks the reload flag before every tick, 
   Revisit only if a profile shows the scan.
 - **`~nodes` buses counted down from the top, pool in between.** It works just as well. Packing
   all three blocks upwards in order is simpler, and nothing is counted from the top.
+- **A `firstPrivateBus` floor in `sendsTop`.** It would guard a state the boot already refuses twice
+  (`validateSends`: empty `~sends`, a destination in the hardware range).
+- **Booting with an empty pool** (warn, send `channels 0`). It needs a third C++ state, "configured but
+  empty", beside "not told", plus its own warning text. Throwing keeps `channels == 0` meaning only
+  "not told".
 - **A fallback width for a def the send map does not list.** A guessed width that is too narrow is
   cross-talk into another voice. Refusing names the actual problem.
 - **Closing the edit gap with a widest-of-old-and-new map written before the defs.** It is more code

@@ -61,23 +61,64 @@ function FakePool:poolBufferFor(node_id, arg_name)
 end
 function FakePool:configurePool() end
 function FakePool:nextID() return 4001 end
-function FakePool:releaseNode(id) table.insert(self.released, id) end
-
--- Fake chain-bus pool: `bus = base + slot * width`, exactly as the C++ side,
--- with `limit` so exhaustion can be exercised.
-FakePool.chain_base = 200
-FakePool.chain_width = 2
-FakePool.chain_limit = 3
-function FakePool:poolChainBusFor(node_id, arg_name)
-    local key = tostring(node_id) .. "/" .. arg_name
-    if self.chain_slots[key] then return self.chain_slots[key], false end
-    if self.chain_next >= self.chain_limit then return -1, false end
-    local bus = self.chain_base + self.chain_next * self.chain_width
-    self.chain_next = self.chain_next + 1
-    self.chain_slots[key] = bus
-    return bus, true
+function FakePool:releaseNode(id)
+    table.insert(self.released, id)
+    self:freeChainBuses(id)
 end
-function FakePool:chainBusWidth() return self.chain_width end
+
+-- Fake chain-bus pool: width-aware first fit over a per-channel occupancy
+-- array, as the C++ side. `chain_channels` is small enough to exhaust.
+FakePool.chain_base = 200
+FakePool.chain_channels = 64
+local function chain_state(self)
+    if not self.chain_used then
+        self.chain_used = {}
+        for c = 1, self.chain_channels do self.chain_used[c] = false end
+    end
+    return self.chain_used
+end
+function FakePool:poolChainBusFor(node_id, arg_name, width)
+    local used = chain_state(self)
+    local key = tostring(node_id) .. "/" .. arg_name
+    local claim = self.chain_slots[key]
+    if claim then
+        if claim.width ~= width then return -1, false end
+        return self.chain_base + claim.start, false
+    end
+    if not width or width < 1 then return -1, false end
+    local run = 0
+    for c = 1, self.chain_channels do
+        run = used[c] and 0 or run + 1
+        if run == width then
+            local start = c - width
+            for k = start + 1, c do used[k] = true end
+            self.chain_slots[key] = { start = start, width = width, node = node_id }
+            self.chain_next = self.chain_next + 1
+            return self.chain_base + start, true
+        end
+    end
+    return -1, false
+end
+function FakePool:chainBusPool()
+    local used = chain_state(self)
+    local in_use, run, largest = 0, 0, 0
+    for c = 1, self.chain_channels do
+        if used[c] then in_use = in_use + 1; run = 0
+        else run = run + 1; if run > largest then largest = run end end
+    end
+    return self.chain_channels, in_use, largest
+end
+-- What the app does on a chain's /n_end (and for an abandoned spawn).
+function FakePool:freeChainBuses(node_id)
+    local used = chain_state(self)
+    for key, c in pairs(self.chain_slots) do
+        if c.node == node_id then
+            for k = c.start + 1, c.start + c.width do used[k] = false end
+            self.chain_slots[key] = nil
+            self.chain_next = self.chain_next - 1
+        end
+    end
+end
 function FakePool:persistentID() return 5001, false end
 function FakePool:voiceGroup() return 1500 end
 function FakePool:groupID(name)
@@ -458,8 +499,8 @@ local pnode, isnew = sc_lib.spawn_persistent(outF, {
 check("spawn_persistent returns nil when buffers fail", pnode, nil)
 check("spawn_persistent emits no /s_new", outF:find("/s_new$"), nil)
 check("spawn_persistent releases the reserved key", sc.cleared[1], "granu_1")
--- Nothing will ever send /n_end for a node that was never created, and a
--- persistent node is not Janitor-tracked, so the slots it claimed on the way to
+-- Nothing will ever send /n_end for a node that was never created, and the
+-- leak sweep reclaims only when the server is nearly empty, so the slots it claimed on the way to
 -- failing would otherwise be held for the life of the process.
 check("spawn_persistent releases the node's pool slots", sc.released[1], 5002)
 
@@ -979,6 +1020,19 @@ local function arg_of(msg, name)
     end
 end
 
+-- Every chain bus is claimed at a width the send map gives, so this section's
+-- stand-in defs get one. noiseSynth/sine/saw are sources (no inlet).
+sc_lib.set_send_map({
+    sends = {},
+    out_widths = { noiseSynth = 1, distSaturate = 1, xsynth = 1, a = 1, b = 1, c = 1,
+        mono = 1, stereo = 2, sine = 1, saw = 1, sawChord = 1, phraseDriver = 1, phrase = 1,
+        curvy = 1, ctldef = 1, mystery = 1 },
+    in_widths = { noiseSynth = {}, distSaturate = { 1 }, xsynth = { 1, 1 }, a = { 1 },
+        b = { 1 }, c = { 1 }, mono = { 1 }, stereo = { 1 }, sine = {}, saw = {},
+        sawChord = {}, phraseDriver = {}, phrase = { 1 }, curvy = {}, ctldef = {},
+        mystery = {} },
+})
+
 do
 sc = chainPool()
 local outC = newOut()
@@ -1011,8 +1065,8 @@ check("...at the TAIL, so signal order is list order", snew[1].args[3], 1)
 check("stage 1 writes a link bus", arg_of(snew[1], "out"), 200)
 check("...which stage 2 reads", arg_of(snew[2], "in"), 200)
 check("stage 2 writes the NEXT bus, not the one it reads",
-    arg_of(snew[2], "out"), 202)
-check("...which stage 3 reads", arg_of(snew[3], "in"), 202)
+    arg_of(snew[2], "out"), 201)
+check("...which stage 3 reads", arg_of(snew[3], "in"), 201)
 check("the source reads nothing", arg_of(snew[1], "in"), nil)
 check("the last stage writes no link", arg_of(snew[3], "out"), nil)
 
@@ -1071,7 +1125,6 @@ check("...and it is one bus", sc.chain_next, 1)
 -- Two writers that BOTH fan out to the same two slots, and nobody else writes
 -- them: one shared bus, no copies.
 sc = chainPool()
-sc.chain_limit = 10
 local outO = newOut()
 sc_lib.chain(outO, {
     stages = {
@@ -1243,7 +1296,7 @@ check("...nor `out` into a writer's args", reusedW.args["out"], nil)
 -- An exhausted pool must cost nothing at all: no group, no stages, and the
 -- links already claimed handed back.
 sc = chainPool()
-sc.chain_limit = 1
+sc.chain_channels = 1
 local outX = newOut()
 local badGid = sc_lib.chain(outX, {
     stages = { { def = "a", to = "b" }, { name = "b", def = "b", to = "c" },
@@ -1253,6 +1306,12 @@ check("an exhausted bus pool builds no chain", badGid, nil)
 check("...and emits nothing at all", #outX.msgs, 0)
 check("...and hands the group id back, with its claimed buses",
     #sc.released, 1)
+check("...every claim it made is gone", sc.chain_next == 0 and select(2, sc:chainBusPool()), 0)
+check("...and warns, with the width and what the pool has left",
+    (refuse_msgs[#refuse_msgs] or ""):find("needs 1 ch for", 1, true) ~= nil
+    and (refuse_msgs[#refuse_msgs] or ""):find("0 of 1 free, largest run 0", 1, true) ~= nil, true)
+check("...naming the setting to raise",
+    (refuse_msgs[#refuse_msgs] or ""):find("numAudioBusChannels", 1, true) ~= nil, true)
 
 -- A stage that cannot spawn takes the whole chain with it: a half-built chain
 -- plays unrouted and nothing would ever free its group.
@@ -1463,11 +1522,19 @@ end
 -- ---------------------------------------------------------------------------
 print("\n=== patch cables: a slot hears the sum of its cables, a copy appears only when needed ===")
 -- ---------------------------------------------------------------------------
--- Widths here are unknown to the send map (no entry for "a"/"pan"/...), so a
--- copy takes the pool's slot width (FakePool: 2) -> linkCopy2.
+-- Every stand-in def writes 2 channels (so a copy is linkCopy2 and buses are
+-- packed 2 apart); D, T and sine are 1 wide, being mapped onto a control.
+local w2 = { "A", "B", "P", "E", "S", "W", "X", "Z" }
+local cable_map = { sends = {}, out_widths = { D = 1, T = 1, sine = 1 },
+    in_widths = { D = {}, T = { 1 }, sine = {}, X = { 2, 2 } } }
+for _, d in ipairs(w2) do
+    cable_map.out_widths[d] = 2
+    cable_map.in_widths[d] = cable_map.in_widths[d] or { 2 }
+end
+cable_map.in_widths.S, cable_map.in_widths.W = {}, {}
+sc_lib.set_send_map(cable_map)
 local function cable_chain(stages)
     sc = chainPool()
-    sc.chain_limit = 10
     local out = newOut()
     local g, ids = sc_lib.chain(out, { stages = stages })
     local seq, copies = {}, {}
@@ -1605,9 +1672,10 @@ send_map_tbl = {
         { name = "solo",   bus = 130, chans = 1 },
     },
     out_widths = { mono = 1, stereo = 2, wide = 16, pan8 = 8, xs = 2,
-        send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4 },
+        send2 = 2, send4 = 4, sendDup2 = 2, sendDup4 = 4,
+        sine = 1, phraseDriver = 1, phrase = 1, curvy = 1, fx1 = 1 },
     in_widths = { pan8 = { 1 }, send2 = { 2 }, send4 = { 4 }, sendDup2 = { 1 }, sendDup4 = { 1 },
-        xs = { 1, 2 } },
+        xs = { 1, 2 }, sine = {}, phraseDriver = {}, phrase = { 1 }, curvy = {}, fx1 = { 1 } },
 }
 sc_lib.set_send_map(send_map_tbl)
 
@@ -1730,7 +1798,6 @@ send_refused("a bad `to` in a LATER stage still builds nothing (no group, no cla
 -- send's bus is fixed, not pooled), placed right after the writer.
 do
 sc = chainPool()
-sc.chain_limit = 10
 local outS = newOut()
 local gS = sc_lib.chain(outS, { stages = {
     { name = "src", def = "stereo", to = { "snd", "reverb" } },
@@ -1781,24 +1848,59 @@ end
 end
 
 -- Input width: a reader wider than its writer (map.in_widths vs out_widths).
--- Allowed inside the writer's own pool slot (width 2 here: the rest reads silence),
--- refused past it or on a cable.
+-- Allowed unless it is a cable: the bus is sized to the reader and the channels
+-- nobody writes read as silence.
+local function claimed_widths()
+    local w = {}
+    for _, c in pairs(sc.chain_slots) do w[#w + 1] = c.width end
+    table.sort(w)
+    return table.concat(w, ",")
+end
 send_warnings = {}
-check("in: send2 reading a mono source builds (inside the pool slot)",
+check("in: send2 reading a mono source builds (its bus is 2 wide)",
     (send_chain({ { name = "src", def = "mono", to = "snd" },
         { name = "snd", def = "send2", to = "reverb" } })) ~= nil, true)
 check("...with a note", (send_warnings[#send_warnings] or ""):find(
     "'mono' writes 1 of 2 channels", 1, true) ~= nil, true)
-send_refused("in: send4 reading a mono source is refused (past the 2-wide pool slot)",
-    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send4", to = "bRev" } },
-    "stage 2 ('send4') reads 4 channels but stage 1 ('mono') writes 1")
-send_refused("...with the send hint",
-    { { name = "src", def = "mono", to = "snd" }, { name = "snd", def = "send4", to = "bRev" } },
-    "Use sendDup4 for a mono source, send4 for a 4-wide one")
-send_refused("in: a reader of a named bus past the slot is refused too",
-    { { name = "w", def = "mono", to = "h" }, { bus = "h", to = "snd" },
-      { name = "snd", def = "send4", to = "bRev" } },
-    "reads 4 channels but stage 1 ('mono') writes 1")
+check("...the bus is sized to the reader", claimed_widths(), "2")
+send_warnings = {}
+check("in: send4 reading a mono source builds too (its bus is 4 wide)",
+    (send_chain({ { name = "src", def = "mono", to = "snd" },
+        { name = "snd", def = "send4", to = "bRev" } })) ~= nil, true)
+check("...the bus is sized to the reader", claimed_widths(), "4")
+check("in: a reader of a named bus wider than its writer sizes the bus to the reader",
+    (send_chain({ { name = "w", def = "mono", to = "h" }, { bus = "h", to = "snd" },
+        { name = "snd", def = "send4", to = "bRev" } })) ~= nil
+    and claimed_widths() == "4", true)
+-- Every bus is claimed at the MAX over its uses.
+do
+    local stages13 = { { name = "s0", def = "mono", to = "s1" } }
+    for i = 1, 11 do
+        stages13[#stages13 + 1] = { name = "s" .. i, def = "fx1", to = "s" .. (i + 1) }
+    end
+    stages13[#stages13 + 1] = { name = "s12", def = "fx1" }
+    check("12 one-wide links build", (send_chain(stages13)) ~= nil, true)
+    local channels, in_use = sc:chainBusPool()
+    check("...and claim 12 channels in total", in_use, 12)
+
+    -- A cable read in place at +k: the writer's key reaches channel k.
+    local g, o = send_chain({ { name = "w", def = "stereo", to = "1->snd" },
+        { name = "snd", def = "sendDup2", to = "reverb" } })
+    check("a cable read in place at +1 builds", g ~= nil, true)
+    check("...its key is at least k+1 wide", claimed_widths(), "2")
+    local sn = msgs_of(o, "/s_new$")
+    check("...and the reader's `in` is the writer's bus + 1", arg_of(sn[2], "in"), arg_of(sn[1], "out") + 1)
+
+    -- A named bus: the max of its writers and its readers.
+    check("a named bus read wider than its writers is sized to the reader",
+        send_chain({ { name = "a", def = "mono", to = "h" }, { name = "b", def = "mono", to = "h" },
+            { bus = "h", to = "x.in2" }, { name = "x", def = "xs" } }) ~= nil
+        and claimed_widths(), "2")
+    check("a named bus written wider than its readers is sized to the writers",
+        send_chain({ { name = "a", def = "stereo", to = "h" }, { bus = "h", to = "snd" },
+            { name = "snd", def = "sendDup2", to = "reverb" } }) ~= nil
+        and claimed_widths(), "2")
+end
 send_refused("in: a channel cable into a wider reader is refused (read in place)",
     { { name = "w", def = "stereo", to = "1->snd" },
       { name = "snd", def = "send2", to = "reverb" } },
@@ -1812,9 +1914,24 @@ send_refused("in: writing .in on a source is refused",
 send_refused("in: a slot past the receiver's input count is refused",
     { { name = "src", def = "mono", to = "x.in3" }, { name = "x", def = "xs" } },
     "has 2 input(s), so 'x.in3' does not exist")
-local gn = send_chain({ { name = "src", def = "unlisted", to = "snd" },
-    { name = "snd", def = "send2", to = "reverb" } })
-check("in: a writer missing from out_widths is not checked", gn ~= nil, true)
+send_refused("in: a writer missing from out_widths is refused (no fallback width)",
+    { { name = "src", def = "unlisted", to = "snd" }, { name = "snd", def = "send2", to = "reverb" } },
+    "stage 1 ('unlisted') has no width in the send map")
+check("...and no claims are left", sc.chain_next, 0)
+
+do
+    sc_lib.set_send_map(nil)
+    send_warnings = {}
+    sc = chainPool()
+    local o = newOut()
+    local g = sc_lib.chain(o, { stages = { { name = "src", def = "mono", to = "snd" },
+        { name = "snd", def = "sendDup2" } } })
+    check("a chain with no send map is refused, with no claims and nothing emitted",
+        g == nil and #o.msgs == 0 and #sc.released == 0 and sc.chain_next == 0, true)
+    check("...saying to boot the SC server",
+        (send_warnings[#send_warnings] or ""):find("Boot the SC server", 1, true) ~= nil, true)
+    sc_lib.set_send_map(send_map_tbl)
+end
 
 -- Multi-input: a -> x.in, b -> x.in2 (xs has in_widths { 1, 2 }).
 local gm, om = send_chain({

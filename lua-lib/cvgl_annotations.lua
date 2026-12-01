@@ -178,26 +178,24 @@ function SuperColliderManager:configurePool(size) end
 ---@return integer
 function SuperColliderManager:poolSlotsInUse() end
 
----Get the private chain bus a (node, link name) pair uses, claiming one on
----first request -- the same contract as poolBufferFor, but with no server
----round-trip: a bus is an integer, so the allocator is `base + slot * width`
----from the boot script's /sc/chainBusPool message.
+---Get the private chain bus a (node, link name) pair uses, claiming a run of
+---`width` channels on first request -- the same contract as poolBufferFor, but
+---with no server round-trip: a bus is an integer, so the allocator is a
+---first-fit over the (base, channels) the boot script sends in /sc/chainBusPool.
 ---The owning node is normally the chain's GROUP, so freeing the group hands
----every link back through /n_end. Returns bus -1 if the pool is exhausted or
----the boot script has not been heard from yet.
+---every link back through /n_end. Returns bus -1 if there is no free run that
+---wide, the pair already holds another width, or the boot script has not been
+---heard from yet.
 ---@param nodeID integer Usually the chain's group ID
 ---@param argName string Link name within the chain, e.g. "link1"
+---@param width integer Channels to claim
 ---@return integer bus, boolean isNew
-function SuperColliderManager:poolChainBusFor(nodeID, argName) end
+function SuperColliderManager:poolChainBusFor(nodeID, argName, width) end
 
----Channels per chain-bus slot, or 0 if the boot script has not been heard
----from. Every chain-capable SynthDef's `\link chans:` has to match it.
----@return integer
-function SuperColliderManager:chainBusWidth() end
-
----Number of chain buses currently claimed. For diagnostics.
----@return integer
-function SuperColliderManager:chainBusesInUse() end
+---Chain-bus pool occupancy: total channels (0 if the boot script has not been
+---heard from), channels claimed, and the longest free run.
+---@return integer channels, integer in_use, integer largest_free
+function SuperColliderManager:chainBusPool() end
 
 ---Node ID of the group dynamic voices are spawned into (config.json
 ---osc.voice_group). lib.sc uses this as the default `group`; it is the only

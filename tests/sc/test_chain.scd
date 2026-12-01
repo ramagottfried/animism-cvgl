@@ -259,29 +259,33 @@ s.waitForBoot({
         }.value;
 
         // ------------------------------------------------------------------
-        // 3. The pool sits above everything ~sends claimed
+        // 3. The pool sits above ~sends and runs to the last audio bus
         // ------------------------------------------------------------------
         {
-            var pool = ~serverFramework.packChainBusPool(sends, 2, 8);
+            var top = ~serverFramework.sendsTop(sends);
             var last = sends.collect { |d| d[\bus] + d[\chans] }.maxItem;
-            ~ok.("the pool starts above the last ~sends destination",
-                pool[\base] == last,
-                "got " ++ pool[\base] ++ ", ~sends ends at " ++ last);
-            ~ok.("...and reports the width and count it was asked for",
-                (pool[\width] == 2) and: { pool[\count] == 8 },
+            var pool = ~serverFramework.packChainBusPool(top + 10, 1024);
+            ~ok.("sendsTop is the first bus above the last ~sends destination",
+                top == last,
+                "got " ++ top ++ ", ~sends ends at " ++ last);
+            ~ok.("the pool is (base, channels) up to numAudioBusChannels",
+                (pool[\base] == (top + 10)) and: { pool[\channels] == (1024 - (top + 10)) },
                 pool.asString);
         }.value;
 
         {
-            var msg = nil;
-            try { ~serverFramework.packChainBusPool(sends, 2, 4096, s) }
-                { |e| msg = e.errorString };
-            ~ok.("a pool past numAudioBusChannels throws",
-                msg.asString.contains("numAudioBusChannels"),
-                "a bus past the end does not exist -- In.ar/Out.ar on one is"
-                ++ " silence, with nothing said anywhere. Unlike output"
-                ++ " CHANNELS, where scsynth happily allocates past the device."
-                ++ " " ++ msg.asString);
+            var emptyMsg = nil, pastMsg = nil;
+            // A bus past numAudioBusChannels does not exist at all -- In.ar/Out.ar
+            // on one is silence, with nothing said anywhere. Unlike output
+            // CHANNELS, where scsynth happily allocates past the device.
+            try { ~serverFramework.packChainBusPool(1024, 1024) }
+                { |e| emptyMsg = e.errorString };
+            try { ~serverFramework.packChainBusPool(2000, 1024) }
+                { |e| pastMsg = e.errorString };
+            ~ok.("an empty pool (channels < 1) throws, naming numAudioBusChannels",
+                emptyMsg.asString.contains("numAudioBusChannels"), emptyMsg.asString);
+            ~ok.("a base past numAudioBusChannels throws too",
+                pastMsg.asString.contains("numAudioBusChannels"), pastMsg.asString);
         }.value;
 
         // ------------------------------------------------------------------
@@ -353,6 +357,6 @@ s.waitForBoot({
 
         watcher.free;
 
-        ~report.("chain", 28);
+        ~report.("chain", 29);
     };
 });

@@ -1,5 +1,8 @@
 # Runtime synth chaining — plan brief
 
+> **Note 2026-12-01:** the chain bus pool described here (fixed `width` x `count` slots) was replaced by
+> exact-width claims from one pool of channels; see `docs/chain-bus-pool-plan.md`.
+
 > **Note 2026-10-01:** the routing described here (PanLib / `~panLib`, `~renders` / `renders:`, `~stages`,
 > the `render:`/`aux:` offers, `auxBus:`, gain slots / `outAmpBuf`, `~renderSlot`) was removed. Panning,
 > encoding and decoding are now body files in the SuperCollider repo's `synths/` (`panLinear`, `panRing`,

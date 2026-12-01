@@ -135,13 +135,18 @@ list at the bottom of `main()`, or invoke the function from a scratch `main` loc
 
 ```bash
 cmake --build build --target cvgl_tests -j
-cd build && ./cvgl_tests     # must run from build/ so relative paths (test_config.json, fixtures/, lua-lib/) resolve
+./tests/run_cvgl_tests.sh    # runs build/cvgl_tests from build/ (relative fixture paths), 300 s timeout,
+                             # prints a summary; full log in build/cvgl_tests.log
 ```
+**Run it exactly as `./tests/run_cvgl_tests.sh`, from the repo root** — no pipe, no redirect, no `cd ... &&`
+in front. That call text is what the Bash sandbox's `excludedCommands` entry matches; any other shape
+stays sandboxed, and there `test_gl_feedback` hangs (no window server) until the timeout.
 The test binary depends on `test_config.json`, `fixtures/`, `servers/tests/lua/`, and `lua-lib/`
 being copied next to it — CMake `POST_BUILD` steps handle this automatically on every build.
 
 `test_gl_feedback` opens a **hidden** GLFW window and reads GL targets back; with no display (e.g.
-over SSH) it prints `SKIP` and passes.
+over SSH) it prints `SKIP` and passes — but inside Claude Code's Bash sandbox it hangs instead, which
+is why the runner script above exists.
 
 `test_cv_camera_atomics` / `test_video_player_atomics` are hardware/local-file dependent and are
 commented out of the default run in `main()`; the video test also has a hardcoded local file path
@@ -490,11 +495,11 @@ what matters most when making changes:
 - `SuperColliderManager` — owns SC node/buffer ID pools, exposed to Lua via FFI (`sc:nextID()`,
   `sc:poolBufferFor()`, …). Reclamation is driven by `/n_end` from scsynth, so a `doneAction: 2`
   synth releases its ID and buffers when it ends. Three things to get right, detail in
-  `ARCHITECTURE.md` §2g: the Janitor is a *fallback for a lost `/n_end`* and does **not** send
-  `/n_free`, so it cannot rescue a stuck synth; `poolBufferFor` (owned pre-allocated slot) is what
+  `ARCHITECTURE.md` §2g: the leak sweep (`/status` poll, then `/g_queryTree` once the server is small) is a *fallback for a lost
+  `/n_end`* and does **not** send `/n_free`, so it cannot rescue a stuck synth; `poolBufferFor` (owned pre-allocated slot) is what
   cue code uses, `allocBuffer` (fresh bufnum, async `/b_alloc`) only for buffers over 128 frames;
   and a node that will never exist server-side gets no `/n_end`, so an abandoned spawn must call
-  `sc:releaseNode(id)` or leak — persistent nodes especially, being untracked by the Janitor.
+  `sc:releaseNode(id)` or leak, because the sweep runs only when the server is nearly empty.
 - `IControllable` / `Parameter` — the pattern subsystems (`cvglScene`, `cvglCV`, processors)
   implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
   (`include/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
@@ -587,7 +592,7 @@ measured in `tests/sc/`.
 Rules when writing cue code:
 
 - **Go through `lib.sc`.** `sc_lib.spawn(output, { def = "...", args = {...} })` handles node IDs,
-  Janitor registration, ordered address prefixes and pooled buffers. Hand-written `/sc/NN/s_new` and
+  ordered address prefixes and pooled buffers. Hand-written `/sc/NN/s_new` and
   `/b_setn` bypass the pool and its async-alloc protection. The SynthDef key is **`def`**, not
   `name`. Bind the module as `sc_lib` — the global `sc` is the FFI manager it calls into.
 - **A curve goes through a `d.phrase` stage built with `sc_lib.phrase{...}`**, never hand-written
@@ -633,7 +638,7 @@ Rules when writing cue code:
   the boot script's `~synthDefs`). A `~nodes` pan is its own entry, `( def:, to:, args: [ \pos, deg ] )` that its source names with `to:` (`to:` is a name or an Array of names, each a node or a `~sends` bus; a node hears the sum of the cables into it, with a framework `linkCopy<W>` node where one bus cannot serve; `from:` and `render:` are gone and throw), and a Lua chain
   stage or spawn takes `to = "<~sends name>"` generically (`sc_lib.send{}`/`sc_lib.render{}` are gone): a pan body is a plain stage
   `{ def = "renderVbapMain", to = "main", args = { pos = 0.25 } }`. `to` sets `args.out` after checking the def's `out_widths` entry
-  against the destination's width -- a NARROWER writer is allowed (it fills the destination's first channels, a dim note once per def/destination; a chain reader wider than its writer is likewise allowed inside the writer's own pool slot, never past it or on a `k->` cable; a `readsBus:` read wider than its bus still throws), a WIDER one refuses; `to` plus `args.out` refuses the spawn/chain; an unknown destination refuses a spawn, but in a chain it is a dangling target: yellow warning (once), that target dropped, the rest built (likewise an unknown `stage.control`, an unknown named output key, a `{ bus = }` with no `to` or no writer). A pan body at width N places N sub-sources
+  against the destination's width -- a NARROWER writer is allowed (it fills the destination's first channels, a dim note once per def/destination; a chain reader wider than its writer is likewise allowed (its bus is sized to the reader), but not on a `k->` cable; a `readsBus:` read wider than its bus still throws), a WIDER one refuses; `to` plus `args.out` refuses the spawn/chain; an unknown destination refuses a spawn, but in a chain it is a dangling target: yellow warning (once), that target dropped, the rest built (likewise an unknown `stage.control`, an unknown named output key, a `{ bus = }` with no `to` or no writer). A pan body at width N places N sub-sources
   (`sineSlider`'s two detuned oscillators, `pos: { a, b }`) and sums the results, which is just
   addition because every method is linear; a one-channel body fed a wider `out:` must fold it itself
   first (`sig = sig.asArray; sig = sig.sum / sig.size`, as `lpMoog`/`delay` do) or the SynthDef
@@ -663,10 +668,11 @@ Rules when writing cue code:
   dry/wet rather than a series insert — zero it for an insert. `proj/sc-dev/chain-test.lua` has both
   shapes. Both link controls default to bus **-1**, "not connected", which reads and writes as
   silence — bus 0 is hardware output 0, so an unwired stage would otherwise arrive at a speaker
-  unplaced, or read the mains back into itself. The pool is
-  `~serverFramework.packChainBusPool(sends, width, count, server)` in the boot script, derived above
-  everything `~sends` claimed and sent to the app as `/sc/chainBusPool`; the buses are owned against
-  the GROUP, so freeing it hands them back through the ordinary `/n_end` path. End a chain with
+  unplaced, or read the mains back into itself. Each bus is claimed
+  at exactly its width (the widest use of its key, from the send map; a def the map lacks refuses the
+  chain). The pool is every audio bus above `~sends` and `~nodes`' private buses, packed by
+  `~serverFramework.packChainBusPool` in the boot script and sent to the app as `/sc/chainBusPool`
+  `(base, channels)`; the buses are owned against the GROUP, so freeing it hands them back through the ordinary `/n_end` path. End a chain with
   `sc_lib.kill(output, group_id)` or set one stage's `doneAction` to `sc_lib.done.freeGroup` (14 —
   **not** 7, which reaches only the nodes before it, and not 13, which frees the siblings and leaves
   the group behind). **Never write the number**: `sc_lib.done` mirrors SuperCollider's `Done` class

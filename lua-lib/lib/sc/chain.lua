@@ -20,29 +20,25 @@ local function contains(list, x)
     return false
 end
 
---- Channels in one chain bus pool slot; 0 while the app has not been told.
-local function pool_width()
-    return (sc and sc.chainBusWidth) and sc:chainBusWidth() or 0
-end
-
 --- Says why a chain could not get a bus, distinguishing the two cases -- they
 --- look identical from the cue (chain returns nil) and have nothing in common
---- as fixes. Width 0 means the app has never been told the pool's geometry.
+--- as fixes. `channels` 0 means the app has never been told the pool's geometry.
 ---
 --- Module-level, so it fires once per `require`, and cues clear
---- package.loaded["lib.sc"] on load: one line per cue reload, not one per key
+--- package.loaded["lib.sc"]: one line per cue reload, not one per key
 --- press, and it comes back when you re-save the cue to try again.
 local warned_chain_pool = false
-local function warn_no_chain_pool()
+local function warn_no_chain_pool(key, width)
     if warned_chain_pool then return end
     warned_chain_pool = true
 
-    if pool_width() > 0 then
-        printc("red", "[sc.lua] chain: the chain bus pool is exhausted -- every "
-            .. "slot is held by a chain that is still playing. Raise `count` in "
-            .. "the boot script's packChainBusPool, or free some chains: "
-            .. "nothing frees one for you unless a stage carries "
-            .. "sc_lib.done.freeGroup.")
+    local channels, in_use, largest = sc:chainBusPool()
+    if channels > 0 then
+        printc("red", "[sc.lua] chain: the chain bus pool cannot serve it: needs " .. width
+            .. " ch for '" .. key .. "': " .. (channels - in_use) .. " of " .. channels
+            .. " free, largest run " .. largest .. ". Raise serverOptions.numAudioBusChannels "
+            .. "in the boot script, or free some chains: nothing frees one for you unless a "
+            .. "stage carries sc_lib.done.freeGroup.")
     else
         printc("red", "[sc.lua] chain: the app has not been told the chain bus "
             .. "pool geometry, so no chain can be built. The boot script sends "
@@ -872,19 +868,17 @@ local function resolve_stage_links(stages)
                     refuse(msg)
                     return nil
                 end
-                -- A reader WIDER than its writer is fine while it stays inside
-                -- the writer's own pool slot (fixed width, nobody else writes
-                -- the rest: silence). Past the slot, or on a cable (read in
-                -- place at the writer's bus + k, so the extra channels are the
-                -- writer's own), it would read another signal: refused.
-                -- Narrower readers are fine (send4 takes the first 4 of 16).
+                -- A reader WIDER than its writer is fine: the key is sized to the
+                -- reader and the channels nobody writes read as silence. On a
+                -- cable (read in place at the writer's bus + k, so the extra
+                -- channels are the writer's own) it would read another signal:
+                -- refused. Narrower readers are fine (send4 takes the first 4 of 16).
                 local rw = rws[t.k]
-                local pool_w = pool_width()
                 for _, p in ipairs(srcs) do
                     local w, sw = p.w, p.width
                     if not (rw and sw and rw > sw) then
                         -- no wider than its writer (or a width is unknown)
-                    elseif not p.cable and rw <= pool_w then
+                    elseif not p.cable then
                         sc_sends.note_narrow("chain: stage " .. w, stages[w].def,
                             "stage " .. r .. (t.k >= 2 and (".in" .. t.k) or ".in"), sw, rw)
                     else
@@ -977,11 +971,13 @@ local function resolve_stage_links(stages)
     -- linkFade that `fade` puts behind it; same sources as a copy's width.
     local send_width = {}
     for i in pairs(send_to) do
-        send_width[i] = out_w[stages[i].def] or (pool_width() > 0 and pool_width() or nil)
+        send_width[i] = out_w[stages[i].def]
     end
 
     local plan = { out = {}, out_named = {}, send_to = send_to, send_width = send_width,
-                   ins = {}, maps = {}, keys = {}, copies = {}, before = {}, after = {} }
+                   ins = {}, maps = {}, keys = {}, copies = {}, before = {}, after = {},
+                   -- what `chain` sizes the buses from (nil in_widths_of: no send map)
+                   out_w = send_map and out_w or nil, in_widths_of = in_w and in_widths_of or nil }
     local used = {}
     local function use(key)
         if key and not used[key] then
@@ -1070,11 +1066,11 @@ local function resolve_stage_links(stages)
                     copy.before = first
                 end
                 copy.canon, copy.order = t.canon, e.stage or (#stages + 1)
-                copy.width = cd.width or (pool_width() > 0 and pool_width() or nil)
+                copy.width = cd.width
                 if not copy.width then
                     refuse(e.label .. " needs a copy stage into '" .. t.canon
                         .. "' but its width is unknown (no send map entry for its "
-                        .. "def and no chain bus pool width).")
+                        .. "def).")
                     return nil
                 end
                 local lw = send_map and send_map.link_copy_widths
@@ -1130,8 +1126,9 @@ end
 --
 -- Stages are spawned to the TAIL of the group in list order, so a stage runs
 -- after everything it reads and sees it in the same block. The buses come from
--- the pool the boot script declared (`~chainBusPool`, sent as /sc/chainBusPool);
--- every stage's `\link chans:` must match its width.
+-- the pool the boot script declared (`~chainBusPool`, sent as /sc/chainBusPool),
+-- each bus claimed at exactly its width (the widest use of its key, from the
+-- send map); every stage's `\link chans:` must match its width.
 --
 -- EVERY `to` IS A PATCH CABLE, AND THE WRITER DECLARES IT. A stage's `to` says
 -- where its output goes; the stage it names reads that bus through its `in`
@@ -1250,8 +1247,8 @@ end
 --         execution order, so feedback cannot be written down). Writing a slot
 --         the receiver does not have (send map in_widths: `in3` on a two-input
 --         def, `.in` on a source) is refused, and so is a reader wider than its
---         writer past the pool slot or on a `k->` cable (a reader wider than
---         its writer inside the slot is allowed, with a note; narrower is fine).
+--         writer on a `k->` cable (a reader wider than its writer is otherwise
+--         allowed, with a note: its bus is sized to the reader; narrower is fine).
 --         `inputs`, `from` and `map` no longer exist; each is refused, naming
 --         the `to` that replaces it on the writer.
 --         `to` together with args.out, or a bad `~sends` `to`, refuses the whole
@@ -1442,8 +1439,7 @@ function M.chain(output, cfg)
                 local w = plan.send_width[i]
                 if not w then
                     printc("red", "[sc.lua] chain: stage " .. i .. " writes a send with fade "
-                        .. "but its width is unknown (no send map entry for its def and "
-                        .. "no chain bus pool width).")
+                        .. "but its width is unknown (no send map entry for its def).")
                     return nil
                 end
                 local name = plan.send_to[i]
@@ -1458,13 +1454,7 @@ function M.chain(output, cfg)
                 d.stages[#d.stages + 1] = i
             end
         end
-        local pool_w = pool_width()
         for _, d in ipairs(fade_dests) do
-            if pool_w > 0 and d.w > pool_w then
-                printc("red", "[sc.lua] chain: the fade bus for '" .. d.name .. "' would be "
-                    .. d.w .. " wide, wider than the chain bus pool (" .. pool_w .. ").")
-                return nil
-            end
             if not check_fade(d.w, "the fade for '" .. d.name .. "'") then return nil end
         end
         for _, c in ipairs(plan.copies) do
@@ -1480,6 +1470,50 @@ function M.chain(output, cfg)
                     .. ") has args.out, so its output is not faded by `fade`.")
             end
         end
+    end
+
+    -- The width of every bus, before anything is claimed: the MAX over every
+    -- use of its key (chain-bus-pool-plan.md section 8). A use whose width is
+    -- unknown (a def the send map does not list, or no send map) refuses the
+    -- chain: a guessed width that is too narrow is cross-talk into another voice.
+    local width = {}
+    do
+        local function refuse_width(i)
+            if not plan.out_w then
+                printc("red", "[sc.lua] chain: no send map, so no bus width is known. Boot "
+                    .. "the SC server (it writes the send map with the generated controls).")
+            else
+                printc("red", "[sc.lua] chain: stage " .. i .. " ('" .. tostring(stages[i].def)
+                    .. "') has no width in the send map: not a ~synthDefs-built def, or the "
+                    .. "send map predates it (reboot, or save its body).")
+            end
+        end
+        local function widen(key, w)
+            if w > (width[key] or 0) then width[key] = w end
+        end
+        for i in ipairs(stages) do
+            local def = stages[i].def
+            local key = plan.out[i]
+            if key then
+                local w = plan.out_w and plan.out_w[def]
+                if not w then refuse_width(i); return nil end
+                widen(key, w)
+            end
+            for _, k in pairs(plan.out_named[i] or {}) do widen(k, 1) end
+            for _, e in ipairs(plan.ins[i] or {}) do
+                local arg, k, off = e[1], e[2], e[3] or 0
+                local rws = plan.in_widths_of and plan.in_widths_of(i)
+                local w = rws and rws[arg == "in" and 1 or tonumber(arg:match("^in(%d+)$"))]
+                if not w then refuse_width(i); return nil end
+                widen(k, off + w)
+            end
+            for _, e in ipairs(plan.maps[i] or {}) do widen(e[2], (e[3] or 0) + 1) end
+        end
+        for _, c in ipairs(plan.copies) do
+            if c.src then widen(c.src, (c.src_off or 0) + c.width) end
+            if c.dst then widen(c.dst, c.width) end
+        end
+        for _, d in ipairs(fade_dests) do widen(d.key, d.w) end
     end
 
     -- The group ID next, because the link buses are claimed AGAINST it, and
@@ -1514,7 +1548,7 @@ function M.chain(output, cfg)
     -- when it has a `to`.
     local bus_of = {}
     local function claim(key)
-        local bus = sc:poolChainBusFor(group_id, key)
+        local bus = sc:poolChainBusFor(group_id, key, width[key])
         if not bus or bus < 0 then
             -- Hands back whatever earlier links already claimed, plus the
             -- ID. The manager warns too, but only ONCE per process, so by
@@ -1523,7 +1557,7 @@ function M.chain(output, cfg)
             -- cue being wrong rather than the server never having said how
             -- wide its bus pool is. Said here once per module load, i.e.
             -- once per cue reload, which is the rate you actually want.
-            warn_no_chain_pool()
+            warn_no_chain_pool(key, width[key])
             release()
             return false
         end

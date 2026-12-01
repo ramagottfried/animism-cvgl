@@ -6,6 +6,28 @@
 #include <iostream>
 #include <unordered_set>
 
+namespace
+{
+// An ID younger than this may have an /s_new still in flight, so the sweep never counts or
+// reclaims it.
+constexpr std::chrono::seconds kSweepMinAge{2};
+// Minimum spacing of the /status poll that gates the sweep.
+constexpr int64_t kStatusPollIntervalNs = 2000000000LL;
+// The node tree is requested only when the server reports at most this many nodes (see the
+// note above onQueryTreeReply).
+constexpr int kMaxServerNodesForTree = 200;
+
+int oscAsInt(const OSCAtom &a)
+{
+  char t = a.typetag();
+  if (t == 'i' || t == 'h')
+    return a.getInt();
+  if (t == 'f' || t == 'd')
+    return (int)a.getFloat();
+  return 0;
+}
+} // namespace
+
 SuperColliderManager::SuperColliderManager()
 {
   // Allocate map for ids [m_minId, m_maxId] -> size is (max - min) + 1
@@ -177,7 +199,6 @@ int SuperColliderManager::getNextId(const std::string &type)
       std::cerr << "[SuperColliderManager] FATAL: ID Pool 100% Full! Returning valid ID but "
                    "collision imminent."
                 << std::endl;
-      m_sweepWanted.store(true, std::memory_order_relaxed); // tick() sends; not under the lock
       break;
     }
   }
@@ -362,7 +383,8 @@ void SuperColliderManager::tick()
   // There is deliberately no timeout: a node's lifetime is not known when it is
   // spawned, and reclaiming a live node's ID hands it to the next spawn.
   requestBufferMapIfUnmapped();
-  sweepIfNearlyFull();
+  pollStatusForSweep();
+  sendQueryTreeIfWanted();
 }
 
 bool SuperColliderManager::takeCueReloadAfterReset()
@@ -415,36 +437,100 @@ bool SuperColliderManager::readyForFirstCueInit()
   return ready;
 }
 
-void SuperColliderManager::sweepIfNearlyFull()
+// scsynth queues node notifications in a 1024-entry FIFO drained once per audio callback and
+// drops overflow silently, so a burst of ended nodes loses /n_end and leaks IDs. The sweep
+// needs the server's node tree, which is only safe to ask for when the server is small (see
+// the note above onQueryTreeReply); /status says how small without building one.
+void SuperColliderManager::pollStatusForSweep()
 {
   if (!m_udp || m_sc_port <= 0)
     return;
 
-  bool wanted = m_sweepWanted.load(std::memory_order_relaxed);
-  if (!wanted)
+  const auto now = std::chrono::steady_clock::now();
+  const int64_t nowNs =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+  int64_t last = m_lastStatusCheckNs.load(std::memory_order_relaxed);
+  if (last != 0 && (nowNs - last) < kStatusPollIntervalNs)
+    return;
+  if (!m_lastStatusCheckNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
+    return;
+
+  bool anyOld = false;
   {
     std::lock_guard<std::mutex> lock(managerMutex);
-    size_t used = std::count(idAllocationMap.begin(), idAllocationMap.end(), true);
-    if (used * 4 < idAllocationMap.size() * 3)
-      return;
+    for (size_t k = 0; k < idAllocationMap.size(); k++)
+    {
+      if (idAllocationMap[k] && now - m_idAllocTime[k] > kSweepMinAge)
+      {
+        anyOld = true;
+        break;
+      }
+    }
+  }
+  if (!anyOld)
+    return;
+
+  MapOSC bundle;
+  bundle.setTimetag(OSC_TIME_IMMEDIATE);
+  bundle.addMessage("/status");
+  m_lastStatusSendNs.store(nowNs, std::memory_order_relaxed);
+  m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
+}
+
+void SuperColliderManager::sendQueryTreeIfWanted()
+{
+  if (!m_queryTreeWanted.load(std::memory_order_acquire))
+    return;
+
+  // The tree can grow between /status and the query (a chord spawns thousands of nodes). IDs
+  // this app allocated since the /status went out bound the growth from our own spawns.
+  const int nodes = m_statusNodes.load(std::memory_order_relaxed);
+  const auto sentAt = std::chrono::steady_clock::time_point(
+      std::chrono::nanoseconds(m_lastStatusSendNs.load(std::memory_order_relaxed)));
+  int allocatedSince = 0;
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (size_t k = 0; k < idAllocationMap.size(); k++)
+    {
+      if (idAllocationMap[k] && m_idAllocTime[k] >= sentAt)
+        allocatedSince++;
+    }
+  }
+  if (nodes + allocatedSince > kMaxServerNodesForTree)
+  {
+    m_queryTreeWanted.store(false);
+    return;
   }
 
-  const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch())
-                            .count();
-  const int64_t intervalNs = 2000000000LL;
+  if (!m_udp || m_sc_port <= 0)
+    return;
+  if (!m_queryTreeWanted.exchange(false))
+    return;
 
-  int64_t last = m_lastSweepSendNs.load(std::memory_order_relaxed);
-  if (last != 0 && (nowNs - last) < intervalNs)
-    return;
-  if (!m_lastSweepSendNs.compare_exchange_strong(last, nowNs, std::memory_order_relaxed))
-    return;
-  m_sweepWanted.store(false, std::memory_order_relaxed);
+  m_lastSweepSendNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count(),
+                          std::memory_order_relaxed);
 
   MapOSC bundle;
   bundle.setTimetag(OSC_TIME_IMMEDIATE);
   bundle.addMessage("/g_queryTree", 0, 0);
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
+}
+
+void SuperColliderManager::markStatusSentForTest()
+{
+  m_lastStatusSendNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count(),
+                           std::memory_order_relaxed);
+}
+
+void SuperColliderManager::backdateIdsForTest(std::chrono::steady_clock::duration by)
+{
+  std::lock_guard<std::mutex> lock(managerMutex);
+  for (auto &t : m_idAllocTime)
+    t -= by;
 }
 
 void SuperColliderManager::requestBufferMapIfUnmapped()
@@ -497,63 +583,87 @@ int SuperColliderManager::poolSlotsInUse() const
   return static_cast<int>(m_poolSlotByNodeArg.size());
 }
 
-void SuperColliderManager::configureChainBusPool(int base, int width, int count)
+void SuperColliderManager::configureChainBusPool(int base, int channels)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  if (base < 0 || width <= 0 || count <= 0)
+  if (base < 0 || channels < 1)
   {
-    std::cerr << "\033[1;31m[SuperColliderManager] /sc/chainBusPool: base " << base << ", width "
-              << width << ", count " << count << " is not a pool -- ignoring.\033[0m" << std::endl;
+    std::cerr << "\033[1;31m[SuperColliderManager] /sc/chainBusPool: base " << base
+              << ", channels " << channels << " is not a pool -- ignoring.\033[0m" << std::endl;
     return;
   }
 
   // The boot script re-sends /sc/chainBusPool in answer to /getBuffers, which can
   // arrive after a chain has already claimed buses. Identical geometry changes
   // nothing, so keep the claims; reset() owns clearing them.
-  if (base == m_chainBusBase && width == m_chainBusWidth && count == m_chainBusCount &&
-      static_cast<int>(m_chainBusSlotOwner.size()) == count)
+  if (base == m_chainBusBase && channels == m_chainBusChannels &&
+      static_cast<int>(m_chainBusUsed.size()) == channels)
     return;
 
   m_chainBusBase = base;
-  m_chainBusWidth = width;
-  m_chainBusCount = count;
-  m_chainBusSlotOwner.assign(count, -1);
-  m_chainBusSlotByNodeArg.clear();
+  m_chainBusChannels = channels;
+  m_chainBusUsed.assign(channels, 0);
+  m_chainBusClaims.clear();
   m_chainBusArgsByNode.clear();
   m_warnedChainPoolUnconfigured = false;
 
-  std::cout << "[SuperColliderManager] /sc/chainBusPool: " << count << " slot(s) x " << width
-            << " ch from bus " << base << " (through " << (base + count * width - 1) << ")"
-            << std::endl;
+  std::cout << "[SuperColliderManager] /sc/chainBusPool: " << channels << " ch from bus " << base
+            << " (through " << (base + channels - 1) << ")" << std::endl;
 }
 
-int SuperColliderManager::chainBusWidth() const
+SuperColliderManager::ChainBusPoolState SuperColliderManager::chainBusPool() const
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  return m_chainBusWidth;
+  ChainBusPoolState state{m_chainBusChannels, 0, 0};
+  int run = 0;
+  for (uint8_t used : m_chainBusUsed)
+  {
+    if (used)
+    {
+      ++state.inUse;
+      run = 0;
+    }
+    else
+    {
+      ++run;
+      state.largestFree = std::max(state.largestFree, run);
+    }
+  }
+  return state;
 }
 
-int SuperColliderManager::chainBusesInUse() const
+std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std::string &argName,
+                                                           int width)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  return static_cast<int>(m_chainBusSlotByNodeArg.size());
-}
 
-std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std::string &argName)
-{
-  std::lock_guard<std::mutex> lock(managerMutex);
+  if (width < 1)
+  {
+    std::cerr << "\033[1;31m[SuperColliderManager] Chain bus '" << argName << "' (node " << nodeID
+              << "): width " << width << " is not a width.\033[0m" << std::endl;
+    return {-1, false};
+  }
 
   // Already claimed by this (node, link): hand back the same bus, so a chain
   // that is re-pointed mid-flight keeps the plumbing it already has.
-  auto existing = m_chainBusSlotByNodeArg.find({nodeID, argName});
-  if (existing != m_chainBusSlotByNodeArg.end())
-    return {m_chainBusBase + existing->second * m_chainBusWidth, false};
+  auto existing = m_chainBusClaims.find({nodeID, argName});
+  if (existing != m_chainBusClaims.end())
+  {
+    if (existing->second.width != width)
+    {
+      std::cerr << "\033[1;31m[SuperColliderManager] Chain bus '" << argName << "' (node "
+                << nodeID << ") is already claimed at width " << existing->second.width
+                << ", asked again at width " << width << ".\033[0m" << std::endl;
+      return {-1, false};
+    }
+    return {m_chainBusBase + existing->second.start, false};
+  }
 
   // The normal state between app launch and server boot, and it self-corrects
-  // the same way the envelope pool does: the boot script sends the three
+  // the same way the envelope pool does: the boot script sends the two
   // numbers with /sc/reset, and re-sends them in its /getBuffers responder, so
   // an app that started SECOND gets them on the next request rather than never.
-  if (m_chainBusBase < 0 || m_chainBusSlotOwner.empty())
+  if (m_chainBusBase < 0 || m_chainBusUsed.empty())
   {
     if (!m_warnedChainPoolUnconfigured)
     {
@@ -568,24 +678,37 @@ std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std
     return {-1, false};
   }
 
-  // Linear scan rather than the envelope pool's ring: the pool is small (tens
-  // of slots, not hundreds) and every slot is usable the moment it is free,
-  // there being no per-slot mapping that could be missing.
-  for (int slot = 0; slot < static_cast<int>(m_chainBusSlotOwner.size()); ++slot)
+  // First fit: the first run of `width` free channels. A scan of at most
+  // numAudioBusChannels bytes per claim is microseconds.
+  const int total = static_cast<int>(m_chainBusUsed.size());
+  int run = 0;
+  int largest = 0;
+  int freeCount = 0;
+  for (int i = 0; i < total; ++i)
   {
-    if (m_chainBusSlotOwner[slot] != -1)
+    if (m_chainBusUsed[i])
+    {
+      run = 0;
       continue;
-
-    m_chainBusSlotOwner[slot] = nodeID;
-    m_chainBusSlotByNodeArg[{nodeID, argName}] = slot;
-    m_chainBusArgsByNode[nodeID].push_back(argName);
-    return {m_chainBusBase + slot * m_chainBusWidth, true};
+    }
+    ++freeCount;
+    ++run;
+    largest = std::max(largest, run);
+    if (run == width)
+    {
+      int start = i - width + 1;
+      std::fill(m_chainBusUsed.begin() + start, m_chainBusUsed.begin() + start + width, 1);
+      m_chainBusClaims[{nodeID, argName}] = {start, width};
+      m_chainBusArgsByNode[nodeID].push_back(argName);
+      return {m_chainBusBase + start, true};
+    }
   }
 
   std::cerr << "\033[1;31m[SuperColliderManager] Chain bus pool exhausted for '" << argName
-            << "' (node " << nodeID << "): " << m_chainBusCount << " slots, all held by live "
-            << "chains. Raise the count in packChainBusPool, or shorten/limit the chains.\033[0m"
-            << std::endl;
+            << "' (node " << nodeID << ") needing " << width << " ch: " << freeCount << " of "
+            << total << " free, largest free run " << largest
+            << ". Raise serverOptions.numAudioBusChannels in the boot script, or free chains."
+            << "\033[0m" << std::endl;
   return {-1, false};
 }
 
@@ -597,15 +720,16 @@ void SuperColliderManager::releaseChainBusesLocked(int id)
 
   for (const auto &argName : it->second)
   {
-    auto slotIt = m_chainBusSlotByNodeArg.find({id, argName});
-    if (slotIt == m_chainBusSlotByNodeArg.end())
+    auto claimIt = m_chainBusClaims.find({id, argName});
+    if (claimIt == m_chainBusClaims.end())
       continue;
 
-    int slot = slotIt->second;
-    if (slot >= 0 && slot < static_cast<int>(m_chainBusSlotOwner.size()))
-      m_chainBusSlotOwner[slot] = -1;
+    const ChainBusClaim &claim = claimIt->second;
+    int end = std::min(claim.start + claim.width, static_cast<int>(m_chainBusUsed.size()));
+    if (claim.start >= 0 && claim.start < end)
+      std::fill(m_chainBusUsed.begin() + claim.start, m_chainBusUsed.begin() + end, 0);
 
-    m_chainBusSlotByNodeArg.erase(slotIt);
+    m_chainBusClaims.erase(claimIt);
   }
   m_chainBusArgsByNode.erase(it);
 }
@@ -765,6 +889,7 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
       {"/sc/chainBusPool", &SuperColliderManager::onChainBusPool},
       {"/n_end", &SuperColliderManager::onNodeEndMessage},
       {"/g_queryTree.reply", &SuperColliderManager::onQueryTreeReply},
+      {"/status.reply", &SuperColliderManager::onStatusReply},
       {"/fail", &SuperColliderManager::onServerFail},
       {"/sampleMap", &SuperColliderManager::onSampleMap},
       {"/envBufMap", &SuperColliderManager::onEnvBufMap},
@@ -839,15 +964,14 @@ void SuperColliderManager::onGroupList(const OSCAtomVector &args)
   // will not.
 void SuperColliderManager::onChainBusPool(const OSCAtomVector &args)
 {
-  if (args.size() >= 3 && args[0].typetag() == 'i' && args[1].typetag() == 'i' &&
-      args[2].typetag() == 'i')
+  if (args.size() == 2 && args[0].typetag() == 'i' && args[1].typetag() == 'i')
   {
-    configureChainBusPool(args[0].getInt(), args[1].getInt(), args[2].getInt());
+    configureChainBusPool(args[0].getInt(), args[1].getInt());
   }
   else
   {
-    std::cerr << "[SuperColliderManager] /sc/chainBusPool: expected 3 integers (base, width, "
-                 "count), got "
+    std::cerr << "[SuperColliderManager] /sc/chainBusPool: expected 2 integers (base, channels), "
+                 "got "
               << args.size() << " argument(s) -- ignoring." << std::endl;
   }
 }
@@ -880,21 +1004,51 @@ void SuperColliderManager::onNodeEndMessage(const OSCAtomVector &args)
   }
 }
 
+  // /status.reply: 1, numUGens, numSynths, numGroups, numSynthDefs, then floats. Runs on the
+  // UDP receive thread, so it only raises m_queryTreeWanted; tick() sends. Requests the tree
+  // when the server is small and the app holds more IDs (older than the young rule) than the
+  // server has nodes -- the surplus can only be IDs whose /n_end was lost.
+void SuperColliderManager::onStatusReply(const OSCAtomVector &args)
+{
+  auto numeric = [](const OSCAtom &x)
+  {
+    char t = x.typetag();
+    return t == 'i' || t == 'h' || t == 'f' || t == 'd';
+  };
+  if (args.size() < 4 || !numeric(args[2]) || !numeric(args[3]))
+    return;
+  const int nodes = oscAsInt(args[2]) + oscAsInt(args[3]);
+  if (nodes > kMaxServerNodesForTree)
+    return;
+
+  const auto now = std::chrono::steady_clock::now();
+  int oldHeld = 0;
+  {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (size_t k = 0; k < idAllocationMap.size(); k++)
+    {
+      if (idAllocationMap[k] && now - m_idAllocTime[k] > kSweepMinAge)
+        oldHeld++;
+    }
+  }
+  if (oldHeld > nodes)
+  {
+    m_statusNodes.store(nodes, std::memory_order_relaxed);
+    m_queryTreeWanted.store(true, std::memory_order_release);
+  }
+}
+
   // Leak sweep reply: /g_queryTree.reply flag, then depth-first entries of
   // (nodeID, numChildren); numChildren == -1 is a synth followed by its defName.
-  // NOTE: scsynth sends this as ONE UDP packet, so a very large tree can exceed
-  // the datagram size limit and never arrive; not engineered around here.
+  // NOTE: scsynth sends the reply as ONE UDP packet, and macOS loopback refuses datagrams over
+  // 9216 B (measured, EMSGSIZE). A synth entry is at most 43 B (3 type tags + nodeID + -1 + a
+  // defName of <= 31 chars padded to 32; kSCNameLen is 8 int32s, SC_Types.h), so 200 nodes is
+  // ~8.6 KB and always fits. scsynth also builds the reply on the AUDIO thread into a 64 KB
+  // buffer and throws on overflow (SC_MiscCmds.cpp), whereas /status's counts are read on the
+  // NRT thread. That is why the tree is requested only after /status says the server is small.
 void SuperColliderManager::onQueryTreeReply(const OSCAtomVector &args)
 {
-  auto asInt = [](const auto &a) -> int
-  {
-    char t = a.typetag();
-    if (t == 'i' || t == 'h')
-      return a.getInt();
-    if (t == 'f' || t == 'd')
-      return (int)a.getFloat();
-    return 0;
-  };
+  const auto asInt = oscAsInt;
 
   // Every group states its child count, so the reply proves its own
   // completeness: entries seen must equal 1 (the root) plus the sum of those
@@ -956,7 +1110,7 @@ void SuperColliderManager::onQueryTreeReply(const OSCAtomVector &args)
       if (!idAllocationMap[k] || live.count(id))
         continue;
       // Too young: its /s_new may not have reached the server yet.
-      if (sentAt - m_idAllocTime[k] <= std::chrono::seconds(2))
+      if (sentAt - m_idAllocTime[k] <= kSweepMinAge)
         continue;
       leaks.push_back(
           {id, m_idType[k], std::chrono::duration<double>(now - m_idAllocTime[k]).count()});
@@ -1216,11 +1370,11 @@ void SuperColliderManager::clearAllNodes()
   m_currentPoolSlot = 0;
 
   // Same for the chain buses. The pool's GEOMETRY survives, unlike the
-  // envelope pool's bufnum map: base/width/count are the boot script's numbers
+  // envelope pool's bufnum map: base/channels are the boot script's numbers
   // and are still true after a voice-group clear -- only the claims are stale.
-  m_chainBusSlotByNodeArg.clear();
+  m_chainBusClaims.clear();
   m_chainBusArgsByNode.clear();
-  std::fill(m_chainBusSlotOwner.begin(), m_chainBusSlotOwner.end(), -1);
+  std::fill(m_chainBusUsed.begin(), m_chainBusUsed.end(), 0);
 
   // Reset allocation maps
   std::fill(idAllocationMap.begin(), idAllocationMap.end(), false);

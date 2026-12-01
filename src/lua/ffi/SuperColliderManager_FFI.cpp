@@ -145,46 +145,39 @@ static int l_sc_poolSlotsInUse(lua_State *L)
 
 /**
  * @brief Chain bus for a (node, link name) pair, claimed on first use.
- * usage: bus, is_new = sc:poolChainBusFor(group_id, "link1")
+ * usage: bus, is_new = sc:poolChainBusFor(group_id, "link1", width)
  *
  * The owning node is normally the chain's GROUP: the bus belongs to the chain,
  * and freeing the group hands it back through /n_end like any other node's
- * resources. Returns bus = -1 if the pool is exhausted or the boot script has
- * not sent /sc/chainBusPool yet.
+ * resources. `width` is the channel count of the claimed run. Returns bus = -1
+ * if the pool has no free run that wide, the pair already holds another width,
+ * or the boot script has not sent /sc/chainBusPool yet.
  */
 static int l_sc_poolChainBusFor(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
   int nodeID = luaL_checkinteger(L, 2);
   const char *argName = luaL_checkstring(L, 3);
+  int width = luaL_checkinteger(L, 4);
 
-  auto result = mgr->poolChainBusFor(nodeID, argName);
+  auto result = mgr->poolChainBusFor(nodeID, argName, width);
   lua_pushinteger(L, result.first);
   lua_pushboolean(L, result.second);
   return 2;
 }
 
 /**
- * @brief Channels per chain-bus slot. usage: w = sc:chainBusWidth()
- * 0 means the boot script has not been heard from. lib/sc.lua reports the
- * width when a chain cannot be built, since a stage's \link `chans:` has to
- * match it.
+ * @brief Chain-bus pool occupancy. usage: channels, in_use, largest_free = sc:chainBusPool()
+ * channels == 0 means the boot script has not been heard from.
  */
-static int l_sc_chainBusWidth(lua_State *L)
+static int l_sc_chainBusPool(lua_State *L)
 {
   SuperColliderManager *mgr = check_sc_manager(L);
-  lua_pushinteger(L, mgr->chainBusWidth());
-  return 1;
-}
-
-/**
- * @brief Number of chain buses currently claimed. usage: n = sc:chainBusesInUse()
- */
-static int l_sc_chainBusesInUse(lua_State *L)
-{
-  SuperColliderManager *mgr = check_sc_manager(L);
-  lua_pushinteger(L, mgr->chainBusesInUse());
-  return 1;
+  auto state = mgr->chainBusPool();
+  lua_pushinteger(L, state.channels);
+  lua_pushinteger(L, state.inUse);
+  lua_pushinteger(L, state.largestFree);
+  return 3;
 }
 
 /**
@@ -219,8 +212,8 @@ static int l_sc_groupID(lua_State *L)
  *
  * For nodes that will never exist server-side, so no /n_end is ever coming:
  * a spawn abandoned because its buffers could not be resolved has already
- * claimed pool slots and an ID, and a persistent spawn is not Janitor-tracked,
- * so without this both leak for the lifetime of the process.
+ * claimed pool slots and an ID, and the leak sweep reclaims only when the server is
+ * nearly empty, so without this both can leak for the lifetime of the process.
  */
 static int l_sc_releaseNode(lua_State *L)
 {
@@ -295,8 +288,7 @@ static const struct luaL_Reg sc_methods[] = {
     {"configurePool", l_sc_configurePool},
     {"poolSlotsInUse", l_sc_poolSlotsInUse},
     {"poolChainBusFor", l_sc_poolChainBusFor},
-    {"chainBusWidth", l_sc_chainBusWidth},
-    {"chainBusesInUse", l_sc_chainBusesInUse},
+    {"chainBusPool", l_sc_chainBusPool},
     {"voiceGroup", l_sc_voiceGroup},
     {"groupID", l_sc_groupID},
     {"releaseNode", l_sc_releaseNode},

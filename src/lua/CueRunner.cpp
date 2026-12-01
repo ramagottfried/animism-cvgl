@@ -908,7 +908,7 @@ void CueRunner::maybeRunJanitor()
 
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
   const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
-  const int64_t intervalNs = 100'000'000; // 100ms; the Janitor's own margin is 500ms
+  const int64_t intervalNs = 100'000'000; // 100ms
 
   int64_t last = m_lastJanitorNs.load(std::memory_order_relaxed);
   if (nowNs - last < intervalNs)

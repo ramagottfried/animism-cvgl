@@ -6,6 +6,67 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-01 (e) — `tests/run_cvgl_tests.sh`
+
+Runs `cvgl_tests` from `build/` with a 300 s timeout (`CVGL_TEST_TIMEOUT`), the full log in
+`build/cvgl_tests.log` and only a summary on stdout. It exists for the Bash sandbox: an
+`excludedCommands` entry matches the text of the whole call, so `cd build && ./cvgl_tests > log`
+never matched `./cvgl_tests *` and ran sandboxed, where `test_gl_feedback` hangs. The script is
+excluded as `./tests/run_cvgl_tests.sh *`; call it exactly that way (CLAUDE.md, Tests).
+
+## 2026-12-01 (d) — Leak sweep for lost /n_end
+
+scsynth queues node notifications (`/n_end` etc.) in a 1024-entry FIFO drained once per audio
+callback and drops overflow silently. A pedal release ending ~335 chains (~14 nodes each) in one
+callback lost ~70% of its `/n_end`; the app's node IDs and the chain buses owned by those group
+IDs leaked (measured: 3136 of 4028 chain-bus channels still claimed after everything stopped).
+
+`SuperColliderManager::tick()` now polls `/status` every 2 s while an ID older than 2 s is held.
+`/g_queryTree 0 0` is sent only if the server reports <= 200 nodes (synths + groups) AND the app
+holds more IDs older than 2 s than the server has nodes; the reply reclaims allocated IDs absent
+from the tree as before, chain buses included. Why `/status` first: scsynth sends the tree reply as
+one UDP packet, macOS loopback refuses datagrams over 9216 B (EMSGSIZE), and a synth entry is at
+most 43 B, so 200 nodes (~8.6 KB) always fits; scsynth also builds the tree on the audio thread
+into a 64 KB buffer, whereas `/status`'s counts are read on the NRT thread.
+
+The query is also skipped when the reported nodes plus the IDs the app allocated since the
+`/status` went out exceed 200, so a chord landing in between cannot overflow the reply.
+
+Removed: the 75%-full-pool trigger and getNextId's full-pool sweep request.
+
+Known limits: it heals only once the server is down to <= 200 nodes (~14 keyboard-dev chains); a
+leak smaller than the number of server nodes the app did not allocate is not seen; it does not
+prevent the loss; the young rule (an ID under 2 s old is never reclaimed) assumes no `/s_new` is
+scheduled more than 2 s ahead (nothing in `lua-lib` or `proj/` sends `/sc/sc_timetag` today).
+
+## 2026-12-01 (c) — Chain buses claimed at their exact width (breaking, both repos)
+
+`sc_lib.chain` used to hand every link a fixed slot (16 channels by default) from a pool of
+`chainPoolCount` slots. A voice of one-channel links reserved 16x what it used, so tzara's
+14-stage piano patch ran the default pool dry at about 10 notes. Now each bus takes exactly its
+width, from a pool that is every audio bus above `~sends` and `~nodes`. Spec, with the alternatives
+that were turned down: `docs/chain-bus-pool-plan.md`.
+
+- **Boot config: `chainPoolWidth` and `chainPoolCount` are gone**, and a boot script that still
+  sets either one throws, naming the replacement. The pool is whatever `serverOptions.numAudioBusChannels`
+  leaves above `~sends` and the `~nodes` private buses (which now sit directly above `~sends`).
+  Raise `numAudioBusChannels` if chains run out. A boot that leaves no channels for chains throws.
+- **`/sc/chainBusPool base channels`**: two integers, where it used to be three (`base width count`).
+  The app rejects the old shape with an error, so the boot script and the app have to be updated
+  together.
+- **FFI**: `sc:poolChainBusFor(group_id, key, width)` takes the width.
+  `sc:chainBusPool()` returns `channels, in_use, largest_free`, and replaces `sc:chainBusWidth()` and
+  `sc:chainBusesInUse()`. The allocator is first fit over contiguous runs.
+- **A chain refuses a def the send map does not list** (or a missing send map). It used to fall back
+  to the slot width. A guessed width that is too narrow writes into another voice's bus.
+- **A chain reader wider than its writer is allowed anywhere except on a `k->` cable**. The bus is
+  sized to the reader, and the channels nobody writes read as silence. It used to be allowed only inside
+  the writer's slot.
+- **`~writeControls` writes `sc_send_map.lua` too, before `synth_controls.lua`**, so saving a body
+  whose width changed updates the widths Lua claims at. `~rebuildSynths` also builds `linkCopy`/`linkFade`
+  defs for any new out width. Boot builds them at 1, every def's out width and every `~nodes` link
+  width, no longer at every width up to the slot width.
+
 ## 2026-12-01 — Plots scroll left to right
 
 - **A plot's time axis is inverted**: the newest sample is at the left edge and older samples move
