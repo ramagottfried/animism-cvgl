@@ -94,9 +94,19 @@ void LuaCliProcess::receivedBundle(MapOSC &b)
   m_show_runner->oscToLua(b);
 }
 
+// lua_cli has no scene, CV or video, so cue output addressed to them is dropped without the
+// "no destination" warning lua_core would give an unknown address.
+static bool isEngineAddress(const std::string &addr)
+{
+  for (const char *prefix : {"/gl/", "/cv/", "/video/"})
+    if (addr.rfind(prefix, 0) == 0)
+      return true;
+  return false;
+}
+
 void LuaCliProcess::sendOSCBundle(MapOSC &bundle)
 {
-  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle);
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, isEngineAddress);
 }
 
 static void goToCue(CueRunner &runner, int cue)

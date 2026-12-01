@@ -91,5 +91,8 @@ cue 1> sc_lib.spawn(output, { def = "sineSlider", args = { amp = 0.1 } })
 
 - `MidiManager: Device not found: <name>` — the config names a MIDI device that is not
   connected. Everything else still runs; check names with `./build/midi_probe`.
+- Cue output to `/gl/`, `/cv/` and `/video/` is dropped without a message: there is no scene,
+  CV or video here. Any other address with no destination still gets the yellow `[osc] ... has no
+  destination` line, once per address.
 - `clock_rate is 0` — the project has no timer, so a cue's `update` only runs on OSC, MIDI or
   key input.

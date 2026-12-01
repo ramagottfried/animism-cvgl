@@ -11,6 +11,9 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 - **A plot's time axis is inverted**: the newest sample is at the left edge and older samples move
   off to the right (before, newest at the right, scrolling leftward). Pause, pan and zoom are
   unchanged.
+- **`lua_cli` drops cue output to `/gl/`, `/cv/` and `/video/` silently.** It has no engine
+  parameters, so every such address used to print an `[osc] ... has no destination` warning (once
+  per address, but a visual cue sends hundreds). Other unrouted addresses still warn.
 
 ## 2026-11-30 (h) — Analysis window; Cmd+I inspector; off-screen fix
 
