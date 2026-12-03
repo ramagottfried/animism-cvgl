@@ -25,7 +25,7 @@ grep -n "FAILED\|SKIP" "$log"
 if [ "$status" -eq 142 ]; then
   echo "TIMED OUT after ${timeout} s, last test started:"
   grep -n "^--- " "$log" | tail -1
-  echo "(test_gl_feedback hangs inside the Bash sandbox: was this run excluded from it?)"
+  echo "(not the Bash sandbox: inside it cvgl_tests exits at once with a FAILED line)"
 else
   tail -3 "$log"
 fi

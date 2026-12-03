@@ -7585,6 +7585,18 @@ int main()
   std::cout << "       RUNNING CVGL TESTS        " << std::endl;
   std::cout << "=================================" << std::endl;
 
+  // Every GL test opens a hidden window, and inside Claude Code's Bash sandbox (which sets
+  // SANDBOX_RUNTIME) that hangs instead of failing, so no test after the first GL one would run.
+  // Fail the whole run at once instead, saying how to run it.
+  if (getenv("SANDBOX_RUNTIME"))
+  {
+    std::cout << "FAILED: cvgl_tests cannot run inside the Bash sandbox: its GL tests hang opening a window.\n"
+                 "Run it exactly as ./tests/run_cvgl_tests.sh from the repo root, with no pipe, redirect or\n"
+                 "cd in front: that is the call the sandbox's excludedCommands entry runs outside it."
+              << std::endl;
+    return 1;
+  }
+
   bool all_tests_passed = true;
 
   // all_tests_passed &= test_cv_camera_atomics();

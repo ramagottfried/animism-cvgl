@@ -140,13 +140,15 @@ cmake --build build --target cvgl_tests -j
 ```
 **Run it exactly as `./tests/run_cvgl_tests.sh`, from the repo root** — no pipe, no redirect, no `cd ... &&`
 in front. That call text is what the Bash sandbox's `excludedCommands` entry matches; any other shape
-stays sandboxed, and there `test_gl_feedback` hangs (no window server) until the timeout.
+stays sandboxed, and there `cvgl_tests` stops at once with a `FAILED` line giving this command (its GL
+tests would hang: no window server).
 The test binary depends on `test_config.json`, `fixtures/`, `servers/tests/lua/`, and `lua-lib/`
 being copied next to it — CMake `POST_BUILD` steps handle this automatically on every build.
 
 `test_gl_feedback` opens a **hidden** GLFW window and reads GL targets back; with no display (e.g.
 over SSH) it prints `SKIP` and passes — but inside Claude Code's Bash sandbox it hangs instead, which
-is why the runner script above exists.
+is why the runner script above exists, and why `cvgl_tests` refuses to start when `SANDBOX_RUNTIME`
+(set by the sandbox, absent outside it) is in its environment.
 
 `test_cv_camera_atomics` / `test_video_player_atomics` are hardware/local-file dependent and are
 commented out of the default run in `main()`; the video test also has a hardcoded local file path
