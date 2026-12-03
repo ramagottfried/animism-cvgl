@@ -72,7 +72,7 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
   m_status = cue_app::createStatusSender(m_udp, appConfig, projectRoot);
   m_show_runner = cue_app::createCueRunner(
-      m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
+      m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
   // Before the first cue: its ticks already read analysis through this.
   m_show_runner->setProcessorGeneration([this] { return m_cv.processorGeneration(); });
@@ -413,7 +413,7 @@ void cvgl_lua_MainProcess::initMainParamHandlers()
   std::cout << "--------------------------" << std::endl;
 
   // The project's osc_types.lua, for cue-editor completion. Written only when it changed: the
-  // project folder is the watched cue folder, and a rewrite is a cue reload.
+  // project folder is watched, and a rewrite is a cue reload.
   {
     const std::string text = cue_app::formatOscTypes(m_params);
     const auto path = std::filesystem::path(m_project_root) / "osc_types.lua";

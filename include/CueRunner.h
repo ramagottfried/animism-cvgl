@@ -30,10 +30,12 @@ class SuperColliderManager;
 class CueRunner
 {
 public:
+  // `cueDirectory` goes on the Lua package path. `watchDirectory` is watched, recursive: a .lua
+  // modified anywhere under it reloads the current cue. Empty: no watcher.
   explicit CueRunner(SuperColliderManager *scManager, const std::vector<std::string> &packagePaths,
-                     const std::string &cueDirectory, const std::string &cueOrderFile,
-                     int defaultCueNumber, int defaultClockRate = 0,
-                     const std::vector<std::string> &midiDevices = {});
+                     const std::string &cueDirectory, const std::string &watchDirectory,
+                     const std::string &cueOrderFile, int defaultCueNumber,
+                     int defaultClockRate = 0, const std::vector<std::string> &midiDevices = {});
   ~CueRunner();
 
   // A camera frame's analysis as a "frame" tick. What the cue wrote is returned in `output`

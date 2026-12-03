@@ -900,7 +900,7 @@ Rules when writing cue code:
   the manifest by hand.
   The manifest is read when `lib.sc` loads, i.e. **once per cue load** (cues clear
   `package.loaded["lib.sc"]`) — and regenerating it *is* a cue reload, because `synth_controls.lua`
-  is a `.lua` file in the watched cue directory, so `~writeControls.()` picks itself up with no
+  is a `.lua` file in the watched project folder, so `~writeControls.()` picks itself up with no
   further step. `sc.lua` prints in green which defs it is checking against each time it loads; no
   green line means checking is not running. Note the reload resets `cueTime` and re-runs `cue.init`,
   same as any cue edit.

@@ -45,7 +45,9 @@ enum class KeyboardMap
 
 // Creates the cue runner, loads its MIDI maps (and the keyboard map, if asked) and wires
 // `sender` as where a cue's output goes on a MIDI, OSC or timer tick. No cue is started.
+// The hot-reload watcher covers `projectRoot`, or the cue directory when it is empty.
 std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppConfig &config,
+                                           const std::string &projectRoot,
                                            std::function<void(MapOSC &)> sender,
                                            KeyboardMap keyboardMap);
 

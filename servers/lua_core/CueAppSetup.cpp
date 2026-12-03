@@ -64,6 +64,7 @@ void connectSuperCollider(SuperColliderManager &sc, cvglUDPServer &udp, const Ap
 }
 
 std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppConfig &config,
+                                           const std::string &projectRoot,
                                            std::function<void(MapOSC &)> sender,
                                            KeyboardMap keyboardMap)
 {
@@ -71,8 +72,13 @@ std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppCo
   for (const auto &[dev, path] : config.midi_mappings)
     devices.push_back(dev);
 
+  // The whole project is watched, not only the cue directory: a cue also reads .lua files that
+  // live outside it (the SC boot's synth_controls.lua and sc_send_map.lua, score exports), and
+  // rewriting one of those has to reload the cue. With no project root (a config named by bare
+  // file name), the cue directory.
+  const std::string &watchDirectory = projectRoot.empty() ? config.cue_directory : projectRoot;
   auto runner = std::make_unique<CueRunner>(
-      &sc, config.package_paths, config.cue_directory, config.cue_order_file,
+      &sc, config.package_paths, config.cue_directory, watchDirectory, config.cue_order_file,
       0, // No start cue here: startDefaultCue does it, once the sender is wired.
       config.clock_rate, devices);
 

@@ -330,7 +330,7 @@ bool test_lua_show_runner()
   SuperColliderManager scm;
 
   // 2. Create the show runner
-  CueRunner showRunner(&scm, lua_paths, cue_dir, cue_order, default_cue, 0, {});
+  CueRunner showRunner(&scm, lua_paths, cue_dir, "", cue_order, default_cue, 0, {});
 
   // 3. Run the test logic...
   std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
@@ -2560,7 +2560,7 @@ static bool test_cue_status_callback()
   std::vector<Call> calls;
 
   SuperColliderManager scm;
-  CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "set-cue-order", 0, 0, {});
+  CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "", "set-cue-order", 0, 0, {});
   runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded)
                            { calls.push_back({n, name, loaded}); });
 

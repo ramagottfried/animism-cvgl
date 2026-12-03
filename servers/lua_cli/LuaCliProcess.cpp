@@ -68,7 +68,7 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
   }
 
   m_show_runner = cue_app::createCueRunner(
-      m_sc_manager, appConfig, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
+      m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Skip);
   cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);

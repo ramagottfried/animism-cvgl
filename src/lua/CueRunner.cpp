@@ -102,9 +102,9 @@ void CueRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const st
 }
 
 CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::string> &packagePaths,
-                     const std::string &cueDirectory, const std::string &cueOrderFile,
-                     int defaultCueNumber, int defaultClockRate,
-                     const std::vector<std::string> &midiDevices)
+                     const std::string &cueDirectory, const std::string &watchDirectory,
+                     const std::string &cueOrderFile, int defaultCueNumber,
+                     int defaultClockRate, const std::vector<std::string> &midiDevices)
     : m_cueDirectory(cueDirectory), m_cueOrderFile(cueOrderFile),
       m_luaWrapper(std::make_unique<LuaWrapper>()), m_clockRate(defaultClockRate),
       m_scManager(scManager)
@@ -143,24 +143,24 @@ CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::str
     startTimer(m_clockRate);
   }
 
-  if (!m_cueDirectory.empty())
+  if (!watchDirectory.empty())
   {
-    std::cout << "Starting event-driven file watcher for: " << m_cueDirectory << std::endl;
+    std::cout << "Starting event-driven file watcher for: " << watchDirectory << std::endl;
 
     // 1. Create the watcher and our listener.
     m_fileWatcher = std::make_unique<efsw::FileWatcher>();
     m_cueFileListener = std::make_unique<CueFileWatcher>(this);
 
-    // 2. Add cue directory to watch
+    // 2. Watch the directory, recursive
     m_cueWatchId =
-        m_fileWatcher->addWatch(m_cueDirectory, m_cueFileListener.get(), true /* recursive */);
+        m_fileWatcher->addWatch(watchDirectory, m_cueFileListener.get(), true /* recursive */);
 
     // 3. Start watching. This spawns its own thread.
     m_fileWatcher->watch();
   }
   else
   {
-    std::cerr << "Warning: Could not determine cue directory for file watcher." << std::endl;
+    std::cerr << "Warning: no directory to watch, so cues will not hot-reload." << std::endl;
   }
 }
 
