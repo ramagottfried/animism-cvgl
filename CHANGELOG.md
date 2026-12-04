@@ -6,6 +6,26 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-04 (e) — `lib.physics`: virtual masses tied to targets
+
+`lua-lib/lib/physics.lua` (`require("lib.physics")`): masses on springs to moving targets, such as
+CV contours. The module never reads `analysis`; the cue decides what becomes a mass. All motion is
+in `world:tick`, from the timer.
+
+```lua
+local physics = require("lib.physics")
+world = physics.World:new{ anchor = "lerp", onEvent = function(m, kind, ctx) end }  -- "add" "untie" "rest" "remove"
+local m = world:add({ x = 0.5, y = 0.3 }, output)
+world:follow(m, x, y, analysis:frame_time())   -- ties it, or moves its target
+world:untie(m, output)                         -- it coasts to rest
+if source == "timer" then world:tick(cueTime, output) end
+-- in close: world:clear(output)
+```
+
+Units are the cue's, by convention frame widths on both axes with y up (`centroid_y(i) /
+analysis:aspect()`). Defaults, events, edge rules and what was rejected: `docs/physics-plan.md`.
+Test: `luajit servers/tests/lua/test_physics.lua`. The example cue is not built yet.
+
 ## 2026-12-04 (d) — `analysis:frame_time()`, `frame_interval()`, `aspect()`
 
 `analysis:frame_time()` is the system-clock time (seconds since the Unix epoch) the camera handed

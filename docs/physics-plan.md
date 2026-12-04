@@ -1,8 +1,9 @@
 # Physics plan: virtual objects moved by CV movement (`lib/physics.lua`)
 
-Status: **design, not built.** Stage 1 is specified below; later stages have a direction (an
-energy ledger, "Later stages"), not a design. The tracker prerequisite (open item 4) landed
-2026-12-04.
+Status: **stage 1's module is built (2026-12-04)**: `lua-lib/lib/physics.lua` and
+`servers/tests/lua/test_physics.lua`; the example cue is still deferred. Later stages have a
+direction (an energy ledger, "Later stages"), not a design. The tracker prerequisite (open item 4)
+landed 2026-12-04.
 Discussion: 2026-12-04 (a SuperCollider-repo session; its reasoning is summarised here so the
 build session does not need it).
 
@@ -219,6 +220,26 @@ at the world's latest tick time (within 1 ms of the `follow` call at 1 kHz).
   the first values, audit).
 - No table allocation in `tick`: plain number fields, no `lib.vector` (it allocates a table per
   operation, at 1000 ticks a second per mass).
+
+**Built (2026-12-04):** the spec left these open; built as:
+
+- `follow` stores parameters (target, its velocity, the gap, the glide start and its time); `tick`
+  evaluates the anchor from them under the current `world.anchor`, so switching mode live works.
+  A glide started before the first tick begins at that tick.
+- `"extrapolate"`'s cap is 1.5 times `min(gap, maxGap)`, the gap `"lerp"` glides over, so a stall
+  longer than `maxGap` cannot fling the anchor further.
+- The first `follow` (fresh, or after an untie) sets `tied`, `ax, ay` = target and `stretch`, with
+  target velocity 0 and no glide; later ones leave `ax, ay, stretch` to the next tick. So `ax` is
+  non-nil exactly when `tied`.
+- `maxGap` and substeps: `dt = t - lastTick` (skipped if <= 0, clock unchanged), `dtc =
+  min(dt, maxGap)`; `[t - dtc, t]` is integrated in `ceil(dtc / maxDt)` equal steps, the anchor
+  evaluated at each step's end, then the clock becomes `t`.
+- A handler that errors leaves the world consistent: every event goes through one internal call
+  that counts handler depth and keeps the first error; the public method (`add`, `untie`, `tick`,
+  `clear`) finishes its own work (a "rest" whose handler errored still gets "remove") and then
+  raises that error.
+- The "follow with no tick" warning fires once per world, on the third follow of one mass with no
+  `tick` call between.
 
 ### Example cue (stage 1): the CV -> physics mapping
 

@@ -159,6 +159,7 @@ Two other suites are standalone and are **not** run by `cvgl_tests`:
 ```bash
 luajit servers/tests/lua/test_sequence.lua    # lib.Sequence
 luajit servers/tests/lua/test_tracker.lua     # lib.Tracker
+luajit servers/tests/lua/test_physics.lua    # lib.physics
 luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
@@ -560,7 +561,8 @@ region; past 0-1 over the black bars) from whatever tick you like, while only cl
 there, not from `/mouse/*`.
 
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequence.lua` / `Tracker.lua` for
-time-based event sequences, `sc.lua` for SuperCollider helpers, etc.); input device mappings live
+time-based event sequences, `sc.lua` for SuperCollider helpers, `physics.lua` for virtual masses on
+springs to moving targets such as CV contours, etc.); input device mappings live
 in `lua-lib/keyboard/` and `lua-lib/midi/`. Runnable, engine-free usage examples are in
 `lua-lib/lib/examples/`, and `CHANGELOG.md` records API changes to these modules — check it
 before relying on a signature, since several have changed in breaking ways.
