@@ -243,7 +243,7 @@ at the world's latest tick time (within 1 ms of the `follow` call at 1 kHz).
 
 ### Example cue (stage 1): the CV -> physics mapping
 
-`~/Documents/tzara-spaces-falling/cues/physics-cue.lua` (name to confirm). The setup, as a sketch
+`~/Documents/tzara-spaces-falling/cues/physics-cue.lua`, first in the cue order (both decided). The setup, as a sketch
 (the sound is open item 2, the rate the continuous mapping sends at open item 10):
 
 ```lua
@@ -375,6 +375,16 @@ It also:
 The mapping is not covered by the luajit suite (the cue lives outside the repo); it is checked
 live on the looped video, the note-off order first.
 
+**Written (2026-12-04), not yet run live:** tzara `cues/physics-cue.lua`, first in the cue order,
+with the decisions of items 1, 2 and 10 and the starting constants at its top (`E_FULL` 0.05,
+`AMP_MAX` 0.2, filter 300-6000 Hz over 0-1 widths/s, `Q` 2). Voice keys carry a per-load stamp
+(`phys/<ms at init>/<m.id>`), since a reloaded world restarts ids at 1 while the previous load's
+chains are still fading. `amp`, `freq` and `pos` each name one node of the chain (checked against
+`synth_controls.lua` and `linkFade`), so one keyed `/n_set` per mass sets all three. `lua_shape`
+draws one polyline, so the masses are joined by connecting segments. A stubbed headless run
+(one chain per add, ~100 Hz sets, one release per remove, untie -> rest -> remove in order) is the
+only check so far.
+
 ### Tests
 
 `servers/tests/lua/test_physics.lua`, run with `luajit` like the other standalone suites; no
@@ -406,9 +416,20 @@ returns the tracked contour id.
 1. The defaults of `velocity` (proposed `"centroid"`: works with every processor; a DenseFlow cue
    sets `"flow"`) and `spawn` (proposed `"still"`). **No longer a module question** (structure
    decision, 2026-12-04): both are the cue's mapping. Open only as what the example cue does.
+   **DECIDED (user, 2026-12-04): masses start still, `USE_FLOW = false`** (works with any
+   processor); the flag stays, for comparing anchor modes. Found while building the module: under
+   `"lerp"` a velocity passed to `follow` is unused (the anchor's velocity is the glide's); only
+   `"extrapolate"` reads it, so flow matters only there or for a moving start.
 2. The example cue's sound source. Candidates already in tzara-spaces-falling: the FM voice of
    `fm-patch-cue.lua`, the granular scrub of `scrub-cue.lua`. **Deferred (user, 2026-12-04): the
    example cue is not part of the first build**; with it, item 10 and the cue's name.
+   **DECIDED (user, 2026-12-04): a noise swish**, per mass a keyed chain `whiteNoise -> biquadRBJ`
+   (bandpass) `-> panStereo -> mainPre`, the blocks of tzara's `noise-filter.lua`: level from
+   `energy`, filter frequency from `speed`, pan from `x`. Following the design-chat direction
+   (speed -> swish, release speed -> release length): no envelope at the untie, since coasting
+   already fades the energy and a faster untie reaches rest later. Rejected for now: the FM voice
+   (`patches.fm`, energy -> index), the granular scrub (`patches.granScrub`, speed -> scrub rate).
+   Name `cues/physics-cue.lua`, first in `_set-cue-order.lua`.
 3. Whether `update` sees every analysis frame. If two frames can arrive between `"frame"` calls,
    the noteOn/noteOff lists of the first are lost and a mass is never untied. Check in
    `CueRunner` before relying on the lists.
@@ -665,6 +686,7 @@ returns the tracked contour id.
     or ask about a lag control on the SC repo's shared pan bodies. Rejected then: frame ticks only
     (the camera's staircase again, smoothing only by an SC lag that adds delay); every timer tick
     (ten times the traffic for nothing audible).
+    **DECIDED (user, 2026-12-04): `SEND_HZ = 100`, as proposed.**
 
 ## Later stages
 
