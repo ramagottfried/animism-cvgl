@@ -7,7 +7,11 @@ measure than to reason about.
 ```bash
 ./tests/sc/run.sh                        # everything
 ./tests/sc/run.sh test_index_in_between  # one file (.scd optional)
+./tests/sc/parse.sh path/to/file.scd ... # parse check only: no server, a few seconds
 ```
+
+Call both bare, from the repo root (no `cd`, pipe or redirect): sclang cannot start inside
+Claude Code's Bash sandbox, and the sandbox exclusions match only the bare call.
 
 Each test boots a real scsynth (a few seconds each), so they run serially. The
 runner filters sclang's boot noise down to result lines and exits non-zero if any

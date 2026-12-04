@@ -38,6 +38,15 @@ same frame. Its `delta_centroid_x/y/dist`, `start_centroid_x/y` and `elapsed_con
 from the vanished contour; now a new contour starts at 0 and at its own centroid. This case
 became reachable only with the radius fix. Test: `test_cv_tracker_recycled_id`.
 
+## 2026-12-01 (h) — `tests/sc/parse.sh`
+
+`./tests/sc/parse.sh <file.scd> ...` checks that sclang files parse, without booting a server:
+OK or REJECTED per file, sclang's error under a rejected one, exit 1 if any is rejected. It passes
+the same class-path config as `run.sh` and applies a 30 s timeout. A synth body is checked up to its
+`// ==== dev ====` line. A file of several IDE blocks, or a `Classes/*.sc` file, is a false REJECTED.
+It exists so the check can be one sandbox exclusion (`./tests/sc/parse.sh *`); the hand-written
+`perl -e 'alarm N' ... sclang` form starts with `perl` and stays sandboxed, where sclang cannot start.
+
 ## 2026-12-01 (g) — `envADSR` `t_retrig`: restrike a held note
 
 `envADSR` (SC repo `synths/envADSR.scd`) has a trigger control, `t_retrig`. Setting it to 1 on a

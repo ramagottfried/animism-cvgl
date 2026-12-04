@@ -162,7 +162,13 @@ luajit servers/tests/lua/test_tracker.lua     # lib.Tracker
 luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
+./tests/sc/parse.sh <file.scd> ...            # does it parse? no server, a few seconds
 ```
+
+**Call the two `tests/sc/` scripts bare too**, from the repo root: `./tests/sc/run.sh test_x`,
+never `./tests/sc/run.sh test_x 2>&1 | tail`. sclang cannot start inside the Bash sandbox, and its
+exclusion matches only the bare call, as with `./tests/run_cvgl_tests.sh`. Both already filter
+their output.
 
 **Use `luajit`, not `lua`, for those three.** The engine's scripting layer *is* LuaJIT, and the
 library targets it — so LuaJIT-isms are legitimate, not portability bugs. Substituting a plain
@@ -320,7 +326,9 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
 The general sclang speed-ups live where sclang does — **the SuperCollider repo's `CLAUDE.md`,
 under "Checking a file parses, without booting anything"**: the `.compile` pre-flight check,
 with what it was measured to catch and miss, and the `perl -e 'alarm N'` timeout wrapper that
-every headless probe needs. Read that first; neither is repeated here.
+every headless probe needs. Read that first; neither is repeated here. From this repo the check
+is `./tests/sc/parse.sh <file.scd> ...`: it passes the class-path config, applies the timeout, and
+checks a synth body only up to its `// ==== dev ====` line.
 
 What is specific to *this* repo's harness (`tests/sc/`, `run.sh`, `lib/harness.scd`):
 
