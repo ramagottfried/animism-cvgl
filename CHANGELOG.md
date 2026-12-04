@@ -38,6 +38,21 @@ same frame. Its `delta_centroid_x/y/dist`, `start_centroid_x/y` and `elapsed_con
 from the vanished contour; now a new contour starts at 0 and at its own centroid. This case
 became reachable only with the radius fix. Test: `test_cv_tracker_recycled_id`.
 
+## 2026-12-01 (g) — `envADSR` `t_retrig`: restrike a held note
+
+`envADSR` (SC repo `synths/envADSR.scd`) has a trigger control, `t_retrig`. Setting it to 1 on a
+HELD envelope restarts the attack from the level it is at; on a released one it does nothing.
+Setting `gate` to 1 again cannot do this, because EnvGen restarts only when the gate rises from 0;
+`t_retrig` holds the gate at 0 for one sample (EnvGen reads an audio-rate gate per sample).
+Measured in `tests/sc/test_env_retrig.scd`: from sustain 0.5 the level never dips below 0.4999
+and peaks at 0.9999, with no step over 0.005.
+
+What it is for: one voice per key instead of a new chain per press. A cue restrikes a held voice
+with `sc_lib.set(output, key, { t_retrig = 1 })` on the chain's key, which reaches every
+`envADSR` in the chain. tzara's `keyboard-dev.lua` does this for a key that is down or held by the
+pedal, and sets the new velocity on a named `scaleOffset` stage (`p.scaleOffset("vel", env, ...)`,
+set by the ID `chain` returns under that name).
+
 ## 2026-12-01 (f) — A full node-ID pool refuses new nodes
 
 Before: with all 6001 node IDs (4000-10000) taken, `getNextId` printed "FATAL" and returned an ID

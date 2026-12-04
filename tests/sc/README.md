@@ -230,6 +230,10 @@ something tries to use it again. This is what `SuperColliderManager::reset()` re
 `test_in_bus.scd` — `In.ar`'s BUS may be a UGen and follows an `/n_set`; its numChannels may not.
 That asymmetry is what the pull side is built on: the width bakes in, the bus stays a control.
 
+`test_env_retrig.scd` — `envADSR`'s `t_retrig` restarts a HELD envelope's attack from the level it
+is at: no dip, no jump, and no effect once released. It rests on EnvGen checking an audio-rate gate
+on every sample, so one sample of gate 0 is enough.
+
 `test_solo_decoder.scd` — `~soloDecoder` moves one decoder onto the main bus and MUTES the rest.
 Only the second half is easy to get wrong: repointing without muting sums two decodes into the
 same outs, which sounds like a broken decode rather than like two decoders.
