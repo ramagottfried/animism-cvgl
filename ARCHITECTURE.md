@@ -148,7 +148,23 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                        +-> [job.stats] -> the processor's pixel stats
                        |
                        +-> [onComplete] -> Callback
+                             |
+                             +-> geometry callback (GL, runs here, in any order)
+                             |
+                             +-> [NewestAnalysisGate m_tracking.offer(seq)] -> one frame at a time
+                                   |
+                                   +-> [analysisThread()] (tracking: ids, noteOn/noteOff)
+                                   +-> mapping callback (the cue's "frame" tick)
 ```
+
+Analyses finish in any order, but tracking compares a frame with its predecessor, so it must see
+frames in order and one at a time. `triggerAnalysis` stamps each analysis with a sequence number
+(submit order, since it runs under `m_submit_lock`) and offers it to `NewestAnalysisGate`
+(`include/NewestAnalysisGate.hpp`, `cvglCV::m_tracking`). The gate never runs two items at once,
+drops an item older than the last one taken, and when several are waiting runs only the newest; so
+under load a cue skips to the newest analysis rather than receiving every one. `offer` never waits:
+a pool thread that finds the tracker busy leaves its item for the thread running it and returns to
+the pool. The passthrough path (no processor) offers an empty analysis the same way.
 
 A processor's whole part in this is `takeAnalysisJob()`, which returns an `AnalysisJob`: the
 threshold image contours are found in, and a `stats` callback that fills per-contour pixel
@@ -163,7 +179,7 @@ threshold returns an empty job and must leave
 the processor's other buffers untouched, so a skipped frame costs nothing.
 
 ### b. Thread Safety Strategy
-The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads.
+The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads. A fourth stage, `NewestAnalysisGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
 
 1.  **`m_submit_lock` (The Gatekeeper, in `cvglCV::submitFrame`):**
     *   **Scope:** `processFrame()`

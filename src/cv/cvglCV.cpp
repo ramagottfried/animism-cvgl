@@ -133,6 +133,9 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
 void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
                              uint64_t generation, ICVProcessor *proc)
 {
+    // Called only from submitFrame, inside m_submit_lock, so seq order is submit order.
+    const uint64_t seq = ++m_frame_seq;
+
     if (proc) {
         // Check congestion BEFORE enqueueing analysis work
         // analyzeAsync will enqueue to m_thread_pool, so check queue size first
@@ -162,7 +165,7 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
             m_minsize,
             m_maxsize,
             m_parents_only,
-            [this, proc, generation](AnalysisData data) {
+            [this, proc, generation, seq](AnalysisData data) {
                 data.processor_generation = generation;
 
                 // 1. Fast path: Geometry for Visualization/GL
@@ -171,13 +174,13 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
                 if (m_geometry_callback) m_geometry_callback(data);
 
                 // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
-                // Re-enqueue for tracking/mapping to allow the current thread to return to the pool
-                // Use the processor's tracking logic
+                // Re-enqueue so the current thread returns to the pool; m_tracking then runs
+                // tracking and mapping one frame at a time, in submit order, skipping to the
+                // newest analysis when several are ready.
                 if (m_shutting_down) return;
-                m_thread_pool->enqueue([this, proc, d = std::move(data)]() mutable {
+                m_thread_pool->enqueue([this, proc, seq, d = std::move(data)]() mutable {
                     if (m_shutting_down) return;
-                    proc->analysisThread(d); 
-                    if (m_mapping_callback) m_mapping_callback(d);
+                    m_tracking.offer(seq, TrackingItem{proc, std::move(d)});
                 });
             }
         );
@@ -187,8 +190,15 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         emptyData.frame_time = timestamp;
         emptyData.processor_generation = generation;
         if (m_geometry_callback) m_geometry_callback(emptyData);
-        if (m_mapping_callback) m_mapping_callback(emptyData);
+        m_tracking.offer(seq, TrackingItem{nullptr, std::move(emptyData)});
     }
+}
+
+void cvglCV::runTracking(TrackingItem &item)
+{
+    if (m_shutting_down) return;
+    if (item.proc) item.proc->analysisThread(item.data);
+    if (m_mapping_callback) m_mapping_callback(std::move(item.data));
 }
 
 

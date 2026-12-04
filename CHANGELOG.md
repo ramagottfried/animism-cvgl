@@ -6,6 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-04 (b) — The "frame" tick arrives one analysis at a time, in submit order
+
+Analyses run in parallel on the CV thread pool and finish in any order, and each then ran the
+tracker and the cue's `"frame"` tick on its own pool thread. Two overlapping tracking steps both
+tracked against the same predecessor, and frames could be tracked out of order, so a cue saw
+duplicate `noteOn`s, stale `noteOff`s and ids going back in time.
+
+Now tracking and the `"frame"` tick go through `NewestAnalysisGate` (`include/NewestAnalysisGate.hpp`):
+one at a time, in submit order. When a newer analysis is ready the tracker skips to it and drops
+the older one, and an analysis that finishes after a newer one was already taken is dropped.
+Analysis itself stays parallel, and no pool thread waits for the tracker. What changes for a cue:
+under load it receives the newest analysis instead of every one (before, every analyzed frame was
+delivered, in completion order), and the `noteOn` / sustain / `noteOff` lists and contour ids are
+consistent from one delivered frame to the next. Test: `test_newest_analysis_gate`.
+
 ## 2026-12-04 — Contour tracking: the track radius works; a recycled id starts fresh
 
 Two tracker fixes in `ICVProcessor::analysisThread`, found while designing `docs/physics-plan.md`.

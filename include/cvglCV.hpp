@@ -14,6 +14,7 @@
 
 #include "cvglAnalysisData.hpp"
 #include "cvglTheadPool.hpp"
+#include "NewestAnalysisGate.hpp"
 #include "IControllable.hpp"
 
 #include "cv/CvTexSet.hpp"
@@ -134,6 +135,18 @@ protected:
   // with the new generation was always made by the new processor (the reverse only over-blanks).
   std::atomic<uint64_t> m_processor_generation{1};
   void selectProcessor(int index, ICVProcessor* proc);
+
+  // One analysis awaiting tracking and the cue's frame tick; `proc` is null in passthrough.
+  struct TrackingItem
+  {
+    ICVProcessor *proc;
+    AnalysisData data;
+  };
+  // Analyses finish in any order; this runs tracking + the mapping callback one at a time, in
+  // submit order, newest wins. Declared before m_thread_pool so it outlives the pool's threads.
+  void runTracking(TrackingItem &item);
+  NewestAnalysisGate<TrackingItem> m_tracking{[this](TrackingItem &item) { runTracking(item); }};
+  std::atomic<uint64_t> m_frame_seq{0}; // stamped in triggerAnalysis, under m_submit_lock
 
   std::unique_ptr<ThreadPool> m_thread_pool;
   std::unique_ptr<ThreadPool> m_contour_thread_pool; // Dedicated pool for per-contour work

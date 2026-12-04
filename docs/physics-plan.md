@@ -1,7 +1,8 @@
 # Physics plan: virtual objects moved by CV movement (`lib/physics.lua`)
 
-Status: **design, not built.** Stage 1 is specified below; later stages are an outline only. The
-tracker prerequisite (open item 4) landed 2026-12-04.
+Status: **design, not built.** Stage 1 is specified below; later stages have a direction (an
+energy ledger, "Later stages"), not a design. The tracker prerequisite (open item 4) landed
+2026-12-04.
 Discussion: 2026-12-04 (a SuperCollider-repo session; its reasoning is summarised here so the
 build session does not need it).
 
@@ -23,6 +24,11 @@ Three behaviours are wanted, all on one core: **inertia** (a mass follows a cont
 overshoots, settles), **impacts** (contours push masses into walls and each other: events),
 **friction** (a pushed mass sticks and slips on a surface: events from steady motion).
 Stage 1 is inertia only.
+
+**Direction (user, 2026-12-04): the module is for composing sequences of actions and reactions,
+not accurate physical models; what matters is the transformation of energy.** Stage 1 is the
+energy source. Stages 2-4 are to be redesigned around an energy ledger, in which impacts and
+friction become ways a transfer is triggered rather than the core. See "Later stages".
 
 ## Decided with the user (2026-12-04)
 
@@ -62,7 +68,7 @@ world = physics.World:new{
     spawn  = "still",                   -- "still" | "moving": a new mass's starting velocity
     coast  = 0.5,                       -- s, velocity time constant of a released mass
     rest   = { speed = 0.01, time = 0.25 }, -- frames/s, s: below that speed that long = at rest
-    mass   = 1,                         -- matters from stage 2 (collisions, pushing)
+    mass   = 1,                         -- what reads it: open item 7
     maxDt  = 0.005,                     -- s, longest integration step; longer ticks substep
     maxGap = 0.1,                       -- s, a longer gap between ticks counts as this long
     onEvent = function(m, kind, ctx) end, -- kind: "spawn" | "release" | "rest"
@@ -111,8 +117,9 @@ may be in the very next frame.
   `world.masses` right after the callback. Reader: free the voice.
 
 `world:clear(ctx)` sends `"rest"` for every mass and empties the world, so a cue can free its
-voices. (Open: is there a hook when a cue is left or reloaded? If not, voices started on
-`"spawn"` leak across a reload.)
+voices. A cue calls it from `cue.close(output)`, which `CueRunner::loadCue` runs when the cue is
+left and before a hot reload loads the new file. It is skipped only on the re-entry after an SC
+boot, whose `/sc/reset` already freed the voices (open item 5).
 
 ### Contour lifecycle
 
@@ -210,6 +217,36 @@ so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua
 3. Whether `update` sees every analysis frame. If two frames can arrive between `"frame"` calls,
    the noteOn/noteOff lists of the first are lost and a mass is never released. Check in
    `CueRunner` before relying on the lists.
+   - **Answered 2026-12-04, by reading (not measured): no tracked frame is lost on the way to the
+     cue, but the tracker can take frames out of order, or two at once.** `cvglCV::triggerAnalysis`
+     runs each frame's contour analysis on a 4-thread pool, and a finished analysis enqueues one
+     task: `analysisThread` (tracking), then the mapping callback (`CueRunner::frameDataToLua`,
+     the `"frame"` tick). So every tracked frame gives exactly one `"frame"` tick carrying its own
+     lists; a frame dropped because the queue is full is dropped before tracking, which the
+     tracker sees as a bigger step. But:
+     - analyses finish in any order, so frame N+1 can be tracked before frame N;
+     - `analysisThread` copies `m_prev_data` and `m_id_used` under `m_track_lock`, works outside
+       it and writes back, so two overlapping tracking tasks both track against the same
+       predecessor, hand out ids from the same free list, and the last to finish wins;
+     - `frameDataToLua`'s `m_luaLock` serializes the ticks but does not order them.
+     Effect on any cue reading the lists, not only physics: a contour can get two note-ons, a
+     note-off can name a contour the cue already saw end, an id can step back in time. Here, a
+     second note-on for a tied id would orphan the first mass: tied, never released, its voice
+     leaking until `world:clear`. DenseFlow's flow is not affected: it is computed in
+     `preprocess`, under `m_submit_lock`, in frame order.
+   - **Fix (decided with the user 2026-12-04): newest wins.** Tracking and the `"frame"` tick run
+     one frame at a time, in submit order; when a newer analysis is ready, the tracker jumps to it
+     and the older one is dropped, as is one that finishes after a newer was taken. Analysis stays
+     parallel. "Newer" is a sequence number taken in `triggerAnalysis` under `m_submit_lock`, not
+     `frame_time`: that is `system_clock`, which can step backward, and it is taken before the
+     submit lock, so two cameras' stamps can disagree with their submit order. A small header-only
+     `NewestAnalysisGate<T>` does it without blocking pool threads: a thread that offers a frame
+     while another is tracking leaves it and returns, and the tracking thread picks up the newest
+     waiting frame when it finishes. Pass-through frames (no processor) go through it too, so
+     every `"frame"` tick is ordered. (`SwapBuffer` was considered: it keeps the last value
+     published rather than the newest, and needs one dedicated consumer thread.)
+   - **Landed 2026-12-04** as decided: `include/NewestAnalysisGate.hpp`, `cvglCV::m_tracking`,
+     `test_newest_analysis_gate` in `cvgl_tests`. Not yet watched on a live camera or video.
 4. **The tracker's recycled-id bug: the user decided to FIX it (2026-12-04), in its own
    session, before stage 1.** A contour that appears in the frame another vanishes, and gets its
    freed id, inherits the vanished one's `delta_centroid_*`, `start_centroid_*`, `start_time` and
@@ -241,11 +278,106 @@ so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua
      radius is now in frame fractions (0.2 = a fifth of the frame). The test fails on checks 3
      and 4 (inherited 0.75 delta and start) with only the radius fixed, and passes with both.
      The note-on workaround is now unneeded.
-5. The cue-reload hook question under "Events".
+5. The cue-reload hook question under "Events". **Answered 2026-12-04:** `cue.close`, see there.
 6. tzara-spaces-falling's camera has `"flip": "x"`. Check that analysis x increases toward screen
-   right under it before trusting the pan mapping's sign.
+   right under it before trusting the pan mapping's sign. **Answered 2026-12-04, by reading:** the
+   flip is applied in the camera driver (`cvglCameraBase::applyFlip`, from the CV, DeckLink and
+   video-player drivers) before the frame goes anywhere, so analysis and display see the same
+   mirrored image, and `centroid_x` is pixel x over width: it increases toward screen right as
+   displayed (`centroid_y` is `1 - y/height`, up). tzara's one view has no flip of its own.
+   Whether screen right is the room's right is a question about the venue, not the code. A looped
+   video source takes its own `flip`, so match it to how the video was recorded.
+7. **What reads `mass`** (raised 2026-12-04 by the energy direction). As specified, nothing in
+   stage 1 does: the tie's acceleration is independent of it by design. Under the direction its
+   reader is a mass's kinetic energy, `0.5 * mass * speed^2` (item 8). A world-wide constant is
+   then only a gain on every mass's energy, which a mapping could apply as well; `mass` means
+   something only once masses differ, or once energy passes between them.
+   - (a) Keep the world-wide `mass = 1`: a gain on energy.
+   - (b) Each mass its own `mass`, from its contour: config `mass` is a number or a function
+     `(analysis, i) -> number`, e.g. `analysis:contour_area(i)` (a fraction of the frame's pixels),
+     so a large moving region carries more energy than a small one at the same speed. Sub-question:
+     fixed at spawn (the note-on frame's area, which for a DenseFlow contour may be its smallest),
+     or followed while tied and frozen at release (energy then moves with area flicker).
+   - (c) Drop `mass` from stage 1 (energy per unit mass); add it with the first transfer between
+     masses.
+   Proposed: (b), default 1. Undecided.
+8. **What `"release"` and `"rest"` carry** (same day). Proposed: no event payload; a mass gets an
+   `energy` field, `0.5 * mass * speed^2`, updated every tick like `speed`. `onEvent` passes the
+   mass as it is at that moment, so on `"release"` `m.energy` is the amount a later stage would
+   pass on, and as a field it also serves a reader that arrives late (a level mapping). `"rest"`
+   has nothing to carry: below `rest.speed` the energy is near 0 by definition. In ledger terms,
+   coasting is a motion -> loss transfer whose amount (energy at release) and rate (`1/coast`)
+   are both known at `"release"`. Unit: `mass` x (frame fractions per second)^2, so item 9e's
+   aspect skew applies to it as to `speed`.
+   - Alternative: an amount in the call, `onEvent(m, kind, ctx, amount)`, the ledger's
+     per-transfer shape. Not proposed for stage 1, where the field says the same.
+   - **Name clash:** the ledger's `release` is a transfer, tension -> motion; stage 1's
+     `"release"` is the contour letting go, at which the tie's stored energy
+     (`0.5 * mass * (2*pi*freq)^2 * stretch^2`) simply vanishes. Either rename stage 1's event
+     (e.g. `"untie"`), or make it the ledger's release: that energy becomes motion at that moment,
+     speeding the mass toward where its anchor was. Undecided, as is the `energy` field.
+9. **Raised 2026-12-04 from a re-read of the code; unanswered** (proposals, not decisions):
+   - a. **Frame interval.** A `"frame"` tick's `cueTime` is delivery time (after analysis, so it
+     jitters with load), and newest-wins can drop a frame, so one centroid delta can span two
+     camera frames. Proposed: expose `analysis:frame_time()` (capture time); centroid velocity
+     divides by the time between the two tracked frames, flow by the camera's frame period (flow
+     always spans one submitted frame, `ProcessorDenseFlow::preprocess`). Alternative: smooth the
+     delivery intervals in Lua, which cannot see a drop, so a velocity reads double after one.
+   - b. **`"lerp"` glides from the anchor's current position**, not from the previous centroid:
+     otherwise a frame that arrives before the glide ends snaps the anchor back, the per-frame kick
+     the mode exists to remove.
+   - c. **A processor switch leaves masses tied forever.** The new processor's tracker starts
+     empty, so the old contours get no note-off, and it hands out their ids again.
+     `processor_generation` is on every analysis but not exposed. Proposed: expose
+     `analysis:generation()`; the world releases every tied mass when it changes. Alternatives: a
+     note-on for an already-tied id releases the old mass (misses ids never reused); leave it to
+     `world:clear` on a cue change.
+   - d. **`world:clear` sends `"rest"` for masses not at rest**, so a reader acting on coming to
+     rest fires for every mass at a cue change. Proposed: a separate kind, `"clear"`.
+   - e. **Aspect skew.** x is a fraction of the width and y of the height, so at 16:9 horizontal
+     motion counts 0.56 of vertical in `speed`, `rest.speed` and `energy`. The stage-1 spring is
+     unaffected (axes independent, same tuning). Proposed: keep 0-1 (decided item 5) and settle it
+     with stage 2's distances. Alternative: x in frame heights (0 to the aspect ratio) now.
+   - f. **Mass count.** Every contour gets a mass and a voice, living at least `coast` + `rest.time`
+     past release; DenseFlow flicker is unmeasured. Proposed: no cap in stage 1, the example cue
+     plots the count. Alternative: `maxMasses`, spawns refused past it, which lets flicker take the
+     slots from a steady contour.
 
-## Later stages (outline, not designed)
+## Later stages
+
+### Direction (user, 2026-12-04): an energy ledger. To settle with the user; not designed.
+
+The module is for composing sequences of actions and reactions, not accurate physical models. The
+important part is the transformation of energy.
+
+- **Stage 1 is the energy SOURCE:** CV movement becomes kinetic energy in a mass. It stays as
+  designed above; open items 7 and 8 are what the direction asks of it (a real reader for `mass`,
+  and a unit later stages can pass on).
+- **Stages 2-4 are redesigned around an energy LEDGER rather than mechanics.** Objects hold
+  **stores**: motion, tension, vibration (the audible one), loss. Events are **transfers** between
+  stores:
+  - impact: instant;
+  - release: tension -> motion;
+  - friction: sustained, at the drive's rate;
+  - split: one -> many (splash, shatter);
+  - coupling: vibration -> vibration;
+  - damping: vibration -> loss.
+
+  Each transfer emits an event with an **amount** (-> level, brightness) and a **rate** (->
+  envelope shape). Collisions and stick-slip become ways a transfer is **triggered**, not the
+  core of the module.
+- **Conservation is a compositional tool, not a law.** The handles are split ratios, loss per step
+  and delays between steps; CV movement injects energy.
+- **Worked example, a rock into a stream:** release -> motion -> impact (surface), which splits
+  into slap + splash (many small bubbles) + cavity (one big bubble); then drag loss; then impact
+  (bed rock) -> muffled click + ring -> rest.
+- **Suggested first stage-2 transfers:** impact and split.
+
+### The earlier outline (mechanics first)
+
+Written before the direction above, which would replace it as the core of stages 2-4. If the
+direction is settled, its contact, wall, restitution and stick-slip mechanisms become triggers for
+transfers, and stage 4 becomes the amount/rate mapping.
 
 - **Stage 2, pushed + impacts:** free masses in the frame; a contour overlapping a mass (ellipse
   from `center_x/y`, `rotrect_major/minor`, `angle`) drags it toward the contour's flow velocity.

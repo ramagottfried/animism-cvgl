@@ -22,6 +22,7 @@ using json = nlohmann::json;
 #include "CueRunner.h"
 #include "IsfOperation.hpp"
 #include "MapOSC.hpp"
+#include "NewestAnalysisGate.hpp"
 #include "OscRouting.hpp"
 #include "PlotStore.hpp"
 #include "Recording.hpp"
@@ -7651,6 +7652,152 @@ static bool test_gl_chain()
   return ok;
 }
 
+// NewestAnalysisGate: one at a time, newest wins, a late (older) offer is dropped.
+static bool test_newest_analysis_gate()
+{
+  std::cout << "\n--- Testing NewestAnalysisGate ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto str = [](const std::vector<int> &v)
+  {
+    std::string s = "{";
+    for (size_t i = 0; i < v.size(); ++i)
+      s += (i ? "," : "") + std::to_string(v[i]);
+    return s + "}";
+  };
+
+  {
+    std::vector<int> ran;
+    NewestAnalysisGate<int> r([&](int &x) { ran.push_back(x); });
+    r.offer(1, 1);
+    r.offer(2, 2);
+    r.offer(3, 3);
+    report("in order, no overlap", ran == std::vector<int>{1, 2, 3}, str(ran));
+  }
+  {
+    std::vector<int> ran;
+    NewestAnalysisGate<int> r([&](int &x) { ran.push_back(x); });
+    r.offer(5, 5);
+    r.offer(4, 4);
+    report("late offer dropped", ran == std::vector<int>{5}, str(ran));
+  }
+  {
+    std::vector<int> ran;
+    NewestAnalysisGate<int> *rp = nullptr;
+    NewestAnalysisGate<int> r(
+        [&](int &x)
+        {
+          ran.push_back(x);
+          if (x == 1)
+          {
+            rp->offer(2, 2);
+            rp->offer(3, 3);
+          }
+        });
+    rp = &r;
+    r.offer(1, 1);
+    report("newest wins while running", ran == std::vector<int>{1, 3}, str(ran));
+  }
+  {
+    std::vector<int> ran;
+    NewestAnalysisGate<int> *rp = nullptr;
+    NewestAnalysisGate<int> r(
+        [&](int &x)
+        {
+          ran.push_back(x);
+          if (x == 5)
+          {
+            rp->offer(7, 7);
+            rp->offer(6, 6);
+          }
+        });
+    rp = &r;
+    r.offer(5, 5);
+    report("older while running dropped", ran == std::vector<int>{5, 7}, str(ran));
+
+    std::vector<int> ran2;
+    NewestAnalysisGate<int> *rp2 = nullptr;
+    NewestAnalysisGate<int> r2(
+        [&](int &x)
+        {
+          ran2.push_back(x);
+          if (x == 5)
+            rp2->offer(4, 4);
+        });
+    rp2 = &r2;
+    r2.offer(5, 5);
+    report("stale offer while running dropped", ran2 == std::vector<int>{5}, str(ran2));
+  }
+  {
+    std::vector<int> ran;
+    NewestAnalysisGate<int> r(
+        [&](int &x)
+        {
+          ran.push_back(x);
+          if (x == 1)
+            throw std::runtime_error("boom");
+        });
+    bool threw = false;
+    try
+    {
+      r.offer(1, 1);
+    }
+    catch (const std::runtime_error &)
+    {
+      threw = true;
+    }
+    r.offer(2, 2);
+    report("exception propagates, gate not stuck", threw && ran == std::vector<int>{1, 2},
+           std::string(threw ? "threw " : "no throw ") + str(ran));
+  }
+  {
+    const int total = 2000;
+    std::atomic<int> counter{0}, in_flight{0}, overlaps{0};
+    std::vector<int> seen;
+    NewestAnalysisGate<int> r(
+        [&](int &x)
+        {
+          if (in_flight.exchange(1) != 0)
+            overlaps++;
+          std::this_thread::sleep_for(std::chrono::microseconds(20));
+          seen.push_back(x); // only touched inside work, which never overlaps
+          in_flight.store(0);
+        });
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t)
+      threads.emplace_back(
+          [&, t]()
+          {
+            std::mt19937 rng(t);
+            while (true)
+            {
+              int seq = counter.fetch_add(1) + 1;
+              if (seq > total)
+                break;
+              if (rng() % 4 == 0)
+                std::this_thread::yield();
+              r.offer(seq, seq);
+            }
+          });
+    for (auto &th : threads)
+      th.join();
+    bool increasing = true;
+    for (size_t i = 1; i < seen.size(); ++i)
+      if (seen[i] <= seen[i - 1])
+        increasing = false;
+    report("threads: no overlap", overlaps == 0, std::to_string(overlaps.load()) + " overlaps");
+    report("threads: strictly increasing", increasing, std::to_string(seen.size()) + " ran");
+    report("threads: newest never lost", !seen.empty() && seen.back() == total,
+           "last " + std::to_string(seen.empty() ? 0 : seen.back()));
+  }
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -7704,6 +7851,7 @@ int main()
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
+  all_tests_passed &= test_newest_analysis_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();
