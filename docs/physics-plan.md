@@ -11,7 +11,7 @@ build session does not need it).
 Sound that moves with the objects on screen. Movement analysed by DenseFlow acts on virtual
 objects (masses), whose motion drives sound in two ways: **continuously** (a mass's position
 drives a pan body's `pos`, its speed drives a level, and so on) and through **events** (a mass
-appears, is released, comes to rest; later stages add hits and slips). The physics runs at
+appears, is untied, comes to rest; later stages add hits and slips). The physics runs at
 control rate in Lua; anything with a millisecond shape (an impact) is an envelope in SC whose
 settings come from the physics at that moment.
 
@@ -38,11 +38,15 @@ friction become ways a transfer is triggered rather than the core. See "Later st
    **settable**, and so is whether a new mass starts with it.
 3. **Stage 1 coupling is "tied":** each contour gets a mass on a spring to the contour's
    centroid. ("Pushed", where flow drags masses it passes over, is stage 2.)
-4. **When a tied mass's contour vanishes, the mass is released** and coasts to rest. It is
+4. **When a tied mass's contour vanishes, the mass is released** (`world:untie`, event `"untie"`)
+   and coasts to rest. It is
    never re-tied to another contour.
 5. **Physics runs in the analysis frame's coordinates:** 0-1, y UP, as `centroid_x/y` and
    DenseFlow's flow layers are. Conversion to degrees happens only where a position drives a
    pan body, in the cue, not in the module.
+   **Revised (user, 2026-12-04, open item 9e): one unit on both axes, the frame WIDTH.** x stays
+   0-1 across the width; y, still up, is the height fraction times height/width (0 to 0.5625 at
+   16:9). The cue converts on the way in; the module is unit-agnostic.
 6. **Module name: `lua-lib/lib/physics.lua`** (`require("lib.physics")`).
 7. **Repeatable input comes from looping a video** in the app, so no recorder is built.
 8. **The proposed starting values are accepted as a starting point:** `tie = { freq = 2,
@@ -50,10 +54,19 @@ friction become ways a transfer is triggered rather than the core. See "Later st
 9. **The example cue lives in the user's current project, `~/Documents/tzara-spaces-falling`**
    (`cues/`, already `clock_rate: 1000`).
 
-## Stage 1 design: PROPOSED, confirm before building
+## Stage 1 design: SETTLED 2026-12-04; the example cue is deferred
 
-Everything in this section came from the assistant, grounded in the code cited, and has not
-been agreed item by item. The build session confirms it with the user first.
+Walked through with the user item by item on 2026-12-04, then audited before building (every
+field, event, trigger and function); the audit's fixes, agreed the same day, are folded in and
+marked "(audit)". The first build is the epoch fix (open item 9c), the three analysis getters
+(9a, 9e) and `lib.physics` with its tests. The example cue below is a sketch for a later
+session, not part of that build (open items 1, 2 and 10 go with it).
+
+**Structure DECIDED (user, 2026-12-04): `lib.physics` is the core only, and the CV -> physics
+mapping lives in the cue.** The module never reads `analysis`; which contours become masses, what
+a mass weighs, where it is pulled and when it lets go are the cue's. Contours are the typical
+driver but not hard-wired: a cue can as well make a mass per MIDI note or tie one to the mouse.
+No helper wrapper for the contour mapping for now (see "Decided against").
 
 ### API
 
@@ -64,158 +77,319 @@ local physics = require("lib.physics")
 world = physics.World:new{
     tie    = { freq = 2, damp = 0.5 },  -- Hz, damping ratio (1 = critical, < 1 overshoots)
     anchor = "lerp",                    -- "hold" | "lerp" | "extrapolate" (below)
-    velocity = "centroid",              -- "flow" | "centroid" | "none": a contour's velocity
-    spawn  = "still",                   -- "still" | "moving": a new mass's starting velocity
-    coast  = 0.5,                       -- s, velocity time constant of a released mass
-    rest   = { speed = 0.01, time = 0.25 }, -- frames/s, s: below that speed that long = at rest
-    mass   = 1,                         -- what reads it: open item 7
+    coast  = 0.5,                       -- s, velocity time constant of an untied mass
+    rest   = { speed = 0.01, time = 0.25 }, -- frame widths/s, s: that slow that long = at rest
     maxDt  = 0.005,                     -- s, longest integration step; longer ticks substep
     maxGap = 0.1,                       -- s, a longer gap between ticks counts as this long
-    onEvent = function(m, kind, ctx) end, -- kind: "spawn" | "release" | "rest"
+    onEvent = function(m, kind, ctx) end, -- kind: "add" | "untie" | "rest" | "remove"
 }
 
+local m = world:add({ x = 0.5, y = 0.5, vx = 0, vy = 0, mass = 1 }, output) -- "add"
+world:follow(m, x, y, t, vx, vy)   -- tie m to a target stamped t, or move its target (below)
+world:untie(m, output)             -- "untie": stops following, coasts to rest
+
 -- in update:
-if source == "frame" then world:frame(analysis, cueTime, output) end
 if source == "timer" then world:tick(cueTime, output) end
 
-for _, m in ipairs(world.masses) do ... end
+-- in close:
+world:clear(output)
+
+-- world.masses: the live masses, an array in add order; #world.masses is the count (9f)
 ```
 
-`world:frame` only takes in a new analysis and updates anchors and the tied/released state. All
-motion happens in `world:tick`, from the timer (the user runs it at 1 kHz). With the timer off,
-nothing moves; the build should warn once if `frame` is called repeatedly with no `tick`.
+All motion happens in `world:tick`, from the timer (the user runs it at 1 kHz). With the timer off
+nothing moves; `world:follow` warns once if it is called repeatedly with no `tick` in between.
 
-Every config value is read on each tick, not copied into masses at spawn, so changing
-`world.tie.freq` live retunes every mass at once.
+Edges (audit):
+
+- **The first `tick` only sets the clock**; it integrates nothing. A glide or extrapolation
+  started by a `follow` before it begins at that first tick.
+- **`add`'s spec:** `x`, `y` required (an error naming the missing one); `vx`, `vy` default 0,
+  `mass` 1. `add` sets `speed`, `energy` and `stretch` (0) before firing `"add"`, whose handler
+  reads them (the voice's starting level).
+- **A mass added and never followed is untied**: if it stays below `rest.speed` it reaches
+  `"rest"` and is removed after `rest.time`, like any untied mass.
+- **Calls on a removed mass are an error** naming `m.id`: `follow` or `untie` on a mass the world
+  has dropped (by rest or `clear`) is a cue bug, and silently re-tying it would leave a mass that
+  is never stepped.
+- **Not re-entrant:** `tick` and `clear` called from inside `onEvent` raise an error. `add`,
+  `follow` and `untie` from a handler are allowed. `tick` walks `world.masses` from the end and
+  removes in place, so a mass added from a callback is first stepped on the next tick.
+
+`world:follow(m, x, y, t, vx, vy)` (signature DECIDED, user, 2026-12-04): the first call ties a
+free mass, later ones move its target. `t` is the target's timestamp, in any clock, since only
+differences are used: the example cue passes `analysis:frame_time()`, a mouse-driven mass could
+pass `cueTime`. The world keeps each mass's previous target and stamp, so the frame clock lives in
+one place, per mass, right even when different masses follow different sources:
+
+- `"lerp"` glides over `t` minus the previous `t`; a difference <= 0 places the anchor on the
+  target, one over `maxGap` glides over `maxGap`.
+- `vx, vy` (per second) is the target's own velocity. When nil, it is the change in target over the
+  change in `t`, which IS the centroid velocity, so a cue passes it only for a measured one
+  (DenseFlow's flow, divided by `frame_interval()`).
+- A mass's first `follow` places the anchor on the target with no glide and velocity 0, so a mass
+  on a recycled contour id inherits nothing. A `follow` after an `untie` is a first `follow` again:
+  the previous target and stamp are forgotten (audit).
+- The derived velocity divides by the actual difference in `t`, not one clamped to `maxGap`; a
+  difference <= 0 gives velocity 0 (audit).
+
+Rejected: `follow(m, x, y, gap, vx, vy)`, each cue measuring the gap and the centroid velocity.
+The module allows following again after an untie; the example cue never does (decided item 4).
+`world:untie(m)` on a mass that is not tied returns false and does nothing. (`attach` was
+also considered as the name; `follow` reads better for a call repeated every frame.)
+
+Every config value is read on each tick, not copied into masses, so changing `world.tie.freq` live
+retunes every mass at once. A mass's own `m.tie` / `m.coast`, when the cue sets them, win over
+the world's (open item 7, decided).
 
 ### Mass fields: each with its reader
 
 | field | meaning | reader (stage 1 example cue) |
 |---|---|---|
-| `id` | the mass's own id, from a counter, never reused | voice key, `plot(..., m.id)` |
-| `contourId` | `analysis:id(i)` of the contour it is tied to; nil once released, since the id may already belong to a new contour | lining up with the analysis plots (`plot()` doc) |
-| `x`, `y` | position, frame coordinates | pan `pos` (via the cue's mapping), drawing |
-| `vx`, `vy` | velocity, frame fractions per second | direction-dependent mappings |
-| `speed` | `sqrt(vx^2 + vy^2)` | level / brightness mapping |
-| `stretch` | distance from the mass to its anchor; 0 once released | "tension" mapping: how far the sound lags the movement |
-| `tied` | true until release: a state, not an event, so a reader arriving late still knows | mapping that changes on release |
+| `id` | the mass's own id, from a counter per world, never reused | voice key, `plot(..., m.id)` |
+| `x`, `y` | position, in frame widths (9e): x 0-1, y 0 to height/width, up | pan `pos` (via the cue's mapping), drawing |
+| `vx`, `vy` | velocity, frame widths per second | direction-dependent mappings |
+| `speed` | `sqrt(vx^2 + vy^2)` | brightness / direction-free mappings |
+| `energy` | `0.5 * mass * speed^2`, updated every tick with `speed`; mass x (frame widths/s)^2 | level mapping (a big contour is louder than a small one at the same speed); the amount a later stage passes on |
+| `stretch` | distance from the mass to its anchor; 0 when not tied | "tension" mapping: how far the sound lags the movement |
+| `ax`, `ay` | the anchor, while tied; nil when not (audit) | plotting the anchor beside mass and centroid (latency, 9b) |
+| `tied` | true while following: a state, not an event, so a reader arriving late still knows | mapping that changes on untie |
+| `mass` | set by `add`; a plain field the cue may rewrite | energy (open items 7, 8) |
+| `tie`, `coast` | optional, set by the cue: this mass's own `{ freq, damp }` and coast; nil = the world's | the integrator (a cue coupling response to size) |
 
-`id` is separate from `contourId` because **contour ids are recycled**: the tracker
-(`ICVProcessor.cpp`, the matching loop around line 580) takes the lowest free id from a pool of
-`m_maxIDs`, and frees an id on note-off before assigning new ones in the same frame. A released
-mass coasting under contour id 3 would otherwise collide with the next contour to get id 3, which
-may be in the very next frame.
+Masses are plain tables. The cue may keep its own fields on one (the example cue's `contourId`);
+the module never reads or writes a field it does not own. The module's private state (previous
+target and stamp, glide, rest timer, membership) lives on the mass as `_`-prefixed fields,
+documented in the module as its own; a cue does not name fields with a leading `_` (audit).
 
 ### Events
 
-`onEvent(m, kind, ctx)`, with `ctx` whatever `frame`/`tick` was given (the output bundle):
+`onEvent(m, kind, ctx)`, with `ctx` the output bundle of the call that fired it: `tick` and
+`clear` take one, and so do `add` and `untie`, because they are called from a frame tick and the
+latest timer tick's bundle has already been sent by then (anything written to it would be lost):
 
-- `"spawn"`: a contour appeared; the mass exists, tied, at the contour's centroid. Reader: start a
-  voice.
-- `"release"`: its contour vanished. Reader: change the mapping, start a release.
-- `"rest"`: a released mass stayed below `rest.speed` for `rest.time`. It is removed from
-  `world.masses` right after the callback. Reader: free the voice.
+Two kinds are the mass's lifecycle, each fired exactly once for every mass; the other two are
+physical, fired only when the thing happens (DECIDED, open item 9d):
 
-`world:clear(ctx)` sends `"rest"` for every mass and empties the world, so a cue can free its
-voices. A cue calls it from `cue.close(output)`, which `CueRunner::loadCue` runs when the cue is
-left and before a hot reload loads the new file. It is skipped only on the re-entry after an SC
-boot, whose `/sc/reset` already freed the voices (open item 5).
+- `"add"`: the mass exists. Reader: start a voice.
+- `"untie"`: it stopped following. Fires after the change: `tied` is false and `stretch` 0, and
+  the tie's stored energy is gone (item 8). Reader: change the mapping, start the voice's release.
+- `"rest"`: a mass not tied stayed below `rest.speed` for `rest.time`; `"remove"` follows at once.
+  Reader: anything reacting to settling (the stage-1 example cue has none).
+- `"remove"`: the mass leaves `world.masses` right after the callback, whatever the cause.
+  Reader: free the voice.
 
-### Contour lifecycle
-
-Use the tracker's own lists, **not** a comparison of id sets between frames: because an id freed
-by a vanishing contour can be handed to a new one in the same frame, comparing ids would see one
-continuous contour where there are two.
-
-- `analysis:noteOn_idx()`: spawn a mass per index, tied, at the centroid. Velocity 0 with
-  `spawn = "still"`; the contour's velocity (below) with `"moving"`.
-- `analysis:sustain_idx()`: update that mass's anchor target.
-- `analysis:noteOff_prev_idx()` + `analysis:prev_id()`: release the mass tied to that contour id.
-
-The module keeps a `contourId -> mass` map for tied masses only; a release removes the entry.
-
-### A contour's velocity
-
-Used by `spawn = "moving"` and by the `"extrapolate"` anchor. Both sources are per frame in the
-analysis, converted to per second with the measured frame interval.
-
-- `"flow"`: DenseFlow's `flow_x`/`flow_y` layers (`layer_stat_mean(layer, i)`), the mean motion
-  of the contour's moving pixels (`ProcessorDenseFlow.hpp`). Available on a contour's first frame,
-  so a `"moving"` spawn really starts moving.
-- `"centroid"`: `delta_centroid_x/y`, which any processor provides. **Treated as 0 on a contour's
-  note-on frame**, so a `"moving"` spawn starts still with this source. The tracker sets it to 0
-  for a new contour, except in the recycled-id case: a new contour given an id freed in the same
-  frame gets the jump from the vanished contour to itself (`ICVProcessor.cpp`, the "Delta /
-  Tracking Stats" loop looks the id up in the previous frame, and finds the vanished contour). The
-  module must not trust it there. See open item 4.
-- `"none"`: no velocity. `spawn = "moving"` spawns still; `"extrapolate"` throws.
+`world:clear(ctx)` sends `"remove"` alone for every mass (no `"untie"`, no `"rest"`: neither
+happened) and empties the world, so a cue frees its voices with the same handler. A cue calls it from
+`cue.close(output)`, which `CueRunner::loadCue` runs when the cue is left and before a hot reload
+loads the new file. It is skipped only on the re-entry after an SC boot, whose `/sc/reset` already
+freed the voices (open item 5).
 
 ### The anchor between frames
 
-Frames arrive at ~60 fps; ticks at 1 kHz. A spring tied to a centroid that jumps once per frame
-gets kicked every frame and the motion picks up a buzz at the frame rate. So the anchor is
-reconstructed between frames, with three modes to compare by eye and ear:
+A target moves once per frame (25-60 fps; the user usually runs 25, for a cinema look); ticks run
+at 1 kHz. A spring tied to a target that jumps once per frame gets kicked every frame and the
+motion picks up a buzz at the frame rate. So the anchor is reconstructed between `follow` calls,
+with three modes to compare by eye and ear:
 
-- `"hold"`: the latest centroid, as is. The baseline that shows the buzz.
-- `"lerp"`: glides from the previous centroid to the latest over one frame interval (measured
-  from the last two frame times). Smooth, one frame late. **Proposed default.**
-- `"extrapolate"`: the latest centroid plus the contour's velocity (per `velocity`) times the time
-  since that frame, capped at 1.5 frame intervals so a stalled camera does not fling the anchor.
-  No latency; overshoots when the movement turns. With `"flow"` it uses measured pixel motion,
-  which does not jump when a contour changes shape the way centroid differences do.
+- `"hold"`: the latest target, as is. The baseline that shows the buzz.
+- `"lerp"`: glides from where the anchor IS to the latest target over the time between this
+  `follow`'s `t` and the previous one's (DECIDED, open item 9b). Smooth, about one frame late.
+  **Proposed default.**
+- `"extrapolate"`: the latest target plus its velocity times the time since that `follow`, capped
+  at 1.5 times that same gap, so a stalled camera does not fling the anchor. No latency; overshoots when the movement
+  turns. With flow velocity it uses measured pixel motion, which does not jump when a contour
+  changes shape the way centroid differences do.
 
-Find the flow layers by `layer_name`, not by index (1/2 is DenseFlow's numbering; other processors
-differ), and throw, naming the missing layers, if `velocity = "flow"` and they are absent.
+The anchor's velocity, for the damper term: the glide's while gliding and 0 after (`"lerp"`),
+`vx, vy` until the cap and 0 after (`"extrapolate"`), 0 (`"hold"`). A glide or extrapolation starts
+at the world's latest tick time (within 1 ms of the `follow` call at 1 kHz).
 
 ### Integration
 
 - `dt = t - lastTick`; skip if <= 0; clamp to `maxGap`; split into steps of at most `maxDt`.
 - Semi-implicit Euler: `v += a*dt; x += v*dt`.
-- Tied: spring/damper toward the anchor from `tie.freq`/`tie.damp`:
+- Tied: spring/damper toward the anchor from `freq`/`damp` of `m.tie or world.tie`:
   `w = 2*pi*freq; a = -w^2 * (x - anchor) - 2*damp*w * (v - anchorVel)`, independent of `mass`, so
-  tuning means "how fast" and "how bouncy". Stable while `w * dt < 2`: at `maxDt` 5 ms that is
-  freq < 63 Hz, far above anything gestural.
-- Released: `v *= exp(-dt / coast)`.
+  tuning means "how fast" and "how bouncy" (open item 7: mass is energy only). Stable while
+  `w * dt < 2`: at `maxDt` 5 ms that is freq < 63 Hz, far above anything gestural.
+- Not tied: `v *= exp(-dt / (m.coast or world.coast))`. Untying changes no velocity: the tie's
+  stored energy is not passed on (item 8).
+- After each step: `speed`, `stretch`, `energy` and `ax`, `ay` from the new state (`add` sets
+  the first values, audit).
 - No table allocation in `tick`: plain number fields, no `lib.vector` (it allocates a table per
   operation, at 1000 ticks a second per mass).
 
-### Example cue (stage 1)
+### Example cue (stage 1): the CV -> physics mapping
 
-`~/Documents/tzara-spaces-falling/cues/physics-cue.lua` (name to confirm). It:
+`~/Documents/tzara-spaces-falling/cues/physics-cue.lua` (name to confirm). The setup, as a sketch
+(the sound is open item 2, the rate the continuous mapping sends at open item 10):
 
-- creates the world in `init`; `frame` on `"frame"`, `tick` on `"timer"`;
+```lua
+local physics = require("lib.physics")
+
+local cue = {}
+local world, byContour
+
+local USE_FLOW  = true   -- DenseFlow's measured motion; false: follow derives it from centroids
+local MASS_AREA = 0.05   -- contour area (fraction of the frame) that weighs 1
+local ADD_THRESH = 0.002 -- contour area (fraction of the frame) below which no mass is added
+local MAX_MASSES = 16    -- 9f: the cap lives here, not in the module
+local function addGate(analysis, i)
+  return analysis:contour_area(i) > ADD_THRESH and #world.masses < MAX_MASSES
+end
+
+local function layerIndex(analysis, name) -- layers are 1-based, like contours
+  for l = 1, analysis:num_layers() do
+    if analysis:layer_name(l) == name then return l end
+  end
+end
+
+function cue.init(output)
+  byContour = {}
+  world = physics.World:new{
+    tie = { freq = 2, damp = 0.5 }, anchor = "lerp", coast = 0.5,
+    onEvent = function(m, kind, ctx)
+      if kind == "add" then          -- start m's voice, keyed by m.id
+      elseif kind == "untie" then    -- change its mapping
+      elseif kind == "remove" then   -- free its voice
+      end
+    end,
+  }
+end
+
+function cue.update(event, analysis, output, state, cueTime, pieceTime, source)
+  if source == "timer" then
+    world:tick(cueTime, output)
+    -- continuous mapping per mass (pan pos from m.x, level from m.energy), at the rate of item 10
+    return
+  end
+  if source ~= "frame" then return end
+
+  local t = analysis:frame_time()
+
+  -- 1. note-offs FIRST
+  local prev = analysis:prev_id()
+  for _, k in ipairs(analysis:noteOff_prev_idx()) do
+    local m = byContour[prev[k]]
+    if m then
+      world:untie(m, output)
+      byContour[prev[k]] = nil
+    end
+  end
+
+  local flowX, flowY, fi
+  if USE_FLOW then
+    flowX, flowY = layerIndex(analysis, "flow_x"), layerIndex(analysis, "flow_y")
+    if not (flowX and flowY) then
+      error("physics-cue: USE_FLOW needs the flow_x/flow_y layers (DenseFlow)")
+    end
+    fi = analysis:frame_interval()
+  end
+
+  local ya = 1 / analysis:aspect()   -- 9e: y from height fractions to frame widths
+
+  -- 2. a contour with no mass gets one; 3. every contour with a mass follows it
+  for i = 1, analysis:num_contours() do
+    local cid, cx, cy = analysis:id(i), analysis:centroid_x(i), analysis:centroid_y(i) * ya
+    local m = byContour[cid]
+    if not m and addGate(analysis, i) then
+      m = world:add({ x = cx, y = cy, mass = analysis:contour_area(i) / MASS_AREA }, output)
+      m.contourId = cid
+      byContour[cid] = m
+    end
+    if m then
+      local vx, vy
+      if USE_FLOW and fi > 0 then
+        vx = analysis:layer_stat_mean(flowX, i) / fi
+        vy = analysis:layer_stat_mean(flowY, i) / fi * ya
+      end
+      world:follow(m, cx, cy, t, vx, vy)
+    end
+  end
+  -- drawing and plots here: frame ticks only
+end
+
+function cue.close(output)
+  world:clear(output)
+end
+
+return cue
+```
+
+The mapping's rules:
+
+- **Note-offs FIRST.** An id freed by a vanishing contour can be handed to a new contour in the
+  same frame: handled after the new contour, the untie would hit the new mass and the old one
+  would be orphaned.
+- **A contour with no mass gets one**, if `addGate` agrees. This covers a note-on and a contour
+  already present when the cue starts or reloads alike, so the cue never reads `noteOn_idx`. A
+  contour refused now can get one later, when it grows or room frees. A mass starts still; a cue wanting
+  it to start moving passes `vx, vy` to `add`.
+- **Use the tracker's note-off list, not a comparison of id sets between frames:** an id freed and
+  handed out again in one frame would look like one continuous contour. A mass keeps its own `id`
+  (never reused) separate from `contourId` for the same reason: the tracker (`ICVProcessor.cpp`,
+  the matching loop) takes the lowest free id from a pool of `m_maxIDs`, so an untied mass
+  coasting under contour id 3 would collide with the next contour to get id 3.
+- **Units (9e).** `centroid_y` and `flow_y` are fractions of the height; the cue scales both by
+  `1 / analysis:aspect()` so a mass moves in frame widths on both axes. Drawing scales back.
+- **Velocity.** With `USE_FLOW`, DenseFlow's `flow_x`/`flow_y` means (frame fractions per frame,
+  y up) over `frame_interval()` (9a: flow spans the gap since the previous SUBMITTED frame);
+  available on a contour's first frame. The layers are found by `layer_name`, and their absence
+  throws rather than quietly switching source. Without it, `follow` derives the centroid velocity.
+- **What a mass weighs:** `contour_area / MASS_AREA` here, the cue's choice (open item 7); a cue
+  wanting heavy contours to lag sets `m.tie` as well.
+
+It also:
+
 - draws each mass, and its contour's centroid, over the video (`/gl/lua_shape` at
-  `cameraToScreen(x, y)`): the main way to judge whether a mass moves with its object;
+  `cameraToScreen(m.x, m.y * analysis:aspect())`): the main way to judge whether a mass moves with its object;
 - plots on frame ticks only, not on every timer tick (the plot store's cost at 1000 points a
-  second per line is unmeasured): `plot("x", m.x, m.id)`, `plot("stretch", m.stretch, m.id)`;
-- sound: on `"spawn"` starts a voice (source chosen by the user) into a pan body, sets its `pos`
-  from `x` (`az = (x - 0.5) * 2 * halfWidth`, Spat convention: screen right = positive), frees it
-  on `"rest"`. The SC side follows `lib.sc`'s existing spawn/set calls; nothing new there.
+  second per line is unmeasured): `plot("x", m.x, m.id)`, `plot("stretch", m.stretch, m.id)`, the
+  anchor and centroid beside the mass (latency, 9b), and the mass count (9f);
+- sound: on `"add"` starts a voice (source chosen by the user) into a pan body, sets its `pos`
+  from `x` (`az = (x - 0.5) * 2 * halfWidth`, Spat convention: screen right = positive), sets its
+  level from `energy`, frees it on `"remove"`. The SC side follows `lib.sc`'s existing spawn/set calls; nothing new there.
+
+The mapping is not covered by the luajit suite (the cue lives outside the repo); it is checked
+live on the looped video, the note-off order first.
 
 ### Tests
 
-`servers/tests/lua/test_physics.lua`, run with `luajit` like the other standalone suites, with
-a stub `analysis` exposing the accessors used. Cases: a step in the anchor settles with the
-overshoot `damp` predicts; the same contour id released and reused in one frame gives a release
-and a spawn of two different masses; a released mass reaches `"rest"` and leaves `world.masses`;
-`maxGap` and substepping (one 50 ms tick equals fifty 1 ms ticks within tolerance);
-`velocity = "flow"` without flow layers throws; with `velocity = "centroid"`, a note-on contour
-whose stub `delta_centroid` is nonzero (the recycled-id case) still spawns still.
+`servers/tests/lua/test_physics.lua`, run with `luajit` like the other standalone suites; no
+`analysis` stub, since the module never reads one. Cases: a step in the target settles with the
+overshoot `damp` predicts; a `follow` arriving mid-glide does not move the anchor discontinuously
+(`"lerp"`); an untied mass reaches `"rest"`, then `"remove"`, and leaves `world.masses`; every mass gets
+exactly one `"add"` and one `"remove"`, by rest or by clear; `maxGap` and substepping
+(one 50 ms tick equals fifty 1 ms ticks within tolerance); with no `vx, vy`, `follow` derives
+the velocity from consecutive targets and stamps, 0 on a mass's first `follow`; a `t` not after the
+previous one places the anchor on the target; `clear` empties the world with one `"remove"` per mass and no `"rest"`; `untie` of a mass not
+tied returns false; a mass with its own `m.tie` settles at its own rate beside one using the world's. `energy` is
+`0.5 * mass * speed^2` after a tick; the `"untie"` callback sees `tied` false and `stretch` 0, and
+the velocity is the same just before and after the untie. Audit cases: the first `tick`
+integrates nothing; `add` without `x` errors, and the `"add"` handler sees `speed`/`energy` set;
+`follow` and `untie` on a removed mass error; `tick` or `clear` from a handler errors, and an
+`add` from a `"remove"` handler is stepped from the next tick on; a `follow` after an `untie`
+places the anchor with no glide; and `tick` allocates nothing, checked with
+`collectgarbage("count")` across many ticks that fire no events (with the collector stopped).
 
 ### Docs with the build
 
-`CHANGELOG.md` (new module), `CLAUDE.md`'s `lua-lib/lib/` list, this file's status. No new globals,
-so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua` calls
-`AnalysisData:id` a "processor ID", but it returns the tracked contour id.
+`CHANGELOG.md` (new module; the three new analysis getters), `CLAUDE.md`'s `lua-lib/lib/` list,
+`lua-lib/cvgl_annotations.lua` (`frame_time`, `frame_interval`, `aspect`), this file's status. Unrelated,
+noticed while reading: `cvgl_annotations.lua` calls `AnalysisData:id` a "processor ID", but it
+returns the tracked contour id.
 
 ## Open: settle with the user before building
 
 1. The defaults of `velocity` (proposed `"centroid"`: works with every processor; a DenseFlow cue
-   sets `"flow"`) and `spawn` (proposed `"still"`).
+   sets `"flow"`) and `spawn` (proposed `"still"`). **No longer a module question** (structure
+   decision, 2026-12-04): both are the cue's mapping. Open only as what the example cue does.
 2. The example cue's sound source. Candidates already in tzara-spaces-falling: the FM voice of
-   `fm-patch-cue.lua`, the granular scrub of `scrub-cue.lua`.
+   `fm-patch-cue.lua`, the granular scrub of `scrub-cue.lua`. **Deferred (user, 2026-12-04): the
+   example cue is not part of the first build**; with it, item 10 and the cue's name.
 3. Whether `update` sees every analysis frame. If two frames can arrive between `"frame"` calls,
-   the noteOn/noteOff lists of the first are lost and a mass is never released. Check in
+   the noteOn/noteOff lists of the first are lost and a mass is never untied. Check in
    `CueRunner` before relying on the lists.
    - **Answered 2026-12-04, by reading (not measured): no tracked frame is lost on the way to the
      cue, but the tracker can take frames out of order, or two at once.** `cvglCV::triggerAnalysis`
@@ -231,7 +405,7 @@ so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua
      - `frameDataToLua`'s `m_luaLock` serializes the ticks but does not order them.
      Effect on any cue reading the lists, not only physics: a contour can get two note-ons, a
      note-off can name a contour the cue already saw end, an id can step back in time. Here, a
-     second note-on for a tied id would orphan the first mass: tied, never released, its voice
+     second note-on for a tied id would orphan the first mass: tied, never untied, its voice
      leaking until `world:clear`. DenseFlow's flow is not affected: it is computed in
      `preprocess`, under `m_submit_lock`, in frame order.
    - **Fix (decided with the user 2026-12-04): newest wins.** Tracking and the `"frame"` tick run
@@ -287,61 +461,171 @@ so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua
    displayed (`centroid_y` is `1 - y/height`, up). tzara's one view has no flip of its own.
    Whether screen right is the room's right is a question about the venue, not the code. A looped
    video source takes its own `flip`, so match it to how the video was recorded.
-7. **What reads `mass`** (raised 2026-12-04 by the energy direction). As specified, nothing in
-   stage 1 does: the tie's acceleration is independent of it by design. Under the direction its
-   reader is a mass's kinetic energy, `0.5 * mass * speed^2` (item 8). A world-wide constant is
-   then only a gain on every mass's energy, which a mapping could apply as well; `mass` means
-   something only once masses differ, or once energy passes between them.
-   - (a) Keep the world-wide `mass = 1`: a gain on energy.
-   - (b) Each mass its own `mass`, from its contour: config `mass` is a number or a function
-     `(analysis, i) -> number`, e.g. `analysis:contour_area(i)` (a fraction of the frame's pixels),
-     so a large moving region carries more energy than a small one at the same speed. Sub-question:
-     fixed at spawn (the note-on frame's area, which for a DenseFlow contour may be its smallest),
-     or followed while tied and frozen at release (energy then moves with area flicker).
-   - (c) Drop `mass` from stage 1 (energy per unit mass); add it with the first transfer between
-     masses.
-   Proposed: (b), default 1. Undecided.
-8. **What `"release"` and `"rest"` carry** (same day). Proposed: no event payload; a mass gets an
+7. **What `mass` is and does** (raised 2026-12-04 by the energy direction). Nothing in the
+   analysis is a mass: it is what the cue decides a movement weighs, set at `world:add` and
+   rewritable while the contour lives (candidates: `contour_area(i)`, a fraction of the frame's
+   pixels; `hull_area(i)`; `rotrect_major(i) * rotrect_minor(i)`; a constant). Its reader is the
+   energy (item 8). Open: does it also change motion? As specified it does not: the tie is tuned
+   by `freq`/`damp`, the same for every mass, and `coast` is world-wide.
+   - (a) Energy only: every mass follows and coasts alike.
+   - (b) Mass slows motion by the physical rule: `tie.freq` is the frequency at mass 1, a mass
+     follows at `freq / sqrt(mass)` (damping ratio kept) and coasts for `coast * mass`. A heavy
+     contour lags, swings slowly and glides far; a light one snaps. The cue's mass mapping sets the
+     scale (e.g. mass 1 at 5% of the frame).
+   - (c) Energy only, and a mass may carry its own `tie`/`coast`, falling back to the world's; the
+     cue couples them to size, or to anything else, if it wants.
+   **DECIDED (user, 2026-12-04): (c).** Weight and response stay independent axes; coupling them
+   is the cue's mapping, like everything else about what a contour is. Rejected: (a), the same but
+   with no per-mass tuning at all; (b), which fixes one physical rule into the module.
+8. **What `"untie"` and `"rest"` carry** (same day). **DECIDED (user, 2026-12-04): as proposed
+   here, with the stage-1 reader and the untie below.** No event payload; a mass gets an
    `energy` field, `0.5 * mass * speed^2`, updated every tick like `speed`. `onEvent` passes the
-   mass as it is at that moment, so on `"release"` `m.energy` is the amount a later stage would
+   mass as it is at that moment, so on `"untie"` `m.energy` is the amount a later stage would
    pass on, and as a field it also serves a reader that arrives late (a level mapping). `"rest"`
    has nothing to carry: below `rest.speed` the energy is near 0 by definition. In ledger terms,
-   coasting is a motion -> loss transfer whose amount (energy at release) and rate (`1/coast`)
-   are both known at `"release"`. Unit: `mass` x (frame fractions per second)^2, so item 9e's
-   aspect skew applies to it as to `speed`.
-   - Alternative: an amount in the call, `onEvent(m, kind, ctx, amount)`, the ledger's
-     per-transfer shape. Not proposed for stage 1, where the field says the same.
-   - **Name clash:** the ledger's `release` is a transfer, tension -> motion; stage 1's
-     `"release"` is the contour letting go, at which the tie's stored energy
-     (`0.5 * mass * (2*pi*freq)^2 * stretch^2`) simply vanishes. Either rename stage 1's event
-     (e.g. `"untie"`), or make it the ledger's release: that energy becomes motion at that moment,
-     speeding the mass toward where its anchor was. Undecided, as is the `energy` field.
+   coasting is a motion -> loss transfer whose amount (energy at the untie) and rate (`1/coast`)
+   are both known at `"untie"`. Unit: `mass` x (frame widths per second)^2, so item 9e's
+   aspect skew applies to it as to `speed` (settled: both axes in frame widths).
+   - **Stage-1 reader:** the example cue's level mapping reads `energy`, not `speed`, so `mass`
+     is audible from the start (since item 7 the module itself never reads `mass`), and stage 1 is
+     where energy is first heard as a control. Rejected: deferring `energy` to the ledger stage,
+     which would leave `mass` carried and unread through stage 1.
+   - Rejected for stage 1: an amount in the call, `onEvent(m, kind, ctx, amount)`, the ledger's
+     per-transfer shape. The field says the same, and also to a late reader.
+   - **Name clash: settled by naming (user, 2026-12-04, with 9d).** The ledger's `release` is a
+     transfer, tension -> motion; stage 1's event for the contour letting go is now `"untie"`
+     (call `world:untie`), so the word stays the ledger's. The tie's stored energy
+     (`0.5 * mass * (2*pi*freq)^2 * stretch^2`) **vanishes at the untie** (DECIDED, same day): a
+     cut spring passes nothing to the mass, which keeps its velocity. The slingshot, that energy
+     becoming motion toward where the anchor was (the ledger's release at the untie), is recorded
+     under "Later stages" as a candidate, not built.
 9. **Raised 2026-12-04 from a re-read of the code; unanswered** (proposals, not decisions):
-   - a. **Frame interval.** A `"frame"` tick's `cueTime` is delivery time (after analysis, so it
-     jitters with load), and newest-wins can drop a frame, so one centroid delta can span two
-     camera frames. Proposed: expose `analysis:frame_time()` (capture time); centroid velocity
-     divides by the time between the two tracked frames, flow by the camera's frame period (flow
-     always spans one submitted frame, `ProcessorDenseFlow::preprocess`). Alternative: smooth the
-     delivery intervals in Lua, which cannot see a drop, so a velocity reads double after one.
-   - b. **`"lerp"` glides from the anchor's current position**, not from the previous centroid:
-     otherwise a frame that arrives before the glide ends snaps the anchor back, the per-frame kick
-     the mode exists to remove.
-   - c. **A processor switch leaves masses tied forever.** The new processor's tracker starts
-     empty, so the old contours get no note-off, and it hands out their ids again.
-     `processor_generation` is on every analysis but not exposed. Proposed: expose
-     `analysis:generation()`; the world releases every tied mass when it changes. Alternatives: a
-     note-on for an already-tied id releases the old mass (misses ids never reused); leave it to
-     `world:clear` on a cue change.
-   - d. **`world:clear` sends `"rest"` for masses not at rest**, so a reader acting on coming to
-     rest fires for every mass at a cue change. Proposed: a separate kind, `"clear"`.
-   - e. **Aspect skew.** x is a fraction of the width and y of the height, so at 16:9 horizontal
-     motion counts 0.56 of vertical in `speed`, `rest.speed` and `energy`. The stage-1 spring is
-     unaffected (axes independent, same tuning). Proposed: keep 0-1 (decided item 5) and settle it
-     with stage 2's distances. Alternative: x in frame heights (0 to the aspect ratio) now.
-   - f. **Mass count.** Every contour gets a mass and a voice, living at least `coast` + `rest.time`
-     past release; DenseFlow flicker is unmeasured. Proposed: no cap in stage 1, the example cue
-     plots the count. Alternative: `maxMasses`, spawns refused past it, which lets flicker take the
-     slots from a steady contour.
+   - a. **Frame interval. DECIDED (user, 2026-12-04): expose `analysis:frame_time()`.** A
+     `"frame"` tick's `cueTime` is delivery time (after analysis, so it jitters with load), and
+     newest-wins can drop a frame, so one centroid delta can span two camera frames. `frame_time`
+     is stamped when the camera hands the frame to the app (`cvgl_lua_MainProcess.cpp`, before
+     `submitFrame`), so analysis load does not move it. `"lerp"` and centroid velocity use the gap
+     between the two tracked frames' `frame_time`. It is `system_clock`, so a clock step gives one
+     bad gap, which the `<= 0` / `maxGap` clamp catches. Rejected: smoothing the delivery gaps in
+     Lua (cannot see a dropped frame, so a velocity reads double after one); a fixed 1/fps from
+     config (wrong whenever the rate differs).
+     **Flow's divisor. DECIDED (user, same day): also expose `analysis:frame_interval()`.** Flow
+     is not always one camera frame: `submitFrame` takes `m_submit_lock` with `try_to_lock` and
+     drops a frame that arrives while the previous one is still preprocessing, so a flow value
+     spans the gap since the previous SUBMITTED frame, which the tracker never sees.
+     `frame_interval` is seconds since the previous submitted frame (0 on the first), stamped in
+     `submitFrame` under that lock and updated by every successful submit, analysed or not
+     (preprocess runs either way); it serves any processor that compares consecutive frames (`ProcessorDifference` too).
+     Rejected: the camera's typical period from `frame_time` gaps, which reads double after a
+     submit drop.
+   - b. **`"lerp"` glides from the anchor's current position. DECIDED (user, 2026-12-04).** On
+     each frame the anchor glides from where it is to the latest centroid over the last gap
+     between tracked frames' `frame_time`. As first written (from the previous centroid), a frame
+     delivered before the glide ends makes the anchor jump ahead to the previous centroid, the
+     per-frame kick the mode exists to remove; with delivery jittering by analysis time that is a
+     large share of frames. Accepted cost: about one frame behind, and speed wobbles (an early
+     frame cuts a glide short, a late one leaves the anchor waiting). Rejected for now: replaying
+     the stamped centroid path a fixed delay `L` behind (a jitter buffer: exact path, even speed,
+     but `L` ~2 frames of latency and `frame_time` on the cue's clock). It can be a fourth anchor
+     mode later if lerp's wobble is audible.
+     **Latency (the user wants the mapping tight):** lerp adds about one frame gap (40 ms at the
+     user's usual 25 fps, 17 ms at 60) on top of the pipeline's own capture-to-delivery delay, which every mode
+     has. The larger lag is the tie itself, by design: at `freq = 2, damp = 0.5` the mass's
+     envelope decays with time constant `1 / (damp * 2*pi*freq)` = 0.16 s. `"extrapolate"` adds
+     no latency (overshoots on turns). The example cue plots anchor and mass against the centroid
+     so all three can be measured, not guessed. The user accepts lerp's frame for the spring: it
+     is a reactor, not the direct mapping (a cue maps straight from the contour where it must be
+     tight).
+   - c. **Tracking discontinuities. DECIDED (user, 2026-12-04): fix at the source, (a) below;
+     lands before stage 1, like the radius fix.** Read in the code (the first version of this item
+     wrongly said a new processor's tracker starts empty):
+     - A processor switch does not reset tracking. Each processor keeps its tracking history
+       (`m_prev_data`, `m_id_used`) for the life of the app, and the `proc->reset()` that
+       `cvglCV::preprocess` calls on a switch resets only processor state (DenseFlow's previous
+       frame). A processor coming back resumes against its history from when it was last active:
+       a contour near an old one is matched to it and arrives as SUSTAIN under the old id (no
+       note-on, so no mass; delta and elapsed time measured from then), and the old ones it does
+       not match get note-offs. Only a processor's first use starts empty.
+     - The processor switched away from stops producing frames, so its open contours never get a
+       note-off.
+     - `/cv/track/reset` (sent by `proj/sc-dev/sc-1.lua`) empties every processor's history
+       mid-stream: every contour note-ons again from id 0, and the old ones never get note-offs.
+
+     This breaks every cue reading the lists, not only physics (masses tied forever, voices running
+     until `world:clear`; no mass for a contour matched to stale history). The fix keeps the
+     tracker's contract, every note-on gets a note-off, for every cue:
+     - **A tracking epoch.** `cvglCV` keeps a counter, bumped by a real processor change (beside
+       `m_processor_generation` in `selectProcessor`) and by `/cv/track/reset` (which no longer
+       empties histories itself), and stamps it on each analysis at submit, under `m_submit_lock`,
+       as `AnalysisData::track_epoch`.
+     - **The reset happens in the tracking path.** Where the gate hands a frame to tracking, a frame
+       whose epoch differs from the last tracked one first resets the active processor's tracking.
+       So the first frame of an epoch is exactly the first tracked against empty history (all
+       note-ons), with no race against frames already in flight, which a reset from the parameter
+       thread would have.
+     - **Open notes are closed where the cue gets the frame.** `CueRunner` keeps the set of contour
+       ids open as of the frames it ran `update` with (note-offs, then note-ons, of each). On a
+       frame whose epoch differs from the last such frame, it sets that frame's `prev_id` to the
+       open ids and `noteOff_prev_idx` to all of them (the frame's own note-off lists are empty,
+       since its tracking was reset), then starts the set again from its note-ons. Frames it skips
+       as stale (old `processor_generation`) do not count; their lists never reached the cue.
+
+     Physics then needs nothing for this. A C++ test drives a switch and a reset through the real
+     path and checks that every note-on the cue saw gets a note-off. Rejected: (b) the epoch
+     exposed to Lua, each cue releasing on a change itself; (c) `processor_generation` alone, which
+     misses `/cv/track/reset` and leaves stale history; (d) leaving it to `world:clear`.
+   - d. **Removal is its own event. DECIDED (user, 2026-12-04).** As first specified, `"rest"`
+     meant both "settled" and "removed", and `clear` sent it for every mass, so a reader reacting
+     to settling fired for every mass at each cue change and hot reload. Now `"remove"` is the one
+     end event every mass gets exactly once, by rest or by clear, and the voice is freed there;
+     `"rest"` is physical only, fired just before `"remove"` when a mass settles; `clear` sends
+     `"remove"` alone. The same contract as 9c (every note-on gets a note-off), with no special
+     case a cue must handle to avoid a leak; it also leaves a later stage free to keep a mass at
+     rest (to be hit again) without changing it. Cost: two callbacks on a natural end. Names
+     settled with it: `"add"` (was `"spawn"`, which sat beside `sc_lib.spawn` in its own handler),
+     `"untie"` and `world:untie` (was `"release"`; item 8). Rejected: a separate `"clear"` kind
+     (every cue must free on `"rest"` or `"clear"`, and one handling only `"rest"` leaks every
+     voice on a cue change); `"rest"` for both (settling and clearing indistinguishable); `"end"`
+     for the end event (a Lua keyword: a handler table `{ end = ... }` does not parse);
+     `"despawn"`.
+   - e. **Aspect skew. DECIDED (user, 2026-12-04): both axes in frame widths.** With x a fraction
+     of the width and y of the height, at 16:9 the same physical movement counts 0.56 sideways
+     against vertically in `speed` and `stretch`, 0.32 in `energy`, and a sideways mover drops
+     below `rest.speed` sooner. The spring is unaffected (axes independent). This piece pans from
+     x, so sideways is the main motion and the one undercounted, and anything tuned now
+     (`rest.speed`, level mappings) would be retuned if the units changed later. So x stays 0-1,
+     and the cue multiplies `centroid_y` and `flow_y` by `1 / analysis:aspect()`; the pan mapping
+     is unchanged. The module computes norms of whatever it is given and needs nothing.
+     **New getter: `analysis:aspect()`**, width over height of the frame the centroids are
+     fractions of. `AnalysisData` has no frame size today (`size_x` is per contour), so it gains a
+     field, stamped where the frame is analysed; a uniformly downscaled frame has the same aspect.
+     Reader: the cue's unit conversion and drawing. Rejected: keeping 0-1 per axis until stage 2
+     (tuning in skewed units, redone later); frame HEIGHTS (y unchanged, x times aspect, which
+     moves the pan mapping). Not changed: the C++ tracker's match radius has the same skew (an
+     ellipse, 384 x 216 px at 1080p); it is a matching gate, not a mapping, and was left as is.
+   - f. **Mass count. DECIDED (user, 2026-12-04): no cap in the module; the cue caps in `addGate`.**
+     Every selected contour gets a mass and a voice, living past its untie until it drops below
+     `rest.speed`, plus `rest.time`: about 2 s from 0.3 widths/s at the starting values
+     (0.5 x ln 30 + 0.25), so a contour flickering at 25 fps could leave ~25 masses. DenseFlow
+     flicker is unmeasured. The example cue's `addGate` adds `#world.masses < MAX_MASSES`, and the
+     loop's shape gives the retry for free: every contour with no mass is offered to `addGate`
+     again every frame, so one refused now gets a mass when room frees. The spec gains `world.masses` as an
+     ARRAY in add order, so `#` is the count. The example cue plots the count; a minimum contour
+     age in `addGate`, against flicker, waits for a measurement. Rejected: a world `maxMasses`
+     with `add` returning nil past it (says what `addGate` already says, and every cue must handle
+     a nil `add`); a cap that steals the oldest untied mass (voice stealing belongs with the
+     deferred poly~-style voice pool for `lib.sc`).
+10. **The rate the continuous mapping sends at** (raised 2026-12-04, not yet discussed). The world
+    ticks at 1 kHz, but sending each mass's `pos`/level to SC on every timer tick is 1000 OSC
+    messages a second per voice. Candidates: on frame ticks only (25 Hz at the user's rate, smoothed
+    by a lag in SC); every Nth timer tick; or a rate the cue sets. Undecided.
+    **Deferred with the example cue (user, 2026-12-04).** Not a module question: the cue writes
+    into the timer tick's bundle when it chooses. Proposed when the cue is taken up: a cue
+    constant `SEND_HZ` (100 to start), timed on `cueTime`; the pan bodies read `\pos.ar(0)` with
+    no lag, so each send is a step (0.6 deg at 100 Hz for 60 deg/s). If that zips, raise the rate
+    or ask about a lag control on the SC repo's shared pan bodies. Rejected then: frame ticks only
+    (the camera's staircase again, smoothing only by an SC lag that adds delay); every timer tick
+    (ten times the traffic for nothing audible).
 
 ## Later stages
 
@@ -357,7 +641,8 @@ important part is the transformation of energy.
   **stores**: motion, tension, vibration (the audible one), loss. Events are **transfers** between
   stores:
   - impact: instant;
-  - release: tension -> motion;
+  - release: tension -> motion. A candidate (item 8): the slingshot, a stage-1 tie's stored
+    energy becoming motion toward where its anchor was, at the untie;
   - friction: sustained, at the drive's rate;
   - split: one -> many (splash, shatter);
   - coupling: vibration -> vibration;
@@ -397,6 +682,20 @@ transfers, and stage 4 becomes the amount/rate mapping.
   plots. In the app the CV parameters can be tuned live, `plot()` (ImPlot, 33c0b9c) covers the
   plotting, masses can be drawn over the video, and a looped video gives repeatable input.
 - **A CV recorder and replayer** (same day): looping a video gives repeatable input.
-- **Re-tying a released mass to a new contour nearby** (user): release only.
+- **Re-tying an untied mass to a new contour nearby** (user): untie only.
+- **A separate `"clear"` event, and `"rest"` doubling as removal** (user, 2026-12-04): open
+  item 9d. `"remove"` is the one end event.
 - **Physics in degrees or screen coordinates** (user): frame coordinates, degrees at the pan
   mapping only.
+- **0-1 on each axis; frame heights** (user, 2026-12-04): open item 9e. Both axes in frame widths.
+- **A world `maxMasses`; stealing the oldest mass** (user, 2026-12-04): open item 9f. The cue caps.
+- **Deferring `energy`; an event `amount` argument; the slingshot in stage 1** (user, 2026-12-04):
+  open item 8.
+- **A contour-binding helper in the module** (`physics.Contours`, user, 2026-12-04): proposed to
+  hold the contour -> mass rules (`select`, velocity source, spawn velocity) beside the core. The
+  user chose to keep the CV -> physics mapping in the cue for now, rather than wrap it.
+- **Masses created only on a tracker note-on** (same day): it hard-wires contours as the driver,
+  and a cue that starts or hot-reloads mid-stream would get no mass for a contour already present.
+  The cue's mapping gives a mass to any contour that has none. Also rejected with it: `CueRunner`
+  reporting every contour as a note-on on a cue's first frame, which would change every existing
+  cue's behaviour on entry and save.
