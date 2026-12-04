@@ -697,6 +697,27 @@ important part is the transformation of energy.
   (bed rock) -> muffled click + ring -> rest.
 - **Suggested first stage-2 transfers:** impact and split.
 
+### Chained masses (user, 2026-12-04): works with stage 1 as built; one limit noted
+
+Hand -> middle -> hem, each mass following the one before, with lower `freq`/`damp` toward the end
+for weight, to get loose-fabric motion. No module change is needed: each link sets its own
+`m.tie` on the returned mass, and the cue calls `world:follow(mid, hand.x, hand.y, cueTime)` on
+every timer tick before `world:tick`, which gives the one tick of lag the user accepted. Two things
+the cue must know:
+
+- **At the tick rate, `"lerp"` behaves exactly like `"hold"`**: each glide is one tick long and has
+  ended at the step the damper reads it, so the damper acts against the follower's own velocity,
+  not against the leader's. A leader at constant speed `V` is trailed by `2 * damp * V /
+  (2*pi*freq)` (measured 0.039 frame widths at `V` = 0.5 and the default tie, same in both modes),
+  which acts like air drag and may be the weight wanted. `"extrapolate"` damps relative to the
+  leader's motion: no steady trail (measured one tick ahead), lag only on turns.
+- **`anchor` is world-wide.** A chain wanting a different mode from its contour-driven head
+  needs a second world, since a follower can follow any numbers, including another world's mass,
+  or a per-mass `m.anchor` beside `m.tie` (not built; small).
+- The cue unties a follower when its leader's `"remove"` fires, not on its `"untie"`: a follower
+  keeps following an untied leader as it coasts, which is the fabric settling. A mass still tied
+  to a leader that has gone never comes to rest.
+
 ### The earlier outline (mechanics first)
 
 Written before the direction above, which would replace it as the core of stages 2-4. If the
