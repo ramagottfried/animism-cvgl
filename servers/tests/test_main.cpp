@@ -4407,6 +4407,78 @@ static bool test_cv_masked_stats()
   return ok;
 }
 
+// The tracker frees a vanished contour's id before handing out new ones, so a contour that appears
+// in that frame gets the same id. It must still start fresh, not inherit the vanished one's
+// delta and start values. Control: a contour moved within the track radius keeps its id and has
+// a delta.
+static bool test_cv_tracker_recycled_id()
+{
+  std::cout << "\n--- Testing CV tracker: a recycled id starts a new contour ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto has = [](const std::vector<int> &v, int x)
+  { return std::find(v.begin(), v.end(), x) != v.end(); };
+  ThreadPool pool(2);
+  const int N = 200; // track radius 0.2 of the frame = 40 px
+  const cv::Mat bgr(N, N, CV_8UC3, cv::Scalar(128, 128, 128));
+  auto blobAt = [&](int x0)
+  {
+    cv::Mat m = cv::Mat::zeros(N, N, CV_8UC1);
+    cv::rectangle(m, cv::Point(x0, 85), cv::Point(x0 + 30, 115), cv::Scalar(255), cv::FILLED);
+    return m;
+  };
+
+  {
+    FocusTestProcessor proc;
+    proc.setThreadPools(nullptr, &pool);
+    AnalysisData a = proc.run(bgr, blobAt(10), 0);  // left
+    AnalysisData b = proc.run(bgr, blobAt(160), 0); // only right, 150 px away
+    if (a.ncontours != 1 || b.ncontours != 1)
+    {
+      report("1 one contour per frame", false,
+             std::to_string(a.ncontours) + ", " + std::to_string(b.ncontours));
+      return false;
+    }
+    report("2 the id is recycled",
+           a.id[0] == 0 && b.id[0] == 0 && has(b.noteOn_idx, 0) && has(b.noteOff_prev_idx, 0) &&
+               b.sustain_idx.empty(),
+           "ids " + std::to_string(a.id[0]) + " -> " + std::to_string(b.id[0]));
+    report("3 no delta from the vanished contour",
+           b.delta_centroid_x(0) == 0 && b.delta_centroid_y(0) == 0 &&
+               b.delta_centroid_dist(0) == 0,
+           "delta_x " + std::to_string(b.delta_centroid_x(0)));
+    report("4 start values are its own",
+           b.start_centroid_x(0) == b.centroid_x(0) && b.start_centroid_y(0) == b.centroid_y(0) &&
+               b.elapsed_contour(0) == 0,
+           "start_x " + std::to_string(b.start_centroid_x(0)) + ", centroid_x " +
+               std::to_string(b.centroid_x(0)));
+  }
+  {
+    FocusTestProcessor proc;
+    proc.setThreadPools(nullptr, &pool);
+    AnalysisData a = proc.run(bgr, blobAt(10), 0);
+    AnalysisData b = proc.run(bgr, blobAt(20), 0); // 10 px: the same contour
+    if (a.ncontours != 1 || b.ncontours != 1)
+    {
+      report("5 one contour per frame", false,
+             std::to_string(a.ncontours) + ", " + std::to_string(b.ncontours));
+      return false;
+    }
+    report("6 a moved contour keeps its id",
+           b.id[0] == a.id[0] && has(b.sustain_idx, 0) && b.noteOn_idx.empty(),
+           "ids " + std::to_string(a.id[0]) + " -> " + std::to_string(b.id[0]));
+    report("7 and has a delta and its first frame's start",
+           b.delta_centroid_x(0) != 0 && b.start_centroid_x(0) == a.centroid_x(0),
+           "delta_x " + std::to_string(b.delta_centroid_x(0)));
+  }
+  return ok;
+}
+
 // computeFlowLayers on synthetic DIS-style flow (pixels per frame, image y down): the y flip,
 // the frame-fraction units, and the signs of divergence and curl.
 static bool test_cv_flow_layers()
@@ -7631,6 +7703,7 @@ int main()
   all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
+  all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

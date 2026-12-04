@@ -553,6 +553,11 @@ void ICVProcessor::analysisThread(AnalysisData& data)
     } 
 
     // Tracker Logic
+    // prev_match[i]: the previous frame's index of the contour i continues, -1 for a new one. The
+    // delta loop reads this rather than looking data.id[i] up in the previous frame, because an id
+    // freed by a vanished contour is handed to a new contour in the same frame, and the lookup
+    // would find the vanished one.
+    vector<int> prev_match(data.centroids.size(), -1);
     if (prev_data_local.centroids.size() == 0)
     {
         data.noteOn_idx.reserve(data.centroids.size());
@@ -571,7 +576,8 @@ void ICVProcessor::analysisThread(AnalysisData& data)
     else
     {
          data.id = vector<int>(data.centroids.size(), -1);
-         double radius_max = m_track_radius * src_height; // Use member radius
+         // In the centroids' units, fractions of the frame (x of its width, y of its height)
+         double radius_max = m_track_radius;
 
          // Match with prev
          for (size_t j = 0; j < prev_data_local.centroids.size(); j++)
@@ -595,6 +601,7 @@ void ICVProcessor::analysisThread(AnalysisData& data)
                  data.id[closest_idx] = prev_data_local.id[j];
                  data.id_idx.emplace(prev_data_local.id[j], closest_idx);
                  data.sustain_idx.emplace_back(closest_idx); // Only add if matched
+                 prev_match[closest_idx] = static_cast<int>(j);
              } else {
                  if(prev_data_local.id[j] >= 0 && prev_data_local.id[j] < m_maxIDs)
                     id_used_local[prev_data_local.id[j]] = 0;
@@ -624,10 +631,9 @@ void ICVProcessor::analysisThread(AnalysisData& data)
     auto time_now = std::chrono::system_clock::now();
     for (size_t i = 0; i < data.ncontours; ++i)
     {
-        auto prev_ref = prev_data_local.id_idx.find(data.id[i]);
-        if (prev_ref != prev_data_local.id_idx.end())
+        int prev_idx = i < prev_match.size() ? prev_match[i] : -1;
+        if (prev_idx >= 0)
         {
-            int prev_idx = prev_ref->second;
             double dx = data.centroid_x(i) - prev_data_local.centroid_x(prev_idx);
             double dy = data.centroid_y(i) - prev_data_local.centroid_y(prev_idx);
 

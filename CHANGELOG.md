@@ -6,6 +6,23 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-04 — Contour tracking: the track radius works; a recycled id starts fresh
+
+Two tracker fixes in `ICVProcessor::analysisThread`, found while designing `docs/physics-plan.md`.
+
+**`/cv/track_radius` now limits matching.** It was multiplied by the frame height in pixels while
+centroids are fractions of the frame, so at 1080p the default 0.2 became 216, and every contour
+matched its nearest predecessor however far away. Now 0.2 means a fifth of the frame, as the
+parameter's description always said. What changes for a cue: a contour that moves farther than the
+radius between two frames now ends (`noteOff`) and a new one starts (`noteOn`). Before, one object
+stopping while another started moving elsewhere read as a single contour jumping across the frame.
+
+**A recycled contour id no longer inherits the vanished contour's values.** The tracker frees a
+vanished contour's id before giving ids to new contours, and a new contour can get that id in the
+same frame. Its `delta_centroid_x/y/dist`, `start_centroid_x/y` and `elapsed_contour` were taken
+from the vanished contour; now a new contour starts at 0 and at its own centroid. This case
+became reachable only with the radius fix. Test: `test_cv_tracker_recycled_id`.
+
 ## 2026-12-01 (e) — `tests/run_cvgl_tests.sh`
 
 Runs `cvgl_tests` from `build/` with a 300 s timeout (`CVGL_TEST_TIMEOUT`), the full log in

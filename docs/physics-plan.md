@@ -1,6 +1,7 @@
 # Physics plan: virtual objects moved by CV movement (`lib/physics.lua`)
 
-Status: **design, not built.** Stage 1 is specified below; later stages are an outline only.
+Status: **design, not built.** Stage 1 is specified below; later stages are an outline only. The
+tracker prerequisite (open item 4) landed 2026-12-04.
 Discussion: 2026-12-04 (a SuperCollider-repo session; its reasoning is summarised here so the
 build session does not need it).
 
@@ -231,6 +232,15 @@ so no annotation change. Unrelated, noticed while reading: `cvgl_annotations.lua
    - **Docs:** `CHANGELOG.md` (cues reading these fields on such frames now see 0 and fresh start
      values). Once it lands, `"centroid"` velocity needs no special case in `physics.lua`: drop
      the note-on workaround above and its Lua test case.
+   - **Landed 2026-12-04**, as proposed, with a second fix the test exposed (user's decision): the
+     track radius had no effect. `radius_max` was `m_track_radius * src_height` (pixels) against
+     centroids in fractions of the frame, so every contour matched its nearest predecessor at any
+     distance, and the recycled-id case above could not occur. What occurred instead was one
+     object stopping while another started elsewhere being read as one contour jumping across the
+     frame, which would have pulled a tied mass across the screen rather than releasing it. The
+     radius is now in frame fractions (0.2 = a fifth of the frame). The test fails on checks 3
+     and 4 (inherited 0.75 delta and start) with only the radius fixed, and passes with both.
+     The note-on workaround is now unneeded.
 5. The cue-reload hook question under "Events".
 6. tzara-spaces-falling's camera has `"flip": "x"`. Check that analysis x increases toward screen
    right under it before trusting the pan mapping's sign.
