@@ -135,7 +135,8 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
 
 
 void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                             uint64_t generation, uint64_t epoch, ICVProcessor *proc)
+                             uint64_t generation, uint64_t epoch, double interval,
+                             double aspect, ICVProcessor *proc)
 {
     // Called only from submitFrame, inside m_submit_lock, so seq order is submit order.
     const uint64_t seq = ++m_frame_seq;
@@ -169,9 +170,11 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
             m_minsize,
             m_maxsize,
             m_parents_only,
-            [this, proc, generation, epoch, seq](AnalysisData data) {
+            [this, proc, generation, epoch, interval, aspect, seq](AnalysisData data) {
                 data.processor_generation = generation;
                 data.track_epoch = epoch;
+                data.frame_interval = interval;
+                data.aspect = aspect;
 
                 // 1. Fast path: Geometry for Visualization/GL
                 // This runs on the calling thread (worker thread from analyzeAsync)
@@ -195,6 +198,8 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         emptyData.frame_time = timestamp;
         emptyData.processor_generation = generation;
         emptyData.track_epoch = epoch;
+        emptyData.frame_interval = interval;
+        emptyData.aspect = aspect;
         if (m_geometry_callback) m_geometry_callback(emptyData);
         m_tracking.offer(seq, TrackingItem{nullptr, std::move(emptyData)});
     }
@@ -260,6 +265,16 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
     epoch = m_track_epoch;
     proc = m_active_processor.load();
   }
+  // Every accepted submit moves the interval, analysed or not: a flow value spans the gap since
+  // the previous submitted frame.
+  const double interval =
+      m_prev_submit_time
+          ? std::chrono::duration<double>(frame_timestamp - *m_prev_submit_time).count()
+          : 0.0;
+  m_prev_submit_time = frame_timestamp;
+  const double aspect = processed_display_frame.rows > 0
+                            ? (double)processed_display_frame.cols / processed_display_frame.rows
+                            : 0.0;
   std::set<std::string> wanted;
   {
     std::lock_guard<std::mutex> wl(m_wanted_lock);
@@ -282,7 +297,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
 
   if (analyze)
   {
-    triggerAnalysis(frame_timestamp, generation, epoch, proc);
+    triggerAnalysis(frame_timestamp, generation, epoch, interval, aspect, proc);
   }
   return true;
 }

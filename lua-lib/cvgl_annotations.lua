@@ -275,6 +275,23 @@ function AnalysisData:contour_points(i) end
 ---@return integer
 function AnalysisData:num_contours() end
 
+---Seconds (system clock, since the Unix epoch) when the camera handed this frame to the app,
+---before analysis, so analysis load does not move it. Use differences between frames: a step
+---in the system clock gives one bad gap. 0 when no frame was submitted (no camera).
+---@return number
+function AnalysisData:frame_time() end
+
+---Seconds from the previous frame the CV engine accepted (any camera, analysed or not) to this
+---one, by frame_time: the span a consecutive-frame value (DenseFlow's flow) covers. 0 on the
+---first frame; <= 0 means no usable interval.
+---@return number
+function AnalysisData:frame_interval() end
+
+---Width over height of the submitted frame, the scene centroid_x/centroid_y are fractions of:
+---centroid_y(i) / aspect() is y in frame widths. 0 when no frame was submitted (no camera).
+---@return number
+function AnalysisData:aspect() end
+
 -- Tracking Events (Lists of Indices)
 
 ---Get list of indices (1-based) for blobs that appeared (Note On) this frame.
@@ -458,9 +475,9 @@ function AnalysisData:solidity(i) end
 ---@return number
 function AnalysisData:extent(i) end
 
----Get the processor ID for a given contour index
+---Get the tracked id of a contour (the idx -> id lookup); stable while the contour is tracked
 ---@param i integer 1-based contour index
----@return integer processor_id
+---@return integer id
 function AnalysisData:id(i) end
 
 

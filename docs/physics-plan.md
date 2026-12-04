@@ -518,6 +518,10 @@ returns the tracked contour id.
      (preprocess runs either way); it serves any processor that compares consecutive frames (`ProcessorDifference` too).
      Rejected: the camera's typical period from `frame_time` gaps, which reads double after a
      submit drop.
+     **Built (2026-12-04, step 2):** `frame_time()` is seconds since the Unix epoch, a double;
+     only differences mean anything. `frame_interval` is the difference between the two submitted
+     frames' `frame_time` stamps, so it is on the same clock: a step backward gives one value
+     `<= 0`, which a reader treats like the first frame's 0. Test `test_cv_frame_stamps`.
    - b. **`"lerp"` glides from the anchor's current position. DECIDED (user, 2026-12-04).** On
      each frame the anchor glides from where it is to the latest centroid over the last gap
      between tracked frames' `frame_time`. As first written (from the previous centroid), a frame
@@ -611,6 +615,12 @@ returns the tracked contour id.
      (tuning in skewed units, redone later); frame HEIGHTS (y unchanged, x times aspect, which
      moves the pan mapping). Not changed: the C++ tracker's match radius has the same skew (an
      ellipse, 384 x 216 px at 1080p); it is a matching gate, not a mapping, and was left as is.
+     **Built (2026-12-04, step 2):** `AnalysisData` did carry a frame size (`halfW`/`halfH`, the
+     threshold image's), but only `analyzeContour` sets it, so a passthrough frame has none, and
+     masses are still drawn on one (switching the processor off unties every mass, which then
+     coasts). So `aspect` is a new field stamped in `submitFrame` from the submitted frame, on
+     every frame. Processors resample but never crop, so it is the shape the centroids are
+     fractions of. 0 when no frame was submitted (no camera).
    - f. **Mass count. DECIDED (user, 2026-12-04): no cap in the module; the cue caps in `addGate`.**
      Every selected contour gets a mass and a voice, living past its untie until it drops below
      `rest.speed`, plus `rest.time`: about 2 s from 0.3 widths/s at the starting values

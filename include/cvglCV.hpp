@@ -3,6 +3,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -39,7 +40,8 @@ public:
   // track_epoch. `proc` is the processor that preprocessed the frame (nullptr: passthrough, empty
   // result).
   void triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                       uint64_t generation, uint64_t epoch, ICVProcessor *proc);
+                       uint64_t generation, uint64_t epoch, double interval, double aspect,
+                       ICVProcessor *proc);
 
   // Frame Buffer Management
   // Returns true when a new camera frame was swapped in.
@@ -194,6 +196,7 @@ private:
   std::set<std::string> m_wanted;
   std::mutex m_wanted_lock;
   ICVProcessor *m_last_proc = nullptr; // only under m_submit_lock
+  std::optional<std::chrono::system_clock::time_point> m_prev_submit_time; // only under m_submit_lock
   // src_color_sized, sob removed (handled by Processor internally)
 
   std::function<void(AnalysisData &)> m_geometry_callback;

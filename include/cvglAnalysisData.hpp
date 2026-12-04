@@ -108,6 +108,16 @@ struct AnalysisData
 
   std::chrono::time_point<std::chrono::system_clock> frame_time;
 
+  // Seconds from the previous frame cvglCV::submitFrame accepted (any camera, analysed or not) to
+  // this one, measured between their frame_time stamps; 0 on the first. It is the span a
+  // consecutive-frame value covers (DenseFlow's flow, Difference). <= 0 means no usable interval
+  // (the first frame, or a system_clock step backward).
+  double frame_interval = 0;
+
+  // Width over height of the submitted frame: the scene centroid_x/centroid_y are fractions of
+  // (processors resample, never crop). Stamped on passthrough frames too. 0 = never submitted.
+  double aspect = 0;
+
   // cvglCV::processorGeneration() when this frame was preprocessed; 0 = never analysed. A value
   // other than the current generation means a processor that is no longer selected made it.
   uint64_t processor_generation = 0;

@@ -18,6 +18,24 @@ static int l_analysis_num_contours(lua_State* L) {
     return 1; // Number of return values
 }
 
+static int l_analysis_frame_time(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    lua_pushnumber(L, data ? std::chrono::duration<double>(data->frame_time.time_since_epoch()).count() : 0.0);
+    return 1;
+}
+
+static int l_analysis_frame_interval(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    lua_pushnumber(L, data ? data->frame_interval : 0.0);
+    return 1;
+}
+
+static int l_analysis_aspect(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    lua_pushnumber(L, data ? data->aspect : 0.0);
+    return 1;
+}
+
 // Macro to generate the wrapper functions for properties that return a double.
 #define LUA_ANALYSIS_GETTER(name, property) \
     static int l_analysis_##name(lua_State* L) { \
@@ -191,6 +209,9 @@ static const struct luaL_Reg analysis_methods[] = {
     { "populate_bundle", l_analysis_populate_bundle },
     { "contour_points", l_analysis_contour_points },
     { "num_contours", l_analysis_num_contours },
+    { "frame_time", l_analysis_frame_time },
+    { "frame_interval", l_analysis_frame_interval },
+    { "aspect", l_analysis_aspect },
     
     // Tracking Events
     { "noteOn_idx", l_analysis_noteOn_idx },

@@ -6,6 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-04 (d) — `analysis:frame_time()`, `frame_interval()`, `aspect()`
+
+`analysis:frame_time()` is the system-clock time (seconds since the Unix epoch) the camera handed
+this frame over, before analysis. A velocity or glide should span the gap between two tracked
+frames' stamps: a `"frame"` tick's `cueTime` is delivery time, and newest-wins can drop a frame.
+
+`analysis:frame_interval()` is the seconds from the previous *submitted* frame (any camera,
+analysed or not) to this one. A flow value spans that gap, which a submit drop makes longer than
+one camera frame and which the tracker never sees. 0 on the first frame; `<= 0` means no usable
+interval.
+
+`analysis:aspect()` is width over height of the submitted frame. `centroid_x`/`centroid_y` are
+fractions of width and height, so `centroid_y(i) / aspect()` puts both axes in one unit (frame
+widths). Also fixes the `id(i)` annotation (the contour's tracked id). Test: `test_cv_frame_stamps`.
+
 ## 2026-12-04 (c) — Tracking restarts cleanly on a processor change or `/cv/track/reset`
 
 Contour tracking keeps history per processor. Before: switching processor never reset it, so a

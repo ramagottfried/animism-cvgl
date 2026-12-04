@@ -4829,6 +4829,133 @@ static bool test_cv_track_epoch()
   return ok;
 }
 
+// The per-frame stamps cvglCV puts on AnalysisData (frame_interval, aspect, frame_time), through
+// the engine and through the Lua getters of a fixture cue.
+static bool test_cv_frame_stamps()
+{
+  std::cout << "\n--- Testing CV frame stamps: frame_interval, aspect, frame_time ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  using clock = std::chrono::system_clock;
+  struct Stamp
+  {
+    double interval, aspect;
+    clock::time_point time;
+  };
+
+  {
+    cvglCV eng;
+    std::mutex mu;
+    std::condition_variable cvar;
+    std::vector<Stamp> got;
+    eng.setMappingCallback(
+        [&](AnalysisData d)
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          got.push_back({d.frame_interval, d.aspect, d.frame_time});
+          cvar.notify_all();
+        });
+    auto choose = [&eng](const std::string &key)
+    {
+      for (auto &p : eng.getStrategyParams())
+        if (p.address == "/cv/use/preprocess")
+        {
+          OSCAtomVector av;
+          av.appendValue(key);
+          p.set(av);
+          return;
+        }
+      assert(false);
+    };
+    const auto t0 = clock::now();
+    auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    auto frame = [] { return cv::UMat(100, 200, CV_8UC3, cv::Scalar(20, 20, 20)); };
+    // Submit an analysed frame and wait (5 s bound) for its callback; false if none came.
+    auto step = [&](int ms) -> bool
+    {
+      size_t before;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        before = got.size();
+      }
+      if (!eng.submitFrame(frame(), 0, at(ms), true))
+        return false;
+      std::unique_lock<std::mutex> lk(mu);
+      return cvar.wait_for(lk, std::chrono::seconds(5), [&] { return got.size() > before; });
+    };
+    auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    auto num = [](double v) { return std::to_string(v); };
+
+    choose("basic");
+    bool s1 = step(0);
+    Stamp a = s1 ? got.back() : Stamp{-1, -1, {}};
+    report("1 first frame: interval 0, aspect 2, frame_time as submitted",
+           s1 && near(a.interval, 0.0) && near(a.aspect, 2.0) && a.time == at(0),
+           "interval " + num(a.interval) + " aspect " + num(a.aspect));
+
+    bool s2 = step(40);
+    a = s2 ? got.back() : Stamp{-1, -1, {}};
+    report("2 next frame: interval 0.040", s2 && near(a.interval, 0.040), "interval " + num(a.interval));
+
+    size_t before;
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      before = got.size();
+    }
+    const bool accepted = eng.submitFrame(frame(), 0, at(100), false);
+    bool s3 = step(140);
+    a = s3 ? got.back() : Stamp{-1, -1, {}};
+    report("3 an unanalysed submit still moves the interval",
+           accepted && s3 && got.size() == before + 1 && near(a.interval, 0.040),
+           "interval " + num(a.interval));
+
+    choose("none");
+    bool s4 = step(180);
+    a = s4 ? got.back() : Stamp{-1, -1, {}};
+    report("4 passthrough frame carries aspect and interval",
+           s4 && near(a.aspect, 2.0) && near(a.interval, 0.040),
+           "aspect " + num(a.aspect) + " interval " + num(a.interval));
+
+    eng.stop();
+    eng.shutdownWorkers();
+  }
+
+  // Lua: the three getters on a hand-built AnalysisData.
+  {
+    SuperColliderManager scm;
+    CueRunner runner(&scm, {"fixtures/frame_stamps/?.lua"}, "fixtures/frame_stamps/", "",
+                     "set-cue-order", 0, 0, {});
+    MapOSC go;
+    go.addMessage("/cue", 1);
+    runner.oscToLua(go);
+
+    AnalysisData d;
+    d.frame_time = clock::time_point(std::chrono::duration_cast<clock::duration>(
+        std::chrono::duration<double>(1234.5)));
+    d.frame_interval = 0.04;
+    d.aspect = 2.0;
+    MapOSC out;
+    runner.frameDataToLua(d, out);
+    const bool have = out.addressExists("/frame_time") && out.addressExists("/frame_interval") &&
+                      out.addressExists("/aspect");
+    // MapOSC stores numbers as float, so 0.04 is only good to float precision.
+    const double ft = have ? out.at("/frame_time").get<float>(0) : -1;
+    const double fi = have ? out.at("/frame_interval").get<float>(0) : -1;
+    const double as = have ? out.at("/aspect").get<float>(0) : -1;
+    report("5 Lua getters return the stamps",
+           have && std::abs(ft - 1234.5) < 1e-3 && std::abs(fi - 0.04) < 1e-6 &&
+               std::abs(as - 2.0) < 1e-6,
+           "frame_time " + std::to_string(ft) + " interval " + std::to_string(fi) + " aspect " +
+               std::to_string(as));
+  }
+  return ok;
+}
+
 // computeFlowLayers on synthetic DIS-style flow (pixels per frame, image y down): the y flip,
 // the frame-fraction units, and the signs of divergence and curl.
 static bool test_cv_flow_layers()
@@ -8202,6 +8329,7 @@ int main()
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
   all_tests_passed &= test_cv_track_epoch(); // open contours closed on processor change / reset
+  all_tests_passed &= test_cv_frame_stamps(); // frame_interval / aspect / frame_time stamps
   all_tests_passed &= test_newest_analysis_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
