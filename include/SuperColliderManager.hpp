@@ -47,8 +47,13 @@ private:
   std::unordered_map<std::string, float> persistentValues;
 
   // Simple allocation map for O(1) ID collision checking
-  // Indexed by (id - 2000). Size = 8001.
+  // Indexed by (id - m_minId). Size = m_maxId - m_minId + 1.
   std::vector<bool> idAllocationMap;
+
+  // Full-pool reporting (guarded by managerMutex): one red line per episode, and a count of
+  // refused requests for the yellow line when room returns.
+  bool m_idPoolFullReported = false;
+  int m_idsRefused = 0;
 
   // Parallel to idAllocationMap: what each allocated ID was for, and when it was
   // handed out. The leak sweep reads them: the age gates (pollStatusForSweep,
@@ -350,6 +355,7 @@ public:
   /**
    * Get the next available Node ID using a simple incrementer.
    * `type` is recorded for the leak sweep's report (e.g. the synth name).
+   * Returns -1 when every ID is in use (nothing is allocated).
    */
   int getNextId(const std::string &type = "");
 
@@ -424,6 +430,8 @@ public:
    * Get (or create) a persistent ID associated with a unique name string.
    * key: Name of the synth.
    * Returns: {id, isNew}. If isNew is true, the caller should spawn the synth.
+   * {-1, false} when the key is unknown and not created, or the ID pool is full
+   * (the key is not registered then).
    */
   std::pair<int, bool> getPersistentID(const std::string &key, bool createIfMissing = true);
 

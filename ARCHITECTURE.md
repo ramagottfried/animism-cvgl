@@ -104,7 +104,7 @@ The architecture is built on several key software engineering principles:
 ### g. `SuperColliderManager` - The Audio Guardian
 * **Responsibility:** To abstract the SuperCollider server state and provide safe resource management.
 * **Key Features:**
-    * **ID Pool:** Manages a pool of Node IDs to avoid collisions.
+    * **ID Pool:** Manages a pool of Node IDs (4000-10000) to avoid collisions. A full pool refuses (`getNextId` / `nextID` return -1, `persistentID` returns `-1, false` and registers no key) rather than reusing a live ID, as the Buffer Pool bullet after it does for buffers; the refusal is reported once per episode.
     * **Buffer Pool:** Two allocators, not interchangeable. `poolBufferFor(node, argName)` hands out a **pre-allocated** slot owned by that `(node, synth arg name)` pair for the node's lifetime — so a per-frame update rewrites the same buffer in place instead of consuming the pool, and the slot is released on `/n_end`. Exhaustion is therefore bounded by concurrency (voices x buffer args) rather than update rate, and it reports (`Buffer Pool 100% Full!`) instead of recycling a buffer a running synth is still reading. `allocBuffer(node)` allocates a fresh bufnum and needs the caller to send the asynchronous `/b_alloc` — only for buffers larger than a pool slot (128 frames). The pool is addressed by logical slot index and unusable until scsynth reports the slot -> bufnum mapping via `/envBufMap`; server startup is manual, so both boot orders recover on their own. A **third** allocator,
 `poolChainBusFor(node, linkName, width)`, hands out private buses for runtime synth chains — same
 ownership shape (one `(node, name)` pair, released on `/n_end`) but no server round-trip at all,

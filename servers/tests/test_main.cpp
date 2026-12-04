@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -712,6 +713,51 @@ bool test_supercollider_pool()
   if (success)
     std::cout << "OK: Buffer pool ownership works (claim, reuse, release, exhaustion)."
               << std::endl;
+  return success;
+}
+
+bool test_sc_id_pool_refuses_when_full()
+{
+  std::cout << "\n--- Running Test: SuperColliderManager ID pool refuses when full ---"
+            << std::endl;
+  bool success = true;
+  auto check = [&](const char *name, bool ok)
+  {
+    if (!ok)
+    {
+      std::cerr << "FAILED: ID pool full: " << name << std::endl;
+      success = false;
+    }
+  };
+
+  SuperColliderManager mgr;
+  std::set<int> seen;
+  bool inRange = true;
+  int last = -1;
+  for (int i = 0; i < 20000; i++)
+  {
+    int id = mgr.getNextId("t");
+    if (id < 0)
+      break;
+    if (id < 4000 || id > 10000)
+      inRange = false;
+    seen.insert(id);
+    last = id;
+  }
+  check("IDs within 4000-10000", inRange);
+  check("6001 distinct IDs handed out", seen.size() == 6001);
+  check("next call refuses", mgr.getNextId("t") == -1);
+
+  auto p = mgr.getPersistentID("k", true);
+  check("persistent create refused", p.first == -1 && !p.second);
+  check("refused key not registered", mgr.getPersistentID("k", false).first == -1);
+
+  mgr.onNodeEnd(last);
+  check("freed ID is handed out again", mgr.getNextId("t") == last);
+  check("pool refuses again", mgr.getNextId("t") == -1);
+
+  if (success)
+    std::cout << "OK: a full ID pool refuses instead of reusing a live ID." << std::endl;
   return success;
 }
 
@@ -7828,6 +7874,7 @@ int main()
   all_tests_passed &= test_supercollider_pool();         // Verify buffer pool ownership
   all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
   all_tests_passed &= test_supercollider_reset_reload(); // /sc/reset -> cue re-entry, once
+  all_tests_passed &= test_sc_id_pool_refuses_when_full(); // Full pool returns -1
   all_tests_passed &= test_sc_leak_sweep_gate();         // Verify the /status gate
   all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup

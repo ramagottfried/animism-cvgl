@@ -1526,6 +1526,7 @@ function M.chain(output, cfg)
     if cfg.key then
         local is_new
         group_id, is_new = sc:persistentID(cfg.key, true)
+        if group_id < 0 then return nil end   -- ID pool full: refused, key not registered
         if not is_new then
             -- As spawn_persistent does: say so, and hand back what is running,
             -- so a cue that assigns the result keeps its handles on the chain.
@@ -1535,6 +1536,7 @@ function M.chain(output, cfg)
         end
     else
         group_id = sc:nextID("chain")
+        if group_id < 0 then return nil end   -- ID pool full: refused
     end
     local function release()
         sc:releaseNode(group_id)

@@ -38,6 +38,19 @@ same frame. Its `delta_centroid_x/y/dist`, `start_centroid_x/y` and `elapsed_con
 from the vanished contour; now a new contour starts at 0 and at its own centroid. This case
 became reachable only with the radius fix. Test: `test_cv_tracker_recycled_id`.
 
+## 2026-12-01 (f) — A full node-ID pool refuses new nodes
+
+Before: with all 6001 node IDs (4000-10000) taken, `getNextId` printed "FATAL" and returned an ID
+that was already in use, so `/s_new` duplicated a live node's ID, and a persistent key could map to
+another voice's node, so `set`/`kill` reached the wrong voice. Now it returns -1 and changes
+nothing. The first refusal prints a red line (once per episode); when an allocation succeeds again
+a yellow line gives the count refused.
+
+Lua-facing: `sc:nextID` and `sc:persistentID` return -1 when the pool is full (`persistentID` as
+`-1, false`, with the key not registered). `sc_lib.spawn`, `spawn_persistent` (`nil, false`),
+`spawnGroup` and `chain` return nil and emit nothing. A cue calling `sc:nextID` directly must
+check the result (`proj/basic-test/cue_2.lua:92` does not).
+
 ## 2026-12-01 (e) — `tests/run_cvgl_tests.sh`
 
 Runs `cvgl_tests` from `build/` with a 300 s timeout (`CVGL_TEST_TIMEOUT`), the full log in

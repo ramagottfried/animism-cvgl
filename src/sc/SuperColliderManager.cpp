@@ -181,33 +181,48 @@ void SuperColliderManager::reportSCFailure(const std::string &cmd, const std::st
 int SuperColliderManager::getNextId(const std::string &type)
 {
   std::lock_guard<std::mutex> lock(managerMutex);
-  int startId = currentId;
+  int probe = currentId;
   int attempts = 0;
-  // Safety break to prevent infinite loops if 100% full
-  int maxAttempts = idAllocationMap.size();
+  const int maxAttempts = static_cast<int>(idAllocationMap.size());
 
   // Simple rollover search
-  while (idAllocationMap[currentId - m_minId])
+  while (idAllocationMap[probe - m_minId])
   {
-    currentId++;
-    if (currentId > m_maxId)
-      currentId = m_minId;
+    probe++;
+    if (probe > m_maxId)
+      probe = m_minId;
 
     attempts++;
     if (attempts >= maxAttempts)
     {
-      std::cerr << "[SuperColliderManager] FATAL: ID Pool 100% Full! Returning valid ID but "
-                   "collision imminent."
-                << std::endl;
-      break;
+      // Every ID is taken: refuse rather than hand out one that is in use.
+      ++m_idsRefused;
+      if (!m_idPoolFullReported)
+      {
+        std::cerr << "\033[1;31m[SuperColliderManager] Node ID pool full (" << maxAttempts
+                  << " IDs, " << m_minId << "-" << m_maxId
+                  << "): refusing new nodes. IDs lost to a dropped /n_end come back once the "
+                     "server is down to <= "
+                  << kMaxServerNodesForTree << " nodes.\033[0m" << std::endl;
+        m_idPoolFullReported = true;
+      }
+      return -1;
     }
   }
 
-  // Found free spot (or forced)
+  currentId = probe;
   idAllocationMap[currentId - m_minId] = true;
   m_idType[currentId - m_minId] = type;
   m_idAllocTime[currentId - m_minId] = std::chrono::steady_clock::now();
   int allocatedId = currentId;
+
+  if (m_idsRefused > 0)
+  {
+    std::cerr << "\033[1;33m[SuperColliderManager] Node ID pool has room again; " << m_idsRefused
+              << " node(s) were refused while it was full.\033[0m" << std::endl;
+  }
+  m_idsRefused = 0;
+  m_idPoolFullReported = false;
 
   // Advance for next call
   currentId++;
@@ -236,6 +251,8 @@ std::pair<int, bool> SuperColliderManager::getPersistentID(const std::string &ke
 
   // Create new using normal allocator (which acquires the lock internally)
   int id = getNextId(key);
+  if (id < 0)
+    return {-1, false};
 
   std::lock_guard<std::mutex> lock(managerMutex);
   // Double-check in case another thread inserted it while we were unlocked
@@ -1382,6 +1399,8 @@ void SuperColliderManager::clearAllNodes()
   std::fill(bufferAllocationMap.begin(), bufferAllocationMap.end(), false);
 
   // Reset counters
+  m_idPoolFullReported = false;
+  m_idsRefused = 0;
   currentId = m_minId;
   currentBufferId = m_minBufferId;
 

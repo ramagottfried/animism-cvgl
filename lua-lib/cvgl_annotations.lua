@@ -114,7 +114,7 @@ function SuperColliderManager:verify() end
 ---Get the next unique Node ID.
 ---`type` is recorded only so the full-pool leak sweep can name a leaked ID.
 ---@param type? string Optional synth/node type
----@return integer
+---@return integer id  -1 when every ID is in use (the pool is full): nothing was allocated, send nothing
 function SuperColliderManager:nextID(type) end
 
 ---Get a timestamp with offset.
@@ -130,7 +130,7 @@ function SuperColliderManager:immediate() end
 ---Get or create a persistent ID for a named key.
 ---@param key string  persistent node key
 ---@param createIfMissing? boolean default false: an unknown key is not reserved
----@return integer id, boolean is_new
+---@return integer id, boolean is_new  `-1, false` when the key is new and the ID pool is full (the key is not registered)
 function SuperColliderManager:persistentID(key, createIfMissing) end
 
 ---Get a persistent value.

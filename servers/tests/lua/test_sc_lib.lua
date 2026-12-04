@@ -2603,6 +2603,49 @@ do
 end
 
 -- ---------------------------------------------------------------------------
+print("\n=== a full node-ID pool (-1) refuses without emitting ===")
+-- ---------------------------------------------------------------------------
+do
+    local pc = printc
+    local said = {}
+    printc = function(_, msg) said[#said + 1] = tostring(msg) end
+    local function full()
+        local p = chainPool()
+        p.nextID = function() return -1 end
+        p.persistentID = function() return -1, false end
+        return p
+    end
+    local function quiet() return #said == 0 end
+
+    sc = full()
+    local out = newOut()
+    check("spawn: nextID -1 returns nil", sc_lib.spawn(out, { def = "sineSlider", args = { dur = 0.1 } }), nil)
+    check("...and emits nothing", #out.msgs, 0)
+
+    out = newOut()
+    check("spawnGroup: nextID -1 returns nil", sc_lib.spawnGroup(out, {}), nil)
+    check("...with no /g_new", #out.msgs, 0)
+
+    out = newOut()
+    local id, is_new = sc_lib.spawn_persistent(out, { key = "k", def = "sineSlider", args = { dur = 0.1 } })
+    check("spawn_persistent: refused returns nil, false", id == nil and is_new == false, true)
+    check("...and emits nothing", #out.msgs, 0)
+
+    out = newOut()
+    local stages = { { def = "sineSlider", args = { dur = 0.1 } } }
+    check("unkeyed chain: nextID -1 returns nil", sc_lib.chain(out, { stages = stages }), nil)
+    check("...and emits nothing", #out.msgs, 0)
+
+    out = newOut()
+    check("keyed chain: persistentID -1 returns nil",
+        sc_lib.chain(out, { key = "ck", stages = stages }), nil)
+    check("...and emits nothing", #out.msgs, 0)
+    check("none of these print 'already running'", quiet(), true)
+
+    printc = pc
+end
+
+-- ---------------------------------------------------------------------------
 print("")
 if fails > 0 then
     print(string.format("FAILED: %d assertion(s)", fails))

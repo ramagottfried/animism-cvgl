@@ -99,6 +99,7 @@ function M.spawn(output, params)
     local we_allocated = false
     if not node_id then
         node_id = sc:nextID(synth_name)
+        if node_id < 0 then return nil end   -- ID pool full: refused
         we_allocated = true
     end
 
@@ -195,7 +196,8 @@ function M.spawn_persistent(output, params)
 
     -- Get or create persistent ID (survives reload)
     local node_id, is_new = sc:persistentID(key, true)
-    
+    if node_id < 0 then return nil, false end   -- ID pool full: refused, key not registered
+
     if not is_new then
         -- Already exists - just update it
         M.set(output, node_id, params.args)
@@ -448,13 +450,14 @@ M.done = setmetatable({
 --- every node inside it.
 ---@param output cvgl.MapOSC  the bundle the OSC messages are added to
 ---@param params? SynthGroupParams
----@return integer|nil group_id  nil if before=/after= could not be resolved
+---@return integer|nil group_id  nil if before=/after= could not be resolved, or the node-ID pool is full
 function M.spawnGroup(output, params)
     params = params or {}
     local add_action, target_id = resolve_order("spawnGroup", params)
     if not target_id then return nil end
 
     local group_id = params.node_id or sc:nextID("group")
+    if group_id < 0 then return nil end   -- ID pool full: refused
     sc_args.fade_nodes[group_id] = nil   -- recycled ID
     sc_args.chain_stages[group_id] = nil
     output:add(prefix("/g_new"), group_id, add_action, target_id)
