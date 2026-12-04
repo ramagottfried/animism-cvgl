@@ -112,6 +112,10 @@ struct AnalysisData
   // other than the current generation means a processor that is no longer selected made it.
   uint64_t processor_generation = 0;
 
+  // The cvglCV tracking epoch when this frame was submitted; bumped by a real processor change and
+  // by /cv/track/reset; 0 = never submitted. Not exposed to Lua.
+  uint64_t track_epoch = 0;
+
   void initSizeFromIdx()
   {
     size_t n = contour_idx.size();

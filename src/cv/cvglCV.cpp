@@ -98,8 +98,12 @@ std::vector<Parameter> cvglCV::getStrategyParams()
 void cvglCV::selectProcessor(int index, ICVProcessor* proc)
 {
   m_use_preprocess = index;
+  std::lock_guard<std::mutex> lock(m_select_lock);
   if (m_active_processor.exchange(proc) != proc)
+  {
     m_processor_generation.fetch_add(1);
+    ++m_track_epoch;
+  }
 }
 
 
@@ -131,7 +135,7 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
 
 
 void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                             uint64_t generation, ICVProcessor *proc)
+                             uint64_t generation, uint64_t epoch, ICVProcessor *proc)
 {
     // Called only from submitFrame, inside m_submit_lock, so seq order is submit order.
     const uint64_t seq = ++m_frame_seq;
@@ -165,8 +169,9 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
             m_minsize,
             m_maxsize,
             m_parents_only,
-            [this, proc, generation, seq](AnalysisData data) {
+            [this, proc, generation, epoch, seq](AnalysisData data) {
                 data.processor_generation = generation;
+                data.track_epoch = epoch;
 
                 // 1. Fast path: Geometry for Visualization/GL
                 // This runs on the calling thread (worker thread from analyzeAsync)
@@ -189,6 +194,7 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
         AnalysisData emptyData;
         emptyData.frame_time = timestamp;
         emptyData.processor_generation = generation;
+        emptyData.track_epoch = epoch;
         if (m_geometry_callback) m_geometry_callback(emptyData);
         m_tracking.offer(seq, TrackingItem{nullptr, std::move(emptyData)});
     }
@@ -197,7 +203,11 @@ void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> 
 void cvglCV::runTracking(TrackingItem &item)
 {
     if (m_shutting_down) return;
+    // m_tracked_epoch is touched only here; the gate runs one item at a time. The first tracked
+    // frame of an epoch is tracked against empty history: all note-ons, no note-offs.
+    if (item.proc && item.data.track_epoch != m_tracked_epoch) item.proc->resetTracking();
     if (item.proc) item.proc->analysisThread(item.data);
+    m_tracked_epoch = item.data.track_epoch;
     if (m_mapping_callback) m_mapping_callback(std::move(item.data));
 }
 
@@ -217,8 +227,12 @@ std::vector<Parameter> cvglCV::getParameters()
         param::Float("/cv/min_size", "Minimum contour size", m_minsize, 0.0f, 1.0f),
         param::Float("/cv/max_size", "Maximum contour size", m_maxsize, 0.0f, 1.0f),
         param::Bool("/cv/parents_only", "Only track parent contours", m_parents_only),
-        param::Trigger("/cv/track/reset", "Reset tracking history and IDs.",
-            [this]() { for(auto& p : m_processors) p->resetTracking(); }),
+        param::Trigger("/cv/track/reset",
+            "Restart tracking from the next frame tracked; open contours get note-offs.",
+            [this]() {
+                std::lock_guard<std::mutex> lock(m_select_lock);
+                ++m_track_epoch;
+            }),
     };
 }
 
@@ -236,10 +250,16 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
   if (!cv_lock.owns_lock())
     return false;
 
-  // The generation before the processor: see m_processor_generation. Loaded once, so the analysis
-  // runs on the processor that preprocessed this frame even if /cv/use/preprocess lands in between.
-  const uint64_t generation = m_processor_generation.load();
-  ICVProcessor *proc = m_active_processor.load();
+  // Generation, epoch and processor read together: see m_select_lock. The analysis runs on the
+  // processor that preprocessed this frame even if /cv/use/preprocess lands in between.
+  uint64_t generation, epoch;
+  ICVProcessor *proc;
+  {
+    std::lock_guard<std::mutex> sl(m_select_lock);
+    generation = m_processor_generation.load();
+    epoch = m_track_epoch;
+    proc = m_active_processor.load();
+  }
   std::set<std::string> wanted;
   {
     std::lock_guard<std::mutex> wl(m_wanted_lock);
@@ -262,7 +282,7 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
 
   if (analyze)
   {
-    triggerAnalysis(frame_timestamp, generation, proc);
+    triggerAnalysis(frame_timestamp, generation, epoch, proc);
   }
   return true;
 }

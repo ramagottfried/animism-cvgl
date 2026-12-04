@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <condition_variable>
 #include <set>
 #include <memory>
 #include <random>
@@ -4526,6 +4527,308 @@ static bool test_cv_tracker_recycled_id()
   return ok;
 }
 
+// The real path: cvglCV submit -> tracking -> mapping callback -> CueRunner::frameDataToLua -> a
+// fixture cue that writes the ids it saw. Every note-on a cue sees gets exactly one note-off, and
+// it never sees a sustain for an id it has no open note-on for -- across processor switches,
+// passthrough and /cv/track/reset, sequentially and under a concurrent switcher.
+static bool test_cv_track_epoch()
+{
+  std::cout << "\n--- Testing CV tracking epoch: open contours are closed ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  struct Entry
+  {
+    std::vector<int> on, sus, off;
+  };
+  auto readList = [](const MapOSC &out, const char *addr)
+  {
+    std::vector<int> v;
+    if (!out.addressExists(addr))
+      return v;
+    const OSCAtomVector &a = out.at(addr);
+    const int n = (int)a.get<float>(0);
+    for (int i = 1; i <= n; ++i)
+      v.push_back((int)a.get<float>(i));
+    return v;
+  };
+  auto sorted = [](std::vector<int> v)
+  {
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  auto str = [](const std::vector<int> &v)
+  {
+    std::string s = "[";
+    for (int x : v)
+      s += std::to_string(x) + " ";
+    return s + "]";
+  };
+
+  SuperColliderManager scm;
+  CueRunner runner(&scm, {"fixtures/epoch/?.lua"}, "fixtures/epoch/", "", "set-cue-order", 0, 0,
+                   {});
+  cvglCV eng;
+  runner.setProcessorGeneration([&eng] { return eng.processorGeneration(); });
+
+  std::mutex mu;
+  std::condition_variable cvar;
+  std::vector<Entry> log;
+  uint64_t callbacks = 0;
+  auto lastCallback = std::chrono::steady_clock::now();
+  eng.setMappingCallback(
+      [&](AnalysisData d)
+      {
+        MapOSC out;
+        runner.frameDataToLua(d, out);
+        std::lock_guard<std::mutex> lk(mu);
+        if (out.addressExists("/on"))
+          log.push_back({readList(out, "/on"), readList(out, "/sus"), readList(out, "/off")});
+        ++callbacks;
+        lastCallback = std::chrono::steady_clock::now();
+        cvar.notify_all();
+      });
+
+  MapOSC go;
+  go.addMessage("/cue", 1);
+  runner.oscToLua(go);
+
+  auto choose = [&eng](const std::string &key)
+  {
+    for (auto &p : eng.getStrategyParams())
+      if (p.address == "/cv/use/preprocess")
+      {
+        OSCAtomVector av;
+        av.appendValue(key);
+        p.set(av);
+        return;
+      }
+    assert(false);
+  };
+  auto reset = [&eng]
+  {
+    for (auto &p : eng.getParameters())
+      if (p.address == "/cv/track/reset")
+      {
+        p.set(OSCAtomVector());
+        return;
+      }
+    assert(false);
+  };
+  auto blobs = []
+  {
+    cv::Mat m(200, 200, CV_8UC3, cv::Scalar(20, 20, 20));
+    cv::rectangle(m, cv::Point(20, 40), cv::Point(60, 80), cv::Scalar(230, 230, 230), cv::FILLED);
+    cv::rectangle(m, cv::Point(120, 110), cv::Point(170, 160), cv::Scalar(230, 230, 230),
+                  cv::FILLED);
+    cv::UMat u;
+    m.copyTo(u);
+    return u;
+  };
+  // One frame, then wait for its mapping callback (5 s bound). Returns its log entry, or nullptr
+  // if the cue never saw it.
+  Entry last;
+  auto step = [&]() -> bool
+  {
+    uint64_t before;
+    size_t logBefore;
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      before = callbacks;
+      logBefore = log.size();
+    }
+    if (!eng.submitFrame(blobs(), 0, std::chrono::system_clock::now(), true))
+      return false;
+    std::unique_lock<std::mutex> lk(mu);
+    if (!cvar.wait_for(lk, std::chrono::seconds(5), [&] { return callbacks > before; }))
+      return false;
+    if (log.size() == logBefore)
+      return false;
+    last = log.back();
+    return true;
+  };
+
+  // The log invariants of every entry, in order.
+  auto invariants = [&](const std::vector<Entry> &entries)
+  {
+    std::set<int> open;
+    std::string bad;
+    for (size_t k = 0; k < entries.size() && bad.empty(); ++k)
+    {
+      const Entry &e = entries[k];
+      for (int id : e.off)
+      {
+        if (!open.erase(id))
+          bad = "frame " + std::to_string(k) + ": note-off for closed id " + std::to_string(id);
+      }
+      for (int id : e.sus)
+        if (bad.empty() && !open.count(id))
+          bad = "frame " + std::to_string(k) + ": sustain for closed id " + std::to_string(id);
+      for (int id : e.on)
+      {
+        if (bad.empty() && !open.insert(id).second)
+          bad = "frame " + std::to_string(k) + ": note-on for open id " + std::to_string(id);
+      }
+    }
+    return bad;
+  };
+
+  // a. basic: note-ons, then sustains.
+  choose("basic");
+  bool a = step();
+  const std::vector<int> firstOn = sorted(last.on);
+  report("a1 first frame: note-ons", a && firstOn.size() >= 2 && last.sus.empty() && last.off.empty(),
+         "on " + str(last.on));
+  step();
+  step();
+  report("a2 then sustains", sorted(last.sus) == firstOn && last.on.empty() && last.off.empty(),
+         "sus " + str(last.sus));
+  if (firstOn.size() < 2)
+  {
+    eng.stop();
+    eng.shutdownWorkers();
+    return false;
+  }
+
+  // b. passthrough: one frame of note-offs, then nothing.
+  choose("none");
+  bool b = step();
+  report("b1 passthrough closes every open id",
+         b && sorted(last.off) == firstOn && last.on.empty() && last.sus.empty(),
+         "off " + str(last.off));
+  step();
+  report("b2 later passthrough frames are empty",
+         last.on.empty() && last.sus.empty() && last.off.empty(), "on " + str(last.on));
+
+  // c. back to basic on the same blobs: a fresh start, no sustains.
+  choose("basic");
+  bool c = step();
+  report("c basic returns fresh",
+         c && sorted(last.on) == firstOn && last.sus.empty() && last.off.empty(),
+         "on " + str(last.on) + " sus " + str(last.sus));
+  step();
+
+  // d. /cv/track/reset with blobs present.
+  reset();
+  bool d = step();
+  report("d reset closes and reopens",
+         d && sorted(last.off) == firstOn && sorted(last.on) == firstOn && last.sus.empty(),
+         "off " + str(last.off) + " on " + str(last.on) + " sus " + str(last.sus));
+  step();
+  report("d2 sustains after the reset", sorted(last.sus) == firstOn && last.on.empty(),
+         "sus " + str(last.sus));
+
+  // e. another processor that finds contours on the same frames, and back. Each switch closes
+  // what the previous one left open (possibly nothing).
+  std::vector<int> openIds = firstOn;
+  std::string found;
+  for (const char *key : {"canny", "graphseg", "seeds", "textureenergy"})
+  {
+    choose(key);
+    const bool got = step();
+    const bool closed = got && sorted(last.off) == openIds && last.sus.empty();
+    if (!closed)
+    {
+      report("e1 other processor closes the previous ids", false,
+             std::string(key) + ": off " + str(last.off) + " want " + str(openIds));
+      found.clear();
+      break;
+    }
+    openIds = sorted(last.on);
+    if (!openIds.empty())
+    {
+      found = key;
+      report("e1 other processor closes basic's ids and opens its own", true,
+             found + ": on " + str(last.on));
+      break;
+    }
+  }
+  if (!found.empty())
+  {
+    choose("basic");
+    bool e2 = step();
+    report("e2 back to basic closes the other's ids and starts fresh",
+           e2 && sorted(last.off) == openIds && sorted(last.on) == firstOn && last.sus.empty(),
+           "off " + str(last.off) + " on " + str(last.on) + " sus " + str(last.sus));
+  }
+  else
+  {
+    std::cout << "  SKIP e: no other processor found contours on these frames" << std::endl;
+    choose("basic");
+    step();
+  }
+
+  // f. the contract across the whole sequential log.
+  std::vector<Entry> seqLog;
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    seqLog = log;
+  }
+  std::string bad = invariants(seqLog);
+  report("f sequential log obeys the note-on/off contract", bad.empty(),
+         bad.empty() ? std::to_string(seqLog.size()) + " frames" : bad);
+
+  // Stress: a submitter at full speed against a switcher and /cv/track/reset.
+  std::atomic<bool> submitting{true};
+  std::thread submitter(
+      [&]
+      {
+        for (int i = 0; i < 300; ++i)
+          eng.submitFrame(blobs(), 0, std::chrono::system_clock::now(), true);
+        submitting = false;
+      });
+  std::thread switcher(
+      [&]
+      {
+        std::mt19937 rng(7);
+        const char *keys[] = {"basic", "none", "canny"};
+        while (submitting)
+        {
+          const int r = (int)(rng() % 4);
+          if (r == 3)
+            reset();
+          else
+            choose(keys[r]);
+          std::this_thread::sleep_for(std::chrono::microseconds(rng() % 3000));
+        }
+      });
+  submitter.join();
+  switcher.join();
+  {
+    // Drain: no callback for ~300 ms, bounded.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::lock_guard<std::mutex> lk(mu);
+      if (std::chrono::steady_clock::now() - lastCallback > std::chrono::milliseconds(300))
+        break;
+    }
+  }
+  // The log continues from the sequential part (the cue's open set does too).
+  std::vector<Entry> stressLog;
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    stressLog = log;
+  }
+  bad = invariants(stressLog);
+  report("g stress log obeys the note-on/off contract",
+         bad.empty() && stressLog.size() > seqLog.size(),
+         bad.empty() ? std::to_string(stressLog.size() - seqLog.size()) +
+                           " stress frames reached the cue"
+                     : bad);
+
+  // Join the workers before the lock and log above (declared after eng) are destroyed.
+  eng.stop();
+  eng.shutdownWorkers();
+  return ok;
+}
+
 // computeFlowLayers on synthetic DIS-style flow (pixels per frame, image y down): the y flip,
 // the frame-fraction units, and the signs of divergence and curl.
 static bool test_cv_flow_layers()
@@ -7898,6 +8201,7 @@ int main()
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
+  all_tests_passed &= test_cv_track_epoch(); // open contours closed on processor change / reset
   all_tests_passed &= test_newest_analysis_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)

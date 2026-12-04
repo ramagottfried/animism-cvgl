@@ -516,7 +516,7 @@ what matters most when making changes:
   that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
-CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks:
+CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor generation, tracking epoch and processor one consistent triple):
 `m_submit_lock` (private to `cvglCV::submitFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
 dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
 (`include/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's

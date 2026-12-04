@@ -285,7 +285,8 @@ function AnalysisData:noteOn_idx() end
 ---@return integer[]
 function AnalysisData:sustain_idx() end
 
----Get list of indices (1-based) for blobs that disappeared (Note Off) this frame.
+---Get list of indices (1-based) for blobs that disappeared (Note Off) this frame. Also closes every
+---open contour on the first frame after a processor change, passthrough or `/cv/track/reset`.
 ---@return integer[]
 function AnalysisData:noteOff_prev_idx() end
 

@@ -6,6 +6,25 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-04 (c) — Tracking restarts cleanly on a processor change or `/cv/track/reset`
+
+Contour tracking keeps history per processor. Before: switching processor never reset it, so a
+processor coming back resumed against stale history (contours arrived as sustains under old ids
+with no `noteOn`); the processor switched away from, or passthrough (`"none"`), never sent
+`noteOff`s for its open contours; and `/cv/track/reset` emptied every processor's history from the
+parameter thread mid-stream, so everything `noteOn`ed again from id 0, the old ids never got a
+`noteOff`, and it raced frames in flight.
+
+Now `cvglCV` keeps a tracking epoch, bumped by a real processor change and by `/cv/track/reset`
+(which no longer empties anything itself) and stamped on each analysis (`AnalysisData::track_epoch`,
+not exposed to Lua). The first frame tracked in a new epoch is tracked against empty history, and
+`CueRunner` gives the first frame the cue runs in a new epoch a `noteOff` for every contour it has
+open (`prev_id` / `noteOff_prev_idx`). What a cue sees: every `noteOn` gets exactly one `noteOff`,
+and never a sustain for an id it has no open `noteOn` for; a returning processor starts fresh (all
+`noteOn`s, no sustains); passthrough closes everything once, then sends nothing.
+`m_select_lock` makes a frame's generation, epoch and processor change and be read together.
+Test: `test_cv_track_epoch`.
+
 ## 2026-12-04 (b) — The "frame" tick arrives one analysis at a time, in submit order
 
 Analyses run in parallel on the CV thread pool and finish in any order, and each then ran the

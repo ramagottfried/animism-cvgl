@@ -574,6 +574,14 @@ returns the tracked contour id.
      path and checks that every note-on the cue saw gets a note-off. Rejected: (b) the epoch
      exposed to Lua, each cue releasing on a change itself; (c) `processor_generation` alone, which
      misses `/cv/track/reset` and leaves stale history; (d) leaving it to `world:clear`.
+
+     **Built 2026-12-04.** One addition to the design above: a `cvglCV::m_select_lock` makes
+     `selectProcessor`, the `/cv/track/reset` trigger and `submitFrame`'s read of (generation,
+     epoch, processor) one critical section. With three separate atomics no load order makes the
+     triple consistent: a frame stamped with an old epoch but a new generation (or the reverse)
+     lets a cue see one frame tracked against stale history. Under the lock a new generation
+     implies a new epoch and the new processor. Test: `test_cv_track_epoch`
+     (`servers/tests/test_main.cpp`; fixture cue `servers/tests/fixtures/epoch/`).
    - d. **Removal is its own event. DECIDED (user, 2026-12-04).** As first specified, `"rest"`
      meant both "settled" and "removed", and `clear` sent it for every mass, so a reader reacting
      to settling fired for every mass at each cue change and hot reload. Now `"remove"` is the one

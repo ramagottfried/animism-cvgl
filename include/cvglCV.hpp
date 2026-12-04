@@ -35,10 +35,11 @@ public:
   // Update: accept timestamp to track frame origin time
   // void analyzeContour(cv::UMat threshold_img, std::chrono::time_point<std::chrono::system_clock> timestamp); // Deprecated
   
-  // `generation` is stamped on the result as AnalysisData::processor_generation. `proc` is the
-  // processor that preprocessed the frame (nullptr: passthrough, empty result).
+  // `generation` and `epoch` are stamped on the result as AnalysisData::processor_generation and
+  // track_epoch. `proc` is the processor that preprocessed the frame (nullptr: passthrough, empty
+  // result).
   void triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                       uint64_t generation, ICVProcessor *proc);
+                       uint64_t generation, uint64_t epoch, ICVProcessor *proc);
 
   // Frame Buffer Management
   // Returns true when a new camera frame was swapped in.
@@ -131,9 +132,19 @@ protected:
   // Written by /cv/use/preprocess on whichever thread sets it; read by the camera thread and the
   // GUI.
   std::atomic<ICVProcessor*> m_active_processor{nullptr};
-  // Bumped after m_active_processor is stored and read before it is loaded, so a result stamped
-  // with the new generation was always made by the new processor (the reverse only over-blanks).
+  // Bumped by a real processor change (selectProcessor).
   std::atomic<uint64_t> m_processor_generation{1};
+  // Makes (m_processor_generation, m_track_epoch, m_active_processor) change and be read together.
+  // With three separate atomics no load order makes the triple consistent: a frame stamped with an
+  // old epoch but a new generation (or the reverse) would let a cue see one frame tracked against
+  // stale history. Under this lock a frame's generation, epoch and processor always belong
+  // together, so a new generation implies a new epoch and the new processor. The atomics stay
+  // atomic because the GUI and CueRunner read them lock-free. Lock order: m_submit_lock ->
+  // m_select_lock; nothing takes m_submit_lock while holding this.
+  std::mutex m_select_lock;
+  // Tracking epoch: bumped by a real processor change and by /cv/track/reset. Guarded by
+  // m_select_lock. A frame tracked in a new epoch starts from empty history (runTracking).
+  uint64_t m_track_epoch = 1;
   void selectProcessor(int index, ICVProcessor* proc);
 
   // One analysis awaiting tracking and the cue's frame tick; `proc` is null in passthrough.
@@ -146,6 +157,9 @@ protected:
   // submit order, newest wins. Declared before m_thread_pool so it outlives the pool's threads.
   void runTracking(TrackingItem &item);
   NewestAnalysisGate<TrackingItem> m_tracking{[this](TrackingItem &item) { runTracking(item); }};
+  // The epoch of the last item runTracking ran (passthrough included); touched only in
+  // runTracking, which the gate runs one item at a time.
+  uint64_t m_tracked_epoch = 0;
   std::atomic<uint64_t> m_frame_seq{0}; // stamped in triggerAnalysis, under m_submit_lock
 
   std::unique_ptr<ThreadPool> m_thread_pool;

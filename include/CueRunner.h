@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -257,5 +258,15 @@ private:
   void sendOutput(MapOSC &bundle);
   // Under m_luaLock, like every read of m_processorGeneration.
   bool isStale(const AnalysisData &data) const;
+  // Closes what the cue left open when tracking restarted (processor change, passthrough,
+  // /cv/track/reset): on the first frame of a new track_epoch, rewrites data's note-off lists to
+  // hold every open id, then records this frame's note-ons/offs. Under m_luaLock; not for stale
+  // frames, whose lists never reached the cue.
+  void closeOpenContours(AnalysisData &data);
+  // Ids opened by note-ons in frames the cue ran and not yet closed; describes the tracking
+  // stream, so it survives cue changes and hot reloads. Guarded by m_luaLock.
+  std::set<int> m_openContourIds;
+  // track_epoch of the last frame the cue ran; 0 = none yet. Guarded by m_luaLock.
+  uint64_t m_lastTrackEpoch = 0;
   std::function<uint64_t()> m_processorGeneration;
 };

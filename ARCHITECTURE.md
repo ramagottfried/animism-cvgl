@@ -96,6 +96,7 @@ The architecture is built on several key software engineering principles:
 * **Key Interactions:**
     * **Entry points, one per input:** `frameDataToLua` (camera frame), `oscToLua`, `keyToLua`, `mouseToLua`, `processMidiMessage` (the MIDI callback) and `timerLoop` (the clock thread). They are called from different threads. Each builds its event, takes `m_luaLock`, and calls the one private tick path, `runTick(event, [analysis,] source)`; what the cue wrote is sent with `sendOutput` after the lock is released (the frame path returns it to its caller instead).
     * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot. Analysis a deselected CV processor made (its `processor_generation` is not the current one, §3d; `lua_core` wires this with `setProcessorGeneration`) runs no frame tick, and the other ticks read empty analysis in its place until the new processor's first frame. Nothing else drops a frame: a cue change, hot reload or pending CV settings do not.
+    * **Closing open contours (`closeOpenContours`):** `frameDataToLua` keeps the set of contour ids the cue has an open note-on for (`m_openContourIds`, from the frames it ran; note-offs then note-ons of each) and the `track_epoch` of the last such frame. On the first frame of a new epoch (processor change, passthrough, `/cv/track/reset`; §3a) it rewrites that frame's `prev_id` / `noteOff_prev_idx` to every open id, since the frame's own tracking was reset, so every note-on a cue sees gets one note-off. It runs before the analysis snapshot is stored, so timer/osc ticks see the same lists, modifies the frame in place (the inspector shows what the cue saw), skips stale frames, and survives cue changes and reloads (it describes the tracking stream).
     * **`driveCueTick()`:** The cue lifecycle for one tick: hot reload if a file changed, re-enter the cue after a SuperCollider boot, hold the first cue until the server has answered, then `init()` once after a cue change and `update()`.
     * **`enterCue()`:** The one way to switch cue (OSC `/cue`, MIDI map action, keyboard map, startup default): sets the cue number, clears `state`, restarts the cue clock and loads the cue; its `init()` runs on the next tick.
     * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.
@@ -153,6 +154,7 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                              |
                              +-> [NewestAnalysisGate m_tracking.offer(seq)] -> one frame at a time
                                    |
+                                   +-> [resetTracking() if the frame's track_epoch is new]
                                    +-> [analysisThread()] (tracking: ids, noteOn/noteOff)
                                    +-> mapping callback (the cue's "frame" tick)
 ```
@@ -178,8 +180,10 @@ its flow layers with its motion mask, so a still interior does not dilute them).
 threshold returns an empty job and must leave
 the processor's other buffers untouched, so a skipped frame costs nothing.
 
+**The tracking epoch.** Tracking history lives in each processor, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `cvglCV` keeps `m_track_epoch`, bumped by a real processor change (in `selectProcessor`, beside `m_processor_generation`) and by `/cv/track/reset` (which empties nothing itself); `submitFrame` stamps it on each analysis as `AnalysisData::track_epoch`. `runTracking`, which the gate runs one item at a time, keeps `m_tracked_epoch`: a frame whose epoch differs first calls `resetTracking()` on its processor, so the first frame of an epoch is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes generation, epoch and processor change together and be read together in `submitFrame`: with three separate atomics no load order makes the triple consistent, and a frame stamped with an old epoch but a new generation (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_submit_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
+
 ### b. Thread Safety Strategy
-The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads. A fourth stage, `NewestAnalysisGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
+The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_submit_lock` by `submitFrame`, and by `selectProcessor` and `/cv/track/reset`) keeps a frame's processor generation, tracking epoch and processor consistent. A fourth stage, `NewestAnalysisGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
 
 1.  **`m_submit_lock` (The Gatekeeper, in `cvglCV::submitFrame`):**
     *   **Scope:** `processFrame()`
@@ -222,9 +226,9 @@ front means switching mid-performance never stalls on construction, e.g. the ONN
 ones and leaves the active processor unchanged. The list order only sets the GUI dropdown, so a cue's
 choice survives reordering or adding processors.
 
-A real change (not re-selecting the current processor) bumps `cvglCV::processorGeneration()`.
-`submitFrame` reads the generation, then loads the processor once and hands it to both `preprocess`
-and `triggerAnalysis`, and stamps the generation on the result (`AnalysisData::processor_generation`);
+A real change (not re-selecting the current processor) bumps `cvglCV::processorGeneration()` and the tracking epoch (§3a).
+`submitFrame` reads the generation, epoch and processor together under `m_select_lock`, hands the processor to both `preprocess`
+and `triggerAnalysis`, and stamps the generation and epoch on the result (`AnalysisData::processor_generation`);
 the GL thread treats geometry whose generation is not the current one as stale, clearing it and
 dropping it until the new processor's first result, and `CueRunner` skips such a frame's tick
 (§2). That is the only thing that hides geometry: a cue change that keeps the processor does not. The TextureSynthesis model path is relative, resolved

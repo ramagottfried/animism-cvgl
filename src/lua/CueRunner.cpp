@@ -465,10 +465,37 @@ void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
   if (isStale(data))
     return;
 
+  // Before the cache, so timer/osc ticks see the same lists as the frame tick.
+  closeOpenContours(data);
+
   // The latest analysis, for the ticks that are not a frame (lock-free read).
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
 
   output = runTick(MapOSC{}, data, "frame");
+}
+
+void CueRunner::closeOpenContours(AnalysisData &data)
+{
+  if (m_lastTrackEpoch != 0 && data.track_epoch != m_lastTrackEpoch)
+  {
+    // First frame of a new epoch: its tracking was reset, so its own note-off lists are empty.
+    data.prev_id.assign(m_openContourIds.begin(), m_openContourIds.end());
+    data.noteOff_prev_idx.resize(data.prev_id.size());
+    for (size_t i = 0; i < data.noteOff_prev_idx.size(); ++i)
+      data.noteOff_prev_idx[i] = (int32_t)i;
+    m_openContourIds.clear();
+  }
+  else
+  {
+    for (int32_t j : data.noteOff_prev_idx)
+      if (j >= 0 && (size_t)j < data.prev_id.size())
+        m_openContourIds.erase(data.prev_id[j]);
+  }
+  // Note-offs first: an id can be closed and reopened in one frame (ids recycle).
+  for (int32_t i : data.noteOn_idx)
+    if (i >= 0 && (size_t)i < data.id.size())
+      m_openContourIds.insert(data.id[i]);
+  m_lastTrackEpoch = data.track_epoch;
 }
 
 MapOSC CueRunner::runTick(const MapOSC &event, const AnalysisData &data, const char *source)
