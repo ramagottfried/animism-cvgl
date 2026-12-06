@@ -35,7 +35,7 @@ void ProcessorTextureEnergy::process(const UMat& input, UMat& output) {
 
     // 2. Convert to grayscale
     cv::UMat gray;
-    cvtColor(input, gray, COLOR_RGB2GRAY);
+    cvtColor(input, gray, COLOR_BGR2GRAY);
     
     // 3. Compute local variance: Var(I) = E[I²] - E[I]²
     cv::UMat gray_f;

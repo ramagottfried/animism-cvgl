@@ -6,6 +6,23 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-06 — Gray is taken as BGR; DeckLink RGB 4:4:4 input reads correctly
+
+- **Every CV gray image is now `BGR2GRAY`** (was `RGB2GRAY` on BGR frames, which swapped the red
+  and blue weights). Camera, video file and DeckLink frames are all BGR. This shifts the
+  thresholds of Basic, Canny, Difference, DenseFlow and TextureEnergy slightly on colored
+  input, and the `intensity` / `edge_strength` layer stats (and so `focus(i)`) that cues read.
+  A tuned threshold may need a small nudge.
+- **`ICVProcessor::computeFeatureLayers(color, gray, color_mode, ...)` no longer converts**:
+  `color` must already be in `color_mode`'s space, and the focus layers come from the `gray`
+  passed in. `colorStats` still converts on the analysis worker. A processor that segments in a
+  color space passes the image it already has, then calls `measureStats` from its own stats
+  callback (as DenseFlow does), so nothing is converted twice.
+- **DeckLink**: an RGB 4:4:4 signal used to switch capture to 10-bit RGB, which the frame
+  handler then read as 8-bit YUV (garbage). It now captures 8-bit BGRA (alpha dropped), and
+  the frame handler picks its conversion from the frame's own pixel format, and honors the
+  row stride.
+
 ## 2026-12-04 (e) — `lib.physics`: virtual masses tied to targets
 
 `lua-lib/lib/physics.lua` (`require("lib.physics")`): masses on springs to moving targets, such as

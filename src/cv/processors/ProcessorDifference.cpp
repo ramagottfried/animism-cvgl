@@ -60,7 +60,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     
     // Convert diff to local gray for processing
     cv::UMat gray;
-    cvtColor(m_diff, gray, COLOR_RGB2GRAY);
+    cvtColor(m_diff, gray, COLOR_BGR2GRAY);
     
     // Invert?
     if (m_invert.load()) {

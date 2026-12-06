@@ -208,29 +208,19 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     }
 }
 
-void ICVProcessor::computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names)
+void ICVProcessor::computeFeatureLayers(const cv::UMat& color, const cv::UMat& gray, int color_mode,
+                                        std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names)
 {
-    if (color_src.empty()) return;
+    if (color.empty()) return;
 
-    // 1. Gray for the focus layers, taken BEFORE the color conversion below replaces color_src.
-    cv::UMat gray;
-    if (color_src.channels() == 3) cv::cvtColor(color_src, gray, cv::COLOR_RGB2GRAY);
-    else gray = color_src.clone();
-
-    // 2. Perform deferred color conversion (in place: color_src is this job's own copy)
-    if (color_mode == 1) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2HLS_FULL);
-    else if (color_mode == 2) cv::cvtColor(color_src, color_src, cv::COLOR_BGR2Lab);
-
-    // 3. Color channel layers
     std::vector<cv::UMat> channels;
-    cv::split(color_src, channels);
-    for(const auto& c : channels) out_layers.push_back(c);
+    cv::split(color, channels);
+    for (const auto& c : channels) out_layers.push_back(c);
 
     if (color_mode == 0)      out_names = {"b", "g", "r"};
     else if (color_mode == 1) out_names = {"h", "l", "s"};
     else                      out_names = {"l", "a", "b"};
 
-    // 4. Focus layers
     appendFocusLayers(gray, out_layers, out_names);
 }
 
@@ -326,11 +316,18 @@ void ICVProcessor::analyzeAsync(
 
 std::function<void(AnalysisData &)> ICVProcessor::colorStats(cv::UMat color_src, int color_mode)
 {
-    return [this, color_src = std::move(color_src), color_mode](AnalysisData &data) mutable {
+    return [this, color_src = std::move(color_src), color_mode](AnalysisData &data) {
         if (color_src.empty()) return;
+        cv::UMat gray, color;
+        if (color_src.channels() == 3) cv::cvtColor(color_src, gray, cv::COLOR_BGR2GRAY);
+        else gray = color_src;
+        if (color_mode == 1)      cv::cvtColor(color_src, color, cv::COLOR_BGR2HLS_FULL);
+        else if (color_mode == 2) cv::cvtColor(color_src, color, cv::COLOR_BGR2Lab);
+        else                      color = color_src;
+
         std::vector<cv::UMat> layers;
         std::vector<std::string> names;
-        computeFeatureLayers(color_src, color_mode, layers, names);
+        computeFeatureLayers(color, gray, color_mode, layers, names);
         measureStats(data, layers, names);
     };
 }

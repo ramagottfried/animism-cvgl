@@ -79,10 +79,13 @@ protected:
                       const std::vector<bool>& masked = {});
     
     /**
-     * @brief Helper to prepare feature layers (color channels + the focus layers) for analysis.
-     * Shared by all processors to ensure consistent stats.
+     * @brief Feature layers for measureStats: the three channels of `color`, named for the space
+     * `color_mode` says it is ALREADY in (0=BGR, 1=HLS, 2=Lab), then the focus layers of `gray`
+     * (appendFocusLayers). Converts nothing: colorStats converts on the analysis worker, and a
+     * processor that already works in a color space passes the image it has.
      */
-    virtual void computeFeatureLayers(cv::UMat& color_src, int color_mode, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
+    void computeFeatureLayers(const cv::UMat& color, const cv::UMat& gray, int color_mode,
+                              std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
 
     /**
      * @brief Appends the two layers focus(i) is computed from: "edge_strength" (Gx^2 + Gy^2,
@@ -145,8 +148,9 @@ protected:
     virtual AnalysisJob takeAnalysisJob() = 0;
 
     /**
-     * @brief The usual stats callback: color channels + focus layers of color_src (computeFeatureLayers),
-     * measured per contour. A no-op when color_src is empty.
+     * @brief The usual stats callback: converts the BGR color_src to color_mode's space and its
+     * gray on the analysis worker, then measures computeFeatureLayers per contour. A no-op when
+     * color_src is empty.
      */
     std::function<void(AnalysisData &)> colorStats(cv::UMat color_src, int color_mode);
 

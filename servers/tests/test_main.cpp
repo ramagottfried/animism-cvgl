@@ -4382,7 +4382,9 @@ public:
     cv::UMat src = bgr.getUMat(cv::ACCESS_READ);
     std::vector<cv::UMat> layers;
     std::vector<std::string> names;
-    computeFeatureLayers(src, mode, layers, names);
+    cv::UMat gray;
+    cv::cvtColor(src, gray, cv::COLOR_BGR2GRAY);
+    computeFeatureLayers(src, gray, mode, layers, names); // names only: no conversion needed
     return names;
   }
   // The pipeline path: analyzeContour -> stats -> analysisThread.

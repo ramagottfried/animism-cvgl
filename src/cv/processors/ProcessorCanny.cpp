@@ -14,7 +14,7 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
     // Legacy Canny Logic:
     // 1. Convert to Gray
     cv::UMat src_gray;
-    cvtColor(m_resized, src_gray, COLOR_RGB2GRAY);
+    cvtColor(m_resized, src_gray, COLOR_BGR2GRAY);
     
     // 2. Invert?
     if (m_invert.load()) {

@@ -337,12 +337,14 @@ HRESULT cvglDeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedE
         if (detectedSignalFlags & bmdDetectedVideoInputYCbCr422)
         {
             printf("YCbCr422 %u\n", bmdDetectedVideoInputYCbCr422);
-            pixelFormat = (m_pixelFormat == bmdFormat8BitYUV) ? bmdFormat8BitYUV : bmdFormat10BitYUV;
+            pixelFormat = bmdFormat8BitYUV;
         }
         else if (detectedSignalFlags & bmdDetectedVideoInputRGB444)
         {
             printf("RGB444\n");
-            pixelFormat = bmdFormat10BitRGB;
+            // 8-bit BGRA: OpenCV wants 8 bit, and dropping alpha (VideoInputFrameArrived) is the
+            // cheapest conversion to BGR there is.
+            pixelFormat = bmdFormat8BitBGRA;
         }
         else
         {
@@ -372,6 +374,7 @@ HRESULT cvglDeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedE
 
         // Enable video input with the properties of the new video stream
         m_deckLinkInput->EnableVideoInput(newDisplayMode->GetDisplayMode(), pixelFormat, bmdVideoInputEnableFormatDetection);
+        m_pixelFormat = pixelFormat;
 
         // Flush any queued video frames
         m_deckLinkInput->FlushStreams();
@@ -431,10 +434,18 @@ bail:
     {
         //checkFrameOrderStart();
         
+        // Only the two 8-bit formats VideoInputFormatChanged requests; anything else is dropped
+        // rather than read as the wrong layout.
+        const BMDPixelFormat format = videoFrame->GetPixelFormat();
+        const int rows = (int)videoFrame->GetHeight(), cols = (int)videoFrame->GetWidth();
+        const size_t step = (size_t)videoFrame->GetRowBytes();
         cv::UMat mRGB;
-        cv::cvtColor(cv::Mat((int)videoFrame->GetHeight(), (int)videoFrame->GetWidth(), CV_8UC2, data),
-                     mRGB,
-                     cv::COLOR_YUV2BGR_UYVY );
+        if (format == bmdFormat8BitYUV)
+            cv::cvtColor(cv::Mat(rows, cols, CV_8UC2, data, step), mRGB, cv::COLOR_YUV2BGR_UYVY);
+        else if (format == bmdFormat8BitBGRA)
+            cv::cvtColor(cv::Mat(rows, cols, CV_8UC4, data, step), mRGB, cv::COLOR_BGRA2BGR);
+        else
+            return S_OK;
         
         // --- Apply Flip ---
         applyFlip(mRGB);

@@ -44,7 +44,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     
     // 2. Convert to Gray
     cv::UMat src_gray;
-    cvtColor(m_src_color_sized, src_gray, COLOR_RGB2GRAY);
+    cvtColor(m_src_color_sized, src_gray, COLOR_BGR2GRAY);
 
 
 

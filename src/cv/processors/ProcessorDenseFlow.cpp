@@ -42,7 +42,7 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
 
     input.copyTo(m_resized);
     cv::UMat gray;
-    cvtColor(m_resized, gray, COLOR_RGB2GRAY);
+    cvtColor(m_resized, gray, COLOR_BGR2GRAY);
     
     // Blur handles noise which optical flow hates
     cv::UMat blur;
