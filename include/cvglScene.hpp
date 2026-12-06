@@ -101,7 +101,7 @@ public:
   GLuint getTexture(const std::string &name) const;
 
   // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as
-  // setDisplayFrame takes). Feeds the flow pass when flowWanted(), otherwise makes flow forget its
+  // setDisplayFrame takes). Feeds the flow pass when flowInUse(), otherwise makes flow forget its
   // frames. Call from the GL thread before render.
   void newCameraFrame(const cv::UMat &frame, double captureSeconds);
 
@@ -126,7 +126,7 @@ public:
   // known name the set lacks as absent.
   void setCvTextures(const CvTexMap &textures);
   // The known tex names (no "cv_") that a drawable or stage that runs names (see Plan).
-  std::set<std::string> wantedCvTextures() const;
+  std::set<std::string> cvTexturesInUse() const;
 
   // --- Camera textures ---
   // The number of configured cameras: makes the camera_<n> slots and names, and the /video/<n>/fit
@@ -139,7 +139,7 @@ public:
   void setDisplayFrame(const cv::Mat &frame);
   void setCameraFrame(int id, const cv::Mat &frame);
   // The camera ids that a drawable or stage that runs names as camera_<n>.
-  std::set<int> wantedCameras() const;
+  std::set<int> camerasInUse() const;
 
   // --- High-Level Updaters ---
   void updateFromAnalysis(const AnalysisResults &results, float resize_factor);
@@ -259,7 +259,7 @@ private:
     // Per enabled drawable that draws somewhere: the positions it is drawn into that run (the
     // screen's always does).
     std::unordered_map<const Drawable *, std::vector<int>> into;
-    bool flow = false;                 // the flow field is wanted
+    bool flow = false;                 // the flow field is in use
     std::set<int> cameras;             // camera_<n> ids a running reader names
     std::set<std::string> cv_textures; // CV tex names (no "cv_") a running reader names
     std::vector<std::pair<std::string, std::string>> warnings; // (key, message)
@@ -293,7 +293,7 @@ private:
   int consumerIndex(const Drawable *d) const; // -1 when d is not a consumer
 
   // The loop is listed and displace/amt is not 0, or motion is needed.
-  bool flowWanted() const;
+  bool flowInUse() const;
 
   // A mask producer: its shader, attributes (the /<name>/ parameters) and the RG8 target it draws
   // into, at the screen's size. The target is made when the pass first runs.

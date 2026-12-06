@@ -46,16 +46,16 @@ public:
     virtual std::vector<std::string> texNames() const { return {"display"}; }
 
     /**
-     * @brief Calls process(), then returns the wanted textures it published. `out` is also
-     * published as "mask" when wanted. Each tex is a fresh copy, so it is never overwritten by a
+     * @brief Calls process(), then returns the in-use textures it published. `out` is also
+     * published as "mask" when in use. Each tex is a fresh copy, so it is never overwritten by a
      * later frame.
      */
-    CvTexMap run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted);
+    CvTexMap run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& texturesInUse);
 
 protected:
     /**
      * @brief Publish a named image from inside process(). Does nothing outside run(), when `name`
-     * is not wanted, or when `img` is empty. An undeclared name or an image that is not
+     * is not in use, or when `img` is empty. An undeclared name or an image that is not
      * CV_8UC1 / CV_8UC3 is refused with a warning (once per name).
      */
     void publish(const std::string& name, const cv::UMat& img);
@@ -63,7 +63,7 @@ protected:
 private:
     void publishImpl(const std::string& name, const cv::UMat& img, bool declared);
     // Set by run() for the duration of process(); null otherwise. Camera thread only.
-    const std::set<std::string>* m_publish_wanted = nullptr;
+    const std::set<std::string>* m_publish_in_use = nullptr;
     CvTexMap* m_publish_out = nullptr;
     std::set<std::string> m_publish_warned; // read only by publish()
 

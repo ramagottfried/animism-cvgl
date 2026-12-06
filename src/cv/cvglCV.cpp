@@ -108,7 +108,7 @@ void cvglCV::selectProcessor(int index, ICVProcessor* proc)
 
 
 CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
-                            const std::set<std::string> &wanted)
+                            const std::set<std::string> &in_use)
 {
     // A processor coming back after another (or after passthrough) must not compare its first
     // frame against one from before the switch.
@@ -130,7 +130,7 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
 
     cv::UMat output;
     // Pass the ALREADY RESIZED image to the processor.
-    return proc->run(resized_input, output, wanted);
+    return proc->run(resized_input, output, in_use);
 }
 
 
@@ -275,12 +275,12 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
   const double aspect = processed_display_frame.rows > 0
                             ? (double)processed_display_frame.cols / processed_display_frame.rows
                             : 0.0;
-  std::set<std::string> wanted;
+  std::set<std::string> in_use;
   {
-    std::lock_guard<std::mutex> wl(m_wanted_lock);
-    wanted = m_wanted;
+    std::lock_guard<std::mutex> wl(m_textures_in_use_lock);
+    in_use = m_textures_in_use;
   }
-  CvTexMap textures = cvglCV::preprocess(processed_display_frame, proc, wanted);
+  CvTexMap textures = cvglCV::preprocess(processed_display_frame, proc, in_use);
 
   // Update Back Buffer (Locked - fast)
   // We do this inside the CV lock to ensure the displayed frame matches analysis input
@@ -366,10 +366,10 @@ void cvglCV::signalFrameReady()
   m_frame_ready_to_swap = true;
 }
 
-void cvglCV::setWantedTextures(std::set<std::string> wanted)
+void cvglCV::setTexturesInUse(std::set<std::string> in_use)
 {
-  std::lock_guard<std::mutex> lock(m_wanted_lock);
-  m_wanted = std::move(wanted);
+  std::lock_guard<std::mutex> lock(m_textures_in_use_lock);
+  m_textures_in_use = std::move(in_use);
 }
 
 std::vector<std::string> cvglCV::texNames() const

@@ -11,14 +11,15 @@
 using namespace cv;
 using namespace std;
 
-CvTexMap ICVProcessor::run(const cv::UMat& in, cv::UMat& out, const std::set<std::string>& wanted)
+CvTexMap ICVProcessor::run(const cv::UMat& in, cv::UMat& out,
+                           const std::set<std::string>& texturesInUse)
 {
     CvTexMap textures;
-    m_publish_wanted = &wanted;
+    m_publish_in_use = &texturesInUse;
     m_publish_out = &textures;
     process(in, out);
     publishImpl("mask", out, true);
-    m_publish_wanted = nullptr;
+    m_publish_in_use = nullptr;
     m_publish_out = nullptr;
     return textures;
 }
@@ -30,7 +31,7 @@ void ICVProcessor::publish(const std::string& name, const cv::UMat& img)
 
 void ICVProcessor::publishImpl(const std::string& name, const cv::UMat& img, bool isMask)
 {
-    if (!m_publish_out || !m_publish_wanted || m_publish_wanted->count(name) == 0 || img.empty())
+    if (!m_publish_out || !m_publish_in_use || m_publish_in_use->count(name) == 0 || img.empty())
         return;
     bool refused = false;
     if (!isMask)

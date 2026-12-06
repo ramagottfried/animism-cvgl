@@ -128,7 +128,7 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
   CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers);
   // The kept frames are indexed by the camera threads started below: sized now, never resized.
   m_camera_frames.assign(m_camera_providers.size(), KeptFrame{});
-  m_camera_wanted.assign(m_camera_providers.size(), 0);
+  m_camera_in_use.assign(m_camera_providers.size(), 0);
   m_camera_uploaded.assign(m_camera_providers.size(), 0);
 
   int first_camera = -1;
@@ -616,7 +616,7 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
   {
     std::lock_guard<std::mutex> lock(m_camera_frames_lock);
     KeptFrame &kept = m_camera_frames[camera_id];
-    if (m_camera_wanted[camera_id])
+    if (m_camera_in_use[camera_id])
     {
       kept.frame = frame;
       ++kept.count;
@@ -776,7 +776,7 @@ void cvgl_lua_MainProcess::draw()
       m_scene->setCvTextures(textures.textures);
       m_last_tex_time = textures.time;
     }
-    m_cv.setWantedTextures(m_scene->wantedCvTextures());
+    m_cv.setTexturesInUse(m_scene->cvTexturesInUse());
 
     uploadCameraTextures();
 
@@ -844,7 +844,7 @@ bool cvgl_lua_MainProcess::takeNewFrame()
   return swapped;
 }
 
-// Uploads the display frame once per new frame, and each wanted camera's newest frame once.
+// Uploads the display frame once per new frame, and each in-use camera's newest frame once.
 // /video/enable only gates the display frame: off freezes `camera` for every reader (a swap that
 // happens while it is off is uploaded when it comes back on). The display frame needs no lock: it
 // is the front buffer, which only the GL thread touches.
@@ -860,23 +860,23 @@ void cvgl_lua_MainProcess::uploadCameraTextures()
     }
   }
 
-  // Publish what is wanted, then copy each wanted frame's header and count under the lock and
+  // Publish what is in use, then copy each in-use frame's header and count under the lock and
   // upload outside it.
-  const std::set<int> wanted = m_scene->wantedCameras();
+  const std::set<int> inUse = m_scene->camerasInUse();
   for (size_t id = 0; id < m_camera_uploaded.size(); ++id)
   {
     cv::UMat frame;
     uint64_t count = 0;
     {
       std::lock_guard<std::mutex> lock(m_camera_frames_lock);
-      m_camera_wanted[id] = wanted.count(int(id)) ? 1 : 0;
-      if (m_camera_wanted[id])
+      m_camera_in_use[id] = inUse.count(int(id)) ? 1 : 0;
+      if (m_camera_in_use[id])
       {
         frame = m_camera_frames[id].frame;
         count = m_camera_frames[id].count;
       }
     }
-    if (wanted.count(int(id)))
+    if (inUse.count(int(id)))
     {
       if (count != m_camera_uploaded[id] && !frame.empty())
       {

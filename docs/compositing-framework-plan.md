@@ -4,6 +4,12 @@ Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine
 G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Not started: C2, C3, W. Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
+Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
+(`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
+`flowInUse`, `setWantedTextures` -> `setTexturesInUse`, `m_wanted` -> `m_textures_in_use`,
+`m_publish_wanted` -> `m_publish_in_use`, `m_camera_wanted` -> `m_camera_in_use`). The text below
+keeps the old names.
+
 ## Goal
 
 A framework for many pieces, not one effect:

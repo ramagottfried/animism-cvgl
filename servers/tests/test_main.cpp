@@ -4294,24 +4294,24 @@ static bool test_cv_textures()
     cvglCV eng;
     auto [taken, t] = submit(eng, 255);
     const CvTexSet &s = eng.displayTextures();
-    report("1 nothing wanted", taken && s.time == t && s.textures.empty(),
+    report("1 nothing in use", taken && s.time == t && s.textures.empty(),
            "time matches: " + std::to_string(s.time == t) + ", textures " +
                std::to_string(s.textures.size()));
   }
   {
     cvglCV eng;
-    eng.setWantedTextures({"mask", "display"});
+    eng.setTexturesInUse({"mask", "display"});
     submit(eng, 255);
     const CvTexSet &s = eng.displayTextures();
     const bool good = has(s, "mask") && has(s, "display") &&
                       s.textures.at("mask").type() == CV_8UC1 &&
                       s.textures.at("display").type() == CV_8UC1 &&
                       !s.textures.at("mask").empty() && !s.textures.at("display").empty();
-    report("2 wanted", good, "textures " + std::to_string(s.textures.size()));
+    report("2 in use", good, "textures " + std::to_string(s.textures.size()));
   }
   {
     cvglCV eng;
-    eng.setWantedTextures({"mask"});
+    eng.setTexturesInUse({"mask"});
     submit(eng, 255);
     cv::Mat clone = eng.displayTextures().textures.at("mask").getMat(cv::ACCESS_READ).clone();
     submit(eng, 0, false);
@@ -4323,7 +4323,7 @@ static bool test_cv_textures()
   {
     cvglCV eng;
     choose(eng, "none");
-    eng.setWantedTextures({"mask", "display"});
+    eng.setTexturesInUse({"mask", "display"});
     auto [taken, t] = submit(eng, 255);
     const CvTexSet &s = eng.displayTextures();
     report("4 passthrough", taken && s.textures.empty() && s.time == t,
@@ -4332,7 +4332,7 @@ static bool test_cv_textures()
   }
   {
     cvglCV eng;
-    eng.setWantedTextures({"mask"});
+    eng.setTexturesInUse({"mask"});
     choose(eng, "difference");
     submit(eng, 255);
     submit(eng, 0);
@@ -4354,7 +4354,7 @@ static bool test_cv_textures()
     TexTestProcessor proc;
     cv::UMat in(4, 4, CV_8UC3, cv::Scalar(0)), out;
     CvTexMap all = proc.run(in, out, {"display", "extra", "stray", "mask"});
-    report("7a publish rules, all wanted",
+    report("7a publish rules, all in use",
            all.count("display") && all.count("mask") && !all.count("extra") && !all.count("stray"),
            "display " + std::to_string(all.count("display")) + " mask " +
                std::to_string(all.count("mask")) + " extra " + std::to_string(all.count("extra")) +
@@ -6325,12 +6325,12 @@ static bool test_gl_layers()
     enable(1, true);
     enable(2, true);
     enable(4, true);
-    auto w = scene.wantedCvTextures();
+    auto w = scene.cvTexturesInUse();
     const bool a = w == std::set<std::string>{"display", "mask"};
     enable(2, false);
-    auto w2 = scene.wantedCvTextures();
+    auto w2 = scene.cvTexturesInUse();
     const bool b = w2 == std::set<std::string>{"display"};
-    report("12 wanted", a && b,
+    report("12 in use", a && b,
            "enabled 1,2,4: " + std::to_string(w.size()) +
                " names; with 2 off: " + std::to_string(w2.size()) + " names");
   }
@@ -6492,23 +6492,23 @@ static bool test_gl_layers()
              "left " + num(l) + " right " + num(r));
     }
 
-    // 20. Wanted: no layer enabled (allOff).
+    // 20. In use: no layer enabled (allOff).
     {
       auto sameSet = [](const std::set<std::string> &a, std::initializer_list<const char *> b)
       { return a == std::set<std::string>(b.begin(), b.end()); };
       auto count = [](const std::set<std::string> &s) { return std::to_string(s.size()); };
       resetLoop();
       name("/gl/feedback/fb/mask", "cv_mask");
-      auto on = scene.wantedCvTextures();
+      auto on = scene.cvTexturesInUse();
       setLoop(false);
-      auto off = scene.wantedCvTextures();
+      auto off = scene.cvTexturesInUse();
       setLoop(true);
       name("/gl/feedback/fb/mask", "mask_combine");
       name("/gl/mask_combine/a", "cv_display");
-      auto viaCombine = scene.wantedCvTextures();
+      auto viaCombine = scene.cvTexturesInUse();
       name("/gl/feedback/fb/mask", "");
-      auto unnamed = scene.wantedCvTextures();
-      report("20 wanted", sameSet(on, {"mask"}) && sameSet(off, {}) &&
+      auto unnamed = scene.cvTexturesInUse();
+      report("20 in use", sameSet(on, {"mask"}) && sameSet(off, {}) &&
                               sameSet(viaCombine, {"display"}) && sameSet(unnamed, {}),
              "fb cv_mask: " + count(on) + "; loop off: " + count(off) + "; via mask_combine: " +
                  count(viaCombine) + "; combine unnamed: " + count(unnamed));
@@ -6908,28 +6908,28 @@ static bool test_gl_layers()
       setTex(1, "camera_1");
       draw();
       Px c1 = read(0.5f, 0.5f);
-      const auto wantedOn = scene.wantedCameras();
+      const auto inUseOn = scene.camerasInUse();
       enable(1, false);
-      const auto wantedOff = scene.wantedCameras();
+      const auto inUseOff = scene.camerasInUse();
       enable(1, true);
       scene.setCameraFrame(1, cv::Mat());
       draw();
       Px gone = read(0.5f, 0.5f);
-      report("32 camera_1: red; wanted {1} enabled, {} disabled; an empty frame shows nothing",
-             isRgb(c1, 1, 0, 0) && wantedOn == std::set<int>{1} && wantedOff.empty() &&
+      report("32 camera_1: red; in use {1} enabled, {} disabled; an empty frame shows nothing",
+             isRgb(c1, 1, 0, 0) && inUseOn == std::set<int>{1} && inUseOff.empty() &&
                  isRgb(gone, 0, 0, 0),
-             "layer " + str(c1) + ", wanted " + std::to_string(wantedOn.size()) + "/" +
-                 std::to_string(wantedOff.size()) + ", emptied " + str(gone));
+             "layer " + str(c1) + ", in use " + std::to_string(inUseOn.size()) + "/" +
+                 std::to_string(inUseOff.size()) + ", emptied " + str(gone));
     }
 
-    // 33. Wanted CV textures: an enabled contour naming cv_mask.
+    // 33. In use CV textures: an enabled contour naming cv_mask.
     {
       layerReset();
       setParam("/gl/contour/tex", {}, "cv_mask");
-      const auto off = scene.wantedCvTextures();
+      const auto off = scene.cvTexturesInUse();
       scene.setEnabled(obj::AutoContour, true);
-      const auto on = scene.wantedCvTextures();
-      report("33 wanted: an enabled contour names cv_mask",
+      const auto on = scene.cvTexturesInUse();
+      report("33 in use: an enabled contour names cv_mask",
              off.empty() && on == std::set<std::string>{"mask"},
              "disabled " + std::to_string(off.size()) + " names; enabled " +
                  std::to_string(on.size()));
@@ -7562,22 +7562,22 @@ static bool test_gl_chain()
                ", /feedback/in " + std::to_string(fb.size()));
   }
 
-  // 15. Wanted.
+  // 15. In use.
   begin();
   {
     layer(1, "camera_1", "shapes", 1, 1, 1, 1);
     chain("shapes");
-    const auto unread = scene->wantedCameras();
+    const auto unread = scene->camerasInUse();
     text("/gl/layer/1/to", "screen");
-    const auto shown = scene->wantedCameras();
+    const auto shown = scene->camerasInUse();
     enable(obj::Layer[0], false);
     layer(2, "lumakey", "screen", 1, 1, 1, 1);
     text("/gl/lumakey/in", "camera_1");
     chain("input lumakey mask_combine");
-    const auto keyed = scene->wantedCameras();
+    const auto keyed = scene->camerasInUse();
     text("/gl/lumakey/in", "cv_b");
-    const auto cv = scene->wantedCvTextures();
-    report("15 wanted: only through a reader that runs",
+    const auto cv = scene->cvTexturesInUse();
+    report("15 in use: only through a reader that runs",
            unread.empty() && shown == std::set<int>{1} && keyed == std::set<int>{1} &&
                cv == std::set<std::string>{"b"},
            "to shapes " + std::to_string(unread.size()) + ", screen " +
@@ -7686,9 +7686,9 @@ static bool test_gl_chain()
     layer(1, "shapes", "screen", 1, 1, 1, 1);
     text("/gl/layer/1/mask", "camera_1");
     chain("shapes");
-    const auto wanted = scene->wantedCameras();
-    report("16 layer mask camera_1: 1 is wanted", wanted == std::set<int>{1},
-           std::to_string(wanted.size()) + " cameras");
+    const auto inUse = scene->camerasInUse();
+    report("16 layer mask camera_1: 1 is in use", inUse == std::set<int>{1},
+           std::to_string(inUse.size()) + " cameras");
   }
 
   // 18. mix, a dissolve: the frame into ta, the contour into tb.
@@ -7730,7 +7730,7 @@ static bool test_gl_chain()
                "; 2: " + str(l2) + " " + str(r2) + "; unread " + (unread ? "ok" : "differs"));
   }
 
-  // 19. Placed by space, and wanted.
+  // 19. Placed by space, and in use.
   begin();
   {
     scene->setCameraFrame(1, cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
@@ -7748,23 +7748,23 @@ static bool test_gl_chain()
     Px gin = readTex("mix", MID, MID), gbar = readTex("mix", 0.1f, MID);
     const bool b_ok =
         isRgb(gin, 0, 1, 0) && close(gin[3], 1.0f) && isRgb(gbar, 0, 0, 0) && close(gbar[3], 0.0f);
-    const auto wantedOn = scene->wantedCameras();
+    const auto inUseOn = scene->camerasInUse();
     enable(obj::Layer[0], false);
-    const auto wantedOff = scene->wantedCameras();
+    const auto inUseOff = scene->camerasInUse();
     enable(obj::Layer[0], true);
     text("/gl/mix/b", "cv_b");
-    const auto cv = scene->wantedCvTextures();
+    const auto cv = scene->cvTexturesInUse();
     text("/gl/mix/b", "");
     setParam("/gl/mix/amount", {0.0f});
     text("/gl/mix/a", "camera");
     draw(glm::scale(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)));
     Px flat = readTex("mix", MID, MID);
-    report("19 placed by space: camera inside the picture only, wanted by a running mix, "
+    report("19 placed by space: camera inside the picture only, in use by a running mix, "
            "no inverse is no data",
-           a_ok && b_ok && wantedOn == std::set<int>{1} && wantedOff.empty() &&
+           a_ok && b_ok && inUseOn == std::set<int>{1} && inUseOff.empty() &&
                cv == std::set<std::string>{"b"} && isRgb(flat, 0, 0, 0) && close(flat[3], 0.0f),
-           "a " + str(in) + " " + str(bar) + "; b " + str(gin) + " " + str(gbar) + "; wanted " +
-               std::to_string(wantedOn.size()) + "/" + std::to_string(wantedOff.size()) + ", cv " +
+           "a " + str(in) + " " + str(bar) + "; b " + str(gin) + " " + str(gbar) + "; in use " +
+               std::to_string(inUseOn.size()) + "/" + std::to_string(inUseOff.size()) + ", cv " +
                std::to_string(cv.size()) + "; no inverse " + str(flat));
   }
 
@@ -8324,7 +8324,7 @@ int main()
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
-  all_tests_passed &= test_cv_textures(); // CV textures: wanted, fresh, reset, publish rules
+  all_tests_passed &= test_cv_textures(); // CV textures: in use, fresh, reset, publish rules
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh

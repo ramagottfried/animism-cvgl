@@ -27,11 +27,11 @@ class cvglCV : public IControllable
 public:
   cvglCV(); // Defined in cpp
 
-  // Preprocess: runs `proc` on the frame and returns the `wanted` textures it published (names
+  // Preprocess: runs `proc` on the frame and returns the `in_use` textures it published (names
   // without "cv_"). `proc` is reset when it differs from the last one run (null included). `proc`
   // nullptr is passthrough: publishes nothing.
   CvTexMap preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
-                      const std::set<std::string> &wanted);
+                      const std::set<std::string> &in_use);
 
   // Update: accept timestamp to track frame origin time
   // void analyzeContour(cv::UMat threshold_img, std::chrono::time_point<std::chrono::system_clock> timestamp); // Deprecated
@@ -61,7 +61,7 @@ public:
     return m_textures_front;
   }
   // Names of the textures GL wants (no "cv_"); read by the camera thread in submitFrame.
-  void setWantedTextures(std::set<std::string> wanted);
+  void setTexturesInUse(std::set<std::string> in_use);
   // Every tex name any processor may publish: "mask" plus each texNames(), sorted, unique, no
   // "cv_".
   std::vector<std::string> texNames() const;
@@ -193,8 +193,8 @@ private:
   int m_frame_back_camera = -1, m_frame_front_camera = -1;
   // Textures made with the two display buffers; they swap with the frames, under m_frame_lock.
   CvTexSet m_textures_back, m_textures_front;
-  std::set<std::string> m_wanted;
-  std::mutex m_wanted_lock;
+  std::set<std::string> m_textures_in_use;
+  std::mutex m_textures_in_use_lock;
   ICVProcessor *m_last_proc = nullptr; // only under m_submit_lock
   std::optional<std::chrono::system_clock::time_point> m_prev_submit_time; // only under m_submit_lock
   // src_color_sized, sob removed (handled by Processor internally)

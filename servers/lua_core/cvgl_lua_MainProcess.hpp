@@ -64,7 +64,7 @@ private:
   void draw();
   void updateGeometryStaleness();
   bool takeNewFrame(); // true when a new camera frame was swapped in
-  void uploadCameraTextures(); // the display frame and the wanted cameras' frames, into the scene
+  void uploadCameraTextures(); // the display frame and the in-use cameras' frames, into the scene
 
   // --- Input Handling (Event-driven) ---
   void onKey(GLFWwindow *window, int key, int scancode, int action, int mods);
@@ -167,7 +167,7 @@ private:
   // Read only by run(): whether this pass's draw() rendered a screen for the views to show.
   bool m_present_picture = false;
 
-  // Each camera's newest frame, kept while a layer or fill names camera_<n> (m_camera_wanted,
+  // Each camera's newest frame, kept while a layer or fill names camera_<n> (m_camera_in_use,
   // published by the GL thread). Sized to m_camera_providers before the first camera starts and
   // never resized: the camera threads index them until shutdown. All under m_camera_frames_lock,
   // held only to copy a header and a count, never with another lock.
@@ -178,7 +178,7 @@ private:
   };
   std::mutex m_camera_frames_lock;
   std::vector<KeptFrame> m_camera_frames;
-  std::vector<char> m_camera_wanted;
+  std::vector<char> m_camera_in_use;
   // GL thread only: the count last uploaded per camera, 0 = none.
   std::vector<uint64_t> m_camera_uploaded;
   // GL thread only: a new display frame was swapped in that the scene has not uploaded (it waits

@@ -1113,7 +1113,7 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   m_quad->draw(GL_TRIANGLES);
 }
 
-bool cvglScene::flowWanted() const
+bool cvglScene::flowInUse() const
 {
   return plan(names()).flow;
 }
@@ -1130,8 +1130,8 @@ void cvglScene::forgetFlow()
 void cvglScene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
 {
   auto *fl = static_cast<FlowShaderSpec::Attributes *>(m_flow_attrs.get());
-  const bool wanted = flowWanted() && !frame.empty();
-  if (!wanted)
+  const bool inUse = flowInUse() && !frame.empty();
+  if (!inUse)
   {
     forgetFlow();
     return;
@@ -1749,7 +1749,7 @@ void cvglScene::setCvTextures(const CvTexMap &textures)
   glPixelStorei(GL_UNPACK_ALIGNMENT, align);
 }
 
-std::set<std::string> cvglScene::wantedCvTextures() const
+std::set<std::string> cvglScene::cvTexturesInUse() const
 {
   return plan(names()).cv_textures;
 }
@@ -1823,7 +1823,7 @@ void cvglScene::setCameraFrame(int id, const cv::Mat &frame)
     uploadSlot(m_camera_slots[id], frame);
 }
 
-std::set<int> cvglScene::wantedCameras() const
+std::set<int> cvglScene::camerasInUse() const
 {
   return plan(names()).cameras;
 }
