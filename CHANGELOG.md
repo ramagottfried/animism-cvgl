@@ -190,6 +190,21 @@ that were turned down: `docs/chain-bus-pool-plan.md`.
   defs for any new out width. Boot builds them at 1, every def's out width and every `~nodes` link
   width, no longer at every width up to the slot width.
 
+## 2026-12-01 (b) — `ScalePlayer.tuned`
+
+- **`ScalePlayer.tuned(m, { tuning, baseMIDI = 60 })`** maps MIDI keys one-to-one onto a tuning
+  (semitone offsets per octave, cents/100), returning fractional MIDI notes: a retuned 12-key
+  keyboard is a 12-entry `tuning`. Takes a note or a list; touches no module state (unlike
+  `setScale`/`scaleStep`/`midiScaleShift`, which share one module-wide scale and base).
+  `midiScaleShift` is not suited to this: it snaps a key down to the highest entry at or below
+  it, so a degree tuned sharp of its key snaps to the one below.
+  ```lua
+  local just = { 0, 1.12, 2.04, 3.16, 3.86, 4.98, 5.90, 7.02, 8.14, 8.84, 9.96, 10.88 }
+  ScalePlayer.tuned(64, { tuning = just })   --> 63.86
+  ```
+- The private `find_closest_idx` no longer errors (it compared against an uninitialised value).
+  Still unused.
+
 ## 2026-12-01 — Plots scroll left to right
 
 - **A plot's time axis is inverted**: the newest sample is at the left edge and older samples move

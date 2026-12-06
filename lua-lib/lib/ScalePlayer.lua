@@ -24,15 +24,14 @@ function ScalePlayer.setScale(args)
 end
 
 
--- find_closest_idx for sieve approach?
+-- Index of the entry of `t` nearest `value`, and the signed distance (entry - value).
+-- Unused; kept for a nearest-degree snap (fractional scales, sieves). Ignores octave wrap.
 local function find_closest_idx(t, value)
-    local closest
     local closest_idx
     local dist
     for i, n in ipairs(t) do
         local dx = n - value
-        if math.abs(dx) < closest then
-            closest = n
+        if dist == nil or math.abs(dx) < math.abs(dist) then
             closest_idx = i
             dist = dx
         end
@@ -100,6 +99,26 @@ function ScalePlayer.scaleStep(args)
     )
 
     return midi
+end
+
+
+--[[
+Maps MIDI keys one-to-one onto a tuning: key `baseMIDI + k` plays `tuning[k % #tuning + 1]`
+semitones above `baseMIDI`, plus 12 per wrap. A 12-entry tuning is a retuned keyboard; the
+result is a fractional MIDI note (feed it to midicps / `freq`). Reads and writes no module state.
+--]]
+---@generic T: number|number[]
+---@param m T  integer MIDI key(s)
+---@param args { tuning: number[], baseMIDI?: number }  `tuning`: semitone offsets of one octave, ascending, first usually 0 (cents/100); `baseMIDI`: the key that plays `tuning[1]` (default 60)
+---@return T  tuned fractional MIDI note(s), same shape as `m`
+function ScalePlayer.tuned(m, args)
+    local tuning = assert(args.tuning, "ScalePlayer.tuned: args.tuning is required")
+    local base = args.baseMIDI or 60
+    local n = #tuning
+    return table_utils.mapFn(m, function(key)
+        local d = key - base
+        return base + 12 * math.floor(d / n) + tuning[d % n + 1]
+    end)
 end
 
 
