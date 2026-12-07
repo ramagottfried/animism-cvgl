@@ -1,0 +1,277 @@
+# Naming and flow cleanup (lua_core app and the frame's path)
+
+Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
+Open: when contours update (see Open questions).
+
+Goal: the code people read first should read in plain words, in the order things happen.
+Scope so far: `servers/lua_core/` and the path one camera frame takes to the cue. `CueRunner`
+and the scene are not in scope yet.
+
+## Voice
+
+- No `take`, no `wanted` in names.
+- A name says what happens, not the mechanism (`Staleness`, `Job`, `Thread`, `process`).
+- `process` is in voice: `processFrame` is the original name (the threads hand frames in to be
+  processed) and stays. Not in voice: `keep` / `kept` (e.g. `KeptFrame`).
+- US English: `analyzed`, not `analysed`.
+- Open: `consume`.
+
+## Names
+
+### Moving data to the reader's side
+
+| now | where | what it does | candidates | notes |
+|---|---|---|---|---|
+| `SwapBuffer::takeLatest()` | `include/SwapBuffer.hpp` | moves the newest published value to `front()`; false if nothing new | **agreed: `update()`**; `front()` stays | `front()` is the double-buffer term (front = read, back = written), so it stays with `update()`. Rejected: `swapFrame()` (beside `cvglCV::swapFrameBuffers()`), `next()`, `latest()` |
+| `takeNewFrame()` | `cvgl_lua_MainProcess` | swaps frame buffers, receives results + inspector bundle, rebuilds scene geometry | hand-over: **agreed `frameToGL()`** (pairs with `geometryToGL()`; rejected: `frameAnalysisThreadsToGL()` -- `Thread` is mechanism, `receiveFrame()`, `updateFrame()`, `getNextFrame()`); geometry step: **agreed `updateContours(bool new_results)`** | **agreed: option B** -- a hand-over step on a new frame, a geometry step every draw (see Option B below) |
+| `ICVProcessor::takeAnalysisJob()` + `AnalysisJob` | all 8 processors | returns the threshold image and the measure function; moves buffers out | **agreed: `analysisInput()` / `AnalysisInput { threshold, stats }`** | `stats` stays: the per-contour pixel statistics, same family as `measureStats()` / `colorStats()`. Rejected: `analysisToWorkerThread()` (the processor returns, the base class queues), `forAnalysis()`, `handOverForAnalysis()`, field `measure` |
+
+### Flags that clear themselves when read
+
+| now | where | candidates | notes |
+|---|---|---|---|
+| `PlotStore::takeNewGroup()` | `src/ui/PlotStore.cpp` | `consumeNewGroup()`, `newGroupSinceLastAsked()` | one convention for both |
+| `SuperColliderManager::takeCueReloadAfterReset()` | `src/sc/` | `consumeCueReload()`, `cueReloadSinceReset()` | |
+| `CueRunner::consumePendingCVSettings()` | `src/lua/` | keep? | depends on `consume` |
+
+### Wanted
+
+| now | where | candidates |
+|---|---|---|
+| local `wanted` | `cvglRecorder.cpp:175` | `requested` (matches `m_request`) |
+| `m_queryTreeWanted`, `queryTreeWanted()`, `sendQueryTreeIfWanted()` | `SuperColliderManager` | `...Due`, `...Requested` |
+
+### The frame's path, in order
+
+| now | what it does | candidates |
+|---|---|---|
+| `processFrame` | camera callback: holds each in-use camera's frame, applies the cue's CV settings, submits | **stays** (original name). Rejected: `onCameraFrame`, `receiveCameraFrame`. Its first step: **agreed `cacheCameraFrame()`**, struct `KeptFrame` -> `CachedFrame` (rejected: store/hold/save). Open: split the body into its steps? |
+| `cvglCV::submitFrame` | preprocess, back buffer, start analysis | keep? |
+| `cvglCV::triggerAnalysis` + `ICVProcessor::analyzeAsync` | drop if the queue is full; get the processor's input; queue contours + stats; stamp; geometry, then tracking | **agreed: merge into `cvglCV::analyzeFrame`**, one task per frame (see "The analysis hand-off, merged") |
+| `ICVProcessor::analyzeContour` | finds all contours, hull, defects | **agreed: `analyzeContours`** (plural; keeps the original verb). Rejected: `findContours` (OpenCV's name) |
+| `processGeometry` | publishes the result to the GL thread (nothing processed) | **agreed: `geometryToGL()`** (counterpart of `frameToGL()`); `setGeometryCallback` stays. Rejected: `publishGeometry()` |
+| `ICVProcessor::analysisThread` | measures each contour's shape (focus, areas, solidity, extent, rotated rect, moments, centroids), then tracks | **agreed: split into `measureShapes(data)` + `track(data)`**; `cvglCV::runTracking` calls both. Rejected: `measureAndTrack` |
+| `processMapping` | runs the cue's frame tick, sends its output, publishes the inspector bundle | **stays** (original name) |
+| `sendOSCBundle` | applies app params AND sends cue output | split, or `handleCueOutput` |
+| `receivedBundle` | incoming OSC | `onOscIn` |
+| `updateGeometryStaleness` + `m_geometry_is_stale` | compares the result's processor generation with the current one | **agreed: drop both**; `updateContours` asks `m_cv.processorChanged()` (see Counters) |
+| generation / epoch counters | see "Counters" below | agreed: `...Count` names |
+| `m_show_runner` | the `CueRunner` | `m_cues`, `m_cue_runner` |
+
+Comments: "fast path" / "slow path" in the old `triggerAnalysis` go; the merged code names its steps.
+
+### Cleanup (agreed)
+
+- Dead, delete: `cvgl_lua_MainProcess::analysisToGL(const AnalysisResults&)` (declared, never
+  defined; left over from the legacy apps); `cvglCV::getCaptureFrame()` (no callers; its comment
+  says the camera thread writes into the back buffer, which nothing does); the commented-out
+  `analyzeContour` declaration in `include/cvglCV.hpp`.
+- `cvglCV::signalFrameReady()` becomes private: only `submitFrame` calls it.
+- `processed_display_frame` (local in `processFrame`, parameter of `submitFrame`) -> `frame`. It is
+  the raw camera frame, not a processed one; the local copy in `processFrame` is a header copy that
+  does nothing and goes.
+- `m_inspector_fresh` becomes a local: it is set and cleared within one `draw()`. Its comment
+  ("stays set until drawInspector has seen it, since a draw can come with no new frame taken")
+  describes something it never does.
+- The `4` in the queue-full check gets a name.
+- `displayTextures()` stays, though its partner `getDisplayFrame()` becomes `analysisFrame()`.
+
+### Noted, not proposed: where shape measuring runs
+
+`measureShapes` reads only this frame's data; only `track` needs the previous frame. Today both run
+behind the tracking gate (one frame at a time, newest wins). Moving measuring onto the worker would
+shorten the serial part under load, but frames the gate then skips would be measured for nothing,
+and frames in flight would share the contour pool. No clear win without profiling; the GL drawing
+does not need it (the geometry extractor reads only `analyzeContours`' fields). Left as is.
+
+## Flow
+
+`draw()` does nine things, few of them drawing: settings autosave, the no-camera cue tick,
+waiting for the first frame, receiving the frame, Lua geometry, texture upload, render,
+recording, GUI build. Candidate: `run()` reads as the steps, `draw()` holds only rendering.
+
+```
+run():  pollEvents; saveSettings; noCameraTick; waitForFirstFrame; frameToGL; updateContours;
+        render; record; buildGui; present
+```
+
+(Not agreed; step names are placeholders.)
+
+## Open questions
+
+1. ~~**Stale mask between frames.**~~ Answered by option B: a processor change hides the contours
+   at the next draw.
+2. `consume`: in or out?
+3. ~~`process*`: rename all three?~~ Answered: `processFrame` and `processMapping` stay;
+   `processGeometry` -> `geometryToGL()`.
+4. Scope: `CueRunner` and `cvglScene` later, or not at all?
+5. **When contours update.** The hand-over takes results only when a new camera frame arrives.
+   The picture is swapped in at submit, BEFORE the worker analyzes it, so the hand-over gets that
+   frame's results only if the worker finished before the next draw; otherwise the previous
+   frame's. Contours can therefore sit one camera frame behind the picture (how often: not
+   measured; results carry `frame_time`, so logging it against `analysisFrameTime()` each draw
+   measures it). Candidate: take results and the inspector bundle every draw, since
+   `updateContours` already runs every draw; lag is then at most one draw. Holding the picture
+   until its results arrive would keep them in step exactly, at the cost of picture latency.
+   - **Also: geometry can arrive out of order.** Up to four workers analyze in parallel and each
+     publishes its geometry when done; `SwapBuffer::publish` keeps whichever came last, so a
+     slower older frame can replace a newer one and the contours step back a frame. True today;
+     the gate orders tracking and the cue tick, not geometry. Candidate: publish only a result
+     newer (by `seq`) than the last one published.
+   - Rides on this: dropping `m_new_frame` (it duplicates cvglCV's
+     `m_frame_ready_to_swap`; the hand-over could call `swapFrameBuffers()` every draw and use its
+     return).
+
+## Noted, not in this plan
+
+`stop()` calls `m_cv.stop()` only after `freeVoiceGroup()`, `/notify 0` and `/anim/bye`, so a
+frame tick in that window can still spawn a voice nothing frees, or send after bye. Moving
+`m_cv.stop()` first closes the frame path; the timer, OSC and MIDI ticks are not checked.
+
+### Counters (agreed)
+
+Values (members, fields, locals) take an `n_` prefix; methods, and the function member that acts as
+one, take `Count`. Each file keeps its own member case (`CueRunner` is camelCase).
+
+| now | counts | new |
+|---|---|---|
+| `cvglCV::m_processor_generation` | processor changes (`selectProcessor`) | `m_n_processor_changes` |
+| `cvglCV::processorGeneration()` | | `processorChangeCount()` |
+| `AnalysisData::processor_generation` | the above, stamped at submit | `n_processor_changes` |
+| `CueRunner::setProcessorGeneration()` | is handed a function that reads the count | **agreed: `setProcessorChangedFn()`**, handed the check instead of the count |
+| `CueRunner::m_processorGeneration` | that function | **agreed: `m_processorChangedFn`** |
+| `cvglCV::m_track_epoch` | tracking restarts (processor change or `/cv/track/reset`) | `m_n_tracking_restarts` |
+| `AnalysisData::track_epoch` | the above, stamped at submit | `n_tracking_restarts` |
+| `cvglCV::m_tracked_epoch` | restarts as of the last frame tracked | `m_n_tracking_restarts_applied` |
+| `CueRunner::m_lastTrackEpoch` | restarts as of the last frame the cue ran | `m_nTrackingRestartsSeen` |
+| locals `generation`, `epoch` (`submitFrame`, `triggerAnalysis`) | | `n_processor_changes`, `n_tracking_restarts` |
+
+Agreed: a helper in cvglCV, true when the processor has changed since the result was made, and
+nobody outside cvglCV compares counts. **Agreed: `processorChanged(const AnalysisData&)`.**
+It answers yes exactly when both callers act (skip, clear), so neither negates it.
+`updateContours()` keeps a bool, not a count: whether the contours it shows are outdated.
+
+```
+outdated = m_cv.processorChanged(results)
+if (new_results || outdated != m_contours_outdated)   // clear if outdated, else rebuild
+  ...; m_contours_outdated = outdated
+```
+
+`CueRunner` is handed the same check: **agreed `setProcessorChangedFn()`, member
+`m_processorChangedFn`**; `isStale` becomes `m_processorChangedFn && m_processorChangedFn(data)`.
+
+**`Fn` vs `Callback` (agreed).** A stored function that is ASKED something and returns an answer
+is `...Fn`; one that is TOLD something happened is `...Callback` (`setGeometryCallback`,
+`setMappingCallback`, `setStatusCallback`, `setProcessFrameCallback`). `processorChangeCount()` keeps one caller outside
+cvglCV: the no-camera tick in `draw()`, which stamps its empty data current (a cue can select a
+processor with no camera, and its ticks must not then read as stale).
+Also touches: `servers/tests/test_main.cpp` (`test_cv_track_epoch` -> `test_cv_tracking_restarts`),
+`ARCHITECTURE.md`, `CHANGELOG.md`, `CLAUDE.md` (CV threading summary: "tracking epoch"), the plan
+docs that name them.
+
+### The analysis frame and camera (agreed: "analysis")
+
+The "display frame" is the analysis camera's RAW frame (preprocess takes it `const`), swapped in
+with the textures and analysis made from it. Not the processor's output, so not `getProcessDisplay`.
+"analysis" also sidesteps analysed/analyzed.
+
+| now | new |
+|---|---|
+| `cvglCV::getDisplayFrame()`, `displayFrameTime()`, `displayFrameCamera()` | `analysisFrame()`, `analysisFrameTime()`, `analysisFrameCamera()` |
+| `cvglScene::setDisplayFrame()` | `setAnalysisFrame()` |
+| `m_display_frame_pending` (main process) | `m_analysis_frame_pending` |
+| `cvglScene::setAnalysedSource(camera_id, size)` | `setAnalysisCamera(camera_id, size)` |
+| `cvglScene::m_analysed_camera`, `m_analysed_size` | `m_analysis_camera`, `m_analysis_size` |
+| `m_use_camera_id` (main process; what `/video/source` sets) | `m_analysis_camera_id` (candidate) |
+| `cvglScene::m_analysed` (a `Placement`), `analysedPlacement()` | `m_analysis_placement`, `analysisPlacement()` -- pending the Placement question |
+| `cvglCV::getCaptureFrame()` | dead, deleted (see Cleanup) |
+
+Rejected: `analyzedFrame()` family, `getProcessDisplay()`, `setAnalyzedCamera()`.
+
+**Placement, open.** `Placement` (`include/ScreenFit.hpp`) is where one image sits on the screen,
+made by `place(image, screen, area, fit)`, held in the forms its readers need: `transform`
+(contour vertices), `screen_to_image` (shaders reading textures), `bounds` (visible part under
+Fill), `scissor`, `to_screen` (cursor, `setCameraToScreen`), `placed`. One per camera view.
+
+Spelling sweep, open: "analysed" also appears in comments across src/, include/,
+`lua-lib/cvgl_annotations.lua` and docs; colour/behaviour/normalis- in several files.
+
+### The analysis hand-off, merged (agreed)
+
+cvglCV does all the queueing; the processor only provides `analysisInput()` and `analyzeContours()`.
+`analyzeAsync()` and `ICVProcessor::m_main_pool` go (`setThreadPools` keeps the contour pool). The
+five values passed loose (timestamp, processor change count, restart count, interval, aspect)
+become one struct, stamped in one place. Both stay `protected`, with `friend class cvglCV` (agreed):
+`analysisInput()` moves the processor's buffers out, so the compiler keeps it to the one caller.
+
+**One task per frame (agreed).** `analyzeFrame` queues one task for every frame, passthrough
+included. The task analyzes if there is a processor (otherwise it uses empty data), stamps the
+result, then calls `processResult`, which publishes the geometry and offers the result to the
+tracking gate on the same thread:
+
+```
+analyzeFrame(stamp, proc):
+  if shutting down, or queue full: drop
+  input = proc ? proc->analysisInput() : {}
+  if (proc && input.threshold.empty()) return        // as today: no result for this frame
+  enqueue([...]{
+    data = proc ? proc->analyzeContours(input.threshold, ...) : AnalysisData{}
+    if (input.stats) input.stats(data)
+    stamp(data)
+    processResult(seq, proc, data)                   // geometryToGL, then tracking
+  })
+```
+
+Behaviour changes, all intended:
+- The passthrough frame tick moves from the camera thread to a pool thread, where it already runs
+  whenever a processor is selected. A slow tick in passthrough no longer holds up the camera
+  thread (and with it the picture's rate).
+- With a processor, tracking runs straight after analysis instead of re-queueing behind work
+  already waiting, so frames should reach the cue sooner under load (expected, not measured).
+- Passthrough frames fall under the queue-full drop; harmless, since in passthrough nothing else
+  fills the queue.
+
+The re-queue predates the tracking gate (an early `incremental` commit: "to allow the current
+thread to return to the pool"); since the gate (2026-12-04) a worker that finds tracking busy
+already leaves its result and returns, so the re-queue only reordered work. The camera-thread
+tick in passthrough also predates the gate. When building: check whether any `cvglCV` test
+assumes the passthrough tick runs on the submitting thread.
+
+**Agreed names:** `cvglCV::analyzeFrame(const FrameStamp &, ICVProcessor *)`; struct `FrameStamp`
+(the facts stamped onto the result); `processResult(data)` (geometryToGL, then tracking; used by
+the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnalysis()`,
+`FrameInfo`, `SubmittedFrame`, `resultToGLAndTracking()`, `sendOn()`.
+
+### Option B, the geometry step (agreed)
+
+- The hand-over (`frameToGL()`) runs on a new camera frame, as now:
+  frame buffers, `m_analysis_results.update()`, `m_inspector_bundle.update()`, plus the
+  display-frame lines now in `draw()`. Whether results should instead be taken every draw is open
+  ("When contours update").
+- The geometry step runs every draw and acts only when something changed: new results this draw,
+  or the shown contours became outdated (processor changed). One bool (`m_contours_outdated`)
+  replaces `m_geometry_is_stale`; `updateGeometryStaleness()` goes. It never rebuilds every draw
+  when nothing changed.
+- Lua geometry is untouched: it lives in static drawables, which `clearDynamic()` skips.
+- **Agreed name: `updateContours(bool new_results)`.** Rejected: `updateGeometry()` (taken by
+  `cvglScene::updateGeometry(name, polygons, ...)`), `updateGeometryStatus()`, `showCurrentGeometry()`.
+
+## Decided against
+
+- Analysis hand-off, (a) track at once on whichever thread made the result: kept the passthrough
+  tick on the camera thread. (b) Always re-queue tracking: kept the processor path's extra hop and
+  its wait behind queued analysis. Chose one task per frame.
+- `updateContours` remembering a count (`m_n_processor_changes_shown`): it would compare counts
+  outside cvglCV; a bool says the same thing.
+- `m_n_tracked_restarts`: one syllable from `m_n_tracking_restarts`, in the same class, and
+  compared with it.
+- `analysisInput()` made public: would need its draining contract in a comment instead of being
+  enforced.
+- Renaming the cue-init counters (`cueInitGeneration`, `m_initGeneration`, `m_appliedInitGeneration`,
+  `m_baselineGeneration`): a separate subsystem (settings dump), left out of this sweep.
+- Names for the processor check: `fromCurrentProcessor()` and `setFromCurrentProcessorFn()`
+  ("from" misreads as "set X from the current processor"); `processorChangedSince()` ("Since"
+  reads badly); `setProcessorCheck()` / `setProcessorCheckFn()` (does not say what it checks);
+  `useProcessorChangeCount()` (CueRunner no longer gets the count); `madeByCurrentProcessor()`
+  (longer, and both callers would negate it); `isStale` as the shared name (`Staleness` is a
+  mechanism word, see Voice).
