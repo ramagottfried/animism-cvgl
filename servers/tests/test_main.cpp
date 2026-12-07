@@ -8015,6 +8015,30 @@ static bool test_gl_chain()
                str(bez));
   }
 
+  // 25. A new point set replaces the last one: a line through the middle, then one along the top
+  // edge, leaves the middle empty (the line mesh appends, so this was a trail of every set sent).
+  begin();
+  {
+    line();
+    setParam("/gl/lua_shape/points", {-0.5f, 0.05f, 1.5f, 0.05f});
+    scene->applyLuaGeometry();
+    draw(half);
+    Px shape = read(MID, MID);
+
+    enable(obj::LuaShape, false);
+    enable(obj::LuaBezier, true);
+    setParam("/gl/lua_bezier/width", {16.0f});
+    setParam("/gl/lua_bezier/points", {-0.5f, 0.5f, 0.5f, 0.5f, 1.5f, 0.5f});
+    scene->applyLuaGeometry();
+    setParam("/gl/lua_bezier/points", {-0.5f, 0.05f, 0.5f, 0.05f, 1.5f, 0.05f});
+    scene->applyLuaGeometry();
+    colour("lua_bezier", 0, 0, 1, 1);
+    draw(half);
+    Px bez = read(MID, MID);
+    report("25 a new Lua point set replaces the previous one", !isRgb(shape, 0, 0, 1) &&
+           !isRgb(bez, 0, 0, 1), "shape " + str(shape) + "; bezier " + str(bez));
+  }
+
   // S2. Fit per source. A placement is set through /video/<n>/fit and /video/<n>/area and the
   // analysed source's size; nothing here goes through a transform.
   auto place = [&](const std::string &fit, float x, float y, float w, float h, int sx, int sy)

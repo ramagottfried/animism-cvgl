@@ -6,6 +6,15 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-07 — Fix: a new `lua_shape` / `lua_bezier` point set replaces the last one
+
+- **Fix:** since 2026-11-27 (c), every point set sent to `/gl/lua_shape/points` or
+  `/gl/lua_bezier/points` was drawn on top of all the earlier ones, so a cue that redraws each frame
+  left a growing trail that never cleared. The line mesh only appends, and making these drawables
+  `is_static` took them out of the only place that emptied it (`clearDynamic()`). Now
+  `applyLuaGeometry()` clears the mesh before building the new set.
+- An **empty** point set now clears the shape (it used to be ignored). `/enable 0` still hides one.
+
 ## 2026-12-06 — Gray is taken as BGR; DeckLink RGB 4:4:4 input reads correctly
 
 - **Every CV gray image is now `BGR2GRAY`** (was `RGB2GRAY` on BGR frames, which swapped the red

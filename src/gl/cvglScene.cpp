@@ -2584,24 +2584,30 @@ void cvglScene::applyLuaGeometry()
   constexpr float kHalf = 0.5f;
   constexpr float kResize = 1.0f;
 
-  // Apply pending lua_shape geometry
-  if (m_lua_shape_dirty && !m_lua_shape_points.empty())
+  // A new point set REPLACES the shape (an empty one leaves none). The line mesh only appends,
+  // and these drawables are static, so clearDynamic() never empties them: clear here.
+  if (m_lua_shape_dirty)
   {
-    updateGeometry(object::LuaShape, {m_lua_shape_points}, kHalf, kHalf, kResize, false);
-    // Upload to GPU
-    if (m_drawables.count(object::LuaShape) && m_drawables.at(object::LuaShape).mesh)
-      m_drawables.at(object::LuaShape).mesh->upload();
+    if (auto it = m_drawables.find(object::LuaShape); it != m_drawables.end() && it->second.mesh)
+    {
+      it->second.mesh->clear();
+      if (!m_lua_shape_points.empty())
+        updateGeometry(object::LuaShape, {m_lua_shape_points}, kHalf, kHalf, kResize, false);
+      it->second.mesh->upload();
+    }
     m_lua_shape_dirty = false;
   }
 
-  // Apply pending lua_bezier geometry
-  if (m_lua_bezier_dirty && !m_lua_bezier_points.empty())
+  if (m_lua_bezier_dirty)
   {
-    updateWithBezier(object::LuaBezier, m_lua_bezier_points, m_lua_bezier_resolution, kHalf, kHalf,
-                     kResize);
-    // Upload to GPU
-    if (m_drawables.count(object::LuaBezier) && m_drawables.at(object::LuaBezier).mesh)
-      m_drawables.at(object::LuaBezier).mesh->upload();
+    if (auto it = m_drawables.find(object::LuaBezier); it != m_drawables.end() && it->second.mesh)
+    {
+      it->second.mesh->clear();
+      if (!m_lua_bezier_points.empty())
+        updateWithBezier(object::LuaBezier, m_lua_bezier_points, m_lua_bezier_resolution, kHalf,
+                         kHalf, kResize);
+      it->second.mesh->upload();
+    }
     m_lua_bezier_dirty = false;
   }
 }
