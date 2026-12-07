@@ -97,7 +97,7 @@ public:
     }
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     cv::dnn::Net m_net;
     std::string m_model_path = "models/mobilenet_v3_features.onnx"; // relative = under $ANIMISM_ROOT; set via UI
     std::string m_layer_name;

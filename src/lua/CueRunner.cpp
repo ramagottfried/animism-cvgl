@@ -476,9 +476,10 @@ void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
 
 void CueRunner::closeOpenContours(AnalysisData &data)
 {
-  if (m_lastTrackEpoch != 0 && data.track_epoch != m_lastTrackEpoch)
+  if (m_nTrackingRestartsSeen != 0 && data.n_tracking_restarts != m_nTrackingRestartsSeen)
   {
-    // First frame of a new epoch: its tracking was reset, so its own note-off lists are empty.
+    // First frame after a tracking restart: its tracking was reset, so its own note-off lists are
+    // empty.
     data.prev_id.assign(m_openContourIds.begin(), m_openContourIds.end());
     data.noteOff_prev_idx.resize(data.prev_id.size());
     for (size_t i = 0; i < data.noteOff_prev_idx.size(); ++i)
@@ -495,7 +496,7 @@ void CueRunner::closeOpenContours(AnalysisData &data)
   for (int32_t i : data.noteOn_idx)
     if (i >= 0 && (size_t)i < data.id.size())
       m_openContourIds.insert(data.id[i]);
-  m_lastTrackEpoch = data.track_epoch;
+  m_nTrackingRestartsSeen = data.n_tracking_restarts;
 }
 
 MapOSC CueRunner::runTick(const MapOSC &event, const AnalysisData &data, const char *source)
@@ -518,15 +519,15 @@ MapOSC CueRunner::runTick(const MapOSC &event, const char *source)
   return runTick(event, *latest, source);
 }
 
-void CueRunner::setProcessorGeneration(std::function<uint64_t()> current)
+void CueRunner::setProcessorChangedFn(std::function<bool(const AnalysisData &)> changed)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
-  m_processorGeneration = std::move(current);
+  m_processorChangedFn = std::move(changed);
 }
 
 bool CueRunner::isStale(const AnalysisData &data) const
 {
-  return m_processorGeneration && data.processor_generation != m_processorGeneration();
+  return m_processorChangedFn && m_processorChangedFn(data);
 }
 
 void CueRunner::enterCue(int cueNumber)

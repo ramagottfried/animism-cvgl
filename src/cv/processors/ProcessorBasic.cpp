@@ -85,7 +85,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     publish("display", output);
 }
 
-ICVProcessor::AnalysisJob ProcessorBasic::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorBasic::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output), colorStats(std::move(m_src_color_sized), m_color_mode.load())};

@@ -19,7 +19,7 @@ public:
     std::vector<Parameter> getParameters() override;
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     // Internal Output
     cv::UMat m_threshold_output;
     cv::UMat m_display_output;

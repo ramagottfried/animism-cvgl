@@ -58,7 +58,7 @@ public:
 
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     cv::Ptr<cv::DISOpticalFlow> m_dense_flow;
     
     cv::UMat m_prev_frame;

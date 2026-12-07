@@ -6,6 +6,39 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-07 — Frame path: one analysis task per frame; plainer names
+
+- **Passthrough:** with `/cv/use/preprocess "none"`, the cue's "frame" tick now runs on an
+  analysis thread, no longer on the camera thread inside `processFrame`'s lock.
+- **Tracking:** with a processor, tracking and the cue's frame tick run straight after analysis on
+  the same thread, instead of re-queueing behind waiting work.
+- **Queue-full drop:** passthrough frames fall under it too (4 queued frames, one per thread).
+- **Processor change:** hides the contours at the next draw instead of the next camera frame.
+- **Contours:** rebuild only when new results arrive (they used to rebuild from the last results
+  on every camera frame). So with contour analysis off, a contour drawable enabled after the last
+  result stays empty until a result arrives.
+- **Renames (C++ only; nothing Lua-facing changed):**
+  - `SwapBuffer::takeLatest` -> `update`
+  - `AnalysisData::processor_generation` -> `n_processor_changes`, `track_epoch` ->
+    `n_tracking_restarts`; `cvglCV::processorGeneration()` -> `processorChangeCount()`, plus
+    `processorChanged(data)`
+  - `ICVProcessor::takeAnalysisJob` / `AnalysisJob` -> `analysisInput` / `AnalysisInput`;
+    `analyzeContour` -> `analyzeContours` (no timestamp); `analysisThread` split into
+    `measureShapes` and `track`; `analyzeAsync` and `m_main_pool` removed; `setThreadPools` takes
+    the contour pool only
+  - `cvglCV::submitFrame` -> `processFrame` (`m_submit_lock` -> `m_process_lock`);
+    `triggerAnalysis` -> `analyzeFrame` (protected; `FrameStamp`, `processResult`);
+    `getDisplayFrame` / `displayFrameTime` / `displayFrameCamera` -> `analysisFrame` /
+    `analysisFrameTime` / `analysisFrameCamera`; `getCaptureFrame` removed
+  - `CueRunner::setProcessorGeneration` -> `setProcessorChangedFn`
+  - `cvglScene::setDisplayFrame` -> `setAnalysisFrame`, `setAnalysedSource` -> `setAnalysisCamera`
+  - `lua_core`: `processGeometry` -> `geometryToGL`; `takeNewFrame` split into `frameToGL` (when a
+    camera frame was accepted; returns which of frame, results and inspector bundle are new) and
+    `updateContours` (every draw; replaces `updateGeometryStaleness`); `KeptFrame` -> `CachedFrame`,
+    `m_display_frame_pending` -> `m_analysis_frame_pending`; `cacheCameraFrame` split out of
+    `processFrame`
+- Plan: `docs/naming-and-flow-plan.md`.
+
 ## 2026-12-07 — Fix: a new `lua_shape` / `lua_bezier` point set replaces the last one
 
 - **Fix:** since 2026-11-27 (c), every point set sent to `/gl/lua_shape/points` or

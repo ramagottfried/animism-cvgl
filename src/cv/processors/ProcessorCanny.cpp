@@ -66,7 +66,7 @@ void ProcessorCanny::process(const UMat& input, UMat& output) {
     output = m_threshold_output;
 }
 
-ICVProcessor::AnalysisJob ProcessorCanny::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorCanny::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
 

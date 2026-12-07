@@ -124,7 +124,7 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     publish("display", m_display_output);
 }
 
-ICVProcessor::AnalysisJob ProcessorDenseFlow::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorDenseFlow::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
 

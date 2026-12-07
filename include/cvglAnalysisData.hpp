@@ -108,23 +108,24 @@ struct AnalysisData
 
   std::chrono::time_point<std::chrono::system_clock> frame_time;
 
-  // Seconds from the previous frame cvglCV::submitFrame accepted (any camera, analysed or not) to
+  // Seconds from the previous frame cvglCV::processFrame accepted (any camera, analysed or not) to
   // this one, measured between their frame_time stamps; 0 on the first. It is the span a
   // consecutive-frame value covers (DenseFlow's flow, Difference). <= 0 means no usable interval
   // (the first frame, or a system_clock step backward).
   double frame_interval = 0;
 
-  // Width over height of the submitted frame: the scene centroid_x/centroid_y are fractions of
-  // (processors resample, never crop). Stamped on passthrough frames too. 0 = never submitted.
+  // Width over height of the accepted frame: the scene centroid_x/centroid_y are fractions of
+  // (processors resample, never crop). Stamped on passthrough frames too. 0 = no frame yet.
   double aspect = 0;
 
-  // cvglCV::processorGeneration() when this frame was preprocessed; 0 = never analysed. A value
-  // other than the current generation means a processor that is no longer selected made it.
-  uint64_t processor_generation = 0;
+  // cvglCV's processor change count (processorChangeCount()) when this frame was preprocessed;
+  // 0 = never stamped. A value other than the current count means a processor that is no longer
+  // selected made it.
+  uint64_t n_processor_changes = 0;
 
-  // The cvglCV tracking epoch when this frame was submitted; bumped by a real processor change and
-  // by /cv/track/reset; 0 = never submitted. Not exposed to Lua.
-  uint64_t track_epoch = 0;
+  // cvglCV's tracking-restart count when the frame was accepted; bumped by a real processor
+  // change and by /cv/track/reset; 0 = never stamped. Not exposed to Lua.
+  uint64_t n_tracking_restarts = 0;
 
   void initSizeFromIdx()
   {

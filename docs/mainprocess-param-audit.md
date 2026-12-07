@@ -64,7 +64,7 @@ Reader thread column: GL = GL/draw thread, cam = camera/preprocess thread, ana =
 
 ### ICVProcessor::getParameters implementations
 
-All members below are declared `std::atomic` unless stated. Readers: the processor's `process`/`takeAnalysisJob` on the cam thread, except where noted.
+All members below are declared `std::atomic` unless stated. Readers: the processor's `process`/`analysisInput` on the cam thread, except where noted.
 
 | processor | addresses | setter writes | class | count |
 |---|---|---|---|---|

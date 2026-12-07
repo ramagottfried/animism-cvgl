@@ -43,7 +43,7 @@ public:
 
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     // State
     cv::UMat m_prev_frame;
     

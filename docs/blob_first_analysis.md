@@ -21,7 +21,7 @@ Overview document for processor-driven contour extraction and analysis.
          │                │                │
          └────────────────┼────────────────┘
                           │
-              cvglCV::analyzeContour()
+              cvglCV::analyzeContours()
               if empty → findContours(threshold_img)
                           │
                   vector<Mat> contours

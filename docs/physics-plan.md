@@ -449,11 +449,11 @@ returns the tracked contour id.
      note-off can name a contour the cue already saw end, an id can step back in time. Here, a
      second note-on for a tied id would orphan the first mass: tied, never untied, its voice
      leaking until `world:clear`. DenseFlow's flow is not affected: it is computed in
-     `preprocess`, under `m_submit_lock`, in frame order.
+     `preprocess`, under `m_process_lock`, in frame order.
    - **Fix (decided with the user 2026-12-04): newest wins.** Tracking and the `"frame"` tick run
      one frame at a time, in submit order; when a newer analysis is ready, the tracker jumps to it
      and the older one is dropped, as is one that finishes after a newer was taken. Analysis stays
-     parallel. "Newer" is a sequence number taken in `triggerAnalysis` under `m_submit_lock`, not
+     parallel. "Newer" is a sequence number taken in `triggerAnalysis` under `m_process_lock`, not
      `frame_time`: that is `system_clock`, which can step backward, and it is taken before the
      submit lock, so two cameras' stamps can disagree with their submit order. A small header-only
      `NewestAnalysisGate<T>` does it without blocking pool threads: a thread that offers a frame
@@ -476,7 +476,7 @@ returns the tracked contour id.
      (guarded against `i` out of range) instead of the id lookup. Note-on contours, from either
      branch, have no match and take the existing "new contour" path.
    - **Test (C++, `servers/tests/test_main.cpp`):** `FocusTestProcessor::run` already drives the
-     real path (`analyzeContour` -> `colorStats` -> `analysisThread`) from a mask. Frame 1: one
+     real path (`analyzeContours` -> `colorStats` -> `analysisThread`) from a mask. Frame 1: one
      blob at the left. Frame 2: no left blob, one blob at the right, farther than
      `m_track_radius` (0.2) x the source height. Frame 2's contour gets id 0 again and is in
      `noteOn_idx`; assert `delta_centroid_x/y` == 0, `elapsed_contour` == 0, `start_centroid_*`
@@ -546,17 +546,17 @@ returns the tracked contour id.
      `"frame"` tick's `cueTime` is delivery time (after analysis, so it jitters with load), and
      newest-wins can drop a frame, so one centroid delta can span two camera frames. `frame_time`
      is stamped when the camera hands the frame to the app (`cvgl_lua_MainProcess.cpp`, before
-     `submitFrame`), so analysis load does not move it. `"lerp"` and centroid velocity use the gap
+     `cvglCV::processFrame`), so analysis load does not move it. `"lerp"` and centroid velocity use the gap
      between the two tracked frames' `frame_time`. It is `system_clock`, so a clock step gives one
      bad gap, which the `<= 0` / `maxGap` clamp catches. Rejected: smoothing the delivery gaps in
      Lua (cannot see a dropped frame, so a velocity reads double after one); a fixed 1/fps from
      config (wrong whenever the rate differs).
      **Flow's divisor. DECIDED (user, same day): also expose `analysis:frame_interval()`.** Flow
-     is not always one camera frame: `submitFrame` takes `m_submit_lock` with `try_to_lock` and
+     is not always one camera frame: `cvglCV::processFrame` takes `m_process_lock` with `try_to_lock` and
      drops a frame that arrives while the previous one is still preprocessing, so a flow value
      spans the gap since the previous SUBMITTED frame, which the tracker never sees.
      `frame_interval` is seconds since the previous submitted frame (0 on the first), stamped in
-     `submitFrame` under that lock and updated by every successful submit, analysed or not
+     `cvglCV::processFrame` under that lock and updated by every successful submit, analysed or not
      (preprocess runs either way); it serves any processor that compares consecutive frames (`ProcessorDifference` too).
      Rejected: the camera's typical period from `frame_time` gaps, which reads double after a
      submit drop.
@@ -602,8 +602,8 @@ returns the tracked contour id.
      tracker's contract, every note-on gets a note-off, for every cue:
      - **A tracking epoch.** `cvglCV` keeps a counter, bumped by a real processor change (beside
        `m_processor_generation` in `selectProcessor`) and by `/cv/track/reset` (which no longer
-       empties histories itself), and stamps it on each analysis at submit, under `m_submit_lock`,
-       as `AnalysisData::track_epoch`.
+       empties histories itself), and stamps it on each analysis at submit, under `m_process_lock`,
+       as `AnalysisData::n_tracking_restarts`.
      - **The reset happens in the tracking path.** Where the gate hands a frame to tracking, a frame
        whose epoch differs from the last tracked one first resets the active processor's tracking.
        So the first frame of an epoch is exactly the first tracked against empty history (all
@@ -614,15 +614,15 @@ returns the tracked contour id.
        frame whose epoch differs from the last such frame, it sets that frame's `prev_id` to the
        open ids and `noteOff_prev_idx` to all of them (the frame's own note-off lists are empty,
        since its tracking was reset), then starts the set again from its note-ons. Frames it skips
-       as stale (old `processor_generation`) do not count; their lists never reached the cue.
+       as stale (old `n_processor_changes`) do not count; their lists never reached the cue.
 
      Physics then needs nothing for this. A C++ test drives a switch and a reset through the real
      path and checks that every note-on the cue saw gets a note-off. Rejected: (b) the epoch
-     exposed to Lua, each cue releasing on a change itself; (c) `processor_generation` alone, which
+     exposed to Lua, each cue releasing on a change itself; (c) `n_processor_changes` alone, which
      misses `/cv/track/reset` and leaves stale history; (d) leaving it to `world:clear`.
 
      **Built 2026-12-04.** One addition to the design above: a `cvglCV::m_select_lock` makes
-     `selectProcessor`, the `/cv/track/reset` trigger and `submitFrame`'s read of (generation,
+     `selectProcessor`, the `/cv/track/reset` trigger and `cvglCV::processFrame`'s read of (generation,
      epoch, processor) one critical section. With three separate atomics no load order makes the
      triple consistent: a frame stamped with an old epoch but a new generation (or the reverse)
      lets a cue see one frame tracked against stale history. Under the lock a new generation
@@ -658,9 +658,9 @@ returns the tracked contour id.
      moves the pan mapping). Not changed: the C++ tracker's match radius has the same skew (an
      ellipse, 384 x 216 px at 1080p); it is a matching gate, not a mapping, and was left as is.
      **Built (2026-12-04, step 2):** `AnalysisData` did carry a frame size (`halfW`/`halfH`, the
-     threshold image's), but only `analyzeContour` sets it, so a passthrough frame has none, and
+     threshold image's), but only `analyzeContours` sets it, so a passthrough frame has none, and
      masses are still drawn on one (switching the processor off unties every mass, which then
-     coasts). So `aspect` is a new field stamped in `submitFrame` from the submitted frame, on
+     coasts). So `aspect` is a new field stamped in `cvglCV::processFrame` from the submitted frame, on
      every frame. Processors resample but never crop, so it is the shape the centroids are
      fractions of. 0 when no frame was submitted (no camera).
    - f. **Mass count. DECIDED (user, 2026-12-04): no cap in the module; the cue caps in `addGate`.**

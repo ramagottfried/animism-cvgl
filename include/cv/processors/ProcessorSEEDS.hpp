@@ -28,7 +28,7 @@ public:
     };
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     cv::UMat m_threshold_output;
     cv::UMat m_color_src;
     

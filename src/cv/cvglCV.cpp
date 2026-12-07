@@ -54,9 +54,9 @@ cvglCV::cvglCV()
   add("seeds", std::make_unique<ProcessorSEEDS>());
   add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
 
-  // Inject Thread Pools
+  // Inject the contour pool
   for(auto& p : m_processors) {
-      p->setThreadPools(m_thread_pool.get(), m_contour_thread_pool.get());
+      p->setThreadPools(m_contour_thread_pool.get());
   }
 
   // Set default active processor
@@ -105,8 +105,8 @@ void cvglCV::selectProcessor(int index, ICVProcessor* proc)
   std::lock_guard<std::mutex> lock(m_select_lock);
   if (m_active_processor.exchange(proc) != proc)
   {
-    m_processor_generation.fetch_add(1);
-    ++m_track_epoch;
+    m_n_processor_changes.fetch_add(1);
+    ++m_n_tracking_restarts;
   }
 }
 
@@ -137,85 +137,82 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
 }
 
 
-void cvglCV::triggerAnalysis(std::chrono::time_point<std::chrono::system_clock> timestamp,
-                             uint64_t generation, uint64_t epoch, double interval,
-                             double aspect, ICVProcessor *proc)
+void cvglCV::stampResult(AnalysisData &data, const FrameStamp &s)
 {
-    // Called only from submitFrame, inside m_submit_lock, so seq order is submit order.
-    const uint64_t seq = ++m_frame_seq;
+    data.frame_time = s.frame_time;
+    data.n_processor_changes = s.n_processor_changes;
+    data.n_tracking_restarts = s.n_tracking_restarts;
+    data.frame_interval = s.frame_interval;
+    data.aspect = s.aspect;
+}
 
-    if (proc) {
-        // Check congestion BEFORE enqueueing analysis work
-        // analyzeAsync will enqueue to m_thread_pool, so check queue size first
-        // Allow up to 4 pending items (since we have 4 threads)
-        if (m_shutting_down) return;
+void cvglCV::analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc)
+{
+    // Called only by processFrame, under m_process_lock, so seq order is frame order.
+    if (m_shutting_down || !m_thread_pool) return;
 
-        if (m_thread_pool && m_thread_pool->queue_size() >= 4) {
-            // Drop this frame's analysis entirely to prevent queue buildup
-            static std::atomic<int> dropped_count{0};
-            static std::atomic<std::chrono::steady_clock::time_point> last_warn_time{std::chrono::steady_clock::time_point{}};
-            
-            dropped_count++;
-            auto now = std::chrono::steady_clock::now();
-            auto last = last_warn_time.load();
-            
-            if (now - last > std::chrono::seconds(1)) {
-                int count = dropped_count.exchange(0);
-                last_warn_time.store(now);
-                std::cout << "[WARN] Dropped " << count << " frame(s) - analysis queue full (size: " 
-                          << m_thread_pool->queue_size() << ")" << std::endl;
-            }
-            return;
+    // Check congestion BEFORE taking the processor's buffers, so a dropped frame leaves them alone
+    if (m_thread_pool->queue_size() >= kMaxQueuedFrames) {
+        // Drop this frame's analysis entirely to prevent queue buildup
+        static std::atomic<int> dropped_count{0};
+        static std::atomic<std::chrono::steady_clock::time_point> last_warn_time{std::chrono::steady_clock::time_point{}};
+
+        dropped_count++;
+        auto now = std::chrono::steady_clock::now();
+        auto last = last_warn_time.load();
+
+        if (now - last > std::chrono::seconds(1)) {
+            int count = dropped_count.exchange(0);
+            last_warn_time.store(now);
+            std::cout << "[WARN] Dropped " << count << " frame(s) - analysis queue full (size: "
+                      << m_thread_pool->queue_size() << ")" << std::endl;
         }
-        
-        proc->analyzeAsync(
-            timestamp,
-            m_minsize,
-            m_maxsize,
-            m_parents_only,
-            [this, proc, generation, epoch, interval, aspect, seq](AnalysisData data) {
-                data.processor_generation = generation;
-                data.track_epoch = epoch;
-                data.frame_interval = interval;
-                data.aspect = aspect;
-
-                // 1. Fast path: Geometry for Visualization/GL
-                // This runs on the calling thread (worker thread from analyzeAsync)
-                if (m_shutting_down) return;
-                if (m_geometry_callback) m_geometry_callback(data);
-
-                // 2. Slow path: Tracking (ID assignment) + Mapping (Lua/OSC)
-                // Re-enqueue so the current thread returns to the pool; m_tracking then runs
-                // tracking and mapping one frame at a time, in submit order, skipping to the
-                // newest analysis when several are ready.
-                if (m_shutting_down) return;
-                m_thread_pool->enqueue([this, proc, seq, d = std::move(data)]() mutable {
-                    if (m_shutting_down) return;
-                    m_tracking.offer(seq, TrackingItem{proc, std::move(d)});
-                });
-            }
-        );
-    } else {
-        // Pass-through mode: Clear analysis data
-        AnalysisData emptyData;
-        emptyData.frame_time = timestamp;
-        emptyData.processor_generation = generation;
-        emptyData.track_epoch = epoch;
-        emptyData.frame_interval = interval;
-        emptyData.aspect = aspect;
-        if (m_geometry_callback) m_geometry_callback(emptyData);
-        m_tracking.offer(seq, TrackingItem{nullptr, std::move(emptyData)});
+        return;
     }
+
+    ICVProcessor::AnalysisInput input =
+        proc ? proc->analysisInput() : ICVProcessor::AnalysisInput{};
+    if (proc && input.threshold.empty()) return; // no result for this frame
+
+    const uint64_t seq = ++m_frame_seq;
+    const float minsize = m_minsize, maxsize = m_maxsize;
+    const bool parents_only = m_parents_only;
+    m_thread_pool->enqueue([this, proc, input = std::move(input), stamp, seq, minsize, maxsize,
+                            parents_only]() mutable {
+        if (m_shutting_down) return;
+        // Passthrough (no processor) makes an empty result
+        AnalysisData data =
+            proc ? proc->analyzeContours(input.threshold, minsize, maxsize, parents_only)
+                 : AnalysisData{};
+        if (input.stats) input.stats(data);
+        stampResult(data, stamp);
+        processResult(seq, proc, std::move(data));
+    });
+}
+
+// On the thread that made the result: the geometry callback (for display), then the tracking
+// gate.
+void cvglCV::processResult(uint64_t seq, ICVProcessor *proc, AnalysisData data)
+{
+    if (m_shutting_down) return;
+    if (m_geometry_callback) m_geometry_callback(data);
+    if (m_shutting_down) return;
+    m_tracking.offer(seq, TrackingItem{proc, std::move(data)});
 }
 
 void cvglCV::runTracking(TrackingItem &item)
 {
     if (m_shutting_down) return;
-    // m_tracked_epoch is touched only here; the gate runs one item at a time. The first tracked
-    // frame of an epoch is tracked against empty history: all note-ons, no note-offs.
-    if (item.proc && item.data.track_epoch != m_tracked_epoch) item.proc->resetTracking();
-    if (item.proc) item.proc->analysisThread(item.data);
-    m_tracked_epoch = item.data.track_epoch;
+    // m_n_tracking_restarts_applied is touched only here; the gate runs one item at a time. The
+    // first tracked frame after a restart is tracked against empty history: all note-ons, no
+    // note-offs.
+    if (item.proc && item.data.n_tracking_restarts != m_n_tracking_restarts_applied)
+        item.proc->resetTracking();
+    if (item.proc) {
+        item.proc->measureShapes(item.data);
+        item.proc->track(item.data);
+    }
+    m_n_tracking_restarts_applied = item.data.n_tracking_restarts;
     if (m_mapping_callback) m_mapping_callback(std::move(item.data));
 }
 
@@ -239,7 +236,7 @@ std::vector<Parameter> cvglCV::getParameters()
             "Restart tracking from the next frame tracked; open contours get note-offs.",
             [this]() {
                 std::lock_guard<std::mutex> lock(m_select_lock);
-                ++m_track_epoch;
+                ++m_n_tracking_restarts;
             }),
     };
 }
@@ -248,49 +245,49 @@ void cvglCV::stop() {
     m_shutting_down = true;
 }
 
-bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
+bool cvglCV::processFrame(cv::UMat frame, int camera_id,
                          std::chrono::system_clock::time_point frame_timestamp, bool analyze)
 {
-  // Preprocess and Analyze (Protected by the submit lock)
+  // Preprocess and Analyze (protected by m_process_lock)
   // using try_to_lock ensures we simply drop frames if the CV engine is busy,
   // rather than blocking the camera driver or causing race conditions.
-  std::unique_lock<std::mutex> cv_lock(m_submit_lock, std::try_to_lock);
+  std::unique_lock<std::mutex> cv_lock(m_process_lock, std::try_to_lock);
   if (!cv_lock.owns_lock())
     return false;
 
-  // Generation, epoch and processor read together: see m_select_lock. The analysis runs on the
-  // processor that preprocessed this frame even if /cv/use/preprocess lands in between.
-  uint64_t generation, epoch;
+  // Processor change count, tracking restart count and processor read together: see m_select_lock.
+  // The analysis runs on the processor that preprocessed this frame even if /cv/use/preprocess
+  // lands in between.
+  FrameStamp stamp;
+  stamp.frame_time = frame_timestamp;
   ICVProcessor *proc;
   {
     std::lock_guard<std::mutex> sl(m_select_lock);
-    generation = m_processor_generation.load();
-    epoch = m_track_epoch;
+    stamp.n_processor_changes = m_n_processor_changes.load();
+    stamp.n_tracking_restarts = m_n_tracking_restarts;
     proc = m_active_processor.load();
   }
-  // Every accepted submit moves the interval, analysed or not: a flow value spans the gap since
-  // the previous submitted frame.
-  const double interval =
-      m_prev_submit_time
-          ? std::chrono::duration<double>(frame_timestamp - *m_prev_submit_time).count()
+  // Every accepted frame moves the interval, analysed or not: a flow value spans the gap since
+  // the previous accepted frame.
+  stamp.frame_interval =
+      m_prev_frame_time
+          ? std::chrono::duration<double>(frame_timestamp - *m_prev_frame_time).count()
           : 0.0;
-  m_prev_submit_time = frame_timestamp;
-  const double aspect = processed_display_frame.rows > 0
-                            ? (double)processed_display_frame.cols / processed_display_frame.rows
-                            : 0.0;
+  m_prev_frame_time = frame_timestamp;
+  stamp.aspect = frame.rows > 0 ? (double)frame.cols / frame.rows : 0.0;
   std::set<std::string> in_use;
   {
     std::lock_guard<std::mutex> wl(m_textures_in_use_lock);
     in_use = m_textures_in_use;
   }
-  CvTexMap textures = cvglCV::preprocess(processed_display_frame, proc, in_use);
+  CvTexMap textures = cvglCV::preprocess(frame, proc, in_use);
 
   // Update Back Buffer (Locked - fast)
-  // We do this inside the CV lock to ensure the displayed frame matches analysis input
-  if (!processed_display_frame.empty())
+  // We do this inside the CV lock to ensure the analysis frame matches analysis input
+  if (!frame.empty())
   {
     std::unique_lock<std::mutex> lock(m_frame_lock);
-    m_frame_back = processed_display_frame;
+    m_frame_back = frame;
     m_frame_back_time = frame_timestamp;
     m_frame_back_camera = camera_id;
     m_textures_back = CvTexSet{frame_timestamp, std::move(textures)};
@@ -300,19 +297,19 @@ bool cvglCV::submitFrame(cv::UMat processed_display_frame, int camera_id,
 
   if (analyze)
   {
-    triggerAnalysis(frame_timestamp, generation, epoch, interval, aspect, proc);
+    analyzeFrame(stamp, proc);
   }
   return true;
 }
 
 void cvglCV::shutdownWorkers()
 {
-  // Nullify thread pools in processors so they don't use dangling pointers to the pool
-  // while we are destroying it.
+  // Nullify the contour pool in processors so they don't use a dangling pointer to it while we
+  // are destroying it. Without it, measureShapes measures nothing.
   for (auto &p : m_processors)
   {
     if (p)
-      p->setThreadPools(nullptr, nullptr);
+      p->setThreadPools(nullptr);
   }
 
   if (m_thread_pool)
@@ -341,26 +338,20 @@ bool cvglCV::swapFrameBuffers()
   return false;
 }
 
-std::chrono::system_clock::time_point cvglCV::displayFrameTime() const
+std::chrono::system_clock::time_point cvglCV::analysisFrameTime() const
 {
   return m_frame_front_time;
 }
 
-int cvglCV::displayFrameCamera() const
+int cvglCV::analysisFrameCamera() const
 {
   return m_frame_front_camera;
 }
 
-const cv::UMat &cvglCV::getDisplayFrame() const
+const cv::UMat &cvglCV::analysisFrame() const
 {
   // The GL thread reads from the front buffer, which it now owns.
   return m_frame_front;
-}
-
-cv::UMat &cvglCV::getCaptureFrame()
-{
-  // The camera thread gets a reference to the back buffer to write into.
-  return m_frame_back;
 }
 
 void cvglCV::signalFrameReady()

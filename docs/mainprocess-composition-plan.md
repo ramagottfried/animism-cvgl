@@ -14,7 +14,7 @@ the cue runner and the SuperCollider manager. Three consequences:
 
 1. **The bases call into the app through virtual functions**, so reading `cvglCV.cpp` does not
    tell you what happens to an analysis result, and reading the app does not tell you which thread
-   calls `processMapping`. The hooks are `cvglCV::processGeometry` / `processMapping`
+   calls `processMapping`. The hooks are `cvglCV::geometryToGL` / `processMapping`
    (`src/cv/cvglCV.cpp:167,176,184,185`) and `cvglUDPServer::receivedBundle`
    (`src/udp/cvglUDPServer.cpp:595`).
 2. **The app reaches into the CV engine's protected state**: `m_frame_back` under `m_frame_lock`
@@ -61,7 +61,7 @@ server. Report what was built and tested and ask for a run.
 
 Stages 1 to 4 are move-only: no reformatting of surrounding code, no renames beyond those listed.
 
-### Stage 1: `cvglCV::submitFrame` owns the frame gate
+### Stage 1: `cvglCV::processFrame` owns the frame gate
 
 Add to `cvglCV` (public):
 
@@ -69,7 +69,7 @@ Add to `cvglCV` (public):
 // Preprocesses `frame`, stores it as the next display frame and, if `analyze`, queues analysis.
 // Returns false without doing anything when the previous frame is still in preprocess: only one
 // frame is taken at a time and the others are dropped, never queued.
-bool submitFrame(cv::UMat frame, std::chrono::system_clock::time_point timestamp, bool analyze);
+bool processFrame(cv::UMat frame, std::chrono::system_clock::time_point timestamp, bool analyze);
 
 // Stops and joins the analysis threads. Call after the cameras have stopped and before anything
 // the result callbacks touch is destroyed.
@@ -78,14 +78,14 @@ void shutdownWorkers();
 std::atomic<float> &resizeFactor() { return m_resize; }
 ```
 
-- `submitFrame`'s body is `cvgl_lua_MainProcess.cpp:499-518` moved verbatim (the try-lock, the
+- `cvglCV::processFrame`'s body is `cvgl_lua_MainProcess.cpp:499-518` moved verbatim (the try-lock, the
   `preprocess` call, the back-buffer write under `m_frame_lock`, `signalFrameReady()`,
   `triggerAnalysis`). The mutex moves with it and becomes a private `cvglCV` member named
-  `m_submit_lock`.
+  `m_process_lock`.
 - `processFrame` keeps the camera-id test, the timestamp, the pending-CV-settings block and the
   "Frame dropped" log, and becomes
-  `if (m_cv.submitFrame(...)) m_new_frame = true; else <log>`.
-  At this stage the call is still `cvglCV::submitFrame(...)` on `this`.
+  `if (m_cv.processFrame(...)) m_new_frame = true; else <log>`.
+  At this stage the call is still `cvglCV::processFrame(...)` on `this`.
 - `shutdownWorkers` is the destructor block at `:429-442` moved verbatim.
 - `/analysis/resize` (`:248-255`) and `updateFromAnalysis` (`:692`) use `resizeFactor()`.
 - One ordering change, accepted: `m_new_frame = true` is now set after analysis is queued, not
@@ -298,7 +298,7 @@ the no-camera frame tick at the top of `draw`, and the GUI, which calls `Paramet
   and dies with the registry.
 
 **CV half — stays on the writer's thread, no queue.** Readers are the camera and analysis threads.
-A GL-thread queue cannot serve them, and a camera-side queue drained at `submitFrame` would delay a
+A GL-thread queue cannot serve them, and a camera-side queue drained at `cvglCV::processFrame` would delay a
 write landing mid-preprocess by a whole camera frame, which is a real regression. The cue-switch
 path (pending settings applied before preprocess) is untouched, so its ordering is unchanged
 **by construction**. Instead, fix each hazard where it is:
@@ -372,7 +372,7 @@ in a `Render` section is refused.
 The legacy servers already fail to build with 89 errors unrelated to these hooks, so keeping the
 virtuals kept nothing compiling. Their source stays in the repo as reference for porting, the
 shader effects in particular. Stage 2 landed under (a), so `cvglUDPServer::receivedBundle` is
-still virtual; stage 3 deletes it together with `cvglCV::processGeometry` / `processMapping`, and
+still virtual; stage 3 deletes it together with `cvglCV::geometryToGL` / `processMapping`, and
 the call sites call the callbacks directly.
 
 Recommended: (a), because the legacy classes were said to stay until ported, and the cost is
@@ -396,7 +396,7 @@ it can be reconsidered then; there is no objection to keeping them separate eith
 
 - **Moving `cvglCV`'s frame pair onto `SwapBuffer`.** Its back buffer is written in place under
   `m_frame_lock` and swapped on a flag, a different shape from `SwapBuffer`'s publish/take. Stage 1
-  hides the pair behind `submitFrame` instead.
+  hides the pair behind `cvglCV::processFrame` instead.
 - **Moving `/analysis/resize` into `cvglCV::getParameters`.** It would be the tidier home, but it
   moves the control from the GUI's "Main" section to "CV Analysis", a visible change in a
   move-only stage. `resizeFactor()` keeps it where it is.

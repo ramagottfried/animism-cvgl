@@ -3,6 +3,16 @@
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
 Open: when contours update (see Open questions).
 
+**Built 2026-12-07: everything marked agreed** (the frame path, counters, the analysis frame and
+camera, the cleanup list). Agreed after the build: `frameToGL()` returns
+`IsNew { camera_frame, results, inspector_bundle }`, local `is_new` (draw() needs all three, now
+that `m_inspector_fresh` is a local); the queue-full `4` is `cvglCV::kMaxQueuedFrames`;
+`cvglCV::submitFrame` -> `processFrame` (`m_submit_lock` -> `m_process_lock`,
+`m_prev_submit_time` -> `m_prev_frame_time`). Names the build had to pick, not agreed here: the
+one place a `FrameStamp` is written onto a result is `cvglCV::stampResult` (private static).
+`measureShapes()` / `track()` are public, as `analysisThread()` was. `setThreadPools()` keeps its
+name with one pool. Not built: everything still a candidate or open below.
+
 Goal: the code people read first should read in plain words, in the order things happen.
 Scope so far: `servers/lua_core/` and the path one camera frame takes to the cue. `CueRunner`
 and the scene are not in scope yet.
@@ -46,7 +56,7 @@ and the scene are not in scope yet.
 | now | what it does | candidates |
 |---|---|---|
 | `processFrame` | camera callback: holds each in-use camera's frame, applies the cue's CV settings, submits | **stays** (original name). Rejected: `onCameraFrame`, `receiveCameraFrame`. Its first step: **agreed `cacheCameraFrame()`**, struct `KeptFrame` -> `CachedFrame` (rejected: store/hold/save). Open: split the body into its steps? |
-| `cvglCV::submitFrame` | preprocess, back buffer, start analysis | keep? |
+| `cvglCV::submitFrame` | preprocess, back buffer, start analysis | **agreed: `processFrame`** (its body was `processFrame`'s until 2026-11-16, when `cvglCV` stopped being a base class). Rejected: `process`, `preprocessFrame`, `addFrame` |
 | `cvglCV::triggerAnalysis` + `ICVProcessor::analyzeAsync` | drop if the queue is full; get the processor's input; queue contours + stats; stamp; geometry, then tracking | **agreed: merge into `cvglCV::analyzeFrame`**, one task per frame (see "The analysis hand-off, merged") |
 | `ICVProcessor::analyzeContour` | finds all contours, hull, defects | **agreed: `analyzeContours`** (plural; keeps the original verb). Rejected: `findContours` (OpenCV's name) |
 | `processGeometry` | publishes the result to the GL thread (nothing processed) | **agreed: `geometryToGL()`** (counterpart of `frameToGL()`); `setGeometryCallback` stays. Rejected: `publishGeometry()` |
@@ -127,6 +137,10 @@ run():  pollEvents; saveSettings; noCameraTick; waitForFirstFrame; frameToGL; up
 `stop()` calls `m_cv.stop()` only after `freeVoiceGroup()`, `/notify 0` and `/anim/bye`, so a
 frame tick in that window can still spawn a voice nothing frees, or send after bye. Moving
 `m_cv.stop()` first closes the frame path; the timer, OSC and MIDI ticks are not checked.
+
+`cvglCV::kMaxQueuedFrames` (4) is "one per thread" only because it matches `ThreadPool(4)` in
+`cvglCV::cvglCV`, a separate literal. One named thread count used in both places would keep them
+together.
 
 ### Counters (agreed)
 
@@ -275,3 +289,14 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
   `useProcessorChangeCount()` (CueRunner no longer gets the count); `madeByCurrentProcessor()`
   (longer, and both callers would negate it); `isStale` as the shared name (`Staleness` is a
   mechanism word, see Voice).
+- `HandedOver` / `handed` for what `frameToGL()` returns (picked during the build): not in voice.
+  Also offered: `Arrived`, `NewThisDraw`, `Updates` (three "update"s within a few lines of
+  draw()), `Status` (sits beside `m_status`, the `/anim` `StatusSender`), `NewStatus` (reads as
+  "the new status").
+- `kMaxWaitingFrames` (picked during the build): not in voice. Also offered: `kMaxFrameQueue`
+  (suggests a frame queue of its own; it is the pool's task queue), `kFrameQueueLimit`,
+  `kMaxFramesInLine`.
+- `cvglCV::submitFrame` (named 2026-11-16, composition plan stage 1): not in voice. Bare
+  `process`: every processor already has `process(input, output)`, which `preprocess` calls.
+  `preprocessFrame`: names only the first step, next to `preprocess()`. `addFrame`: says nothing
+  about what happens.

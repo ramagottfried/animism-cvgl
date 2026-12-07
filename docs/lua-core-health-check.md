@@ -112,7 +112,7 @@ flashes, even when the two cues set the same CV parameters.
 **Cause (measured 2026-11-21, `tzara-spaces-falling`, cues that send no CV parameters):** the
 overlay went *away* and came back; no old geometry was showing. Analysis produced 35-39 contours
 on every frame straight through each switch (cue load 4-43 ms, no frames dropped), and the C++
-hid them for 35-100 ms because every cue change counted as stale: `processGeometry` dropped
+hid them for 35-100 ms because every cue change counted as stale: `geometryToGL` dropped
 results while `isNewCue()`, while CV settings were pending, and for frames captured before
 `getCueStartTime()`; `updateGeometryStaleness` hid anything older than the cue start. With that
 blanking switched off (a temporary env switch) the gap was gone. About one frame of it was the
@@ -123,12 +123,12 @@ fresh frame after a switch was drawn as stale.
 makes old geometry wrong for the new cue (other CV parameters tune the running processor;
 `/analysis/resize` and `/camera/flip` are accepted as at most a one-frame glitch). `cvglCV` keeps
 a processor generation, bumped by `/use/preprocess` only when the processor actually changes;
-`submitFrame` reads it before preprocessing and each result carries it as
-`AnalysisData::processor_generation`; the GL thread treats geometry as stale iff that is not the
+`cvglCV::processFrame` reads it before preprocessing and each result carries it as
+`AnalysisData::n_processor_changes`; the GL thread treats geometry as stale iff that is not the
 current generation (0, a default-constructed result, never matches: the count starts at 1). The
 staleness flag is now recomputed after `takeNewFrame` takes the latest result. A generation rather
 than a timestamp because settings are applied after the frame's timestamp is taken, so a time test
-hides the new processor's first frame. The cue-based checks in `processGeometry` and
+hides the new processor's first frame. The cue-based checks in `geometryToGL` and
 `updateGeometryStaleness` are gone, and with them the per-draw `getCueStartTime()` that took
 `m_luaLock` (a cue load could stall the render). When settings apply is unchanged: a cue's `init`
 CV settings still reach the processor before the first frame analysed for it.
@@ -147,7 +147,7 @@ Follow-ups, fixed the same day:
   **Revisit if it causes trouble:** this is option (a) of two; (b) skips the stale frame tick only
   and leaves non-frame ticks reading the last analysis, stale or not. Chosen on reasoning, not yet
   heard against a show that switches processors mid-cue.
-- **Processor read twice** — `submitFrame` read the active processor in `preprocess` and again in
+- **Processor read twice** — `cvglCV::processFrame` read the active processor in `preprocess` and again in
   `triggerAnalysis`, so a `/use/preprocess` from another thread (OSC, GUI, a cue's output) between
   the two analysed whatever the new processor had left over: nothing for most (they move their
   threshold out), its last threshold for TextureSynthesis (it clones). The result always carried

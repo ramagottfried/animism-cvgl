@@ -8,12 +8,12 @@
 // ever blocking on the producer's work.
 //
 //   producer:  buffer.publish(std::move(value));
-//   consumer:  buffer.takeLatest();   // once per frame
+//   consumer:  buffer.update();   // once per frame
 //              use(buffer.front());
 //
 // publish() may be called from any thread; a value published before the consumer took the
-// previous one replaces it. takeLatest() and front() belong to the single consumer thread:
-// front() is read without a lock, so it is only stable between that thread's own takeLatest()
+// previous one replaces it. update() and front() belong to the single consumer thread:
+// front() is read without a lock, so it is only stable between that thread's own update()
 // calls.
 template <typename T> class SwapBuffer
 {
@@ -29,7 +29,7 @@ public:
 
   // Moves the most recently published value to the front. Returns false, leaving the front
   // as it was, when nothing has been published since the last call.
-  bool takeLatest()
+  bool update()
   {
     if (!m_ready.exchange(false))
       return false;

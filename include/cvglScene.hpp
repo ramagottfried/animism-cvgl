@@ -79,10 +79,10 @@ public:
   // sizes.
   void render(float dt);
 
-  // The camera that the display frame, the CV textures, the flow field and the geometry come
-  // from, and the display frame's size. A size with a zero component is unknown: the source is
+  // The camera that the analysis frame, the CV textures, the flow field and the geometry come
+  // from, and the analysis frame's size. A size with a zero component is unknown: the source is
   // unplaced. GL thread.
-  void setAnalysedSource(int camera_id, glm::ivec2 size);
+  void setAnalysisCamera(int camera_id, glm::ivec2 size);
   // The analysed source's placement as of the last render.
   const Placement &analysedPlacement() const
   {
@@ -101,7 +101,7 @@ public:
   GLuint getTexture(const std::string &name) const;
 
   // A new camera frame, captured at captureSeconds (BGR or single-channel 8-bit, as
-  // setDisplayFrame takes). Feeds the flow pass when flowInUse(), otherwise makes flow forget its
+  // setAnalysisFrame takes). Feeds the flow pass when flowInUse(), otherwise makes flow forget its
   // frames. Call from the GL thread before render.
   void newCameraFrame(const cv::UMat &frame, double captureSeconds);
 
@@ -136,7 +136,7 @@ public:
   // GL thread: the analysed frame (the `camera` tex, which `frame` shows) and camera id's newest
   // frame (camera_<id>). BGR or single-channel 8-bit; an empty Mat, or another channel count,
   // leaves the tex with no data.
-  void setDisplayFrame(const cv::Mat &frame);
+  void setAnalysisFrame(const cv::Mat &frame);
   void setCameraFrame(int id, const cv::Mat &frame);
   // The camera ids that a drawable or stage that runs names as camera_<n>.
   std::set<int> camerasInUse() const;
@@ -439,10 +439,10 @@ private:
   mutable std::mutex m_placement_lock;
   std::vector<SourceView> m_views;        // by camera id
   SourceView viewOf(int camera_id) const; // the default for an id with no entry
-  // The analysed source, set by setAnalysedSource (GL thread) and placed in every render. A
+  // The analysed source, set by setAnalysisCamera (GL thread) and placed in every render. A
   // camera-space image is read through the placement of the source it came from.
-  int m_analysed_camera = -1;
-  glm::ivec2 m_analysed_size{0, 0};
+  int m_analysis_camera = -1;
+  glm::ivec2 m_analysis_size{0, 0};
   Placement m_analysed;
   std::vector<Placement> m_camera_placements; // by camera id: camera_<n>'s
   // Camera-space velocity -> screen-space, from the analysed placement's transform.

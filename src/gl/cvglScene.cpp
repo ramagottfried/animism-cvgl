@@ -261,8 +261,8 @@ void cvglScene::render(float dt)
   // Each source's placement: the analysed one, and camera_<n> from its slot's frame.
   const glm::vec2 screen(m_screen_size);
   {
-    const SourceView view = viewOf(m_analysed_camera);
-    m_analysed = place(glm::vec2(m_analysed_size), screen, view.area, view.fit);
+    const SourceView view = viewOf(m_analysis_camera);
+    m_analysed = place(glm::vec2(m_analysis_size), screen, view.area, view.fit);
   }
   m_camera_placements.resize(m_camera_slots.size());
   for (size_t n = 0; n < m_camera_slots.size(); ++n)
@@ -280,7 +280,7 @@ void cvglScene::render(float dt)
   RenderContext context;
   context.screenAspect = float(m_screen_size.x) / float(m_screen_size.y);
   context.screenHeight = m_screen_size.y;
-  context.pictureAspect = m_analysed.placed ? float(m_analysed_size.x) / float(m_analysed_size.y)
+  context.pictureAspect = m_analysed.placed ? float(m_analysis_size.x) / float(m_analysis_size.y)
                                             : context.screenAspect;
 
   // The drawables whose into holds position, in draw order.
@@ -1762,10 +1762,10 @@ void cvglScene::setCameraCount(int n)
   m_views.assign(m_camera_slots.size(), SourceView{});
 }
 
-void cvglScene::setAnalysedSource(int camera_id, glm::ivec2 size)
+void cvglScene::setAnalysisCamera(int camera_id, glm::ivec2 size)
 {
-  m_analysed_camera = camera_id;
-  m_analysed_size = size;
+  m_analysis_camera = camera_id;
+  m_analysis_size = size;
 }
 
 cvglScene::SourceView cvglScene::viewOf(int camera_id) const
@@ -1810,7 +1810,7 @@ void cvglScene::uploadSlot(CameraSlot &slot, const cv::Mat &frame)
   glPixelStorei(GL_UNPACK_ALIGNMENT, align);
 }
 
-void cvglScene::setDisplayFrame(const cv::Mat &frame)
+void cvglScene::setAnalysisFrame(const cv::Mat &frame)
 {
   uploadSlot(m_display_slot, frame);
   if (m_display_slot.texture)

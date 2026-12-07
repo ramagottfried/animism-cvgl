@@ -99,7 +99,7 @@ GL:
 
 CV:
 - One active processor (`/use/preprocess`, with a generation counter for stale geometry).
-- `cvglCV::submitFrame` runs on the camera thread behind a try-lock, so one frame is in
+- `cvglCV::processFrame` runs on the camera thread behind a try-lock, so one frame is in
   preprocess at a time and the rest are dropped. `process()` runs synchronously there.
 - Contour analysis goes to a 4-thread pool, which drops a frame's analysis when 4 are queued.
 - `ICVProcessor` fuses five roles:
@@ -360,7 +360,7 @@ Each step is usable on its own.
   Its own doc: `docs/output-plan.md`.
 
 Later: a separate rate per stage; several cameras as stage sources (today only the `/use/camera`
-camera reaches `submitFrame`: `processFrame` drops every other camera's frame; corrected
+camera reaches `cvglCV::processFrame`: `processFrame` drops every other camera's frame; corrected
 2026-11-25, this line said they race for the submit lock); relations between contour sets.
 
 ## G1 spec
@@ -444,10 +444,10 @@ Sign: an image moving right gives field x > 0; moving toward its bottom row, fie
 
 ### Arrival (when the GL thread learns of a new frame)
 
-- `cvglCV`: `submitFrame` stores `frame_timestamp` with `m_frame_back` under `m_frame_lock`;
+- `cvglCV`: `processFrame` stores `frame_timestamp` with `m_frame_back` under `m_frame_lock`;
   `swapFrameBuffers` swaps it with the frames and **returns whether it swapped**;
-  `displayFrameTime()` returns the front frame's capture time (GL thread only, like
-  `getDisplayFrame`). The interval is measured between capture times, not on the GL thread: GL
+  `analysisFrameTime()` returns the front frame's capture time (GL thread only, like
+  `analysisFrame`). The interval is measured between capture times, not on the GL thread: GL
   sees frames only at render-frame boundaries, so a 30 fps camera at 60 Hz would read as 17 and
   50 ms alternately.
 - `takeNewFrame` returns what `swapFrameBuffers` returned.
@@ -456,8 +456,8 @@ Sign: an image moving right gives field x > 0; moving toward its bottom row, fie
   above (`getMat` only after the resize). Accepts what `cvglTexture::setTexture` accepts (BGR or
   single-channel 8-bit). Its upload sets `GL_UNPACK_ALIGNMENT` 1 and restores it.
 - `draw()`: inside the `!m_draw_black && m_scene` block, before `render`, when `takeNewFrame`
-  reported a swap: `m_scene->newCameraFrame(m_cv.getDisplayFrame(), seconds)`, `seconds` being
-  `displayFrameTime()` as `duration<double>` since its epoch. Frame and mask uploads unchanged.
+  reported a swap: `m_scene->newCameraFrame(m_cv.analysisFrame(), seconds)`, `seconds` being
+  `analysisFrameTime()` as `duration<double>` since its epoch. Frame and mask uploads unchanged.
 - `draw()` swaps at most once and renders once, so one arrival per render. If two ever arrived,
   the pair would still be consistent (the second with the first), since times travel with
   textures.
@@ -487,7 +487,7 @@ FragColor = layer + prev * (1 - layer.a)       // unchanged
 ### Code touched
 
 - `include/cvglCV.hpp`, `src/cv/cvglCV.cpp`: capture time beside the display buffers,
-  `bool swapFrameBuffers()`, `displayFrameTime()`.
+  `bool swapFrameBuffers()`, `analysisFrameTime()`.
 - `servers/lua_core/cvgl_lua_MainProcess.{h,cpp}`: `takeNewFrame` returns swapped; `draw()` as
   above.
 - `include/cvglFramebuffer.hpp`: `cvglFlowTargets` (two `GL_R8` textures, `GL_LINEAR`, clamp to
@@ -1086,7 +1086,7 @@ below; read that. This section keeps the reasoning and what was offered and with
   thread, inside the submit lock, at the same moment as the display frame, but caches it apart
   (`cacheMaskFrameForDraw` into `m_mask_frame` under `m_lock`, BGR).
 - **A threshold buffer is reused when analysis is skipped.** Basic moves `m_threshold_output` out
-  only in `takeAnalysisJob`; when the frame's analysis is skipped, the next `threshold()` writes
+  only in `analysisInput`; when the frame's analysis is skipped, the next `threshold()` writes
   into the same allocation.
 - **DIS has no timestamps.** DenseFlow's `m_flow` is pixels between its last two frames, at
   analysis resolution, and is moved into the stats job. `process()` is given no timestamp.
@@ -1095,8 +1095,8 @@ below; read that. This section keeps the reasoning and what was offered and with
   inactive. (`m_reset_preprocess` is declared and never read.)
 - **Every frame that wins the submit lock runs `process()`, with contour analysis on or off**
   (`analyze` gates only `triggerAnalysis`). A frame that loses the lock is dropped whole, display
-  frame included. `submitFrame` discards `preprocess`'s return value today. (Read 2026-11-25.)
-- **A pre-existing race in the frame swap.** `submitFrame` sets `m_frame_ready_to_swap` after
+  frame included. `cvglCV::processFrame` discards `preprocess`'s return value today. (Read 2026-11-25.)
+- **A pre-existing race in the frame swap.** `cvglCV::processFrame` sets `m_frame_ready_to_swap` after
   releasing `m_frame_lock`. If the GL thread swaps in that gap, while the flag is still set by an
   earlier frame it never swapped, it shows the new frame; the late flag then makes the next swap
   bring the previous front back. One frame steps backward, and its time with it (G1's
@@ -1128,7 +1128,7 @@ below; read that. This section keeps the reasoning and what was offered and with
    - **Agreed (2026-11-25): the display frame does not wait for contour analysis.** Analysis tends
      to be slow, and latency comes first. So the result bundle does not carry the frame.
    - **Open, raised by that:** the frame already waits for `process()`. `cvCamLoop` reads a frame
-     and calls `processFrame` synchronously; `submitFrame` runs `preprocess` (the processor's
+     and calls `processFrame` synchronously; `cvglCV::processFrame` runs `preprocess` (the processor's
      `process()`: threshold, DIS, MobileNet) before writing the back buffer, on purpose ("to ensure
      the displayed frame matches analysis input"). The image's latency therefore includes
      `process()`, and the next `cap >>` waits for it too. With one camera the submit lock is never
@@ -1173,7 +1173,7 @@ below; read that. This section keeps the reasoning and what was offered and with
      - One frame time per set, not per product: under A, the displayed frame's; everything from
        one `process()` call shares it, decoupled or not. This is what split item 2's "each carries
        its frame time" comes to. Its reader: GL's "is this a new set?" check, which uploads on the
-       set's time, not on `displayFrameTime()`. The two are equal under the coupling; reading the
+       set's time, not on `analysisFrameTime()`. The two are equal under the coupling; reading the
        set's own time is what keeps decoupling a CV-side change. Its second reader is decision
        3's staleness. Flow carries no time of its own: item 4 keeps the interval inside DenseFlow.
      - The readers are `cv_mask` in the mask table (item 8) and `displace` (item 7). Without those
@@ -1209,7 +1209,7 @@ below; read that. This section keeps the reasoning and what was offered and with
      switch back, and need no time.
    - **Agreed (2026-11-25), superseding this item's title and its pixels and 1 s bullets below:**
      - The frame time reaches the processor through a non-virtual `ICVProcessor::run(in, out,
-       time)` that calls `process()`; `preprocess` takes `submitFrame`'s time.
+       time)` that calls `process()`; `preprocess` takes `cvglCV::processFrame`'s time.
      - DenseFlow sets `m_prev_time` with `m_prev_frame`, reset paths included, and publishes
        `flow` only on a frame where `calc` ran.
      - DenseFlow publishes camera texcoords per second: divided by the field's width and height
@@ -1228,8 +1228,8 @@ below; read that. This section keeps the reasoning and what was offered and with
    - G1's rule (no field when the interval is over 1 s) then also covers the stale pair after a
      switch.
    - **Refined 2026-11-25, offered, not yet answered** (code read: `ICVProcessor.hpp`,
-     `ProcessorDenseFlow::process`, `cvglScene::runFlowPass`, `cvglCV::preprocess`/`submitFrame`):
-     - `preprocess` takes `submitFrame`'s frame time. A non-virtual `ICVProcessor::run(in, out,
+     `ProcessorDenseFlow::process`, `cvglScene::runFlowPass`, `cvglCV::preprocess`/`cvglCV::processFrame`):
+     - `preprocess` takes `cvglCV::processFrame`'s frame time. A non-virtual `ICVProcessor::run(in, out,
        time)` stores it and calls `process()`. Only DenseFlow reads it. `run` is also where the
        outgoing product set is started and collected (spec detail).
      - DenseFlow sets `m_prev_time` wherever it sets `m_prev_frame`, its two reset paths included
@@ -1500,17 +1500,17 @@ the false-motion contours `reset()` exists to prevent.
   &wanted)`, in this order: when `proc` is non-null and `proc != m_last_proc`, `proc->reset()`;
   then `m_last_proc = proc`, **null included**, so Basic -> none -> Basic resets Basic; then, with
   `proc` null (passthrough), return an empty map: no resize, no copy (passthrough publishes
-  nothing, items 3 and 5; `submitFrame` already ignores `preprocess`'s output); otherwise the
+  nothing, items 3 and 5; `cvglCV::processFrame` already ignores `preprocess`'s output); otherwise the
   resize as now and `return proc->run(resized, output, wanted)`. `m_last_proc` is only touched
-  under `m_submit_lock`.
+  under `m_process_lock`.
   - Departure from item 4's wording ("in `run()`"): the check sits beside the call to `run()`,
     because only `cvglCV` knows which processor ran last. Same thread, same moment.
-- `submitFrame`: copies `m_wanted` (under `m_wanted_lock`) into a local set before `preprocess`.
+- `cvglCV::processFrame`: copies `m_wanted` (under `m_wanted_lock`) into a local set before `preprocess`.
   Under `m_frame_lock`, beside `m_frame_back` / `m_frame_back_time`:
   `m_textures_back = CvTexSet{frame_timestamp, std::move(map)}`, a move: only pointers change under
   the lock (item 2). A set not swapped before the next frame is replaced whole, as the frame is.
 - `swapFrameBuffers` swaps `m_textures_front` / `m_textures_back` with the frame.
-- New: `const CvTexSet &displayTextures() const` (GL thread, the front set, like `getDisplayFrame`);
+- New: `const CvTexSet &displayTextures() const` (GL thread, the front set, like `analysisFrame`);
   `void setWantedTextures(std::set<std::string>)` (no `cv_`, under `m_wanted_lock`);
   `std::vector<std::string> texNames() const`: `mask` plus every processor's `texNames()`, sorted,
   unique, no `cv_`.
@@ -1566,7 +1566,7 @@ if (textures.time != m_last_tex_time)
 m_cv.setWantedTextures(m_scene->wantedCvTextures());
 ```
 
-- The check reads the set's own time, not `displayFrameTime()`: equal while the frame waits for
+- The check reads the set's own time, not `analysisFrameTime()`: equal while the frame waits for
   `process()`, and reading the set's keeps decoupling a CV-side change (item 3). A held video gets
   a fresh `system_clock::now()` per delivery (`processFrame`), so a re-processed held frame is a
   new set.
@@ -1583,7 +1583,7 @@ m_cv.setWantedTextures(m_scene->wantedCvTextures());
 
 ### Threading
 
-- Camera thread, under `m_submit_lock`: reads `m_wanted` (its lock), `reset()`, `run()`, the copies
+- Camera thread, under `m_process_lock`: reads `m_wanted` (its lock), `reset()`, `run()`, the copies
   in `publish`, the move under `m_frame_lock`.
 - GL thread: the swap (under `m_frame_lock`), reads the front set (no lock, as the front frame),
   uploads, writes `m_wanted` (its lock), reads `m_cvimage_tex` (its lock).
@@ -1605,7 +1605,7 @@ image `/mask` showed.
 ### Tests (`cvgl_tests`)
 
 `test_cv_textures`, new, no window: a `cvglCV`; processors chosen through `getStrategyParams()`'s
-`/use/preprocess`; frames 64x48 `CV_8UC3` sent with `submitFrame(f, t, false)` (no analysis, so
+`/use/preprocess`; frames 64x48 `CV_8UC3` sent with `processFrame(f, t, false)` (no analysis, so
 nothing runs on the pool); sets read with `displayTextures()` after `swapFrameBuffers()`.
 
 1. **Nothing wanted**: the set's time is the frame's, and it holds no tex.
@@ -2137,16 +2137,16 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
 
 - `void setCameraCount(int n)`: after `init`, before `getParameters` (beside `setCvTexNames`).
   Makes the slots and adds the names to the choices.
-- `void setDisplayFrame(const cv::Mat &)`, `void setCameraFrame(int id, const cv::Mat &)` (GL
+- `void setAnalysisFrame(const cv::Mat &)`, `void setCameraFrame(int id, const cv::Mat &)` (GL
   thread): upload into the `camera` slot or camera `id`'s, as `setCvTextures` uploads (alignment 1;
   3 channels `setTexture`, 1 `setTextureBW`, any other count or an empty Mat no data).
 - `std::set<int> wantedCameras() const`: the ids enabled drawing consumers name as `camera_<n>`.
 - `frame`'s `external_texture` is the `camera` slot's texture once it has one. `cvglScene::setTexture`
-  is deleted (its one caller was `uploadFrameTextures`); tests call `setDisplayFrame`.
+  is deleted (its one caller was `uploadFrameTextures`); tests call `setAnalysisFrame`.
 
 ### Cameras: MainProcess side
 
-- `struct KeptFrame { cv::UMat frame; uint64_t count = 0; }`: a vector sized to
+- `struct CachedFrame { cv::UMat frame; uint64_t count = 0; }`: a vector sized to
   `m_camera_providers` before the first camera starts, and `std::vector<char> m_camera_wanted`,
   both under `m_camera_frames_lock`.
 - `processFrame`, first, for every camera including the active one: under the lock, if wanted,
@@ -2154,7 +2154,7 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
   OpenCV camera and DeckLink use a local per frame, the video player releases and recreates its
   `_frame`) and increment `count`; else release any kept frame. Then the active-camera path as now.
 - `draw()`, GL thread, where `uploadFrameTextures` was:
-  - On a new display frame (`takeNewFrame`'s swap), `setDisplayFrame`, only while `/video/enable`
+  - On a new display frame (`takeNewFrame`'s swap), `setAnalysisFrame`, only while `/video/enable`
     is on (Decided A): off freezes `camera` for every reader.
   - `wantedCameras()` is published under the lock. For each wanted id: copy the frame and count
     under the lock; if the count differs from the last uploaded (`std::vector<uint64_t>
@@ -2171,7 +2171,7 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
   calls in `cvglScene.cpp`).
 - `object::TexturedContour` and its registration deleted. Its test uses (`test_main.cpp` around
   1729, 1755, 1903-1980, 2241, 3214) move to a drawable that test does not otherwise use; the
-  `solid` helper (1752) gives the frame its picture through `setDisplayFrame`.
+  `solid` helper (1752) gives the frame its picture through `setAnalysisFrame`.
 - `/cvimage/N/*` -> `/layer/N/*` in one pass: `proj/basic-test` (6 files), `proj/apo-basic-send`
   (1), `servers/tests/lua/test_cues_basic.lua`, `servers/tests/fixtures/cue_1.lua`,
   `test_gl_cvimage`'s helpers. `proj/*/logs/` are not migrated.
@@ -2217,7 +2217,7 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
     `cv_a` absent from the set: nothing. Unknown: nothing, one warning.
 31. **Fill with a mask**: `/contour/tex lumakey`, loop on: the mask's value at the screen position,
     inside the polygon only.
-32. **Cameras**: `setDisplayFrame(green)`: `frame` shows green; layer 1 `camera`: green.
+32. **Cameras**: `setAnalysisFrame(green)`: `frame` shows green; layer 1 `camera`: green.
     `setCameraFrame(1, red)`, layer 1 `camera_1`: red. `wantedCameras()` is {1} while layer 1 is
     enabled, {} when disabled. `setCameraFrame(1, {})`: nothing.
 33. **Wanted CV texes**: an enabled `contour` naming `cv_b` adds `b` to `wantedCvTextures()`.
@@ -2276,7 +2276,7 @@ Built to the spec, 2026-11-26. Where the code says more than the spec did, or de
 - **The display-frame upload waits for `/video/enable`.** The spec said "on a new display frame,
   only while `/video/enable` is on", which loses a swap that happens while it is off. With a paused
   source, turning it back on would then stay frozen on an older frame, where the code before
-  uploaded on every draw. `m_display_frame_pending` (GL thread) is set at the swap and cleared at
+  uploaded on every draw. `m_analysis_frame_pending` (GL thread) is set at the swap and cleared at
   the upload. Off still freezes `camera` (Decided A).
 - The input-pass refusal also warns for a `feedback` 2 consumer, once per address and name. The
   spec implied this; discussion item 6 says it ("in the layer pass a consumer naming one draws
@@ -2291,7 +2291,7 @@ Built to the spec, 2026-11-26. Where the code says more than the spec did, or de
   `camera_<count - 1>`, the spec's exact-match rule.
 - `uploadSlot` (shared by `camera` and `camera_<n>`) also refuses a Mat that is not 8-bit and
   clones one that is not continuous.
-- `setDisplayFrame` with an empty Mat leaves `camera` with no data, but `frame` keeps its last
+- `setAnalysisFrame` with an empty Mat leaves `camera` with no data, but `frame` keeps its last
   picture (its `external_texture` is not reset). `MainProcess` never passes an empty one.
 - `m_screen_size` is updated only while the loop is active. The inactive draw resolves every mask to
   channels 0, so the stale value is never read.

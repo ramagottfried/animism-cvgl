@@ -565,7 +565,7 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     }
 }
 
-ICVProcessor::AnalysisJob ProcessorSEEDS::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorSEEDS::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
 

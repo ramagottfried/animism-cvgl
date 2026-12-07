@@ -250,7 +250,7 @@ Built on the agreed items above; item numbers refer to them. Line numbers are as
   `[screen] 1920x1080 (config)` / `(camera 0)` / `(no camera)`. Kept in `m_screen_size`, set
   before `setupWindow(m_screen_size.x, m_screen_size.y)` and before `installInputCallbacks`, whose
   seed reads it. `m_scene->init(m_shader_paths, m_screen_size)`.
-- `m_picture_size` (`glm::ivec2`, main thread): set from `m_cv.getDisplayFrame()`'s cols and rows
+- `m_picture_size` (`glm::ivec2`, main thread): set from `m_cv.analysisFrame()`'s cols and rows
   whenever `takeNewFrame()` gave a new frame (`:684`). The analysed frame, which is the `/video/source`
   camera's, is what camera space means: the picture, the contours and the CV texes switch together
   on a source change, and nothing reads a provider's size from another thread.
@@ -467,11 +467,11 @@ compositing plan), which are per vertex and are not one map of screen position.
   `param::FloatArray` of four (default `0 0 1 1`, slider range 0-1). A set of `area` with other than
   four values, or with `w` or `h` not above 0, is refused with a warning naming the address and the
   values; `x` and `y` take any value (an area may sit partly off the screen).
-- **`setAnalysedSource(int camera_id, glm::ivec2 size)`**: the camera that the display frame, the
+- **`setAnalysisCamera(int camera_id, glm::ivec2 size)`**: the camera that the display frame, the
   CV textures, the flow field and the geometry come from, and the display frame's size. A size with
   a zero component is "unknown" (unplaced). Replaces MainProcess's `m_picture_size`.
 - **Placements are computed in `render(dt)`, every frame**, from the parameters, the screen's size
-  and each image's size: the analysed one from `setAnalysedSource`, `camera_<n>` from its slot's
+  and each image's size: the analysed one from `setAnalysisCamera`, `camera_<n>` from its slot's
   texture. No change detection.
 - **`TexRef` gains `glm::mat3 map` and `glm::vec4 bounds`**, filled by `resolveTex` for a
   camera-space image from its source's placement. A camera-space image whose source is unplaced
@@ -502,11 +502,11 @@ compositing plan), which are per vertex and are not one map of screen position.
 
 ### CV and MainProcess
 
-- **The analysed camera's id travels with the display frame.** `cvglCV::submitFrame` takes the
-  camera id; it is kept beside `m_frame_back_time` and swapped with it; `displayFrameCamera()`
+- **The analysed camera's id travels with the display frame.** `cvglCV::processFrame` takes the
+  camera id; it is kept beside `m_frame_back_time` and swapped with it; `analysisFrameCamera()`
   returns the front's. `processFrame` passes its `camera_id`. So the placement changes when the
   displayed frame changes camera, not when `/video/source` is set.
-- `takeNewFrame`'s new-frame branch calls `m_scene->setAnalysedSource(m_cv.displayFrameCamera(),
+- `takeNewFrame`'s new-frame branch calls `m_scene->setAnalysisCamera(m_cv.analysisFrameCamera(),
   {cols, rows})` where it set `m_picture_size`. `pictureTransform()` and `m_picture_size` go;
   `render(dt)`.
 - The inspector gets `cameraToWindow(analysedPlacement().transform, ...)`.
@@ -529,11 +529,11 @@ compositing plan), which are per vertex and are not one map of screen position.
   4. Analysed `fill` in area `0 0 0.5 1`: a contour spanning the image draws nothing right of
      x 0.5 (the scissor).
 - **Existing tests keep every number.** `render(transform, dt)` becomes `render(dt)` with the
-  placement set through the parameters and `setAnalysedSource`, whose size need not be the test
+  placement set through the parameters and `setAnalysisCamera`, whose size need not be the test
   frame's (only its aspect is read). Equivalents on a 128x128 screen: identity = the default with a
   square size; `half` = area `0.25 0 0.5 1`, size 64x128; `leftHalf` = area `0 0 0.5 1`, size
   64x128; `lb` (`scale(1, 0.5)`) = area `0 0.25 1 0.5`, size 128x64; `scale(0)` (unmapped) =
-  `setAnalysedSource(id, {0, 0})`. A test reading `camera_<n>` that relied on the analysed
+  `setAnalysisCamera(id, {0, 0})`. A test reading `camera_<n>` that relied on the analysed
   transform sets camera n's area instead. An assertion that cannot keep its number is reported, not
   edited.
 
@@ -542,7 +542,7 @@ compositing plan), which are per vertex and are not one map of screen position.
 - `CHANGELOG.md`: `/video/<n>/fit` and `/video/<n>/area`; a camera of another aspect is now fitted
   (bars) instead of filling the width; `lua_shape`/`lua_bezier` points are screen 0-1 (breaking for
   a cue drawing at CV positions: `cameraToScreen`); `cameraToScreen`.
-- `ARCHITECTURE.md`: `render(dt)` and `setAnalysedSource`; the layers-and-fills paragraph ("a
+- `ARCHITECTURE.md`: `render(dt)` and `setAnalysisCamera`; the layers-and-fills paragraph ("a
   camera-space tex is placed by `transform`"); "through `screen_to_cam`" (grep); the §2 summaries.
 - `CLAUDE.md`: grep for `transform` and `screen_to_cam` in the summary.
 - `lua-lib/cvgl_annotations.lua` and `.luarc.json`: `cameraToScreen`; the `mouseX` note.

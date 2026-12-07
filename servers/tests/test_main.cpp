@@ -432,28 +432,31 @@ bool test_lua_show_runner()
     std::cout << "OK (Frame 1): /filter/cutoff is present, as expected." << std::endl;
   }
 
-  // --- Processor generation: a deselected processor's analysis is not a frame tick ---
-  showRunner.setProcessorGeneration([] { return uint64_t{2}; });
-  dummyAnalysisData.processor_generation = 1;
+  // --- Processor change count: a deselected processor's analysis is not a frame tick ---
+  showRunner.setProcessorChangedFn([](const AnalysisData &d)
+                                   { return d.n_processor_changes != 2; });
+  dummyAnalysisData.n_processor_changes = 1;
   MapOSC outputBundle_stale;
   showRunner.frameDataToLua(dummyAnalysisData, outputBundle_stale);
   if (outputBundle_stale.addressExists("/filter/cutoff"))
   {
-    std::cerr << "FAILED (stale frame): a generation-1 frame ran a tick at generation 2."
+    std::cerr << "FAILED (stale frame): a frame from before the processor change ran a tick."
               << std::endl;
     success = false;
   }
-  dummyAnalysisData.processor_generation = 2;
+  dummyAnalysisData.n_processor_changes = 2;
   MapOSC outputBundle_current;
   showRunner.frameDataToLua(dummyAnalysisData, outputBundle_current);
   if (!outputBundle_current.addressExists("/filter/cutoff"))
   {
-    std::cerr << "FAILED (current frame): a generation-2 frame ran no tick." << std::endl;
+    std::cerr << "FAILED (current frame): a frame from after the processor change ran no tick."
+              << std::endl;
     success = false;
   }
   else
   {
-    std::cout << "OK: stale-generation frame skipped, current one ticked." << std::endl;
+    std::cout << "OK: frame from before the processor change skipped, current one ticked."
+              << std::endl;
   }
 
   return success;
@@ -2831,7 +2834,7 @@ static void placeAnalysed(cvglScene &scene, std::vector<Parameter> &params,
   const float tx = transform[3][0], ty = transform[3][1];
   if (std::fabs(sx) < 1e-6f || std::fabs(sy) < 1e-6f)
   {
-    scene.setAnalysedSource(0, {0, 0});
+    scene.setAnalysisCamera(0, {0, 0});
     return;
   }
   OSCAtomVector av;
@@ -2843,7 +2846,7 @@ static void placeAnalysed(cvglScene &scene, std::vector<Parameter> &params,
       p.set(av);
       break;
     }
-  scene.setAnalysedSource(0, {int(std::lround(sx * 128.0f)), int(std::lround(sy * 128.0f))});
+  scene.setAnalysisCamera(0, {int(std::lround(sx * 128.0f)), int(std::lround(sy * 128.0f))});
 }
 
 static bool test_gl_feedback()
@@ -2921,7 +2924,7 @@ static bool test_gl_feedback()
       p.set(av);
     }
 
-  scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+  scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
   // The contour, a plain colour fill here, is the red drawable the Frame is compared with.
   for (auto &p : params)
     if (p.address == "/gl/contour/color")
@@ -3206,15 +3209,15 @@ static bool test_gl_feedback()
       setParam("/gl/lumakey/fade", 0.1f);
       setParam("/gl/lumakey/mix", 1.0f);
       setParam("/gl/feedback/fb", 1.0f);
-      scene.setDisplayFrame(grey(255));
+      scene.setAnalysisFrame(grey(255));
     };
     // White into the loop once (fb a hold, so it stays), then the given Frame stays on.
     auto whiteThen = [&](const cv::Mat &tex)
     {
-      scene.setDisplayFrame(grey(255));
+      scene.setAnalysisFrame(grey(255));
       scene.setEnabled(obj::Frame, true);
       step(1.0f / 60);
-      scene.setDisplayFrame(tex);
+      scene.setAnalysisFrame(tex);
     };
 
     // 10. No mask: both names empty, fb 0.5 gives 0.125 after 3 frames; the same with both inverts
@@ -3237,7 +3240,7 @@ static bool test_gl_feedback()
     {
       resetMask();
       setParam("/gl/feedback/pregain/mask", "lumakey");
-      scene.setDisplayFrame(twoTone());
+      scene.setAnalysisFrame(twoTone());
       step(1.0f / 60);
       Mk l = readMask("lumakey", 0.25f, 0.5f), r = readMask("lumakey", 0.75f, 0.5f);
       report("11 lumakey: value 0 left, 1 right, coverage 1",
@@ -3250,10 +3253,10 @@ static bool test_gl_feedback()
       report("11 lumakey: mix 0.5 gives 0.5 on the keyed side", near(l.value, 0.5f, 0.05f), mk(l));
       setParam("/gl/lumakey/mix", 1.0f);
       setParam("/gl/lumakey/fade", 0.0f);
-      scene.setDisplayFrame(grey(75)); // luma 0.294: 0.094 from the target, inside tol
+      scene.setAnalysisFrame(grey(75)); // luma 0.294: 0.094 from the target, inside tol
       step(1.0f / 60);
       Mk in = readMask("lumakey", 0.5f, 0.5f);
-      scene.setDisplayFrame(grey(78)); // luma 0.306: 0.106 from the target, outside
+      scene.setAnalysisFrame(grey(78)); // luma 0.306: 0.106 from the target, outside
       step(1.0f / 60);
       Mk out = readMask("lumakey", 0.5f, 0.5f);
       report("11 lumakey: fade 0 is a hard edge at tol",
@@ -3261,7 +3264,7 @@ static bool test_gl_feedback()
              "inside " + mk(in) + " outside " + mk(out));
       setParam("/gl/lumakey/fade", 0.1f);
       setParam("/gl/lumakey/luma", 0.0f);
-      scene.setDisplayFrame(twoTone());
+      scene.setAnalysisFrame(twoTone());
       step(1.0f / 60, leftHalf);
       l = readMask("lumakey", 0.25f, 0.5f);
       r = readMask("lumakey", 0.75f, 0.5f);
@@ -3277,7 +3280,7 @@ static bool test_gl_feedback()
       setParam("/gl/feedback/fb", 0.0f);
       setParam("/gl/feedback/pregain/mask", "lumakey");
       setParam("/gl/feedback/pregain/invert", inv);
-      scene.setDisplayFrame(twoTone());
+      scene.setAnalysisFrame(twoTone());
       step(1.0f / 60);
       float l = readFb(0.25f, 0.5f)[0], r = readFb(0.75f, 0.5f)[0];
       float wl = inv > 0 ? 0.2f : 0.0f, wr = inv > 0 ? 0.0f : 0.8f;
@@ -3547,7 +3550,7 @@ static bool test_gl_flow()
   };
   auto put = [&](const cv::Mat &tex, const glm::mat4 &transform)
   {
-    scene.setDisplayFrame(tex);
+    scene.setAnalysisFrame(tex);
     scene.setEnabled(obj::Frame, true);
     step(DT, transform);
     scene.setEnabled(obj::Frame, false);
@@ -3884,7 +3887,7 @@ static bool test_gl_flow()
     reset();
     setParam("/gl/frame/to", "screen"); // straight to the screen, so it can be read there
     setParam("/gl/feedback/displace/amt", 1.0f);
-    scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
+    scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 255, 0)));
     scene.setEnabled(obj::Frame, true);
     step(DT, identity);
     auto before = readScreen(0.5f, 0.5f);
@@ -4000,7 +4003,7 @@ static bool test_gl_flow()
       reset();
       cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
       tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
-      scene.setDisplayFrame(tone);
+      scene.setAnalysisFrame(tone);
       scene.setEnabled(obj::Frame, true);
       setParam("/gl/lumakey/luma", 0.2f);
       setParam("/gl/lumakey/tol", 0.1f);
@@ -4046,7 +4049,7 @@ static bool test_gl_flow()
       resetCombine("lumakey", "", "multiply", 1.0f);
       cv::Mat tone(16, 16, CV_8UC3, cv::Scalar(204, 204, 204));
       tone(cv::Rect(0, 0, 8, 16)).setTo(cv::Scalar(51, 51, 51));
-      scene.setDisplayFrame(tone);
+      scene.setAnalysisFrame(tone);
       scene.setEnabled(obj::Frame, true);
       step(DT, leftHalf); // keyed at x 0.125, unkeyed at 0.375, empty at 0.75
       const float xs[3] = {0.125f, 0.375f, 0.75f};
@@ -4083,7 +4086,7 @@ static bool test_gl_flow()
       for (bool moving : {true, false})
       {
         resetCombine("lumakey", "motion", "multiply", 0.5f);
-        scene.setDisplayFrame(grey(51));
+        scene.setAnalysisFrame(grey(51));
         scene.setEnabled(obj::Frame, true);
         pair(320, 180, moving ? 4 : 0, 0, 1, 0, 0.0, 1.0 / 30);
         std::string detail;
@@ -4171,7 +4174,7 @@ static bool test_gl_flow()
       Mk l0 = readMask("lumakey", 0.5f, 0.5f), m0 = readMask("motion", 0.5f, 0.5f);
       resetCombine("lumakey", "motion", "multiply", 1.0f);
       setParam("/gl/feedback/fb/mask", "");
-      scene.setDisplayFrame(grey(51));
+      scene.setAnalysisFrame(grey(51));
       scene.setEnabled(obj::Frame, true);
       pair(320, 180, 4, 0, 1, 0, 0.0, 1.0 / 30);
       scene.setEnabled(obj::Frame, false);
@@ -4196,7 +4199,7 @@ static bool test_gl_flow()
       for (const char *a : {"mask_combine", "nope"})
       {
         resetCombine(a, "lumakey", "multiply", 1.0f);
-        scene.setDisplayFrame(tone);
+        scene.setAnalysisFrame(tone);
         scene.setEnabled(obj::Frame, true);
         while (glGetError() != GL_NO_ERROR)
           ;
@@ -4249,7 +4252,7 @@ public:
   }
 
 protected:
-  AnalysisJob takeAnalysisJob() override
+  AnalysisInput analysisInput() override
   {
     return {};
   }
@@ -4283,7 +4286,7 @@ static bool test_cv_textures()
   auto submit = [&](cvglCV &eng, int v, bool swap = true)
   {
     const auto t = now();
-    bool taken = eng.submitFrame(frame(v), 0, t, false);
+    bool taken = eng.processFrame(frame(v), 0, t, false);
     if (swap)
       eng.swapFrameBuffers();
     return std::make_pair(taken, t);
@@ -4387,13 +4390,13 @@ public:
     computeFeatureLayers(src, gray, mode, layers, names); // names only: no conversion needed
     return names;
   }
-  // The pipeline path: analyzeContour -> stats -> analysisThread.
+  // The pipeline path: analyzeContours -> stats -> measureShapes -> track.
   AnalysisData run(const cv::Mat &bgr, const cv::Mat &mask, int mode)
   {
-    AnalysisData d = analyzeContour(mask.getUMat(cv::ACCESS_READ),
-                                    std::chrono::system_clock::now(), 0.001f, 1.0f, false);
+    AnalysisData d = analyzeContours(mask.getUMat(cv::ACCESS_READ), 0.001f, 1.0f, false);
     colorStats(bgr.getUMat(cv::ACCESS_READ), mode)(d);
-    analysisThread(d);
+    measureShapes(d);
+    track(d);
     return d;
   }
 
@@ -4402,14 +4405,13 @@ public:
                        const std::vector<std::string> &names, const cv::Mat &mask,
                        const std::vector<bool> &masked)
   {
-    AnalysisData d = analyzeContour(contours_from.getUMat(cv::ACCESS_READ),
-                                    std::chrono::system_clock::now(), 0.001f, 1.0f, true);
+    AnalysisData d = analyzeContours(contours_from.getUMat(cv::ACCESS_READ), 0.001f, 1.0f, true);
     measureStats(d, layers, names, mask.getUMat(cv::ACCESS_READ), masked);
     return d;
   }
 
 protected:
-  AnalysisJob takeAnalysisJob() override { return {}; }
+  AnalysisInput analysisInput() override { return {}; }
 };
 } // namespace
 
@@ -4485,7 +4487,7 @@ static bool test_cv_tracker_recycled_id()
 
   {
     FocusTestProcessor proc;
-    proc.setThreadPools(nullptr, &pool);
+    proc.setThreadPools(&pool);
     AnalysisData a = proc.run(bgr, blobAt(10), 0);  // left
     AnalysisData b = proc.run(bgr, blobAt(160), 0); // only right, 150 px away
     if (a.ncontours != 1 || b.ncontours != 1)
@@ -4510,7 +4512,7 @@ static bool test_cv_tracker_recycled_id()
   }
   {
     FocusTestProcessor proc;
-    proc.setThreadPools(nullptr, &pool);
+    proc.setThreadPools(&pool);
     AnalysisData a = proc.run(bgr, blobAt(10), 0);
     AnalysisData b = proc.run(bgr, blobAt(20), 0); // 10 px: the same contour
     if (a.ncontours != 1 || b.ncontours != 1)
@@ -4529,13 +4531,13 @@ static bool test_cv_tracker_recycled_id()
   return ok;
 }
 
-// The real path: cvglCV submit -> tracking -> mapping callback -> CueRunner::frameDataToLua -> a
-// fixture cue that writes the ids it saw. Every note-on a cue sees gets exactly one note-off, and
-// it never sees a sustain for an id it has no open note-on for -- across processor switches,
+// The real path: cvglCV::processFrame -> tracking -> mapping callback -> CueRunner::frameDataToLua
+// -> a fixture cue that writes the ids it saw. Every note-on a cue sees gets exactly one note-off,
+// and it never sees a sustain for an id it has no open note-on for -- across processor switches,
 // passthrough and /cv/track/reset, sequentially and under a concurrent switcher.
-static bool test_cv_track_epoch()
+static bool test_cv_tracking_restarts()
 {
-  std::cout << "\n--- Testing CV tracking epoch: open contours are closed ---" << std::endl;
+  std::cout << "\n--- Testing CV tracking restarts: open contours are closed ---" << std::endl;
   bool ok = true;
   auto report = [&ok](const char *what, bool pass, const std::string &detail)
   {
@@ -4576,7 +4578,7 @@ static bool test_cv_track_epoch()
   CueRunner runner(&scm, {"fixtures/epoch/?.lua"}, "fixtures/epoch/", "", "set-cue-order", 0, 0,
                    {});
   cvglCV eng;
-  runner.setProcessorGeneration([&eng] { return eng.processorGeneration(); });
+  runner.setProcessorChangedFn([&eng](const AnalysisData &d) { return eng.processorChanged(d); });
 
   std::mutex mu;
   std::condition_variable cvar;
@@ -4644,7 +4646,7 @@ static bool test_cv_track_epoch()
       before = callbacks;
       logBefore = log.size();
     }
-    if (!eng.submitFrame(blobs(), 0, std::chrono::system_clock::now(), true))
+    if (!eng.processFrame(blobs(), 0, std::chrono::system_clock::now(), true))
       return false;
     std::unique_lock<std::mutex> lk(mu);
     if (!cvar.wait_for(lk, std::chrono::seconds(5), [&] { return callbacks > before; }))
@@ -4781,7 +4783,7 @@ static bool test_cv_track_epoch()
       [&]
       {
         for (int i = 0; i < 300; ++i)
-          eng.submitFrame(blobs(), 0, std::chrono::system_clock::now(), true);
+          eng.processFrame(blobs(), 0, std::chrono::system_clock::now(), true);
         submitting = false;
       });
   std::thread switcher(
@@ -4885,7 +4887,7 @@ static bool test_cv_frame_stamps()
         std::lock_guard<std::mutex> lk(mu);
         before = got.size();
       }
-      if (!eng.submitFrame(frame(), 0, at(ms), true))
+      if (!eng.processFrame(frame(), 0, at(ms), true))
         return false;
       std::unique_lock<std::mutex> lk(mu);
       return cvar.wait_for(lk, std::chrono::seconds(5), [&] { return got.size() > before; });
@@ -4909,7 +4911,7 @@ static bool test_cv_frame_stamps()
       std::lock_guard<std::mutex> lk(mu);
       before = got.size();
     }
-    const bool accepted = eng.submitFrame(frame(), 0, at(100), false);
+    const bool accepted = eng.processFrame(frame(), 0, at(100), false);
     bool s3 = step(140);
     a = s3 ? got.back() : Stamp{-1, -1, {}};
     report("3 an unanalysed submit still moves the interval",
@@ -5036,7 +5038,7 @@ static bool test_cv_focus()
   };
   ThreadPool pool(2);
   FocusTestProcessor proc;
-  proc.setThreadPools(nullptr, &pool);
+  proc.setThreadPools(&pool);
 
   const int N = 200;
   cv::Mat mask = cv::Mat::zeros(N, N, CV_8UC1);
@@ -5617,7 +5619,7 @@ static bool test_gl_ops()
          {obj::Frame, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
           obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
       enable(n, false);
-    scene->setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+    scene->setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
     params = scene->getParameters();
     // The Frame on the left half of the screen, the contour a red bar down the right half.
     scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 1, -1));
@@ -6174,7 +6176,7 @@ static bool test_gl_layers()
   for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
                         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
-  scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
+  scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
 
   auto params = scene.getParameters();
   auto setParam = [&params](const std::string &addr, const std::vector<float> &vals,
@@ -6405,7 +6407,7 @@ static bool test_gl_layers()
     allOff();
     scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene.uploadAllStatic();
-    scene.setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+    scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
 
     // 15. Placed: display white in its top-left quadrant only.
     {
@@ -6895,7 +6897,7 @@ static bool test_gl_layers()
       layerReset();
       const cv::Mat green(16, 16, CV_8UC3, cv::Scalar(0, 255, 0));
       const cv::Mat red(16, 16, CV_8UC3, cv::Scalar(0, 0, 255));
-      scene.setDisplayFrame(green);
+      scene.setAnalysisFrame(green);
       scene.setEnabled(obj::Frame, true);
       setParam("/gl/frame/to", {}, "screen");
       draw();
@@ -7033,7 +7035,7 @@ static bool test_gl_chain()
          {obj::Frame, obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
           obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
       enable(n, false);
-    scene->setDisplayFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+    scene->setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
     params = scene->getParameters();
     // The Frame on the left half of the screen, the contour a red bar down the right half.
     scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 1, 2), cv::Rect2f(0, 1, 1, -1));
@@ -7454,7 +7456,7 @@ static bool test_gl_chain()
   // 12. Masks off the loop.
   begin();
   {
-    scene->setDisplayFrame(grey(204)); // luma 0.8
+    scene->setAnalysisFrame(grey(204)); // luma 0.8
     text("/gl/lumakey/in", "camera");
     setParam("/gl/lumakey/luma", {0.0f});
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
@@ -8045,7 +8047,7 @@ static bool test_gl_chain()
   {
     text("/video/0/fit", fit);
     setParam("/video/0/area", {x, y, w, h});
-    scene->setAnalysedSource(0, {sx, sy});
+    scene->setAnalysisCamera(0, {sx, sy});
     scene->render(1.0f / 60);
     glFinish();
   };
@@ -8354,7 +8356,7 @@ int main()
   all_tests_passed &= test_cv_focus();   // CV focus: contrast-normalized Tenengrad
   all_tests_passed &= test_cv_masked_stats(); // per-layer motion mask (DenseFlow flow stats)
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
-  all_tests_passed &= test_cv_track_epoch(); // open contours closed on processor change / reset
+  all_tests_passed &= test_cv_tracking_restarts(); // processor change or reset closes open ids
   all_tests_passed &= test_cv_frame_stamps(); // frame_interval / aspect / frame_time stamps
   all_tests_passed &= test_newest_analysis_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs

@@ -44,7 +44,7 @@ public:
 
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     void setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size);
     
     // Parameters

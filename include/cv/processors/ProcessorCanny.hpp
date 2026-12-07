@@ -42,7 +42,7 @@ public:
 
 
 private:
-    AnalysisJob takeAnalysisJob() override;
+    AnalysisInput analysisInput() override;
     // output for contour analysis
     cv::UMat m_threshold_output;
 

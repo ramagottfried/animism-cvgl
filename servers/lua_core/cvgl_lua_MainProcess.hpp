@@ -62,9 +62,16 @@ private:
 
   // --- One pass of the main loop, and its steps ---
   void draw();
-  void updateGeometryStaleness();
-  bool takeNewFrame(); // true when a new camera frame was swapped in
-  void uploadCameraTextures(); // the display frame and the in-use cameras' frames, into the scene
+  // What frameToGL moved to the GL thread's side; each true when new.
+  struct IsNew
+  {
+    bool camera_frame = false;
+    bool results = false;
+    bool inspector_bundle = false;
+  };
+  IsNew frameToGL();
+  void updateContours(bool new_results);
+  void uploadCameraTextures(); // the analysis frame and the in-use cameras' frames, into the scene
 
   // --- Input Handling (Event-driven) ---
   void onKey(GLFWwindow *window, int key, int scancode, int action, int mods);
@@ -96,22 +103,20 @@ private:
   void receivedBundle(MapOSC &b);
 
   void processFrame(cv::UMat &frame, int camera_id);
+  void cacheCameraFrame(const cv::UMat &frame, int camera_id);
 
   // receive data from the analysis threads, wired through cvglCV callbacks in init()
   void processMapping(AnalysisData data);
   void sendOSCBundle(MapOSC &bundle);
-  void processGeometry(AnalysisData &data);
-
-  void analysisToGL(const AnalysisResults &analysis);
+  void geometryToGL(AnalysisData &data);
 
   static std::atomic<bool> s_shutdown_requested;
 
   std::atomic<bool> m_has_received_first_frame = {false};
 
-  // Written by the analysis threads, taken by the GL thread once per draw (takeNewFrame).
+  // Written by the analysis threads, taken by the GL thread once per draw (frameToGL).
   SwapBuffer<AnalysisResults> m_analysis_results; // contour geometry for the scene
   SwapBuffer<MapOSC> m_inspector_bundle;          // analysis data + Lua output, for the inspector
-  bool m_inspector_fresh = false; // GL thread: front() is a bundle drawInspector has not seen yet
 
   // Implementation of IControllable (For "Main" Section)
   std::vector<Parameter> mainParameters();
@@ -171,19 +176,19 @@ private:
   // published by the GL thread). Sized to m_camera_providers before the first camera starts and
   // never resized: the camera threads index them until shutdown. All under m_camera_frames_lock,
   // held only to copy a header and a count, never with another lock.
-  struct KeptFrame
+  struct CachedFrame
   {
     cv::UMat frame;
     uint64_t count = 0;
   };
   std::mutex m_camera_frames_lock;
-  std::vector<KeptFrame> m_camera_frames;
+  std::vector<CachedFrame> m_camera_frames;
   std::vector<char> m_camera_in_use;
   // GL thread only: the count last uploaded per camera, 0 = none.
   std::vector<uint64_t> m_camera_uploaded;
-  // GL thread only: a new display frame was swapped in that the scene has not uploaded (it waits
+  // GL thread only: a new analysis frame was swapped in that the scene has not uploaded (it waits
   // for /video/enable).
-  bool m_display_frame_pending = false;
+  bool m_analysis_frame_pending = false;
   double m_last_draw_time = -1.0; // glfwGetTime() at the last scene render; <0 before the first
 
   // --- State & Configuration ---
@@ -201,7 +206,9 @@ private:
   bool m_draw_black = false;
   glm::ivec2 m_screen_size{1280, 720}; // the screen's pixels, decided at boot
   bool m_contour_analysis = true;
-  bool m_geometry_is_stale = true;                         // Geometry from a deselected processor
+  // GL thread only: the contours shown came from a deselected processor (or none were made yet),
+  // so they are cleared.
+  bool m_contours_outdated = true;
   std::chrono::system_clock::time_point m_last_tex_time{}; // of the CV tex set last uploaded
 
   float m_contrast = 1.f, m_brightness = 0.f, m_saturation = 1.f, m_gamma = 1.f;

@@ -240,15 +240,13 @@ void ICVProcessor::appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>
     out_names.push_back("intensity");
 }
 
-AnalysisData ICVProcessor::analyzeContour(
+AnalysisData ICVProcessor::analyzeContours(
     cv::UMat threshold_img,
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
     float minsize,
     float maxsize,
     bool parents_only)
 {
     AnalysisData data;
-    data.frame_time = timestamp;
 
     if (threshold_img.empty()) return data;
 
@@ -294,26 +292,6 @@ AnalysisData ICVProcessor::analyzeContour(
     return data;
 }
 
-void ICVProcessor::analyzeAsync(
-    std::chrono::time_point<std::chrono::system_clock> timestamp,
-    float minsize,
-    float maxsize,
-    bool parents_only,
-    std::function<void(AnalysisData)> onComplete)
-{
-    if (!m_main_pool) return;
-
-    AnalysisJob job = takeAnalysisJob();
-    if (job.threshold.empty()) return;
-
-    m_main_pool->enqueue([this, job = std::move(job), timestamp, minsize, maxsize, parents_only,
-                          onComplete = std::move(onComplete)]() mutable {
-        AnalysisData data = analyzeContour(job.threshold, timestamp, minsize, maxsize, parents_only);
-        if (job.stats) job.stats(data);
-        if (onComplete) onComplete(data);
-    });
-}
-
 std::function<void(AnalysisData &)> ICVProcessor::colorStats(cv::UMat color_src, int color_mode)
 {
     return [this, color_src = std::move(color_src), color_mode](AnalysisData &data) {
@@ -332,9 +310,8 @@ std::function<void(AnalysisData &)> ICVProcessor::colorStats(cv::UMat color_src,
     };
 }
 
-void ICVProcessor::setThreadPools(ThreadPool* main_pool, ThreadPool* contour_pool)
+void ICVProcessor::setThreadPools(ThreadPool* contour_pool)
 {
-    m_main_pool = main_pool;
     m_contour_pool = contour_pool;
     m_id_used.resize(m_maxIDs, 0); // Initialize ID vector
 }
@@ -346,20 +323,8 @@ void ICVProcessor::resetTracking()
     std::fill(m_id_used.begin(), m_id_used.end(), 0); // Reset IDs
 }
 
-void ICVProcessor::analysisThread(AnalysisData& data)
+void ICVProcessor::measureShapes(AnalysisData& data)
 {
-    // Need prev data for tracking
-    AnalysisData prev_data_local;
-    vector<int> id_used_local;
-    
-    {
-        std::lock_guard<std::mutex> lock(m_track_lock);
-        prev_data_local = m_prev_data;
-        // Make a copy of id usage to modify locally then write back
-        id_used_local = m_id_used;
-        data.prev_id = prev_data_local.id;
-    }
-
     double src_width = data.halfW * 2.0;
     double src_height = data.halfH * 2.0;
     double npix = src_width * src_height; 
@@ -373,8 +338,8 @@ void ICVProcessor::analysisThread(AnalysisData& data)
         else if(data.layer_names[k] == "intensity") intensity_idx = (int)k;
     }
 
-    // Parallel Geometry Calculation
-    // Use m_contour_pool if available, otherwise serial
+    // Parallel geometry calculation, one task per contour. Without m_contour_pool nothing is
+    // measured.
     if (m_contour_pool) {
         std::vector<std::future<void>> futures;
         futures.reserve(data.ncontours);
@@ -400,7 +365,7 @@ void ICVProcessor::analysisThread(AnalysisData& data)
                     data.parent(i) = data.hierarchy[data.contour_idx[i]][3];
                     data.parimeter(i) = arcLength(contour, true);
 
-                    // --- Extended Geometry (Moved from analyzeContour) ---
+                    // --- Extended Geometry (Moved from analyzeContours) ---
                     // Re-calculate contour area (normalized)
                     double contour_a = cv::contourArea(contour) / npix;
                     data.contour_area(i) = contour_a;
@@ -408,7 +373,7 @@ void ICVProcessor::analysisThread(AnalysisData& data)
                     // Hull Area (normalized)
                     double hull_a = 0;
                     if (!data.hullP_vec.empty()) { // Should match size of ncontours?
-                       // hullP_vec is pushed in sync with contour_idx in analyzeContour
+                       // hullP_vec is pushed in sync with contour_idx in analyzeContours
                        hull_a = cv::contourArea(data.hullP_vec[i]) / npix;
                     }
                     data.hull_area(i) = hull_a;
@@ -486,9 +451,9 @@ void ICVProcessor::analysisThread(AnalysisData& data)
                     data.convex(i) = cvgl::isContourConvex(contour);
 
                     // Hull Area override?
-                    // analyzeContour calculated hull_area based on hullP.
+                    // analyzeContours calculated hull_area based on hullP.
                     // This re-does approxPolyDP? 
-                    // Let's stick to analyzeContour's hull unless we need this.
+                    // Let's stick to analyzeContours' hull unless we need this.
                     // cvglCV did: approxPolyDP(data.hullP_vec[i], convexcontour, 0.001, true);
                     // data.hull_area(i) = contourArea(convexcontour) / npix;
                     
@@ -548,7 +513,22 @@ void ICVProcessor::analysisThread(AnalysisData& data)
             ));
         }
         for(auto& f : futures) f.get();
-    } 
+    }
+}
+
+void ICVProcessor::track(AnalysisData& data)
+{
+    // Need prev data for tracking
+    AnalysisData prev_data_local;
+    vector<int> id_used_local;
+    
+    {
+        std::lock_guard<std::mutex> lock(m_track_lock);
+        prev_data_local = m_prev_data;
+        // Make a copy of id usage to modify locally then write back
+        id_used_local = m_id_used;
+        data.prev_id = prev_data_local.id;
+    }
 
     // Tracker Logic
     // prev_match[i]: the previous frame's index of the contour i continues, -1 for a new one. The

@@ -100,7 +100,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     publish("display", output);
 }
 
-ICVProcessor::AnalysisJob ProcessorDifference::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorDifference::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output), colorStats(std::move(m_resized), m_color_mode.load())};

@@ -119,7 +119,7 @@ void ProcessorTextureEnergy::process(const UMat& input, UMat& output) {
     }
 }
 
-ICVProcessor::AnalysisJob ProcessorTextureEnergy::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorTextureEnergy::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output), colorStats(std::move(m_color_src), m_color_mode.load())};

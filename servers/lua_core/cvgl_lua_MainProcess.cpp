@@ -75,11 +75,12 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
       m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
   // Before the first cue: its ticks already read analysis through this.
-  m_show_runner->setProcessorGeneration([this] { return m_cv.processorGeneration(); });
+  m_show_runner->setProcessorChangedFn(
+      [this](const AnalysisData &data) { return m_cv.processorChanged(data); });
   cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
   // Before the cameras start: analysis threads call these.
-  m_cv.setGeometryCallback([this](AnalysisData &data) { processGeometry(data); });
+  m_cv.setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });
   m_cv.setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
   if (!startCamerasAndWindow(appConfig))
     return false;
@@ -126,8 +127,8 @@ bool cvgl_lua_MainProcess::startCamerasAndWindow(const AppConfig &appConfig)
 {
   // A camera that fails to open is reported by the factory and left without a device.
   CameraFactory::createProviders(appConfig.camera_configs, m_camera_providers);
-  // The kept frames are indexed by the camera threads started below: sized now, never resized.
-  m_camera_frames.assign(m_camera_providers.size(), KeptFrame{});
+  // The cached frames are indexed by the camera threads started below: sized now, never resized.
+  m_camera_frames.assign(m_camera_providers.size(), CachedFrame{});
   m_camera_in_use.assign(m_camera_providers.size(), 0);
   m_camera_uploaded.assign(m_camera_providers.size(), 0);
 
@@ -605,39 +606,40 @@ void cvgl_lua_MainProcess::receivedBundle(MapOSC &b)
   m_show_runner->oscToLua(b);
 }
 
+// Every camera, the active one included: cache the frame while a layer or fill names it. Every
+// provider hands a fresh buffer each frame, so sharing it is safe.
+void cvgl_lua_MainProcess::cacheCameraFrame(const cv::UMat &frame, int camera_id)
+{
+  if (camera_id >= 0 && static_cast<size_t>(camera_id) < m_camera_frames.size())
+  {
+    std::lock_guard<std::mutex> lock(m_camera_frames_lock);
+    CachedFrame &cached = m_camera_frames[camera_id];
+    if (m_camera_in_use[camera_id])
+    {
+      cached.frame = frame;
+      ++cached.count;
+    }
+    else
+      cached.frame.release();
+  }
+}
+
 void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
 {
   if (frame.empty())
     return;
 
-  // Every camera, the active one included: keep the frame while a layer or fill names it. Every
-  // provider hands a fresh buffer each frame, so sharing it is safe.
-  if (camera_id >= 0 && static_cast<size_t>(camera_id) < m_camera_frames.size())
-  {
-    std::lock_guard<std::mutex> lock(m_camera_frames_lock);
-    KeptFrame &kept = m_camera_frames[camera_id];
-    if (m_camera_in_use[camera_id])
-    {
-      kept.frame = frame;
-      ++kept.count;
-    }
-    else
-      kept.frame.release();
-  }
+  cacheCameraFrame(frame, camera_id);
 
   if (!m_scene)
     return;
 
   if (camera_id == m_use_camera_id)
   {
-    // 1. Prepare the video frame for display in a local variable (thread's
-    // private space).
-    cv::UMat processed_display_frame = frame;
-
-    // 2. Capture timestamp (AnalysisData::frame_time).
+    // 1. Capture timestamp (AnalysisData::frame_time).
     auto frame_timestamp = std::chrono::system_clock::now();
 
-    // 3. Apply any pending CV settings from cue init before preprocessing
+    // 2. Apply any pending CV settings from cue init before preprocessing
     // This ensures new cue's CV params take effect for this frame's analysis
     // Held back until m_params is built: the settings wait rather than being lost.
     if (m_show_runner && m_paramsReady.load(std::memory_order_acquire))
@@ -653,8 +655,8 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       m_appliedInitGeneration.store(generation, std::memory_order_release);
     }
 
-    // 4. Preprocess and Analyze (the frame gate lives in cvglCV)
-    if (m_cv.submitFrame(processed_display_frame, camera_id, frame_timestamp, m_contour_analysis))
+    // 3. Preprocess and Analyze (the frame gate lives in cvglCV)
+    if (m_cv.processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
     {
       m_new_frame = true;
     }
@@ -668,9 +670,9 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
   }
 }
 
-// Every result is published, including one a deselected processor made: the GL thread decides
-// staleness against the processor generation (updateGeometryStaleness).
-void cvgl_lua_MainProcess::processGeometry(AnalysisData &data)
+// Every result is published, including one a deselected processor made: the GL thread hides it
+// (updateContours).
+void cvgl_lua_MainProcess::geometryToGL(AnalysisData &data)
 {
   AnalysisResults results_for_gl;
   results_for_gl.data = data;
@@ -716,7 +718,7 @@ void cvgl_lua_MainProcess::draw()
     // No camera means no analysis thread to call processMapping, so the cue's "frame" tick is
     // driven from here with empty analysis data, stamped current as passthrough results are.
     AnalysisData emptyData;
-    emptyData.processor_generation = m_cv.processorGeneration();
+    emptyData.n_processor_changes = m_cv.processorChangeCount();
     processMapping(emptyData);
   }
 
@@ -733,23 +735,10 @@ void cvgl_lua_MainProcess::draw()
     m_has_received_first_frame = true;
   }
 
-  // takeNewFrame decides staleness from the result it takes. Between camera frames it is still
-  // checked, so a processor change hides the mask at the next draw.
-  bool new_camera_frame = false;
+  IsNew is_new;
   if (m_new_frame.exchange(false))
-  {
-    new_camera_frame = takeNewFrame();
-    if (new_camera_frame)
-    {
-      m_display_frame_pending = true;
-      const cv::UMat &display = m_cv.getDisplayFrame();
-      if (m_scene)
-        m_scene->setAnalysedSource(m_cv.displayFrameCamera(),
-                                   glm::ivec2(display.cols, display.rows));
-    }
-  }
-  else
-    updateGeometryStaleness();
+    is_new = frameToGL();
+  updateContours(is_new.results);
 
   // Lua geometry belongs to the cue, not the camera: applied at the next draw, frame or not.
   m_scene->applyLuaGeometry();
@@ -762,13 +751,13 @@ void cvgl_lua_MainProcess::draw()
   if (scene_drawn)
   {
     // Flow is fed from the camera frame itself, so /video/enable does not affect it.
-    if (new_camera_frame)
+    if (is_new.camera_frame)
     {
-      const std::chrono::duration<double> seconds = m_cv.displayFrameTime().time_since_epoch();
-      m_scene->newCameraFrame(m_cv.getDisplayFrame(), seconds.count());
+      const std::chrono::duration<double> seconds = m_cv.analysisFrameTime().time_since_epoch();
+      m_scene->newCameraFrame(m_cv.analysisFrame(), seconds.count());
     }
 
-    // The CV textures: a new set (made with the display frame) is uploaded once; what the enabled
+    // The CV textures: a new set (made with the analysis frame) is uploaded once; what the enabled
     // layers and fills name is what the camera thread makes next. Not gated by /video/enable.
     const CvTexSet &textures = m_cv.displayTextures();
     if (textures.time != m_last_tex_time)
@@ -798,8 +787,7 @@ void cvgl_lua_MainProcess::draw()
       cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
                      glm::vec2(m_screen_size), glm::vec2(window_w, window_h),
                      m_views->views().front().region, m_views->views().front().flip));
-  m_gui.update(m_inspector_bundle.front(), m_inspector_fresh);
-  m_inspector_fresh = false;
+  m_gui.update(m_inspector_bundle.front(), is_new.inspector_bundle);
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
   m_gui.drawInspector(m_inspector_bundle.front());
@@ -811,52 +799,55 @@ void cvgl_lua_MainProcess::draw()
   glFlush();
 }
 
-// Geometry a deselected processor made (or none yet: generation 0) is not drawn. Other CV
-// parameter and cue changes keep it: they tune the running processor.
-void cvgl_lua_MainProcess::updateGeometryStaleness()
+// Moves what the camera and analysis threads produced into the front buffers the GL thread
+// reads. Runs when a camera frame was accepted since the last draw.
+cvgl_lua_MainProcess::IsNew cvgl_lua_MainProcess::frameToGL()
 {
-  m_geometry_is_stale =
-      m_analysis_results.front().data.processor_generation != m_cv.processorGeneration();
+  IsNew is_new;
+  is_new.camera_frame = m_cv.swapFrameBuffers(); // takes m_frame_lock itself
+  is_new.results = m_analysis_results.update();
+  is_new.inspector_bundle = m_inspector_bundle.update();
+  if (is_new.camera_frame)
+  {
+    m_analysis_frame_pending = true;
+    const cv::UMat &frame = m_cv.analysisFrame();
+    if (m_scene)
+      m_scene->setAnalysisCamera(m_cv.analysisFrameCamera(), glm::ivec2(frame.cols, frame.rows));
+  }
+  return is_new;
 }
 
-// Moves what the camera and analysis threads produced into the front buffers the GL thread
-// reads, then rebuilds the scene geometry from it.
-bool cvgl_lua_MainProcess::takeNewFrame()
+// Geometry a deselected processor made (or none yet: change count 0) is not drawn. Other CV
+// parameter and cue changes keep it: they tune the running processor. Every draw; does nothing
+// unless there are new results or the shown contours became outdated.
+void cvgl_lua_MainProcess::updateContours(bool new_results)
 {
-  const bool swapped = m_cv.swapFrameBuffers(); // takes m_frame_lock itself
-
-  m_analysis_results.takeLatest();
-  // Stays set until drawInspector has seen it, since a draw can come with no new frame taken.
-  if (m_inspector_bundle.takeLatest())
-    m_inspector_fresh = true;
-
-  updateGeometryStaleness();
-  if (m_geometry_is_stale)
+  const bool outdated = m_cv.processorChanged(m_analysis_results.front().data);
+  if (!new_results && outdated == m_contours_outdated)
+    return;
+  m_contours_outdated = outdated;
+  if (outdated)
   {
     m_scene->clearDynamic();
     m_scene->uploadAllDynamic();
   }
   else
-  {
     m_scene->updateFromAnalysis(m_analysis_results.front(), m_cv.resizeFactor());
-  }
-
-  return swapped;
 }
 
-// Uploads the display frame once per new frame, and each in-use camera's newest frame once.
-// /video/enable only gates the display frame: off freezes `camera` for every reader (a swap that
-// happens while it is off is uploaded when it comes back on). The display frame needs no lock: it
+// Uploads the analysis frame once per new frame, and each in-use camera's newest frame once.
+// /video/enable only gates the analysis frame: off freezes `camera` for every reader (a swap that
+// happens while it is off is uploaded when it comes back on). The analysis frame needs no lock: it
 // is the front buffer, which only the GL thread touches.
 void cvgl_lua_MainProcess::uploadCameraTextures()
 {
-  if (m_draw_frame && m_display_frame_pending)
+  if (m_draw_frame && m_analysis_frame_pending)
   {
-    const cv::UMat &display_frame = m_cv.getDisplayFrame();
-    if (!display_frame.empty())
+    const cv::UMat &analysis_frame = m_cv.analysisFrame();
+    if (!analysis_frame.empty())
     {
-      m_scene->setDisplayFrame(display_frame.getMat(cv::ACCESS_READ));
-      m_display_frame_pending = false;
+      m_scene->setAnalysisFrame(analysis_frame.getMat(cv::ACCESS_READ));
+      m_analysis_frame_pending = false;
     }
   }
 
@@ -1113,12 +1104,12 @@ void cvgl_lua_MainProcess::onMouseButton(GLFWwindow *window, int button, int act
 // --- Helper Methods ---
 void cvgl_lua_MainProcess::captureFrame(int camera_id, const std::string &filename)
 {
-  // Capture from the thread-safe display buffer.
+  // Capture from the thread-safe analysis frame buffer.
   // The camera_id parameter is now ignored to guarantee safety.
-  const cv::UMat &display_frame = m_cv.getDisplayFrame();
-  if (!display_frame.empty())
+  const cv::UMat &analysis_frame = m_cv.analysisFrame();
+  if (!analysis_frame.empty())
   {
-    cv::imwrite(filename, display_frame.getMat(cv::ACCESS_READ));
+    cv::imwrite(filename, analysis_frame.getMat(cv::ACCESS_READ));
     std::cout << "Captured frame to " << filename << std::endl;
   }
 }

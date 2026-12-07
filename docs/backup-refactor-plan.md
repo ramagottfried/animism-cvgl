@@ -3,7 +3,7 @@ Design Decision
 Analysis logic moves to ICVProcessor as protected method:
 
 Processors call base 
-analyzeContour()
+analyzeContours()
  after cloning threshold
 Can be overridden per-processor (e.g., ONNX small-res)
 Keeps everything in one place
@@ -16,7 +16,7 @@ public:
         std::function<void(AnalysisData)> onComplete);
 protected:
     // Shared analysis - derived classes can override
-    virtual AnalysisData analyzeContour(cv::UMat threshold, timestamp);
+    virtual AnalysisData analyzeContours(cv::UMat threshold, timestamp);
 };
 Flow
 Camera Thread         Analysis Pool        Slow Pool
@@ -25,16 +25,16 @@ processFrame()
   │
   ├─ process()
   │
-  └─ analyzeAsync() ▶ clone + analyzeContour()
+  └─ analyzeAsync() ▶ clone + analyzeContours()
                        ├─ findContours
                        ├─ hull/defects
                        ├─ callback(data) ◀─ FAST
                        └─ enqueue ──────▶ tracking + Lua
 Phases
 Add analyzeAsync() and protected 
-analyzeContour()
+analyzeContours()
  to ICVProcessor
-Move logic from cvglCV::analyzeContour to ICVProcessor::analyzeContour
+Move logic from cvglCV::analyzeContours to ICVProcessor::analyzeContours
 Implement analyzeAsync() in ProcessorBasic (clone + call base)
 Update remaining processors
 Update call site in cvgl_lua_MainProcess::processFrame()

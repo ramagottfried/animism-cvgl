@@ -244,7 +244,7 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
     }
 }
 
-ICVProcessor::AnalysisJob ProcessorTextureSynthesis::takeAnalysisJob()
+ICVProcessor::AnalysisInput ProcessorTextureSynthesis::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
 

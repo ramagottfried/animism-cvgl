@@ -20,6 +20,8 @@ class ThreadPool;
  * and manages its own parameters and state.
  */
 class ICVProcessor : public IControllable {
+    friend class cvglCV;
+
 public:
     virtual ~ICVProcessor() = default;
 
@@ -95,29 +97,23 @@ protected:
 
 public:
     /**
-     * @brief Analyze the frame last handed to process(), on the main thread pool.
-     *
-     * Takes the processor's job (takeAnalysisJob), then on a worker: finds contours in the job's
-     * threshold image, runs the job's stats callback, and calls onComplete with the result.
-     * Does nothing when there is no pool or no threshold image.
+     * @brief Measures each contour from this frame alone: focus, areas, solidity, extent, rotated
+     * rect, moments, centroids, defect stats. Per contour, on the contour pool; without one (after
+     * cvglCV::shutdownWorkers) it measures nothing.
      */
-    void analyzeAsync(
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
-        float minsize,
-        float maxsize,
-        bool parents_only,
-        std::function<void(AnalysisData)> onComplete);
+    void measureShapes(AnalysisData &data);
 
     /**
-     * @brief "Slow Path" analysis running on worker thread.
-     * Performs parallel geometry extraction (Moments, Hull) and ID tracking.
+     * @brief Matches this frame's contours to the last tracked frame's (ids, note-on / sustain /
+     * note-off lists, deltas, start times), then keeps this frame as the history. Reads
+     * measureShapes' centroids. cvglCV runs it one frame at a time.
      */
-    void analysisThread(AnalysisData& data);
+    void track(AnalysisData &data);
 
     /**
-     * @brief Inject thread pools for async and parallel processing.
+     * @brief Inject the thread pool for parallel geometry.
      */
-    void setThreadPools(ThreadPool* main_pool, ThreadPool* contour_pool);
+    void setThreadPools(ThreadPool* contour_pool);
 
     /**
      * @brief Set the tracking radius for object association.
@@ -134,18 +130,19 @@ protected:
     /**
      * @brief What one frame's analysis needs, handed from the processor to the worker thread.
      */
-    struct AnalysisJob {
+    struct AnalysisInput {
         cv::UMat threshold;                        // contours are found in this; empty = nothing to do
         std::function<void(AnalysisData &)> stats; // fills pixel stats, runs on the worker
     };
 
     /**
-     * @brief Hand over this frame's buffers. Called on the thread that calls analyzeAsync.
+     * @brief Hand over this frame's buffers. Called by cvglCV::analyzeFrame on the submitting
+     * (camera) thread, under cvglCV's submit lock, right after preprocess.
      *
-     * Return an empty job (`{}`) when there is no threshold image, WITHOUT moving any other
+     * Return an empty input (`{}`) when there is no threshold image, WITHOUT moving any other
      * member out: a skipped frame must leave the processor's buffers as they were.
      */
-    virtual AnalysisJob takeAnalysisJob() = 0;
+    virtual AnalysisInput analysisInput() = 0;
 
     /**
      * @brief The usual stats callback: converts the BGR color_src to color_mode's space and its
@@ -158,15 +155,13 @@ protected:
      * @brief Shared analysis logic - derived classes can call this.
      * Performs findContours, hull, defects, etc.
      */
-    AnalysisData analyzeContour(
+    AnalysisData analyzeContours(
         cv::UMat threshold,
-        std::chrono::time_point<std::chrono::system_clock> timestamp,
         float minsize,
         float maxsize,
         bool parents_only);
 
-    // Thread Pools (Injected)
-    ThreadPool* m_main_pool = nullptr;
+    // Thread Pool (Injected)
     ThreadPool* m_contour_pool = nullptr;
 
     // Tracking State
