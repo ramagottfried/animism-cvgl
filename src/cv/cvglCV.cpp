@@ -68,29 +68,33 @@ std::vector<Parameter> cvglCV::getStrategyParams()
 {
   std::vector<std::string> choices{"none"};
   choices.insert(choices.end(), m_processor_keys.begin(), m_processor_keys.end());
-  return {param::Choice(
-      "/cv/use/preprocess", "Select the CV processor by name, or \"none\" for passthrough.",
-      std::move(choices),
-      [this]() -> std::string {
-        int i = m_use_preprocess.load();
-        return i < 0 ? "none" : m_processor_keys[i];
-      },
-      [this](const std::string &key) {
-        if (key == "none") {
-          selectProcessor(-1, nullptr);
-          return;
-        }
-        for (size_t i = 0; i < m_processor_keys.size(); ++i) {
-          if (m_processor_keys[i] == key) {
-            selectProcessor((int)i, m_processors[i].get());
+  return {
+    param::Choice("/cv/use/preprocess", 
+        "Select the CV processor by name, or \"none\" for passthrough.",
+        std::move(choices),
+        //get
+        [this]() -> std::string {
+          int i = m_use_preprocess.load();
+          return i < 0 ? "none" : m_processor_keys[i];
+        },
+        //set
+        [this](const std::string &key) {
+          if (key == "none") {
+            selectProcessor(-1, nullptr);
             return;
           }
-        }
-        std::string known = "none";
-        for (const auto& k : m_processor_keys) known += ", " + k;
-        std::cerr << "\033[1;31m[cvglCV] /cv/use/preprocess: no processor \"" << key
-                  << "\". Known: " << known << "\033[0m" << std::endl;
-      })};
+          for (size_t i = 0; i < m_processor_keys.size(); ++i) {
+            if (m_processor_keys[i] == key) {
+              selectProcessor((int)i, m_processors[i].get());
+              return;
+            }
+          }
+          std::string known = "none";
+          for (const auto& k : m_processor_keys) known += ", " + k;
+          std::cerr << "\033[1;31m[cvglCV] /cv/use/preprocess: no processor \"" << key
+                    << "\". Known: " << known << "\033[0m" << std::endl;
+        })
+  };
 }
 
 // Re-selecting the current processor (a cue that sends the same /cv/use/preprocess) is not a
@@ -129,7 +133,6 @@ CvTexMap cvglCV::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
     }
 
     cv::UMat output;
-    // Pass the ALREADY RESIZED image to the processor.
     return proc->run(resized_input, output, in_use);
 }
 
