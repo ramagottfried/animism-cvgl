@@ -155,7 +155,7 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                         |
                         +-> geometry callback (geometryToGL: publishes to a SwapBuffer; runs here, in any order)
                         |
-                        +-> [NewestAnalysisGate m_tracking.offer(seq)] -> one frame at a time
+                        +-> [NewestGate m_tracking.offer(seq)] -> one frame at a time
                               |
                               +-> [resetTracking() if the frame's n_tracking_restarts is new]
                               +-> [measureShapes()] (per-contour geometry, centroids)
@@ -175,7 +175,7 @@ behind other waiting work.
 Analyses finish in any order, but tracking compares a frame with its predecessor, so it must see
 frames in order and one at a time. `analyzeFrame` stamps each analysis with a sequence number
 (frame order, since it runs under `m_process_lock`) and `processResult` offers it to
-`NewestAnalysisGate` (`src/cv/NewestAnalysisGate.hpp`, `CVPipeline::m_tracking`). The gate never runs
+`NewestGate` (`src/utils/NewestGate.hpp`, `CVPipeline::m_tracking`). The gate never runs
 two items at once, drops an item older than the last one taken, and when several are waiting runs
 only the newest; so under load a cue skips to the newest analysis rather than receiving every one.
 `offer` never waits: a pool thread that finds the tracker busy leaves its item for the thread
@@ -197,7 +197,7 @@ the processor's other buffers untouched, so a skipped frame costs nothing.
 **The tracking restart count.** Tracking history lives in each processor, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `CVPipeline` keeps `m_n_tracking_restarts`, bumped by a real processor change (in `selectProcessor`, beside `m_n_processor_changes`) and by `/cv/track/reset` (which empties nothing itself); `CVPipeline::processFrame` stamps it on each analysis as `AnalysisData::n_tracking_restarts`. `runTracking`, which the gate runs one item at a time, keeps `m_n_tracking_restarts_applied`: a frame whose count differs first calls `resetTracking()` on its processor, so the first frame after a restart is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes the processor change count, tracking restart count and processor change together and be read together in `CVPipeline::processFrame`: with three separate atomics no load order makes the triple consistent, and a frame stamped with an old tracking restart count but a new processor change count (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_process_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
 
 ### b. Thread Safety Strategy
-The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_process_lock` by `CVPipeline::processFrame`, and by `selectProcessor` and `/cv/track/reset`) keeps a frame's processor change count, tracking restart count and processor consistent. A fourth stage, `NewestAnalysisGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
+The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_process_lock` by `CVPipeline::processFrame`, and by `selectProcessor` and `/cv/track/reset`) keeps a frame's processor change count, tracking restart count and processor consistent. A fourth stage, `NewestGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
 
 1.  **`m_process_lock` (The Gatekeeper):**
     *   **Scope:** `CVPipeline::processFrame()`

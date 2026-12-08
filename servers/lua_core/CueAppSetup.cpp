@@ -2,7 +2,7 @@
 
 #include "CueAppSetup.hpp"
 
-#include "osc/OscRouting.hpp"
+#include "io/OscRouting.hpp"
 
 #include <filesystem>
 #include <iostream>

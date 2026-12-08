@@ -5,7 +5,6 @@
 #include "gl/IsfOperation.hpp"
 #include "gl/Transform2D.hpp"
 #include "gl/ShaderSpec.hpp"
-#include "cv/CvTexSet.hpp"
 #include "cv/AnalysisData.hpp"
 #include "gl/ContourGeometryExtractor.hpp"
 #include "gl/Framebuffer.hpp"

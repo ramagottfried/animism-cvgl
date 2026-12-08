@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "lua/CueRunner.hpp"
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include "SettingsDump.hpp"
 #include "AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
@@ -25,7 +25,7 @@
 #include "gl/Recorder.hpp"
 #include "gl/Renderer.hpp"
 #include "gl/Scene.hpp"
-#include "udp/UDPServer.hpp"
+#include "io/UDPServer.hpp"
 #include "gl/Views.hpp"
 
 // Forward-declare some classes to keep the header clean

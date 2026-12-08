@@ -10,7 +10,7 @@
 #include <mutex>
 #include <cfloat> 
 #include <functional>
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include "ui/PlotStore.hpp"
 
 #include "utils/AppConfig.hpp"

@@ -525,7 +525,7 @@ CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps
 `m_process_lock` (private to `CVPipeline::processFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
 dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
 (`src/utils/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's
-"frame" tick go through a `NewestAnalysisGate` (`src/cv/NewestAnalysisGate.hpp`): one at a time, in
+"frame" tick go through a `NewestGate` (`src/utils/NewestGate.hpp`): one at a time, in
 frame order, newest wins (a cue may skip frames under load, never see them out of order). Buffers are `std::move`d into
 the worker (zero-copy) except in `ProcessorDifference`, which needs the previous frame's data and
 so explicitly `clone()`s — don't "optimize" that clone away without understanding why it's there.

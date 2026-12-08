@@ -1,7 +1,7 @@
 #include "lua/CueRunner.hpp"
 #include "lua/ffi/CVAnalysis_FFI.hpp"
 #include "lua/ffi/MapOSC_FFI.hpp"
-#include "midi/MidiManager.hpp"
+#include "io/MidiManager.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "lua/ffi/SuperColliderManager_FFI.hpp"
 #include "lua/ffi/Utility_FFI.hpp"

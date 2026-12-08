@@ -1,6 +1,6 @@
 #pragma once
 
-#include "osc/MapOSC.hpp" // For OSCAtomVector
+#include "io/MapOSC.hpp" // For OSCAtomVector
 #include <functional>
 #include <string>
 #include <unordered_map>

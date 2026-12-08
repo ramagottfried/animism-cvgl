@@ -1,6 +1,6 @@
 #pragma once
 
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 
 #include <algorithm>
 #include <functional>

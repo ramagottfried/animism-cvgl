@@ -2,7 +2,6 @@
 
 #include "params/IControllable.hpp"
 #include "cv/AnalysisData.hpp"
-#include "cv/CvTexSet.hpp"
 #include <opencv2/core.hpp>
 #include <string>
 #include <functional>

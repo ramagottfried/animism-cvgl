@@ -23,9 +23,9 @@ using json = nlohmann::json;
 #include "ConfigLoader.hpp"
 #include "lua/CueRunner.hpp"
 #include "gl/IsfOperation.hpp"
-#include "osc/MapOSC.hpp"
-#include "cv/NewestAnalysisGate.hpp"
-#include "osc/OscRouting.hpp"
+#include "io/MapOSC.hpp"
+#include "utils/NewestGate.hpp"
+#include "io/OscRouting.hpp"
 #include "ui/PlotStore.hpp"
 #include "gl/Recording.hpp"
 #include "gl/Transform2D.hpp"
@@ -49,7 +49,7 @@ using json = nlohmann::json;
 #include "lua/ffi/CVAnalysis_FFI.hpp"
 #include "lua/LuaWrapper.hpp"
 #include "lua/ffi/MapOSC_FFI.hpp"
-#include "midi/MidiParser.hpp"
+#include "io/MidiParser.hpp"
 #include "lua/ffi/SuperColliderManager_FFI.hpp"
 #include "lua/ffi/Utility_FFI.hpp"
 
@@ -8215,10 +8215,10 @@ static bool test_gl_chain()
   return ok;
 }
 
-// NewestAnalysisGate: one at a time, newest wins, a late (older) offer is dropped.
-static bool test_newest_analysis_gate()
+// NewestGate: one at a time, newest wins, a late (older) offer is dropped.
+static bool test_newest_gate()
 {
-  std::cout << "\n--- Testing NewestAnalysisGate ---" << std::endl;
+  std::cout << "\n--- Testing NewestGate ---" << std::endl;
   bool ok = true;
   auto report = [&ok](const char *what, bool pass, const std::string &detail)
   {
@@ -8236,7 +8236,7 @@ static bool test_newest_analysis_gate()
 
   {
     std::vector<int> ran;
-    NewestAnalysisGate<int> r([&](int &x) { ran.push_back(x); });
+    NewestGate<int> r([&](int &x) { ran.push_back(x); });
     r.offer(1, 1);
     r.offer(2, 2);
     r.offer(3, 3);
@@ -8244,15 +8244,15 @@ static bool test_newest_analysis_gate()
   }
   {
     std::vector<int> ran;
-    NewestAnalysisGate<int> r([&](int &x) { ran.push_back(x); });
+    NewestGate<int> r([&](int &x) { ran.push_back(x); });
     r.offer(5, 5);
     r.offer(4, 4);
     report("late offer dropped", ran == std::vector<int>{5}, str(ran));
   }
   {
     std::vector<int> ran;
-    NewestAnalysisGate<int> *rp = nullptr;
-    NewestAnalysisGate<int> r(
+    NewestGate<int> *rp = nullptr;
+    NewestGate<int> r(
         [&](int &x)
         {
           ran.push_back(x);
@@ -8268,8 +8268,8 @@ static bool test_newest_analysis_gate()
   }
   {
     std::vector<int> ran;
-    NewestAnalysisGate<int> *rp = nullptr;
-    NewestAnalysisGate<int> r(
+    NewestGate<int> *rp = nullptr;
+    NewestGate<int> r(
         [&](int &x)
         {
           ran.push_back(x);
@@ -8284,8 +8284,8 @@ static bool test_newest_analysis_gate()
     report("older while running dropped", ran == std::vector<int>{5, 7}, str(ran));
 
     std::vector<int> ran2;
-    NewestAnalysisGate<int> *rp2 = nullptr;
-    NewestAnalysisGate<int> r2(
+    NewestGate<int> *rp2 = nullptr;
+    NewestGate<int> r2(
         [&](int &x)
         {
           ran2.push_back(x);
@@ -8298,7 +8298,7 @@ static bool test_newest_analysis_gate()
   }
   {
     std::vector<int> ran;
-    NewestAnalysisGate<int> r(
+    NewestGate<int> r(
         [&](int &x)
         {
           ran.push_back(x);
@@ -8322,7 +8322,7 @@ static bool test_newest_analysis_gate()
     const int total = 2000;
     std::atomic<int> counter{0}, in_flight{0}, overlaps{0};
     std::vector<int> seen;
-    NewestAnalysisGate<int> r(
+    NewestGate<int> r(
         [&](int &x)
         {
           if (in_flight.exchange(1) != 0)
@@ -8417,7 +8417,7 @@ int main()
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
   all_tests_passed &= test_cv_tracking_restarts(); // processor change or reset closes open ids
   all_tests_passed &= test_cv_frame_stamps(); // frame_interval / aspect / frame_time stamps
-  all_tests_passed &= test_newest_analysis_gate(); // CV tracking stage: one at a time, newest wins
+  all_tests_passed &= test_newest_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

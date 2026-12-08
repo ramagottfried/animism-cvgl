@@ -15,10 +15,9 @@
 
 #include "cv/AnalysisData.hpp"
 #include "utils/ThreadPool.hpp"
-#include "cv/NewestAnalysisGate.hpp"
+#include "utils/NewestGate.hpp"
 #include "params/IControllable.hpp"
 
-#include "cv/CvTexSet.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 
 class CVPipeline : public IControllable
@@ -170,7 +169,7 @@ protected:
   // Analyses finish in any order; this runs tracking + the mapping callback one at a time, in
   // frame order, newest wins. Declared before m_thread_pool so it outlives the pool's threads.
   void runTracking(TrackingItem &item);
-  NewestAnalysisGate<TrackingItem> m_tracking{[this](TrackingItem &item) { runTracking(item); }};
+  NewestGate<TrackingItem> m_tracking{[this](TrackingItem &item) { runTracking(item); }};
   // The tracking restart count of the last item runTracking ran (passthrough included); touched
   // only in runTracking, which the gate runs one item at a time.
   uint64_t m_n_tracking_restarts_applied = 0;

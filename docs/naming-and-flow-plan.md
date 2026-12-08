@@ -573,7 +573,37 @@ include lines in 97 files, each file naming the same headers as before. All targ
 included; `./tests/run_cvgl_tests.sh` passed. Prose that records a search over `include/` at the
 time it was made keeps the name.
 
+**Agreed in chat after (g):** two of the header-only files move again, and four folders become one.
+
+- `CvTexSet.hpp` merges into `cv/AnalysisData.hpp` (`CvTexMap` and `CvTexSet`, unchanged). Every
+  file using either already included `AnalysisData.hpp` (Scene, CVPipeline, ICVProcessor,
+  LuaCoreProcess, the tests), so no include is added; that header already holds what one CV frame
+  hands on (`AnalysisData`, `AnalysisResults`), and the texes are its image half. This departs from
+  the separate file in `compositing-framework-plan.md` C1, which keeps its text as a record.
+- `NewestAnalysisGate` -> **`NewestGate`**, in `src/utils/NewestGate.hpp` beside `SwapBuffer` and
+  `ThreadPool`. It is a generic template (the tests run it on `int`), so "Analysis" overstated it;
+  CVPipeline's `m_tracking` is still its one production user. Test: `test_newest_gate`.
+- **`src/io/`** replaces `input/`, `midi/`, `osc/` and `udp/`: KeyboardParser, MidiManager,
+  MidiParser, MapOSC, OscRouting, UDPServer, OscFileWriter, every way a message enters or leaves.
+  `input/` held KeyboardParser alone, while MidiParser does the same job (a Lua mapping turns device
+  events into cue events; CueRunner uses both). Named `io`, not `input`, because MIDI output is
+  coming and OSC/UDP already go both ways.
+- `OSC_readwriter` -> **`OscFileWriter`** (`io/OscFileWriter.hpp`): it only writes (`openFile`,
+  `writeOSC`, appending each message up to a size limit). Nothing calls it today; kept because
+  writing an OSC stream to a file is wanted, and a deleted file has to be remembered to be found.
+  Rename again if it gains reading.
+
 ## Decided against
+
+- After (g): CvTexSet split by owner (`CvTexMap` into `ICVProcessor.hpp`, `CvTexSet` into
+  `CVPipeline.hpp`: Scene would include the processor interface for one alias, GL depending on the
+  CV processors), or kept as its own file. The gate folded into `CVPipeline.hpp` (hides a reusable
+  template in a large class header), or one threading header for `SwapBuffer`, `ThreadPool` and the
+  gate (three unrelated tools in one file). For `src/io/`: `input/` with MIDI only (MIDI output is
+  coming, and OSC/UDP are both directions), `input/` renamed `keyboard/` (still one file), leaving
+  `input/` with only KeyboardParser. Deleting `OSC_readwriter` as unused (wanted; history is not a
+  place anyone looks). Subfolders in `io/` (`osc/`, `midi/`, `keyboard/`): not yet, 13 files read
+  as one listing and `keyboard/` would hold one class again; revisit when MIDI output lands.
 
 - Where headers live (2026-12-08). A: headers beside their `.cpp`, every `src/` folder on the include
   path, bare includes kept (no include line changes, but header names become one namespace across

@@ -1,7 +1,7 @@
 // in servers/lua_core/AppStatus.hpp
 #pragma once
 
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include <nlohmann/json.hpp>
 
 #include <condition_variable>

@@ -16,10 +16,10 @@
 // thread that finds work running just leaves its item for that thread, which runs it on its way
 // out. The lock is not held while work runs, so work may offer() to the same gate. If work
 // throws, the exception leaves offer() and the gate stays usable.
-template <typename T> class NewestAnalysisGate
+template <typename T> class NewestGate
 {
 public:
-  explicit NewestAnalysisGate(std::function<void(T &)> work) : m_work(std::move(work))
+  explicit NewestGate(std::function<void(T &)> work) : m_work(std::move(work))
   {
   }
 

@@ -3,10 +3,10 @@
 
 #include "utils/AppConfig.hpp"
 #include "lua/CueRunner.hpp"
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include "AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
-#include "udp/UDPServer.hpp"
+#include "io/UDPServer.hpp"
 
 #include <functional>
 #include <memory>

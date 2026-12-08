@@ -12,8 +12,8 @@
 #include <utility>
 #include <vector>
 
-#include "osc/MapOSC.hpp"
-#include "udp/UDPServer.hpp"
+#include "io/MapOSC.hpp"
+#include "io/UDPServer.hpp"
 
 /**
  * SuperColliderManager

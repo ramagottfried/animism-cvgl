@@ -1,11 +1,11 @@
 #pragma once
 
 #include "gl/DrawCommand.hpp"
-#include "input/KeyboardParser.hpp"
+#include "io/KeyboardParser.hpp"
 #include "lua/LuaWrapper.hpp"
-#include "osc/MapOSC.hpp"
-#include "midi/MidiManager.hpp"
-#include "midi/MidiParser.hpp"
+#include "io/MapOSC.hpp"
+#include "io/MidiManager.hpp"
+#include "io/MidiParser.hpp"
 #include "cv/AnalysisData.hpp"
 #include <atomic>
 #include <chrono>

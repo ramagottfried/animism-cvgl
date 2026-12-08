@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 // #include "OdotBundle.hpp"
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>

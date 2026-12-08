@@ -5,7 +5,7 @@
 #include "utils/AppConfig.hpp"
 #include "ConfigLoader.hpp"
 #include "CueAppSetup.hpp"
-#include "input/KeyboardParser.hpp"
+#include "io/KeyboardParser.hpp"
 
 #include <GLFW/glfw3.h>
 

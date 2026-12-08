@@ -6,6 +6,18 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (h) — `src/io/`; `CvTexSet` into `AnalysisData.hpp`; `NewestGate`, `OscFileWriter`
+
+- **Moved (C++ only):** `src/io/` replaces `input/`, `midi/`, `osc/` and `udp/`: `#include
+  "io/MapOSC.hpp"`, `"io/UDPServer.hpp"`, `"io/MidiParser.hpp"`, and so on. `CvTexMap` and
+  `CvTexSet` are declared in `cv/AnalysisData.hpp`; `cv/CvTexSet.hpp` is gone (every user already
+  included `AnalysisData.hpp`).
+- **Renamed:** `NewestAnalysisGate` is `NewestGate`, in `utils/NewestGate.hpp` (it is a generic
+  template); its test is `test_newest_gate`. `OSC_readwriter` is `OscFileWriter`, in
+  `io/OscFileWriter.hpp` (it only writes; unused today, kept for recording OSC streams).
+- After pulling: `cmake -B build`, since `.cpp` files moved. Reasons:
+  `docs/naming-and-flow-plan.md`, "Headers beside their sources".
+
 ## 2026-12-08 (g) — Headers beside their sources; `.h` -> `.hpp`
 
 - **Moved (C++ only):** `include/` is gone. Each libcvgl header sits in the `src/` folder of its

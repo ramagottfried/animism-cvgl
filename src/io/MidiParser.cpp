@@ -1,4 +1,4 @@
-#include "midi/MidiParser.hpp"
+#include "io/MidiParser.hpp"
 #include "lua/LuaWrapper.hpp"
 #include <iostream>
 

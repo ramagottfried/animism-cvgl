@@ -2,14 +2,14 @@
 
 #include <fstream>
 #include <iostream>
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 
-class OSC_readwriter {
+class OscFileWriter {
 
 public:
-    OSC_readwriter(){}
+    OscFileWriter(){}
 
-    ~OSC_readwriter(){
+    ~OscFileWriter(){
 
         if (file.is_open() )
             file.close();

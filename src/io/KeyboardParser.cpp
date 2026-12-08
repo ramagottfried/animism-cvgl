@@ -1,4 +1,4 @@
-#include "input/KeyboardParser.hpp"
+#include "io/KeyboardParser.hpp"
 #include "lua/LuaWrapper.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>

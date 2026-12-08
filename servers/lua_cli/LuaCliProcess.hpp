@@ -3,9 +3,9 @@
 
 #include "lua/CueRunner.hpp"
 #include "AppStatus.hpp"
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include "sc/SuperColliderManager.hpp"
-#include "udp/UDPServer.hpp"
+#include "io/UDPServer.hpp"
 #include <memory>
 #include <mutex>
 #include <string>

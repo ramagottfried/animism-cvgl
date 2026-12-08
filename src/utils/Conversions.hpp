@@ -1,6 +1,6 @@
 #pragma once
 
-#include "osc/MapOSC.hpp"
+#include "io/MapOSC.hpp"
 #include <opencv2/core.hpp>
 #include <glm/glm.hpp>
 
