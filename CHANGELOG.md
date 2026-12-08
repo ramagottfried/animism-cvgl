@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (d) — `Flip` moves into `Transform2D.hpp`; `flipMap`
+
+- **Moved (C++ only):** `include/Flip.hpp` is deleted; `Flip`, `flipFromName`, `flipName`,
+  `flipsX` and `flipsY` are in `include/Transform2D.hpp`, unchanged. A flip is a transform.
+- **New:** `flipMap(Flip)`, the flip as a `Transform2D` of 0-1 onto itself (a flipped axis runs
+  from 1 to 0). `screenToWindow` uses it; behaviour unchanged.
+- `docs/naming-and-flow-plan.md`, "Where a picture sits".
+
 ## 2026-12-08 (c) — `Transform2D`: where a picture sits
 
 - **Replaced (C++ only; nothing Lua-facing, Lua's `cameraToScreen(x, y)` is unchanged):**

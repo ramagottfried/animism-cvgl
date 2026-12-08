@@ -3,13 +3,62 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string_view>
 
 #include <glm/glm.hpp>
 
-#include "Flip.hpp"
+// Where a picture sits and how it is turned: the maps between a camera's picture, the screen and a
+// window. Pure functions, no GL.
 
-// Where a picture sits: the maps between a camera's picture, the screen and a window. Pure
-// functions, no GL.
+// How an image is turned: x reverses x (a left-right mirror), y reverses y (upside down), xy both
+// (a half turn). One notation for a camera's flip and a view's.
+enum class Flip
+{
+  None,
+  X,
+  Y,
+  XY
+};
+
+// "none", "x", "y" or "xy", case-sensitive; anything else is nullopt.
+inline std::optional<Flip> flipFromName(std::string_view name)
+{
+  if (name == "none")
+    return Flip::None;
+  if (name == "x")
+    return Flip::X;
+  if (name == "y")
+    return Flip::Y;
+  if (name == "xy")
+    return Flip::XY;
+  return std::nullopt;
+}
+
+// The inverse of flipFromName.
+inline const char *flipName(Flip f)
+{
+  switch (f)
+  {
+  case Flip::X:
+    return "x";
+  case Flip::Y:
+    return "y";
+  case Flip::XY:
+    return "xy";
+  case Flip::None:
+    break;
+  }
+  return "none";
+}
+
+inline bool flipsX(Flip f)
+{
+  return f == Flip::X || f == Flip::XY;
+}
+inline bool flipsY(Flip f)
+{
+  return f == Flip::Y || f == Flip::XY;
+}
 
 // An axis-aligned map from one 2D space to another, Y down in both: q = p * scale + offset.
 // A flip is a negative scale.
@@ -60,6 +109,13 @@ struct Transform2D
                      (1.0f - offset.y) / scale.y, 1);
   }
 };
+
+// The flip as a map of 0-1 onto itself: a flipped axis runs from 1 to 0.
+inline Transform2D flipMap(Flip f)
+{
+  return {glm::vec2(flipsX(f) ? -1.0f : 1.0f, flipsY(f) ? -1.0f : 1.0f),
+          glm::vec2(flipsX(f) ? 1.0f : 0.0f, flipsY(f) ? 1.0f : 0.0f)};
+}
 
 // How a picture sits in an area. Fit shows the whole picture inside its area (bars); Fill covers
 // the area and crops.
@@ -123,12 +179,9 @@ inline std::optional<Transform2D> screenToWindow(glm::vec4 region, glm::ivec2 sc
   // Screen 0-1 -> region-local 0-1.
   const Transform2D local{glm::vec2(screen) / pz,
                           -glm::vec2(float(p.x), float(screen.y - p.y - p.w)) / pz};
-  // The flip inside the region.
-  const Transform2D turn{glm::vec2(flipsX(flip) ? -1.0f : 1.0f, flipsY(flip) ? -1.0f : 1.0f),
-                         glm::vec2(flipsX(flip) ? 1.0f : 0.0f, flipsY(flip) ? 1.0f : 0.0f)};
   // Region-local 0-1 -> the window.
   const Transform2D place{glm::vec2(r.z, r.w), glm::vec2(r.x, r.y)};
-  return local.then(turn).then(place);
+  return local.then(flipMap(flip)).then(place);
 }
 
 // The part of the source that `area` (x, y, w, h in screen 0-1) shows, in source 0-1, clamped:

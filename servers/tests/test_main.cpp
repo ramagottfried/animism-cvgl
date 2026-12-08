@@ -2347,6 +2347,15 @@ static bool test_screen_fit()
     check(flipsX(Flip::X) && flipsX(Flip::XY) && !flipsX(Flip::Y) && !flipsX(Flip::None) &&
               flipsY(Flip::Y) && flipsY(Flip::XY) && !flipsY(Flip::X) && !flipsY(Flip::None),
           "flipsX / flipsY");
+    const glm::vec2 p(0.25f, 0.75f);
+    auto at = [&](Flip f, glm::vec2 want)
+    {
+      const glm::vec2 q = flipMap(f).apply(p);
+      return close(q.x, want.x) && close(q.y, want.y);
+    };
+    check(at(Flip::None, {0.25f, 0.75f}) && at(Flip::X, {0.75f, 0.75f}) &&
+              at(Flip::Y, {0.25f, 0.25f}) && at(Flip::XY, {0.75f, 0.25f}),
+          "flipMap: a flipped axis of 0-1 runs from 1 to 0");
   }
 
   // Regions: a view's part of the screen.

@@ -376,6 +376,14 @@ the two aspects match, so the analysis one may be redundant. Not checked.
 Spelling sweep, open: "analysed" also appears in comments across src/, include/,
 `lua-lib/cvgl_annotations.lua` and docs; colour/behaviour/normalis- in several files.
 
+**`Flip` moved in (agreed in chat 2026-12-08).** A flip is a transform (a negative scale), so
+`include/Flip.hpp` folds into `Transform2D.hpp` and is deleted; `AppConfig.hpp` and
+`cvglCameraBase.hpp` include `Transform2D.hpp`. New `flipMap(Flip)`: the flip as a map of 0-1 onto
+itself, replacing `screenToWindow`'s inline `turn`. The camera's `cv::flip` and the view blit stay
+on `flipsX`/`flipsY` (neither takes a map). Turned down: keeping `Flip.hpp` separate for include
+weight (both includers already pull in json/OpenCV); the name `Transform2D::turn(flip)`.
+`docs/output-plan.md` S5 still names `Flip.hpp`, as written.
+
 ### The analysis hand-off, merged (agreed)
 
 cvglCV does all the queueing; the processor only provides `analysisInput()` and `analyzeContours()`.
