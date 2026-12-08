@@ -639,21 +639,9 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
     // 1. Capture timestamp (AnalysisData::frame_time).
     auto frame_timestamp = std::chrono::system_clock::now();
 
-    // 2. Apply any pending CV settings from cue init before preprocessing
-    // This ensures new cue's CV params take effect for this frame's analysis
-    // Held back until m_params is built: the settings wait rather than being lost.
-    if (m_show_runner && m_paramsReady.load(std::memory_order_acquire))
-    {
-      // Read BEFORE consuming: every init up to this number has its settings pending already,
-      // so the baseline is never labelled with a cue whose settings are not yet applied.
-      const std::uint64_t generation = m_show_runner->cueInitGeneration();
-      if (m_show_runner->hasPendingCVSettings())
-      {
-        MapOSC cvSettings = m_show_runner->consumePendingCVSettings();
-        setMainParams(cvSettings);
-      }
-      m_appliedInitGeneration.store(generation, std::memory_order_release);
-    }
+    // 2. Apply any pending CV settings from cue init before preprocessing, so a new cue's CV
+    // params take effect for this frame's analysis.
+    applyCVSettings();
 
     // 3. Preprocess and Analyze (the frame gate lives in cvglCV)
     if (m_cv.processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
@@ -667,6 +655,23 @@ void cvgl_lua_MainProcess::processFrame(cv::UMat &frame, int camera_id)
       if (drop_count++ % 30 == 0)
         std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
     }
+  }
+}
+
+void cvgl_lua_MainProcess::applyCVSettings()
+{
+  // Held back until m_params is built: the settings wait rather than being lost.
+  if (m_show_runner && m_paramsReady.load(std::memory_order_acquire))
+  {
+    // Read BEFORE getting: every init up to this number has its settings pending already,
+    // so the baseline is never labelled with a cue whose settings are not yet applied.
+    const std::uint64_t generation = m_show_runner->cueInitGeneration();
+    if (m_show_runner->hasPendingCVSettings())
+    {
+      MapOSC cvSettings = m_show_runner->getPendingCVSettings();
+      setMainParams(cvSettings);
+    }
+    m_appliedInitGeneration.store(generation, std::memory_order_release);
   }
 }
 

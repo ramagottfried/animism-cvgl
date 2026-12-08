@@ -173,9 +173,9 @@ CueRunner::~CueRunner()
     m_fileWatcher->removeWatch(m_cueWatchId);
   }
   // Use exchange to atomically get the value and reset the member to LUA_NOREF.
-  unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
-  unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
-  unref(m_cueCloseFunctionRef.exchange(LUA_NOREF));
+  unref(m_cueInitFnRef.exchange(LUA_NOREF));
+  unref(m_cueUpdateFnRef.exchange(LUA_NOREF));
+  unref(m_cueCloseFnRef.exchange(LUA_NOREF));
 }
 
 void CueRunner::loadMidiMap(const std::string &device, const std::string &luaFilePath)
@@ -679,7 +679,7 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
   m_cueStartTime = sys_clock_t::now();
 
   // Call close on the current cue before switching (if it exists)
-  int closeRef = m_cueCloseFunctionRef.load();
+  int closeRef = m_cueCloseFnRef.load();
   if (callClose && closeRef != LUA_NOREF)
   {
     timepoint_t now = m_cueStartTime; // Use the captured time
@@ -696,9 +696,9 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
 
   // Atomically swap the current refs with LUA_NOREF and get the old values
   // to unref them.
-  unref(m_cueInitFunctionRef.exchange(LUA_NOREF));
-  unref(m_cueUpdateFunctionRef.exchange(LUA_NOREF));
-  unref(m_cueCloseFunctionRef.exchange(LUA_NOREF));
+  unref(m_cueInitFnRef.exchange(LUA_NOREF));
+  unref(m_cueUpdateFnRef.exchange(LUA_NOREF));
+  unref(m_cueCloseFnRef.exchange(LUA_NOREF));
 
   m_luaWrapper->getRef(m_cueManagerRef); // Push CueManager table
   m_luaWrapper->getField("load_cue");    // Get the load_cue method
@@ -719,7 +719,7 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
   const bool loaded = m_luaWrapper->isTable();
   if (loaded)
   {
-    auto takeFunction = [this](const char *name, std::atomic<int> &ref)
+    auto refCueFn = [this](const char *name, std::atomic<int> &ref)
     {
       m_luaWrapper->getField(name);
       if (m_luaWrapper->isFunction())
@@ -727,9 +727,9 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
       else
         m_luaWrapper->pop(1);
     };
-    takeFunction("update", m_cueUpdateFunctionRef);
-    takeFunction("init", m_cueInitFunctionRef);
-    takeFunction("close", m_cueCloseFunctionRef);
+    refCueFn("update", m_cueUpdateFnRef);
+    refCueFn("init", m_cueInitFnRef);
+    refCueFn("close", m_cueCloseFnRef);
   }
 
   m_luaWrapper->pop(1);
@@ -822,7 +822,7 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
   // 1b. SC booted: its /sc/reset cleared the voice group, so the running cue's
   // voices are gone. Re-enter the cue (init again, cueTime from 0) once the
   // server can take spawns, so the cue sounds without leaving and coming back.
-  if (m_scManager && m_scManager->takeCueReloadAfterReset())
+  if (m_scManager && m_scManager->getCueReload())
   {
     std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
               << " (its voices were cleared)" << std::endl;
@@ -849,11 +849,11 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
   // 3. Cue init (runs once after cue change)
   if (m_isNewCue.exchange(false))
   {
-    callCueInit(m_cueInitFunctionRef.load(), output, m_stateCache, pieceTime.count());
+    callCueInit(m_cueInitFnRef.load(), output, m_stateCache, pieceTime.count());
   }
 
   // 4. Cue update
-  callCueUpdate(m_cueUpdateFunctionRef.load(), event, data, output, m_stateCache, cueTime.count(),
+  callCueUpdate(m_cueUpdateFnRef.load(), event, data, output, m_stateCache, cueTime.count(),
                 pieceTime.count(), source);
 }
 
@@ -1010,7 +1010,7 @@ std::uint64_t CueRunner::cueInitGeneration()
   return m_initGeneration;
 }
 
-MapOSC CueRunner::consumePendingCVSettings()
+MapOSC CueRunner::getPendingCVSettings()
 {
   std::lock_guard<std::mutex> lock(m_pendingCVLock);
   MapOSC result = std::move(m_pendingCVSettings);

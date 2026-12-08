@@ -6,6 +6,20 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 — Methods cleared when read are `get…`; `Fn` refs
+
+- **Renames (C++ only; no behaviour change, nothing Lua-facing):**
+  - `PlotStore::takeNewGroup` -> `getNewGroup`
+  - `SuperColliderManager::takeCueReloadAfterReset` -> `getCueReload`
+  - `CueRunner::consumePendingCVSettings` -> `getPendingCVSettings` (`hasPendingCVSettings` stays)
+  - `CueRunner::m_cueUpdateFunctionRef` / `m_cueInitFunctionRef` / `m_cueCloseFunctionRef` ->
+    `m_cueUpdateFnRef` / `m_cueInitFnRef` / `m_cueCloseFnRef`
+  - `lua_core`: `applyCVSettings` split out of `processFrame` (applies a cue init's pending CV
+    settings before the frame is analyzed)
+- Each `get…` hands over what is waiting once; a second call gets nothing, which its header
+  comment says. The names and the ones turned down: `docs/naming-and-flow-plan.md`, "Cleared when
+  read".
+
 ## 2026-12-07 — Frame path: one analysis task per frame; plainer names
 
 - **Passthrough:** with `/cv/use/preprocess "none"`, the cue's "frame" tick now runs on an

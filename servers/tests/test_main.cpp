@@ -359,7 +359,7 @@ bool test_lua_show_runner()
   // --- Robust Verification ---
   // The 'init' function runs during the first tick, which happened during processOSC.
   // The output from 'init' is stored in pendingCVSettings.
-  MapOSC pendingSettings = showRunner.consumePendingCVSettings();
+  MapOSC pendingSettings = showRunner.getPendingCVSettings();
   const std::string resonance_addr = "/filter/resonance";
 
   if (!pendingSettings.addressExists(resonance_addr))
@@ -871,21 +871,21 @@ bool test_supercollider_reset_reload()
   };
 
   SuperColliderManager mgr;
-  if (mgr.takeCueReloadAfterReset())
+  if (mgr.getCueReload())
     fail("no /sc/reset yet: nothing to re-enter");
 
   MapOSC reset;
   reset.addMessage("/sc/reset", 57110, 1500);
   mgr.processInputBundle(reset);
-  if (mgr.takeCueReloadAfterReset())
+  if (mgr.getCueReload())
     fail("re-entered before the envelope pool was mapped");
 
   MapOSC pool;
   pool.addMessage("/envBufMap", 0, 3000);
   mgr.processInputBundle(pool);
-  if (!mgr.takeCueReloadAfterReset())
+  if (!mgr.getCueReload())
     fail("pool mapped after a reset: the cue should be re-entered");
-  if (mgr.takeCueReloadAfterReset())
+  if (mgr.getCueReload())
     fail("one reset must re-enter the cue once, not every tick");
 
   // App started second: the first cue init waits for the /getBuffers answer.
@@ -5182,15 +5182,15 @@ static bool test_plot_store()
   {
     PlotStore ng;
     ng.push("/g", K::Scalar, 0, 1.0f, 1.0);
-    check(ng.takeNewGroup(), "takeNewGroup after first push");
-    check(!ng.takeNewGroup(), "takeNewGroup cleared once taken");
+    check(ng.getNewGroup(), "getNewGroup after first push");
+    check(!ng.getNewGroup(), "getNewGroup cleared once read");
     ng.push("/g", K::Scalar, 1, 1.0f, 1.0);
-    check(!ng.takeNewGroup(), "takeNewGroup false for a second series of the group");
+    check(!ng.getNewGroup(), "getNewGroup false for a second series of the group");
     ng.clear();
     ng.push("/g", K::Scalar, 0, 1.0f, 1.0);
-    check(!ng.takeNewGroup(), "takeNewGroup false after clear + same group");
+    check(!ng.getNewGroup(), "getNewGroup false after clear + same group");
     ng.push("/h", K::Scalar, 0, 1.0f, 1.0);
-    check(ng.takeNewGroup(), "takeNewGroup true for a new group");
+    check(ng.getNewGroup(), "getNewGroup true for a new group");
   }
 
   check(st.now() >= 0.0 && st.now() <= st.now(), "now monotonic");

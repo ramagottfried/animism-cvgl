@@ -404,7 +404,7 @@ void SuperColliderManager::tick()
   sendQueryTreeIfWanted();
 }
 
-bool SuperColliderManager::takeCueReloadAfterReset()
+bool SuperColliderManager::getCueReload()
 {
   int64_t pending = m_resetPendingNs.load();
   if (pending == 0)
@@ -947,7 +947,7 @@ void SuperColliderManager::onServerReset(const OSCAtomVector &args)
   }
   reset();
   // The clear just freed every voice the running cue made; the runner
-  // re-enters the cue once the pools are back (takeCueReloadAfterReset).
+  // re-enters the cue once the pools are back (getCueReload).
   m_resetPendingNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
                              std::chrono::steady_clock::now().time_since_epoch())
                              .count());

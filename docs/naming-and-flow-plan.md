@@ -3,8 +3,8 @@
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
 Open: Q4 (scope); Q5 (when contours update) deferred. See Open questions.
 
-**Agreed 2026-12-08, not built: Q2** (the methods cleared when read, the cue's function refs, the
-`applyCVSettings()` step). See "Cleared when read".
+**Built 2026-12-08: Q2** (the methods cleared when read, the cue's function refs, the
+`applyCVSettings()` step), as agreed. See "Cleared when read".
 
 **Built 2026-12-07: everything marked agreed** (the frame path, counters, the analysis frame and
 camera, the cleanup list). Agreed after the build: `frameToGL()` returns

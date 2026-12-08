@@ -921,7 +921,7 @@ void cvglGUI::drawOscLog()
 void cvglGUI::update(MapOSC& bundle, bool fresh)
 {
     // A plot name seen for the first time (Lua's plot()) opens the Analysis window
-    if (m_plot_store.takeNewGroup()) m_show_analysis = true;
+    if (m_plot_store.getNewGroup()) m_show_analysis = true;
 
     if (!m_initialized) return;
 

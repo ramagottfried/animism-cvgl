@@ -505,9 +505,9 @@ public:
    * /sc/reset arrived (the boot script cleared the voice group, so every voice
    * the cue made is gone) AND the server is ready to spawn into again -- the
    * envelope buffer pool is mapped, or 2 s have passed (a project with no pool).
-   * Consumes the pending state. Called from CueRunner::driveCueTick.
+   * Clears the pending state, so a second call returns false. Called from CueRunner::driveCueTick.
    */
-  bool takeCueReloadAfterReset();
+  bool getCueReload();
 
   /**
    * Whether the first cue's init may run. At app start the server's state (env

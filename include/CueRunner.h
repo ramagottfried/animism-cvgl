@@ -90,10 +90,10 @@ public:
 
   // Check if there are pending CV settings from cue init
   bool hasPendingCVSettings();
-  // Consume and return pending CV settings (thread-safe)
-  MapOSC consumePendingCVSettings();
+  // Return the pending CV settings and clear them (thread-safe)
+  MapOSC getPendingCVSettings();
   // Counts cue inits (one per cue load, whether or not the cue has an init). Read it BEFORE
-  // consuming pending settings: every init up to that number has its settings already pending.
+  // getting pending settings: every init up to that number has its settings already pending.
   std::uint64_t cueInitGeneration();
 
   using sys_clock_t = std::chrono::system_clock;
@@ -188,9 +188,9 @@ private:
   std::unique_ptr<LuaWrapper> m_luaWrapper;
 
   int m_cueManagerRef = LUA_NOREF;
-  std::atomic<int> m_cueInitFunctionRef = LUA_NOREF;
-  std::atomic<int> m_cueUpdateFunctionRef = LUA_NOREF;
-  std::atomic<int> m_cueCloseFunctionRef = LUA_NOREF;
+  std::atomic<int> m_cueInitFnRef = LUA_NOREF;
+  std::atomic<int> m_cueUpdateFnRef = LUA_NOREF;
+  std::atomic<int> m_cueCloseFnRef = LUA_NOREF;
   std::atomic<int> m_currentCueNumber = 0;
   std::atomic<bool> m_isNewCue = false;
   timepoint_t m_pieceStartTime;

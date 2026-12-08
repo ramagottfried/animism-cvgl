@@ -104,6 +104,7 @@ private:
 
   void processFrame(cv::UMat &frame, int camera_id);
   void cacheCameraFrame(const cv::UMat &frame, int camera_id);
+  void applyCVSettings();
 
   // receive data from the analysis threads, wired through cvglCV callbacks in init()
   void processMapping(AnalysisData data);

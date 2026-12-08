@@ -76,7 +76,7 @@ bool wantsTextInput(GLFWwindow*) const;
 ```
 
 `m_show_plots` is deleted: the Plots window is now part of the Analysis window. Its two setters
-(the Plot button, `takeNewGroup()`) set `m_show_analysis` instead.
+(the Plot button, `getNewGroup()`) set `m_show_analysis` instead.
 
 ### Creating the window (in `init`)
 

@@ -583,7 +583,7 @@ The `update` function is called multiple times per "tick" from different context
 post-mapping value in the GUI's Analysis window (its Plots) from any tick source. It writes to `PlotStore::global()`, a
 process-wide store (mutex-guarded rings): the GUI is destroyed before the cue runner's timer thread is
 joined, so a store owned by the GUI would be written after its destruction. A first-seen name opens the
-window (`PlotStore::takeNewGroup`, read in `drawInspector`); under `lua_cli` nothing reads it.
+window (`PlotStore::getNewGroup`, read in `drawInspector`); under `lua_cli` nothing reads it.
 
 **Mouse position is polled, not pushed.** Continuous cursor movement does *not* call `update` — the
 GLFW cursor callback only stores the position (two atomics, no Lua call), and cues read it via the
@@ -641,7 +641,7 @@ terminal quits by the same path — see §2a — but is a signal, not a key even
 `<project>/logs/cvgl-settings-<start time>.txt` (also autosaved every 2 s when it changed, and
 written first thing in `stop()`). A trailing `-- was X` marks a value that differs from the
 baseline, taken on the main thread once the current cue's `init` settings have been applied
-(`CueRunner::cueInitGeneration`, read by `processFrame` before it consumes the pending settings).
+(`CueRunner::cueInitGeneration`, read by `processFrame` before it gets the pending settings).
 `servers/lua_core/SettingsDump.{hpp,cpp}`; `docs/settings-dump-plan.md`.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
@@ -784,7 +784,7 @@ half of that handshake is `/sc/reset`, which `~bootServer` sends **last**, after
 and after creating the voice group; the app answers by clearing that group and re-registering for
 `/notify`. That clear frees every voice the running cue made, so the runner then **re-enters the cue**
 (`init` again, `cueTime` from 0, `close` skipped since its voices are already gone) once the envelope
-pool is mapped again, or after 2 s for a project with none (`SuperColliderManager::takeCueReloadAfterReset`,
+pool is mapped again, or after 2 s for a project with none (`SuperColliderManager::getCueReload`,
 polled in `driveCueTick`). Without it an SC reboot under a running cue left it silent until the cue was
 left and re-entered. Sent earlier — as it used to be — the app would resync against a server that was about to
 be wiped. The opposite start order has no reset to wait for, so the runner holds the

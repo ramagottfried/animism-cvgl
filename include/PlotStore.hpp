@@ -53,7 +53,7 @@ public:
   void clear();
   // True once after a push created a series whose group had never been pushed before (clear,
   // prune and removeGroup do not forget a group). Clears the flag.
-  bool takeNewGroup();
+  bool getNewGroup();
   double now() const; // seconds since construction, steady_clock
 
 private:

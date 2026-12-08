@@ -92,7 +92,7 @@ void PlotStore::clear()
   m_series.clear();
 }
 
-bool PlotStore::takeNewGroup()
+bool PlotStore::getNewGroup()
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   const bool b = m_new_group;
