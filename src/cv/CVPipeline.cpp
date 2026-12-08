@@ -5,8 +5,8 @@
 
 // #include "opencv2/video/tracking.hpp" // Now in ProcessorDenseFlow
 
-#include "CVPipeline.hpp"
-#include "ParameterHelpers.hpp"
+#include "cv/CVPipeline.hpp"
+#include "params/ParameterHelpers.hpp"
 #include <chrono>
 #include <cstdio>
 #include <opencv2/imgproc.hpp>

@@ -1,4 +1,4 @@
-#include "Recorder.hpp"
+#include "gl/Recorder.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -18,7 +18,7 @@
 extern char **environ;
 #endif
 
-#include "Recording.hpp"
+#include "gl/Recording.hpp"
 
 namespace
 {

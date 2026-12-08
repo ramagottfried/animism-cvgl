@@ -1,4 +1,4 @@
-#include "Views.hpp"
+#include "gl/Views.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -9,7 +9,7 @@
 #include <mutex>
 #include <sstream>
 
-#include "Transform2D.hpp"
+#include "gl/Transform2D.hpp"
 
 #if defined(__APPLE__)
 #define GLFW_EXPOSE_NATIVE_COCOA

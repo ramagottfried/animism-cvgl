@@ -493,7 +493,7 @@ FragColor = layer + prev * (1 - layer.a)       // unchanged
 - `include/cvglFramebuffer.hpp`: `cvglFlowTargets` (two `GL_R8` textures, `GL_LINEAR`, clamp to
   edge, each with its capture time and valid flag; one `GL_RG16F` `cvglFramebuffer`);
   `cvglFramebuffer`'s format comment widened to the RG format.
-- `include/StandardShaderSpecs.hpp`: `FlowShaderSpec` (registered in `defineShaderSpecs`);
+- `src/gl/StandardShaderSpecs.hpp`: `FlowShaderSpec` (registered in `defineShaderSpecs`);
   `FeedbackShaderSpec` gains `amt` and the per-frame `step`, `screen_to_cam`, `vel_to_screen`,
   field unit.
 - `src/gl/cvglScene.{hpp,cpp}`: flow state, `newCameraFrame`, the flow pass in `render`,
@@ -773,7 +773,7 @@ attributes, like `amt`.
 - `src/shaders/lumakey.fs` and `src/shaders/motion.fs` new. `feedback.fs`: key and erase out;
   `feed_in` -> `pregain`, `keep` -> `fb`; `pregain_mask`, `fb_mask`, `pregain_invert`, `fb_invert`,
   `fb_mask_exp` in. Re-run `cmake -B build`.
-- `include/StandardShaderSpecs.hpp`: `LumakeyShaderSpec` and `MotionShaderSpec` (registered in
+- `src/gl/StandardShaderSpecs.hpp`: `LumakeyShaderSpec` and `MotionShaderSpec` (registered in
   `defineShaderSpecs`, attributes scene-owned like `FlowShaderSpec`'s, bound under `lumakey/` and
   `motion/`). `FeedbackShaderSpec`: `key_*` removed; `in` -> `pregain` and `scalar` -> `fb`
   (attributes, parameter names and descriptions, `computeK`'s argument); `pregain/invert` and
@@ -1001,7 +1001,7 @@ out = (v, max(a.g, b.g))
 ### Code touched
 
 - `src/shaders/mask_combine.fs`, new. Re-run `cmake -B build`.
-- `include/StandardShaderSpecs.hpp`: `MaskCombineShaderSpec`, registered in `defineShaderSpecs`.
+- `src/gl/StandardShaderSpecs.hpp`: `MaskCombineShaderSpec`, registered in `defineShaderSpecs`.
   Attributes `a_invert` and `b_invert` (bool), `op` (int: 0 multiply, 1 min, 2 max). Parameters
   `a/invert`, `b/invert`, `op`. Uniforms `a_tex` (unit 0), `b_tex` (unit 1), `a_invert`,
   `b_invert`, `op`.
@@ -1463,7 +1463,7 @@ Nothing else crosses to GL: no flow (item 7), no CV tex in the loop's mask table
 
 ### Texes (CV side)
 
-New `include/cv/CvTexSet.hpp`:
+New `src/cv/CvTexSet.hpp`:
 
 ```cpp
 using CvTexMap = std::map<std::string, cv::UMat>; // tex name (no "cv_") -> image
@@ -1474,7 +1474,7 @@ struct CvTexSet
 };
 ```
 
-`ICVProcessor` (`include/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`):
+`ICVProcessor` (`src/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`):
 
 - `virtual std::vector<std::string> texNames() const { return {"display"}; }`: the texes it may
   publish besides `mask`. All eight processors publish `display`, so none overrides it in C1.
@@ -1640,12 +1640,12 @@ nothing runs on the pool); sets read with `displayTextures()` after `swapFrameBu
 
 ### Code touched
 
-- New: `include/cv/CvTexSet.hpp`, `src/shaders/cvimage.fs`. Deleted: `src/shaders/mask_overlay.fs`.
-- `include/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`; the eight
+- New: `src/cv/CvTexSet.hpp`, `src/shaders/cvimage.fs`. Deleted: `src/shaders/mask_overlay.fs`.
+- `src/cv/processors/ICVProcessor.hpp`, `src/cv/processors/ICVProcessor.cpp`; the eight
   `src/cv/processors/Processor*.cpp` (DenseFlow's first-frame path too).
 - `include/cvglCV.hpp`, `src/cv/cvglCV.cpp`.
-- `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`, `include/StandardShaderSpecs.hpp`,
-  `include/Drawable.hpp` (comment).
+- `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`, `src/gl/StandardShaderSpecs.hpp`,
+  `src/gl/Drawable.hpp` (comment).
 - `servers/lua_core/cvgl_lua_MainProcess.cpp` / `.hpp`.
 - `servers/tests/test_main.cpp`, `servers/tests/fixtures/cue_1.lua`,
   `servers/tests/lua/test_cues_basic.lua`; the seven cue files above.
@@ -1769,7 +1769,7 @@ else:
 ### Code touched
 
 - `src/shaders/cvmask.fs`, new. Re-run `cmake -B build`.
-- `include/StandardShaderSpecs.hpp`: `CvMaskShaderSpec`, tag `cvmask`, registered in
+- `src/gl/StandardShaderSpecs.hpp`: `CvMaskShaderSpec`, tag `cvmask`, registered in
   `defineShaderSpecs`. Attributes `screen_to_cam` (mat3) and `channels` (int), both written by the
   scene; **no parameters** (`bindParameters` returns none). Uniforms `tex` (unit 0),
   `screen_to_cam`, `channels`. `cvmask` is a shader name only, never a mask name.
@@ -2187,7 +2187,7 @@ parameters on any thread, under `m_names_lock` (was `m_mask_names_lock`); copied
 
 - `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`: names, lookup, phases, per-pass resolution,
   camera slots, the parameters, the renames.
-- `include/StandardShaderSpecs.hpp`: `FillShaderSpec` replaces `CvImageShaderSpec`.
+- `src/gl/StandardShaderSpecs.hpp`: `FillShaderSpec` replaces `CvImageShaderSpec`.
 - `src/shaders/fill.fs` (new), `src/shaders/cvimage.fs` (deleted).
 - `include/cvglFramebuffer.hpp`: `input()`.
 - `servers/lua_core/cvgl_lua_MainProcess.{hpp,cpp}`: kept frames, `draw()`, `setCameraCount`.
@@ -2980,13 +2980,13 @@ feedback"`, `/contour/to shapes`, `/lumakey/in shapes`); resizing the window wit
 
 - `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`: `/chain`, the plan, targets, the loop stage,
   routing, `render`, the parameters, `getTexture`.
-- `include/Drawable.hpp`: `feedback` deleted.
+- `src/gl/Drawable.hpp`: `feedback` deleted.
 - `include/cvglFramebuffer.hpp`: `cvglFeedbackTargets` deleted. `include/cvglContext.hpp`:
   `framebufferSize()`; `feedbackTargets()` deleted.
-- `include/StandardShaderSpecs.hpp`: `CompositeShaderSpec` deleted; `FillShaderSpec` and
+- `src/gl/StandardShaderSpecs.hpp`: `CompositeShaderSpec` deleted; `FillShaderSpec` and
   `LumakeyShaderSpec` as above.
 - `src/shaders/composite.fs` deleted (re-run `cmake -B build`); `fill.fs`, `lumakey.fs`.
-- `include/IControllable.hpp`, `include/ParameterHelpers.hpp`, `src/ui/cvglGUI.cpp`: choices as a
+- `src/params/IControllable.hpp`, `src/params/ParameterHelpers.hpp`, `src/ui/cvglGUI.cpp`: choices as a
   function.
 - `servers/lua_core/cvgl_lua_MainProcess.cpp`: `render(..., context.framebufferSize(), dt)`.
 - `servers/tests/test_main.cpp`, `proj/sc-dev/feedback-test.lua`.
@@ -3283,7 +3283,7 @@ The three names are set under `m_names_lock` and copied by `names()`, like the o
 
 ### Code touched
 
-- `include/StandardShaderSpecs.hpp`: `MixShaderSpec`.
+- `src/gl/StandardShaderSpecs.hpp`: `MixShaderSpec`.
 - `src/shaders/mix.fs`, new (re-run `cmake -B build`). The regenerated `include/EmbeddedShaders.h`
   is committed with it.
 - `include/cvglScene.hpp` and `src/gl/cvglScene.cpp`:
@@ -3957,15 +3957,15 @@ compile, every program swap, and `m_ops`' targets are on the GL thread.
 
 ### Code touched
 
-- `include/ShaderSpec.hpp`, `include/StandardShaderSpecs.hpp`: `vertexFile`/`fragmentFile`.
-- `include/IsfOperation.hpp`, `src/gl/IsfOperation.cpp` (new, no GL): `parseIsf(text) ->
+- `src/gl/ShaderSpec.hpp`, `src/gl/StandardShaderSpecs.hpp`: `vertexFile`/`fragmentFile`.
+- `src/gl/IsfOperation.hpp`, `src/gl/IsfOperation.cpp` (new, no GL): `parseIsf(text) ->
   IsfDesc or a refusal message`, and `assembleSource(desc, fileText, prelude, lineDirective) ->
   string`. Testable without a window.
 - `include/cvglScene.hpp`, `src/gl/cvglScene.cpp`: `init(paths)`, file resolution,
   `loadOperations`, `UserOperation`, `EntryKind::User`, `runUserPass`, `m_frame_index`, the plan,
   names and choices changes, `builtInParameters`, reload (`shaderFileChanged`, `watchShaders`, the
   per-render handling).
-- `servers/lua_core/ConfigLoader.cpp`, `include/AppConfig.hpp`,
+- `servers/lua_core/ConfigLoader.cpp`, `src/utils/AppConfig.hpp`,
   `servers/lua_core/cvgl_lua_MainProcess.{hpp,cpp}`.
 - `CMakeLists.txt`; `servers/tests/test_main.cpp`; `servers/tests/fixtures/shaders/` (new).
 - `shader-lib/` (moved and new files); the eight configs.

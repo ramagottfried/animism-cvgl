@@ -2,7 +2,7 @@
 // Created by Gottfried Rama on 23.11.2025.
 //
 
-#include "Mesh.hpp"
+#include "gl/Mesh.hpp"
 
 
 // The base class constructor/destructor just manage the OpenGL handles.

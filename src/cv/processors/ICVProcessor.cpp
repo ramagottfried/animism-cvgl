@@ -4,9 +4,9 @@
 #include <iostream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/geometry.hpp>
-#include "ConvexHull.hpp"
-#include "ThreadPool.hpp"
-#include "HelperFunctions.hpp"
+#include "cv/ConvexHull.hpp"
+#include "utils/ThreadPool.hpp"
+#include "utils/HelperFunctions.hpp"
 
 using namespace cv;
 using namespace std;

@@ -49,14 +49,14 @@ Scope: `servers/lua_core/`, the path one camera frame takes to the cue, and (Q4,
 
 | now | where | what it does | candidates | notes |
 |---|---|---|---|---|
-| `SwapBuffer::takeLatest()` | `include/SwapBuffer.hpp` | moves the newest published value to `front()`; false if nothing new | **agreed: `update()`**; `front()` stays | `front()` is the double-buffer term (front = read, back = written), so it stays with `update()`. Rejected: `swapFrame()` (beside `cvglCV::swapFrameBuffers()`), `next()`, `latest()` |
+| `SwapBuffer::takeLatest()` | `src/utils/SwapBuffer.hpp` | moves the newest published value to `front()`; false if nothing new | **agreed: `update()`**; `front()` stays | `front()` is the double-buffer term (front = read, back = written), so it stays with `update()`. Rejected: `swapFrame()` (beside `cvglCV::swapFrameBuffers()`), `next()`, `latest()` |
 | `takeNewFrame()` | `cvgl_lua_MainProcess` | swaps frame buffers, receives results + inspector bundle, rebuilds scene geometry | hand-over: **agreed `frameToGL()`** (pairs with `geometryToGL()`; rejected: `frameAnalysisThreadsToGL()` -- `Thread` is mechanism, `receiveFrame()`, `updateFrame()`, `getNextFrame()`); geometry step: **agreed `updateContours(bool new_results)`** | **agreed: option B** -- a hand-over step on a new frame, a geometry step every draw (see Option B below) |
 | `ICVProcessor::takeAnalysisJob()` + `AnalysisJob` | all 8 processors | returns the threshold image and the measure function; moves buffers out | **agreed: `analysisInput()` / `AnalysisInput { threshold, stats }`** | `stats` stays: the per-contour pixel statistics, same family as `measureStats()` / `colorStats()`. Rejected: `analysisToWorkerThread()` (the processor returns, the base class queues), `forAnalysis()`, `handOverForAnalysis()`, field `measure` |
 
 ### Cleared when read (agreed)
 
 Each hands over what is waiting, once: a second call gets nothing. `get` does not say that, so
-each header comment does; comments that say "consume" (`CueRunner.h`, `SuperColliderManager.hpp`,
+each header comment does; comments that say "consume" (`CueRunner.hpp`, `SuperColliderManager.hpp`,
 the `processFrame` block) say "get" / "clear" instead.
 
 | now | where | agreed | notes |
@@ -291,7 +291,7 @@ into an area of the screen and stores the result five ways (`transform`, `screen
 stage; `cursorToScreen` is that stage's inverse rebuilt by hand; `cameraToWindow` chains the two
 stages through five convention matrices (`P A Sm R F`).
 
-The type, in `include/Transform2D.hpp` (agreed; replaces `ScreenFit.hpp`):
+The type, in `src/gl/Transform2D.hpp` (agreed; replaces `ScreenFit.hpp`):
 
 ```cpp
 // An axis-aligned map from one 2D space to another, Y down in both: q = p * scale + offset.
@@ -367,14 +367,14 @@ the old functions and the check. `test_screen_fit` is rewritten against the new 
 current expected values.
 
 Docs: ARCHITECTURE.md (Placements (S2), the renderer's `draw` and `transform_matrix`, the
-`cvglRenderer::draw(...)` flow line), CHANGELOG, the `Utility_FFI.h` comment. Other plan docs that
+`cvglRenderer::draw(...)` flow line), CHANGELOG, the `Utility_FFI.hpp` comment. Other plan docs that
 mention `Placement` stay as written.
 
 Noticed, not proposed: `m_analysis_to_screen` is built from the analysis frame's size,
 `m_camera_to_screen[analysis camera]` from that camera's slot size. In 0-1 they are equal whenever
 the two aspects match, so the analysis one may be redundant. Not checked.
 
-Spelling sweep, open: "analysed" also appears in comments across src/, include/,
+Spelling sweep, open: "analysed" also appears in comments across src/,
 `lua-lib/cvgl_annotations.lua` and docs; colour/behaviour/normalis- in several files.
 
 **`Flip` moved in (agreed in chat 2026-12-08).** A flip is a transform (a negative scale), so
@@ -535,7 +535,52 @@ file-local helpers of the deleted functions, went with them; `Conversions.hpp` i
 `<opencv2/core.hpp>` itself (it had it through `cvglObject.hpp`). `src/gl/cvglFramebuffer.cpp` and
 `src/gl/cvglTexture.cpp`, include-only like the other two, deleted too (agreed in chat).
 
+### Headers beside their sources (B agreed 2026-12-08)
+
+**Agreed in chat: B.** Every libcvgl header leaves `include/` for the `src/` folder of its `.cpp`.
+`src/` is the one include root, and every include of a libcvgl header names its folder from there
+(`#include "gl/Scene.hpp"`), from the same folder too. Why: one folder per area holds both halves,
+which is easier to study; `include/` was flat (62 of its 64 headers at the top) while `src/` was
+already grouped. The usual reason for a separate `include/`, installing public headers for outside
+users, does not apply: libcvgl has no `install()`, and everything that uses it is in this repo.
+Jumping between a header and its source works either way; the gain is in reading a folder.
+
+**Also agreed in chat:** the ten `.h` headers become `.hpp` in the same pass, which rewrites the
+same include lines. Checked first: none is `extern "C"`, included from C or Objective-C, named in
+CMake, or vendored (`OSC_readwriter.h` is ours).
+
+Headers with no `.cpp` (agreed in chat):
+
+| Folder | Headers |
+|---|---|
+| `src/gl/` | Drawable, DrawCommand, Framebuffer, Screen, Texture, ShaderSpec, StandardShaderSpecs, Transform2D, Recording |
+| `src/cv/` | CvTexSet, NewestAnalysisGate |
+| `src/osc/` | OscRouting |
+| `src/utils/` | ThreadPool, SwapBuffer, AppConfig |
+| `src/params/` (new) | IControllable (`Parameter`, `IControllable`, `ParameterRegistry`), ParameterHelpers: Scene, CVPipeline, the processors, GUI and OSC dispatch all use them, so no one area owns them |
+| `servers/lua_core/` | BuildStamp: its `.cpp` is generated into lua_core and lua_cli, not libcvgl; included bare, like the app's own headers |
+| `extern/include/` | `nlohmann/json.hpp`, `mapbox/earcut.hpp`, `delaunator/delaunator.hpp`, a SYSTEM include root, included as `<nlohmann/json.hpp>` (upstream's spelling) |
+
+`extern/include/` rather than `extern/` itself (as first proposed): `extern/` also holds `efsw/` and
+`glad-files/`, whose folders would become include paths too.
+
+Docs (agreed in chat): ARCHITECTURE.md, CLAUDE.md and the plans in progress (this one,
+`compositing-framework-plan.md`) take the new paths. The CHANGELOG and landed plans keep `include/`
+as written, as they keep the old `cvgl` names.
+
+**Built 2026-12-08 (g).** As the table: 65 moves (the 64 in `include/` plus `OSC_readwriter`), 236
+include lines in 97 files, each file naming the same headers as before. All targets build, DeckLink
+included; `./tests/run_cvgl_tests.sh` passed. Prose that records a search over `include/` at the
+time it was made keeps the name.
+
 ## Decided against
+
+- Where headers live (2026-12-08). A: headers beside their `.cpp`, every `src/` folder on the include
+  path, bare includes kept (no include line changes, but header names become one namespace across
+  12 folders, where a second header of the same name hides the first, and an include no longer says
+  where its file is). C: keep `include/`, with `src/`'s folders mirrored in it (the public/private
+  split serves a library with outside users; libcvgl has none, so two trees for nothing). D: leave
+  it. For `IControllable`/`ParameterHelpers`: `src/ui/` beside GUI, or `src/utils/`.
 
 - The `cvgl` prefix (2026-12-08), B: every class into `namespace cvgl` (touches every file for a
   clash never seen). C: keep the prefix and add it to the unprefixed half (against two years'

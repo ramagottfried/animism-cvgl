@@ -1,5 +1,5 @@
 
-#include "DeckLinkCamera.hpp"
+#include "camera/DeckLinkCamera.hpp"
 #include <inttypes.h>
 #include <iostream>
 #include <thread>

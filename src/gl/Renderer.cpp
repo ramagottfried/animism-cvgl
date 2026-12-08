@@ -1,5 +1,5 @@
-#include "Renderer.hpp"
- #include "StandardShaderSpecs.hpp"
+#include "gl/Renderer.hpp"
+ #include "gl/StandardShaderSpecs.hpp"
 
  bool Renderer::init()
  {

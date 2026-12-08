@@ -1,10 +1,10 @@
 #include "CameraFactory.hpp"
-#include "CVCamera.hpp"
-#include "VideoPlayer.hpp"
+#include "camera/CVCamera.hpp"
+#include "camera/VideoPlayer.hpp"
 #include <iostream>
 
 #ifdef WITH_BLACKMAGIC
-#include "DeckLinkCamera.hpp"
+#include "camera/DeckLinkCamera.hpp"
 #endif
 
 

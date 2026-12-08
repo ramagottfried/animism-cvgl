@@ -1,7 +1,7 @@
 #pragma once
 
-#include "json.hpp"
-#include "CameraBase.hpp"
+#include <nlohmann/json.hpp>
+#include "camera/CameraBase.hpp"
 #include <vector>
 #include <memory>
 #include <unordered_map>

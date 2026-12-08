@@ -1,6 +1,6 @@
-#include "IsfOperation.hpp"
+#include "gl/IsfOperation.hpp"
 
-#include "json.hpp"
+#include <nlohmann/json.hpp>
 
 #include <cctype>
 #include <cmath>

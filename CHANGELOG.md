@@ -6,6 +6,20 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (g) — Headers beside their sources; `.h` -> `.hpp`
+
+- **Moved (C++ only):** `include/` is gone. Each libcvgl header sits in the `src/` folder of its
+  `.cpp`, and `src/` is the include root: `#include "gl/Scene.hpp"`, folder always named, also from
+  the same folder. Headers with no `.cpp` went to `src/gl/`, `src/cv/`, `src/osc/`, `src/utils/` and a
+  new `src/params/` (`IControllable.hpp`, `ParameterHelpers.hpp`); `BuildStamp.hpp` is the app's
+  (`servers/lua_core/`); the vendored `json.hpp`, `earcut.hpp` and `delaunator.hpp` are under
+  `extern/include/`, included as `<nlohmann/json.hpp>`, `<mapbox/earcut.hpp>`,
+  `<delaunator/delaunator.hpp>`. An `include/X` path in an older entry or a landed plan is now
+  `src/<folder>/X`. Table: `docs/naming-and-flow-plan.md`, "Headers beside their sources".
+- **Renamed:** the ten `.h` headers are `.hpp`: `CueRunner`, `KeyboardParser`, `LuaWrapper`,
+  `MidiManager`, `MidiParser`, `OSC_readwriter`, and the four `*_FFI`.
+- After pulling: `cmake -B build`, since the include root changed.
+
 ## 2026-12-08 (f) — C++ classes drop the `cvgl` prefix
 
 - **Renamed (C++ only; Lua, OSC and config unchanged):** classes and their files lose the `cvgl`

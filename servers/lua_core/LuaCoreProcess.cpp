@@ -4,20 +4,20 @@
 
 #include "ConfigLoader.hpp"
 #include "CueAppSetup.hpp"
-#include "json.hpp"
+#include <nlohmann/json.hpp>
 
 // Core CVGL includes
-#include "IControllable.hpp"
+#include "params/IControllable.hpp"
 #include "OscTypes.hpp"
-#include "ParameterHelpers.hpp"
-#include "Transform2D.hpp"
-#include "Utility_FFI.h"
-#include "Scene.hpp"
+#include "params/ParameterHelpers.hpp"
+#include "gl/Transform2D.hpp"
+#include "lua/ffi/Utility_FFI.hpp"
+#include "gl/Scene.hpp"
 
 // Camera provider headers
 #include "CameraFactory.hpp"
 
-#include "VideoPlayer.hpp"
+#include "camera/VideoPlayer.hpp"
 
 #include <algorithm>
 #include <csignal>

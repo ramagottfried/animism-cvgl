@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
-#include "ThreadPool.hpp"
+#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace cv::dnn;

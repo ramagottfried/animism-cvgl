@@ -1,6 +1,6 @@
 #pragma once
 
-#include "json.hpp"
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -10,7 +10,7 @@
 // Forward declarations
 class IControllable;
 
-#include "AppConfig.hpp"
+#include "utils/AppConfig.hpp"
 
 class ConfigLoader {
 public:

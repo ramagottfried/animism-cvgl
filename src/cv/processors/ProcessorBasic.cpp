@@ -1,5 +1,5 @@
 #include "cv/processors/ProcessorBasic.hpp"
-#include "ThreadPool.hpp"
+#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;

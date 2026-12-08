@@ -1,4 +1,4 @@
-#include "CVCamera.hpp"
+#include "camera/CVCamera.hpp"
 #include <iostream>
 
 using namespace std;

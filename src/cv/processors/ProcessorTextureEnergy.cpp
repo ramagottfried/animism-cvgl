@@ -1,6 +1,6 @@
 #include "cv/processors/ProcessorTextureEnergy.hpp"
-#include "ParameterHelpers.hpp"
-#include "ThreadPool.hpp"
+#include "params/ParameterHelpers.hpp"
+#include "utils/ThreadPool.hpp"
 #include <iostream>
 
 using namespace cv;

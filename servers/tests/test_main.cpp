@@ -1,4 +1,4 @@
-#include "json.hpp"
+#include <nlohmann/json.hpp>
 #include <array>
 #include <cassert> // For assertions
 #include <chrono>
@@ -15,43 +15,43 @@
 using json = nlohmann::json;
 
 // Include the headers for the classes we want to test
-#include "CVCamera.hpp"
-#include "VideoPlayer.hpp"
-#include "CameraBase.hpp"
+#include "camera/CVCamera.hpp"
+#include "camera/VideoPlayer.hpp"
+#include "camera/CameraBase.hpp"
 
 // Include the Lua and FFI components
 #include "ConfigLoader.hpp"
-#include "CueRunner.h"
-#include "IsfOperation.hpp"
-#include "MapOSC.hpp"
-#include "NewestAnalysisGate.hpp"
-#include "OscRouting.hpp"
-#include "PlotStore.hpp"
-#include "Recording.hpp"
-#include "Transform2D.hpp"
+#include "lua/CueRunner.hpp"
+#include "gl/IsfOperation.hpp"
+#include "osc/MapOSC.hpp"
+#include "cv/NewestAnalysisGate.hpp"
+#include "osc/OscRouting.hpp"
+#include "ui/PlotStore.hpp"
+#include "gl/Recording.hpp"
+#include "gl/Transform2D.hpp"
 #include "OscTypes.hpp"
 #include "SettingsDump.hpp"
 #include "AppStatus.hpp"
-#include "SuperColliderManager.hpp"
+#include "sc/SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
-#include "AnalysisData.hpp"
-#include "CVPipeline.hpp"
-#include "GLWindow.hpp"
-#include "HelperFunctions.hpp"
-#include "Recorder.hpp"
-#include "Scene.hpp"
-#include "Views.hpp"
+#include "cv/AnalysisData.hpp"
+#include "cv/CVPipeline.hpp"
+#include "gl/GLWindow.hpp"
+#include "utils/HelperFunctions.hpp"
+#include "gl/Recorder.hpp"
+#include "gl/Scene.hpp"
+#include "gl/Views.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
 // Include the actual FFI headers directly. This is cleaner and safer.
-#include "CVAnalysis_FFI.h"
-#include "LuaWrapper.h"
-#include "MapOSC_FFI.h"
-#include "MidiParser.h"
-#include "SuperColliderManager_FFI.h"
-#include "Utility_FFI.h"
+#include "lua/ffi/CVAnalysis_FFI.hpp"
+#include "lua/LuaWrapper.hpp"
+#include "lua/ffi/MapOSC_FFI.hpp"
+#include "midi/MidiParser.hpp"
+#include "lua/ffi/SuperColliderManager_FFI.hpp"
+#include "lua/ffi/Utility_FFI.hpp"
 
 // A dummy callback function that does nothing.
 void dummyFrameProcessor(cv::UMat &mat)

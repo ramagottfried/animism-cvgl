@@ -1,6 +1,6 @@
 
-#include "GLWindow.hpp"
-#include "Transform2D.hpp"
+#include "gl/GLWindow.hpp"
+#include "gl/Transform2D.hpp"
 
 using namespace std;
 

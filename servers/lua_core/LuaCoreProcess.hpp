@@ -12,21 +12,21 @@
 #include <unordered_map>
 #include <vector>
 
-#include "CueRunner.h"
-#include "MapOSC.hpp"
+#include "lua/CueRunner.hpp"
+#include "osc/MapOSC.hpp"
 #include "SettingsDump.hpp"
 #include "AppStatus.hpp"
-#include "SuperColliderManager.hpp"
-#include "SwapBuffer.hpp"
-#include "AnalysisData.hpp"
-#include "CVPipeline.hpp"
-#include "GLWindow.hpp"
-#include "GUI.hpp"
-#include "Recorder.hpp"
-#include "Renderer.hpp"
-#include "Scene.hpp"
-#include "UDPServer.hpp"
-#include "Views.hpp"
+#include "sc/SuperColliderManager.hpp"
+#include "utils/SwapBuffer.hpp"
+#include "cv/AnalysisData.hpp"
+#include "cv/CVPipeline.hpp"
+#include "gl/GLWindow.hpp"
+#include "ui/GUI.hpp"
+#include "gl/Recorder.hpp"
+#include "gl/Renderer.hpp"
+#include "gl/Scene.hpp"
+#include "udp/UDPServer.hpp"
+#include "gl/Views.hpp"
 
 // Forward-declare some classes to keep the header clean
 class CameraBase;

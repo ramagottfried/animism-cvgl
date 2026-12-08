@@ -1,4 +1,4 @@
-#include "VideoPlayer.hpp"
+#include "camera/VideoPlayer.hpp"
 #include <iostream>
 
 using namespace std;

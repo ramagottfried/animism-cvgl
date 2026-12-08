@@ -1,5 +1,5 @@
-#include "LineMesh.hpp"
-#include "Conversions.hpp"
+#include "gl/LineMesh.hpp"
+#include "utils/Conversions.hpp"
 
 void LineMesh::clear()
 {

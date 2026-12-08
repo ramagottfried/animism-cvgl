@@ -1,5 +1,5 @@
-#include "MidiParser.h"
-#include "LuaWrapper.h"
+#include "midi/MidiParser.hpp"
+#include "lua/LuaWrapper.hpp"
 #include <iostream>
 
 void MidiParser::loadFromLua(LuaWrapper *lua, const std::string &path)

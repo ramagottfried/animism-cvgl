@@ -1,6 +1,6 @@
-#include "FillMesh.hpp"
-#include "Conversions.hpp"
-#include "earcut.hpp"
+#include "gl/FillMesh.hpp"
+#include "utils/Conversions.hpp"
+#include <mapbox/earcut.hpp>
 #include <tuple>
 
 cv::Point2f getBezierPoint(const std::vector<cv::Point2f>& points, float t);

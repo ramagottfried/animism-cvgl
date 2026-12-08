@@ -1,5 +1,5 @@
 
-#include "Shader.hpp"
+#include "gl/Shader.hpp"
 
 #include <algorithm>
 #include <vector>

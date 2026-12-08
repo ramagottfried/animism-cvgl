@@ -1,4 +1,4 @@
-#include "CameraBase.hpp"
+#include "camera/CameraBase.hpp"
 
 void CameraBase::applyFlip(cv::UMat& frame)
 {

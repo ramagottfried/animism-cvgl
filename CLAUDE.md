@@ -476,7 +476,10 @@ what matters most when making changes:
 
 ### Layering
 - **`libcvgl`** (built from all of `src/`) is the reusable engine core — rendering, CV, Lua/FFI
-  bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers.
+  bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers. Each header sits
+  beside its `.cpp` (header-only ones in the same area's folder; `src/params/` holds the parameter
+  system), and `src/` is the include root: `#include "gl/Scene.hpp"`, folder always named. Vendored
+  single headers are in `extern/include/` (`<nlohmann/json.hpp>`).
 - **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
   (`LuaCoreProcess`) and wires config → cameras → `CueRunner`.
 - **`legacy-cues/`** holds the C++ cues of the pieces from before Lua cues (animism, its zhdk
@@ -486,7 +489,7 @@ what matters most when making changes:
   was deleted 2026-12-08; tag **`legacy-servers`** keeps the whole tree as it was.
 - **`proj/<name>/`** directories are show configurations — not source code. Each has a
   `config.json`, `set-cue-order.lua`, and cue `.lua` files. This is where day-to-day show-building
-  happens, as opposed to engine (`src/`/`include/`) changes.
+  happens, as opposed to engine (`src/`) changes.
 
 ### Core objects (see `ARCHITECTURE.md` §1-2 for full detail)
 - `CueRunner` — the engine: drives the cue lifecycle (`driveCueTick`), hot-reloads cue files
@@ -496,7 +499,7 @@ what matters most when making changes:
   for renderable world state.
 - `Renderer` — stateless: iterates drawables and delegates all shader-specific uniform setup
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
-- `ShaderSpec` hierarchy (`include/StandardShaderSpecs.hpp`) — one "expert" class per shader
+- `ShaderSpec` hierarchy (`src/gl/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
   `bindParameters()`. Adding a new built-in shader = its files in `shader-lib/engine/` + a new
   `ShaderSpec` subclass naming them (`vertexFile()`/`fragmentFile()`) + registering it in
@@ -514,15 +517,15 @@ what matters most when making changes:
   `sc:releaseNode(id)` or leak, because the sweep runs only when the server is nearly empty.
 - `IControllable` / `Parameter` — the pattern subsystems (`Scene`, `CVPipeline`, processors)
   implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
-  (`include/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
+  (`src/params/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
   that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor change count, tracking restart count and processor one consistent triple):
 `m_process_lock` (private to `CVPipeline::processFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
 dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
-(`include/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's
-"frame" tick go through a `NewestAnalysisGate` (`include/NewestAnalysisGate.hpp`): one at a time, in
+(`src/utils/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's
+"frame" tick go through a `NewestAnalysisGate` (`src/cv/NewestAnalysisGate.hpp`): one at a time, in
 frame order, newest wins (a cue may skip frames under load, never see them out of order). Buffers are `std::move`d into
 the worker (zero-copy) except in `ProcessorDifference`, which needs the previous frame's data and
 so explicitly `clone()`s — don't "optimize" that clone away without understanding why it's there.

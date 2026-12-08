@@ -1,11 +1,11 @@
 // in servers/lua_cli/LuaCliProcess.hpp
 #pragma once
 
-#include "CueRunner.h"
+#include "lua/CueRunner.hpp"
 #include "AppStatus.hpp"
-#include "MapOSC.hpp"
-#include "SuperColliderManager.hpp"
-#include "UDPServer.hpp"
+#include "osc/MapOSC.hpp"
+#include "sc/SuperColliderManager.hpp"
+#include "udp/UDPServer.hpp"
 #include <memory>
 #include <mutex>
 #include <string>

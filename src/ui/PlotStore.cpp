@@ -1,4 +1,4 @@
-#include "PlotStore.hpp"
+#include "ui/PlotStore.hpp"
 
 PlotStore &PlotStore::global()
 {

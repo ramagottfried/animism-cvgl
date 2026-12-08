@@ -1,6 +1,6 @@
-#include "ContourGeometryExtractor.hpp"
-#include "Scene.hpp"
-#include "FillMesh.hpp"
+#include "gl/ContourGeometryExtractor.hpp"
+#include "gl/Scene.hpp"
+#include "gl/FillMesh.hpp"
 #include <glm/glm.hpp>
 
 namespace

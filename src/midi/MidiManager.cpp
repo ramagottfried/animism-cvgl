@@ -1,4 +1,4 @@
-#include "MidiManager.h"
+#include "midi/MidiManager.hpp"
 #include <algorithm>
 #include <iostream>
 

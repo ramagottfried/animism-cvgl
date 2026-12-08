@@ -1,6 +1,6 @@
-#include "Utility_FFI.h"
-#include "PlotStore.hpp"
-#include "HelperFunctions.hpp"
+#include "lua/ffi/Utility_FFI.hpp"
+#include "ui/PlotStore.hpp"
+#include "utils/HelperFunctions.hpp"
 #include <cmath>
 #include <atomic>
 #include <iostream>
@@ -37,7 +37,7 @@ void Utility_FFI::init(lua_State *L)
   // Register the printc function globally
   lua_register(L, "printc", lua_printc);
 
-  // Cursor position, polled rather than pushed -- see Utility_FFI.h.
+  // Cursor position, polled rather than pushed -- see Utility_FFI.hpp.
   lua_register(L, "mouseX", lua_mouseX);
   lua_register(L, "mouseY", lua_mouseY);
   lua_register(L, "cameraToScreen", lua_cameraToScreen);

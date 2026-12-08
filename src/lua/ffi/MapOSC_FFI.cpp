@@ -1,7 +1,7 @@
 // In /Users/rgottfri/Documents/dev/animism-cvgl/src/lua/ffi/MapOSC_FFI.cpp
 
-#include "MapOSC_FFI.h"
-#include "MapOSC.hpp"
+#include "lua/ffi/MapOSC_FFI.hpp"
+#include "osc/MapOSC.hpp"
 #include "lua.hpp"
 
 #include <iostream>

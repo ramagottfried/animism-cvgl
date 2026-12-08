@@ -1,4 +1,4 @@
-#include "LuaWrapper.h"
+#include "lua/LuaWrapper.hpp"
 
 #ifdef WIN_VERSION
 #include <cstring>

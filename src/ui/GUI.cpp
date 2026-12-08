@@ -1,15 +1,15 @@
 #define GL_SILENCE_DEPRECATION
 #include <glad/glad.h> // before GLFW, which would pull in the system GL header
-#include "GUI.hpp"
+#include "ui/GUI.hpp"
 #include <iostream>
 #include <algorithm> // for sort
-#include "CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
+#include "cv/CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
 #include <iostream>
 #include <algorithm> // for sort
 #include <iomanip>
 #include <sstream>
 #include <chrono>
-#include "CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
+#include "cv/CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"

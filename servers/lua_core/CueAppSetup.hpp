@@ -1,12 +1,12 @@
 // in servers/lua_core/CueAppSetup.hpp
 #pragma once
 
-#include "AppConfig.hpp"
-#include "CueRunner.h"
-#include "MapOSC.hpp"
+#include "utils/AppConfig.hpp"
+#include "lua/CueRunner.hpp"
+#include "osc/MapOSC.hpp"
 #include "AppStatus.hpp"
-#include "SuperColliderManager.hpp"
-#include "UDPServer.hpp"
+#include "sc/SuperColliderManager.hpp"
+#include "udp/UDPServer.hpp"
 
 #include <functional>
 #include <memory>

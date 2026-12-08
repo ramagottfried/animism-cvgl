@@ -1,10 +1,10 @@
-#include "CueRunner.h"
-#include "CVAnalysis_FFI.h"
-#include "MapOSC_FFI.h"
-#include "MidiManager.h"
-#include "SuperColliderManager.hpp"
-#include "SuperColliderManager_FFI.h"
-#include "Utility_FFI.h"
+#include "lua/CueRunner.hpp"
+#include "lua/ffi/CVAnalysis_FFI.hpp"
+#include "lua/ffi/MapOSC_FFI.hpp"
+#include "midi/MidiManager.hpp"
+#include "sc/SuperColliderManager.hpp"
+#include "lua/ffi/SuperColliderManager_FFI.hpp"
+#include "lua/ffi/Utility_FFI.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <filesystem>

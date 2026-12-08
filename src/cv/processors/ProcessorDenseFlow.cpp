@@ -1,7 +1,7 @@
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp> // for drawing?
-#include "ThreadPool.hpp"
+#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;

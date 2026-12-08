@@ -34,7 +34,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
 endif()
 
 # --- Define Core Directories ---
-set(INCLUDE_DIR "${PROJECT_SOURCE_DIR}/include")
+set(CORE_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/src")
 set(SOURCE_DIR "${PROJECT_SOURCE_DIR}/src")
 
 # --- GLAD (pre-generated OpenGL 4.1 Core loader) ---
@@ -122,10 +122,11 @@ add_library(libcvgl STATIC ${CORE_SOURCES})
 
 # --- Link Core Dependencies to libcvgl ---
 target_include_directories(libcvgl PUBLIC
-        ${INCLUDE_DIR}
+        ${CORE_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
         ${Eigen3_INCLUDE_DIRS}
 )
+target_include_directories(libcvgl SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/extern/include")
 
 target_link_libraries(libcvgl PUBLIC
         glad

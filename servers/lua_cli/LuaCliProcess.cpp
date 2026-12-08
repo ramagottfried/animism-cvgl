@@ -2,10 +2,10 @@
 
 #include "LuaCliProcess.hpp"
 
-#include "AppConfig.hpp"
+#include "utils/AppConfig.hpp"
 #include "ConfigLoader.hpp"
 #include "CueAppSetup.hpp"
-#include "KeyboardParser.h"
+#include "input/KeyboardParser.hpp"
 
 #include <GLFW/glfw3.h>
 

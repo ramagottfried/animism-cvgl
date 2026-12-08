@@ -1,7 +1,7 @@
 // in servers/lua_core/SettingsDump.hpp
 #pragma once
 
-#include "IControllable.hpp"
+#include "params/IControllable.hpp"
 
 #include <string>
 #include <unordered_map>

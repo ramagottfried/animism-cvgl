@@ -1,5 +1,5 @@
-#include "SuperColliderManager_FFI.h"
-#include "SuperColliderManager.hpp"
+#include "lua/ffi/SuperColliderManager_FFI.hpp"
+#include "sc/SuperColliderManager.hpp"
 #include <iostream>
 
 // Helper to access the manager from Lua userdata

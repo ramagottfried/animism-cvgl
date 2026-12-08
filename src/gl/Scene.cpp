@@ -1,10 +1,10 @@
-#include "Scene.hpp"
-#include "ParameterHelpers.hpp"
-#include "Transform2D.hpp"
-#include "StandardShaderSpecs.hpp"
-#include "ContourGeometryExtractor.hpp"
-#include "LineMesh.hpp"
-#include "FillMesh.hpp"
+#include "gl/Scene.hpp"
+#include "params/ParameterHelpers.hpp"
+#include "gl/Transform2D.hpp"
+#include "gl/StandardShaderSpecs.hpp"
+#include "gl/ContourGeometryExtractor.hpp"
+#include "gl/LineMesh.hpp"
+#include "gl/FillMesh.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>

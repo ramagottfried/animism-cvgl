@@ -1,5 +1,5 @@
-#include "CVAnalysis_FFI.h"
-#include "AnalysisData.hpp"
+#include "lua/ffi/CVAnalysis_FFI.hpp"
+#include "cv/AnalysisData.hpp"
 #include "lua.hpp"
 #include <iostream>
 
