@@ -1,7 +1,10 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Open: when contours update (see Open questions).
+Open: Q4 (scope); Q5 (when contours update) deferred. See Open questions.
+
+**Agreed 2026-12-08, not built: Q2** (the methods cleared when read, the cue's function refs, the
+`applyCVSettings()` step). See "Cleared when read".
 
 **Built 2026-12-07: everything marked agreed** (the frame path, counters, the analysis frame and
 camera, the cleanup list). Agreed after the build: `frameToGL()` returns
@@ -15,7 +18,8 @@ name with one pool. Not built: everything still a candidate or open below.
 
 Goal: the code people read first should read in plain words, in the order things happen.
 Scope so far: `servers/lua_core/` and the path one camera frame takes to the cue. `CueRunner`
-and the scene are not in scope yet.
+and the scene are not in scope yet (Q4); Q2's renames reach `CueRunner`, `SuperColliderManager`
+and `PlotStore`, as renames only.
 
 ## Voice
 
@@ -24,7 +28,9 @@ and the scene are not in scope yet.
 - `process` is in voice: `processFrame` is the original name (the threads hand frames in to be
   processed) and stays. Not in voice: `keep` / `kept` (e.g. `KeptFrame`).
 - US English: `analyzed`, not `analysed`.
-- Open: `consume`.
+- Not in voice: `consume` (`process` or `doX` instead). A method that hands over what is waiting
+  and clears it is a `get` (Q2).
+- `Fn`, not `Function`, in names (`refCueFn`, `m_cueUpdateFnRef`).
 
 ## Names
 
@@ -36,13 +42,28 @@ and the scene are not in scope yet.
 | `takeNewFrame()` | `cvgl_lua_MainProcess` | swaps frame buffers, receives results + inspector bundle, rebuilds scene geometry | hand-over: **agreed `frameToGL()`** (pairs with `geometryToGL()`; rejected: `frameAnalysisThreadsToGL()` -- `Thread` is mechanism, `receiveFrame()`, `updateFrame()`, `getNextFrame()`); geometry step: **agreed `updateContours(bool new_results)`** | **agreed: option B** -- a hand-over step on a new frame, a geometry step every draw (see Option B below) |
 | `ICVProcessor::takeAnalysisJob()` + `AnalysisJob` | all 8 processors | returns the threshold image and the measure function; moves buffers out | **agreed: `analysisInput()` / `AnalysisInput { threshold, stats }`** | `stats` stays: the per-contour pixel statistics, same family as `measureStats()` / `colorStats()`. Rejected: `analysisToWorkerThread()` (the processor returns, the base class queues), `forAnalysis()`, `handOverForAnalysis()`, field `measure` |
 
-### Flags that clear themselves when read
+### Cleared when read (agreed)
 
-| now | where | candidates | notes |
+Each hands over what is waiting, once: a second call gets nothing. `get` does not say that, so
+each header comment does; comments that say "consume" (`CueRunner.h`, `SuperColliderManager.hpp`,
+the `processFrame` block) say "get" / "clear" instead.
+
+| now | where | agreed | notes |
 |---|---|---|---|
-| `PlotStore::takeNewGroup()` | `src/ui/PlotStore.cpp` | `consumeNewGroup()`, `newGroupSinceLastAsked()` | one convention for both |
-| `SuperColliderManager::takeCueReloadAfterReset()` | `src/sc/` | `consumeCueReload()`, `cueReloadSinceReset()` | |
-| `CueRunner::consumePendingCVSettings()` | `src/lua/` | keep? | depends on `consume` |
+| `PlotStore::takeNewGroup()` | `src/ui/PlotStore.cpp` | **`getNewGroup()`** | returns yes/no, not the group |
+| `SuperColliderManager::takeCueReloadAfterReset()` | `src/sc/` | **`getCueReload()`** | yes/no; false until the server can take spawns (pool mapped, or 2 s), so no `IfReady` |
+| `CueRunner::consumePendingCVSettings()` | `src/lua/` | **`getPendingCVSettings()`** | pairs with `hasPendingCVSettings()`, which stays |
+| the block in `processFrame` that reads the init generation, applies the pending settings (`setMainParams`) and marks them applied | `cvgl_lua_MainProcess` | **`applyCVSettings()`**, a step of `processFrame` | |
+
+The steps of `CueRunner::driveCueTick` (file reload, reload after an SC reset, holding the first
+init) are not named here: they wait for Q4.
+
+### The cue's function refs (agreed)
+
+| now | where | agreed | notes |
+|---|---|---|---|
+| lambda `takeFunction` | `CueRunner::loadCue` | **`refCueFn`** | looks up the cue's `update`/`init`/`close` and keeps a registry ref to each |
+| `m_cueUpdateFunctionRef`, `m_cueInitFunctionRef`, `m_cueCloseFunctionRef` | `CueRunner` | **`m_cueUpdateFnRef`, `m_cueInitFnRef`, `m_cueCloseFnRef`** | matches the `updateFnRef` / `initFnRef` / `closeFnRef` parameters in the same file |
 
 ### Wanted
 
@@ -55,7 +76,7 @@ and the scene are not in scope yet.
 
 | now | what it does | candidates |
 |---|---|---|
-| `processFrame` | camera callback: holds each in-use camera's frame, applies the cue's CV settings, submits | **stays** (original name). Rejected: `onCameraFrame`, `receiveCameraFrame`. Its first step: **agreed `cacheCameraFrame()`**, struct `KeptFrame` -> `CachedFrame` (rejected: store/hold/save). Open: split the body into its steps? |
+| `processFrame` | camera callback: holds each in-use camera's frame, applies the cue's CV settings, submits | **stays** (original name). Rejected: `onCameraFrame`, `receiveCameraFrame`. Its first step: **agreed `cacheCameraFrame()`**, struct `KeptFrame` -> `CachedFrame` (rejected: store/hold/save). Also **agreed: `applyCVSettings()`** (see "Cleared when read"). Open: split the rest into its steps? |
 | `cvglCV::submitFrame` | preprocess, back buffer, start analysis | **agreed: `processFrame`** (its body was `processFrame`'s until 2026-11-16, when `cvglCV` stopped being a base class). Rejected: `process`, `preprocessFrame`, `addFrame` |
 | `cvglCV::triggerAnalysis` + `ICVProcessor::analyzeAsync` | drop if the queue is full; get the processor's input; queue contours + stats; stamp; geometry, then tracking | **agreed: merge into `cvglCV::analyzeFrame`**, one task per frame (see "The analysis hand-off, merged") |
 | `ICVProcessor::analyzeContour` | finds all contours, hull, defects | **agreed: `analyzeContours`** (plural; keeps the original verb). Rejected: `findContours` (OpenCV's name) |
@@ -111,7 +132,8 @@ run():  pollEvents; saveSettings; noCameraTick; waitForFirstFrame; frameToGL; up
 
 1. ~~**Stale mask between frames.**~~ Answered by option B: a processor change hides the contours
    at the next draw.
-2. `consume`: in or out?
+2. ~~`consume`: in or out?~~ Answered 2026-12-08: out. The three methods cleared when read
+   become `get…`; see "Cleared when read".
 3. ~~`process*`: rename all three?~~ Answered: `processFrame` and `processMapping` stay;
    `processGeometry` -> `geometryToGL()`.
 4. Scope: `CueRunner` and `cvglScene` later, or not at all?
@@ -307,3 +329,12 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
   `process`: every processor already has `process(input, output)`, which `preprocess` calls.
   `preprocessFrame`: names only the first step, next to `preprocess()`. `addFrame`: says nothing
   about what happens.
+- Verbs for the methods cleared when read (Q2): `take` and `consume` (not in voice); `pop` ("not
+  great"); `release` (`pop` was preferred over it); `collect` (says no more than `get`); `next`
+  (`get` chosen instead; `next` reads as a question about the future on the two yes/no ones, and
+  was already rejected for `SwapBuffer`); `process` with the work passed in
+  as a callback (a callback at three places with one caller each). A bare noun or question
+  (`pendingCVSettings()`, `newGroupAdded()`, `cueNeedsReload()`): the method empties what it
+  holds, so it needs a verb.
+- `getCueFunction` for the lambda: `refCueFn` chosen (it returns nothing, so `get` would suggest a
+  return value). `refCueFunction`: `Fn` preferred.
