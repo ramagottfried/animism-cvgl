@@ -131,6 +131,13 @@ run():  pollEvents; saveSettings; noCameraTick; waitForFirstFrame; frameToGL; up
    - Rides on this: dropping `m_new_frame` (it duplicates cvglCV's
      `m_frame_ready_to_swap`; the hand-over could call `swapFrameBuffers()` every draw and use its
      return).
+   - **Deferred 2026-12-07, not a regression.** Both halves predate the frame-path build: results
+     gated on `m_new_frame` since `d10c75c` (2025-11), parallel geometry publishes since
+     `analyzeAsync` ran on the 4-thread pool. `f2c2772` widened it only to passthrough: its result
+     used to be published on the camera thread under the lock (in order, there at the hand-over)
+     and now comes from the pool. It has no contours, so nothing visible changes; the one case is
+     a late passthrough result after a switch to a processor, whose old change count marks the new
+     contours outdated until the next result. The newer-only publish covers it.
 
 ## Noted, not in this plan
 
