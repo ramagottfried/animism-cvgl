@@ -61,7 +61,7 @@ outputBundle:set({
 ## Mechanism
 
 - **Pure functions** (new `servers/lua_core/SettingsDump.{hpp,cpp}`, in `lua_core` and
-  `cvgl_tests` like `StatusSender.cpp`): `captureSettings(const ParameterRegistry&)` returns entries
+  `cvgl_tests` like `AppStatus.cpp`): `captureSettings(const ParameterRegistry&)` returns entries
   `{section, address, type, value}`; `formatSettingsBlock(entries, baseline*)` returns the
   `outputBundle:set({...})` text. Unit-tested in `test_main.cpp`.
 - **Baseline timing.** Cue `init` output is applied only in `processFrame` (camera thread), from

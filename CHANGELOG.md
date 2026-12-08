@@ -6,6 +6,22 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (b) — `AppStatus`; `new…` factories; `driveCueTick` steps named
+
+- **Renames (C++ only; no behaviour change, nothing Lua-facing):**
+  - `servers/lua_core/StatusSender.{hpp,cpp}` -> `AppStatus.{hpp,cpp}`, class
+    `cue_app::StatusSender` -> `cue_app::AppStatus` (it keeps the state the `/anim/query` snapshot
+    repeats, so it is not only a sender)
+  - `cue_app::createStatusSender` -> `newAppStatus`, `createCueRunner` -> `newCueRunner`,
+    `wireStatus` -> `connectAppStatus`
+  - `CueRunner::isStale` -> `processorChanged` (the name of the `cvglCV` check it wraps)
+  - `cvglScene::m_no_colour` -> `m_no_color`
+- **`CueRunner::driveCueTick`:** its steps are private methods it calls in order:
+  `reloadIfChanged()`, `reenterIfSCBooted()`, `holdFirstCue()`. Same behaviour.
+- **Deleted:** `CueRunner::getTableColor` / `getTablePoints` (no callers).
+- Names and the ones turned down: `docs/naming-and-flow-plan.md`, "App setup", "CueRunner",
+  "cvglScene".
+
 ## 2026-12-08 — Methods cleared when read are `get…`; `Fn` refs
 
 - **Renames (C++ only; no behaviour change, nothing Lua-facing):**

@@ -505,7 +505,8 @@ public:
    * /sc/reset arrived (the boot script cleared the voice group, so every voice
    * the cue made is gone) AND the server is ready to spawn into again -- the
    * envelope buffer pool is mapped, or 2 s have passed (a project with no pool).
-   * Clears the pending state, so a second call returns false. Called from CueRunner::driveCueTick.
+   * Clears the pending state, so a second call returns false. Called from
+   * CueRunner::reenterIfSCBooted.
    */
   bool getCueReload();
 
@@ -516,7 +517,7 @@ public:
    * chains refused, with nothing to run it again. False until the envelope pool
    * is mapped (the last of that answer) or 2 s have passed since construction
    * (no server running: the cue runs anyway, and a later boot's /sc/reset
-   * re-enters it). Once true, stays true. Called from CueRunner::driveCueTick.
+   * re-enters it). Once true, stays true. Called from CueRunner::holdFirstCue.
    */
   bool readyForFirstCueInit();
 

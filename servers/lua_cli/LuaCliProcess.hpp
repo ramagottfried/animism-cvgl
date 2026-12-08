@@ -2,7 +2,7 @@
 #pragma once
 
 #include "CueRunner.h"
-#include "StatusSender.hpp"
+#include "AppStatus.hpp"
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
 #include "cvglUDPServer.hpp"
@@ -35,7 +35,7 @@ private:
 
   SuperColliderManager m_sc_manager;
   // Before the runner: the runner's status callback points at it, so it goes second.
-  std::unique_ptr<cue_app::StatusSender> m_status;
+  std::unique_ptr<cue_app::AppStatus> m_status;
   std::unique_ptr<CueRunner> m_show_runner;
   bool m_stopped = false;
 };

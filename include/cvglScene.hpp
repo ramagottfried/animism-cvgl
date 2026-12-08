@@ -308,7 +308,7 @@ private:
   // In table order: the cv_<name> masks, lumakey, motion, mask_combine.
   std::vector<MaskProducer> m_masks;
   std::unique_ptr<cvglFramebuffer> m_absent_mask; // 1x1 RG8 holding (1, 0): no data
-  std::unique_ptr<cvglFramebuffer> m_no_colour;   // 1x1 RGBA8 holding (0, 0, 0, 0)
+  std::unique_ptr<cvglFramebuffer> m_no_color;    // 1x1 RGBA8 holding (0, 0, 0, 0)
   // The names, written by their parameters on any thread, read on the GL thread, copied once per
   // use by names(). Every scene warning is printed once per key (an address and a name).
   mutable std::mutex m_names_lock;

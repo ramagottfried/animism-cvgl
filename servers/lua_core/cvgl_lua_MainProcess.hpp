@@ -15,7 +15,7 @@
 #include "CueRunner.h"
 #include "MapOSC.hpp"
 #include "SettingsDump.hpp"
-#include "StatusSender.hpp"
+#include "AppStatus.hpp"
 #include "SuperColliderManager.hpp"
 #include "SwapBuffer.hpp"
 #include "cvglAnalysisData.hpp"
@@ -161,7 +161,7 @@ private:
   SuperColliderManager m_sc_manager;
 
   // Declared before the runner, which holds a callback into it (destroyed after it).
-  std::unique_ptr<cue_app::StatusSender> m_status;
+  std::unique_ptr<cue_app::AppStatus> m_status;
   // --- Core Components ---
   std::unique_ptr<CueRunner> m_show_runner;
   std::vector<std::shared_ptr<cvglCameraBase>> m_camera_providers;

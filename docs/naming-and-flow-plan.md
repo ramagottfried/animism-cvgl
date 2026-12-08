@@ -1,10 +1,14 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Open: Q4 (scope); Q5 (when contours update) deferred. See Open questions.
+Open: `m_analysed`, until the Placement question is settled; Q5 (when contours update) deferred.
+See Open questions.
 
 **Built 2026-12-08: Q2** (the methods cleared when read, the cue's function refs, the
 `applyCVSettings()` step), as agreed. See "Cleared when read".
+
+**Built 2026-12-08 (b): "App setup" and Q4** (`processorChanged`, the dead-code deletion,
+`driveCueTick`'s steps, `m_no_color`), as agreed. Not built: `m_analysed` (Placement is open).
 
 **Built 2026-12-07: everything marked agreed** (the frame path, counters, the analysis frame and
 camera, the cleanup list). Agreed after the build: `frameToGL()` returns
@@ -17,9 +21,9 @@ one place a `FrameStamp` is written onto a result is `cvglCV::stampResult` (priv
 name with one pool. Not built: everything still a candidate or open below.
 
 Goal: the code people read first should read in plain words, in the order things happen.
-Scope so far: `servers/lua_core/` and the path one camera frame takes to the cue. `CueRunner`
-and the scene are not in scope yet (Q4); Q2's renames reach `CueRunner`, `SuperColliderManager`
-and `PlotStore`, as renames only.
+Scope: `servers/lua_core/`, the path one camera frame takes to the cue, and (Q4, A) `CueRunner`;
+`cvglScene` for spelling only. Q2's renames reach `CueRunner`, `SuperColliderManager` and
+`PlotStore`, as renames only.
 
 ## Voice
 
@@ -56,7 +60,7 @@ the `processFrame` block) say "get" / "clear" instead.
 | the block in `processFrame` that reads the init generation, applies the pending settings (`setMainParams`) and marks them applied | `cvgl_lua_MainProcess` | **`applyCVSettings()`**, a step of `processFrame` | |
 
 The steps of `CueRunner::driveCueTick` (file reload, reload after an SC reset, holding the first
-init) are not named here: they wait for Q4.
+init) are named under "CueRunner" (Q4).
 
 ### The cue's function refs (agreed)
 
@@ -64,6 +68,37 @@ init) are not named here: they wait for Q4.
 |---|---|---|---|
 | lambda `takeFunction` | `CueRunner::loadCue` | **`refCueFn`** | looks up the cue's `update`/`init`/`close` and keeps a registry ref to each |
 | `m_cueUpdateFunctionRef`, `m_cueInitFunctionRef`, `m_cueCloseFunctionRef` | `CueRunner` | **`m_cueUpdateFnRef`, `m_cueInitFnRef`, `m_cueCloseFnRef`** | matches the `updateFnRef` / `initFnRef` / `closeFnRef` parameters in the same file |
+
+### App setup (agreed 2026-12-08)
+
+The `/anim/*` status object and the setup functions that make and connect it
+(`servers/lua_core/CueAppSetup.hpp`).
+
+| now | agreed | notes |
+|---|---|---|
+| `StatusSender` (`StatusSender.{hpp,cpp}`) | **`AppStatus`** (`AppStatus.{hpp,cpp}`) | keeps the last state of each kind for the `/anim/query` snapshot, so not only a sender; pairs with `AppConfig` and `docs/app-status-protocol.md`. `m_status` and the `send…` methods stay |
+| `createStatusSender()` | **`newAppStatus()`** | `new` is the codebase's factory word (`newCameraFrame`, `newPool`, `newWorld`) |
+| `createCueRunner()` | **`newCueRunner()`** | its sibling in the same header |
+| `wireStatus()` | **`connectAppStatus()`** | hooks cue loads to the status, and sends the startup cue list and MIDI state; names what `newAppStatus()` made |
+
+### CueRunner (Q4, agreed 2026-12-08)
+
+| now | agreed |
+|---|---|
+| `CueRunner::isStale(data)` | **`processorChanged(data)`**: the name of the `cvglCV` check it wraps (see Counters) |
+| `CueRunner::getTableColor()`, `getTablePoints()` | **deleted**: no callers |
+| `driveCueTick`'s steps 1 (file reload), 1b (re-enter after an SC boot), 1c (hold the first cue) | **`reloadIfChanged()`, `reenterIfSCBooted()`, `holdFirstCue()`** (true while it holds), private methods; `driveCueTick` calls them in order. `m_firstInitReleased` stays |
+| `loadCue` (about seven unnamed steps) | later, not in this pass |
+
+### cvglScene (Q4: spelling only)
+
+The `render()` / `plan()` flow is out: it belongs to `docs/compositing-framework-plan.md`. The
+texture `consumer` names stay (the producer/consumer design term).
+
+| now | agreed |
+|---|---|
+| `m_no_colour` | **`m_no_color`** |
+| `m_analysed` (a `Placement`), `analysedPlacement()` | open: left until the Placement question is settled (2026-12-08). Candidate from "The analysis frame and camera" (`analyzed*` rejected there): `m_analysis_placement`, `analysisPlacement()` |
 
 ### Wanted
 
@@ -136,7 +171,9 @@ run():  pollEvents; saveSettings; noCameraTick; waitForFirstFrame; frameToGL; up
    become `get…`; see "Cleared when read".
 3. ~~`process*`: rename all three?~~ Answered: `processFrame` and `processMapping` stay;
    `processGeometry` -> `geometryToGL()`.
-4. Scope: `CueRunner` and `cvglScene` later, or not at all?
+4. ~~Scope: `CueRunner` and `cvglScene` later, or not at all?~~ Answered 2026-12-08: A, "for
+   now". `CueRunner` in (one rename, dead code, `driveCueTick`'s steps; `loadCue` later);
+   `cvglScene` for spelling only. See "CueRunner" and "cvglScene".
 5. **When contours update.** The hand-over takes results only when a new camera frame arrives.
    The picture is swapped in at submit, BEFORE the worker analyzes it, so the hand-over gets that
    frame's results only if the worker finished before the next draw; otherwise the previous
@@ -320,7 +357,7 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
   mechanism word, see Voice).
 - `HandedOver` / `handed` for what `frameToGL()` returns (picked during the build): not in voice.
   Also offered: `Arrived`, `NewThisDraw`, `Updates` (three "update"s within a few lines of
-  draw()), `Status` (sits beside `m_status`, the `/anim` `StatusSender`), `NewStatus` (reads as
+  draw()), `Status` (sits beside `m_status`, the `/anim` `AppStatus`), `NewStatus` (reads as
   "the new status").
 - `kMaxWaitingFrames` (picked during the build): not in voice. Also offered: `kMaxFrameQueue`
   (suggests a frame queue of its own; it is the pool's task queue), `kFrameQueueLimit`,
@@ -338,3 +375,17 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
   holds, so it needs a verb.
 - `getCueFunction` for the lambda: `refCueFn` chosen (it returns nothing, so `get` would suggest a
   return value). `refCueFunction`: `Fn` preferred.
+- App setup names (2026-12-08): `StatusSender` (the object keeps state, it does not only send);
+  `create…` for the two factories (`new` is the factory word here); `connectStatus` (shorter, but
+  does not name what `newAppStatus()` made); `cuesToStatus` (it also sends MIDI state); splitting
+  `wireStatus` into a hook and a startup send (two calls at both call sites); `AnimStatus` ("anim"
+  also reads as animation, and pairs with nothing).
+- Q4 scope, B: `loadCue` and the scene's `render()` / `plan()` flow now (`render`/`plan` belong to
+  the compositing plan; `loadCue` later). C: neither, the spelling and dead code as one-offs.
+- `m_analyzed` / `analyzedPlacement()` for `m_analysed` (offered as "spelling only" in Q4 A): the
+  analysis section already rejected the `analyzed*` family.
+- `driveCueTick` step names (2026-12-08): `reloadOnSave()` / `reloadIfSaved()` (the watcher also
+  fires when SC regenerates `synth_controls.lua`, which nobody saves); `reloadAfterSCReset()` (the
+  log already says "SC booted: re-entering"); `firstCueReady()` (a question name, but it also starts
+  `cueTime` when it lets go); keeping the steps inline with plain comments (the function still
+  would not read in plain words). `m_firstInitReleased` -> `m_firstCueStarted`: offered, not taken up.

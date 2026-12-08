@@ -140,7 +140,7 @@ Follow-ups, fixed the same day:
   SC-reset re-entry and the first cue's release). And the drop did not reach the snapshot the
   timer/MIDI/OSC/key/mouse ticks read, so those still saw the previous cue's analysis. Now the
   same generation rule as the display: a stale frame runs no tick, and a non-frame tick reads empty
-  analysis while the snapshot is stale (`CueRunner::isStale`, wired by `lua_core` with
+  analysis while the snapshot is stale (`CueRunner::processorChanged`, wired by `lua_core` with
   `setProcessorGeneration`; unset in `lua_cli` and the tests). Checked at read time rather than by
   emptying the snapshot when a stale frame arrives, because a switch with no frame in flight would
   leave the old processor's last frame in place until the new one's first.

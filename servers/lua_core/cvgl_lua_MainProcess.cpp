@@ -70,14 +70,14 @@ bool cvgl_lua_MainProcess::init(const std::string &projectRoot, const std::strin
   // The cue_app steps are the ones lua_cli shares (CueAppSetup.hpp).
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
-  m_status = cue_app::createStatusSender(m_udp, appConfig, projectRoot);
-  m_show_runner = cue_app::createCueRunner(
+  m_status = cue_app::newAppStatus(m_udp, appConfig, projectRoot);
+  m_show_runner = cue_app::newCueRunner(
       m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
   // Before the first cue: its ticks already read analysis through this.
   m_show_runner->setProcessorChangedFn(
       [this](const AnalysisData &data) { return m_cv.processorChanged(data); });
-  cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
+  cue_app::connectAppStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
   // Before the cameras start: analysis threads call these.
   m_cv.setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });

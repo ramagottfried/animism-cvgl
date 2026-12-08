@@ -1,6 +1,6 @@
 # App status protocol (`/anim/*`)
 
-Status: implemented, 2026-11-16 (`servers/lua_core/StatusSender.{hpp,cpp}`, wired in
+Status: implemented, 2026-11-16 (`servers/lua_core/AppStatus.{hpp,cpp}`, wired in
 `CueAppSetup.cpp`, `cvgl_lua_MainProcess.cpp`, `LuaCliProcess.cpp`). Tests in `servers/tests/test_main.cpp`
 (`test_anim_status`, `test_cue_status_callback`). Deviations from the design are listed under
 "As implemented".
@@ -106,11 +106,11 @@ and only sent on request, so the other listeners getting it too costs nothing.
 
 ## As implemented
 
-- `StatusSender` takes a sink function (the app passes `cvglUDPServer::sendBundleToDestination`), so
+- `AppStatus` takes a sink function (the app passes `cvglUDPServer::sendBundleToDestination`), so
   it is testable without sockets. Each event is its own one-address bundle. It remembers the last
   state of each kind for the snapshot.
 - In `/anim/hello`, `projectDir` is the project root argument.
-- The heartbeat is a thread inside `StatusSender`: hello at `start()`, then every second.
+- The heartbeat is a thread inside `AppStatus`: hello at `start()`, then every second.
   `/anim/bye` is sent from `stop()`, called from each process's `stop()`; a crash or `kill -9` sends none.
   Nothing is sent after the bye (the sender closes under the same lock), so a query or cue load
   still in flight during shutdown cannot make the app look connected again.

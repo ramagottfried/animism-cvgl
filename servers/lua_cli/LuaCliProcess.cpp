@@ -58,7 +58,7 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
 
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
-  m_status = cue_app::createStatusSender(m_udp, appConfig, projectRoot);
+  m_status = cue_app::newAppStatus(m_udp, appConfig, projectRoot);
 
   if (appConfig.clock_rate == 0)
   {
@@ -67,10 +67,10 @@ bool LuaCliProcess::init(const std::string &projectRoot, const std::string &conf
               << std::endl;
   }
 
-  m_show_runner = cue_app::createCueRunner(
+  m_show_runner = cue_app::newCueRunner(
       m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Skip);
-  cue_app::wireStatus(*m_status, *m_show_runner, appConfig);
+  cue_app::connectAppStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
 
   m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });

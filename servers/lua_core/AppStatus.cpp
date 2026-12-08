@@ -1,6 +1,6 @@
-// in servers/lua_core/StatusSender.cpp
+// in servers/lua_core/AppStatus.cpp
 
-#include "StatusSender.hpp"
+#include "AppStatus.hpp"
 
 #include <chrono>
 #include <utility>
@@ -8,30 +8,30 @@
 namespace cue_app
 {
 
-StatusSender::StatusSender(std::vector<std::string> destinations, Sink sink)
+AppStatus::AppStatus(std::vector<std::string> destinations, Sink sink)
     : m_destinations(std::move(destinations)), m_sink(std::move(sink))
 {
 }
 
-StatusSender::~StatusSender()
+AppStatus::~AppStatus()
 {
   stop();
 }
 
-void StatusSender::setIdentity(int receivePort, const std::string &projectDir)
+void AppStatus::setIdentity(int receivePort, const std::string &projectDir)
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   m_receivePort = receivePort;
   m_projectDir = projectDir;
 }
 
-void StatusSender::sendAll(const MapOSC &b)
+void AppStatus::sendAll(const MapOSC &b)
 {
   std::lock_guard<std::mutex> lock(m_sendMutex);
   sendAllLocked(b);
 }
 
-void StatusSender::sendAllLocked(const MapOSC &b)
+void AppStatus::sendAllLocked(const MapOSC &b)
 {
   if (!m_sink || m_closed)
     return;
@@ -41,29 +41,29 @@ void StatusSender::sendAllLocked(const MapOSC &b)
 
 // --- message building: one address per device/camera, nothing depends on order ---
 
-void StatusSender::putHello(MapOSC &b, int port, const std::string &dir)
+void AppStatus::putHello(MapOSC &b, int port, const std::string &dir)
 {
   b.addMessage("/anim/hello", port, dir);
 }
 
-void StatusSender::putCueList(MapOSC &b, const std::vector<std::string> &names)
+void AppStatus::putCueList(MapOSC &b, const std::vector<std::string> &names)
 {
   b.addMessage("/anim/cue/list");
   for (const auto &n : names)
     b["/anim/cue/list"].appendValue(n);
 }
 
-void StatusSender::putCueCurrent(MapOSC &b, const Current &c)
+void AppStatus::putCueCurrent(MapOSC &b, const Current &c)
 {
   b.addMessage("/anim/cue/current", c.number, c.name, c.loaded ? 1 : 0);
 }
 
-void StatusSender::putMidi(MapOSC &b, const std::string &device, const Midi &m)
+void AppStatus::putMidi(MapOSC &b, const std::string &device, const Midi &m)
 {
   b.addMessage("/anim/midi/" + device, m.open ? 1 : 0, m.port, m.mapPath);
 }
 
-void StatusSender::putCamera(MapOSC &b, int id, const Camera &c)
+void AppStatus::putCamera(MapOSC &b, int id, const Camera &c)
 {
   b.addMessage("/anim/video/" + std::to_string(id), c.name, c.type, c.found ? 1 : 0,
                c.active ? 1 : 0, c.width, c.height);
@@ -71,7 +71,7 @@ void StatusSender::putCamera(MapOSC &b, int id, const Camera &c)
 
 // --- events ---
 
-void StatusSender::sendCueList(const std::vector<std::string> &names)
+void AppStatus::sendCueList(const std::vector<std::string> &names)
 {
   if (!enabled())
     return;
@@ -87,7 +87,7 @@ void StatusSender::sendCueList(const std::vector<std::string> &names)
   sendAll(b);
 }
 
-void StatusSender::sendCueCurrent(int number, const std::string &name, bool loaded)
+void AppStatus::sendCueCurrent(int number, const std::string &name, bool loaded)
 {
   if (!enabled())
     return;
@@ -102,8 +102,8 @@ void StatusSender::sendCueCurrent(int number, const std::string &name, bool load
   sendAll(b);
 }
 
-void StatusSender::sendMidi(const std::string &device, bool open, const std::string &port,
-                            const std::string &mapPath)
+void AppStatus::sendMidi(const std::string &device, bool open, const std::string &port,
+                         const std::string &mapPath)
 {
   if (!enabled())
     return;
@@ -117,8 +117,8 @@ void StatusSender::sendMidi(const std::string &device, bool open, const std::str
   sendAll(b);
 }
 
-void StatusSender::sendCamera(int id, const std::string &name, const std::string &type,
-                              bool found, bool active, int width, int height)
+void AppStatus::sendCamera(int id, const std::string &name, const std::string &type,
+                           bool found, bool active, int width, int height)
 {
   if (!enabled())
     return;
@@ -132,7 +132,7 @@ void StatusSender::sendCamera(int id, const std::string &name, const std::string
   sendAll(b);
 }
 
-MapOSC StatusSender::buildSnapshot() const
+MapOSC AppStatus::buildSnapshot() const
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   MapOSC b;
@@ -148,7 +148,7 @@ MapOSC StatusSender::buildSnapshot() const
   return b;
 }
 
-void StatusSender::sendSnapshot()
+void AppStatus::sendSnapshot()
 {
   if (!enabled())
     return;
@@ -157,7 +157,7 @@ void StatusSender::sendSnapshot()
 
 // --- heartbeat ---
 
-void StatusSender::start()
+void AppStatus::start()
 {
   if (!enabled())
     return;
@@ -170,7 +170,7 @@ void StatusSender::start()
   m_thread = std::thread([this] { heartbeatLoop(); });
 }
 
-void StatusSender::heartbeatLoop()
+void AppStatus::heartbeatLoop()
 {
   std::unique_lock<std::mutex> lock(m_threadMutex);
   while (!m_stopRequested)
@@ -181,7 +181,7 @@ void StatusSender::heartbeatLoop()
   }
 }
 
-void StatusSender::sendHello()
+void AppStatus::sendHello()
 {
   MapOSC b;
   {
@@ -191,7 +191,7 @@ void StatusSender::sendHello()
   sendAll(b);
 }
 
-void StatusSender::stop()
+void AppStatus::stop()
 {
   {
     std::lock_guard<std::mutex> lock(m_threadMutex);
@@ -214,7 +214,7 @@ void StatusSender::stop()
 
 // --- shared receive handler and config ---
 
-bool handleAnimMessages(MapOSC &b, StatusSender &status)
+bool handleAnimMessages(MapOSC &b, AppStatus &status)
 {
   if (!b.addressExists("/anim/query"))
     return !b.getMap().empty();

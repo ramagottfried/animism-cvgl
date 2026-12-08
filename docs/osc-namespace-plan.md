@@ -65,7 +65,7 @@ parameters (`/gl/feedback/pregain/mask`, `/gl/mix/a`), `/gl/chain`, and operatio
 
 ## Behaviour changes
 
-1. **Incoming `/anim/*`.** `cue_app::handleAnimMessages` (`StatusSender.cpp`) removes only
+1. **Incoming `/anim/*`.** `cue_app::handleAnimMessages` (`AppStatus.cpp`) removes only
    `/anim/query` (and answers it). Every other `/anim/*` stays in the bundle and goes on to
    `setMainParams` and beyond exactly as any other parameter address does. Today it removes all of
    `/anim/*`, which would swallow `/anim/black`. `lua_cli` shares the handler and has no registry, so

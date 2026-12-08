@@ -63,10 +63,10 @@ void connectSuperCollider(SuperColliderManager &sc, cvglUDPServer &udp, const Ap
   sc.reset();
 }
 
-std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppConfig &config,
-                                           const std::string &projectRoot,
-                                           std::function<void(MapOSC &)> sender,
-                                           KeyboardMap keyboardMap)
+std::unique_ptr<CueRunner> newCueRunner(SuperColliderManager &sc, const AppConfig &config,
+                                        const std::string &projectRoot,
+                                        std::function<void(MapOSC &)> sender,
+                                        KeyboardMap keyboardMap)
 {
   std::vector<std::string> devices;
   for (const auto &[dev, path] : config.midi_mappings)
@@ -98,24 +98,24 @@ std::unique_ptr<CueRunner> createCueRunner(SuperColliderManager &sc, const AppCo
   return runner;
 }
 
-std::unique_ptr<StatusSender> createStatusSender(cvglUDPServer &udp, const AppConfig &config,
-                                                 const std::string &projectDir)
+std::unique_ptr<AppStatus> newAppStatus(cvglUDPServer &udp, const AppConfig &config,
+                                          const std::string &projectDir)
 {
-  auto status = std::make_unique<StatusSender>(
+  auto status = std::make_unique<AppStatus>(
       config.osc_status, [&udp](const std::string &destination, const MapOSC &bundle)
       { udp.sendBundleToDestination(destination, bundle); });
   status->setIdentity(config.osc_receive_port, projectDir);
   return status;
 }
 
-void wireStatus(StatusSender &status, CueRunner &runner, const AppConfig &config)
+void connectAppStatus(AppStatus &status, CueRunner &runner, const AppConfig &config)
 {
   runner.setStatusCallback(
       [&status, &runner](int number, const std::string &name, bool loaded)
       {
         status.sendCueCurrent(number, name, loaded);
         // Every load re-reads the cue order file (saving it reloads the current cue), so offer
-        // the list each time; the sender only sends it when it changed. runner holds its Lua
+        // the list each time; AppStatus only sends it when it changed. runner holds its Lua
         // lock here and cueNames() takes it again (recursive).
         status.sendCueList(runner.cueNames());
       });

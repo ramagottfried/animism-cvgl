@@ -14,7 +14,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -83,10 +82,6 @@ public:
   // Deliver a mouse button press/release to the cue as a "mouse" event.
   // Position is passed in both normalized (0-1 over the window) and pixel form.
   void mouseToLua(int button, int action, int mods, double nx, double ny, double px, double py);
-
-  std::optional<std::vector<float>> getTableColor(const char *key, int tableIndex = -1) const;
-  std::optional<std::vector<cv::Point2f>> getTablePoints(const char *key,
-                                                         int tableIndex = -1) const;
 
   // Check if there are pending CV settings from cue init
   bool hasPendingCVSettings();
@@ -168,6 +163,11 @@ private:
                      MapOSC &stateCache, double cueTime, double pieceTime,
                      const std::string &source);
   void driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output, const std::string &source);
+  // driveCueTick's steps, in order. Caller holds m_luaLock.
+  void reloadIfChanged();
+  void reenterIfSCBooted();
+  // True while the first cue is held (server not ready yet); starts cueTime when it lets go.
+  bool holdFirstCue();
 
   // The one tick path every entry point goes through. Copies `event` and `data` into the tick
   // storage below, runs driveCueTick, and returns what the cue wrote. Caller holds m_luaLock.
@@ -195,7 +195,7 @@ private:
   std::atomic<bool> m_isNewCue = false;
   timepoint_t m_pieceStartTime;
   timepoint_t m_cueStartTime;
-  // false until the first cue is let through driveCueTick step 1c (server answered, or 2 s)
+  // false until holdFirstCue() lets the first cue go (server answered, or 2 s)
   std::atomic<bool> m_firstInitReleased{false};
   MapOSC m_stateCache;
   MapOSC m_evalOutput; // `output` global during evalLua
@@ -257,7 +257,7 @@ private:
    */
   void sendOutput(MapOSC &bundle);
   // Under m_luaLock, like every call of m_processorChangedFn.
-  bool isStale(const AnalysisData &data) const;
+  bool processorChanged(const AnalysisData &data) const;
   // Closes what the cue left open when tracking restarted (processor change, passthrough,
   // /cv/track/reset): on the first frame after a restart, rewrites data's note-off lists to hold
   // every open id, then records this frame's note-ons/offs. Under m_luaLock; not for stale

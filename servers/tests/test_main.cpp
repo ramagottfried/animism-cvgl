@@ -31,7 +31,7 @@ using json = nlohmann::json;
 #include "ScreenFit.hpp"
 #include "OscTypes.hpp"
 #include "SettingsDump.hpp"
-#include "StatusSender.hpp"
+#include "AppStatus.hpp"
 #include "SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
@@ -2469,7 +2469,7 @@ static bool test_anim_status()
 
   // No status destinations: nothing is sent, and /anim is still stripped.
   {
-    cue_app::StatusSender off({}, sink);
+    cue_app::AppStatus off({}, sink);
     off.sendCueList({"a"});
     off.sendCueCurrent(1, "a", true);
     off.sendSnapshot();
@@ -2481,7 +2481,7 @@ static bool test_anim_status()
     check(sent.empty(), "no destinations: nothing sent");
   }
 
-  cue_app::StatusSender st({"console", "other"}, sink);
+  cue_app::AppStatus st({"console", "other"}, sink);
   st.setIdentity(8888, "/proj/x");
   st.sendCueList({"intro", "outro"});
   st.sendCueList({"intro", "outro"}); // unchanged: not repeated
@@ -2557,7 +2557,7 @@ static bool test_anim_status()
   // Heartbeat: hello right away, bye once on stop.
   sent.clear();
   {
-    cue_app::StatusSender hb({"console"}, sink);
+    cue_app::AppStatus hb({"console"}, sink);
     hb.setIdentity(1, "/p");
     hb.start();
     hb.stop();

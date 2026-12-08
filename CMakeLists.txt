@@ -283,7 +283,7 @@ add_executable(lua_core
         "${APP_DIR}/cvgl_lua_MainProcess.cpp"
         "${APP_DIR}/ConfigLoader.cpp"
         "${APP_DIR}/CueAppSetup.cpp"
-        "${APP_DIR}/StatusSender.cpp"
+        "${APP_DIR}/AppStatus.cpp"
         "${APP_DIR}/SettingsDump.cpp"
         "${APP_DIR}/OscTypes.cpp"
         "${APP_DIR}/CameraFactory.cpp"
@@ -316,7 +316,7 @@ add_executable(lua_cli
         "servers/lua_cli/LuaCliProcess.cpp"
         "servers/lua_core/ConfigLoader.cpp"
         "servers/lua_core/CueAppSetup.cpp"
-        "servers/lua_core/StatusSender.cpp"
+        "servers/lua_core/AppStatus.cpp"
 )
 target_include_directories(lua_cli PRIVATE "servers/lua_cli" "servers/lua_core")
 target_link_libraries(lua_cli PRIVATE libcvgl)
@@ -327,7 +327,7 @@ add_dependencies(lua_cli build_stamp)
 add_executable(cvgl_tests
         "servers/tests/test_main.cpp"
         "servers/lua_core/ConfigLoader.cpp"
-        "servers/lua_core/StatusSender.cpp"
+        "servers/lua_core/AppStatus.cpp"
         "servers/lua_core/SettingsDump.cpp"
         "servers/lua_core/OscTypes.cpp"
 )

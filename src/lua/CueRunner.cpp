@@ -462,7 +462,7 @@ void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
 
   // Made by a processor that has since been deselected: not this cue's to see.
-  if (isStale(data))
+  if (processorChanged(data))
     return;
 
   // Before the cache, so timer/osc ticks see the same lists as the frame tick.
@@ -514,7 +514,7 @@ MapOSC CueRunner::runTick(const MapOSC &event, const char *source)
   const auto latest = std::atomic_load(&m_cachedAnalysisData);
   // After a processor change the cache still holds the old processor's last frame until the new
   // one's first arrives; a tick in between sees no analysis rather than that.
-  if (isStale(*latest))
+  if (processorChanged(*latest))
     return runTick(event, AnalysisData{}, source);
   return runTick(event, *latest, source);
 }
@@ -525,7 +525,7 @@ void CueRunner::setProcessorChangedFn(std::function<bool(const AnalysisData &)> 
   m_processorChangedFn = std::move(changed);
 }
 
-bool CueRunner::isStale(const AnalysisData &data) const
+bool CueRunner::processorChanged(const AnalysisData &data) const
 {
   return m_processorChangedFn && m_processorChangedFn(data);
 }
@@ -811,102 +811,60 @@ void CueRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data
 void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
                              const std::string &source)
 {
-  // 1. Hot reload check (file watcher triggered)
-  if (m_cueNeedsReload.exchange(false))
-  {
-    std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
-    loadCue(m_currentCueNumber.load());
-    m_cueStartTime = sys_clock_t::now();
-  }
+  reloadIfChanged();
+  reenterIfSCBooted();
+  if (holdFirstCue())
+    return;
 
-  // 1b. SC booted: its /sc/reset cleared the voice group, so the running cue's
-  // voices are gone. Re-enter the cue (init again, cueTime from 0) once the
-  // server can take spawns, so the cue sounds without leaving and coming back.
-  if (m_scManager && m_scManager->getCueReload())
-  {
-    std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
-              << " (its voices were cleared)" << std::endl;
-    loadCue(m_currentCueNumber.load(), false);
-    m_cueStartTime = sys_clock_t::now();
-  }
-
-  // 1c. App start: hold the first cue (init AND update) until the server has
-  // answered /getBuffers, or init's spawns are refused for want of the pools
-  // and name maps, with nothing to run it again. cueTime starts when it is let go.
-  if (m_scManager && !m_firstInitReleased)
-  {
-    if (!m_scManager->readyForFirstCueInit())
-      return;
-    m_firstInitReleased = true;
-    m_cueStartTime = sys_clock_t::now();
-  }
-
-  // 2. Time calculations
   timepoint_t now = sys_clock_t::now();
   duration_t pieceTime = now - m_pieceStartTime;
   duration_t cueTime = now - m_cueStartTime;
 
-  // 3. Cue init (runs once after cue change)
+  // Init runs once, on the first tick after a cue is loaded.
   if (m_isNewCue.exchange(false))
   {
     callCueInit(m_cueInitFnRef.load(), output, m_stateCache, pieceTime.count());
   }
 
-  // 4. Cue update
   callCueUpdate(m_cueUpdateFnRef.load(), event, data, output, m_stateCache, cueTime.count(),
                 pieceTime.count(), source);
 }
 
-std::optional<std::vector<float>> CueRunner::getTableColor(const char *key, int tableIndex) const
+// A watched file changed (the file watcher set the flag): load the current cue again.
+void CueRunner::reloadIfChanged()
 {
-  m_luaWrapper->getField(key, tableIndex);
-  if (!m_luaWrapper->isTable())
-  {
-    m_luaWrapper->pop(1);
-    return std::nullopt;
-  }
-
-  std::vector<float> color_vec;
-  m_luaWrapper->pushNil(); // first key
-  while (m_luaWrapper->next(-2))
-  { // table is at -2
-    if (m_luaWrapper->isNumber(-1))
-    {
-      color_vec.push_back(m_luaWrapper->getDouble(-1));
-    }
-    m_luaWrapper->pop(1);
-  }
-  m_luaWrapper->pop(1); // pop the color table
-  return color_vec;
+  if (!m_cueNeedsReload.exchange(false))
+    return;
+  std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
+  loadCue(m_currentCueNumber.load());
+  m_cueStartTime = sys_clock_t::now();
 }
 
-std::optional<std::vector<cv::Point2f>> CueRunner::getTablePoints(const char *key,
-                                                                  int tableIndex) const
+// SC booted: its /sc/reset cleared the voice group, so the running cue's voices are gone.
+// Re-enter the cue (init again, cueTime from 0) once the server can take spawns, so the cue
+// sounds without leaving and coming back. No close: there is nothing left to close.
+void CueRunner::reenterIfSCBooted()
 {
-  m_luaWrapper->getField(key, tableIndex);
-  if (!m_luaWrapper->isTable())
-  {
-    m_luaWrapper->pop(1);
-    return std::nullopt;
-  }
+  if (!m_scManager || !m_scManager->getCueReload())
+    return;
+  std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
+            << " (its voices were cleared)" << std::endl;
+  loadCue(m_currentCueNumber.load(), false);
+  m_cueStartTime = sys_clock_t::now();
+}
 
-  std::vector<cv::Point2f> points_vec;
-  m_luaWrapper->pushNil();
-  while (m_luaWrapper->next(-2))
-  {
-    if (m_luaWrapper->isTable(-1))
-    {
-      auto x = m_luaWrapper->getTableDouble("x", -1);
-      auto y = m_luaWrapper->getTableDouble("y", -1);
-      if (x && y)
-      {
-        points_vec.emplace_back(static_cast<float>(*x), static_cast<float>(*y));
-      }
-    }
-    m_luaWrapper->pop(1);
-  }
-  m_luaWrapper->pop(1);
-  return points_vec;
+// App start: hold the first cue (init AND update) until the server has answered /getBuffers,
+// or init's spawns are refused for want of the pools and name maps, with nothing to run it
+// again. cueTime starts when it is let go.
+bool CueRunner::holdFirstCue()
+{
+  if (!m_scManager || m_firstInitReleased)
+    return false;
+  if (!m_scManager->readyForFirstCueInit())
+    return true;
+  m_firstInitReleased = true;
+  m_cueStartTime = sys_clock_t::now();
+  return false;
 }
 
 void CueRunner::startTimer(int rate)

@@ -856,7 +856,7 @@ top that `/feedback/in` and `/feedback/scalar` are now `pregain` and `fb`, its t
 `/feedback/scalar`), the scene summary in §2, and three stale points
 found while reading for this spec, to verify before editing: §4c omits the input path and the
 cue-output path; the pending-CV-settings mechanism is undocumented; around line 363 it says status
-destinations are not sent yet, but `StatusSender` exists (`CueAppSetup.cpp:60-80`). This doc:
+destinations are not sent yet, but `AppStatus` exists (`CueAppSetup.cpp:60-80`). This doc:
 G2-mask as built, Staging.
 
 ### G2-mask as built
@@ -2678,7 +2678,7 @@ This replaces passes 1-3, the inactive draw, `neededMasks`, `readsInput`, `runMa
   no trails.
 - The pass is today's pass 2, except:
   - unit 0 is the target `/feedback/in` names, when it is a listed target before `feedback` and
-    made this frame. Otherwise unit 0 is `m_no_colour`, a new 1x1 RGBA8 texture holding (0, 0, 0,
+    made this frame. Otherwise unit 0 is `m_no_color`, a new 1x1 RGBA8 texture holding (0, 0, 0,
     0), and the loop holds only its trails. A name that is not a listed target warns once
     (`/feedback/in: 'camera' is not a target in /chain; the loop takes in nothing`), and `""` is
     silent;
@@ -3231,7 +3231,7 @@ void main()
     Otherwise it is the resolved channels, or 0 for no data or a camera-space mask while not
     `m_mapped`, as `resolveConsumers` does for the layer mask.
   - Bind `m_mix` and turn blending off. Use the shader, call `setupUniforms`, and bind units 0-2.
-    An input with no data gets `m_no_colour`, and a missing mask `m_absent_mask`: every sampler
+    An input with no data gets `m_no_color`, and a missing mask `m_absent_mask`: every sampler
     needs a complete texture.
   - Draw `m_quad`, make unit 0 active again, and set `m_mix_made = true`.
 - The pass draws every pixel with blending off, so `m_mix` needs no clear. It runs, and writes
@@ -3883,8 +3883,8 @@ Names (added to G3's table):
 - (Re)make `target` at the screen's size, as `runMixPass` does.
 - For each `image` input k: `resolveTex(name, "/<op>/<NAME>", plan, position, op.name, false)`; a
   camera-space result while not `m_mapped` becomes channels 0. Set `_isf_ch<k>`, `_isf_sp<k>`,
-  `_isf_pm<k>`; bind unit k to the tex, or `m_no_colour` with no data.
-- Bind `m_no_colour` to every unit up to 7 that no input uses (every sampler needs a complete
+  `_isf_pm<k>`; bind unit k to the tex, or `m_no_color` with no data.
+- Bind `m_no_color` to every unit up to 7 that no input uses (every sampler needs a complete
   texture, used or not), and set each `_isf_tex<k>` sampler uniform to unit k (all eight: an unset
   sampler reads unit 0).
 - Set `transform_matrix` (identity), `RENDERSIZE` (`m_screen_size`), `TIME` (`m_scene_time`, after

@@ -207,7 +207,7 @@ bool cvglScene::init(const std::vector<std::string> &shader_paths, glm::ivec2 sc
   m_absent_mask = makeConstant(GL_RG8, GL_RG, absent);
   // No colour: transparent black.
   const unsigned char none[4] = {0, 0, 0, 0};
-  m_no_colour = makeConstant(GL_RGBA8, GL_RGBA, none);
+  m_no_color = makeConstant(GL_RGBA8, GL_RGBA, none);
   m_quad = std::make_unique<cvglStandardObject>();
   m_quad->updateWithQuad(cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 0, 1, 1));
   m_quad->upload();
@@ -826,7 +826,7 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
   attrs->step = (m_analysed.placed && fresh) ? attrs->amt * dt : 0.0f;
 
   // What goes in: a listed target before the loop, once made this frame.
-  GLuint in = m_no_colour->getTexID();
+  GLuint in = m_no_color->getTexID();
   if (!nm.feedback_in.empty())
   {
     int q = -1;
@@ -905,9 +905,9 @@ void cvglScene::runMixPass(const Names &nm, const Plan &plan, int position)
   m_shader_specs.at(MixShaderSpec::tag::Name)->setupUniforms(shader, attrs, RenderContext{});
   // Every sampler needs a complete texture, used or not.
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, a.channels > 0 ? a.id : m_no_colour->getTexID());
+  glBindTexture(GL_TEXTURE_2D, a.channels > 0 ? a.id : m_no_color->getTexID());
   glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, b.channels > 0 ? b.id : m_no_colour->getTexID());
+  glBindTexture(GL_TEXTURE_2D, b.channels > 0 ? b.id : m_no_color->getTexID());
   glActiveTexture(GL_TEXTURE2);
   glBindTexture(GL_TEXTURE_2D, attrs->mask_channels > 0 ? mask.id : m_absent_mask->getTexID());
   m_quad->draw(GL_TRIANGLES);
@@ -954,7 +954,7 @@ void cvglScene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan
     // Every sampler needs a complete texture, used or not.
     glActiveTexture(GL_TEXTURE0 + k);
     glBindTexture(GL_TEXTURE_2D,
-                  images[k].channels > 0 ? images[k].id : m_no_colour->getTexID());
+                  images[k].channels > 0 ? images[k].id : m_no_color->getTexID());
   }
   shader.setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
   shader.setVec2("RENDERSIZE", glm::vec2(float(w), float(h)));

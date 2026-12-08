@@ -1,4 +1,4 @@
-// in servers/lua_core/StatusSender.hpp
+// in servers/lua_core/AppStatus.hpp
 #pragma once
 
 #include "MapOSC.hpp"
@@ -19,18 +19,18 @@
 namespace cue_app
 {
 
-class StatusSender
+class AppStatus
 {
 public:
   // Sends one bundle to the named destination (the app passes cvglUDPServer's).
   using Sink = std::function<void(const std::string &destination, const MapOSC &bundle)>;
 
   // `destinations` empty = every method is a no-op.
-  StatusSender(std::vector<std::string> destinations, Sink sink);
-  ~StatusSender();
+  AppStatus(std::vector<std::string> destinations, Sink sink);
+  ~AppStatus();
 
-  StatusSender(const StatusSender &) = delete;
-  StatusSender &operator=(const StatusSender &) = delete;
+  AppStatus(const AppStatus &) = delete;
+  AppStatus &operator=(const AppStatus &) = delete;
 
   bool enabled() const
   {
@@ -122,7 +122,7 @@ private:
 // bundle, like SuperColliderManager::stripSCInternalMessages: the caller then returns, so a status
 // request never fires a cue tick. Call it after stripSCInternalMessages and before
 // setMainParams/oscToLua.
-bool handleAnimMessages(MapOSC &b, StatusSender &status);
+bool handleAnimMessages(MapOSC &b, AppStatus &status);
 
 // Name and type of each entry in the `cameras` config, with the name the GUI shows when the
 // config gives none ("DeckLink 0", "OpenCV 0", a movie's file name).
