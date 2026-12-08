@@ -1,7 +1,8 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Open: `m_analysed`, until the Placement question is settled; Q5 (when contours update) deferred.
+Agreed, not built: "Where a picture sits" (`Transform2D`, 2026-12-08). Open: Q5 (when contours
+update) deferred.
 See Open questions.
 
 **Built 2026-12-08: Q2** (the methods cleared when read, the cue's function refs, the
@@ -98,7 +99,7 @@ texture `consumer` names stay (the producer/consumer design term).
 | now | agreed |
 |---|---|
 | `m_no_colour` | **`m_no_color`** |
-| `m_analysed` (a `Placement`), `analysedPlacement()` | open: left until the Placement question is settled (2026-12-08). Candidate from "The analysis frame and camera" (`analyzed*` rejected there): `m_analysis_placement`, `analysisPlacement()` |
+| `m_analysed` (a `Placement`), `analysedPlacement()` | moved to "Where a picture sits" (A agreed 2026-12-08; names proposed there) |
 
 ### Wanted
 
@@ -263,15 +264,109 @@ with the textures and analysis made from it. Not the processor's output, so not 
 | `cvglScene::setAnalysedSource(camera_id, size)` | `setAnalysisCamera(camera_id, size)` |
 | `cvglScene::m_analysed_camera`, `m_analysed_size` | `m_analysis_camera`, `m_analysis_size` |
 | `m_use_camera_id` (main process; what `/video/source` sets) | `m_analysis_camera_id` (candidate) |
-| `cvglScene::m_analysed` (a `Placement`), `analysedPlacement()` | `m_analysis_placement`, `analysisPlacement()` -- pending the Placement question |
+| `cvglScene::m_analysed` (a `Placement`), `analysedPlacement()` | see "Where a picture sits" (proposed: `m_analysis_on_screen`, `analysisToScreen()`) |
 | `cvglCV::getCaptureFrame()` | dead, deleted (see Cleanup) |
 
 Rejected: `analyzedFrame()` family, `getProcessDisplay()`, `setAnalyzedCamera()`.
 
-**Placement, open.** `Placement` (`include/ScreenFit.hpp`) is where one image sits on the screen,
-made by `place(image, screen, area, fit)`, held in the forms its readers need: `transform`
-(contour vertices), `screen_to_image` (shaders reading textures), `bounds` (visible part under
-Fill), `scissor`, `to_screen` (cursor, `setCameraToScreen`), `placed`. One per camera view.
+**Placement**: settled by "Where a picture sits" below (`Placement` and `place()` go).
+
+### Where a picture sits: `Transform2D` (A agreed 2026-12-08)
+
+**Agreed in chat: A**, one map type for both stages (camera -> screen, screen -> window), named
+**`Transform2D`**. Also agreed in chat: the setting `SourceView` -> `Placement`, `analysisToScreen()`,
+the type's and builders' names, the file name, and two members per source for one render ("per
+render" below). The whole section is agreed.
+
+Why: every map in `include/ScreenFit.hpp` is the same kind, an axis-aligned scale plus offset (a
+flip is a negative scale), written in different conventions. `place()` fits the camera picture
+into an area of the screen and stores the result five ways (`transform`, `screen_to_image`,
+`to_screen`, `bounds`, `scissor`); `fitRect` repeats its Fit arithmetic for the screen -> window
+stage; `cursorToScreen` is that stage's inverse rebuilt by hand; `cameraToWindow` chains the two
+stages through five convention matrices (`P A Sm R F`).
+
+The type, in `include/Transform2D.hpp` (agreed; replaces `ScreenFit.hpp`):
+
+```cpp
+// An axis-aligned map from one 2D space to another, Y down in both: q = p * scale + offset.
+// A flip is a negative scale.
+struct Transform2D
+{
+  glm::vec2 scale{1.0f};
+  glm::vec2 offset{0.0f};
+  glm::vec2 apply(glm::vec2 p) const;
+  Transform2D then(Transform2D next) const; // this map, then next
+  Transform2D inverse() const;              // scale must be non-zero
+  glm::mat3 matrix() const;       // the same map as a 2D affine matrix
+  glm::mat4 ndcMatrix() const;    // the same map between the two spaces' NDC (Y up): a vertex
+                                  // shader's transform_matrix
+  glm::mat3 sampleMatrix() const; // destination GL texcoords (bottom-left) -> source 0-1
+                                  // (top-left): what a shader reading the source applies
+};
+```
+
+Built from rects, in the same file (agreed):
+
+| name | replaces |
+|---|---|
+| `fitRect(picture, area, fit)`: the whole picture scaled uniformly into the rect `area`, centred, Fit or Fill; a rect in `area`'s units. A zero size in either gives (0, 0, 0, 0) | `fitRect(screen, area)` (Fit only, area at the origin) and `place()`'s own fit |
+| `cameraToScreen(image, screen, area, fit)` -> `std::optional<Transform2D>`, camera 0-1 -> screen 0-1; nullopt when a size is not positive | `place()`; nullopt is `placed = false` |
+| `screenToWindow(region, screen, window, flip)` -> `std::optional<Transform2D>`, screen 0-1 -> window units (the units `window` is given in): through `regionPixels(region)`, the flip inside the region, then `fitRect` in the window; nullopt when the region has no rect in the window | `regionInWindow`, and the window halves of `cursorToScreen` / `cameraToWindow` |
+| `visibleBounds(toScreen, area)`: the part of the source that `area` shows, in source 0-1, clamped: (min.xy, max.xy) | `Placement::bounds` |
+| `regionPixels(region, screen)` unchanged; the scissor is `regionPixels` of the area clamped to 0..1 | `Placement::scissor` |
+| `Fit` unchanged | |
+
+Deleted: `Placement`, `place()`, `regionInWindow`, `cursorToScreen`, `cameraToWindow`.
+
+The readers:
+
+- **cvglScene, the setting.** `SourceView { fit, area }` -> **`Placement`**: with the struct gone
+  the word is free, `m_placement_lock` already names it, and ARCHITECTURE.md and
+  `cvgl_annotations.lua` already call `/video/<n>/fit` + `/area` "the placement". Ends the clash
+  with `cvglViews::viewOf` (two `viewOf`s today). `m_views` -> `m_placements`, `viewOf(id)` ->
+  `placementOf(id)`.
+- **cvglScene, per render (agreed 2026-12-08: two members per source, no new type).** At the top
+  of `render`, each source's placement is read once (one `placementOf` call, as now) and gives two
+  members: `std::optional<Transform2D> m_analysis_to_screen` and `glm::vec4 m_analysis_area` (this
+  render's copy of the area); `std::vector<std::optional<Transform2D>> m_camera_to_screen` and
+  `std::vector<glm::vec4> m_camera_areas`, by camera id. The copy is why: OSC can change the area
+  mid-render, and every reader in one render must see the area its transform was made from. `fit`
+  is used only to build, so not kept. Replaces `m_analysed` and `m_camera_placements`. Feedback,
+  motion, cv masks and `cameraRef` take `sampleMatrix()` and `visibleBounds(to_screen, area)`;
+  `.placed` checks become `!m_analysis_to_screen` (etc.); `m_vel_to_screen` is
+  diag(scale.x, -scale.y) when there is a transform, the identity otherwise (as now).
+  `analysedPlacement()` -> `analysisToScreen()`, returning `const std::optional<Transform2D> &`.
+- **cvglRenderer.** `draw()` loses its `Placement` parameter; `RenderContext` gains
+  `std::optional<Transform2D> cameraToScreen` and `glm::ivec4 cameraScissor`. A camera-space
+  drawable is skipped when there is no transform, gets `ndcMatrix()` as `transform_matrix`, and the
+  scissor as now.
+- **MainProcess.** `setCameraToScreen(analysisToScreen().value_or(Transform2D{}))`. GUI overlay:
+  `analysisToScreen().value_or({}).then(screenToWindow(...).value_or({})).matrix()`. Cursor:
+  `screenToWindow(...)->inverse().apply(cursor)`, (0, 0) when nullopt (as now).
+- **Utility_FFI.** `setCameraToScreen(const Transform2D &)`; Lua's `cameraToScreen(x, y)` unchanged.
+- **cvglViews blit, `capToWorkArea`.** `fitRect(size, {0, 0, w, h}, Fit::Fit)`. The blit's edge
+  swap for a flip stays: it moves a rect, not points.
+
+Behaviour: none intended. Known differences: the scissor rounds through `regionPixels` (double)
+rather than `place()`'s float `lround`, so it can differ by one pixel at an exact half; with an
+empty window the GUI overlay's matrix is the identity rather than collapsing to (0, 0) (nothing
+shows either way). Matrices equal up to float rounding.
+
+Verification, a build step, not committed: keep the old `ScreenFit.hpp` functions beside the new
+ones while building; add a temporary check that the new forms agree with `transform`,
+`screen_to_image`, `to_screen`, `bounds`, `scissor`, `cursorToScreen` and `cameraToWindow` over a
+grid (image aspects wider and taller than the screen, areas inside and past the screen's edge, Fit
+and Fill, every `Flip`, several window sizes), to 1e-5 and the scissor to +-1; run it; then delete
+the old functions and the check. `test_screen_fit` is rewritten against the new API with its
+current expected values.
+
+Docs: ARCHITECTURE.md (Placements (S2), the renderer's `draw` and `transform_matrix`, the
+`cvglRenderer::draw(...)` flow line), CHANGELOG, the `Utility_FFI.h` comment. Other plan docs that
+mention `Placement` stay as written.
+
+Noticed, not proposed: `m_analysis_to_screen` is built from the analysis frame's size,
+`m_camera_to_screen[analysis camera]` from that camera's slot size. In 0-1 they are equal whenever
+the two aspects match, so the analysis one may be redundant. Not checked.
 
 Spelling sweep, open: "analysed" also appears in comments across src/, include/,
 `lua-lib/cvgl_annotations.lua` and docs; colour/behaviour/normalis- in several files.
@@ -338,6 +433,16 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
 
 ## Decided against
 
+- Where a picture sits (2026-12-08), B: rename only (`Placement` -> `ScreenPlacement`, the window
+  half -> `ScreenInWindow.hpp`): the two names rhyme and the jobs stay duplicated (two fits, a
+  hand-converted `cameraToWindow`). Type names: `ScreenPlacement` / `ScreenInfo` (B's; `Info` says
+  nothing), `ScreenTransform` ("screen" is wrong for `screenToWindow`, and not an end of
+  `cameraToWindow`), `FrameTransform` ("frame" is a camera frame here, about 700 identifiers),
+  `SpaceTransform` (offered as the alternative, not chosen). Per render: a record type holding the
+  transform and the area copy (`OnScreen`, `ThisRender`): a third word next to `Placement` and
+  `Transform2D`, for a pair two plain members say; readers reading the live placement's area (no
+  copy): an OSC change mid-render could pair a new area with the old transform, and every read
+  takes the lock.
 - Analysis hand-off, (a) track at once on whichever thread made the result: kept the passthrough
   tick on the camera thread. (b) Always re-queue tracking: kept the processor path's extra hop and
   its wait behind queued analysis. Chose one task per frame.
