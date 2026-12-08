@@ -10,7 +10,7 @@
 #include "IControllable.hpp"
 #include "OscTypes.hpp"
 #include "ParameterHelpers.hpp"
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 #include "Utility_FFI.h"
 #include "cvglScene.hpp"
 
@@ -779,7 +779,7 @@ void cvgl_lua_MainProcess::draw()
     m_last_draw_time = now;
 
     m_scene->render(dt);
-    Utility_FFI::setCameraToScreen(m_scene->analysedPlacement().to_screen);
+    Utility_FFI::setCameraToScreen(m_scene->analysisToScreen().value_or(Transform2D{}));
   }
 
   m_recorder->update(scene_drawn ? &m_scene->screen() : nullptr, glfwGetTime());
@@ -789,9 +789,11 @@ void cvgl_lua_MainProcess::draw()
   int window_w = 0, window_h = 0;
   glfwGetWindowSize(context.getWindow(), &window_w, &window_h);
   m_gui.setCameraToWindow(
-      cameraToWindow(m_scene ? m_scene->analysedPlacement().transform : glm::mat4(1.0f),
-                     glm::vec2(m_screen_size), glm::vec2(window_w, window_h),
-                     m_views->views().front().region, m_views->views().front().flip));
+      (m_scene ? m_scene->analysisToScreen().value_or(Transform2D{}) : Transform2D{})
+          .then(screenToWindow(m_views->views().front().region, m_screen_size,
+                               glm::vec2(window_w, window_h), m_views->views().front().flip)
+                    .value_or(Transform2D{}))
+          .matrix());
   m_gui.update(m_inspector_bundle.front(), is_new.inspector_bundle);
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
@@ -1000,8 +1002,9 @@ void cvgl_lua_MainProcess::normalizedCursor(GLFWwindow *window, double px, doubl
   const Flip flip = view ? view->flip : Flip::None;
   // Read per call rather than cached: fullscreen toggling (F/W below) resizes
   // the window, and a stale size would quietly skew every subsequent position.
-  const glm::dvec2 n =
-      cursorToScreen(glm::dvec2(px, py), glm::dvec2(w, h), glm::dvec2(m_screen_size), region, flip);
+  const auto toWindow = screenToWindow(region, m_screen_size, glm::vec2(w, h), flip);
+  const glm::dvec2 n = toWindow ? glm::dvec2(toWindow->inverse().apply(glm::vec2(px, py)))
+                                : glm::dvec2(0.0);
   nx = n.x;
   ny = n.y;
 }

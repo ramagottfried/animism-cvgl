@@ -1,6 +1,6 @@
 
 #include "cvglContext.hpp"
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 
 using namespace std;
 
@@ -34,7 +34,7 @@ glm::ivec2 capToWorkArea(glm::ivec2 size)
         glfwGetMonitorWorkarea(primary, &wx, &wy, &ww, &wh);
     if (ww > 0 && wh > 0 && (size.x > ww || size.y > wh))
     {
-        glm::vec4 r = fitRect(glm::vec2(size), glm::vec2(ww, wh));
+        glm::vec4 r = fitRect(glm::vec2(size), glm::vec4(0, 0, ww, wh), Fit::Fit);
         return glm::ivec2(std::max(1, (int)std::floor(r.z)), std::max(1, (int)std::floor(r.w)));
     }
     return size;

@@ -6,6 +6,27 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (c) — `Transform2D`: where a picture sits
+
+- **Replaced (C++ only; nothing Lua-facing, Lua's `cameraToScreen(x, y)` is unchanged):**
+  `include/ScreenFit.hpp` -> `include/Transform2D.hpp`. `Transform2D` is `q = p * scale + offset`
+  (`apply`, `then`, `inverse`, `matrix`, `ndcMatrix`, `sampleMatrix`); builders `fitRect(picture,
+  area, fit)`, `cameraToScreen`, `screenToWindow`, `visibleBounds`; `Fit` and `regionPixels` stay.
+  Deleted: `Placement` (the old struct) and `place()`, `regionInWindow`, `cursorToScreen`,
+  `cameraToWindow`.
+- **Renames:** `cvglScene::SourceView` -> `Placement`, `m_views` -> `m_placements`, `viewOf` ->
+  `placementOf`; `analysedPlacement()` -> `analysisToScreen()` (`const std::optional<Transform2D> &`).
+  `m_analysed` and `m_camera_placements` -> `m_analysis_to_screen` / `m_analysis_area` and
+  `m_camera_to_screen` / `m_camera_areas` (one `placementOf` per source at the top of `render`).
+  `cvglRenderer::draw` loses its placement parameter; `RenderContext` gains `cameraToScreen` and
+  `cameraScissor`. `Utility_FFI::setCameraToScreen` takes a `Transform2D`.
+- **Known differences:** the scissor rounds through `regionPixels` (double) rather than a float
+  `lround`, so it can differ by one pixel at an exact half; with an empty window the GUI overlay's
+  matrix is the identity rather than collapsing to (0, 0); a zero-size area (not reachable by OSC,
+  which refuses it) is now unplaced, where it used to be placed with NaN sampling maps. Matrices
+  equal up to float rounding (checked against the old functions over a grid before deleting them).
+- Design and the ones turned down: `docs/naming-and-flow-plan.md`, "Where a picture sits".
+
 ## 2026-12-08 (b) — `AppStatus`; `new…` factories; `driveCueTick` steps named
 
 - **Renames (C++ only; no behaviour change, nothing Lua-facing):**

@@ -3,7 +3,7 @@
 #include "Drawable.hpp"
 #include "IControllable.hpp"
 #include "IsfOperation.hpp"
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 #include "ShaderSpec.hpp"
 #include "cv/CvTexSet.hpp"
 #include "cvglAnalysisData.hpp"
@@ -83,10 +83,10 @@ public:
   // from, and the analysis frame's size. A size with a zero component is unknown: the source is
   // unplaced. GL thread.
   void setAnalysisCamera(int camera_id, glm::ivec2 size);
-  // The analysed source's placement as of the last render.
-  const Placement &analysedPlacement() const
+  // The analysed source's camera 0-1 -> screen 0-1 map as of the last render; nullopt when unplaced.
+  const std::optional<Transform2D> &analysisToScreen() const
   {
-    return m_analysed;
+    return m_analysis_to_screen;
   }
 
   // The screen itself, for the recorder to read back. Only after init.
@@ -431,21 +431,25 @@ private:
   std::unique_ptr<cvglScreen> m_screen;
   // Each source's placement: set by /video/<id>/fit and /video/<id>/area (any thread, under
   // m_placement_lock) and read by render.
-  struct SourceView
+  struct Placement
   {
     Fit fit = Fit::Fit;
     glm::vec4 area{0.0f, 0.0f, 1.0f, 1.0f}; // x, y, w, h in screen 0-1, top-left origin
   };
   mutable std::mutex m_placement_lock;
-  std::vector<SourceView> m_views;        // by camera id
-  SourceView viewOf(int camera_id) const; // the default for an id with no entry
+  std::vector<Placement> m_placements;        // by camera id
+  Placement placementOf(int camera_id) const; // the default for an id with no entry
   // The analysed source, set by setAnalysisCamera (GL thread) and placed in every render. A
   // camera-space image is read through the placement of the source it came from.
   int m_analysis_camera = -1;
   glm::ivec2 m_analysis_size{0, 0};
-  Placement m_analysed;
-  std::vector<Placement> m_camera_placements; // by camera id: camera_<n>'s
-  // Camera-space velocity -> screen-space, from the analysed placement's transform.
+  // This render's maps, set at the top of render. Each area is the copy its transform was made
+  // from: OSC can change a placement mid-render, so every reader in one render uses the copy.
+  std::optional<Transform2D> m_analysis_to_screen; // nullopt: unplaced
+  glm::vec4 m_analysis_area{0.0f, 0.0f, 1.0f, 1.0f};
+  std::vector<std::optional<Transform2D>> m_camera_to_screen; // by camera id: camera_<n>'s
+  std::vector<glm::vec4> m_camera_areas;                      // by camera id
+  // Camera-space velocity -> screen-space, from the analysis camera's map.
   glm::mat2 m_vel_to_screen{1.0f};
 
   // CV textures: the known names, a scene-owned texture for each and the channel count of its

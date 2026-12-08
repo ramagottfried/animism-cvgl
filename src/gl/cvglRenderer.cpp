@@ -8,11 +8,11 @@
      return true;
  }
 
- void cvglRenderer::draw(const std::vector<const Drawable*>& sorted_drawables, const std::unordered_map<std::string, std::unique_ptr<ShaderSpec>>& specs, const Placement& analysed, const RenderContext& context)
+ void cvglRenderer::draw(const std::vector<const Drawable*>& sorted_drawables, const std::unordered_map<std::string, std::unique_ptr<ShaderSpec>>& specs, const RenderContext& context)
  {
      for (const auto* d : sorted_drawables)
      {
-        if (d->camera_space && !analysed.placed) continue;
+        if (d->camera_space && !context.cameraToScreen) continue;
         if (!d->enabled || !d->mesh || d->mesh->getVertexCount() == 0) {
             //std::cout << "bailing on " << d->name << " enabled " << d->enabled << " mesh " << d->mesh << " count " << d->mesh->getVertexCount() << std::endl;
             continue;
@@ -28,11 +28,11 @@
 
         // 2. Set common uniforms that apply to all objects.
         current_shader->setMat4(common_uniform::TransformMatrix,
-                                d->camera_space ? analysed.transform : glm::mat4(1.0f));
+                                d->camera_space ? context.cameraToScreen->ndcMatrix() : glm::mat4(1.0f));
         if (d->camera_space)
         {
             glEnable(GL_SCISSOR_TEST);
-            glScissor(analysed.scissor.x, analysed.scissor.y, analysed.scissor.z, analysed.scissor.w);
+            glScissor(context.cameraScissor.x, context.cameraScissor.y, context.cameraScissor.z, context.cameraScissor.w);
         }
         else
             glDisable(GL_SCISSOR_TEST);

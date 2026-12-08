@@ -1,6 +1,6 @@
 #include "cvglScene.hpp"
 #include "ParameterHelpers.hpp"
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 #include "StandardShaderSpecs.hpp"
 #include "cvglContourGeometryExtractor.h"
 #include "cvglLineObject.h"
@@ -258,30 +258,47 @@ void cvglScene::render(float dt)
   for (auto &op : m_ops)
     op.made = false;
 
-  // Each source's placement: the analysed one, and camera_<n> from its slot's frame.
+  // Each source's map to the screen: the analysed one, and camera_<n> from its slot's frame. One
+  // placementOf call per source gives the transform and the area copy, so the two agree for the
+  // whole render even if OSC changes the area meanwhile.
   const glm::vec2 screen(m_screen_size);
   {
-    const SourceView view = viewOf(m_analysis_camera);
-    m_analysed = place(glm::vec2(m_analysis_size), screen, view.area, view.fit);
+    const Placement placement = placementOf(m_analysis_camera);
+    m_analysis_area = placement.area;
+    m_analysis_to_screen =
+        cameraToScreen(glm::vec2(m_analysis_size), screen, placement.area, placement.fit);
   }
-  m_camera_placements.resize(m_camera_slots.size());
+  m_camera_to_screen.resize(m_camera_slots.size());
+  m_camera_areas.resize(m_camera_slots.size());
   for (size_t n = 0; n < m_camera_slots.size(); ++n)
   {
-    const SourceView view = viewOf(int(n));
-    m_camera_placements[n] = place(glm::vec2(m_camera_slots[n].size), screen, view.area, view.fit);
+    const Placement placement = placementOf(int(n));
+    m_camera_areas[n] = placement.area;
+    m_camera_to_screen[n] =
+        cameraToScreen(glm::vec2(m_camera_slots[n].size), screen, placement.area, placement.fit);
   }
-  // Camera-space velocity -> screen-space: the transform's 2D part, with Y flipped.
+  // Camera-space velocity -> screen-space: the transform's scale, with Y flipped.
   m_vel_to_screen = glm::mat2(1.0f);
-  if (m_analysed.placed)
-    m_vel_to_screen = glm::mat2(m_analysed.transform[0][0], m_analysed.transform[0][1],
-                                m_analysed.transform[1][0], m_analysed.transform[1][1]) *
-                      glm::mat2(1, 0, 0, -1);
+  if (m_analysis_to_screen)
+    m_vel_to_screen = glm::mat2(m_analysis_to_screen->scale.x, 0, 0, -m_analysis_to_screen->scale.y);
 
   RenderContext context;
   context.screenAspect = float(m_screen_size.x) / float(m_screen_size.y);
   context.screenHeight = m_screen_size.y;
-  context.pictureAspect = m_analysed.placed ? float(m_analysis_size.x) / float(m_analysis_size.y)
-                                            : context.screenAspect;
+  context.pictureAspect = m_analysis_to_screen
+                              ? float(m_analysis_size.x) / float(m_analysis_size.y)
+                              : context.screenAspect;
+  context.cameraToScreen = m_analysis_to_screen;
+  if (m_analysis_to_screen)
+  {
+    // The area clamped to the screen, in pixels.
+    const glm::vec4 &a = m_analysis_area;
+    const float x0 = std::clamp(a.x, 0.0f, 1.0f), x1 = std::clamp(a.x + a.z, 0.0f, 1.0f);
+    const float y0 = std::clamp(a.y, 0.0f, 1.0f), y1 = std::clamp(a.y + a.w, 0.0f, 1.0f);
+    context.cameraScissor =
+        regionPixels(glm::vec4(x0, y0, std::max(x1 - x0, 0.0f), std::max(y1 - y0, 0.0f)),
+                     m_screen_size);
+  }
 
   // The drawables whose into holds position, in draw order.
   auto drawInto = [&](int position)
@@ -294,7 +311,7 @@ void cvglScene::render(float dt)
           std::find(it->second.begin(), it->second.end(), position) != it->second.end())
         m_pass_list.push_back(d);
     }
-    m_renderer->draw(m_pass_list, m_shader_specs, m_analysed, context);
+    m_renderer->draw(m_pass_list, m_shader_specs, context);
   };
 
   syncTargets(P);
@@ -818,12 +835,13 @@ void cvglScene::runLoopPass(const Names &nm, const Plan &plan, int position, flo
   cvglFramebuffer &previous = *m_loop[1 - m_loop_n];
 
   auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-  attrs->field_map = m_analysed.screen_to_image;
-  attrs->field_bounds = m_analysed.bounds;
+  attrs->field_map = m_analysis_to_screen ? m_analysis_to_screen->sampleMatrix() : glm::mat3(1.0f);
+  attrs->field_bounds = m_analysis_to_screen ? visibleBounds(*m_analysis_to_screen, m_analysis_area)
+                                             : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
   attrs->vel_to_screen = m_vel_to_screen;
   attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
   attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
-  attrs->step = (m_analysed.placed && fresh) ? attrs->amt * dt : 0.0f;
+  attrs->step = (m_analysis_to_screen && fresh) ? attrs->amt * dt : 0.0f;
 
   // What goes in: a listed target before the loop, once made this frame.
   GLuint in = m_no_color->getTexID();
@@ -1039,14 +1057,14 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
   const CvTexSlot *cv_slot = cv ? &m_cv_textures.at(mask.name.substr(3)) : nullptr;
-  if (cv && (!m_analysed.placed || cv_slot->channels == 0 || !cv_slot->texture))
+  if (cv && (!m_analysis_to_screen || cv_slot->channels == 0 || !cv_slot->texture))
   {
     mask.target->clear(); // no data anywhere
     return;
   }
 
   const bool motion = mask.shader == MotionShaderSpec::tag::Name;
-  if (motion && !m_analysed.placed)
+  if (motion && !m_analysis_to_screen)
   {
     mask.target->clear(); // no data anywhere
     return;
@@ -1056,8 +1074,8 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   if (motion)
   {
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
-    ma->field_map = m_analysed.screen_to_image;
-    ma->field_bounds = m_analysed.bounds;
+    ma->field_map = m_analysis_to_screen->sampleMatrix();
+    ma->field_bounds = visibleBounds(*m_analysis_to_screen, m_analysis_area);
     ma->aspect = m_flow ? float(m_flow->width()) / float(m_flow->height()) : 1.0f;
     ma->fresh = fresh ? 1.0f : 0.0f;
     // A stale or missing field is never read, but the sampler needs a complete texture.
@@ -1066,8 +1084,8 @@ void cvglScene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &pla
   else if (cv)
   {
     auto *ca = static_cast<CvMaskShaderSpec::Attributes *>(mask.attrs.get());
-    ca->map = m_analysed.screen_to_image;
-    ca->bounds = m_analysed.bounds;
+    ca->map = m_analysis_to_screen->sampleMatrix();
+    ca->bounds = visibleBounds(*m_analysis_to_screen, m_analysis_area);
     ca->channels = cv_slot->channels;
     input = cv_slot->texture->getTexID();
   }
@@ -1759,7 +1777,7 @@ void cvglScene::setCameraCount(int n)
   m_camera_slots.clear();
   m_camera_slots.resize(std::max(n, 0));
   std::lock_guard<std::mutex> lock(m_placement_lock);
-  m_views.assign(m_camera_slots.size(), SourceView{});
+  m_placements.assign(m_camera_slots.size(), Placement{});
 }
 
 void cvglScene::setAnalysisCamera(int camera_id, glm::ivec2 size)
@@ -1768,10 +1786,11 @@ void cvglScene::setAnalysisCamera(int camera_id, glm::ivec2 size)
   m_analysis_size = size;
 }
 
-cvglScene::SourceView cvglScene::viewOf(int camera_id) const
+cvglScene::Placement cvglScene::placementOf(int camera_id) const
 {
   std::lock_guard<std::mutex> lock(m_placement_lock);
-  return camera_id >= 0 && camera_id < int(m_views.size()) ? m_views[camera_id] : SourceView{};
+  return camera_id >= 0 && camera_id < int(m_placements.size()) ? m_placements[camera_id]
+                                                                : Placement{};
 }
 
 int cvglScene::cameraIndex(const std::string &name)
@@ -1892,14 +1911,15 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
     }
   };
   // A camera-space image is read through its source's placement; an unplaced source has no data.
-  auto cameraRef = [&](const Placement &placement, int channels, GLuint id)
+  auto cameraRef = [&](const std::optional<Transform2D> &toScreen, glm::vec4 area, int channels,
+                       GLuint id)
   {
-    if (!placement.placed)
+    if (!toScreen)
       return;
     r.channels = channels;
     r.id = id;
-    r.map = placement.screen_to_image;
-    r.bounds = placement.bounds;
+    r.map = toScreen->sampleMatrix();
+    r.bounds = visibleBounds(*toScreen, area);
   };
   auto screenRef = [&](GLuint id)
   {
@@ -1915,17 +1935,19 @@ cvglScene::TexRef cvglScene::resolveTex(const std::string &name, const std::stri
   {
     const CvTexSlot &slot = m_cv_textures.at(name.substr(3));
     if (slot.texture && slot.channels > 0)
-      cameraRef(m_analysed, slot.channels, slot.texture->getTexID());
+      cameraRef(m_analysis_to_screen, m_analysis_area, slot.channels, slot.texture->getTexID());
     break;
   }
   case Lookup::Camera:
   {
     const CameraSlot &cam = l.index < 0 ? m_display_slot : m_camera_slots[l.index];
-    if (cam.texture && cam.channels > 0)
-      cameraRef(l.index < 0                                 ? m_analysed
-                : l.index < int(m_camera_placements.size()) ? m_camera_placements[l.index]
-                                                            : Placement{},
-                cam.channels, cam.texture->getTexID());
+    if (!cam.texture || cam.channels <= 0)
+      break;
+    if (l.index < 0)
+      cameraRef(m_analysis_to_screen, m_analysis_area, cam.channels, cam.texture->getTexID());
+    else if (l.index < int(m_camera_to_screen.size()))
+      cameraRef(m_camera_to_screen[l.index], m_camera_areas[l.index], cam.channels,
+                cam.texture->getTexID());
     break;
   }
   case Lookup::Mask:
@@ -2484,7 +2506,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
             "'s picture sits in its area: fit (the whole picture, bars) or fill (covers the area, "
             "crops).",
         std::vector<std::string>{"fit", "fill"},
-        [this, id]() { return viewOf(id).fit == Fit::Fill ? std::string("fill") : "fit"; },
+        [this, id]() { return placementOf(id).fit == Fit::Fill ? std::string("fill") : "fit"; },
         [this, id, address = base + "/fit"](const std::string &v)
         {
           if (v != "fit" && v != "fill")
@@ -2494,8 +2516,8 @@ std::vector<Parameter> cvglScene::builtInParameters()
             return;
           }
           std::lock_guard<std::mutex> lock(m_placement_lock);
-          if (id < int(m_views.size()))
-            m_views[id].fit = v == "fill" ? Fit::Fill : Fit::Fit;
+          if (id < int(m_placements.size()))
+            m_placements[id].fit = v == "fill" ? Fit::Fill : Fit::Fit;
         }));
     final_params.push_back(param::FloatArray(
         base + "/area",
@@ -2503,7 +2525,7 @@ std::vector<Parameter> cvglScene::builtInParameters()
             "'s picture is placed in: x y w h in 0-1, top-left origin, Y down (w and h above 0).",
         [this, id]()
         {
-          const glm::vec4 a = viewOf(id).area;
+          const glm::vec4 a = placementOf(id).area;
           return std::vector<float>{a.x, a.y, a.z, a.w};
         },
         [this, id, address = base + "/area"](const OSCAtomVector &v)
@@ -2521,8 +2543,8 @@ std::vector<Parameter> cvglScene::builtInParameters()
             return;
           }
           std::lock_guard<std::mutex> lock(m_placement_lock);
-          if (id < int(m_views.size()))
-            m_views[id].area = glm::vec4(values[0], values[1], values[2], values[3]);
+          if (id < int(m_placements.size()))
+            m_placements[id].area = glm::vec4(values[0], values[1], values[2], values[3]);
         },
         0.0f, 1.0f));
   }

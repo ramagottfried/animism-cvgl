@@ -3,6 +3,8 @@
 #include <glm/glm.hpp>
 #include <lua.hpp>
 
+#include "Transform2D.hpp"
+
 class Utility_FFI
 {
 public:
@@ -22,13 +24,13 @@ public:
   static void setMousePosition(double x, double y);
 
   /**
-   * The analysed camera's placement for Lua's cameraToScreen(x, y): camera 0-1 -> screen 0-1,
-   * both top-left origin, as (scale.xy, offset.xy). cameraToScreen takes its point as the analysis
-   * reports it (Y up) and flips Y before applying this. Written by the render loop after each
-   * render; a cue tick may run on another thread, so the four floats are read and written under a
-   * mutex. The identity until something is published.
+   * The analysed camera's map to the screen for Lua's cameraToScreen(x, y): camera 0-1 -> screen
+   * 0-1, both top-left origin. cameraToScreen takes its point as the analysis reports it (Y up) and
+   * flips Y before applying this. Written by the render loop after each render; a cue tick may run
+   * on another thread, so the transform is read and written under a mutex. The identity until
+   * something is published.
    */
-  static void setCameraToScreen(const glm::vec4 &to_screen);
+  static void setCameraToScreen(const Transform2D &to_screen);
 
 private:
   static int lua_printc(lua_State *L);

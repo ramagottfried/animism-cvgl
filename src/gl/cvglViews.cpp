@@ -9,7 +9,7 @@
 #include <mutex>
 #include <sstream>
 
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 
 #if defined(__APPLE__)
 #define GLFW_EXPOSE_NATIVE_COCOA
@@ -283,8 +283,8 @@ void cvglViews::drawView(size_t i, bool picture, const std::function<void()> &dr
   if (picture && v.read_fbo && fw > 0 && fh > 0)
   {
     const glm::ivec4 src = regionPixels(v.region, m_screen);
-    const glm::ivec4 dst =
-        glm::ivec4(glm::round(regionInWindow(v.region, m_screen, glm::vec2(fw, fh))));
+    const glm::ivec4 dst = glm::ivec4(glm::round(fitRect(
+        glm::vec2(float(src.z), float(src.w)), glm::vec4(0, 0, fw, fh), Fit::Fit)));
     if (dst.z > 0 && dst.w > 0)
     {
       glBindFramebuffer(GL_READ_FRAMEBUFFER, v.read_fbo);

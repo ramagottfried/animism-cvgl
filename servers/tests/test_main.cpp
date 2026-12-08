@@ -28,7 +28,7 @@ using json = nlohmann::json;
 #include "OscRouting.hpp"
 #include "PlotStore.hpp"
 #include "Recording.hpp"
-#include "ScreenFit.hpp"
+#include "Transform2D.hpp"
 #include "OscTypes.hpp"
 #include "SettingsDump.hpp"
 #include "AppStatus.hpp"
@@ -2249,13 +2249,13 @@ static bool test_camera_to_screen()
       ok = false;
     }
   };
-  Utility_FFI::setCameraToScreen(glm::vec4(1, 1, 0, 0));
+  Utility_FFI::setCameraToScreen(Transform2D{});
   at(0.25, 0.9, 0.25, 0.1, "the identity placement flips Y: (x, 1 - y)");
   // The analysed frame in the screen's middle half across (area 0.25 0 0.5 1).
-  Utility_FFI::setCameraToScreen(glm::vec4(0.5, 1, 0.25, 0));
+  Utility_FFI::setCameraToScreen(Transform2D{{0.5f, 1.0f}, {0.25f, 0.0f}});
   at(0.5, 1.0, 0.5, 0.0, "the frame's top centre (Y up 1) is the screen's top centre");
   at(0.0, 0.0, 0.25, 1.0, "the frame's bottom left is the screen's x 0.25, y 1");
-  Utility_FFI::setCameraToScreen(glm::vec4(1, 1, 0, 0));
+  Utility_FFI::setCameraToScreen(Transform2D{});
   lua_close(L);
   std::cout << (ok ? "OK: cameraToScreen." : "cameraToScreen FAILED.") << std::endl;
   return ok;
@@ -2277,14 +2277,28 @@ static bool test_screen_fit()
   auto rectIs = [&](glm::vec4 r, float x, float y, float w, float h)
   { return close(r.x, x) && close(r.y, y) && close(r.z, w) && close(r.w, h); };
 
-  check(rectIs(fitRect({1920, 1080}, {1280, 720}), 0, 0, 1280, 720), "same aspect: the whole area");
-  check(rectIs(fitRect({100, 100}, {300, 100}), 100, 0, 100, 100), "wider area: side bars");
-  check(rectIs(fitRect({100, 100}, {100, 300}), 0, 100, 100, 100),
+  auto fitIn = [](glm::vec2 picture, glm::vec2 area)
+  { return fitRect(picture, glm::vec4(0, 0, area), Fit::Fit); };
+  check(rectIs(fitIn({1920, 1080}, {1280, 720}), 0, 0, 1280, 720), "same aspect: the whole area");
+  check(rectIs(fitIn({100, 100}, {300, 100}), 100, 0, 100, 100), "wider area: side bars");
+  check(rectIs(fitIn({100, 100}, {100, 300}), 0, 100, 100, 100),
         "taller area: top and bottom bars");
-  check(rectIs(fitRect({0, 100}, {100, 100}), 0, 0, 0, 0), "zero screen: empty");
-  check(rectIs(fitRect({100, 100}, {0, 100}), 0, 0, 0, 0), "zero area: empty");
+  check(rectIs(fitIn({0, 100}, {100, 100}), 0, 0, 0, 0), "zero picture: empty");
+  check(rectIs(fitIn({100, 100}, {0, 100}), 0, 0, 0, 0), "zero area: empty");
+  check(rectIs(fitRect({100, 100}, glm::vec4(10, 20, 300, 100), Fit::Fit), 110, 20, 100, 100),
+        "fitRect: an area away from the origin offsets the rect");
+  check(rectIs(fitRect({100, 100}, glm::vec4(0, 0, 300, 100), Fit::Fill), 0, -100, 300, 300),
+        "fitRect, fill: covers the area, centred");
 
   const glm::vec4 whole(0, 0, 1, 1);
+  // The cursor (window points) to the screen's 0-1: the inverse of screenToWindow, (0, 0) when the
+  // region has no rect in the window.
+  auto cursorToScreen = [](glm::dvec2 cursor, glm::dvec2 window, glm::dvec2 screen, glm::vec4 region,
+                           Flip flip)
+  {
+    const auto toWindow = screenToWindow(region, glm::ivec2(screen), glm::vec2(window), flip);
+    return toWindow ? glm::dvec2(toWindow->inverse().apply(glm::vec2(cursor))) : glm::dvec2(0.0);
+  };
   glm::dvec2 c = cursorToScreen({100, 50}, {200, 100}, {1920, 1080}, whole, Flip::None);
   check(close(c.x, 0.5) && close(c.y, 0.5), "cursor at the centre: 0.5, 0.5");
   c = cursorToScreen({0, 0}, {1280, 720}, {1920, 1080}, whole, Flip::None);
@@ -2299,12 +2313,19 @@ static bool test_screen_fit()
   const glm::vec2 screen(1280, 720), window(640, 360);
   auto map = [&](const glm::mat3 &m, float x, float y)
   { return glm::vec2(m * glm::vec3(x, y, 1.0f)); };
-  glm::mat3 m = cameraToWindow(glm::mat4(1.0f), screen, window, whole, Flip::None);
+  // Camera 0-1 -> window: the camera's map to the screen, then the screen's to the window.
+  auto cameraToWindow = [](const Transform2D &toScreen, glm::vec2 screen, glm::vec2 window,
+                           glm::vec4 region, Flip flip)
+  {
+    return toScreen
+        .then(screenToWindow(region, glm::ivec2(screen), window, flip).value_or(Transform2D{}))
+        .matrix();
+  };
+  glm::mat3 m = cameraToWindow(Transform2D{}, screen, window, whole, Flip::None);
   glm::vec2 a = map(m, 0, 0), b = map(m, 1, 1);
   check(close(a.x, 0) && close(a.y, 0) && close(b.x, 640) && close(b.y, 360),
         "identity transform: camera corners onto window corners");
-  m = cameraToWindow(glm::scale(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 1.0f)), screen, window,
-                     whole, Flip::None);
+  m = cameraToWindow(Transform2D{{0.5f, 1.0f}, {0.25f, 0.0f}}, screen, window, whole, Flip::None);
   a = map(m, 0, 0.5f);
   check(close(a.x, 160) && close(a.y, 180),
         "half-width transform: camera x 0 at a quarter of the width");
@@ -2338,8 +2359,12 @@ static bool test_screen_fit()
     const glm::ivec4 t0 = regionPixels({0, 0, 1.0f / 3, 1}, {1000, 10});
     const glm::ivec4 t1 = regionPixels({1.0f / 3, 0, 1.0f / 3, 1}, {1000, 10});
     check(t0.x + t0.z == 333 && t1.x == 333, "regionPixels: thirds meet at one pixel");
-    check(rectIs(regionInWindow(right, {3840, 1080}, {1920, 1200}), 0, 60, 1920, 1080),
-          "regionInWindow: bars above and below");
+    const auto rw = screenToWindow(right, {3840, 1080}, {1920, 1200}, Flip::None);
+    check(rw && rectIs(glm::vec4(rw->apply({0.5f, 0}), rw->apply({1, 1})), 0, 60, 1920, 1140),
+          "screenToWindow: the right view's corners at (0, 60) and (1920, 1140): bars above and "
+          "below");
+    check(!screenToWindow(right, {3840, 1080}, {0, 0}, Flip::None),
+          "screenToWindow: an empty window is nullopt");
 
     c = cursorToScreen({960, 540}, {1920, 1080}, {3840, 1080}, right, Flip::None);
     check(close(c.x, 0.75) && close(c.y, 0.5), "cursor at the centre of the right view: 0.75, 0.5");
@@ -2350,7 +2375,7 @@ static bool test_screen_fit()
 
     auto at = [&](const glm::mat3 &mm, float x, float y)
     { return glm::vec2(mm * glm::vec3(x, y, 1.0f)); };
-    const glm::mat3 mr = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::None);
+    const glm::mat3 mr = cameraToWindow(Transform2D{}, {3840, 1080}, {1920, 1080}, right, Flip::None);
     glm::vec2 q = at(mr, 0.75f, 0.5f);
     check(close(q.x, 960) && close(q.y, 540), "cameraToWindow, right view: (0.75, 0.5) at the centre");
     q = at(mr, 0.5f, 0.5f);
@@ -2369,73 +2394,98 @@ static bool test_screen_fit()
     c = cursorToScreen({0, 0}, {1920, 1080}, {3840, 1080}, right, Flip::XY);
     check(close(c.x, 1.0) && close(c.y, 1.0), "cursorToScreen, XY: (0, 0) is (1.0, 1.0)");
 
-    const glm::mat3 mx = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::X);
+    const glm::mat3 mx = cameraToWindow(Transform2D{}, {3840, 1080}, {1920, 1080}, right, Flip::X);
     q = at(mx, 0.5f, 0.5f);
     check(close(q.x, 1920) && close(q.y, 540), "cameraToWindow, X: (0.5, 0.5) at the right edge");
     q = at(mx, 0.75f, 0.5f);
     check(close(q.x, 960) && close(q.y, 540), "cameraToWindow, X: (0.75, 0.5) stays at the centre");
-    const glm::mat3 my = cameraToWindow(glm::mat4(1.0f), {3840, 1080}, {1920, 1080}, right, Flip::Y);
+    const glm::mat3 my = cameraToWindow(Transform2D{}, {3840, 1080}, {1920, 1080}, right, Flip::Y);
     q = at(my, 0.75f, 0.25f);
     check(close(q.x, 960) && close(q.y, 810), "cameraToWindow, Y: (0.75, 0.25) at (960, 810)");
     q = at(mr, 0.75f, 0.25f);
     check(close(q.x, 960) && close(q.y, 270), "cameraToWindow, unflipped: (0.75, 0.25) at (960, 270)");
   }
 
-  // place(): an image's placement in an area of the screen.
+  // cameraToScreen(): an image's map to the screen, for an area of it.
   {
     const glm::vec2 sq(128, 128);
-    auto isIdentity = [&](const Placement &p)
+    const glm::ivec2 sqi(128, 128);
+    // The area clamped to the screen, in pixels: the scissor.
+    auto scissorOf = [&](glm::vec4 a)
     {
-      return p.placed && close(p.transform[0][0], 1) && close(p.transform[1][1], 1) &&
-             close(p.transform[3][0], 0) && close(p.transform[3][1], 0) &&
-             rectIs(p.bounds, 0, 0, 1, 1);
+      const float x0 = std::clamp(a.x, 0.0f, 1.0f), x1 = std::clamp(a.x + a.z, 0.0f, 1.0f);
+      const float y0 = std::clamp(a.y, 0.0f, 1.0f), y1 = std::clamp(a.y + a.w, 0.0f, 1.0f);
+      return regionPixels(glm::vec4(x0, y0, std::max(x1 - x0, 0.0f), std::max(y1 - y0, 0.0f)),
+                          sqi);
     };
-    check(isIdentity(place({64, 64}, sq, whole, Fit::Fit)),
-          "place: whole area, the screen's aspect, fit: the identity");
-    check(isIdentity(place({64, 64}, sq, whole, Fit::Fill)),
-          "place: whole area, the screen's aspect, fill: the identity");
+    auto isIdentity = [&](const std::optional<Transform2D> &t, glm::vec4 area)
+    {
+      if (!t)
+        return false;
+      const glm::mat4 n = t->ndcMatrix();
+      return close(n[0][0], 1) && close(n[1][1], 1) && close(n[3][0], 0) && close(n[3][1], 0) &&
+             rectIs(visibleBounds(*t, area), 0, 0, 1, 1);
+    };
+    check(isIdentity(cameraToScreen({64, 64}, sq, whole, Fit::Fit), whole),
+          "cameraToScreen: whole area, the screen's aspect, fit: the identity");
+    check(isIdentity(cameraToScreen({64, 64}, sq, whole, Fit::Fill), whole),
+          "cameraToScreen: whole area, the screen's aspect, fill: the identity");
 
-    Placement p = place({64, 128}, sq, glm::vec4(0.25f, 0, 0.5f, 1), Fit::Fit);
-    check(p.placed && close(p.transform[0][0], 0.5) && close(p.transform[1][1], 1) &&
-              close(p.transform[3][0], 0) && close(p.transform[3][1], 0),
-          "place: area [0.25 0 0.5 1], a 64x128 image: scale(0.5, 1)");
+    glm::vec4 area(0.25f, 0, 0.5f, 1);
+    auto p = cameraToScreen({64, 128}, sq, area, Fit::Fit);
+    check(p && close(p->ndcMatrix()[0][0], 0.5) && close(p->ndcMatrix()[1][1], 1) &&
+              close(p->ndcMatrix()[3][0], 0) && close(p->ndcMatrix()[3][1], 0),
+          "cameraToScreen: area [0.25 0 0.5 1], a 64x128 image: scale(0.5, 1)");
 
-    p = place({256, 128}, sq, whole, Fit::Fit);
-    check(close(p.transform[0][0], 1) && close(p.transform[1][1], 0.5) &&
-              rectIs(p.bounds, 0, 0, 1, 1),
-          "place: fit of a 2:1 image in a square: bars top and bottom, bounds 0..1");
+    p = cameraToScreen({256, 128}, sq, whole, Fit::Fit);
+    check(p && close(p->ndcMatrix()[0][0], 1) && close(p->ndcMatrix()[1][1], 0.5) &&
+              rectIs(visibleBounds(*p, whole), 0, 0, 1, 1),
+          "cameraToScreen: fit of a 2:1 image in a square: bars top and bottom, bounds 0..1");
 
-    p = place({256, 128}, sq, whole, Fit::Fill);
-    check(close(p.transform[0][0], 2) && close(p.transform[1][1], 1) &&
-              rectIs(p.bounds, 0.25f, 0, 0.75f, 1),
-          "place: fill of a 2:1 image in a square: bounds x 0.25..0.75");
+    p = cameraToScreen({256, 128}, sq, whole, Fit::Fill);
+    check(p && close(p->ndcMatrix()[0][0], 2) && close(p->ndcMatrix()[1][1], 1) &&
+              rectIs(visibleBounds(*p, whole), 0.25f, 0, 0.75f, 1),
+          "cameraToScreen: fill of a 2:1 image in a square: bounds x 0.25..0.75");
 
-    p = place({128, 128}, sq, glm::vec4(0, 0, 0.5f, 1), Fit::Fill);
-    check(rectIs(p.bounds, 0.25f, 0, 0.75f, 1) && p.scissor == glm::ivec4(0, 0, 64, 128),
-          "place: fill in area [0 0 0.5 1]: bounds clipped by the area, scissor the left half");
+    area = glm::vec4(0, 0, 0.5f, 1);
+    p = cameraToScreen({128, 128}, sq, area, Fit::Fill);
+    check(p && rectIs(visibleBounds(*p, area), 0.25f, 0, 0.75f, 1) &&
+              scissorOf(area) == glm::ivec4(0, 0, 64, 128),
+          "cameraToScreen: fill in area [0 0 0.5 1]: bounds clipped by the area, scissor the left "
+          "half");
 
-    p = place({0, 64}, sq, whole, Fit::Fit);
-    check(!p.placed && p.scissor == glm::ivec4(0) && p.transform == glm::mat4(1.0f) &&
-              p.screen_to_image == glm::mat3(1.0f) && rectIs(p.bounds, 0, 0, 1, 1) &&
-              rectIs(p.to_screen, 1, 1, 0, 0),
-          "place: a zero image is unplaced, every other field the identity or zero");
-    check(!place({64, 64}, {128, 0}, whole, Fit::Fit).placed, "place: a zero screen is unplaced");
+    check(!cameraToScreen({0, 64}, sq, whole, Fit::Fit),
+          "cameraToScreen: a zero image is nullopt");
+    check(!cameraToScreen({64, 64}, {128, 0}, whole, Fit::Fit),
+          "cameraToScreen: a zero screen is nullopt");
+    check(!cameraToScreen({64, 64}, sq, glm::vec4(0, 0, 0, 1), Fit::Fit),
+          "cameraToScreen: a zero-size area is nullopt");
 
-    p = place({128, 128}, sq, glm::vec4(0, 0, 1, 0.5f), Fit::Fit);
-    check(p.scissor == glm::ivec4(0, 64, 128, 64),
-          "place: an area at the top has the scissor at GL's y 64 (bottom-left origin)");
+    area = glm::vec4(0, 0, 1, 0.5f);
+    check(scissorOf(area) == glm::ivec4(0, 64, 128, 64),
+          "scissor: an area at the top is at GL's y 64 (bottom-left origin)");
+    check(scissorOf(glm::vec4(-0.5f, 0, 1, 1)) == glm::ivec4(0, 0, 64, 128),
+          "scissor: an area past the screen's edge is clamped to it");
 
-    // to_screen agrees with transform: camera 0-1 -> NDC -> transform -> screen 0-1.
-    p = place({256, 128}, sq, glm::vec4(0.1f, 0.2f, 0.6f, 0.5f), Fit::Fit);
-    bool agree = true;
+    // sampleMatrix and ndcMatrix agree with the map: screen texcoords -> camera 0-1 and camera
+    // 0-1 -> NDC -> screen NDC.
+    p = cameraToScreen({256, 128}, sq, glm::vec4(0.1f, 0.2f, 0.6f, 0.5f), Fit::Fit);
+    bool agree = p.has_value();
     for (glm::vec2 c : {glm::vec2(0, 0), glm::vec2(1, 1), glm::vec2(0.3f, 0.8f)})
     {
-      const glm::vec4 q = p.transform * glm::vec4(2 * c.x - 1, 1 - 2 * c.y, 0, 1);
+      if (!p)
+        break;
+      const glm::vec4 q = p->ndcMatrix() * glm::vec4(2 * c.x - 1, 1 - 2 * c.y, 0, 1);
       const glm::vec2 want((q.x + 1) * 0.5f, (1 - q.y) * 0.5f);
-      const glm::vec2 got(c.x * p.to_screen.x + p.to_screen.z, c.y * p.to_screen.y + p.to_screen.w);
+      const glm::vec2 got = p->apply(c);
       agree = agree && close(want.x, got.x) && close(want.y, got.y);
+      // GL texcoords (Y up) of that screen point -> the camera's 0-1 again.
+      const glm::vec3 back = p->sampleMatrix() * glm::vec3(got.x, 1 - got.y, 1);
+      agree = agree && close(back.x, c.x) && close(back.y, c.y);
     }
-    check(agree, "place: to_screen agrees with transform at three points");
+    check(agree, "cameraToScreen: apply, ndcMatrix and sampleMatrix agree at three points");
+    check(p && close(p->inverse().then(*p).scale.x, 1) && close(p->inverse().then(*p).offset.y, 0),
+          "Transform2D: inverse().then(self) is the identity");
   }
 
   std::cout << (ok ? "OK: screen fit." : "screen fit FAILED.") << std::endl;

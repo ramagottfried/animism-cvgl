@@ -1,15 +1,20 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Agreed, not built: "Where a picture sits" (`Transform2D`, 2026-12-08). Open: Q5 (when contours
-update) deferred.
+Everything agreed is built. Open: Q5 (when contours update) deferred.
 See Open questions.
+
+**Built 2026-12-08 (c): "Where a picture sits"** (`Transform2D`), as agreed. "Nullopt when a size
+is not positive" was read as the image's, the screen's or the area's (an area of zero size gave NaN
+sampling maps; OSC refuses one anyway). The temporary equality check over the grid passed: every
+form within 4e-7 relative, the scissor exact; `cameraToWindow` was compared relative to each
+matrix's largest entry, since its own float cancellation leaves up to 6e-5 on entries near 0.
 
 **Built 2026-12-08: Q2** (the methods cleared when read, the cue's function refs, the
 `applyCVSettings()` step), as agreed. See "Cleared when read".
 
 **Built 2026-12-08 (b): "App setup" and Q4** (`processorChanged`, the dead-code deletion,
-`driveCueTick`'s steps, `m_no_color`), as agreed. Not built: `m_analysed` (Placement is open).
+`driveCueTick`'s steps, `m_no_color`), as agreed.
 
 **Built 2026-12-07: everything marked agreed** (the frame path, counters, the analysis frame and
 camera, the cleanup list). Agreed after the build: `frameToGL()` returns

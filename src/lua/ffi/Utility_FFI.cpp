@@ -15,12 +15,12 @@ namespace
 std::atomic<double> g_mouse_x{0.0};
 std::atomic<double> g_mouse_y{0.0};
 
-// The analysed camera's camera 0-1 -> screen 0-1 map: scale.xy, offset.xy.
+// The analysed camera's camera 0-1 -> screen 0-1 map.
 std::mutex g_camera_to_screen_lock;
-glm::vec4 g_camera_to_screen{1.0f, 1.0f, 0.0f, 0.0f};
+Transform2D g_camera_to_screen;
 } // namespace
 
-void Utility_FFI::setCameraToScreen(const glm::vec4 &to_screen)
+void Utility_FFI::setCameraToScreen(const Transform2D &to_screen)
 {
   std::lock_guard<std::mutex> lock(g_camera_to_screen_lock);
   g_camera_to_screen = to_screen;
@@ -80,7 +80,7 @@ int Utility_FFI::lua_mouseY(lua_State *L)
 
 int Utility_FFI::lua_cameraToScreen(lua_State *L)
 {
-  glm::vec4 m;
+  Transform2D m;
   {
     std::lock_guard<std::mutex> lock(g_camera_to_screen_lock);
     m = g_camera_to_screen;
@@ -89,8 +89,8 @@ int Utility_FFI::lua_cameraToScreen(lua_State *L)
   // maps camera 0-1 with Y down.
   const double x = luaL_checknumber(L, 1);
   const double y = 1.0 - luaL_checknumber(L, 2);
-  lua_pushnumber(L, x * m.x + m.z);
-  lua_pushnumber(L, y * m.y + m.w);
+  lua_pushnumber(L, x * m.scale.x + m.offset.x);
+  lua_pushnumber(L, y * m.scale.y + m.offset.y);
   return 2;
 }
 
