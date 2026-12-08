@@ -1,6 +1,4 @@
-// in servers/lua_core/CueAppSetup.cpp
-
-#include "CueAppSetup.hpp"
+#include "app/CueAppSetup.hpp"
 
 #include "io/OscRouting.hpp"
 

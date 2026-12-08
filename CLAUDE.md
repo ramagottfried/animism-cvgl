@@ -476,11 +476,14 @@ what matters most when making changes:
 
 ### Layering
 - **`libcvgl`** (built from all of `src/`) is the reusable engine core — rendering, CV, Lua/FFI
-  bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers. Each header sits
-  beside its `.cpp` (header-only ones in the same area's folder; `src/params/` holds the parameter
-  system), and `src/` is the include root: `#include "gl/Scene.hpp"`, folder always named. Vendored
-  single headers are in `extern/include/` (`<nlohmann/json.hpp>`).
-- **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
+  bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers, and the app setup
+  `lua_core` and `lua_cli` share (`src/app/`: config loading, `CueAppSetup`, `AppStatus`). Each
+  header sits beside its `.cpp` (header-only ones in the same area's folder; `src/params/` holds the
+  parameter system), and `src/` is the include root: `#include "gl/Scene.hpp"`, folder always named.
+  Vendored single headers are in `extern/include/` (`<nlohmann/json.hpp>`).
+- **`servers/`** holds only what one program alone uses: its `main`, its process class, and
+  `lua_core`'s default `config.json`. Anything two programs use (the tests count) goes in `src/`.
+  **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
   (`LuaCoreProcess`) and wires config → cameras → `CueRunner`.
 - **`legacy-cues/`** holds the C++ cues of the pieces from before Lua cues (animism, its zhdk
   version, acker, plastisphere), with the engine classes and shaders they used that the engine no

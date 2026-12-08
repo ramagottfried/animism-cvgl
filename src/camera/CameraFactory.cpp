@@ -1,4 +1,4 @@
-#include "CameraFactory.hpp"
+#include "camera/CameraFactory.hpp"
 #include "camera/CVCamera.hpp"
 #include "camera/VideoPlayer.hpp"
 #include <iostream>

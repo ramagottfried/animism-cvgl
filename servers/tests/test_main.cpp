@@ -20,7 +20,7 @@ using json = nlohmann::json;
 #include "camera/CameraBase.hpp"
 
 // Include the Lua and FFI components
-#include "ConfigLoader.hpp"
+#include "app/ConfigLoader.hpp"
 #include "lua/CueRunner.hpp"
 #include "gl/IsfOperation.hpp"
 #include "io/MapOSC.hpp"
@@ -29,9 +29,9 @@ using json = nlohmann::json;
 #include "ui/PlotStore.hpp"
 #include "gl/Recording.hpp"
 #include "gl/Transform2D.hpp"
-#include "OscTypes.hpp"
-#include "SettingsDump.hpp"
-#include "AppStatus.hpp"
+#include "lua/OscAutocomplete.hpp"
+#include "lua/SettingsDump.hpp"
+#include "app/AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
@@ -2699,18 +2699,18 @@ static bool test_cue_status_callback()
   return ok;
 }
 
-// --- OSC types file (servers/lua_core/OscTypes) ---
+// --- OSC autocomplete file (src/lua/OscAutocomplete) ---
 
-static bool test_osc_types()
+static bool test_osc_autocomplete()
 {
-  std::cout << "\n--- Testing OSC Types ---" << std::endl;
+  std::cout << "\n--- Testing OSC Autocomplete ---" << std::endl;
   using namespace cue_app;
   bool ok = true;
   auto check = [&ok](bool cond, const char *what)
   {
     if (!cond)
     {
-      std::cerr << "FAILED (osc types): " << what << std::endl;
+      std::cerr << "FAILED (osc autocomplete): " << what << std::endl;
       ok = false;
     }
   };
@@ -2741,7 +2741,7 @@ static bool test_osc_types()
            mk("/gl/a", ParamType::FLOAT, "dup")},
           [] { return false; });
 
-  const std::string out = formatOscTypes(reg);
+  const std::string out = formatOscAutocomplete(reg);
   std::cout << out;
 
   check(contains(out, "---@alias OscAddress\n"), "alias header");
@@ -2758,11 +2758,11 @@ static bool test_osc_types()
         "sorted by address");
 
   if (ok)
-    std::cout << "OK: OSC types." << std::endl;
+    std::cout << "OK: OSC autocomplete." << std::endl;
   return ok;
 }
 
-// --- Settings dump (servers/lua_core/SettingsDump) ---
+// --- Settings dump (src/lua/SettingsDump) ---
 
 static Parameter makeSettingParam(const std::string &addr, ParamType type, ParamValue v,
                                   bool withGetter = true)
@@ -8407,7 +8407,7 @@ int main()
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
-  all_tests_passed &= test_osc_types();                  // osc_types.lua formatting
+  all_tests_passed &= test_osc_autocomplete();           // osc_types.lua formatting
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)

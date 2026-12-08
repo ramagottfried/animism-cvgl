@@ -225,12 +225,6 @@ add_executable(lua_core
         ${BUILD_STAMP_CPP}
         "${APP_DIR}/lua_core_main.cpp"
         "${APP_DIR}/LuaCoreProcess.cpp"
-        "${APP_DIR}/ConfigLoader.cpp"
-        "${APP_DIR}/CueAppSetup.cpp"
-        "${APP_DIR}/AppStatus.cpp"
-        "${APP_DIR}/SettingsDump.cpp"
-        "${APP_DIR}/OscTypes.cpp"
-        "${APP_DIR}/CameraFactory.cpp"
 )
 target_include_directories(lua_core PRIVATE "${APP_DIR}")
 target_link_libraries(lua_core PRIVATE libcvgl)
@@ -253,16 +247,13 @@ add_custom_target(update_config_json ALL
 add_dependencies(lua_core update_config_json)
 
 # --- Build 'lua_cli' (windowless cue runner with a stdin REPL) ---
-# See docs/lua-cli-plan.md. ConfigLoader and CueAppSetup live in servers/lua_core, not libcvgl.
+# See docs/lua-cli-plan.md.
 add_executable(lua_cli
         ${BUILD_STAMP_CPP}
         "servers/lua_cli/lua_cli_main.cpp"
         "servers/lua_cli/LuaCliProcess.cpp"
-        "servers/lua_core/ConfigLoader.cpp"
-        "servers/lua_core/CueAppSetup.cpp"
-        "servers/lua_core/AppStatus.cpp"
 )
-target_include_directories(lua_cli PRIVATE "servers/lua_cli" "servers/lua_core")
+target_include_directories(lua_cli PRIVATE "servers/lua_cli")
 target_link_libraries(lua_cli PRIVATE libcvgl)
 add_dependencies(lua_cli build_stamp)
 
@@ -270,12 +261,7 @@ add_dependencies(lua_cli build_stamp)
 # This creates a separate executable for running tests on our library components.
 add_executable(cvgl_tests
         "servers/tests/test_main.cpp"
-        "servers/lua_core/ConfigLoader.cpp"
-        "servers/lua_core/AppStatus.cpp"
-        "servers/lua_core/SettingsDump.cpp"
-        "servers/lua_core/OscTypes.cpp"
 )
-target_include_directories(cvgl_tests PRIVATE "servers/lua_core")
 
 # --- Build MIDI Discovery Tool ---
 add_executable(midi_probe

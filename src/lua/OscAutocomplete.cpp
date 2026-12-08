@@ -1,5 +1,4 @@
-// in servers/lua_core/OscTypes.cpp
-#include "OscTypes.hpp"
+#include "lua/OscAutocomplete.hpp"
 
 #include <charconv>
 #include <map>
@@ -64,7 +63,7 @@ std::string quoted(const std::string &s)
 
 } // namespace
 
-std::string formatOscTypes(const ParameterRegistry &registry)
+std::string formatOscAutocomplete(const ParameterRegistry &registry)
 {
   // First registration of an address wins; the map sorts.
   std::map<std::string, const Parameter *> byAddress;

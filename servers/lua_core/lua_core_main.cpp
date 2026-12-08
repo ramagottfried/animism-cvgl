@@ -1,7 +1,7 @@
 // in servers/lua_core/lua_core_main.cpp
 
-#include "BuildStamp.hpp"
-#include "CueAppSetup.hpp"
+#include "app/BuildStamp.hpp"
+#include "app/CueAppSetup.hpp"
 #include "LuaCoreProcess.hpp"
 #include <iostream>
 

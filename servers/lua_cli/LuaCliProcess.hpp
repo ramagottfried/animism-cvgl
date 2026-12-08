@@ -2,7 +2,7 @@
 #pragma once
 
 #include "lua/CueRunner.hpp"
-#include "AppStatus.hpp"
+#include "app/AppStatus.hpp"
 #include "io/MapOSC.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "io/UDPServer.hpp"

@@ -6,6 +6,20 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (i) — Shared code out of `servers/`; `OscAutocomplete`
+
+- **Moved (C++ only):** `servers/` now holds only each program's own files; the rest of
+  `servers/lua_core/` is in libcvgl. `src/app/`: `ConfigLoader`, `AppStatus`, `CueAppSetup`,
+  `BuildStamp.hpp`. `src/camera/CameraFactory`. `src/lua/`: `OscTypes` (renamed, below),
+  `SettingsDump`. Includes name the folder (`#include "app/CueAppSetup.hpp"`). lua_cli and
+  cvgl_tests no longer compile `servers/lua_core/*.cpp` or put that folder on their include path.
+- **Renamed:** `OscTypes` is `OscAutocomplete` (`lua/OscAutocomplete.hpp`,
+  `cue_app::formatOscAutocomplete`, test `test_osc_autocomplete`): in OSC "types" reads as type
+  tags, and the file it writes exists only for editor completion. That file is still
+  `<project>/osc_types.lua`.
+- After pulling: `cmake -B build`, since `.cpp` files moved. Reasons:
+  `docs/naming-and-flow-plan.md`, "Shared code out of `servers/`".
+
 ## 2026-12-08 (h) — `src/io/`; `CvTexSet` into `AnalysisData.hpp`; `NewestGate`, `OscFileWriter`
 
 - **Moved (C++ only):** `src/io/` replaces `input/`, `midi/`, `osc/` and `udp/`: `#include

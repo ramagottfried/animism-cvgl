@@ -2,20 +2,20 @@
 
 #include "LuaCoreProcess.hpp"
 
-#include "ConfigLoader.hpp"
-#include "CueAppSetup.hpp"
+#include "app/ConfigLoader.hpp"
+#include "app/CueAppSetup.hpp"
 #include <nlohmann/json.hpp>
 
 // Core CVGL includes
 #include "params/IControllable.hpp"
-#include "OscTypes.hpp"
+#include "lua/OscAutocomplete.hpp"
 #include "params/ParameterHelpers.hpp"
 #include "gl/Transform2D.hpp"
 #include "lua/ffi/Utility_FFI.hpp"
 #include "gl/Scene.hpp"
 
 // Camera provider headers
-#include "CameraFactory.hpp"
+#include "camera/CameraFactory.hpp"
 
 #include "camera/VideoPlayer.hpp"
 
@@ -415,7 +415,7 @@ void LuaCoreProcess::initMainParamHandlers()
   // The project's osc_types.lua, for cue-editor completion. Written only when it changed: the
   // project folder is watched, and a rewrite is a cue reload.
   {
-    const std::string text = cue_app::formatOscTypes(m_params);
+    const std::string text = cue_app::formatOscAutocomplete(m_params);
     const auto path = std::filesystem::path(m_project_root) / "osc_types.lua";
     std::string existing;
     {

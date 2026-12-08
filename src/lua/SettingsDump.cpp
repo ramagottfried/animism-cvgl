@@ -1,5 +1,4 @@
-// in servers/lua_core/SettingsDump.cpp
-#include "SettingsDump.hpp"
+#include "lua/SettingsDump.hpp"
 
 #include <algorithm>
 #include <charconv>

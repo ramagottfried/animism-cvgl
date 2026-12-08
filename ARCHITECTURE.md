@@ -40,7 +40,7 @@ The architecture is built on several key software engineering principles:
 
 #### `lua_cli` - the windowless alternative
 
-* `servers/lua_cli/` (`LuaCliProcess`, holding a `UDPServer m_udp` and receiving through its callback) is a second application controller for work with no video: the same setup steps as `LuaCoreProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last), which both apps call from `servers/lua_core/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` just skips `setMainParams`.
+* `servers/lua_cli/` (`LuaCliProcess`, holding a `UDPServer m_udp` and receiving through its callback) is a second application controller for work with no video: the same setup steps as `LuaCoreProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last), which both apps call from `src/app/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` just skips `setMainParams`.
 * The main thread is a stdin REPL: `<int>`, `n`, `p`, `r`, `h`, `q`, `.<key> ...` (a press and a release per name, through `keyToLua`, so a cue's `"key"` handlers work without a window), and any other line goes to `CueRunner::evalLua`, which evaluates it under `m_luaLock` with `output` and `state` set as globals and sends what was written to `output` after releasing the lock. Shutdown is SIGINT/SIGTERM (no `SA_RESTART`, so `getline` returns) or EOF, then the same `stop()` sequence as `lua_core`. Start it with `CVGL_BIN=lua_cli launch_animism.sh`. Usage: `docs/lua-cli.md`; design: `docs/lua-cli-plan.md`.
 
 ### b. `Scene` - The World Model
@@ -290,7 +290,7 @@ processors, so one message sets it on each and the value carries over when the p
 
 **Editor completion** (`docs/osc-completion-plan.md`). Right after the API printout,
 `initMainParamHandlers()` writes `<project>/osc_types.lua` from the finished registry
-(`cue_app::formatOscTypes`, `servers/lua_core/OscTypes.{hpp,cpp}`): a LuaLS `OscAddress` alias with one
+(`cue_app::formatOscAutocomplete`, `src/lua/OscAutocomplete.{hpp,cpp}`): a LuaLS `OscAddress` alias with one
 literal per address (every section, visible or not, triggers and write-only included; sorted; each
 with type, range and description). The file is rewritten only when its text differs, since the
 project folder is the watched cue folder and a rewrite is a cue reload. `lua_cli` builds no registry
@@ -440,7 +440,7 @@ The main configuration file defines all runtime settings:
 - **`osc`**: Network communication settings.
     - `receive_port`: where the app listens.
     - `destinations`: name -> `{ip, port}`, each optional, each one persistent connected socket. A cue's `/<name>/x` is sent to that destination as `/x` (timetag kept) and removed from the bundle; no prefix or an unknown one is warned once and dropped (no default destination). `scsynth` is reserved and keeps the `/sc/` prefix, and `sc`, `cv`, `gl`, `video` and `anim` are refused as destination names (each is an engine root): the audio server, `/notify` and node/buffer traffic. `sclang` is where `/getBuffers` goes (from the listener socket, so the reply reaches `receive_port`); its port must match sclang's `NetAddr.langPort`, which shifts to 57121, 57122… when more than one sclang is running. The old `send_ip`/`send_port`/`scsynth_*`/`sc_*` keys are an error. Design: `docs/osc-routing-plan.md`.
-    - `status`: list of destination names for the `/anim/*` status messages (`AppStatus`, `servers/lua_core/AppStatus.{hpp,cpp}`, created in `CueAppSetup.cpp` `newAppStatus` and wired by `connectAppStatus`: hello, heartbeat, cue list and current cue, MIDI and camera state (`/anim/video/<id>`), bye, and a snapshot in answer to `/anim/query`, the only `/anim/*` the handler removes from an incoming bundle; `docs/app-status-protocol.md`).
+    - `status`: list of destination names for the `/anim/*` status messages (`AppStatus`, `src/app/AppStatus.{hpp,cpp}`, created in `CueAppSetup.cpp` `newAppStatus` and wired by `connectAppStatus`: hello, heartbeat, cue list and current cue, MIDI and camera state (`/anim/video/<id>`), bye, and a snapshot in answer to `/anim/query`, the only `/anim/*` the handler removes from an incoming bundle; `docs/app-status-protocol.md`).
     - `voice_group`: node ID of the group dynamic voices are spawned into and the only group the app clears (default 1500). Must match the group the SC boot script creates, and must not collide with a synth node ID.
 - **`lua`**:
     - `package_paths`: List of paths to search for Lua modules (replaces standard `package.path`).
@@ -642,7 +642,7 @@ terminal quits by the same path — see §2a — but is a signal, not a key even
 written first thing in `stop()`). A trailing `-- was X` marks a value that differs from the
 baseline, taken on the main thread once the current cue's `init` settings have been applied
 (`CueRunner::cueInitGeneration`, read by `processFrame` before it gets the pending settings).
-`servers/lua_core/SettingsDump.{hpp,cpp}`; `docs/settings-dump-plan.md`.
+`src/lua/SettingsDump.{hpp,cpp}`; `docs/settings-dump-plan.md`.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
 at the keyboard, each layer prints what it claims, once, at boot:

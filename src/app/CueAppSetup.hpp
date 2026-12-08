@@ -1,10 +1,9 @@
-// in servers/lua_core/CueAppSetup.hpp
 #pragma once
 
 #include "utils/AppConfig.hpp"
 #include "lua/CueRunner.hpp"
 #include "io/MapOSC.hpp"
-#include "AppStatus.hpp"
+#include "app/AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "io/UDPServer.hpp"
 

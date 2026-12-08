@@ -593,7 +593,52 @@ time it was made keeps the name.
   writing an OSC stream to a file is wanted, and a deleted file has to be remembered to be found.
   Rename again if it gains reading.
 
+### Shared code out of `servers/` (agreed 2026-12-08, (i))
+
+**Agreed in chat:** `servers/` keeps only what one program alone uses. Code two programs use (the
+tests count) moves into libcvgl. Before this, lua_core, lua_cli and cvgl_tests each compiled the same
+`servers/lua_core/*.cpp` files by path and put that folder on their include path.
+
+| To | Files | Why there |
+|---|---|---|
+| `src/app/` (new) | ConfigLoader, AppStatus, CueAppSetup, BuildStamp.hpp | setup both apps share |
+| `src/camera/` | CameraFactory | builds libcvgl's camera classes from config, and uses nothing else |
+| `src/lua/` | OscTypes (renamed OscAutocomplete), SettingsDump | both write the parameter registry as Lua text: the editor's OSC address list, and a settings block to paste into a cue's `init` |
+
+`servers/lua_core/` keeps `lua_core_main`, `LuaCoreProcess` and `config.json`; `servers/lua_cli/` is
+unchanged.
+
+- BuildStamp.hpp: this replaces the (g) table's `servers/lua_core/` row. libcvgl now holds the
+  declaration but not the definition: the generated `.cpp` is still compiled into lua_core and
+  lua_cli only, so any other caller of `buildStamp()` fails at link time, naming it.
+- OscAutocomplete and SettingsDump keep namespace `cue_app`, which so spans `src/app/` and `src/lua/`
+  (`src/lua/ffi/` already does not match folder to namespace).
+- **OscTypes -> OscAutocomplete** (agreed in chat): `cue_app::formatOscAutocomplete`, test
+  `test_osc_autocomplete`. In OSC "types" reads as type tags (i, f, s); the `OscAddress` alias it
+  writes lets any string pass, so editor completion is its only use. The file it writes keeps its
+  name, `osc_types.lua`, beside the SC side's `synth_types.lua`.
+- The moved files' first-line `// in servers/lua_core/...` comments are dropped; no `src/` file has
+  one.
+- `scripts/write_build_stamp.cmake` writes `#include "app/BuildStamp.hpp"` into the generated
+  `.cpp`.
+
+**Built 2026-12-08 (i).** 13 files moved (OscTypes renamed on the way), 24 include lines in 14
+files. All targets build; `./tests/run_cvgl_tests.sh` passed.
+
 ## Decided against
+
+- Shared code out of `servers/` (i): names for OscTypes: `OscAddressTypes` (names the means, LuaLS
+  types, not the one use), keeping `OscTypes`, or `OscAddresses` with the output file renamed
+  `osc_addresses.lua` (loses the pairing with `synth_types.lua`; the nvim script and annotations
+  change, and every project's old `osc_types.lua` must be deleted or LuaLS sees the alias twice).
+  OscTypes and SettingsDump in `src/params/` beside the `IControllable` they read (first proposed;
+  they produce Lua, and `params/` would hold `cue_app` code), or in `src/app/` to match their
+  namespace. BuildStamp.hpp kept in `servers/lua_core/` (lua_cli would keep that folder on its
+  include path for one header). **Parked, not rejected:** a
+  `generated/` folder in each project for `osc_types.lua`, `synth_types.lua`, `synth_controls.lua`
+  and `sc_send_map.lua`. It is a project-layout change across both repos (the SC boot script's
+  writers, `lib.sc` loading two of them by module name, the nvim script's upward search), so it is
+  its own topic.
 
 - After (g): CvTexSet split by owner (`CvTexMap` into `ICVProcessor.hpp`, `CvTexSet` into
   `CVPipeline.hpp`: Scene would include the processor interface for one alias, GL depending on the

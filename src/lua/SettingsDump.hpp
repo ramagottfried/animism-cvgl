@@ -1,4 +1,3 @@
-// in servers/lua_core/SettingsDump.hpp
 #pragma once
 
 #include "params/IControllable.hpp"

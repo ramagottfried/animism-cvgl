@@ -3,8 +3,8 @@
 #include "LuaCliProcess.hpp"
 
 #include "utils/AppConfig.hpp"
-#include "ConfigLoader.hpp"
-#include "CueAppSetup.hpp"
+#include "app/ConfigLoader.hpp"
+#include "app/CueAppSetup.hpp"
 #include "io/KeyboardParser.hpp"
 
 #include <GLFW/glfw3.h>

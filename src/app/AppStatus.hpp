@@ -1,4 +1,3 @@
-// in servers/lua_core/AppStatus.hpp
 #pragma once
 
 #include "io/MapOSC.hpp"

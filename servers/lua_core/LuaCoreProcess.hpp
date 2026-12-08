@@ -14,8 +14,8 @@
 
 #include "lua/CueRunner.hpp"
 #include "io/MapOSC.hpp"
-#include "SettingsDump.hpp"
-#include "AppStatus.hpp"
+#include "lua/SettingsDump.hpp"
+#include "app/AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "utils/SwapBuffer.hpp"
 #include "cv/AnalysisData.hpp"
