@@ -5,7 +5,7 @@
 #include "AppStatus.hpp"
 #include "MapOSC.hpp"
 #include "SuperColliderManager.hpp"
-#include "cvglUDPServer.hpp"
+#include "UDPServer.hpp"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,7 +28,7 @@ public:
   void receivedBundle(MapOSC &b);
 
 private:
-  cvglUDPServer m_udp;
+  UDPServer m_udp;
 
   void sendOSCBundle(MapOSC &bundle);
   bool handleCommand(const std::string &line);

@@ -1,6 +1,6 @@
 #include "cv/processors/ProcessorDifference.hpp"
 #include <opencv2/imgproc.hpp>
-#include "cvglTheadPool.hpp"
+#include "ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;

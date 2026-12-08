@@ -38,7 +38,7 @@ ProjectPaths projectPathsFromArgs(int argc, char *argv[])
   return paths;
 }
 
-void openSockets(cvglUDPServer &udp, const AppConfig &config)
+void openSockets(UDPServer &udp, const AppConfig &config)
 {
   udp.init(config.osc_receive_port);
 
@@ -48,7 +48,7 @@ void openSockets(cvglUDPServer &udp, const AppConfig &config)
     udp.openDestination(name, dest.ip, dest.port);
 }
 
-void connectSuperCollider(SuperColliderManager &sc, cvglUDPServer &udp, const AppConfig &config)
+void connectSuperCollider(SuperColliderManager &sc, UDPServer &udp, const AppConfig &config)
 {
   // setSCAddress must come first: /notify is addressed to scsynth, a different process from
   // sclang, which /getBuffers goes to.
@@ -98,7 +98,7 @@ std::unique_ptr<CueRunner> newCueRunner(SuperColliderManager &sc, const AppConfi
   return runner;
 }
 
-std::unique_ptr<AppStatus> newAppStatus(cvglUDPServer &udp, const AppConfig &config,
+std::unique_ptr<AppStatus> newAppStatus(UDPServer &udp, const AppConfig &config,
                                           const std::string &projectDir)
 {
   auto status = std::make_unique<AppStatus>(
@@ -156,7 +156,7 @@ static void warnUnroutedOnce(const std::string &addr)
             << std::endl;
 }
 
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle,
+void sendCueOutput(SuperColliderManager &sc, UDPServer &udp, MapOSC &bundle,
                    const std::function<bool(const std::string &)> &handledLocally)
 {
   if (bundle.getMap().empty())

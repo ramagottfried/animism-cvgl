@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cvglRenderer.hpp" // For DrawingStyle enum
+#include "Renderer.hpp" // For DrawingStyle enum
 #include "opencv2/core.hpp" // For cv::Point2f
 #include <string>
 #include <vector>

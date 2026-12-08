@@ -25,7 +25,7 @@ struct AppConfig {
 
     // The views from "screen.views". Never empty, and exactly one paces: the default is one view
     // of the whole screen, and the loader sets `paces` on the first when none does. Read only by
-    // cvglViews::open.
+    // Views::open.
     std::vector<ViewConfig> screen_views{{"cvgl", {0, 0, 1, 1}, true}};
 
     // The "record" section: the preset ("prores" or "h264") and the output rate in frames per

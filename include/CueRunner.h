@@ -6,7 +6,7 @@
 #include "MapOSC.hpp"
 #include "MidiManager.h"
 #include "MidiParser.h"
-#include "cvglAnalysisData.hpp"
+#include "AnalysisData.hpp"
 #include <atomic>
 #include <chrono>
 #include <efsw/efsw.hpp>

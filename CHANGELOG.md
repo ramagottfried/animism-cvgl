@@ -6,6 +6,24 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (f) — C++ classes drop the `cvgl` prefix
+
+- **Renamed (C++ only; Lua, OSC and config unchanged):** classes and their files lose the `cvgl`
+  prefix and stay global; free functions stay in `namespace cvgl`, their files unprefixed
+  (`Conversions`, `ConvexHull`, `HelperFunctions`). Most names are the plain drop (`Scene`, `Shader`,
+  `Renderer`, `Framebuffer`, `FlowTargets`, `Texture`, `Recorder`, `UDPServer`, `CameraBase`,
+  `CVCamera`, `DeckLinkCamera`, `VideoPlayer`, `ContourGeometryExtractor`, `Screen`, `Views`, `GUI`;
+  files `AnalysisData`, `ThreadPool.hpp`). Real names: `cvglCV` -> `CVPipeline`, `cvglContext` ->
+  `GLWindow`, `cvglObjectBase` / `cvglStandardObject` / `cvglLineObject` -> `Mesh` / `FillMesh` /
+  `LineMesh`, `cvgl_lua_MainProcess` -> `LuaCoreProcess` (`lua_core_main.cpp`, as `lua_cli`'s
+  `LuaCliProcess`). The four `.h` headers are `.hpp`. `cvgl` stays where it names the project:
+  `libcvgl`, `cvgl_tests`, `cvgl_annotations.lua`, the Lua metatable keys. `legacy-cues/` keeps the
+  old names. Table and reasons: `docs/naming-and-flow-plan.md`, "Name table".
+- **Removed:** `cvglObject` and `cvglVertex` (never instantiated), the 11 `Conversions` functions only
+  they or nothing used (`getRGBA`, `toNDC` stay), the include-only `.cpp` files of header-only classes
+  (`cvglThreadPool.cpp`, `cvglVertex.cpp`, `cvglFramebuffer.cpp`, `cvglTexture.cpp`), the `cvgl::CameraProvider` forward declaration, `using namespace cvgl` in the app.
+  `handleShutdownSignal` (was `cvgl_handleShutdownSignal`) is file-local.
+
 ## 2026-12-08 (e) — Legacy C++ servers and dead classes deleted
 
 - **Removed:** the legacy C++ apps (targets `cvgl`, `zhdk`, `basic_app`) and the

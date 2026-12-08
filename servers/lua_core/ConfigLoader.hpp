@@ -9,9 +9,6 @@
 
 // Forward declarations
 class IControllable;
-namespace cvgl {
-    class CameraProvider;
-}
 
 #include "AppConfig.hpp"
 

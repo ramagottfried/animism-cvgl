@@ -70,7 +70,7 @@ file(GLOB_RECURSE CORE_SOURCES
 # Note: Utility_FFI.cpp is included via glob
 
 # We still exclude the DeckLink source by default; it's added back conditionally.
-list(FILTER CORE_SOURCES EXCLUDE REGEX ".*cvglDeckLinkCamera\\.cpp$")
+list(FILTER CORE_SOURCES EXCLUDE REGEX ".*DeckLinkCamera\\.cpp$")
 
 # --- RtMidi Dependency ---
 include(FetchContent)
@@ -168,7 +168,7 @@ target_link_libraries(libcvgl PUBLIC
 
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     target_link_libraries(libcvgl PRIVATE ${FoundationLib} objc) # objc: the window's own fullscreen
-    # cvglViews: the display link that paces the loop, and the display under a window.
+    # Views: the display link that paces the loop, and the display under a window.
     target_link_libraries(libcvgl PRIVATE "-framework CoreVideo" "-framework CoreGraphics")
 endif()
 
@@ -188,7 +188,7 @@ if(WITH_BLACKMAGIC)
     endif()
 
     target_sources(libcvgl PRIVATE
-            "src/camera/cvglDeckLinkCamera.cpp"
+            "src/camera/DeckLinkCamera.cpp"
             "${DECKLINK_SDK_INCLUDE_DIR}/DeckLinkAPIDispatch.cpp"
             "${DECKLINK_PLATFORM_INCLUDE}/platform.cpp"
     )
@@ -222,8 +222,8 @@ add_custom_target(build_stamp
 set(APP_DIR "servers/lua_core")
 add_executable(lua_core
         ${BUILD_STAMP_CPP}
-        "${APP_DIR}/cvgl_lua_main.cpp"
-        "${APP_DIR}/cvgl_lua_MainProcess.cpp"
+        "${APP_DIR}/lua_core_main.cpp"
+        "${APP_DIR}/LuaCoreProcess.cpp"
         "${APP_DIR}/ConfigLoader.cpp"
         "${APP_DIR}/CueAppSetup.cpp"
         "${APP_DIR}/AppStatus.cpp"

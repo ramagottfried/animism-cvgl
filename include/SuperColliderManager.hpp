@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "MapOSC.hpp"
-#include "cvglUDPServer.hpp"
+#include "UDPServer.hpp"
 
 /**
  * SuperColliderManager
@@ -198,7 +198,7 @@ private:
   // Synchronization for multi-threaded OSC listeners
   mutable std::mutex managerMutex;
 
-  cvglUDPServer *m_udp = nullptr;
+  UDPServer *m_udp = nullptr;
 
   // scsynth's own address (the "scsynth" destination). /notify must reach scsynth, /getBuffers
   // goes to the "sclang" destination.
@@ -251,7 +251,7 @@ private:
 public:
   SuperColliderManager();
 
-  void setUDP(cvglUDPServer *udp)
+  void setUDP(UDPServer *udp)
   {
     m_udp = udp;
   }

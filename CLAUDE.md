@@ -478,7 +478,7 @@ what matters most when making changes:
 - **`libcvgl`** (built from all of `src/`) is the reusable engine core — rendering, CV, Lua/FFI
   bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers.
 - **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
-  (`cvgl_lua_MainProcess`) and wires config → cameras → `CueRunner`.
+  (`LuaCoreProcess`) and wires config → cameras → `CueRunner`.
 - **`legacy-cues/`** holds the C++ cues of the pieces from before Lua cues (animism, its zhdk
   version, acker, plastisphere), with the engine classes and shaders they used that the engine no
   longer has. Not built; kept as reference for porting animism to Lua cues. Its `README.md` says
@@ -492,15 +492,15 @@ what matters most when making changes:
 - `CueRunner` — the engine: drives the cue lifecycle (`driveCueTick`), hot-reloads cue files
   via `efsw` filesystem watching, and routes MIDI/OSC/keyboard/timer events into the currently
   loaded cue's `update()`.
-- `cvglScene` — owns all `Drawable`s, `ShaderSpec`s, and shader programs; single source of truth
+- `Scene` — owns all `Drawable`s, `ShaderSpec`s, and shader programs; single source of truth
   for renderable world state.
-- `cvglRenderer` — stateless: iterates drawables and delegates all shader-specific uniform setup
+- `Renderer` — stateless: iterates drawables and delegates all shader-specific uniform setup
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
 - `ShaderSpec` hierarchy (`include/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
   `bindParameters()`. Adding a new built-in shader = its files in `shader-lib/engine/` + a new
   `ShaderSpec` subclass naming them (`vertexFile()`/`fragmentFile()`) + registering it in
-  `cvglScene::defineShaderSpecs` + registering a `Drawable` in `cvglScene::init` — nothing else
+  `Scene::defineShaderSpecs` + registering a `Drawable` in `Scene::init` — nothing else
   needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it). A fullscreen effect
   that reads texes needs none of that: it is a user operation, only a `.fs` file in `shader-lib/`
   (or a project's own shader folder), its parameters from its header.
@@ -512,14 +512,14 @@ what matters most when making changes:
   cue code uses, `allocBuffer` (fresh bufnum, async `/b_alloc`) only for buffers over 128 frames;
   and a node that will never exist server-side gets no `/n_end`, so an abandoned spawn must call
   `sc:releaseNode(id)` or leak, because the sweep runs only when the server is nearly empty.
-- `IControllable` / `Parameter` — the pattern subsystems (`cvglScene`, `cvglCV`, processors)
+- `IControllable` / `Parameter` — the pattern subsystems (`Scene`, `CVPipeline`, processors)
   implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
   (`include/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
   that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor change count, tracking restart count and processor one consistent triple):
-`m_process_lock` (private to `cvglCV::processFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
+`m_process_lock` (private to `CVPipeline::processFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
 dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
 (`include/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's
 "frame" tick go through a `NewestAnalysisGate` (`include/NewestAnalysisGate.hpp`): one at a time, in

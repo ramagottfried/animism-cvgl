@@ -1,5 +1,5 @@
 #include "SuperColliderManager.hpp"
-#include "cvglUDPServer.hpp"
+#include "UDPServer.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iomanip>

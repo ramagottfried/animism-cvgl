@@ -492,6 +492,49 @@ they use and the shaders they loaded that `shader-lib/` no longer has (its `READ
 as of the tag. Also agreed: `delabella` deleted (a second Delaunay triangulator nothing ever
 called); `delaunator.hpp` kept, header-only, for a Delaunay mesh some day. **Built 2026-12-08 (e).**
 
+#### Name table (agreed in chat 2026-12-08)
+
+The plain prefix drop, no decision needed (no type, function or macro of the new name exists in the live
+tree, and none is in OpenCV/std/GLFW/ImGui/Eigen/glad): `Scene`, `Shader`, `Renderer`, `Framebuffer`,
+`FlowTargets`, `Texture`, `Recorder`, `UDPServer`, `CameraBase`, `CVCamera` (config type `"cv"`),
+`DeckLinkCamera`, `VideoPlayer` (config type `"movie"`), `ContourGeometryExtractor`. Files only:
+`AnalysisData.{hpp,cpp}` (the struct is already unprefixed), `ThreadPool.hpp` (the class is already
+`ThreadPool`; fixes the `Thead` spelling), and the `namespace cvgl` files `Conversions`, `ConvexHull`,
+`HelperFunctions`.
+
+| now (files using it) | proposed | alternatives | why |
+|---|---|---|---|
+| `cvglCV` (10) | **`CVPipeline`** | `Analysis`; `CV` | preprocess, then the active processor, then tracking, then the geometry and mapping callbacks. Keeps the "CV" of its `/cv/*` parameters and `ICVProcessor`. `Analysis` would be a third thing called analysis (the cue's `analysis` argument is `AnalysisData`; the GUI's Analysis window), and `m_analysis.analysisFrame()` stutters. `Analyzer` brings back analysed/analyzed. Bare `CV` says nothing |
+| `cvglContext` (7) | **`GLWindow`** | `GLContext` | it creates the GLFW window and loads GL into it (`setupWindow`, `getWindow`, `shouldClose`); `Views` uses it as view 0's window. The tests open a hidden one for a context, which is still a GL window. Bare `Context` would be shadowed by `cvglGUI::Context` inside the GUI. (`GLContext` is the pick if `Views` becomes `OutputWindows`, so that there are not two window classes) |
+| `cvglObjectBase` (9) | **`Mesh`** | | the code already says mesh: `Drawable::mesh`, `ShaderSpec::createMesh()`, `enabledMesh<>` |
+| `cvglStandardObject` (6) | **`FillMesh`** | `StandardMesh`; `TriangleMesh` | everything it builds is filled: earcut polygons, circles, quad lines, the full-screen quad. Pairs with `LineMesh` as fill and stroke. "Standard" says nothing; `LineMesh` is triangles too |
+| `cvglLineObject` (4) | **`LineMesh`** | | lines extruded in the vertex shader from prev/current/next |
+| `cvglObject`, `cvglVertex` | **delete** | | no instance anywhere. Their only users are `cvglConversions` functions with no caller: 8 of its names (`pointMatToVertex`, `rotatedRectToVertex`, `linePointsToPolygon`, `pointsToPolygonLineVertex`, `pointMatToPolygonLineVertex`, `pointMatToXYBundle`, `matToVector`, `getNormal`) go with them; `getRGBA` and `toNDC` stay. Also takes the private `cvglPoint`/`cvglPolygon` aliases, the only names that would have met `cv::Point` |
+| `cvglScreen` (6) | **`Screen`** | `ScreenTarget` | "screen" is already this project's word for the one picture the piece renders (`mouseX()` over the screen, `cameraToScreen`, `screenAspect`); views show regions of it |
+| `cvglViews` (6) | **`Views`**, tried first | `OutputWindows`; `ScreenWindows`; `Windows`; `RenderDst` | what it holds is the output windows (one per `screen.views` entry, each showing a region of the screen) and the loop's pacing; `Views` matches the config and the nested `View`, but did not say "windows" on first reading. `OutputWindows` is the change if it keeps reading vaguely (~6 files); "output" because the GUI's Analysis window is its own and not one of them, so bare `Windows` would claim it. `RenderDst`: nothing renders into it (the Scene renders into the `Screen`; this copies the result into each window), and "destination" is the OSC word (`osc_destinations`), "target" the render word (`m_targets`). Not part of `Screen` because `Screen` is a plain render target the Scene, the recorder and the tests use with no window, made only once the first window's context exists |
+| `cvglGUI` (5) | **`GUI`** | `Inspector` | both ImGui windows, the inspector and the analysis window, so `Inspector` is half of it. Acronym in capitals like `UDPServer`, `MapOSC` |
+| `cvgl_lua_MainProcess`, `cvgl_lua_main.cpp` | **`LuaCoreProcess`**, `lua_core_main.cpp` | `App` | pairs with `lua_cli`'s `LuaCliProcess` and `lua_cli_main.cpp`, and the target name. `App` pairs with `AppConfig`/`AppStatus` but leaves the cli one unmatched |
+| `cvgl_handleShutdownSignal` | **`handleShutdownSignal`**, file-local | | |
+
+A lowercase `gl` prefix (`glContext`) was raised and is not proposed. glad defines every GL function
+as a macro (`#define glShaderSource glad_glShaderSource`), so `gl…` is the one place where a clash is
+a macro rewrite. None exists today for the names above, but neighbours do (`glFramebufferTexture2D`,
+`glVertexAttrib*`, `glShaderSource`). At a call site `glScreen.bind(); glBindFramebuffer(...)` does not
+say which is ours, and as a scheme it is a prefix again on half the classes. `GL` as a capitalised word
+where it is what distinguishes the thing (`GLWindow`) has neither problem.
+
+The four `.h` headers become `.hpp` with their new names (`Mesh`, `FillMesh`, `LineMesh`,
+`ContourGeometryExtractor`), as every other header here is. Goes in the rename: one-line `.cpp` files that only include their header (`src/gl/cvglVertex.cpp`,
+`src/utils/cvglThreadPool.cpp`); comments naming `cvglDotsObject`/`cvglDefectsObject` (never existed);
+`// #include "cvglMainProcess.hpp"` in `cvglCV.cpp`; the two commented-out `cvglThreadlog.txt` blocks
+in `cvglUDPServer.cpp`; `cvgl_rotatingCalipers` in a comment (it is `cvgl::rotatingCalipers`). Stays:
+the `cvgl_test*` temp-file names and window title in `test_main.cpp` (the project's name).
+
+**Built 2026-12-08 (f).** As the table, plus: `normalized`/`direction`/`normal` in `Conversions.cpp`,
+file-local helpers of the deleted functions, went with them; `Conversions.hpp` includes
+`<opencv2/core.hpp>` itself (it had it through `cvglObject.hpp`). `src/gl/cvglFramebuffer.cpp` and
+`src/gl/cvglTexture.cpp`, include-only like the other two, deleted too (agreed in chat).
+
 ## Decided against
 
 - The `cvgl` prefix (2026-12-08), B: every class into `namespace cvgl` (touches every file for a

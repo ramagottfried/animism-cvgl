@@ -1,7 +1,7 @@
 #pragma once
 
-#include "cvglObjectBase.h"
-#include "cvglTexture.hpp"
+#include "Mesh.hpp"
+#include "Texture.hpp"
 #include "ShaderSpec.hpp"
 #include <glm/glm.hpp>
 #include <string>
@@ -17,8 +17,8 @@ enum class DrawingStyle {
 // A struct holding all state for a single renderable entity.
 struct Drawable {
     std::string name;
-    std::unique_ptr<cvglObjectBase> mesh;
-    std::unique_ptr<cvglTexture> texture;
+    std::unique_ptr<Mesh> mesh;
+    std::unique_ptr<Texture> texture;
     std::unique_ptr<ShaderSpec::Attributes> attributes; // The new data contract
     bool enabled = false;
     GLenum draw_mode = GL_TRIANGLES;
@@ -30,10 +30,10 @@ struct Drawable {
     GLuint external_texture = 0; // when non-zero, bound instead of `texture` (an FBO's, which
                                  // ping-pongs; a fill's tex)
 
-    Drawable() : mesh(nullptr), texture(std::make_unique<cvglTexture>()) {}
+    Drawable() : mesh(nullptr), texture(std::make_unique<Texture>()) {}
 };
 
-// What cvglScene::registerDrawable needs to know. The shader decides the mesh type, the draw
+// What Scene::registerDrawable needs to know. The shader decides the mesh type, the draw
 // mode and which parameters the drawable has.
 struct DrawableConfig {
     std::string name;

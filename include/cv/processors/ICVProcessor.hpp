@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IControllable.hpp"
-#include "cvglAnalysisData.hpp"
+#include "AnalysisData.hpp"
 #include "cv/CvTexSet.hpp"
 #include <opencv2/core.hpp>
 #include <string>
@@ -20,7 +20,7 @@ class ThreadPool;
  * and manages its own parameters and state.
  */
 class ICVProcessor : public IControllable {
-    friend class cvglCV;
+    friend class CVPipeline;
 
 public:
     virtual ~ICVProcessor() = default;
@@ -99,14 +99,14 @@ public:
     /**
      * @brief Measures each contour from this frame alone: focus, areas, solidity, extent, rotated
      * rect, moments, centroids, defect stats. Per contour, on the contour pool; without one (after
-     * cvglCV::shutdownWorkers) it measures nothing.
+     * CVPipeline::shutdownWorkers) it measures nothing.
      */
     void measureShapes(AnalysisData &data);
 
     /**
      * @brief Matches this frame's contours to the last tracked frame's (ids, note-on / sustain /
      * note-off lists, deltas, start times), then keeps this frame as the history. Reads
-     * measureShapes' centroids. cvglCV runs it one frame at a time.
+     * measureShapes' centroids. CVPipeline runs it one frame at a time.
      */
     void track(AnalysisData &data);
 
@@ -136,8 +136,8 @@ protected:
     };
 
     /**
-     * @brief Hand over this frame's buffers. Called by cvglCV::analyzeFrame on the submitting
-     * (camera) thread, under cvglCV's submit lock, right after preprocess.
+     * @brief Hand over this frame's buffers. Called by CVPipeline::analyzeFrame on the submitting
+     * (camera) thread, under CVPipeline's submit lock, right after preprocess.
      *
      * Return an empty input (`{}`) when there is no threshold image, WITHOUT moving any other
      * member out: a skipped frame must leave the processor's buffers as they were.

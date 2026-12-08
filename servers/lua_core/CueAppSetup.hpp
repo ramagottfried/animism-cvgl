@@ -6,14 +6,14 @@
 #include "MapOSC.hpp"
 #include "AppStatus.hpp"
 #include "SuperColliderManager.hpp"
-#include "cvglUDPServer.hpp"
+#include "UDPServer.hpp"
 
 #include <functional>
 #include <memory>
 #include <string>
 
 // The startup and OSC routing that lua_core and lua_cli have in common. Both apps are a
-// cvglUDPServer that owns a SuperColliderManager and a CueRunner; these functions take those
+// UDPServer that owns a SuperColliderManager and a CueRunner; these functions take those
 // three as arguments rather than owning them.
 namespace cue_app
 {
@@ -30,12 +30,12 @@ ProjectPaths projectPathsFromArgs(int argc, char *argv[]);
 
 // Binds the receive socket and opens one send socket per `osc.destinations` entry. Does not start the receive loop; the app sets the receive callback and calls
 // start() when it is ready to handle a bundle.
-void openSockets(cvglUDPServer &udp, const AppConfig &config);
+void openSockets(UDPServer &udp, const AppConfig &config);
 
 // Needs the sockets open. Syncs the manager with scsynth, clears the voice group and registers
 // for /notify. Must run before newCueRunner: the default cue's init() spawns synths into the
 // voice group this clears.
-void connectSuperCollider(SuperColliderManager &sc, cvglUDPServer &udp, const AppConfig &config);
+void connectSuperCollider(SuperColliderManager &sc, UDPServer &udp, const AppConfig &config);
 
 enum class KeyboardMap
 {
@@ -56,10 +56,10 @@ std::unique_ptr<CueRunner> newCueRunner(SuperColliderManager &sc, const AppConfi
 void startDefaultCue(CueRunner &runner, const AppConfig &config);
 
 // The status object for `osc.status` (docs/app-status-protocol.md): each message goes to every
-// named destination on that destination's own socket (cvglUDPServer::sendBundleToDestination).
+// named destination on that destination's own socket (UDPServer::sendBundleToDestination).
 // It must be destroyed before `udp`. Call start() on it once
 // the receive loop is running.
-std::unique_ptr<AppStatus> newAppStatus(cvglUDPServer &udp, const AppConfig &config,
+std::unique_ptr<AppStatus> newAppStatus(UDPServer &udp, const AppConfig &config,
                                           const std::string &projectDir);
 
 // Hooks the runner's cue loads up to `status` and reports what is known at startup: the cue list
@@ -73,7 +73,7 @@ void connectAppStatus(AppStatus &status, CueRunner &runner, const AppConfig &con
 // "scsynth" destination through processSCMessages; anything else is not sent, and is reported
 // once per address unless `handledLocally` says the app itself consumed it (an engine
 // parameter). There is no default destination.
-void sendCueOutput(SuperColliderManager &sc, cvglUDPServer &udp, MapOSC &bundle,
+void sendCueOutput(SuperColliderManager &sc, UDPServer &udp, MapOSC &bundle,
                    const std::function<bool(const std::string &)> &handledLocally = {});
 
 } // namespace cue_app

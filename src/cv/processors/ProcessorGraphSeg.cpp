@@ -1,6 +1,6 @@
 #include "cv/processors/ProcessorGraphSeg.hpp"
 #include "ParameterHelpers.hpp"
-#include "cvglTheadPool.hpp"
+#include "ThreadPool.hpp"
 #include <opencv2/photo.hpp>
 #include <iostream>
 

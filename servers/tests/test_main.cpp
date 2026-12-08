@@ -15,9 +15,9 @@
 using json = nlohmann::json;
 
 // Include the headers for the classes we want to test
-#include "cvglCVCamera.hpp"
-#include "cvglVideoPlayer.hpp"
-#include "cvglCameraBase.hpp"
+#include "CVCamera.hpp"
+#include "VideoPlayer.hpp"
+#include "CameraBase.hpp"
 
 // Include the Lua and FFI components
 #include "ConfigLoader.hpp"
@@ -35,13 +35,13 @@ using json = nlohmann::json;
 #include "SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
-#include "cvglAnalysisData.hpp"
-#include "cvglCV.hpp"
-#include "cvglContext.hpp"
-#include "cvglHelperFunctions.hpp"
-#include "cvglRecorder.hpp"
-#include "cvglScene.hpp"
-#include "cvglViews.hpp"
+#include "AnalysisData.hpp"
+#include "CVPipeline.hpp"
+#include "GLWindow.hpp"
+#include "HelperFunctions.hpp"
+#include "Recorder.hpp"
+#include "Scene.hpp"
+#include "Views.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -200,12 +200,12 @@ bool test_supercollider_ffi()
   return success;
 }
 
-// --- Test for cvglCVCamera ---
+// --- Test for CVCamera ---
 // ... (this function is unchanged)
 bool test_cv_camera_atomics()
 {
-  std::cout << "\n--- Running Test: cvglCVCamera Atomic Stress Test ---" << std::endl;
-  auto camera = std::make_shared<cvglCVCamera>(0);
+  std::cout << "\n--- Running Test: CVCamera Atomic Stress Test ---" << std::endl;
+  auto camera = std::make_shared<CVCamera>(0);
 
   if (!camera->hasCamera())
   {
@@ -241,12 +241,12 @@ bool test_cv_camera_atomics()
   return true;
 }
 
-// --- Test for cvglVideoPlayer ---
+// --- Test for VideoPlayer ---
 // ... (this function is unchanged)
 bool test_video_player_atomics()
 {
-  std::cout << "\n--- Running Test: cvglVideoPlayer Atomic Stress Test ---" << std::endl;
-  auto player = std::make_shared<cvglVideoPlayer>();
+  std::cout << "\n--- Running Test: VideoPlayer Atomic Stress Test ---" << std::endl;
+  auto player = std::make_shared<VideoPlayer>();
 
   // IMPORTANT: You must change this to a valid video file path on your system.
   if (!player->loadFile("/Users/rgottfri/Documents/__rama/yarn-wire/"
@@ -1564,9 +1564,9 @@ static bool test_camera_flip()
       ok = false;
     }
   };
-  struct FlipCamera : cvglCameraBase
+  struct FlipCamera : CameraBase
   {
-    using cvglCameraBase::applyFlip;
+    using CameraBase::applyFlip;
   };
   // Top-left 1, top-right 2, bottom-left 3, bottom-right 4 (one channel).
   auto flipped = [](Flip f)
@@ -1750,8 +1750,8 @@ static bool test_gl_views()
       ok = false;
   };
 
-  cvglContext ctx;
-  cvglViews views;
+  GLWindow ctx;
+  Views views;
   const std::vector<ViewConfig> config{{"a", {0, 0, 0.5f, 1}, true},
                                        {"b", {0.5f, 0, 0.5f, 1}, false},
                                        {"mx", {0, 0, 1, 1}, false, Flip::X},
@@ -1764,7 +1764,7 @@ static bool test_gl_views()
 
   {
     // Left half red, right half blue (GL's scissor, bottom-left origin).
-    cvglScreen screen(64, 32);
+    Screen screen(64, 32);
     auto fill = [&](float r, float g, float b, int x, int w)
     {
       screen.bind();
@@ -2063,7 +2063,7 @@ static bool test_gl_record()
       ok = false;
   };
 
-  cvglContext ctx;
+  GLWindow ctx;
   if (!ctx.setupWindow(64, 48, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_record: no window/GL context available" << std::endl;
@@ -2073,7 +2073,7 @@ static bool test_gl_record()
   const fs::path root = fs::temp_directory_path() / "cvgl_test_gl_record";
   fs::remove_all(root);
   {
-    cvglScreen screen(64, 48);
+    Screen screen(64, 48);
     screen.bind();
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 24, 64, 24); // GL's bottom-left origin: this is the top half
@@ -2085,14 +2085,14 @@ static bool test_gl_record()
     glDisable(GL_SCISSOR_TEST);
     screen.resolve();
 
-    auto step = [&](cvglRecorder &rec, cvglScreen *s, double now)
+    auto step = [&](Recorder &rec, Screen *s, double now)
     {
       rec.update(s, now);
       glFinish();
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     };
 
-    cvglRecorder rec({"prores", 60, {64, 48}, root / "a"});
+    Recorder rec({"prores", 60, {64, 48}, root / "a"});
     rec.request(true);
     for (int k = 0; k < 30; ++k)
     {
@@ -2136,7 +2136,7 @@ static bool test_gl_record()
     }
 
     {
-      cvglRecorder odd({"prores", 60, {63, 48}, root / "odd"});
+      Recorder odd({"prores", 60, {63, 48}, root / "odd"});
       odd.request(true);
       odd.update(&screen, 0.0);
       check(!odd.requested(), "63x48 prores is refused: request set back to false");
@@ -2144,7 +2144,7 @@ static bool test_gl_record()
     }
 
     {
-      cvglRecorder two({"prores", 60, {64, 48}, root / "two"});
+      Recorder two({"prores", 60, {64, 48}, root / "two"});
       two.request(true);
       two.update(&screen, 0.0);
       glFinish();
@@ -2864,7 +2864,7 @@ static bool test_settings_dump()
 // --- GL feedback loop (needs a window; hidden, SKIPs without a display) ---
 // One texel of the scene's screen texture, by fraction of its width and height; row 0 is the
 // bottom, as glReadPixels. All -1 when there is none.
-static std::array<float, 4> readScreenTexel(const cvglScene &scene, float fx, float fy)
+static std::array<float, 4> readScreenTexel(const Scene &scene, float fx, float fy)
 {
   std::array<float, 4> p{-1, -1, -1, -1};
   const GLuint tex = scene.getTexture("screen");
@@ -2886,7 +2886,7 @@ static std::array<float, 4> readScreenTexel(const cvglScene &scene, float fx, fl
 // as the scene's render once took) did: the area is the rect the transform covers, the size has
 // that rect's pixels, so `fit` gives the transform back. A zero scale is an unknown size
 // (unplaced). The scene needs setCameraCount(>= 1) before getParameters.
-static void placeAnalysed(cvglScene &scene, std::vector<Parameter> &params,
+static void placeAnalysed(Scene &scene, std::vector<Parameter> &params,
                           const glm::mat4 &transform)
 {
   const float sx = transform[0][0], sy = transform[1][1];
@@ -2926,20 +2926,20 @@ static bool test_gl_feedback()
   };
 
   // Declared before the scene so the scene's GL objects are destroyed while the context lives.
-  cvglContext ctx;
+  GLWindow ctx;
   const int W = 128, H = 128;
   if (!ctx.setupWindow(W, H, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_feedback: no window/GL context available" << std::endl;
     return true;
   }
-  cvglScene scene;
+  Scene scene;
   if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl feedback): scene.init" << std::endl;
     return false;
   }
-  using obj = cvglScene::object;
+  using obj = Scene::object;
   for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
                         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
@@ -3464,20 +3464,20 @@ static bool test_gl_flow()
     return std::string(b);
   };
 
-  cvglContext ctx;
+  GLWindow ctx;
   const int W = 128, H = 128;
   if (!ctx.setupWindow(W, H, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_flow: no window/GL context available" << std::endl;
     return true;
   }
-  cvglScene scene;
+  Scene scene;
   if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl flow): scene.init" << std::endl;
     return false;
   }
-  using obj = cvglScene::object;
+  using obj = Scene::object;
   // Frame too: it has no texture until put() gives it one, and drawing it empty is a driver
   // warning that, logged once per process, would hide a later one.
   for (const char *n :
@@ -4328,7 +4328,7 @@ static bool test_cv_textures()
     if (!pass)
       ok = false;
   };
-  auto choose = [](cvglCV &eng, const std::string &key)
+  auto choose = [](CVPipeline &eng, const std::string &key)
   {
     for (auto &p : eng.getStrategyParams())
       if (p.address == "/cv/use/preprocess")
@@ -4342,7 +4342,7 @@ static bool test_cv_textures()
   };
   auto frame = [](int v) { return cv::UMat(48, 64, CV_8UC3, cv::Scalar(v, v, v)); };
   auto now = [] { return std::chrono::system_clock::now(); };
-  auto submit = [&](cvglCV &eng, int v, bool swap = true)
+  auto submit = [&](CVPipeline &eng, int v, bool swap = true)
   {
     const auto t = now();
     bool taken = eng.processFrame(frame(v), 0, t, false);
@@ -4353,7 +4353,7 @@ static bool test_cv_textures()
   auto has = [](const CvTexSet &s, const char *n) { return s.textures.count(n) > 0; };
 
   {
-    cvglCV eng;
+    CVPipeline eng;
     auto [taken, t] = submit(eng, 255);
     const CvTexSet &s = eng.displayTextures();
     report("1 nothing in use", taken && s.time == t && s.textures.empty(),
@@ -4361,7 +4361,7 @@ static bool test_cv_textures()
                std::to_string(s.textures.size()));
   }
   {
-    cvglCV eng;
+    CVPipeline eng;
     eng.setTexturesInUse({"mask", "display"});
     submit(eng, 255);
     const CvTexSet &s = eng.displayTextures();
@@ -4372,7 +4372,7 @@ static bool test_cv_textures()
     report("2 in use", good, "textures " + std::to_string(s.textures.size()));
   }
   {
-    cvglCV eng;
+    CVPipeline eng;
     eng.setTexturesInUse({"mask"});
     submit(eng, 255);
     cv::Mat clone = eng.displayTextures().textures.at("mask").getMat(cv::ACCESS_READ).clone();
@@ -4383,7 +4383,7 @@ static bool test_cv_textures()
            "front mask changed by " + std::to_string(d) + " after an unswapped frame");
   }
   {
-    cvglCV eng;
+    CVPipeline eng;
     choose(eng, "none");
     eng.setTexturesInUse({"mask", "display"});
     auto [taken, t] = submit(eng, 255);
@@ -4393,7 +4393,7 @@ static bool test_cv_textures()
                std::to_string(s.time == t));
   }
   {
-    cvglCV eng;
+    CVPipeline eng;
     eng.setTexturesInUse({"mask"});
     choose(eng, "difference");
     submit(eng, 255);
@@ -4407,7 +4407,7 @@ static bool test_cv_textures()
     report("5 reset on activation", nz == 0, "non-zero pixels in F3's mask: " + std::to_string(nz));
   }
   {
-    cvglCV eng;
+    CVPipeline eng;
     const auto names = eng.texNames();
     report("6 names", names == std::vector<std::string>{"display", "mask"},
            std::to_string(names.size()) + " names, first " + (names.empty() ? "-" : names[0]));
@@ -4590,8 +4590,8 @@ static bool test_cv_tracker_recycled_id()
   return ok;
 }
 
-// The real path: cvglCV::processFrame -> tracking -> mapping callback -> CueRunner::frameDataToLua
-// -> a fixture cue that writes the ids it saw. Every note-on a cue sees gets exactly one note-off,
+// The real path: CVPipeline::processFrame -> tracking -> mapping callback ->
+// CueRunner::frameDataToLua -> a fixture cue that writes the ids it saw. Every note-on a cue sees gets exactly one note-off,
 // and it never sees a sustain for an id it has no open note-on for -- across processor switches,
 // passthrough and /cv/track/reset, sequentially and under a concurrent switcher.
 static bool test_cv_tracking_restarts()
@@ -4636,7 +4636,7 @@ static bool test_cv_tracking_restarts()
   SuperColliderManager scm;
   CueRunner runner(&scm, {"fixtures/epoch/?.lua"}, "fixtures/epoch/", "", "set-cue-order", 0, 0,
                    {});
-  cvglCV eng;
+  CVPipeline eng;
   runner.setProcessorChangedFn([&eng](const AnalysisData &d) { return eng.processorChanged(d); });
 
   std::mutex mu;
@@ -4892,8 +4892,8 @@ static bool test_cv_tracking_restarts()
   return ok;
 }
 
-// The per-frame stamps cvglCV puts on AnalysisData (frame_interval, aspect, frame_time), through
-// the engine and through the Lua getters of a fixture cue.
+// The per-frame stamps CVPipeline puts on AnalysisData (frame_interval, aspect, frame_time),
+// through the engine and through the Lua getters of a fixture cue.
 static bool test_cv_frame_stamps()
 {
   std::cout << "\n--- Testing CV frame stamps: frame_interval, aspect, frame_time ---" << std::endl;
@@ -4912,7 +4912,7 @@ static bool test_cv_frame_stamps()
   };
 
   {
-    cvglCV eng;
+    CVPipeline eng;
     std::mutex mu;
     std::condition_variable cvar;
     std::vector<Stamp> got;
@@ -5408,7 +5408,7 @@ static bool test_osc_namespace_cv()
       ok = false;
   };
 
-  cvglCV eng;
+  CVPipeline eng;
   std::vector<Parameter> all = eng.getParameters();
   for (auto &p : eng.getStrategyParams())
     all.push_back(p);
@@ -5427,7 +5427,7 @@ static bool test_osc_namespace_cv()
   for (const auto &p : all)
     if (p.address.rfind("/cv/", 0) != 0)
       bad += " " + p.address;
-  report("1 every address cvglCV and its processors register starts with /cv/",
+  report("1 every address CVPipeline and its processors register starts with /cv/",
          !all.empty() && bad.empty(), bad.empty() ? std::to_string(all.size()) + " addresses"
                                                   : "outside /cv/:" + bad);
   bool colorMode = false, oldColorMode = false;
@@ -5453,7 +5453,7 @@ static bool test_osc_namespace_gl()
       ok = false;
   };
 
-  cvglContext ctx;
+  GLWindow ctx;
   if (!ctx.setupWindow(128, 128, "cvgl_test", false))
   {
     std::cout << "SKIP test_osc_namespace_gl: no window/GL context available" << std::endl;
@@ -5471,7 +5471,7 @@ static bool test_osc_namespace_gl()
          "\"MIN\": 0, \"MAX\": 1 } ] }*/\n#version 330 core\nout vec4 FragColor;\n"
          "void main()\n{\n  FragColor = vec4(v);\n}\n";
 
-  cvglScene scene;
+  Scene scene;
   std::ostringstream err, out;
   auto *oldErr = std::cerr.rdbuf(err.rdbuf());
   auto *oldOut = std::cout.rdbuf(out.rdbuf());
@@ -5507,7 +5507,7 @@ static bool test_osc_namespace_gl()
   }
   for (const auto &missing : placement)
     bad += " (missing " + missing + ")";
-  report("1 every address cvglScene registers starts with /gl/, but each camera's /video/<n>/fit "
+  report("1 every address Scene registers starts with /gl/, but each camera's /video/<n>/fit "
          "and /area",
          !params.empty() && bad.empty(),
          bad.empty() ? std::to_string(params.size()) + " addresses" : "unexpected:" + bad);
@@ -5516,7 +5516,7 @@ static bool test_osc_namespace_gl()
   for (const auto &p : params)
     if (p.address.rfind("/gl/invert/", 0) == 0)
       invertAddrs += " " + p.address;
-  cvglCV eng;
+  CVPipeline eng;
   bool cvInvert = false;
   for (const auto &proc : eng.getProcessors())
     if (proc)
@@ -5542,7 +5542,7 @@ static bool test_gl_ops()
       ok = false;
   };
 
-  cvglContext ctx;
+  GLWindow ctx;
   if (!ctx.setupWindow(128, 128, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_ops: no window/GL context available" << std::endl;
@@ -5550,7 +5550,7 @@ static bool test_gl_ops()
   }
 
   {
-    cvglScene scene;
+    Scene scene;
     std::ostringstream err, outText;
     auto *oldErr = std::cerr.rdbuf(err.rdbuf());
     auto *oldOut = std::cout.rdbuf(outText.rdbuf());
@@ -5565,14 +5565,14 @@ static bool test_gl_ops()
                (text.empty() ? "empty" : text.substr(0, 120)));
   }
   {
-    cvglScene scene;
+    Scene scene;
     report("2 shader-lib loads", scene.init({"shader-lib"}, {128, 128}), "init({shader-lib})");
   }
 
   // --- 3-13: operations, on test_gl_chain's harness. Each test starts on a fresh scene. ---
   const int W = 128, H = 128;
-  using obj = cvglScene::object;
-  std::unique_ptr<cvglScene> scene;
+  using obj = Scene::object;
+  std::unique_ptr<Scene> scene;
   std::vector<Parameter> params;
   std::string bootLog; // what init and loadOperations printed: stderr, then stdout
   auto num = [](float v)
@@ -5657,7 +5657,7 @@ static bool test_gl_ops()
     auto *oldErr = std::cerr.rdbuf(err.rdbuf());
     auto *oldOut = std::cout.rdbuf(out.rdbuf());
     scene.reset();
-    scene = std::make_unique<cvglScene>();
+    scene = std::make_unique<Scene>();
     const bool inited = scene->init(folders, {W, H});
     if (inited)
     {
@@ -6181,7 +6181,7 @@ static bool test_gl_ops()
                (noSource ? "" : "source printed; ") + (noUniforms ? "" : "uniforms printed"));
   }
 
-  // 14. An input whose name is longer than 27 characters is set (cvglShader once cached uniform
+  // 14. An input whose name is longer than 27 characters is set (Shader once cached uniform
   // names in a 28-byte buffer, so such a uniform was never found).
   begin({"fixtures/shaders_long", "shader-lib"});
   {
@@ -6216,14 +6216,14 @@ static bool test_gl_layers()
     return std::string(b);
   };
 
-  cvglContext ctx;
+  GLWindow ctx;
   const int W = 128, H = 128;
   if (!ctx.setupWindow(W, H, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_layers: no window/GL context available" << std::endl;
     return true;
   }
-  cvglScene scene;
+  Scene scene;
   if (!scene.init({"shader-lib"}, {W, H}))
   {
     std::cerr << "FAILED (gl layers): scene.init" << std::endl;
@@ -6231,7 +6231,7 @@ static bool test_gl_layers()
   }
   scene.setCvTexNames({"display", "mask"}); // after init: it reads the cvmask spec
   scene.setCameraCount(2);
-  using obj = cvglScene::object;
+  using obj = Scene::object;
   for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
                         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
@@ -7026,15 +7026,15 @@ static bool test_gl_chain()
   };
 
   // Declared before the scene so the scene's GL objects are destroyed while the context lives.
-  cvglContext ctx;
+  GLWindow ctx;
   const int W = 128, H = 128;
   if (!ctx.setupWindow(W, H, "cvgl_test", false))
   {
     std::cout << "SKIP test_gl_chain: no window/GL context available" << std::endl;
     return true;
   }
-  using obj = cvglScene::object;
-  std::unique_ptr<cvglScene> scene;
+  using obj = Scene::object;
+  std::unique_ptr<Scene> scene;
   std::vector<Parameter> params;
 
   auto setParam =
@@ -7081,7 +7081,7 @@ static bool test_gl_chain()
   auto begin = [&]()
   {
     scene.reset();
-    scene = std::make_unique<cvglScene>();
+    scene = std::make_unique<Scene>();
     if (!scene->init({"shader-lib"}, {W, H}))
     {
       std::cerr << "FAILED (gl chain): scene.init" << std::endl;
@@ -8208,7 +8208,7 @@ static bool test_gl_chain()
            fit == "fit" && area == std::vector<float>{0, 0, 1, 1} &&
                occurrences(warned, "/video/1/fit") == 1 &&
                occurrences(warned, "/video/1/area") == 2,
-           "fit " + fit + ", warnings " + std::to_string(occurrences(warned, "[cvglScene]")));
+           "fit " + fit + ", warnings " + std::to_string(occurrences(warned, "[Scene]")));
   }
 
   scene.reset();

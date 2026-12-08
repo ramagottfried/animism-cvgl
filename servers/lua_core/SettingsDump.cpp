@@ -86,7 +86,7 @@ std::vector<SettingEntry> captureSettings(const ParameterRegistry &registry)
     }
   }
 
-  // The panel's order (cvglGUI::drawParameterSections): one header per section name, in
+  // The panel's order (GUI::drawParameterSections): one header per section name, in
   // first-appearance order, addresses sorted within it.
   std::vector<std::string> header_order;
   for (const auto &section : registry.sections())

@@ -1,38 +1,38 @@
 #include "CameraFactory.hpp"
-#include "cvglCVCamera.hpp"
-#include "cvglVideoPlayer.hpp"
+#include "CVCamera.hpp"
+#include "VideoPlayer.hpp"
 #include <iostream>
 
 #ifdef WITH_BLACKMAGIC
-#include "cvglDeckLinkCamera.hpp"
+#include "DeckLinkCamera.hpp"
 #endif
 
 
 
 bool CameraFactory::createProviders(const nlohmann::json& cameraConfigs, 
-                                    std::vector<std::shared_ptr<cvglCameraBase>>& outProviders) 
+                                    std::vector<std::shared_ptr<CameraBase>>& outProviders) 
 {
     int camera_instance_id = 0;
     for (const auto &cam_config : cameraConfigs)
     {
-        std::shared_ptr<cvglCameraBase> cam = nullptr;
+        std::shared_ptr<CameraBase> cam = nullptr;
         std::string type = cam_config.value("type", "");
         
         if (type == "decklink")
         {
 #ifdef WITH_BLACKMAGIC
-            cam = std::make_shared<cvglDeckLinkCamera>(cam_config["id"]);
+            cam = std::make_shared<DeckLinkCamera>(cam_config["id"]);
 #else
             std::cout << "Warning: Decklink camera (index " << camera_instance_id << ") skipped (WITH_BLACKMAGIC not defined)." << std::endl;
 #endif
         }
         else if (type == "cv")
         {
-            cam = std::make_shared<cvglCVCamera>(cam_config["id"]);
+            cam = std::make_shared<CVCamera>(cam_config["id"]);
         }
         else if (type == "movie")
         {
-            auto player = std::make_shared<cvglVideoPlayer>();
+            auto player = std::make_shared<VideoPlayer>();
             if (player->loadFile(cam_config["path"]))
             {
                 cam = player;

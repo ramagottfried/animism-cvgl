@@ -2,8 +2,8 @@
 
 #include "ParameterHelpers.hpp"
 #include "ShaderSpec.hpp"
-#include "cvglConversions.hpp"
-#include "cvglLineObject.h"
+#include "Conversions.hpp"
+#include "LineMesh.hpp"
 #include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
@@ -61,7 +61,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext &context) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -127,7 +127,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext &context) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -239,10 +239,10 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  // Lines are extruded into a strip in the vertex shader, from cvglLineObject's layout.
-  std::unique_ptr<cvglObjectBase> createMesh() const override
+  // Lines are extruded into a strip in the vertex shader, from LineMesh's layout.
+  std::unique_ptr<Mesh> createMesh() const override
   {
-    return std::make_unique<cvglLineObject>();
+    return std::make_unique<LineMesh>();
   }
 
   GLenum drawMode() const override
@@ -250,7 +250,7 @@ public:
     return GL_TRIANGLE_STRIP;
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext &context) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -343,7 +343,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext &context) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -453,7 +453,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -547,7 +547,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -636,7 +636,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -710,7 +710,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -776,7 +776,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -845,7 +845,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
@@ -929,7 +929,7 @@ public:
     return std::make_unique<Attributes>();
   }
 
-  void setupUniforms(cvglShader *shader, ShaderSpec::Attributes *attributes,
+  void setupUniforms(Shader *shader, ShaderSpec::Attributes *attributes,
                      const RenderContext & /*context*/) const override
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))

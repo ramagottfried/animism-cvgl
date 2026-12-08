@@ -1,6 +1,6 @@
 #include "Utility_FFI.h"
 #include "PlotStore.hpp"
-#include "cvglHelperFunctions.hpp"
+#include "HelperFunctions.hpp"
 #include <cmath>
 #include <atomic>
 #include <iostream>
@@ -42,7 +42,7 @@ void Utility_FFI::init(lua_State *L)
   lua_register(L, "mouseY", lua_mouseY);
   lua_register(L, "cameraToScreen", lua_cameraToScreen);
 
-  // Note name -> fractional MIDI number (cvgl::ntom, cvglHelperFunctions.hpp).
+  // Note name -> fractional MIDI number (cvgl::ntom, HelperFunctions.hpp).
   lua_register(L, "ntom", lua_ntom);
 
   // plot(name, value [, id]) -> the Analysis window's plots, from any thread.
@@ -98,7 +98,7 @@ int Utility_FFI::lua_ntom(lua_State *L)
 {
   // note name -> fractional MIDI number, e.g. ntom("F#:4-21") ~= 65.79
   // (name, ':', octave, then an optional +/-cents suffix). Thin wrapper
-  // over cvgl::ntom (cvglHelperFunctions.hpp) so Lua cues and any tool
+  // over cvgl::ntom (HelperFunctions.hpp) so Lua cues and any tool
   // exporting note-name strings (e.g. svg-parse-to-data's notation
   // pipeline) share one conversion, not two independently-maintained
   // ports of the same algorithm.

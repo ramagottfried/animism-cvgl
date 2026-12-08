@@ -4,9 +4,9 @@
 #include <iostream>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/geometry.hpp>
-#include "cvglConvexHull.hpp"
-#include "cvglTheadPool.hpp"
-#include "cvglHelperFunctions.hpp"
+#include "ConvexHull.hpp"
+#include "ThreadPool.hpp"
+#include "HelperFunctions.hpp"
 
 using namespace cv;
 using namespace std;
@@ -434,7 +434,7 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     // Moments
                     double ctrdx = -1, ctrdy = -1;
                     Moments moms = moments(contour);
-                    // HuMoments not stored in AnalysisData currently? cvglCV calculated but didn't store.
+                    // HuMoments not stored in AnalysisData currently? CVPipeline calculated but didn't store.
 
                     if (moms.m00 != 0.0) {
                         ctrdx = moms.m10 / moms.m00;
@@ -454,7 +454,7 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     // analyzeContours calculated hull_area based on hullP.
                     // This re-does approxPolyDP? 
                     // Let's stick to analyzeContours' hull unless we need this.
-                    // cvglCV did: approxPolyDP(data.hullP_vec[i], convexcontour, 0.001, true);
+                    // CVPipeline did: approxPolyDP(data.hullP_vec[i], convexcontour, 0.001, true);
                     // data.hull_area(i) = contourArea(convexcontour) / npix;
                     
                     // Defect Stats
@@ -465,7 +465,7 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     double graph_centroid_y = cvgl::scale(data.centroid_y(i), 0., 1., -1., 1.);
 
                     data.centroid_dist(i) = sqrt(graph_centroid_x * graph_centroid_x + graph_centroid_y * graph_centroid_y);
-                    data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131; // Fix: args were (y,y) in cvglCV??
+                    data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131; // Fix: args were (y,y) in CVPipeline??
 
                     double aspect = src_width / src_height;
                     if(data.size_y(i) > 0)

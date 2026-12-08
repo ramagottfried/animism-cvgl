@@ -22,7 +22,7 @@ namespace cue_app
 class AppStatus
 {
 public:
-  // Sends one bundle to the named destination (the app passes cvglUDPServer's).
+  // Sends one bundle to the named destination (the app passes UDPServer's).
   using Sink = std::function<void(const std::string &destination, const MapOSC &bundle)>;
 
   // `destinations` empty = every method is a no-op.

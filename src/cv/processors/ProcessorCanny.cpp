@@ -1,5 +1,5 @@
 #include "cv/processors/ProcessorCanny.hpp"
-#include "cvglTheadPool.hpp"
+#include "ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;

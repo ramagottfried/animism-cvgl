@@ -1,9 +1,9 @@
 #pragma once
 
-#include "cvglShader.hpp"
+#include "Shader.hpp"
  // Forward declare to avoid circular dependency
-#include "cvglContext.hpp" // For RenderContext
-#include "cvglStandardObject.h"
+#include "GLWindow.hpp" // For RenderContext
+#include "FillMesh.hpp"
 #include <glm/glm.hpp>
 #include <string>
 #include <memory>
@@ -37,11 +37,11 @@ public:
     // Factory method to create the corresponding Attributes data block.
     virtual std::unique_ptr<Attributes> createAttributes() const = 0;
     // The mesh type this shader's vertex layout expects, and the primitive it is drawn with.
-    virtual std::unique_ptr<cvglObjectBase> createMesh() const { return std::make_unique<cvglStandardObject>(); }
+    virtual std::unique_ptr<Mesh> createMesh() const { return std::make_unique<FillMesh>(); }
     virtual GLenum drawMode() const { return GL_TRIANGLES; }
     // The parameters controlling one drawable's attribute block. Addresses are leaf names (no
     // leading slash); the scene prefixes them per drawable.
     virtual std::vector<Parameter> bindParameters(Attributes &attributes) const { return {}; }
     // Sets the specific uniforms for this shader.
-    virtual void setupUniforms(cvglShader* shader, Attributes* attributes, const RenderContext& context) const = 0;
+    virtual void setupUniforms(Shader* shader, Attributes* attributes, const RenderContext& context) const = 0;
 };
