@@ -22,7 +22,6 @@
 #include "cvglCV.hpp"
 #include "cvglContext.hpp"
 #include "cvglGUI.hpp"
-#include "cvglProfile.hpp"
 #include "cvglRecorder.hpp"
 #include "cvglRenderer.hpp"
 #include "cvglScene.hpp"

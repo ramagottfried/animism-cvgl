@@ -20,3 +20,6 @@ imgui.ini
 
 # Screen recordings (about 3 GB a minute of ProRes HQ at 1080p60)
 proj/*/recordings/
+
+# Per-project run logs
+proj/*/logs/

@@ -205,63 +205,6 @@ endif()
 # We now define each executable explicitly to ensure correctness, as their
 # source file names and structures are unique.
 
-option(BUILD_LEGACY_APPS "Build legacy applications (cvgl, zhdk, basic)" OFF)
-
-if(BUILD_LEGACY_APPS)
-    # --- Build 'cvgl' (The Animism App) ---
-    set(APP_DIR "servers/animism")
-    file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
-    add_executable(cvgl
-            "${APP_DIR}/cvgl_main.cpp"
-            "${APP_DIR}/cvglMainProcess.cpp"
-            ${CUE_FILES}
-    )
-    target_include_directories(cvgl PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
-    target_link_libraries(cvgl PRIVATE libcvgl)
-    add_custom_command(TARGET cvgl POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:cvgl>/shaders/"
-            COMMENT "Copying shaders for cvgl"
-    )
-
-    # --- Build 'zhdk' ---
-    set(APP_DIR "servers/zhdk")
-    file(GLOB CUE_FILES "${APP_DIR}/cues/*.cpp")
-    add_executable(zhdk
-            "${APP_DIR}/zhdk_main.cpp"
-            "${APP_DIR}/zhdkMainProcess.cpp"
-            ${CUE_FILES}
-    )
-    target_include_directories(zhdk PRIVATE "${APP_DIR}" "${APP_DIR}/cues")
-    target_link_libraries(zhdk PRIVATE libcvgl)
-    add_custom_command(TARGET zhdk POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:zhdk>/shaders/"
-            COMMENT "Copying shaders for zhdk"
-    )
-
-    # --- Build 'basic_app' ---
-    set(APP_DIR "servers/basic")
-    add_executable(basic_app
-            "${APP_DIR}/cvgl-basic_main.cpp"
-            "${APP_DIR}/cvgl_MainProcess.cpp"
-    )
-    target_include_directories(basic_app PRIVATE "${APP_DIR}")
-    target_link_libraries(basic_app PRIVATE libcvgl)
-    add_custom_command(TARGET basic_app POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/engine/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${PROJECT_SOURCE_DIR}/shader-lib/backup/" "$<TARGET_FILE_DIR:basic_app>/shaders/"
-            COMMENT "Copying shaders for basic_app"
-    )
-endif()
-
-
 # --- Build stamp ---
 # Regenerated on every build, so lua_core and lua_cli relink each time and the line they print
 # at boot always describes the build that just ran. Only those two compile it.

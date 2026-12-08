@@ -75,7 +75,6 @@ Key CMake targets:
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
 - `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`n`/`p`/`r`/`q`, `.<key>` for a cue's key bindings, `h`, else Lua). Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
-- `cvgl`, `zhdk`, `basic_app` — legacy hardcoded (non-Lua) servers, gated behind `-DBUILD_LEGACY_APPS=ON` (off by default). They no longer build (they used `cvglContext`'s removed transform and resize callback); treat as reference/archive, not active development targets.
 
 Recording (`/anim/record`, Cmd+R) needs the `ffmpeg` binary on `PATH` at runtime (macOS, VideoToolbox encoders); Homebrew's OpenCV already depends on the `ffmpeg` formula, which installs it. The build does not.
 
@@ -480,9 +479,11 @@ what matters most when making changes:
   bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers.
 - **`servers/lua_core/`** is the one actively-developed application: owns the window/main loop
   (`cvgl_lua_MainProcess`) and wires config → cameras → `CueRunner`.
-- **`servers/{animism,zhdk,basic}/`** are legacy hardcoded C++ show implementations (pre-Lua
-  architecture), excluded from the default build. Useful only as historical reference for how a
-  show used to be wired directly in C++ instead of via cues.
+- **`legacy-cues/`** holds the C++ cues of the pieces from before Lua cues (animism, its zhdk
+  version, acker, plastisphere), with the engine classes and shaders they used that the engine no
+  longer has. Not built; kept as reference for porting animism to Lua cues. Its `README.md` says
+  what is where. The rest of the legacy C++ servers (`servers/{animism,zhdk,basic}/`, `backup/`)
+  was deleted 2026-12-08; tag **`legacy-servers`** keeps the whole tree as it was.
 - **`proj/<name>/`** directories are show configurations — not source code. Each has a
   `config.json`, `set-cue-order.lua`, and cue `.lua` files. This is where day-to-day show-building
   happens, as opposed to engine (`src/`/`include/`) changes.

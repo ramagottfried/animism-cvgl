@@ -1,7 +1,8 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Everything agreed is built. Open: Q5 (when contours update) deferred.
+Everything agreed is built, except "The `cvgl` prefix" (agreed 2026-12-08, in progress).
+Open: Q5 (when contours update) deferred.
 See Open questions.
 
 **Built 2026-12-08 (c): "Where a picture sits"** (`Transform2D`), as agreed. "Nullopt when a size
@@ -444,8 +445,62 @@ the passthrough path and the worker). Rejected: `processAnalysis()`, `startAnaly
 - **Agreed name: `updateContours(bool new_results)`.** Rejected: `updateGeometry()` (taken by
   `cvglScene::updateGeometry(name, polygons, ...)`), `updateGeometryStatus()`, `showCurrentGeometry()`.
 
+### The `cvgl` prefix (A agreed 2026-12-08)
+
+**Agreed in chat: A.** Classes and their files drop the `cvgl` prefix and stay in the global
+namespace, as the newer half already does (`CueRunner`, `Drawable`, `ShaderSpec`, `SwapBuffer`,
+`Transform2D`). **Also agreed in chat: free functions stay in `namespace cvgl`.** Their files drop
+the prefix too (`cvglConversions` -> `Conversions`), since `cvgl::` at each call site already says
+whose they are. The rule: a class is global and unprefixed; a free function is in `cvgl`.
+
+Why A: the code had already moved. Counted by the year each `include/` header was first added:
+2021, 23 prefixed and 4 not; 2025, 5 and 14; 2026, 5 and 12.
+
+Why the free functions keep the namespace: their names clash outside it. `cvgl::round(double)`
+returns `int32_t` and C's global `::round(double)` returns `double`; functions cannot differ only
+in return type, so a global `round` does not compile. `convexHull`, `isContourConvex` and
+`convexityDefects` are modified copies of OpenCV's, same names and arguments, called from
+`ICVProcessor.cpp` under `using namespace cv;`, where an unqualified call would be ambiguous.
+`scale`, `clip`, `wrap`, `sum`, `mtof` are generic. No such clash is known for the unprefixed
+class names (reasoned, not compiled); their risk is vague names (`Object`, `Context`, `Vertex`),
+which the name table settles.
+
+**Also agreed in chat:** `cvgl` stays where it names the project rather than a class:
+`libcvgl`, `cvgl_tests`, `cvgl_annotations.lua`, the Lua metatable keys (`"cvgl.AnalysisData"`,
+`"cvgl.MapOSC"`, `"cvgl.SuperColliderManager"`).
+
+Deleted with the rename: `ConfigLoader.hpp`'s forward declaration `namespace cvgl { class
+CameraProvider; }` (no such class exists; `ConfigLoader` itself is global), and `using namespace
+cvgl;` in `cvgl_lua_MainProcess.cpp` (nothing in the file uses it, by grep; the build confirms).
+
+Order: (1) delete the dead classes; (2) a name table for the names that need a real name, picked
+in chat; (3) the mechanical rename (`git mv`, then `cmake -B build`); (4) the diff audited.
+`ARCHITECTURE.md` and `CLAUDE.md` follow the rename; `CHANGELOG.md` and the other plan docs stay as
+written.
+
+Dead in the live tree (`src/`, `include/`, `servers/lua_core/`, `servers/tests/`), by `git grep`:
+`cvglVAO` (no user anywhere), `cvglCues`, `cvglMixer`, `cvglRandom`, `cvglLookupFigure` (used only
+by each other, the legacy servers and `backup/`), `cvglProfile` (an unused include in
+`cvgl_lua_MainProcess.hpp`, otherwise legacy only). About 730 lines, all compiled into `libcvgl` by
+`GLOB_RECURSE`. Their only users were `servers/{animism,zhdk,basic}` and `backup/` (154 tracked
+files, already not building). **Agreed in chat: B**, delete those too, after tagging the last
+commit that has them: tag `legacy-servers` (`f2c5c3c`). **Then agreed in chat, same day: keep the
+cues in the tree**, as reference for porting animism soon: `legacy-cues/`, with the dead classes
+they use and the shaders they loaded that `shader-lib/` no longer has (its `README.md`). So
+`cvglCues`, `cvglMixer`, `cvglRandom`, `cvglLookupFigure` and `cvglProfile` left `libcvgl` for
+`legacy-cues/lib/`; `cvglVAO` was deleted. **The rename skips `legacy-cues/`**: it keeps the names
+as of the tag. Also agreed: `delabella` deleted (a second Delaunay triangulator nothing ever
+called); `delaunator.hpp` kept, header-only, for a Delaunay mesh some day. **Built 2026-12-08 (e).**
+
 ## Decided against
 
+- The `cvgl` prefix (2026-12-08), B: every class into `namespace cvgl` (touches every file for a
+  clash never seen). C: keep the prefix and add it to the unprefixed half (against two years'
+  direction). Also deleting `namespace cvgl`: `round` and the three OpenCV copies would need new
+  names, to remove a namespace that prevents real clashes.
+- The legacy servers (2026-12-08): A, put back as they were (two near-identical copies of the
+  cues, under a `servers/` folder that does not build); C, deleted with only the tag and a note
+  (the cues are needed at hand for the port).
 - Where a picture sits (2026-12-08), B: rename only (`Placement` -> `ScreenPlacement`, the window
   half -> `ScreenInWindow.hpp`): the two names rhyme and the jobs stay duplicated (two fits, a
   hand-converted `cameraToWindow`). Type names: `ScreenPlacement` / `ScreenInfo` (B's; `Info` says

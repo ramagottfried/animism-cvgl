@@ -6,6 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-08 (e) — Legacy C++ servers and dead classes deleted
+
+- **Removed:** the legacy C++ apps (targets `cvgl`, `zhdk`, `basic_app`) and the
+  `BUILD_LEGACY_APPS` CMake option. None had built since `cvglContext`'s transform and resize
+  callback were removed. Tag `legacy-servers` (at `f2c5c3c`) keeps the whole tree as it was.
+- **Moved to `legacy-cues/`** (not built, reference for porting animism to Lua cues): the cue code
+  of `servers/animism`, the zhdk-only files of `servers/zhdk` (its other cues were identical),
+  `backup/{acker,plastisphere,dev}`, the classes only they used (`cvglCues`, `cvglMixer`,
+  `cvglRandom`, `cvglLookupFigure`, `cvglProfile`, out of `libcvgl`), and the shaders they loaded
+  that `shader-lib/` no longer has (`shader-lib/backup/`, plus `flow_repos.fs` from before
+  2026-11-23). `legacy-cues/README.md`.
+- **Removed:** `servers/basic`, the rest of `backup/` (an old Max/MSP Lua cue engine), `cvglVAO`,
+  and `delabella` (a second Delaunay triangulator; `delaunator.hpp` stays). Nothing used them.
+- First step of dropping the `cvgl` prefix: `docs/naming-and-flow-plan.md`, "The `cvgl` prefix".
+
 ## 2026-12-08 (d) — `Flip` moves into `Transform2D.hpp`; `flipMap`
 
 - **Moved (C++ only):** `include/Flip.hpp` is deleted; `Flip`, `flipFromName`, `flipName`,
