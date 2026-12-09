@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ask lua-language-server what VS Code would see, headless.
 
-    tools/lsp_probe.py 'local d = require("lib.sc.defs")
+    scripts/lsp_probe.py 'local d = require("lib.sc.defs")
     d.tb303Filter({ | })'
 
 The snippet is opened as a virtual (unsaved) file -- by default
