@@ -441,7 +441,7 @@ rather than a contract that must match.
 
 ```bash
 cd ~/Documents/SuperCollider && python3 tools/audit_globals.py     # every new global declared
-cd /Users/rgottfri/Documents/dev/animism-cvgl && ./tests/sc/run.sh
+./tests/sc/run.sh                                                   # from the repo root
 ```
 
 Plus `.compile` pre-flight on every edited `.scd`. New tests: `test_renders.scd` (build-time

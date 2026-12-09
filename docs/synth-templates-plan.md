@@ -425,7 +425,7 @@ hand-written/generated split for it to distinguish, so one watcher covers everyt
 - **`~/Documents/SuperCollider/synths/outputStage.scd`** (new) — the compressor+EQ body.
 - **`~/Documents/SuperCollider/lib/SynthWatcher.scd`** (shared library) — becomes `~bodyWatcher`,
   replacing `~synthWatcher`; one mechanism instead of two.
-- **`/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev/start_sc_server.scd`** (this project)
+- **`proj/sc-dev/start_sc_server.scd`** (this project)
   - Replace `~synthList = [...]` / `~renders = (...)` with the unified `~synths = [...]` +
     `~renders = ~serverFramework.extractRenders(~synths)`. `~nodes` stays hand-declared, unchanged
     shape, updated to include `delay1`/`delay2`/`monComp`/`bRevComp`.

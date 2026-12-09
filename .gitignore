@@ -29,3 +29,6 @@ proj/*/logs/
 
 # project media (movie clips etc.), kept out of git
 proj/*/media/
+
+# written by the app at every boot
+proj/*/osc_types.lua
