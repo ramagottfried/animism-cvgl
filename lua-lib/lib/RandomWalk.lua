@@ -30,8 +30,6 @@ function RandomWalk:step(prob_change, step_size, min, max)
 end
 
 --- Creates a new RandomWalk instance.
--- @param config? table An optional table with an `initial_value`.
--- @return RandomWalk
 ---@param config? RandomWalkConfig  optional; `initial_value` is the starting state (default `math.random()`)
 ---@return RandomWalk
 function RandomWalk:new(config)

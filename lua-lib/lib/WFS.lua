@@ -32,11 +32,10 @@ function WFS:new(config)
     return self
 end
 
---- Configures the speaker positions.
--- @param config Table describing the speaker layout, e.g.,
---   { xy = { {x=0, y=-2}, {x=0, y=2} } } -- Nested tables
---   or { xy = {-2, 1.5, 0, 1.5} }      -- Interleaved list
---   or { x = {0, 0}, y = {-2, 2} }      -- Separate x/y tables
+--- Configures the speaker positions. `config` is one of:
+---   { xy = { {x=0, y=-2}, {x=0, y=2} } }   nested points
+---   { xy = {-2, 1.5, 0, 1.5} }              interleaved x, y
+---   { x = {0, 0}, y = {-2, 2} }             separate x and y lists
 ---@param config WFSSpeakerConfig
 function WFS:set_speakers(config)
     self.speaker_positions = {}
@@ -142,7 +141,7 @@ function WFS:_calculate_focus_wfs(focus_point)
 end
 
 --- Calculates WFS delays and gains for a given source position.
--- It automatically chooses between standard WFS and focus WFS.
+--- It automatically chooses between standard WFS and focus WFS.
 ---@param source_pos WFSPoint  `{x=, y=}`; `x` below the speakers' minimum x selects standard WFS, otherwise focus WFS
 ---@return number[] delays  seconds, relative to the earliest speaker
 ---@return number[] gains  normalized to a peak of 1

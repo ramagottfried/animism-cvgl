@@ -6,6 +6,13 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (d) — `sc_lib.process_args` removed
+
+- **Removed:** `sc_lib.process_args(osc_bundle, args, target_map, node_id)`, a shim over
+  `sc_lib.resolve_args` with no callers. Use `sc_lib.resolve_args(output, node_id, args)`.
+- Hover docs: a few `---` doc blocks (`sc_lib.release`, `lib.table`, `lib.WFS`) had plain `--`
+  continuation lines that LuaLS does not show; they are `---` now.
+
 ## 2026-12-09 (c) — Parameter setters on several threads
 
 - **Fixed:** quitting could crash when a cue with a timer sent a `/gl/...` or `/anim/record`

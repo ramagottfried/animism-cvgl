@@ -68,7 +68,6 @@ M.configure_pool = args.configure_pool
 M.set_synth_controls = args.set_synth_controls
 M.describe = args.describe
 M.resolve_args = args.resolve_args
-M.process_args = args.process_args
 
 -- sends
 M.set_send_map = sends.set_send_map

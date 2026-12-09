@@ -74,7 +74,7 @@ function M.deepCopy(orig)
 end
 
 --- Creates a new table by *deeply* merging table `b` into a deep copy of table `a`.
--- This is a non-destructive version of deep_merge.
+--- This is a non-destructive version of deep_merge.
 ---@param a? table The base table.
 ---@param b? table The table with values to overwrite/add.
 ---@return table # A new, deeply merged table.
@@ -121,7 +121,7 @@ function M.obj2string(o)
 end
 
 --- Applies a function element-wise across multiple lists (zip map).
--- The number of iterations is determined by the shortest list.
+--- The number of iterations is determined by the shortest list.
 ---@param fn function The function to apply.
 ---@param ... table Varargs of tables to iterate over.
 function M.zipMap(fn, ...)
@@ -221,7 +221,7 @@ function M.mapFn(val_, fn_)
 end
 
 --- Returns the length of a table, or 1 for a scalar value.
--- Note: Returning 1 for a scalar is unconventional but supports vector-style operations.
+--- Note: Returning 1 for a scalar is unconventional but supports vector-style operations.
 ---@param v any|table The value or table.
 ---@return number # The length of the table, or 1 if it's not a table.
 function M.length(v)

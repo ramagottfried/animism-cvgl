@@ -1,7 +1,7 @@
 --[[ lib.sc.args: turning a spawn's `args` table into what goes on the wire -- the
 pooled-buffer writer, the generated synth_controls.lua manifest and the checks
 made against it (unknown args, silent defaults), array-part splicing, describe,
-and resolve_args/process_args. A table-valued arg is a pooled buffer, except
+and resolve_args. A table-valued arg is a pooled buffer, except
 on a control the manifest records with channels > 1 (a SynthDef array
 control), where it is an /n_setn of the values. Owns the manifest, the warn-once tables and the
 node ID -> def map (node_defs). Loaded through the lib.sc facade; see
@@ -738,17 +738,6 @@ function M.resolve_args(output, node_id, args, target_map, def)
     end
 
     return target_map, has_args, buffers_ok, arrays
-end
-
---- Back-compat shim for the old signature. Prefer M.resolve_args.
----@param osc_bundle cvgl.MapOSC  the bundle the OSC messages are added to
----@param args table|nil
----@param target_map? table
----@param node_id integer
----@return boolean has_args
-function M.process_args(osc_bundle, args, target_map, node_id)
-    local _, has_args = M.resolve_args(osc_bundle, node_id, args, target_map)
-    return has_args
 end
 
 return M
