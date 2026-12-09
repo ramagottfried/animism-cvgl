@@ -9,9 +9,12 @@ one that simply has not run yet, is invisible to it — which is exactly when yo
 want to know, because you re-enable the block, listen for a change, and hear
 nothing. This reads the source instead.
 
-Compares every literal `spawn` / `spawn_persistent` call, and every literal
-stage of a `chain` call, against proj/<name>/synth_controls.lua, which the SC
-boot script generates from the SynthDefs actually loaded.
+Compares every literal `spawn` / `spawn_persistent` call, every literal stage
+of a `chain` call, and every `d.<def>(name, args, opts)` stage constructor
+(lib.sc.defs, `d` being whatever local the file binds to it), with the extra
+keys d.phrase lifts off its `sc_lib.phrase{...}` spec (`modDepth`, ...),
+against proj/<name>/synth_controls.lua, which the SC boot script generates from
+the SynthDefs actually loaded.
 
 LIMITS, worth knowing before trusting a clean run:
   - literal tables only. `args` built up dynamically, or a `def` held in a
@@ -20,6 +23,9 @@ LIMITS, worth knowing before trusting a clean run:
     — `branch(-60, 100)` has no table to read, so it is not checked.
   - comments are stripped first, so commented-out cue code is not checked.
   - a project with no synth_controls.lua is skipped (boot the server to make it).
+  - the manifest is as current as the last SC boot for that project. One
+    written before a def changed fails cues that are right: boot to regenerate
+    it before believing a FAIL that names a renamed control.
 
 Any mismatch is a FAILURE. There is deliberately no allowlist: an argument the
 server will discard is a bug whether or not the block it sits in currently runs,
@@ -43,7 +49,7 @@ end
 
 --- Strips block and line comments, so commented-out code produces no findings.
 local function strip_comments(src)
-    src = src:gsub("%-%-%[%[.-%]%]", " ")
+    src = src:gsub("%-%-%[(=*)%[.-%]%1%]", " ")
     src = src:gsub("%-%-[^\n]*", "")
     return src
 end
@@ -221,6 +227,84 @@ local function chain_calls(src)
     return calls
 end
 
+-- sc_lib.phrase's own spec keys; any other string key on the spec is an extra.
+-- Mirrors CURVE_KEYS in lib/sc/phrase.lua.
+local PHRASE_SPEC_KEYS = { x = true, y = true, time = true, val = true, offset = true,
+    scale = true, interp = true, norm = true, bezier = true, window = true }
+
+-- Controls of the phrase def the curve and chain own, so an extra may not name
+-- them. Mirrors CURVE_CONTROLS in lib/sc/phrase.lua.
+local CURVE_CONTROLS = { ["in"] = true, out = true, offset = true, scale = true,
+    xBuf = true, yBuf = true, cBuf = true, bezierBuf = true, interp = true,
+    winOffset = true, winScale = true }
+
+--- The extra keys of `val`'s sc_lib.phrase{...} spec in a d.phrase call, which
+--- d.phrase lifts into the stage args (lift_phrase_extras in lib/sc/defs.lua).
+--- `spec_at` is where the short form's bare spec starts; else `val = ...` is
+--- looked for in `args`.
+local function phrase_extras(call, spec_at, args)
+    local src, at = call, spec_at
+    if not at and args then
+        src = args
+        at = select(2, args:find("%f[%w_]val%s*=%s*sc_lib%.phrase%s*%(?%s*{"))
+    elseif at then
+        at = select(2, call:find("^sc_lib%.phrase%s*%(?%s*{", at))
+    end
+    local spec = at and balanced(src, at)
+    local extras = {}
+    for _, k in ipairs(spec and top_level_keys(spec) or {}) do
+        if not PHRASE_SPEC_KEYS[k] then extras[#extras + 1] = k end
+    end
+    return extras
+end
+
+--- Every lib.sc.defs stage constructor, `d.<def>(name, args, opts)`, as
+--- { fn, def, args, name, extras }. `d` is any local bound to
+--- require("lib.sc.defs"). `args` must be a table literal, except for
+--- d.phrase's short form, whose bare sc_lib.phrase{...} is its `val`.
+--- `extras` (d.phrase only) are the spec's lifted keys. Reported as
+--- `fn = "spawn"` for the reason chain_calls gives.
+local function builder_calls(src)
+    local calls = {}
+    for alias in src:gmatch("local%s+([%a_][%w_]*)%s*=%s*require%s*%(?%s*[\"']lib%.sc%.defs[\"']") do
+        local pos = 1
+        while true do
+            local s, e, def = src:find("%f[%w_]" .. alias .. "%.([%a_][%w_]*)%s*%(", pos)
+            if not s then break end
+            pos = e + 1
+            local call = balanced_paren(src, e)
+            local name, at
+            if call then name, at = call:match('^%(%s*"([^"]*)"%s*,%s*()') end
+            local args, extras
+            if at and call:sub(at, at) == "{" then
+                args = balanced(call, at)
+                if def == "phrase" then extras = phrase_extras(call, nil, args) end
+            elseif at and def == "phrase" and call:find("^sc_lib%.phrase", at) then
+                args = "{ val = 0 }"
+                extras = phrase_extras(call, at)
+            end
+            if args then
+                calls[#calls + 1] = { fn = "spawn", def = def, args = args, name = name,
+                                      extras = extras }
+            end
+        end
+    end
+    return calls
+end
+
+--- Controls a chain cable drives, from every `to` string of the form
+--- "<stage>.<control>" (optionally "<k>->" first): mapped[stage][control].
+--- File-wide and by stage name, so two chains in one file that reuse a name
+--- share an entry; it only quiets the advisory below, never a failure.
+local function mapped_controls(src)
+    local mapped = {}
+    for stage, ctl in src:gmatch('"%d*%-?>?([%a_][%w_]*)%.([%a_][%w_]*)"') do
+        mapped[stage] = mapped[stage] or {}
+        mapped[stage][ctl] = true
+    end
+    return mapped
+end
+
 --- The phrase def's single curve family in a manifest spec, with its defaults,
 --- or nil. Mirrors `phrase_family` in lib/sc/args.lua; duplicated rather than
 --- required because this file deliberately runs without the engine globals
@@ -280,7 +364,9 @@ for _, proj in ipairs(projects) do
     local dir = root .. "proj/" .. proj
     local manifest_src = read(dir .. "/synth_controls.lua")
     if manifest_src then
-        local ok, controls = pcall(load(manifest_src, proj .. "/synth_controls.lua"))
+        local chunk = load(manifest_src, proj .. "/synth_controls.lua")
+        local ok, controls = false, nil
+        if chunk then ok, controls = pcall(chunk) end
         if not ok or type(controls) ~= "table" then
             fail(proj .. "/synth_controls.lua does not load as a Lua table")
         else
@@ -308,6 +394,10 @@ for _, proj in ipairs(projects) do
                         for _, c in ipairs(chain_calls(clean)) do
                             all_calls[#all_calls + 1] = c
                         end
+                        for _, c in ipairs(builder_calls(clean)) do
+                            all_calls[#all_calls + 1] = c
+                        end
+                        local mapped = mapped_controls(clean)
                         for _, call in ipairs(all_calls) do
                             local spec = controls[call.def]
                             if not spec then
@@ -338,12 +428,26 @@ for _, proj in ipairs(projects) do
                                         pass = pass + 1
                                     end
                                 end
+                                -- d.phrase's lifted extras: a control of the
+                                -- phrase def that the curve does not own.
+                                for _, key in ipairs(call.extras or {}) do
+                                    sent[key] = true
+                                    if spec[key] == nil or CURVE_CONTROLS[key] then
+                                        fail(file .. ":phrase:" .. key .. " (on the spec) -- not a "
+                                            .. "pass-through control of the phrase def")
+                                    else
+                                        pass = pass + 1
+                                    end
+                                end
 
                                 -- The other half: a phrase def whose curve the cue
                                 -- never sends, whose scale wants a buffer and whose
                                 -- offset defaults to 0, is exactly 0 for the
                                 -- whole phrase -- silence or a frozen sample.
                                 if call.fn == "spawn" then
+                                    for ctl in pairs(call.name and mapped[call.name] or {}) do
+                                        sent[ctl] = true
+                                    end
                                     local fam = phrase_family(spec)
                                     if fam and fam.scale ~= 0 and fam.offset == 0
                                         and not sent.val and not sent.offset
@@ -387,6 +491,6 @@ end
 if warns > 0 then
     print("     `unset` is advisory: fine if a later /n_set drives the param, a")
     print("     silent voice if not. sc_lib.describe(params) -- same table you pass")
-    print("     spawn -- shows all of them. Rationale: CHANGELOG.md, 2026-08-08.")
+    print("     spawn -- shows all of them.")
 end
 os.exit(fails > 0 and 1 or 0)

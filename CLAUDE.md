@@ -177,8 +177,11 @@ library targets it — so LuaJIT-isms are legitimate, not portability bugs. Subs
 `lua-lib/lib/examples/*.lua` are runnable the same way and have the same requirement.
 
 `test_cue_args.lua` reads the cue *source*, so unlike the runtime check in `lib.sc` it also sees
-code that has not run — a block behind `if nil and ...`, say. Literal tables only: a dynamically
-built `args`, or a `def` in a variable, is skipped silently. Any mismatch fails; there is no allowlist,
+code that has not run — a block behind `if nil and ...`, say. It reads `spawn`/`chain` literals and
+`d.<def>(name, args, opts)` stages (`lib.sc.defs`), d.phrase's spec extras included. Literal tables
+only: a dynamically built `args`, or a `def` in a variable, is skipped silently. It checks against the
+manifest as last generated, so a FAIL naming a renamed control usually means boot SC to regenerate
+`synth_controls.lua`, not a cue bug. Any mismatch fails; there is no allowlist,
 because an argument the server discards is a bug whether or not the block it sits in currently runs.
 It also reports an advisory `unset` count for phrase params a spawn leaves reading the null buffer —
 advisory, not a failure, because a param can legitimately be driven later by `/n_set`, which a source

@@ -6,6 +6,19 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (e) — `test_cue_args.lua` checks `d.<def>` stages
+
+- **Fixed:** `servers/tests/lua/test_cue_args.lua` checked no arguments at all. Cues build stages
+  with `lib.sc.defs` (`d.<def>(name, args, opts)`) rather than `{ def = ..., args = ... }` literals,
+  which were all it read. It now reads those stages too (`d` being any local bound to
+  `require("lib.sc.defs")`), with d.phrase's short form counted as `val` and the extra keys it lifts
+  off the `sc_lib.phrase{...}` spec (`modDepth`, ...) checked against the `phrase` def, refusing a
+  curve-owned control as d.phrase does. A `to = "<stage>.<control>"` cable counts as sending that
+  control, for the `unset` advisory only. `--[==[ ]==]` comments are stripped.
+- The committed `proj/*/synth_controls.lua` date from 2026-10-23, before the `val_` prefix was
+  dropped, so the run now fails every d.phrase stage until SC is booted for each project to
+  regenerate them.
+
 ## 2026-12-09 (d) — `sc_lib.process_args` removed
 
 - **Removed:** `sc_lib.process_args(osc_bundle, args, target_map, node_id)`, a shim over
