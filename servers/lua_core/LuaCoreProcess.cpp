@@ -67,6 +67,7 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
   cue_app::openSockets(m_udp, appConfig);
   cue_app::connectSuperCollider(m_sc_manager, m_udp, appConfig);
   m_status = cue_app::newAppStatus(m_udp, appConfig, projectRoot);
+
   m_show_runner = cue_app::newCueRunner(
       m_sc_manager, appConfig, projectRoot, [this](MapOSC &bundle) { this->sendOSCBundle(bundle); },
       cue_app::KeyboardMap::Load);
@@ -75,12 +76,14 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
       [this](const AnalysisData &data) { return m_cv.processorChanged(data); });
   cue_app::connectAppStatus(*m_status, *m_show_runner, appConfig);
   cue_app::startDefaultCue(*m_show_runner, appConfig);
+
   // Before the cameras start: analysis threads call these.
   m_cv.setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });
   m_cv.setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
   if (!startCamerasAndWindow(appConfig))
     return false;
 
+  // Needs the window's GL context.
   m_scene = std::make_unique<Scene>();
   if (!m_scene->init(m_shader_paths, m_screen_size))
     return false;
@@ -99,15 +102,10 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
           printSettings();
       });
 
-  // Only now start reading. The socket has been bound since openSockets, so anything that
-  // arrived during setup was buffered by the kernel and nothing is lost by listening late.
-  //
-  // receivedBundle -> setMainParams does an unguarded lookup in m_params, which
-  // initMainParamHandlers is still inserting into (and rehashing) until the line above.
-  // Starting the reader earlier is a data race that crashes in unordered_map::find.
-  //
-  // m_params is build-once-then-read-only, so no lock is needed as long as this ordering
-  // holds. Do not move this call earlier.
+  // Start reading last. The socket has been bound since openSockets, so the kernel buffered
+  // whatever arrived during setup. Do not move this earlier: receivedBundle -> setMainParams
+  // looks up m_params without a lock, which is safe only because initMainParamHandlers has
+  // finished filling it (an earlier reader crashed in unordered_map::find).
   m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
   m_udp.start();
   m_status->start();
@@ -228,7 +226,6 @@ void LuaCoreProcess::setMainParams(MapOSC &b)
 
 std::vector<Parameter> LuaCoreProcess::mainParameters()
 {
-  // 1. Input Source Control
   float max_cam_id = m_camera_providers.empty() ? 0.0f : (float)(m_camera_providers.size() - 1);
 
   // The video player behind the active camera, if there is one.
@@ -307,7 +304,6 @@ std::vector<Parameter> LuaCoreProcess::mainParameters()
               player->setHold(v);
           })),
 
-      // 2. Global Toggles
       param::Bool("/video/enable", "Enable/disable video frame rendering.", m_draw_frame),
       param::Bool("/anim/black", "Render a black screen.", m_draw_black),
       param::Bool(
@@ -343,7 +339,7 @@ std::vector<Parameter> LuaCoreProcess::mainParameters()
         }));
   }
 
-  // 4. Strategy Selection (from Base)
+  // The CV processor choice and its preprocessing switches.
   std::vector<Parameter> strat = m_cv.getStrategyParams();
   params.insert(params.end(), strat.begin(), strat.end());
 
@@ -354,7 +350,7 @@ void LuaCoreProcess::initMainParamHandlers()
 {
   // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
   // all read m_params.
-  m_params.add("Main", this->mainParameters()); // Main + strategy selection
+  m_params.add("Main", this->mainParameters());
   m_params.add("CV Analysis", m_cv.getParameters());
   m_params.add("CV Analysis",
                {param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
@@ -381,7 +377,7 @@ void LuaCoreProcess::initMainParamHandlers()
     m_scene->watchShaders();
   }
 
-  // --- Automatic API Documentation ---
+  // The OSC API listing printed at boot: every address once, sorted.
   std::vector<const Parameter *> doc_params;
   for (const auto &section : m_params.sections())
   {
@@ -457,11 +453,8 @@ void handleShutdownSignal(int sig)
 
 void LuaCoreProcess::installSignalHandlers()
 {
-  // sigaction rather than signal() for SA_RESTART: the UDP listener sits in a
-  // blocking recvfrom, and an interrupted-and-not-restarted syscall there would
-  // read as a socket error during the seconds we still need the socket for
-  // /notify 0. (macOS's signal() already implies SA_RESTART; being explicit
-  // means it does not depend on that.)
+  // SA_RESTART: the UDP listener blocks in recvfrom, and an interrupted read there would show as
+  // a socket error while the socket is still needed for /notify 0.
   struct sigaction sa;
   std::memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handleShutdownSignal;
@@ -506,20 +499,13 @@ void LuaCoreProcess::stop()
                 << std::endl;
   }
 
-  // Silence what we started. Synths spawned with a doneAction free themselves,
-  // but a persistent voice (granubuf with loop = 1, say) runs until something
-  // frees it, and would keep playing with no client left to control it. Only the
-  // clearable groups are touched; group 1 keeps the boot script's fx chain, which is
-  // not ours to end.
+  // A persistent voice (loop = 1) has no doneAction and would play on with no client left.
+  // Only the app's own groups: group 1 holds the boot script's fx.
   m_sc_manager.freeVoiceGroup();
 
-  // Send /notify 0 (bye) to deregister from SuperCollider
-  // This prevents "too many users" errors on the server if we restart frequently
-  // Only do this if we are in a SuperCollider configuration.
-  // Must go to the scsynth port, and must come FROM THE LISTENER SOCKET:
-  // scsynth matches a deregistration against the source address that
-  // registered. Sending from an ephemeral socket is refused as "not
-  // registered" and leaks the login until the server restarts.
+  // /notify 0, or scsynth's logins fill up across restarts ("too many users"). It must come from
+  // the listener socket: scsynth matches it against the address that registered, refuses one
+  // from any other, and the login then leaks until the server restarts.
   m_sc_manager.registerForNotifications(false);
 
   // Tell status listeners we are going (/anim/bye).
@@ -530,7 +516,7 @@ void LuaCoreProcess::stop()
   if (m_recorder)
     m_recorder->finish();
 
-  // Set the base shutdown flag so processors check it before queueing work
+  // Processors check this before queueing work.
   m_cv.stop();
 
   for (auto &cam : m_camera_providers)
@@ -545,12 +531,11 @@ void LuaCoreProcess::stop()
   m_gui.shutdown();
 }
 
+// Also runs when init failed and stop() never did. The cameras are stopped explicitly: clearing
+// the vector does not destroy a provider something else still holds (the /video/<n>/flip
+// parameters do), and its thread would go on calling processFrame.
 LuaCoreProcess::~LuaCoreProcess()
 {
-  // 1. STOP CAMERAS FIRST.
-  // We must explicitly call stop() to force the threads to join.
-  // Merely clearing the vector might not destroy the objects if external references exist (e.g. in
-  // main).
   for (auto &cam : m_camera_providers)
   {
     if (cam)
@@ -561,12 +546,8 @@ LuaCoreProcess::~LuaCoreProcess()
   }
   m_camera_providers.clear();
 
-  // 2. STOP THREAD POOL.
-  // Now that no new frames are coming in, we can safely shutdown the
-  // analysis thread pool. Any in-flight analysis tasks will finish.
-  // They might try to call processMapping, which accesses m_show_runner.
-  // m_show_runner is still alive here (destroyed after this body).
-
+  // In-flight analysis tasks finish here, and may call processMapping: m_show_runner is
+  // destroyed only after this body.
   m_cv.shutdownWorkers();
 }
 
@@ -574,29 +555,24 @@ LuaCoreProcess::~LuaCoreProcess()
 
 void LuaCoreProcess::receivedBundle(MapOSC &b)
 {
-  // 1. Inspect input for SuperCollider notifications
+  // SuperCollider's replies and notifications (/n_end frees a node's ids and buffers).
   m_sc_manager.processInputBundle(b);
 
-  // 2. Drop scsynth's internal chatter before it reaches anything else.
-  // With /notify registered, scsynth sends /n_go and /n_end for every synth --
-  // driving a full cue tick (and an AnalysisData copy) per message, and
-  // polluting the state cache, for messages no cue should ever see.
+  // With /notify on, scsynth sends /n_go and /n_end for every synth: each would be a full cue
+  // tick and an AnalysisData copy, and would fill the state cache, for nothing a cue uses.
   if (!m_sc_manager.stripSCInternalMessages(b))
     return;
 
-  // 2b. /anim/query is for the status protocol (docs/app-status-protocol.md): removed here so it
-  // never fires a cue tick or reaches state, and answered. Every other /anim/* is a parameter.
+  // /anim/query is the status protocol's (docs/app-status-protocol.md): answered and removed, so
+  // it never ticks a cue or reaches state. Every other /anim/* is a parameter.
   if (!cue_app::handleAnimMessages(b, *m_status))
     return;
 
-  // 3. Process System Parameters immediately (e.g. /cv/thresh, /anim/black)
-  // This allows direct control even if Lua logic doesn't explicitly pass them through.
+  // Parameters (/cv/thresh, /anim/black, ...) apply here, whatever the cue does with them.
   setMainParams(b);
 
-  // 4. Add to GUI Log
   m_gui.addOSCLog(b);
 
-  // 5. Pass to Lua logic
   m_show_runner->oscToLua(b);
 }
 
@@ -630,14 +606,13 @@ void LuaCoreProcess::processFrame(cv::UMat &frame, int camera_id)
 
   if (camera_id == m_use_camera_id)
   {
-    // 1. Capture timestamp (AnalysisData::frame_time).
+    // AnalysisData::frame_time.
     auto frame_timestamp = std::chrono::system_clock::now();
 
-    // 2. Apply any pending CV settings from cue init before preprocessing, so a new cue's CV
-    // params take effect for this frame's analysis.
+    // Pending CV settings from a cue's init go in first, so they apply to this frame's analysis.
     applyCVSettings();
 
-    // 3. Preprocess and Analyze (the frame gate lives in CVPipeline)
+    // False when the pipeline is busy and drops the frame (the gate is in CVPipeline).
     if (m_cv.processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
     {
       m_new_frame = true;
@@ -695,7 +670,6 @@ void LuaCoreProcess::processMapping(AnalysisData data)
 
   m_show_runner->frameDataToLua(const_cast<AnalysisData &>(data), output_bundle);
 
-  // Centralized OSC processing for the frame-driven bundle
   sendOSCBundle(output_bundle);
 
   // The inspector shows the raw analysis data and the Lua output together.
@@ -936,9 +910,7 @@ void LuaCoreProcess::installInputCallbacks()
   normalizedCursor(context.getWindow(), px, py, nx, ny);
   Utility_FFI::setMousePosition(nx, ny);
 
-  // Companion to the cue-nav list CueRunner prints: between them they are
-  // the complete set of keys a cue will never see. Each layer prints what it
-  // claims, so neither has to know about the other's map.
+  // With the cue-nav list CueRunner prints, the complete set of keys a cue never sees.
   std::string claimed;
   for (const auto &sc : kAppShortcuts)
   {
@@ -1055,8 +1027,9 @@ bool LuaCoreProcess::handleAppShortcut(GLFWwindow *window, int key, int mods)
 }
 
 void LuaCoreProcess::onKey(GLFWwindow *window, int key, int scancode, int action, int mods)
-{  // Auto-repeat is not trigger data -- holding a key would otherwise flood the
-  // cue with presses that no finger actually made.
+{
+  // Auto-repeat is not trigger data: holding a key would flood the cue with presses no finger
+  // made.
   if (action == GLFW_REPEAT)
     return;
 
@@ -1102,10 +1075,10 @@ void LuaCoreProcess::onMouseButton(GLFWwindow *window, int button, int action, i
 }
 
 // --- Helper Methods ---
+
+// Writes the analysis frame (the front buffer, GL thread only), whatever camera_id says.
 void LuaCoreProcess::captureFrame(int camera_id, const std::string &filename)
 {
-  // Capture from the thread-safe analysis frame buffer.
-  // camera_id is ignored.
   const cv::UMat &analysis_frame = m_cv.analysisFrame();
   if (!analysis_frame.empty())
   {

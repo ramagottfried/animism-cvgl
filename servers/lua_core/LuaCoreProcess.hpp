@@ -44,12 +44,11 @@ public:
 
   // Ctrl-C / SIGTERM. The handler only flips an atomic; the run loop polls it,
   // so an interrupt leaves through stop() like Cmd+Q does instead of killing
-  // the process mid-frame and orphaning SC voices (§2a).
+  // the process mid-frame and orphaning SC voices (ARCHITECTURE.md §2a).
   static void installSignalHandlers();
   static void requestShutdown();
   static bool shutdownRequested();
 
-  // GL context - public for main to access
   GLWindow context;
 
 private:
@@ -89,8 +88,8 @@ private:
   // region's edge over its bars), Y down, as both the poll store and the click event report it.
   void normalizedCursor(GLFWwindow *window, double px, double py, double &nx, double &ny);
 
-  // Registers key/mouse callbacks on the window. Called from whichever branch of
-  // init() ends up creating it.
+  // Key, mouse and cursor callbacks on the screen's window, once it is open
+  // (startCamerasAndWindow).
   void installInputCallbacks();
   // User pointer and key callback only: all the Analysis window gets (see installInputCallbacks).
   void installKeyCallbacks(GLFWwindow *window);
@@ -103,7 +102,7 @@ private:
   void cacheCameraFrame(const cv::UMat &frame, int camera_id);
   void applyCVSettings();
 
-  // receive data from the analysis threads, wired through CVPipeline callbacks in init()
+  // Called on the analysis threads, through the CVPipeline callbacks init() sets.
   void processMapping(AnalysisData data);
   void sendOSCBundle(MapOSC &bundle);
   void geometryToGL(AnalysisData &data);
@@ -116,7 +115,7 @@ private:
   SwapBuffer<AnalysisResults> m_analysis_results; // contour geometry for the scene
   SwapBuffer<MapOSC> m_inspector_bundle;          // analysis data + Lua output, for the inspector
 
-  // Implementation of IControllable (For "Main" Section)
+  // The "Main" section: camera choice, movie transport, toggles, flips, processor choice.
   std::vector<Parameter> mainParameters();
 
   // --- Parameter & State Management ---
@@ -154,7 +153,6 @@ private:
   bool writeSettingsLog(const std::string &text, std::string *error = nullptr);
   void printSettings();
 
-  // SuperCollider Configuration
   SuperColliderManager m_sc_manager;
 
   // Declared before the runner, which holds a callback into it (destroyed after it).
