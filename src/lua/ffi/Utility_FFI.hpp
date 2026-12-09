@@ -15,11 +15,8 @@ public:
    * window; past 0-1 over the bars), y measured from the top as GLFW reports it. Written from the GLFW cursor callback and read by
    * Lua's mouseX()/mouseY().
    *
-   * Continuous mouse position is deliberately poll-only: the cursor callback can
-   * fire faster than the frame rate, and driving a cue tick per movement would
-   * spend a Lua call on data nothing may be reading. Storing two atomics costs
-   * the same whether or not any cue polls them. Discrete clicks are a different
-   * matter and do dispatch -- see CueRunner::mouseToLua.
+   * Position is poll-only: no cue tick per movement. Clicks do dispatch -- see
+   * CueRunner::mouseToLua.
    */
   static void setMousePosition(double x, double y);
 

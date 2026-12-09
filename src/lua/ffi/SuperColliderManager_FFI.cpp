@@ -2,7 +2,6 @@
 #include "sc/SuperColliderManager.hpp"
 #include <iostream>
 
-// Helper to access the manager from Lua userdata
 static SuperColliderManager *check_sc_manager(lua_State *L, int index = 1)
 {
   void *userdata = luaL_checkudata(L, index, "cvgl.SuperColliderManager");
@@ -35,8 +34,7 @@ static int l_sc_timestamp(lua_State *L)
   SuperColliderManager *mgr = check_sc_manager(L);
   double offset = luaL_optnumber(L, 2, 0.0);
   uint64_t ts = mgr->getTimestamp(offset);
-  // Push as number (double) since Lua 5.1/JIT doesn't support uint64 well.
-  // Precision loss is possible but standard for these environments.
+  // Pushed as a double (LuaJIT has no uint64); precision is lost for large values.
   lua_pushnumber(L, static_cast<double>(ts));
   return 1;
 }

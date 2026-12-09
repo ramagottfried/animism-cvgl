@@ -4,7 +4,7 @@
 #include "opencv2/highgui.hpp"
 #include <thread>
 #include <chrono>
-#include <atomic> // Required for std::atomic
+#include <atomic>
 
 class VideoPlayer : public CameraBase
 {
@@ -38,7 +38,6 @@ private:
     cv::VideoCapture cap;
     std::thread m_cvCam_thread;
 
-    // Use std::atomic for all thread-shared variables.
     std::atomic<bool> m_stop_cv_loop{false};
     std::atomic<bool> m_paused{false};
     std::atomic<long> manual_frame{-1};

@@ -37,9 +37,7 @@ public:
                 }),
 
             // Output Layer Index (Slider)
-            // Access m_layer_names safely requires lock?
-            // Note: m_layer_names only changes on model load.
-            // We will lock to be safe and consistent with m_layer_name update.
+            // m_layer_names only changes on model load; the setter locks to match m_layer_name.
             param::Int(
                 "/cv/model/layer/index", "Select output layer by index.",
                 [this]() { return m_layer_index.load(); },
@@ -51,7 +49,7 @@ public:
                         m_layer_name = m_layer_names[idx];
                     }
                 },
-                0.0f, 100.0f), // Max range is dynamic, but we set fixed here for safety.
+                0.0f, 100.0f), // fixed range; the real maximum depends on the loaded model
 
             // Output Layer Name (Read-Only Display mostly)
             param::String(

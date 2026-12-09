@@ -3,8 +3,6 @@
 
  bool Renderer::init()
  {
-     // This method is now much simpler as shader loading is handled by the Scene.
-     // It could be used for other renderer-specific setup in the future.
      return true;
  }
 
@@ -14,7 +12,6 @@
      {
         if (d->camera_space && !context.cameraToScreen) continue;
         if (!d->enabled || !d->mesh || d->mesh->getVertexCount() == 0) {
-            //std::cout << "bailing on " << d->name << " enabled " << d->enabled << " mesh " << d->mesh << " count " << d->mesh->getVertexCount() << std::endl;
             continue;
         }
         Shader* current_shader = getShader(d->shader_name);

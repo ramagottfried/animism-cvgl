@@ -1254,7 +1254,6 @@ void Scene::runFlowPass()
 
 void Scene::defineShaderSpecs()
 {
-  // Create and store the blueprint for each shader program.
   m_shader_specs[SolidShaderSpec::tag::Name] = std::make_unique<SolidShaderSpec>();
   m_shader_specs[ScreenShaderSpec::tag::Name] = std::make_unique<ScreenShaderSpec>();
   m_shader_specs[LineExtrudeShaderSpec::tag::Name] = std::make_unique<LineExtrudeShaderSpec>();
@@ -1373,7 +1372,7 @@ bool reservedName(const std::string &stem)
          stem.compare(0, 3, "cv_") == 0 || stem.compare(0, 6, "camera") == 0;
 }
 
-// Header line numbers in a compile log are the file's own: measured by test_gl_ops 13.
+// Header line numbers in a compile log are the file's own.
 constexpr int kIsfLineAdjust = 0;
 } // namespace
 
@@ -2228,7 +2227,6 @@ std::vector<Parameter> Scene::builtInParameters()
 {
   std::vector<Parameter> final_params;
 
-  // Iterate through all drawable objects in the scene
   for (auto &[obj_name, drawable] : m_drawables)
   {
     if (drawable.mesh)
@@ -2552,12 +2550,7 @@ std::vector<Parameter> Scene::builtInParameters()
   return final_params;
 }
 
-/**
- * @brief Recursively calculates a point on a Bezier curve for a given t.
- * @param points The control points defining the curve.
- * @param t The parameter, from 0.0 to 1.0.
- * @return The calculated point on the curve.
- */
+/** The point on a Bezier curve at t (0.0 to 1.0) for the given control points. */
 static cv::Point2f getBezierPoint(const std::vector<cv::Point2f> &points, float t)
 {
   if (points.size() == 1)

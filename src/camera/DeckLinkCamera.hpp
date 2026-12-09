@@ -48,7 +48,6 @@ private:
     
     BMDPixelFormat m_pixelFormat = bmdFormat8BitYUV;
 
-//    int32_t m_refCount;
     std::atomic<ULONG>        m_refCount;
 
     

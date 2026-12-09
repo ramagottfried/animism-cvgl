@@ -14,14 +14,14 @@
 class LuaWrapper
 {
 private:
-    // NEW: Move the error handler here so the inline pcall can use it.
+    // Message handler for pcall: replaces the error with a traceback string.
     static int pcall_error_handler(lua_State *L)
     {
         const char * msg = lua_tostring(L, -1);
         if (msg) {
-            luaL_traceback(L, L, msg, 2); // Pushes a detailed traceback string onto the stack
+            luaL_traceback(L, L, msg, 2);
         }
-        return 1; // Return 1 to indicate there's an error string on the stack
+        return 1;
     };
 
 public:
@@ -85,8 +85,6 @@ public:
     
     void printError(const char *msg = nullptr);
 
-    // --- High-Level API Wrappers ---
-
     inline void getGlobal(const char* name) { lua_getglobal(L, name); }
     inline void getField(const char* name, int tableIndex = -1) { lua_getfield(L, tableIndex, name); }
 
@@ -129,15 +127,13 @@ public:
 
         for(size_t i = 0; i < vec.size(); ++i)
         {
-            push(static_cast<int>(i + 1)); // Push key (1-based index)
+            push(static_cast<int>(i + 1)); // 1-based key
 
-            // Use the existing push overloads
             if constexpr (std::is_arithmetic_v<T>) {
                 push(static_cast<double>(vec[i]));
             } else if constexpr (std::is_same_v<T, std::string>) {
                 push(vec[i]);
             }
-            // ... add other types if needed
 
             lua_rawset(L, -3);
         }
@@ -151,22 +147,19 @@ public:
 
     // Wraps lua_pcall and handles error printing automatically
     inline bool pcall(int nargs, int nresults) {
-        // The error handler's index on the stack will be before the function and its arguments.
+        // The error handler goes below the function and its arguments.
         int error_handler_index = lua_gettop(L) - nargs;
 
-        // Push the error handler function onto the stack
         lua_pushcfunction(L, pcall_error_handler);
 
-        // Move the error handler to the correct position
         lua_insert(L, error_handler_index);
 
         if (lua_pcall(L, nargs, nresults, error_handler_index) != 0) {
-            printError("pcall failed"); // printError will now have the traceback on the stack
-            lua_remove(L, error_handler_index); // Clean up error handler on failure
+            printError("pcall failed");
+            lua_remove(L, error_handler_index);
             return false;
         }
 
-        // Remove the error handler function from the stack on success
         lua_remove(L, error_handler_index);
         return true;
     }

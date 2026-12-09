@@ -3,8 +3,6 @@
 #include "opencv2/cudaoptflow.hpp"
 #endif
 
-// #include "opencv2/video/tracking.hpp" // Now in ProcessorDenseFlow
-
 #include "cv/CVPipeline.hpp"
 #include "params/ParameterHelpers.hpp"
 #include <chrono>
@@ -27,7 +25,6 @@ using namespace cv;
 using namespace std;
 using namespace Eigen;
 
-// Constructor Implementation
 CVPipeline::CVPipeline()
 {
   cv::ocl::setUseOpenCL(true);
@@ -53,12 +50,10 @@ CVPipeline::CVPipeline()
   add("seeds", std::make_unique<ProcessorSEEDS>());
   add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
 
-  // Inject the contour pool
   for(auto& p : m_processors) {
       p->setThreadPools(m_contour_thread_pool.get());
   }
 
-  // Set default active processor
   m_active_processor = m_processors[0].get();
 }
 
@@ -71,12 +66,10 @@ std::vector<Parameter> CVPipeline::getStrategyParams()
     param::Choice("/cv/use/preprocess", 
         "Select the CV processor by name, or \"none\" for passthrough.",
         std::move(choices),
-        //get
         [this]() -> std::string {
           int i = m_use_preprocess.load();
           return i < 0 ? "none" : m_processor_keys[i];
         },
-        //set
         [this](const std::string &key) {
           if (key == "none") {
             selectProcessor(-1, nullptr);
@@ -118,14 +111,13 @@ CvTexMap CVPipeline::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
     if (proc && proc != m_last_proc) proc->reset();
     m_last_proc = proc;
 
-    // Passthrough publishes nothing.
     if (!proc) return {};
 
     float scale = m_resize.load();
     if (scale <= 0.0f) scale = 1.0f;
 
     cv::UMat resized_input;
-    if (scale < 0.99f) { // Float epsilon safeish check
+    if (scale < 0.99f) {
         cv::resize(input_frame, resized_input, cv::Size(), scale, scale, cv::INTER_AREA);
     } else {
         resized_input = input_frame;
@@ -218,13 +210,11 @@ void CVPipeline::runTracking(TrackingItem &item)
 
 std::vector<Parameter> CVPipeline::getParameters()
 {
-    // Tracking Parameters - now synchronized to processors
     return {
         param::Float("/cv/track_radius", "Tracking search radius (normalized 0-1)",
             [this]() { return (float)m_track_radius; },
             [this](float val) {
                 m_track_radius = val;
-                // Propagate to all processors (or just active)
                 for(auto& p : m_processors) p->setTrackRadius(val);
             },
             0.0f, 1.0f),
@@ -281,8 +271,7 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
   }
   CvTexMap textures = CVPipeline::preprocess(frame, proc, in_use);
 
-  // Update Back Buffer (Locked - fast)
-  // We do this inside the CV lock to ensure the analysis frame matches analysis input
+  // Taken under the CV lock so the analysis frame matches the analysis input.
   if (!frame.empty())
   {
     std::unique_lock<std::mutex> lock(m_frame_lock);
@@ -323,8 +312,7 @@ void CVPipeline::shutdownWorkers()
 
 bool CVPipeline::swapFrameBuffers()
 {
-  // This is called by the GL thread.
-  // It acquires the lock and, if a new frame is ready, swaps the buffers.
+  // GL thread. Swaps the buffers if a new frame is ready.
   std::unique_lock<std::mutex> lock(m_frame_lock);
   if (m_frame_ready_to_swap.exchange(false))
   {
@@ -349,13 +337,12 @@ int CVPipeline::analysisFrameCamera() const
 
 const cv::UMat &CVPipeline::analysisFrame() const
 {
-  // The GL thread reads from the front buffer, which it now owns.
   return m_frame_front;
 }
 
 void CVPipeline::signalFrameReady()
 {
-  // The camera thread calls this (lock-free) to signal it's done writing.
+  // Camera thread, lock-free.
   m_frame_ready_to_swap = true;
 }
 

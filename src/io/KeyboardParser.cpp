@@ -36,7 +36,6 @@ void KeyboardParser::loadFromLua(LuaWrapper *lua, const std::string &path)
     int glfwKey = -1;
     if (lua->isNumber(-2))
     {
-      // Number key like 1, 2, 3
       int keyNum = lua->getInt(-2);
       if (keyNum >= 0 && keyNum <= 9)
       {
@@ -160,7 +159,6 @@ std::string KeyboardParser::glfwKeyToName(int glfwKey)
 
 int KeyboardParser::luaKeyToGlfw(const std::string &key)
 {
-  // Handle special keys
   if (key == "space")
     return GLFW_KEY_SPACE;
   if (key == "enter" || key == "return")
@@ -180,7 +178,6 @@ int KeyboardParser::luaKeyToGlfw(const std::string &key)
   if (key == "down")
     return GLFW_KEY_DOWN;
 
-  // Handle special characters
   if (key == "=" || key == "+")
     return GLFW_KEY_EQUAL;
   if (key == "-" || key == "_")

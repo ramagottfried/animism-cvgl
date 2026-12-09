@@ -12,18 +12,14 @@ void LineMesh::addVertices(const std::vector<LineVertex>& vertices)
 {
     if (vertices.empty()) return;
 
-    // --- DEGENERATE TRIANGLE FIX ---
     // If the buffer already contains vertices from a previous shape,
     // we must insert a break in the triangle strip.
     if (!m_vertices.empty())
     {
-        // 1. Add the last vertex of the PREVIOUS strip again.
         m_vertices.push_back(m_vertices.back());
-        // 2. Add the first vertex of the NEW strip.
         m_vertices.push_back(vertices.front());
     }
 
-    // Append the new vertices to the internal buffer.
     m_vertices.insert(m_vertices.end(), vertices.begin(), vertices.end());
     m_is_dirty = true;
 }
@@ -77,11 +73,9 @@ void LineMesh::update(const std::vector<cv::Mat>& polygons, float half_w, float 
 
      if (polygons.empty()) return;
 
-     // 1. Calculate total vertices needed to reserve memory once
      size_t total_verts_needed = 0;
      size_t existing_count = m_vertices.size();
      
-     // Count valid polygons and estimate vertex count
      size_t valid_polys = 0;
      for (const auto& mat : polygons) {
          if (mat.empty() || mat.total() < 2) continue;
@@ -90,7 +84,6 @@ void LineMesh::update(const std::vector<cv::Mat>& polygons, float half_w, float 
          if (closed) total_verts_needed += 2; // For closing segment (last-first-second)
      }
 
-     // Degenerate triangles for breaks
      if (valid_polys > 0) {
          if (existing_count > 0) total_verts_needed += 2; // Connection from previous geometry to first polygon
          if (valid_polys > 1) total_verts_needed += (valid_polys - 1) * 2; // Connections between polygons
@@ -111,7 +104,6 @@ void LineMesh::update(const std::vector<cv::Mat>& polygons, float half_w, float 
          const cv::Point* pts_i = (depth == CV_32S) ? mat.ptr<cv::Point>() : nullptr;
          const cv::Point2f* pts_f = (depth == CV_32F) ? mat.ptr<cv::Point2f>() : nullptr;
 
-         // --- Cache NDC Points ---
          ndc_points.resize(total); 
          
          // Split loop to avoid per-pixel branching
@@ -128,16 +120,10 @@ void LineMesh::update(const std::vector<cv::Mat>& polygons, float half_w, float 
             continue; 
          }
 
-         // --- Degenerate Triangle Link ---
-         // If this is not the first polygon being added AND there's existing geometry
-         // OR if this is a subsequent polygon after the first one in this batch.
+         // Strip break: degenerate triangles (previous last vertex, this first one).
          if (!m_vertices.empty() || first_polygon_processed) {
-             // 1. Add the last vertex of the PREVIOUS strip again.
              m_vertices.push_back(m_vertices.back());
              
-             // 2. Add the first vertex of the NEW strip.
-             // This corresponds to the first point of the current polygon (i=0)
-             // For i=0, p_prev = p_curr (if not total>1, handled by logic), p_next = p[1]
              glm::vec2 p0_curr = ndc_points[0];
              glm::vec2 p0_next = (total > 1) ? ndc_points[1] : p0_curr;
              
@@ -177,7 +163,6 @@ void LineMesh::update(const std::vector<cv::RotatedRect>& rects, float half_w, f
      // Each rect needs 5 input points, which generate 10 vertices (2 per point)
      // PLUS 2 degenerate vertices if we are appending to an existing strip (handled below)
      
-     // To optimize, we should reserve enough space once
      size_t total_verts_needed = rects.size() * 10;
      
      // Degenerate triangles for breaks between rects or previous geometry
@@ -194,22 +179,15 @@ void LineMesh::update(const std::vector<cv::RotatedRect>& rects, float half_w, f
          cv::Point2f pts[4];
          rect.points(pts);
 
-         // --- Cache NDC Points ---
          glm::vec2 ndc_points[4];
          for(int i=0; i<4; ++i) {
              ndc_points[i] = cvgl::toNDC(pts[i], half_w, half_h);
          }
 
-         // --- Degenerate Triangle Link ---
-         // If we are not the very first vertex in the buffer, handle strip break
+         // Strip break: degenerate triangles (previous last vertex, this first one).
          if (!m_vertices.empty()) {
-             // Repeat last vertex of previous geometry
              m_vertices.push_back(m_vertices.back());
              
-             // We need the first vertex of the NEW geometry for the second degenerate point.
-             // The new geometry starts at index 0 (prev) of the loop (i=0)
-             // i=0: curr=0, prev=3, next=1.
-             // We used cvgl::toNDC(pts[3]...) as prev.
              glm::vec2 p0_curr = ndc_points[0];
              glm::vec2 p0_prev = ndc_points[3];
              glm::vec2 p0_next = ndc_points[1];
@@ -252,7 +230,6 @@ void LineMesh::upload()
     glBindBuffer(GL_ARRAY_BUFFER, m_VBO);
     glBufferData(GL_ARRAY_BUFFER, m_vertices.size() * sizeof(LineVertex), m_vertices.data(), GL_DYNAMIC_DRAW);
 
-    // Describe the vertex layout for the line extrusion shader
     glEnableVertexAttribArray(0); // prev_pos
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(LineVertex), (void*)offsetof(LineVertex, prev_pos));
 
@@ -277,11 +254,9 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
 {
      if (contour_idx.empty()) return;
 
-     // 1. Calculate total vertices needed to reserve memory once
      size_t total_verts_needed = 0;
      size_t existing_count = m_vertices.size();
      
-     // Count valid polygons and estimate vertex count
      size_t valid_polys = 0;
      for (int idx : contour_idx) {
          if (idx < 0 || idx >= (int)all_contours.size()) continue;
@@ -293,7 +268,6 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
          if (closed) total_verts_needed += 2; // For closing segment
      }
 
-     // Degenerate triangles for breaks
      if (valid_polys > 0) {
          if (existing_count > 0) total_verts_needed += 2; // Connection from previous geometry
          if (valid_polys > 1) total_verts_needed += (valid_polys - 1) * 2; // Connections between polygons
@@ -302,10 +276,8 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
      m_vertices.reserve(existing_count + total_verts_needed);
 
 
-     // 2. Generate Geometry
      bool first_poly = (existing_count == 0);
 
-     // Reuse conversion helper
      std::vector<glm::vec2> local_ndc;
 
      for (int idx : contour_idx) {
@@ -331,8 +303,8 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
              }
          }
 
-         // Add connections
          if (!first_poly) {
+             // Strip break: degenerate triangles (previous last vertex, this first one).
              if (!m_vertices.empty()) {
                   m_vertices.push_back(m_vertices.back());
                   
@@ -340,17 +312,6 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
                   glm::vec2 p_prev = local_ndc[0]; 
                   if (closed) p_prev = local_ndc[n_points - 1]; // Use last point tangent? Approximated.
                   
-                  // For the "degenerate" connector, the next point IS current point (to create zero-area)
-                  // but for the START of the new strip, we need valid tangent.
-                  
-                  // Wait, degenerate triangle logic:
-                  // 1. Repeat last of prev (done)
-                  // 2. Repeat first of next (done below)
-                  
-                  // Actually, we just need to push the first vertex of the new strip TWICE to start it?
-                  // No, standard degenerate strip is: ... P_last, P_last, P_new_first, P_new_first ...
-                  
-                  // So we take P_new_first fully formed (with its tangent info).
                   
                   size_t i = 0;
                   size_t prev_i = (i > 0) ? i - 1 : i;
@@ -367,7 +328,6 @@ void LineMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
          
          first_poly = false;
 
-         // Generate strip
          for (size_t i = 0; i < n_points; ++i)
          {
              size_t prev_i = (i > 0) ? i - 1 : i;

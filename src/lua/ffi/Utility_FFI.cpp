@@ -34,7 +34,6 @@ void Utility_FFI::setMousePosition(double x, double y)
 
 void Utility_FFI::init(lua_State *L)
 {
-  // Register the printc function globally
   lua_register(L, "printc", lua_printc);
 
   // Cursor position, polled rather than pushed -- see Utility_FFI.hpp.
@@ -97,11 +96,7 @@ int Utility_FFI::lua_cameraToScreen(lua_State *L)
 int Utility_FFI::lua_ntom(lua_State *L)
 {
   // note name -> fractional MIDI number, e.g. ntom("F#:4-21") ~= 65.79
-  // (name, ':', octave, then an optional +/-cents suffix). Thin wrapper
-  // over cvgl::ntom (HelperFunctions.hpp) so Lua cues and any tool
-  // exporting note-name strings (e.g. svg-parse-to-data's notation
-  // pipeline) share one conversion, not two independently-maintained
-  // ports of the same algorithm.
+  // (name, ':', octave, then an optional +/-cents suffix). Wraps cvgl::ntom (HelperFunctions.hpp).
   const char *note = luaL_checkstring(L, 1);
   lua_pushnumber(L, cvgl::ntom(std::string(note)));
   return 1;
@@ -109,17 +104,14 @@ int Utility_FFI::lua_ntom(lua_State *L)
 
 int Utility_FFI::lua_printc(lua_State *L)
 {
-  // Check argument count
   int n = lua_gettop(L);
   if (n < 2)
   {
     return luaL_error(L, "printc requires at least two arguments: color and message(s)");
   }
 
-  // First argument is the color
   std::string color = luaL_checkstring(L, 1);
 
-  // ANSI color codes
   static const std::unordered_map<std::string, std::string> colors = {
       {"reset", "\033[0m"},
       {"black", "\033[30m"},
@@ -132,7 +124,6 @@ int Utility_FFI::lua_printc(lua_State *L)
       {"white", "\033[1;37m"},
       {"bold", "\033[1m"},
       {"dim", "\033[2m"},
-      // Bright/Bold variants usually
       {"bright_red", "\033[1;31m"},
       {"bright_green", "\033[1;32m"},
       {"bright_yellow", "\033[1;33m"},
@@ -141,8 +132,7 @@ int Utility_FFI::lua_printc(lua_State *L)
       {"bright_cyan", "\033[1;36m"},
       {"bright_white", "\033[1;37m"}};
 
-  std::string code = "\033[0m"; // Default to reset if not found (though print usually implies
-                                // output, so maybe no prefix?)
+  std::string code = "\033[0m"; // unknown color: reset
   if (colors.count(color))
   {
     code = colors.at(color);
@@ -150,7 +140,7 @@ int Utility_FFI::lua_printc(lua_State *L)
 
   std::cout << code;
 
-  // Print remaining arguments separated by tabs, mimicking Lua's print
+  // Remaining arguments, tab-separated like Lua's print.
   for (int i = 2; i <= n; i++)
   {
     if (lua_isstring(L, i))
@@ -167,7 +157,7 @@ int Utility_FFI::lua_printc(lua_State *L)
     }
     else
     {
-      // Fallback/pointers
+      // other types print their type name
       std::cout << lua_typename(L, lua_type(L, i));
     }
 
@@ -177,7 +167,6 @@ int Utility_FFI::lua_printc(lua_State *L)
     }
   }
 
-  // Reset color and newline
   std::cout << "\033[0m" << std::endl;
 
   return 0;

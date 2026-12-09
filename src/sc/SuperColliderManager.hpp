@@ -16,9 +16,9 @@
 #include "io/UDPServer.hpp"
 
 /**
- * SuperColliderManager
- * * A C++ handler for managing scsynth resources (Node IDs) and timing.
- * Designed to work with OpenCV/C++ systems and a custom OSC library.
+ * The app's scsynth resources -- node IDs, buffers, the envelope-buffer and chain-bus pools --
+ * each released when its owning node's /n_end arrives; and the bundle the cue's /sc/ messages
+ * are sent in.
  */
 
 class SuperColliderManager
@@ -35,7 +35,8 @@ private:
   void onSampleMap(const OSCAtomVector &args);
   void onEnvBufMap(const OSCAtomVector &args);
 
-  // Partitioned ID range (avoiding conflicts with sclang/scsynth defaults)
+  // The node IDs the app hands out. Below m_minId are the boot script's own: its ~nodes (from
+  // 2000) and the voice group (1500).
   int m_minId = 4000;
   int m_maxId = 10000;
   int currentId;
@@ -46,8 +47,7 @@ private:
   // Track persistent float values by string key (for generic Lua state)
   std::unordered_map<std::string, float> persistentValues;
 
-  // Simple allocation map for O(1) ID collision checking
-  // Indexed by (id - m_minId). Size = m_maxId - m_minId + 1.
+  // true = allocated. Indexed by (id - m_minId).
   std::vector<bool> idAllocationMap;
 
   // Full-pool reporting (guarded by managerMutex): one red line per episode, and a count of
@@ -79,38 +79,27 @@ private:
   // Key: Node ID, Value: List of Buffer IDs owned by this node
   std::unordered_map<int, std::vector<int>> nodeResources;
 
-  // Buffer allocation map (range [m_minBufferId, m_maxBufferId])
-  // Fits within default SC numBuffers (1024).
-  // Leaves 0-511 for manual/static use.
-  // now starting from 1025 because I needed to allocate the buffers
-  // via sclang, later could be improved to send a message from sclang to report the id numbers
+  // allocBuffer's range. Must stay clear of the buffers sclang allocates (samples, the envelope
+  // pool) and inside the server's numBuffers (2048 in the SC framework's boot defaults).
   int m_minBufferId = 1025;
   int m_maxBufferId = 1536; // 512 buffers
   int currentBufferId;
   std::vector<bool> bufferAllocationMap;
 
-  // Log buffer names from SC, used for lookup by name
+  // Sample bufnums from "/sampleMap", by name and by index (for sample bank switching).
   std::unordered_map<std::string, int> bufferNameMap;
-  std::vector<int> bufferIndexMap; // lookup by index for simple sample bank switching
+  std::vector<int> bufferIndexMap;
 
-  // Maps a logical envelope-buffer pool slot (0..N-1) to the real bufnum
-  // scsynth actually allocated for it, as reported by "/envBufMap".
-  // The pool slot itself is handed out by poolBufferFor(); this map lets that
-  // slot index resolve to wherever sclang really put the buffer, instead of
-  // assuming a fixed absolute bufnum range.
+  // Envelope-buffer pool slot (0..N-1) -> the bufnum sclang allocated for it, from "/envBufMap".
   std::unordered_map<int, int> envBufIdMap;
 
   // ---------------------------------------------------------------------
   // Owned envelope-buffer pool.
   //
   // A slot is held by one (node, synth-arg-name) pair for the lifetime of the
-  // node, so the data can be rewritten in place rather than by claiming a
-  // fresh slot per update. Without this, a long-lived voice's buffers are
-  // silently recycled out from under it while scsynth reads them at audio
-  // rate. See docs/sc-sequencing-plan.md item 2.
-  //
-  // Exhaustion is therefore bounded by concurrency (voices x buffer args),
-  // not by update rate, and it reports rather than corrupting.
+  // node, so its data is rewritten in place on every update. Exhaustion is
+  // bounded by concurrency (voices x buffer args), not by update rate, and it
+  // reports rather than corrupting.
   // ---------------------------------------------------------------------
   int m_poolSize = 512;
   int m_currentPoolSlot = 0;
@@ -124,16 +113,10 @@ private:
   // node ID -> the arg names it holds slots for, so onNodeEnd can release them.
   std::unordered_map<int, std::vector<std::string>> m_poolArgsByNode;
 
-  // The pool is unusable until scsynth reports "/envBufMap". That is the normal
-  // state between app launch and server boot, so say so once rather than once
-  // per buffer-valued arg per frame.
-  //
-  // Server startup is manual, so either boot order is expected and both
-  // recover: booting the server pushes the whole map (makeEnvBufPool), and
-  // starting the app sends /getBuffers, which makes sclang re-send it. What
-  // is NOT self-correcting is packet loss inside that ~512-message burst --
-  // a slot whose mapping never arrived is silently unusable forever. These
-  // counters make a partial map visible instead.
+  // The pool is unusable until "/envBufMap" arrives: pushed when the server boots
+  // (makeEnvBufPool), or re-sent in answer to the app's /getBuffers. Said once,
+  // not per buffer-valued arg per frame. A slot whose mapping was lost from that
+  // ~512-message burst stays unusable; m_warnedPoolPartial reports a short map.
   bool m_warnedPoolUnmapped = false;
   std::atomic<int64_t> m_lastBufferMapRequestNs{0};
   // steady-clock ns of the last /sc/reset not yet answered by a cue re-entry; 0 = none
@@ -148,23 +131,18 @@ private:
   // ---------------------------------------------------------------------
   // Chain-bus pool.
   //
-  // Private buses for runtime synth chains: a cue assembles source ->
-  // distortion -> filter at spawn time and each stage writes the next one's
-  // input through one of these. Same ownership shape as the envelope-buffer
-  // pool above -- a claim is held by one (node, link name) pair and released
-  // when that node ends -- but with no server round-trip at all, because a bus
-  // is an integer.
+  // Private buses linking the stages of a runtime chain (lib/sc/chain.lua).
+  // Same ownership as the envelope-buffer pool -- a claim is held by one
+  // (node, link name) pair and released when that node ends -- with no server
+  // round-trip.
   //
-  // The pool is a contiguous run of `m_chainBusChannels` channels starting at
-  // bus `m_chainBusBase`, the two numbers the boot script sends once as
-  // "/sc/chainBusPool". A claim is a run of exactly the width the caller asks
-  // for, found first-fit in the per-channel occupancy array; its bus is
-  // `base + start`.
+  // The pool is `m_chainBusChannels` channels starting at bus `m_chainBusBase`,
+  // the two numbers of the boot script's "/sc/chainBusPool". A claim is a
+  // first-fit run of exactly the width asked for; its bus is `base + start`.
   //
-  // The owning node is normally the chain's GROUP, not a stage: the bus
-  // belongs to the chain, and the chain is the group. scsynth sends /n_end
-  // for a freed group as it does for a synth, so freeing the group hands the
-  // buses back through exactly the same path a voice's buffers take.
+  // The owning node is normally the chain's GROUP, not a stage: scsynth sends
+  // /n_end for a freed group as for a synth, so freeing the group releases its
+  // buses.
   // ---------------------------------------------------------------------
   int m_chainBusBase = -1;
   int m_chainBusChannels = 0; // 0 = not configured
@@ -221,31 +199,17 @@ private:
    */
   void reportSCFailure(const std::string &cmd, const std::string &why);
 
-  // The group every dynamic voice is spawned into, and the ONLY group reset()
-  // is allowed to clear.
-  //
-  // This used to be group 1, which the boot script also puts its persistent
-  // synths in (reverb at addToTail of 1). Group 1 is therefore shared, and
-  // clearing it at app startup deleted the fx chain -- leaving the server
-  // running but silent until it was rebooted by hand. Measured in
-  // tests/sc/test_group_topology.scd.
+  // The group dynamic voices are spawned into by default: the first of m_clearGroupIDs.
   int m_voiceGroupID = 1500;
 
-  // Every group the app is allowed to EMPTY on reset, in the order SC sent
-  // them. A list rather than one ID because a piece can have more than one
-  // spawnable region -- a group's children are contiguous, so two spawnable
-  // regions cannot share a parent without enclosing the persistent nodes
-  // between them. Defaults to just the voice group, which is what it was.
-  //
-  // Filled from the /sc/reset message, so the server is the one place the
-  // topology is described; the config value is only what we start with.
+  // Every group reset() empties, in the order /sc/reset sent them; until then,
+  // the config's voice group. Never group 1: it holds the boot script's
+  // persistent synths (tests/sc/test_group_topology.scd).
   std::vector<int> m_clearGroupIDs{1500};
 
   // Every group name -> ID the boot script declared in ~groups (hwIn, source,
-  // fx, decode, master, hwOut, ...), from the /sc/groups message. Separate
-  // from m_clearGroupIDs on purpose: those are the groups reset() may EMPTY
-  // (the voice group only), while this is every group a cue might target by
-  // name -- fx and decode hold persistent nodes reset() must never touch.
+  // fx, decode, master, hwOut, ...), from the /sc/groups message: what a cue
+  // targets by name. Includes groups reset() must never empty (fx, decode).
   std::unordered_map<std::string, int> m_groupIDs;
 
 public:
@@ -270,7 +234,7 @@ public:
   /**
    * Node ID of the group dynamic voices are spawned into. Set before init()
    * / reset(); lib/sc.lua reads it back through sc:voiceGroup() and uses it as
-   * the default `group_id`, so the two cannot drift apart.
+   * the default `group_id`.
    */
   void setVoiceGroup(int groupID)
   {
@@ -279,11 +243,7 @@ public:
   }
 
   /**
-   * The groups to empty on reset, as the SC boot script declared them.
-   *
-   * Sent with /sc/reset rather than configured on this side: the boot script
-   * assigns the IDs, so mirroring them in config.json is a number that must
-   * match and therefore a number that will eventually not. The first entry is
+   * The groups to empty on reset, as /sc/reset lists them. The first entry is
    * also the default spawn target, which is what sc:voiceGroup() reports.
    */
   void setClearGroups(const std::vector<int> &groupIDs)
@@ -301,8 +261,7 @@ public:
 
   /**
    * Every named group the boot script declared in ~groups, as sent by the
-   * /sc/groups message. Replaces the whole map, same as setClearGroups --
-   * the server is the one place the topology is described.
+   * /sc/groups message. Replaces the whole map.
    */
   void setGroupIDs(const std::unordered_map<std::string, int> &groupIDs)
   {
@@ -332,14 +291,9 @@ public:
   void registerForNotifications(bool reg);
 
   /**
-   * Re-asks sclang for the envelope buffer map, at most every couple of
-   * seconds, and only while we do not have one.
-   *
-   * The map arrives either because the server boot pushes it (makeEnvBufPool)
-   * or because sclang answers /getBuffers. Restarting the APP while the server
-   * keeps running gets neither: there is no boot push, and a single startup
-   * request is lost if it races setup or is simply missed. Asking again until
-   * answered makes every startup order recover on its own.
+   * Re-asks sclang for the envelope buffer map (/getBuffers), at most every 2 s,
+   * while there is none. An app restarted under a running server gets no boot
+   * push, and a single startup request can be missed; this is how it recovers.
    */
   void requestBufferMapIfUnmapped();
 
@@ -353,7 +307,7 @@ public:
   void freeVoiceGroup();
 
   /**
-   * Get the next available Node ID using a simple incrementer.
+   * The next free node ID, round-robin through [m_minId, m_maxId].
    * `type` is recorded for the leak sweep's report (e.g. the synth name).
    * Returns -1 when every ID is in use (nothing is allocated).
    */
@@ -366,6 +320,7 @@ public:
    * Note this allocates from [m_minBufferId, m_maxBufferId] and requires the
    * caller to send /b_alloc, which is asynchronous. For control data that fits
    * the pre-allocated pool, prefer poolBufferFor() -- it has no alloc race.
+   * Returns -1 when every ID in the range is in use.
    */
   int allocBuffer(int ownerNodeID);
 
@@ -396,10 +351,8 @@ public:
 
   /**
    * Configure the chain-bus pool from the boot script's "/sc/chainBusPool"
-   * message. Unlike the envelope pool there is nothing to wait for: a bus is
-   * an integer, so these two numbers are the whole allocator.
-   * Drops existing claims when the numbers change, same as configurePool; the
-   * same numbers again change nothing.
+   * message. Drops existing claims when the numbers change, same as
+   * configurePool; the same numbers again change nothing.
    */
   void configureChainBusPool(int base, int channels);
 
@@ -427,8 +380,8 @@ public:
   ChainBusPoolState chainBusPool() const;
 
   /**
-   * Get (or create) a persistent ID associated with a unique name string.
-   * key: Name of the synth.
+   * Get (or create) a persistent ID associated with a unique name string
+   * (lib.sc's spawn_persistent key).
    * Returns: {id, isNew}. If isNew is true, the caller should spawn the synth.
    * {-1, false} when the key is unknown and not created, or the ID pool is full
    * (the key is not registered then).
@@ -441,26 +394,21 @@ public:
    */
   void clearPersistentID(const std::string &key);
 
-  /**
-   * Get a persistent value (or default if not found).
-   */
+  /** `defaultValue` when the key was never set. */
   float getPersistentValue(const std::string &key, float defaultValue = 0.0f);
 
-  /**
-   * Set a persistent value.
-   */
   void setPersistentValue(const std::string &key, float value);
 
   /**
    * Increment a persistent value within a range [min, max).
-   * Useful for cycling through buffer pools (round-robin).
    * Returns the current value and increments the stored state for the next call.
    * State wraps to minVal when it reaches maxVal.
    */
   float nextRingID(const std::string &key, float minVal, float maxVal);
 
   /**
-   * Call this when an /n_end message is received from scsynth.
+   * Releases everything `id` held: its ID, persistent key, buffers, pool slots
+   * and chain buses. Called for each /n_end, and by the leak sweep.
    */
   void onNodeEnd(int id);
 
@@ -481,14 +429,10 @@ public:
   void processInputBundle(const MapOSC &bundle);
 
   /**
-   * Strips scsynth's internal notification/reply messages from `bundle` after
-   * processInputBundle has consumed them, and reports whether anything is left.
-   *
-   * Registering for /notify means scsynth sends /n_go and /n_end for EVERY
-   * synth. Those are engine bookkeeping, not show input: forwarding them to
-   * the cue system drives a full Lua tick (including an AnalysisData copy) per
-   * message, and merges them into the state cache. Returns false when the
-   * bundle held nothing but SC internals, so the caller can skip Lua entirely.
+   * Strips scsynth's internal notification/reply messages (/n_go and /n_end for
+   * every synth, ...) from `bundle` after processInputBundle has consumed them;
+   * forwarded, each would cost a full Lua tick. Returns false when nothing is
+   * left, so the caller can skip Lua entirely.
    */
   bool stripSCInternalMessages(MapOSC &bundle) const;
 
@@ -545,8 +489,8 @@ public:
   void markStatusSentForTest();
 
   /**
-   * Generates a 64-bit NTP timestamp for OSC Bundles using MapOSC util.
-   * Use delaySeconds (e.g., 0.01 for 10ms) to ensure jitter-free scheduling.
+   * OSC timetag `delaySeconds` from now. A small delay (e.g. 0.01) lets scsynth
+   * schedule the bundle without jitter.
    */
   uint64_t getTimestamp(double delaySeconds = 0.0)
   {
@@ -559,12 +503,13 @@ public:
   uint64_t getImmediateTag();
 
   /**
-   * @brief Extracts, sorts, and serializes SuperCollider messages from a MapOSC bundle.
-   * Removes processed messages from the input bundle.
+   * @brief Moves every /sc/ message out of `bundle` into one OSC bundle, sorted by
+   * address (so the /sc/NNNNN/ prefix sets the order) and sent under its last path
+   * segment (/sc/00012/s_new -> /s_new). /sc/sc_timetag, if present, is the bundle's
+   * timetag; otherwise it is immediate.
    *
-   * @param bundle The input Lua bundle containing /sc/ prefixed messages
-   * @param buffer The output raw byte buffer to append to (cleared first)
-   * @return size_t Number of bytes written to buffer
+   * @param buffer Output bytes; cleared first.
+   * @return Bytes written; 0 when `bundle` held no /sc/ message.
    */
   size_t processSCMessages(MapOSC &bundle, std::vector<char> &buffer);
 
@@ -576,14 +521,14 @@ public:
   std::vector<char> createNotifyMessage(bool reg = true);
 
   /**
-   * @brief Creates a /g_freeAll message to clear a specific group.
-   * Useful for robust startup (clearing Group 1).
+   * @brief Creates a /g_freeAll message: frees every node in the group, sub-groups
+   * included, and keeps the group.
    */
   std::vector<char> createGroupFreeAllMessage(int groupID);
 
   /**
-   * @brief Clears all node tracking state (IDs, persistent nodes, buffers).
-   * Call this when SC server restarts to resync state.
+   * @brief Forgets every node the app tracks: IDs, persistent keys, buffers, pool
+   * slots and chain-bus claims (the chain pool's base and width stay). reset() calls it.
    */
   void clearAllNodes();
 };

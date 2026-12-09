@@ -7,9 +7,9 @@
 #include <vector>
 #include <unordered_map>
 
-// One window of the screen's output (docs/output-plan.md, S4): `name` is its title, `region` the
+// One window of the screen's output (docs/output-plan.md): `name` is its title, `region` the
 // part of the screen it shows as [x, y, w, h] in screen 0-1 (top-left origin, Y down), `paces`
-// whether its display paces the loop, `flip` how its copy of the screen is turned (S5).
+// whether its display paces the loop, `flip` how its copy of the screen is turned.
 struct ViewConfig {
     std::string name;
     std::array<float, 4> region{0, 0, 1, 1};

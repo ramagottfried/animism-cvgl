@@ -4,7 +4,7 @@
 #include <string>
 #include <unordered_map>
 
-class LuaWrapper; // Forward declaration
+class LuaWrapper;
 
 struct KeyAction
 {
@@ -16,14 +16,12 @@ struct KeyAction
 class KeyboardParser
 {
 public:
-  // Load mapping from Lua file
   void loadFromLua(LuaWrapper *lua, const std::string &path);
 
   // Process a key press and return action if mapped
   // glfwKey is the GLFW key code
   std::optional<KeyAction> processKey(int glfwKey, int mods) const;
 
-  // Check if any mappings are loaded
   bool hasMappings() const
   {
     return !m_keyMap.empty();

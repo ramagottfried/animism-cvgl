@@ -1,17 +1,15 @@
 #pragma once
 
-#include "gl/Renderer.hpp" // For DrawingStyle enum
-#include "opencv2/core.hpp" // For cv::Point2f
+#include "gl/Renderer.hpp"
+#include "opencv2/core.hpp"
 #include <string>
 #include <vector>
 #include <optional>
 
-// A simple C++ struct to hold a fully parsed command from Lua.
 struct DrawCommand {
     std::string command;
     std::string name;
 
-    // Use std::optional for parameters that may or may not exist.
     std::optional<DrawingStyle> style;
     std::optional<std::vector<float>> color;
     std::optional<bool> enabled;

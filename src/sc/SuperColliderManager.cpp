@@ -30,8 +30,6 @@ int oscAsInt(const OSCAtom &a)
 
 SuperColliderManager::SuperColliderManager()
 {
-  // Allocate map for ids [m_minId, m_maxId] -> size is (max - min) + 1
-  // Shifting to m_minId to avoid collision with static IDs (2000-3xxx)
   idAllocationMap.resize((m_maxId - m_minId) + 1, false);
   m_idType.resize(idAllocationMap.size());
   m_idAllocTime.resize(idAllocationMap.size());
@@ -41,9 +39,6 @@ SuperColliderManager::SuperColliderManager()
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count());
 
-  // Allocate map for buffers [512, 1023] -> size is 512
-  // We use this range to avoid conflicts with default SC buffers (1024 total)
-  // while checking if we can use the upper half.
   bufferAllocationMap.resize((m_maxBufferId - m_minBufferId) + 1, false);
   currentBufferId = m_minBufferId;
 
@@ -97,7 +92,6 @@ void SuperColliderManager::registerForNotifications(bool reg)
 
 void SuperColliderManager::reset()
 {
-  // Cleanup local state first
   clearAllNodes();
 
   if (!m_udp || m_sc_port <= 0)
@@ -109,15 +103,8 @@ void SuperColliderManager::reset()
   // /g_freeAll: frees every node in the group, sub-groups included, and keeps
   // the group itself (tests/sc/test_group_clear.scd). Everything under a
   // clearable group is the app's own -- its voices and its chains' groups --
-  // so all of it goes. /g_deepFree, used before, freed synths but left each
-  // chain's group standing empty, one per chain alive at every clear. A boot
-  // script must not nest its own groups under a clearable group: this clear
-  // would delete them (docs/sc-routing-plan.md, "decided against").
-  //
-  // Clearing the spawnable groups and not group 1 is the whole point. Group 1
-  // also holds the boot script's persistent synths, so the old "/g_freeAll 1"
-  // deleted the fx chain on every app launch and left the server running but
-  // silent. See tests/sc/test_group_topology.scd.
+  // so all of it goes. A boot script must not nest its own groups under a
+  // clearable group: this clear would delete them.
   //
   // Note MapOSC is an unordered_map, so messages within one bundle have no
   // guaranteed order. Nothing here depends on it; anything that does has to be
@@ -274,9 +261,6 @@ void SuperColliderManager::clearPersistentID(const std::string &key)
   {
     int id = it->second;
     persistentNodes.erase(it);
-
-    // std::cout << "[SuperColliderManager] Cleared persistent ID for " << key << " (" << id << ")"
-    // << std::endl;
   }
 }
 
@@ -323,16 +307,14 @@ void SuperColliderManager::onNodeEnd(int id)
   // forever.
   releasePoolSlotsLocked(id);
 
-  // Same reasoning, and the same unconditional placement: a chain's buses are
-  // owned by the chain's GROUP, and a group freed by a stage's doneAction 14
-  // gets its own /n_end like any other node. Nothing here is group-aware --
-  // it does not need to be, because the group is just another node ID.
+  // Also unconditional: a chain's buses are owned by the chain's GROUP, which
+  // gets its own /n_end like any other node.
   releaseChainBusesLocked(id);
 
   if (id < m_minId || id > m_maxId)
     return;
 
-  // 1. Check if this was a persistent node (reverse lookup)
+  // Drop its persistent key, if it has one (reverse lookup)
   for (auto it = persistentNodes.begin(); it != persistentNodes.end();)
   {
     if (it->second == id)
@@ -346,11 +328,10 @@ void SuperColliderManager::onNodeEnd(int id)
     }
   }
 
-  // 3. Mark as free in allocation map
   idAllocationMap[id - m_minId] = false;
   m_idType[id - m_minId].clear();
 
-  // 4. Free any owned resources (Buffers)
+  // Free its owned buffers
   auto resIt = nodeResources.find(id);
   if (resIt != nodeResources.end())
   {
@@ -359,7 +340,6 @@ void SuperColliderManager::onNodeEnd(int id)
       if (bufId >= m_minBufferId && bufId <= m_maxBufferId)
       {
         bufferAllocationMap[bufId - m_minBufferId] = false;
-        // std::cout << "Auto-freed linked buffer: " << bufId << " for node " << id << std::endl;
       }
     }
     nodeResources.erase(resIt);
@@ -676,10 +656,9 @@ std::pair<int, bool> SuperColliderManager::poolChainBusFor(int nodeID, const std
     return {m_chainBusBase + existing->second.start, false};
   }
 
-  // The normal state between app launch and server boot, and it self-corrects
-  // the same way the envelope pool does: the boot script sends the two
-  // numbers with /sc/reset, and re-sends them in its /getBuffers responder, so
-  // an app that started SECOND gets them on the next request rather than never.
+  // The normal state between app launch and server boot. The boot script sends
+  // the two numbers with /sc/reset and again in answer to /getBuffers, so an
+  // app that started second gets them on its next request.
   if (m_chainBusBase < 0 || m_chainBusUsed.empty())
   {
     if (!m_warnedChainPoolUnconfigured)
@@ -841,8 +820,7 @@ std::pair<int, bool> SuperColliderManager::poolBufferFor(int nodeID, const std::
   m_currentPoolSlot = scanned;
 
   // A short map means some of the /envBufMap burst was lost. The pool still
-  // works, just smaller -- but silently smaller is how a capacity limit turns
-  // into a mystery later, so say it once.
+  // works, just smaller; say so once.
   if (!m_warnedPoolPartial && static_cast<int>(envBufIdMap.size()) < m_poolSize)
   {
     m_warnedPoolPartial = true;
@@ -921,16 +899,10 @@ void SuperColliderManager::processInputBundle(const MapOSC &bundle)
   }
 }
 
-  // Handle SC server reset notification
 void SuperColliderManager::onServerReset(const OSCAtomVector &args)
 {
   // The boot script sends its sclang port, then every group the app may
-  // empty. Taking the list from here rather than from config.json is the
-  // point: the boot script ASSIGNS those IDs, so a number mirrored on this
-  // side is a number that must match and will therefore eventually not.
-  // config.json's osc.voice_group survives only as what we start with, and
-  // gets corrected the moment the server says otherwise -- the same shape as
-  // /getBuffers re-sending when the app started second.
+  // empty. config.json's osc.voice_group is only the value until this arrives.
   std::vector<int> groups;
   for (size_t i = 1; i < args.size(); ++i)
   {
@@ -953,9 +925,7 @@ void SuperColliderManager::onServerReset(const OSCAtomVector &args)
                              .count());
 }
 
-  // Every named group from the boot script's ~groups, as (name, id) pairs --
-  // separate from /sc/reset's clearable-groups list because most of these
-  // (fx, decode, master) hold persistent nodes reset() must never empty.
+  // Every named group from the boot script's ~groups, as (name, id) pairs.
   // lib/sc.lua resolves spawn/order's `group` param through this map via
   // sc:groupID(name).
 void SuperColliderManager::onGroupList(const OSCAtomVector &args)
@@ -974,11 +944,8 @@ void SuperColliderManager::onGroupList(const OSCAtomVector &args)
   }
 }
 
-  // The three numbers the chain-bus allocator is: base, width, count. Derived
-  // by the boot script (above everything ~sends claimed) rather than mirrored
-  // in config.json, for the same reason /sc/reset carries the group list --
-  // a number restated on this side is a number that must match and eventually
-  // will not.
+  // /sc/chainBusPool base channels: the pool the boot script packed above every
+  // bus ~sends and ~nodes claimed.
 void SuperColliderManager::onChainBusPool(const OSCAtomVector &args)
 {
   if (args.size() == 2 && args[0].typetag() == 'i' && args[1].typetag() == 'i')
@@ -1058,7 +1025,7 @@ void SuperColliderManager::onStatusReply(const OSCAtomVector &args)
   // Leak sweep reply: /g_queryTree.reply flag, then depth-first entries of
   // (nodeID, numChildren); numChildren == -1 is a synth followed by its defName.
   // NOTE: scsynth sends the reply as ONE UDP packet, and macOS loopback refuses datagrams over
-  // 9216 B (measured, EMSGSIZE). A synth entry is at most 43 B (3 type tags + nodeID + -1 + a
+  // 9216 B (EMSGSIZE). A synth entry is at most 43 B (3 type tags + nodeID + -1 + a
   // defName of <= 31 chars padded to 32; kSCNameLen is 8 int32s, SC_Types.h), so 200 nodes is
   // ~8.6 KB and always fits. scsynth also builds the reply on the AUDIO thread into a 64 KB
   // buffer and throws on overflow (SC_MiscCmds.cpp), whereas /status's counts are read on the
@@ -1070,8 +1037,7 @@ void SuperColliderManager::onQueryTreeReply(const OSCAtomVector &args)
   // Every group states its child count, so the reply proves its own
   // completeness: entries seen must equal 1 (the root) plus the sum of those
   // counts, with nothing left over. A short or malformed tree would be missing
-  // LIVE nodes, and reclaiming those is the very bug this sweep replaced -- so
-  // anything that does not add up reclaims nothing.
+  // LIVE nodes, so anything that does not add up reclaims nothing.
   std::unordered_set<int> live;
   size_t i = 1;
   long entries = 0, expected = 1;
@@ -1155,16 +1121,10 @@ void SuperColliderManager::onQueryTreeReply(const OSCAtomVector &args)
   }
 }
 
-  // Reported, never repaired. The app used to answer a failed clear by creating
-  // the group itself, at a hardcoded position -- `/g_new 1500 0 1` -- which was
-  // the ONLY place C++ asserted anything about the node tree, and it asserted
-  // something the boot script now decides (~groups). Owning the ID is right;
-  // owning the placement was not, and a repair that puts the group somewhere
-  // the config did not ask for is worse than the failure it hides.
-  //
-  // So a missing group means every spawn fails, loudly, which is what wants
-  // looking at: it is a hand-run m.freeAll or a server that came up without a
-  // boot script, and re-running ~bootServer.() is the fix.
+  // Reported, never repaired: the boot script decides where groups sit
+  // (~groups), so the app must not create one. A missing group is a hand-run
+  // m.freeAll or a server that came up without a boot script, and re-running
+  // ~bootServer.() is the fix.
 void SuperColliderManager::onServerFail(const OSCAtomVector &args)
 {
   std::string cmd =
@@ -1190,8 +1150,6 @@ void SuperColliderManager::onSampleMap(const OSCAtomVector &args)
     if (pos == bufferIndexMap.end() || *pos != bufId)
       bufferIndexMap.insert(pos, bufId);
 
-    // std::cout << "[SuperColliderManager] Registered buffer name '" << bufName << "' with ID "
-    // << bufId << std::endl;
   }
 }
 
@@ -1232,8 +1190,6 @@ void SuperColliderManager::onEnvBufMap(const OSCAtomVector &args)
       m_droppedBufferArgs = 0;
     }
 
-    // std::cout << "[SuperColliderManager] Registered env buffer slot " << index << " -> bufnum "
-    // << bufId << std::endl;
   }
 }
 
@@ -1245,8 +1201,7 @@ size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char>
   std::vector<std::pair<std::string, OSCAtomVector>> scMessages;
   uint64_t scTimetag = OSC_TIME_IMMEDIATE;
 
-  // We must iterate a copy of keys or manage erasure carefully.
-  // Iterating and generating a list of keys to remove is safer.
+  // Collected here and erased after the loop: erasing while iterating the map is unsafe.
   std::vector<std::string> keysToRemove;
 
   for (const auto &pair : bundle.getMap())
@@ -1258,9 +1213,7 @@ size_t SuperColliderManager::processSCMessages(MapOSC &bundle, std::vector<char>
       {
         if (pair.second.size() > 0)
         {
-          // Check type.
-          // Ideally getInt64 or similar. MapOSC stores timetags as uint64 but Lua passes numbers
-          // (double). If passed as number from Lua:
+          // MapOSC stores timetags as uint64, but Lua passes numbers (double).
           if (pair.second[0].typetag() == 'd')
             scTimetag = (uint64_t)pair.second[0].get<double>();
           else if (pair.second[0].typetag() == 'h')
@@ -1368,7 +1321,6 @@ void SuperColliderManager::clearAllNodes()
 {
   std::lock_guard<std::mutex> lock(managerMutex);
 
-  // Reset all tracking state
   persistentNodes.clear();
   nodeResources.clear();
 

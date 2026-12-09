@@ -9,16 +9,8 @@
 #include <glm/glm.hpp>
 #include <iostream>
 
-/**
- * @file StandardShaderSpecs.hpp
- * @brief Contains concrete implementations of ShaderSpec.
- *
- * Each class here is a self-contained blueprint for a single shader program,
- * defining its name, its uniform names, its source files, and the structure
- * of the uniform data it requires.
- */
+/** Concrete ShaderSpecs: one per shader program. */
 
-// A namespace for uniforms that are common to all shader programs
 struct common_uniform
 {
   inline static constexpr const char *TransformMatrix = "transform_matrix";
@@ -28,7 +20,6 @@ struct common_uniform
 class SolidShaderSpec : public ShaderSpec
 {
 public:
-  // Defines all the canonical names associated with this shader.
   struct tag
   {
     inline static constexpr const char *Name = "solid";
@@ -38,7 +29,6 @@ public:
     };
   };
 
-  // Defines the data contract for this specific shader.
   struct Attributes : public ShaderSpec::Attributes
   {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -81,7 +71,6 @@ public:
 class ScreenShaderSpec : public ShaderSpec
 {
 public:
-  // Defines all the canonical names associated with this shader.
   struct tag
   {
     inline static constexpr const char *Name = "screen";
@@ -100,7 +89,6 @@ public:
     };
   };
 
-  // Defines the data contract for this specific shader.
   struct Attributes : public ShaderSpec::Attributes
   {
     float contrast = 1.f;
@@ -215,7 +203,6 @@ public:
     };
   };
 
-  // This shader needs its own attributes to handle line width.
   struct Attributes : public ShaderSpec::Attributes
   {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -255,9 +242,6 @@ public:
   {
     if (auto *attrs = static_cast<Attributes *>(attributes))
     {
-      // --- DEBUGGING: Print the values being sent to the line shader ---
-      // std::cout << "LineExtrude: width=" << attrs->width << " color=(" << attrs->color.r << ","
-      // << attrs->color.g << "," << attrs->color.b << ")" << std::endl;
 
       shader->setVec4(tag::uniform::Color, attrs->color);
 

@@ -3,20 +3,13 @@
 #include "gl/Mesh.hpp"
 #include <vector>
 
-// Forward declaration for the triangulator
 namespace mapbox { namespace util { template <typename N> struct Earcut; } }
 
-/**
- * @class FillMesh
- * @brief A concrete mesh object for standard, triangulated geometry.
- *
- * This class manages a list of vertices and indices and can triangulate
- * polygon data. It inherits the OpenGL handle management from Mesh.
- */
+/** Triangulated geometry: vertices and indices, with polygon triangulation. */
 class FillMesh : public Mesh
 {
 public:
-    // The vertex structure is now an implementation detail of this class.
+    // The vertex structure is an implementation detail of this class.
     struct Vertex {
         glm::vec3 position;
         glm::vec2 texcoord;
@@ -43,7 +36,6 @@ public:
     void update(const std::vector<cv::Mat>& all_contours, const std::vector<int>& contour_idx, float half_w, float half_h, float resize_factor, bool closed) override;
     void updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2f& tex_coords);
 
-    // Helpers
     void addCircle(const glm::vec2& center, float rx, float ry, int segments = 32);
     void addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float half_w, float half_h, float width);
 protected:

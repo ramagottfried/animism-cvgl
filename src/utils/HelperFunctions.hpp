@@ -135,12 +135,6 @@ inline double ftom( double v, double a4 = 440. )
     return 69.0 + (12.0 * log2( v / a4 ));
 }
 
-/*
-inline Eigen::ArrayXd ftom( const Eigen::ArrayXd & v, double a4 = 440. )
-{
-    return 69 + (12 * log2( v / a4 ));
-}*/
-
 
 inline double erb( double center_hz, double ratio)
 {

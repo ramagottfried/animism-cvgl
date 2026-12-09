@@ -1,6 +1,5 @@
 #pragma once
 
-// Include standard headers
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -17,7 +16,6 @@
 #define GLM_ENABLE_EXPERIMENTAL 1
 #include <glm/gtx/transform.hpp> // after <glm/glm.hpp>
 
-// #include "opencv2/core/utility.hpp"
 
 class Shader
 {
@@ -44,10 +42,8 @@ public:
   Shader(const Shader &) = delete;
   Shader &operator=(const Shader &) = delete;
 
-  // Move constructor
   Shader(Shader &&other) noexcept;
 
-  // Move assignment operator
   Shader &operator=(Shader &&other) noexcept;
 
   ~Shader()
@@ -127,9 +123,6 @@ public:
 
   void setVec4(const std::string &name, const glm::vec4 &value) const
   {
-    // --- DEBUGGING: Print address and uniform being set ---
-    // std::cout << "Setting uniform on Shader Obj: " << this->getProgram() << "\tName: " << name <<
-    // std::endl;
     auto it = uniforms.find(name);
     if (it != uniforms.end())
       glUniform4fv(it->second, 1, &value[0]);
@@ -179,12 +172,11 @@ public:
 
   inline GLuint getUniformLocation(const std::string &name) const
   {
-    auto it = uniforms.find(name); // This map should be mutable if we want to cache on find
+    auto it = uniforms.find(name);
     if (it != uniforms.end())
     {
       return it->second;
     }
-    // Return an invalid location if not found
     return -1;
   }
 

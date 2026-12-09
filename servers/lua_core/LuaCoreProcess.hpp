@@ -1,4 +1,3 @@
-// in servers/lua_core/LuaCoreProcess.hpp
 
 #pragma once
 
@@ -28,12 +27,11 @@
 #include "io/UDPServer.hpp"
 #include "gl/Views.hpp"
 
-// Forward-declare some classes to keep the header clean
 class CameraBase;
 
 class LuaCoreProcess
 {
-  // Declared first: destroyed last, as the base classes used to be.
+  // Declared first: destroyed last.
   UDPServer m_udp;
   CVPipeline m_cv;
 
@@ -200,8 +198,6 @@ private:
 
   std::atomic<int> m_use_camera_id{0};
 
-  // NOTE: All m_draw_*, m_*_rgba, and m_*_line_thickness variables are removed.
-  // The renderer now manages this state internally.
   bool m_draw_frame = true;
   bool m_draw_black = false;
   glm::ivec2 m_screen_size{1280, 720}; // the screen's pixels, decided at boot
@@ -215,5 +211,5 @@ private:
   float m_vignette_fadeSize = 0.5f;
 
   // --- ImGui State ---
-  GUI m_gui; // The new GUI manager
+  GUI m_gui;
 };

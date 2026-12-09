@@ -1,6 +1,5 @@
 #pragma once
 
-// Include standard headers
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -23,7 +22,6 @@
 #define GLM_ENABLE_EXPERIMENTAL 1
 #include <glm/gtx/transform.hpp> // after <glm/glm.hpp>
 
-// #include "opencv2/core/utility.hpp"
 
 // What the shader specs need to know about the screen they draw into.
 struct RenderContext
@@ -51,22 +49,7 @@ public:
   bool setupWindow(int width, int height, std::string name = "cvgl", bool visible = true);
 
   void set_time_uniform(float t);
-  /*
-  int loadShaderFiles(const char * vertex_file_path, const char * fragment_file_path);
-  int loadShaderFiles(const std::string& vertex_file_path, const std::string& fragment_file_path);
 
-  int loadShaders(const GLchar* vertex_src, const GLchar* fragment_src);
-
-  inline GLuint getShader(){ return m_shaderProgram; }
-
-  inline GLuint getShaderAttrLocation(const char *name)
-  {
-      return glGetUniformLocation(m_shaderProgram, name );
-  }
-
-  */
-  //  void genTexture();
-  // void setMatTexture(cv::Mat mat);
 
   inline bool isActive()
   {
@@ -129,9 +112,6 @@ public:
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
     glEnable(GL_BLEND);
-    // --- FIX: Use standard alpha blending to match the rest of the app ---
-    // This was previously set to (GL_ONE, GL_ONE_MINUS_SRC_ALPHA), which is for pre-multiplied
-    // alpha.
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
 

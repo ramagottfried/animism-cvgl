@@ -49,7 +49,6 @@ Shader &Shader::operator=(Shader &&other) noexcept
       glDeleteProgram(m_shaderProgram);
     }
 
-    // Pilfer the resources from the other object
     m_shaderProgram = other.m_shaderProgram;
     m_log = std::move(other.m_log);
     freeShader = other.freeShader;
@@ -72,7 +71,6 @@ int Shader::loadShaderFiles(const std::string &vertex_file_path,
   if (vertex_src.empty() || fragment_src.empty())
     return 0; // getFileString will have already printed an error
 
-  // Only read geometry file if the path is not empty
   string geometry_src;
   if (!geometry_file_path.empty())
   {
@@ -80,7 +78,7 @@ int Shader::loadShaderFiles(const std::string &vertex_file_path,
     // It's okay if geometry_src is empty here, it means the file didn't exist, which is valid.
   }
 
-  // Pass nullptr if the geometry source is empty. This is key.
+  // Pass nullptr if the geometry source is empty.
   loadShaders(vertex_src.c_str(), fragment_src.c_str(),
               geometry_src.empty() ? nullptr : geometry_src.c_str());
   if (m_shaderProgram == 0)
@@ -206,7 +204,6 @@ int Shader::loadShaders(const char *vertex_src, const char *fragment_src,
     }
   }
 
-  // Link the shaders into a shader program
   m_shaderProgram = glCreateProgram();
   glAttachShader(m_shaderProgram, vertexShader);
   glAttachShader(m_shaderProgram, fragmentShader);
@@ -216,7 +213,6 @@ int Shader::loadShaders(const char *vertex_src, const char *fragment_src,
   }
   glLinkProgram(m_shaderProgram);
 
-  // Check for linking errors
   GLint success = 0;
   glGetProgramiv(m_shaderProgram, GL_LINK_STATUS, &success);
   if (!success)
@@ -226,7 +222,6 @@ int Shader::loadShaders(const char *vertex_src, const char *fragment_src,
     std::vector<GLchar> log(std::max<GLint>(length, 1), '\0');
     glGetProgramInfoLog(m_shaderProgram, GLsizei(log.size()), nullptr, log.data());
     m_log = tagLines("link", log.data());
-    // It's good practice to clean up even on failure
     glDeleteShader(vertexShader);
     glDeleteShader(fragmentShader);
     if (geometryShader != 0)
@@ -237,7 +232,6 @@ int Shader::loadShaders(const char *vertex_src, const char *fragment_src,
     return 0;
   }
 
-  // Once linked, the individual shader objects are no longer needed
   glDeleteShader(vertexShader);
   glDeleteShader(fragmentShader);
   if (geometryShader != 0)

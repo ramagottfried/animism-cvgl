@@ -530,9 +530,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         }
     }
     
-    // Handle the last row and column boundaries if we want true solid borders
-    // (A slight shortcut above misses the very last pixel but is usually fine for contours)
-
     out_mask.copyTo(m_threshold_output);
     
     double t_render = (double)cv::getTickCount();

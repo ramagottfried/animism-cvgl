@@ -228,7 +228,6 @@ std::optional<MidiParser::Result> MidiParser::parse(const std::vector<unsigned c
   unsigned char data1 = bytes[1];
   unsigned char data2 = bytes[2];
 
-  // Store raw bytes
   std::vector<int> rawBytes;
   for (auto b : bytes)
     rawBytes.push_back(static_cast<int>(b));

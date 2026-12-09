@@ -4,7 +4,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
-#include <utility> // For std::swap
+#include <utility>
 #include <vector>
 
 #define WITH_EIGEN
@@ -17,8 +17,7 @@
 #define OSC_TIMETAG_TYPETAG 't'
 #define OSC_TIME_IMMEDIATE 1ULL
 
-// --- Helper struct to detect std::vector ---
-// This goes at the top of your file, after the includes.
+// Detects std::vector.
 template <typename T> struct is_std_vector : std::false_type
 {
 };
@@ -27,7 +26,7 @@ template <typename... Args> struct is_std_vector<std::vector<Args...>> : std::tr
 {
 };
 
-// New helper to detect any Eigen array/matrix type
+// Detects any Eigen array/matrix type.
 template <typename T> struct is_eigen_type
 {
   static constexpr bool value =
@@ -40,7 +39,6 @@ class MapOSC;
 class OSCAtom
 {
 public:
-  // Make single-argument constructors explicit to prevent implicit conversions.
   explicit OSCAtom(float val) : type('f')
   {
     m_val.f_val = val;
@@ -69,7 +67,6 @@ public:
   {
     m_val.b_val = val;
   }
-  // Use pass-by-value and std::move for sink arguments
   explicit OSCAtom(std::string val) : type('s'), str_val(std::move(val))
   {
   }
@@ -83,7 +80,6 @@ public:
   OSCAtom(const OSCAtom &other);
   ~OSCAtom() = default;
 
-  // Add [[nodiscard]] to functions whose return value should not be ignored.
   [[nodiscard]] MapOSC newMap() const;
 
   template <typename T> [[nodiscard]] T get() const;
@@ -127,12 +123,10 @@ class OSCAtomVector
 public:
   OSCAtomVector() = default;
 
-  // This constructor is now correctly marked explicit
   explicit OSCAtomVector(std::vector<std::unique_ptr<OSCAtom>> vec);
 
   OSCAtomVector(const OSCAtomVector &other);
 
-  // This constructor now correctly takes a const reference
   explicit OSCAtomVector(const std::vector<OSCAtom> &vec)
   {
     obj_vec.reserve(vec.size());
@@ -151,10 +145,7 @@ public:
     obj_vec.clear();
   }
 
-  // --- CORRECTED appendValue Overload Set ---
-
-  // 1. The generic "catch-all" template, now with an expanded SFINAE guard.
-  // This overload is now ONLY enabled if T is NOT a std::vector AND NOT an Eigen type.
+  // 1. Generic: enabled only if T is neither a std::vector nor an Eigen type.
   template <typename T, typename = std::enable_if_t<!is_std_vector<std::decay_t<T>>::value &&
                                                     !is_eigen_type<T>::value>>
   void appendValue(T &&val)
@@ -162,28 +153,28 @@ public:
     obj_vec.emplace_back(std::make_unique<OSCAtom>(std::forward<T>(val)));
   }
 
-  // 2. The specific overload for std::vector.
+  // 2. std::vector: appends each item.
   template <typename Derived> void appendValue(const std::vector<Derived> &val)
   {
     for (const auto &item : val)
     {
-      appendValue(item); // Recursively calls the appropriate appendValue for each item
+      appendValue(item);
     }
   }
 
-  // This specific overload for size_t is still useful.
+  // size_t is stored as int32.
   void appendValue(size_t val)
   {
     obj_vec.emplace_back(std::make_unique<OSCAtom>(static_cast<int32_t>(val)));
   }
 
 #ifdef WITH_EIGEN
-  // 3. The specific overload for Eigen types. This will now be chosen correctly.
+  // 3. Eigen: appends each scalar.
   template <typename Derived> void appendValue(const Eigen::ArrayBase<Derived> &val)
   {
     for (Eigen::Index i = 0; i < val.size(); ++i)
     {
-      appendValue(val(i)); // Recursively calls the generic appendValue for each scalar
+      appendValue(val(i));
     }
   }
 #endif
@@ -371,8 +362,6 @@ public:
    */
   void merge(const MapOSC &other)
   {
-    // This directly copies the address/argument pairs from the other map.
-    // It relies on OSCAtomVector being copyable, which it is.
     for (const auto &[address, atom_vector] : other.address_lookup)
     {
       address_lookup[address] = atom_vector;
@@ -405,10 +394,9 @@ private:
 void inputMessage(long len, char *ptr);
 
   std::unordered_map<std::string, OSCAtomVector> address_lookup;
-  uint64_t m_timetag = 1; // Default to Immediate (1)
+  uint64_t m_timetag = 1; // 1 = immediate
 };
 
-// --- Unified Template Implementation ---
 template <typename T> T OSCAtom::get() const
 {
   if constexpr (std::is_same_v<T, std::string>)

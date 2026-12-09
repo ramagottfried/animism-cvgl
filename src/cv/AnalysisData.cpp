@@ -7,10 +7,6 @@ MapOSC AnalysisData::getOSC() const
 {
     MapOSC osc;
 
-    // osc.addMessage("/id_idx", id_idx);
-    // osc.addMessage("/start_time", start_time);
-
-    // aspect
     osc.addMessage("/ids", id);
     osc.addMessage("/center/x", center_x);
     osc.addMessage("/center/y", center_y);
@@ -28,11 +24,9 @@ MapOSC AnalysisData::getOSC() const
     osc.addMessage("/isconvex", convex);
     osc.addMessage("/parent", parent);
 
-// dim_xy
     osc.addMessage("/defect/count", defect_count);
     osc.addMessage("/defect/dist_sum", defect_dist_sum);
     osc.addMessage("/hull/count", hull_count);
-// contour count
     osc.addMessage("/count", ncontours);
 
 
@@ -72,7 +66,6 @@ MapOSC AnalysisData::getOSC() const
         
         std::vector<double> means(ncontours);
         std::vector<double> vars(ncontours);
-        // std::vector<double> mins(ncontours);
         std::vector<double> maxs(ncontours);
         std::vector<double> stds(ncontours);
         

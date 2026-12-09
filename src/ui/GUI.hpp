@@ -14,10 +14,9 @@
 #include "ui/PlotStore.hpp"
 
 #include "utils/AppConfig.hpp"
-#include <imgui.h> // Required for ImVec2
+#include <imgui.h>
 #include <glm/glm.hpp>
 
-// Forward declarations
 struct GLFWwindow;
 struct Parameter;
 struct ImPlotContext;
@@ -71,7 +70,6 @@ public:
     void setRecordedSeconds(std::optional<double> seconds) { m_recorded_seconds = seconds; }
 
     // Configuration Setter
-    // Uses the shared AppConfig struct to avoid duplication
     void setConfig(const AppConfig& config);
 
     // OSC Log
@@ -107,7 +105,6 @@ public:
 
     // Public State (Flags)
 
-    // Public State (Flags)
     bool m_show_inspector = true; 
     bool m_show_labels = false;   
     bool m_show_analysis = false; // the Analysis window: Plots, Raw OSC, OSC log, CV Analysis

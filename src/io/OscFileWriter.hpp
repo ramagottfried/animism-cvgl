@@ -19,7 +19,7 @@ public:
     void openFile(std::string& fn)
     {
         filename = fn;
-        file = std::fstream(filename, std::ios::in | std::ios::out | std::ios::binary ); // | std::ios::trunc // truc deletes the file if it exists
+        file = std::fstream(filename, std::ios::in | std::ios::out | std::ios::binary );
 
         if (file.is_open() )
         {

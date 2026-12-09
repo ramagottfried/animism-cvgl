@@ -21,7 +21,6 @@ public:
   MidiManager();
   ~MidiManager();
 
-  // Prevent copying
   MidiManager(const MidiManager &) = delete;
   MidiManager &operator=(const MidiManager &) = delete;
 
@@ -40,7 +39,6 @@ public:
   // in order.
   std::vector<PortResult> openPorts(const std::vector<std::string> &deviceNames);
 
-  // Close all open ports
   void closePorts();
 
   // Get all new messages from all open ports
@@ -64,11 +62,11 @@ private:
 
   static void midiCallback(double deltatime, std::vector<unsigned char> *message, void *userData);
 
-  // We now hold multiple RtMidiIn instances, one per open port
+  // One RtMidiIn per open port.
   std::vector<std::unique_ptr<RtMidiIn>> m_inputs;
   std::vector<std::unique_ptr<PortContext>> m_contexts;
 
-  // Internal queue and mutex
+  // Queue of messages received since the last getMessages(); m_mutex guards it.
   std::deque<MidiMessage> m_messageQueue;
   std::mutex m_mutex;
 

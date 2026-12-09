@@ -19,7 +19,7 @@ struct Drawable {
     std::string name;
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Texture> texture;
-    std::unique_ptr<ShaderSpec::Attributes> attributes; // The new data contract
+    std::unique_ptr<ShaderSpec::Attributes> attributes;
     bool enabled = false;
     GLenum draw_mode = GL_TRIANGLES;
     bool is_static = false; // not rebuilt from analysis: kept until its owner replaces it

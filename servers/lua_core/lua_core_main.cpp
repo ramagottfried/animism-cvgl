@@ -1,4 +1,3 @@
-// in servers/lua_core/lua_core_main.cpp
 
 #include "app/BuildStamp.hpp"
 #include "app/CueAppSetup.hpp"

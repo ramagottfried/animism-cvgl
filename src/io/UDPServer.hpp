@@ -12,7 +12,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-// #include "OdotBundle.hpp"
 #include "io/MapOSC.hpp"
 
 #include <arpa/inet.h>
@@ -88,6 +87,5 @@ private:
   std::thread m_listenLoop;
 
   std::mutex m_mutex;
-  // OdotBundle m_state_bundle;
 
 };

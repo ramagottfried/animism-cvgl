@@ -2,14 +2,14 @@
 #include <glad/glad.h> // before GLFW, which would pull in the system GL header
 #include "ui/GUI.hpp"
 #include <iostream>
-#include <algorithm> // for sort
-#include "cv/CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
+#include <algorithm>
+#include "cv/CVPipeline.hpp"
 #include <iostream>
-#include <algorithm> // for sort
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <chrono>
-#include "cv/CVPipeline.hpp" // For CVPipeline and IControllable (ParamType)
+#include "cv/CVPipeline.hpp"
 #include <GLFW/glfw3.h> // Include GLFW before ImGui impl
 
 #include "imgui.h"
@@ -19,10 +19,6 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "misc/cpp/imgui_stdlib.h"
 
-// We need to include GLFW to access GLFWwindow definition if needed, 
-// but often just the forward declaration in header + pointer here is enough 
-// if we only pass it to ImGui functions.
-// However, ImGui_ImplGlfw_InitForOpenGL takes GLFWwindow*.
 
 GUI::GUI()
 {
@@ -47,7 +43,7 @@ void hideAnalysisOnClose(GLFWwindow* window)
 void setupStyle()
 {
     ImGui::StyleColorsDark();
-    ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 0.75f; // Transparent background
+    ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = 0.75f;
     ImGui::GetStyle().Colors[ImGuiCol_TitleBg].w = 0.85f;
 }
 
@@ -105,12 +101,10 @@ void GUI::init(GLFWwindow* operatorWindow,
     m_op_ctx.imgui = ImGui::CreateContext();
     m_op_ctx.plot = ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;         // Enable Docking
-    // io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;    // Enable Multi-Viewport
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     setupStyle();
 
-    // Setup Platform/Renderer backends
     ImGui_ImplGlfw_InitForOpenGL(operatorWindow, true);
     ImGui_ImplOpenGL3_Init("#version 410");
 
@@ -326,7 +320,6 @@ void GUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
         if (!p.get) continue;
 
         // Use address as unique ID label
-        // User requested using OSC names for display labels
         std::string label = p.address + "##" + p.address;
 
         const bool unavailable = p.available && !p.available();
@@ -352,11 +345,9 @@ void GUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
                     }
                 }
                 
-                // Construct format string: "Value [Name]"
                 char fmtBuf[64];
                 snprintf(fmtBuf, sizeof(fmtBuf), "%%d [%s]", camName.c_str());
 
-                // 1. Draw Slider with custom format
                 if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val, fmtBuf)) {
                      OSCAtomVector args;
                      args.appendValue(val);
@@ -364,7 +355,6 @@ void GUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
                 }
             } 
             else {
-                // Standard Int Slider
                 if (ImGui::SliderInt(label.c_str(), &val, (int)p.min_val, (int)p.max_val)) {
                      OSCAtomVector args;
                      args.appendValue(val);
@@ -413,8 +403,6 @@ void GUI::drawParameterWidgets(const std::vector<const Parameter*>& params)
             }
 
             // Use EnterReturnsTrue to confirm value
-            // We attach a "##" label to InputText so it doesn't show the label twice (param label
-            // is usually enough?) Actually SliderXXX shows label. InputText needs label.
             if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue))
             {
               OSCAtomVector args;
@@ -574,7 +562,7 @@ std::vector<int> GUI::extractObjectIds(MapOSC& bundle)
         const OSCAtomVector& idVal = bundle.getMessage("/ids");
         for(size_t i=0; i<idVal.size(); ++i) {
             if (idVal.typetag(i) == 'i') current_ids.push_back(idVal[i].getInt());
-            else if (idVal.typetag(i) == 'f') current_ids.push_back((int)idVal[i].getFloat()); // Just in case
+            else if (idVal.typetag(i) == 'f') current_ids.push_back((int)idVal[i].getFloat());
         }
     }
     return current_ids;
@@ -602,10 +590,7 @@ void GUI::drawObjectLabels(MapOSC& bundle, const std::vector<int>& current_ids)
                  float x = (*xVal)[i].getFloat();
                  float y = 1.0f - (*yVal)[i].getFloat();
                  
-                 // Assume normalized [0,1]. Flip Y if needed? Usually ImGui Y is top-down. 
-                 // CV usually is top-down too. 
-                 // But if X/Y are not normalized, this will be wrong. 
-                 // Center/x are assumed normalized.
+                 // Center/x are assumed normalized 0-1.
                  
                  const glm::vec3 w = m_camera_to_window * glm::vec3(x, y, 1.0f);
                  float screenX = w.x;
@@ -658,7 +643,6 @@ void GUI::updateMonitoredData(MapOSC& bundle, const std::vector<int>& current_id
 void GUI::drawRawOscTable(MapOSC& bundle)
 {
     if(ImGui::CollapsingHeader("Raw OSC Data")) {
-        // Use 3 columns: Address, Plot Controls, Value
         if (ImGui::BeginTable("OSC Table", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) {
             ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Plot", ImGuiTableColumnFlags_WidthFixed, 50.0f);
@@ -724,7 +708,6 @@ void GUI::drawRawOscTable(MapOSC& bundle)
                 }
                 ImGui::Text("%s", valStr.c_str());
 
-                // --- Logic Updated: Removed plot update from here as it's done above ---
             }
             ImGui::EndTable();
         }
@@ -891,8 +874,8 @@ void GUI::drawOscLog()
 
         if (ImGui::BeginTable("OSCLogTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY, ImVec2(0, 200))) {
             ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 60.0f);
-            ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch); // Stretch
-            ImGui::TableSetupColumn("Args", ImGuiTableColumnFlags_WidthStretch);    // Stretch
+            ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Args", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableHeadersRow();
 
             std::lock_guard<std::mutex> lock(m_log_mutex);
@@ -1101,15 +1084,11 @@ void GUI::addOSCLog(const MapOSC& bundle)
     {
         std::lock_guard<std::mutex> lock(m_log_mutex);
         
-        // Use a static buffer or stream to avoid heavy reallocation if possible,
-        // but std::deque push is relatively cheap.
         
-        // Get timestamp string
         auto now = std::chrono::system_clock::now();
         std::time_t in_time_t = std::chrono::system_clock::to_time_t(now);
         std::stringstream ss;
         ss << std::put_time(std::localtime(&in_time_t), "%H:%M:%S");
-        // Add milliseconds
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
         ss << "." << std::setfill('0') << std::setw(3) << ms.count();
         std::string ts = ss.str();

@@ -53,7 +53,6 @@ void ICVProcessor::publishImpl(const std::string& name, const cv::UMat& img, boo
     (*m_publish_out)[name] = std::move(fresh);
 }
 
-// This replaces the old generic "getStatsTemplate" logic
 void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers,
                                 const std::vector<std::string>& names, const cv::UMat& mask,
                                 const std::vector<bool>& masked)
@@ -65,7 +64,7 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     }
 
     size_t num_contours = data.ncontours;
-    data.layer_names = names; // Always populate names
+    data.layer_names = names;
     
     if (num_contours == 0) return;
 
@@ -111,18 +110,12 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
     // ---------------------------------------------------------
     cv::Mat labelMap = cv::Mat::zeros(imgSize, CV_32S);
     
-    // Draw all valid contours with index+1
-    // This allows O(1) lookup of "which contour owns this pixel"
-    // Use the existing num_contours variable.
+    // Each valid contour is drawn as index+1: O(1) lookup of which contour owns a pixel.
     for (int i = 0; i < (int)num_contours; ++i) {
-        // Optimization: Pass the full list and index to avoid creating a temporary "c_list" vector (which copies points).
-        // data.contours is a vector<Mat>, which drawContours accepts as InputArrayOfArrays.
         cv::drawContours(labelMap, data.contours, data.contour_idx[i], cv::Scalar((double)(i + 1)), cv::FILLED);
     }
 
-    // 3. Hybrid Scan: Iterate ROIs of each contour, check Label Map
-    // This avoids scanning the entire image (which is slow for sparse contours)
-    // while still benefiting from the single-allocation Label Map.
+    // 3. Scan each contour's ROI against the label map, not the whole image (sparse contours).
 
 
     // Parallelize the stats accumulation
@@ -168,12 +161,11 @@ void ICVProcessor::measureStats(AnalysisData& data, const std::vector<cv::UMat>&
                             double val = 0;
                             const auto& info = layer_infos[l];
                             
-                            // Bounds check? 'c' is absolute column index, valid for row pointer.
                             if (info.depth == CV_8U) val = (double)info.ptr_u8[c];
                             else if (info.depth == CV_32F) val = (double)info.ptr_f32[c];
                             else if (info.depth == CV_8S) val = (double)info.ptr_s8[c];
                             
-                            auto& s = data.pix_channel_stats[i][l]; // Direct access by 'i', safe since range is partitioned
+                            auto& s = data.pix_channel_stats[i][l]; // safe: the range is partitioned by contour
                             
                             if (s.count == 0) { 
                                 s.min = val; 
@@ -257,12 +249,10 @@ AnalysisData ICVProcessor::analyzeContours(
     data.halfW = threshold_img.cols / 2.0f;
     data.halfH = threshold_img.rows / 2.0f;
 
-    // --- Fast loop for essential geometry ---
     for (size_t i = 0; i < data.contours.size(); i++)
     {
         double area = cv::contourArea(data.contours[i]) / (double)(threshold_img.rows * threshold_img.cols);
         
-        // Filter based on criteria
         if ((area < minsize) || (area > maxsize) ||
             ((parents_only && (data.hierarchy[i][3] != -1))))
             continue;
@@ -286,8 +276,6 @@ AnalysisData ICVProcessor::analyzeContours(
     }
 
     data.initSizeFromIdx();
-
-    // Zero-init is now handled in initSizeFromIdx()
 
     return data;
 }
@@ -313,14 +301,14 @@ std::function<void(AnalysisData &)> ICVProcessor::colorStats(cv::UMat color_src,
 void ICVProcessor::setThreadPools(ThreadPool* contour_pool)
 {
     m_contour_pool = contour_pool;
-    m_id_used.resize(m_maxIDs, 0); // Initialize ID vector
+    m_id_used.resize(m_maxIDs, 0);
 }
 
 void ICVProcessor::resetTracking()
 {
     std::lock_guard<std::mutex> lock(m_track_lock);
-    m_prev_data = AnalysisData(); // Reset history
-    std::fill(m_id_used.begin(), m_id_used.end(), 0); // Reset IDs
+    m_prev_data = AnalysisData();
+    std::fill(m_id_used.begin(), m_id_used.end(), 0);
 }
 
 void ICVProcessor::measureShapes(AnalysisData& data)
@@ -365,15 +353,13 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     data.parent(i) = data.hierarchy[data.contour_idx[i]][3];
                     data.parimeter(i) = arcLength(contour, true);
 
-                    // --- Extended Geometry (Moved from analyzeContours) ---
-                    // Re-calculate contour area (normalized)
+                    // Contour area (normalized)
                     double contour_a = cv::contourArea(contour) / npix;
                     data.contour_area(i) = contour_a;
                     
                     // Hull Area (normalized)
                     double hull_a = 0;
-                    if (!data.hullP_vec.empty()) { // Should match size of ncontours?
-                       // hullP_vec is pushed in sync with contour_idx in analyzeContours
+                    if (!data.hullP_vec.empty()) { // pushed in sync with contour_idx in analyzeContours
                        hull_a = cv::contourArea(data.hullP_vec[i]) / npix;
                     }
                     data.hull_area(i) = hull_a;
@@ -395,8 +381,6 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     // Fill Ratio (placeholder)
                     data.fill_ratio(i) = 0;
 
-                    // Re-calculate features
-                    
                     double hh = minRect.size.height / src_height;
                     double ww = minRect.size.width / src_width;
                     double major = std::max(hh, ww);
@@ -434,7 +418,6 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     // Moments
                     double ctrdx = -1, ctrdy = -1;
                     Moments moms = moments(contour);
-                    // HuMoments not stored in AnalysisData currently? CVPipeline calculated but didn't store.
 
                     if (moms.m00 != 0.0) {
                         ctrdx = moms.m10 / moms.m00;
@@ -450,13 +433,6 @@ void ICVProcessor::measureShapes(AnalysisData& data)
 
                     data.convex(i) = cvgl::isContourConvex(contour);
 
-                    // Hull Area override?
-                    // analyzeContours calculated hull_area based on hullP.
-                    // This re-does approxPolyDP? 
-                    // Let's stick to analyzeContours' hull unless we need this.
-                    // CVPipeline did: approxPolyDP(data.hullP_vec[i], convexcontour, 0.001, true);
-                    // data.hull_area(i) = contourArea(convexcontour) / npix;
-                    
                     // Defect Stats
                     data.defect_count(i) = (int)data.defects_vec[i].size();
                     data.hull_count(i) = (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols;
@@ -465,7 +441,7 @@ void ICVProcessor::measureShapes(AnalysisData& data)
                     double graph_centroid_y = cvgl::scale(data.centroid_y(i), 0., 1., -1., 1.);
 
                     data.centroid_dist(i) = sqrt(graph_centroid_x * graph_centroid_x + graph_centroid_y * graph_centroid_y);
-                    data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131; // Fix: args were (y,y) in CVPipeline??
+                    data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131;
 
                     double aspect = src_width / src_height;
                     if(data.size_y(i) > 0)
@@ -578,7 +554,7 @@ void ICVProcessor::track(AnalysisData& data)
              if (closest_idx > -1) {
                  data.id[closest_idx] = prev_data_local.id[j];
                  data.id_idx.emplace(prev_data_local.id[j], closest_idx);
-                 data.sustain_idx.emplace_back(closest_idx); // Only add if matched
+                 data.sustain_idx.emplace_back(closest_idx);
                  prev_match[closest_idx] = static_cast<int>(j);
              } else {
                  if(prev_data_local.id[j] >= 0 && prev_data_local.id[j] < m_maxIDs)

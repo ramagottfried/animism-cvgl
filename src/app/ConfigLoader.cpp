@@ -10,7 +10,7 @@ using json = nlohmann::json;
 
 // The screen section: {"size": [width, height], "views": [...]}, both optional. size is two
 // positive integers; views a non-empty array of {"name", "region", "paces", "flip"}
-// (docs/output-plan.md, S4, S5). Prints a FATAL line naming the value and returns false on
+// (docs/output-plan.md). Prints a FATAL line naming the value and returns false on
 // anything else.
 bool ConfigLoader::parseScreen(const json& screen, AppConfig& out) {
     if (!screen.is_object()) {
@@ -268,12 +268,9 @@ bool ConfigLoader::parseOsc(const json& osc, AppConfig& out) {
         }
     }
 
-    // Deliberately still read, and deliberately no longer written in any
-    // shipped config: the SC boot script assigns this ID (~groups pins
-    // \source) and sends the clearable list with /sc/reset, which corrects
-    // whatever we started with. Mirroring it here made it a number that had
-    // to match on both sides. Kept as the value used before that message
-    // arrives, and as an override for a server booted without a script.
+    // The SC boot script assigns this ID (~groups pins \source) and sends the clearable list
+    // with /sc/reset, which corrects it. This is the value used before that message arrives,
+    // and an override for a server booted without a script.
     out.sc_voice_group = osc.value("voice_group", 1500);
     return true;
 }

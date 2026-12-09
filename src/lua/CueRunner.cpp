@@ -11,7 +11,6 @@
 #include <iostream>
 #include <string>
 
-// Embedded cue manager script - no external file dependency
 static const char *CUE_MANAGER_SCRIPT = R"lua(
 
 CueManager = {}
@@ -75,28 +74,25 @@ void CueRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const st
                                                  const std::string &filename, efsw::Action action,
                                                  std::string oldFilename)
 {
-  // We only care about files being modified.
   if (action != efsw::Actions::Modified)
   {
     return;
   }
 
-  // Check if the modified file is a .lua file
   if (std::filesystem::path(filename).extension() != ".lua")
   {
     return;
   }
 
-  // Check if it's a midi mapping file - warn about restart
+  // A MIDI map is read once at startup: warn instead of reloading the cue.
   if (dir.find("/midi") != std::string::npos || dir.find("\\midi") != std::string::npos)
   {
     std::cerr << "\033[1;33m[MIDI MAPPING CHANGED] " << filename
               << " - Restart app to apply changes\033[0m" << std::endl;
-    return; // Don't trigger cue reload for midi files
+    return;
   }
 
-  // This function runs on the watcher's thread.
-  // We just set the atomic flag to signal the main thread.
+  // Runs on the watcher's thread; sets the flag the main thread polls.
   std::cout << "Watcher detected modification: " << filename << std::endl;
   m_runner->m_cueNeedsReload = true;
 }
@@ -112,23 +108,20 @@ CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::str
   m_pieceStartTime = sys_clock_t::now();
   m_cueStartTime = m_pieceStartTime;
 
-  // Initialize the FFI bindings first.
   CVAnalysis_FFI::init(m_luaWrapper->ptr());
   MapOSC_FFI::init(m_luaWrapper->ptr());
   Utility_FFI::init(m_luaWrapper->ptr());
 
-  // Initialize SuperColliderManager FFI and global 'sc' object
+  // The global `sc` is the SuperColliderManager.
   if (scManager)
   {
     SuperColliderManager_FFI::init(m_luaWrapper->ptr());
     pushObjectToLua(*scManager, "cvgl.SuperColliderManager");
     lua_setglobal(m_luaWrapper->ptr(), "sc");
   }
-  // Configure MIDI devices directly in the manager
   if (!midiDevices.empty())
   {
     m_midiResults = m_midiManager.openPorts(midiDevices);
-    // Register direct callback for low-latency MIDI processing
     m_midiManager.setHandler([this](const MidiMessage &msg) { processMidiMessage(msg); });
   }
 
@@ -147,15 +140,13 @@ CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::str
   {
     std::cout << "Starting event-driven file watcher for: " << watchDirectory << std::endl;
 
-    // 1. Create the watcher and our listener.
     m_fileWatcher = std::make_unique<efsw::FileWatcher>();
     m_cueFileListener = std::make_unique<CueFileWatcher>(this);
 
-    // 2. Watch the directory, recursive
     m_cueWatchId =
         m_fileWatcher->addWatch(watchDirectory, m_cueFileListener.get(), true /* recursive */);
 
-    // 3. Start watching. This spawns its own thread.
+    // The watcher runs its own thread.
     m_fileWatcher->watch();
   }
   else
@@ -172,7 +163,6 @@ CueRunner::~CueRunner()
   {
     m_fileWatcher->removeWatch(m_cueWatchId);
   }
-  // Use exchange to atomically get the value and reset the member to LUA_NOREF.
   unref(m_cueInitFnRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFnRef.exchange(LUA_NOREF));
   unref(m_cueCloseFnRef.exchange(LUA_NOREF));
@@ -314,9 +304,7 @@ bool CueRunner::isReservedKey(int glfwKey) const
 
 namespace
 {
-// Shared by the key and mouse event bundles: modifier state as an int bitmask
-// plus named flags, since picking bits apart in Lua is more friction than it is
-// worth for something this small.
+// Shared by the key and mouse event bundles: modifier state as an int bitmask plus named flags.
 void addModifiers(MapOSC &bundle, const std::string &prefix, int mods)
 {
   bundle.addMessage(prefix + "/mods", mods);
@@ -553,7 +541,6 @@ bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths
     current_path.append(";" + path);
   }
 
-  // Add cue directory for set-cue-order.lua and other project-level scripts
   if (!m_cueDirectory.empty())
   {
     current_path.append(";" + m_cueDirectory + "/?.lua");
@@ -563,11 +550,9 @@ bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths
   m_luaWrapper->setField("path");
   m_luaWrapper->pop(1);
 
-  // Set the cue order file global for Lua to use
   m_luaWrapper->push(m_cueOrderFile);
   lua_setglobal(m_luaWrapper->ptr(), "CVGL_CUE_ORDER_FILE");
 
-  // Load embedded cue manager script
   if (luaL_dostring(m_luaWrapper->ptr(), CUE_MANAGER_SCRIPT) != 0)
   {
     std::cerr << "\033[1;31mFATAL: Failed to load embedded CueManager script\033[0m" << std::endl;
@@ -674,41 +659,37 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
   // Save old timestamp in case cue loading fails
   auto oldCueStartTime = m_cueStartTime;
 
-  // Immediately mark as new cue to block stale GL updates during loading
+  // Marked new at once to block stale GL updates during loading.
   m_isNewCue = true;
   m_cueStartTime = sys_clock_t::now();
 
-  // Call close on the current cue before switching (if it exists)
   int closeRef = m_cueCloseFnRef.load();
   if (callClose && closeRef != LUA_NOREF)
   {
-    timepoint_t now = m_cueStartTime; // Use the captured time
+    timepoint_t now = m_cueStartTime;
     duration_t pieceTime = now - m_pieceStartTime;
     MapOSC closeOutput;
     callCueClose(closeRef, closeOutput, m_stateCache, pieceTime.count());
 
-    // Send any output from close callback
     if (m_oscSender && !closeOutput.getMap().empty())
     {
       m_oscSender(closeOutput);
     }
   }
 
-  // Atomically swap the current refs with LUA_NOREF and get the old values
-  // to unref them.
   unref(m_cueInitFnRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFnRef.exchange(LUA_NOREF));
   unref(m_cueCloseFnRef.exchange(LUA_NOREF));
 
-  m_luaWrapper->getRef(m_cueManagerRef); // Push CueManager table
-  m_luaWrapper->getField("load_cue");    // Get the load_cue method
-  m_luaWrapper->getRef(m_cueManagerRef); // Push self (CueManager table again)
+  m_luaWrapper->getRef(m_cueManagerRef);
+  m_luaWrapper->getField("load_cue");
+  m_luaWrapper->getRef(m_cueManagerRef); // self
   m_luaWrapper->push(cueNumber);
 
-  // Expect 1 return value: the cue module table
+  // Returns the cue module table.
   if (!m_luaWrapper->pcall(2, 1))
   {
-    // Cue loading failed - restore old timestamp so geometry isn't marked stale
+    // Failed: the old start time comes back so geometry is not marked stale.
     m_cueStartTime = oldCueStartTime;
     m_isNewCue = false;
     reportCueLoaded(cueNumber, false);
@@ -769,9 +750,8 @@ void CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCa
   m_luaWrapper->push(pieceTime);
   m_luaWrapper->pcall(3, 0);
 
-  // Store all init output to pending buffer
-  // They will be applied before the next frame's preprocess via setMainParams
-  // which routes to CV/main handlers as appropriate
+  // Init's output waits in the pending buffer, applied before the next frame's preprocess via
+  // setMainParams.
   {
     std::lock_guard<std::mutex> lock(m_pendingCVLock);
     m_pendingCVSettings.merge(outputBundle);
@@ -800,7 +780,7 @@ void CueRunner::callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data
   m_luaWrapper->getRef(updateFnRef);
   pushObjectToLua(event, "cvgl.MapOSC");
   pushObjectToLua(data, "cvgl.AnalysisData");
-  pushObjectToLua(output_bundle, "cvgl.MapOSC"); // Lua writes all commands here
+  pushObjectToLua(output_bundle, "cvgl.MapOSC"); // the cue writes its commands here
   pushObjectToLua(stateCache, "cvgl.MapOSC");
   m_luaWrapper->push(cueTime);
   m_luaWrapper->push(pieceTime);
@@ -935,21 +915,18 @@ void CueRunner::timerLoop()
     std::chrono::duration<double> elapsed = end - start;
     double sleepTime = interval - elapsed.count();
 
-    // Hybrid sleep/spin for precision
+    // Sleep most of the wait, spin the rest, for precision.
     if (sleepTime > 0)
     {
       auto target_time = start + std::chrono::duration<double>(interval);
 
-      // If we have plenty of time (> 2ms), sleep partially
       if (sleepTime > 0.002)
       {
         std::this_thread::sleep_for(std::chrono::duration<double>(sleepTime - 0.001));
       }
 
-      // Spin for the remainder
       while (std::chrono::steady_clock::now() < target_time)
       {
-        // Busy wait
         std::this_thread::yield();
       }
     }

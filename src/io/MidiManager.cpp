@@ -11,7 +11,6 @@ MidiManager::~MidiManager()
   closePorts();
 }
 
-// Note: We use a temporary instance for listing to keep it static/clean
 std::vector<std::string> MidiManager::listPorts()
 {
   std::vector<std::string> portNames;
@@ -48,8 +47,6 @@ MidiManager::openPorts(const std::vector<std::string> &deviceNames)
 {
   std::vector<PortResult> results;
 
-  // First, list all available ports to match against
-  // We need a temporary object to query the system
   RtMidiIn probe;
   unsigned int nPorts = probe.getPortCount();
 
@@ -141,12 +138,12 @@ void MidiManager::midiCallback(double timeStamp, std::vector<unsigned char> *mes
   msg.timeStamp = timeStamp;
   msg.device = ctx->device;
 
-  // Direct callback for low-latency processing
+  // The direct handler, for low latency.
   if (manager->m_handler)
   {
     manager->m_handler(msg);
   }
-  // Fallback to queue if no handler set
+  // No handler set: queued.
   else
   {
     std::lock_guard<std::mutex> lock(manager->m_mutex);

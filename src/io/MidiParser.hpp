@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-class LuaWrapper; // Forward declaration
+class LuaWrapper;
 
 struct MidiControlConfig
 {
@@ -25,8 +25,6 @@ struct MidiNoteConfig
 class MidiParser
 {
 public:
-  // Load mapping from Lua file
-  // Uses provided LuaWrapper to load and parse the file
   void loadFromLua(LuaWrapper *lua, const std::string &path);
 
   struct Result

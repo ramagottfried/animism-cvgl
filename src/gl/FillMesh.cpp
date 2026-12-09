@@ -51,7 +51,6 @@ void FillMesh::addVertex(const Vertex& v)
          return;
      }
  
-    // Convert the glm::vec2 polygon into the std::tuple format that earcut expects.
     std::vector<std::vector<std::tuple<double, double>>> polygon_for_earcut;
     for (const auto& shell : polygon) {
         std::vector<std::tuple<double, double>> converted_shell;
@@ -75,10 +74,8 @@ void FillMesh::addVertex(const Vertex& v)
  }
 
 void FillMesh::update(const std::vector<std::vector<cv::Point2f>>& polygons, float half_w, float half_h, float resize_factor, bool closed)
+    // Only ADDS geometry; the Scene clears the object once per frame via clear().
  {
-    // This method should only ADD geometry. The Scene is responsible for clearing
-    // the object once per frame via the public clear() method.
-    // clear();
      float frame_width = half_w * 2.f;
      float frame_height = half_h * 2.f;
 
@@ -163,7 +160,6 @@ void FillMesh::update(const std::vector<cv::RotatedRect>& rects, float half_w, f
         }
         
         // Manual quad triangulation (0-1-2, 0-2-3)
-        // Vertices are added in order 0,1,2,3
         m_indices.push_back(index_offset + 0);
         m_indices.push_back(index_offset + 1);
         m_indices.push_back(index_offset + 2);
@@ -193,7 +189,7 @@ void FillMesh::updateWithQuad(const cv::Rect2f& normalized_rect, const cv::Rect2
     addVertex({x,     y + h, 0.0f}, {tex_coords.x, tex_coords.y + tex_coords.height});
     addVertex({x + w, y + h, 0.0f}, {tex_coords.x + tex_coords.width, tex_coords.y + tex_coords.height});
 
-    m_indices = {0, 1, 2, 1, 3, 2}; // Standard quad indices
+    m_indices = {0, 1, 2, 1, 3, 2};
 }
 
 // Precompute unit circle for optimization
@@ -202,7 +198,6 @@ static std::vector<glm::vec2> unit_circle;
 
 void FillMesh::addCircle(const glm::vec2& center, float rx, float ry, int segments)
 {
-    // Lazy initialization of lookup table
     // (Note: this is not thread-safe if multiple objects are created/updated in parallel threads,
     // but here updates happen on the main thread sequentially).
     if (unit_circle.empty()) {
@@ -233,7 +228,6 @@ void FillMesh::addCircle(const glm::vec2& center, float rx, float ry, int segmen
             }
         }
     } else {
-        // Optimized path
         for (size_t i = 0; i < circle_pts.size(); ++i) {
             float x = center.x + circle_pts[i].x * rx;
             float y = center.y + circle_pts[i].y * ry;
@@ -300,7 +294,6 @@ void FillMesh::update(const std::vector<cv::Mat>& all_contours, const std::vecto
 
 void FillMesh::addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float half_w, float half_h, float width)
 {
-    // Convert to NDC
     glm::vec2 v1((p1.x / (half_w * 2.f)) * 2.f - 1.f, 1.f - (p1.y / (half_h * 2.f)) * 2.f);
     glm::vec2 v2((p2.x / (half_w * 2.f)) * 2.f - 1.f, 1.f - (p2.y / (half_h * 2.f)) * 2.f);
 
@@ -311,7 +304,6 @@ void FillMesh::addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float h
     dir /= len;
     glm::vec2 normal(-dir.y, dir.x);
 
-    // w_ndc_x and w_ndc_y
     float w_ndc_x = width / (2.0f * half_w);
     float w_ndc_y = width / (2.0f * half_h);
 
@@ -319,13 +311,11 @@ void FillMesh::addQuadLine(const cv::Point2f& p1, const cv::Point2f& p2, float h
 
     uint32_t idx = m_vertices.size();
     
-    // Quad vertices
     addVertex({v1.x - offset.x, v1.y - offset.y, 0.f}, {0,0});
     addVertex({v1.x + offset.x, v1.y + offset.y, 0.f}, {1,0});
     addVertex({v2.x + offset.x, v2.y + offset.y, 0.f}, {1,1});
     addVertex({v2.x - offset.x, v2.y - offset.y, 0.f}, {0,1});
 
-    // Two triangles
     m_indices.push_back(idx);
     m_indices.push_back(idx + 1);
     m_indices.push_back(idx + 2);

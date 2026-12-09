@@ -13,10 +13,8 @@ class ThreadPool;
 
 /**
  * @class ICVProcessor
- * @brief Interface for computer vision preprocessing strategies.
- * 
- * Each processor implements a specific algorithm (Standard, Background Diff, Canny, Optical Flow)
- * and manages its own parameters and state.
+ * @brief One CV analysis strategy (ProcessorBasic, ProcessorCanny, ProcessorDenseFlow, ...): turns
+ * each camera frame into the image contours are found in, and owns its own parameters and state.
  */
 class ICVProcessor : public IControllable {
     friend class CVPipeline;
@@ -116,7 +114,6 @@ public:
 
     /**
      * @brief Set the tracking radius for object association.
-     * @param radius The new tracking radius.
      */
     virtual void setTrackRadius(double radius) { m_track_radius = radius; }
 
@@ -151,8 +148,7 @@ protected:
     std::function<void(AnalysisData &)> colorStats(cv::UMat color_src, int color_mode);
 
     /**
-     * @brief Shared analysis logic - derived classes can call this.
-     * Performs findContours, hull, defects, etc.
+     * @brief findContours on `threshold`, with hulls and defects; for derived classes.
      */
     AnalysisData analyzeContours(
         cv::UMat threshold,
@@ -160,7 +156,6 @@ protected:
         float maxsize,
         bool parents_only);
 
-    // Thread Pool (Injected)
     ThreadPool* m_contour_pool = nullptr;
 
     // Tracking State
@@ -168,7 +163,7 @@ protected:
     std::vector<int> m_id_used;
     std::mutex m_track_lock;
     
-    // Tracking Parameters (Internal default for now, could be exposed)
+    // Tracking parameters
     double m_track_radius = 0.2;
     const size_t m_maxIDs = 2048;
 };

@@ -5,11 +5,9 @@ using namespace cv;
 using namespace std;
 
 ProcessorBasic::ProcessorBasic() {
-    // Initialize kernels
     int er = m_erosion_size.load();
     int di = m_dilation_size.load();
 
-    // No need to lock in constructor (single thread)
     m_er_element = getStructuringElement(MORPH_RECT, 
         Size(2 * er + 1, 2 * er + 1), Point(er, er));
         
@@ -17,18 +15,14 @@ ProcessorBasic::ProcessorBasic() {
         Size(2 * di + 1, 2 * di + 1), Point(di, di));
 }
 
-// Helper to update kernels thread-safely with optimization
 void ProcessorBasic::setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size) {
     if (new_size < 0) new_size = 0;
     if (new_size > 20) new_size = 20;
 
-    // Check if changed
     if (target_size_atomic.load() == new_size) return;
 
-    // Update
     target_size_atomic = new_size;
     
-    // Lock and regenerate kernel
     std::lock_guard<std::mutex> lock(m_mutex);
     target_mat = getStructuringElement(MORPH_RECT, 
         Size(2 * new_size + 1, 2 * new_size + 1), Point(new_size, new_size));
@@ -57,7 +51,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
     // 4. Blur
     cv::UMat src_blur_gray;
     int k = m_gauss_ksize.load();
-    if (k % 2 == 0) k++; // Ensure odd
+    if (k % 2 == 0) k++; // kernel size must be odd
     GaussianBlur(src_gray, src_blur_gray, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
     
     // 5. Morphology
@@ -73,14 +67,13 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
         if (di_sz > 0) local_di = m_di_element;
     }
     
-    // Perform operations OUTSIDE the lock to decrease contention
+    // Applied outside the lock to decrease contention.
     if (er_sz > 0) erode(src_blur_gray, src_blur_gray, local_er);
     if (di_sz > 0) dilate(src_blur_gray, src_blur_gray, local_di);
     
     // 6. Threshold
     threshold(src_blur_gray, m_threshold_output, m_thresh.load(), 255, THRESH_BINARY);
     
-    // Output
     output = m_threshold_output;
     publish("display", output);
 }

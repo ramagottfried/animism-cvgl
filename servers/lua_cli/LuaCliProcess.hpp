@@ -1,4 +1,3 @@
-// in servers/lua_cli/LuaCliProcess.hpp
 #pragma once
 
 #include "lua/CueRunner.hpp"

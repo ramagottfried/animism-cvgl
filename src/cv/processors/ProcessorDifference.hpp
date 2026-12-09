@@ -57,7 +57,7 @@ private:
 
     std::atomic<int> m_color_mode{2}; // Lab by default
     
-    // Parameters (Shared names with Basic)
+    // Parameters
     std::atomic<bool> m_invert{false};
     std::atomic<float> m_thresh{30.0f};
     
@@ -65,7 +65,6 @@ private:
     std::atomic<int> m_gauss_sigma{0};
     std::atomic<int> m_gauss_ksize{0};
     
-    // Learning rate?
     std::atomic<double> m_learningRate{-1.0}; // -1 = auto
     
     // Morphology - GUARDED BY MUTEX

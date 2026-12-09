@@ -1,6 +1,6 @@
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include <opencv2/imgproc.hpp>
-#include <opencv2/highgui.hpp> // for drawing?
+#include <opencv2/highgui.hpp>
 #include "utils/ThreadPool.hpp"
 
 using namespace cv;
@@ -50,7 +50,6 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     if (k % 2 == 0) k++; 
     GaussianBlur(gray, blur, Size(k, k), m_gauss_sigma.load(), m_gauss_sigma.load());
 
-    // 4. Morphology on input?
     // 5. Morphology
     int er_sz = m_erosion_size.load();
     int di_sz = m_dilation_size.load();
@@ -58,13 +57,12 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     cv::Mat local_er, local_di;
 
     {
-        // Lock for morphology kernel usage
         std::lock_guard<std::mutex> lock(m_mutex);
         if (er_sz > 0) local_er = m_er_element;
         if (di_sz > 0) local_di = m_di_element;
     }
     
-    // Perform operations OUTSIDE the lock to decrease contention
+    // Applied outside the lock to decrease contention.
     if (er_sz > 0) erode(blur, blur, local_er);
     if (di_sz > 0) dilate(blur, blur, local_di);
 
@@ -75,26 +73,22 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     int desired_preset = m_preset.load();
     if (desired_preset != m_current_preset) {
         if (m_dense_flow) {
-            // Re-create to apply preset
             m_dense_flow = DISOpticalFlow::create(desired_preset);
             m_current_preset = desired_preset;
-            // Also need to reset history usually for DIS?
             m_prev_frame.release(); 
         }
     }
     
-    // Fix Crash: Resolution Change detection
+    // Also catches a resolution change.
     if (m_prev_frame.empty() || m_prev_frame.size() != flow_input.size()) {
         m_prev_frame = flow_input.clone();
-        // Cannot compute flow on first frame or size mismatch
+        // No flow on the first frame or after a size change.
         output = UMat::zeros(flow_input.size(), CV_8U);
         m_display_output = output;
         m_threshold_output = output;
         return;
     }
 
-    // Calc Flow
-    // Use member m_flow
     m_dense_flow->calc(m_prev_frame, flow_input, m_flow);
     m_prev_frame = flow_input.clone();
 
@@ -105,8 +99,7 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     UMat dist, angle;
     cartToPolar(flow_vec[0], flow_vec[1], dist, angle, true);
     
-    // Scale for visualization/thresholding?
-    // dist is float. Convert to 8U for thresholding.
+    // dist is float; thresholded as 8U.
     cv::UMat mag_gray;
     dist.convertTo(mag_gray, CV_8U, 1.0); 
     
@@ -119,7 +112,6 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     // Output for contours
     output = m_threshold_output;
     
-    // Visualization: Draw flow?
     m_display_output = m_threshold_output;
     publish("display", m_display_output);
 }

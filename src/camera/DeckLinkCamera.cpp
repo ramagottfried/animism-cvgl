@@ -19,8 +19,6 @@ DeckLinkCamera::DeckLinkCamera(int index) : m_refCount(1)
         // lock and wait for auto-detection to update
         printf("checking for lock \n");
         
-        //auto now=std::chrono::steady_clock::now();
-        //    test_mutex.try_lock_until(now + std::chrono::seconds(10));
         m_mutex.try_lock_for(std::chrono::seconds(2));
         printf("exiting mutex lock with size : %d %d\n" , m_width, m_height);
 
@@ -31,7 +29,6 @@ DeckLinkCamera::DeckLinkCamera(int index) : m_refCount(1)
     }
     else
     {
-        //
     }
 }
 
@@ -108,7 +105,6 @@ int DeckLinkCamera::blackmagicScan( int index )
     
     Initialize();
     
-    // Create an IDeckLinkIterator object to enumerate all DeckLink cards in the system
     if (GetDeckLinkIterator(&deckLinkIterator) != S_OK)
     {
         fprintf(stderr, "A DeckLink iterator could not be created.  The DeckLink drivers may not be installed.\n");
@@ -144,12 +140,10 @@ int DeckLinkCamera::blackmagicScan( int index )
 #endif
     
     m_deckLink->GetDisplayName(&name);
-    //const char *cs = CFStringGetCStringPtr( name, kCFStringEncodingMacRoman ) ;
     cout << "device check : " << name << endl;
     STRINGFREE(name);
     
     
-    // Obtain the Attributes interface for the DeckLink device
     result = m_deckLink->QueryInterface(IID_IDeckLinkProfileAttributes, (void**)&m_deckLinkAttributes);
     if (result != S_OK)
     {
@@ -165,7 +159,6 @@ int DeckLinkCamera::blackmagicScan( int index )
         goto bail;
     }
     
-    // Obtain the input interface for the DeckLink device
     result = m_deckLink->QueryInterface(IID_IDeckLinkInput, (void**)&m_deckLinkInput);
     if (result != S_OK)
     {
@@ -173,7 +166,6 @@ int DeckLinkCamera::blackmagicScan( int index )
         goto bail;
     }
     
-    // Set the callback object to the DeckLink device's input interface
     result = m_deckLinkInput->SetCallback( this );
     if (result != S_OK)
     {
@@ -191,7 +183,6 @@ int DeckLinkCamera::blackmagicScan( int index )
     
     printf("Starting streams\n");
     
-    // Start capture
     result = m_deckLinkInput->StartStreams();
     if (result != S_OK)
     {
@@ -204,8 +195,6 @@ int DeckLinkCamera::blackmagicScan( int index )
     // unlock when the image size is updated (hopefully)
     m_mutex.lock();
     
-    // getchar();
-    // return success
     return 0;
     
 bail:
@@ -228,18 +217,15 @@ HRESULT STDMETHODCALLTYPE DeckLinkCamera::QueryInterface (REFIID iid, LPVOID *pp
 
 ULONG STDMETHODCALLTYPE DeckLinkCamera::AddRef ()
 {
-//    return AtomicIncrement(&m_refCount);
     return ++m_refCount;
 }
 
 ULONG STDMETHODCALLTYPE DeckLinkCamera::Release ()
 {
-//    INT32_UNSIGNED newRefValue = AtomicDecrement(&m_refCount);
     ULONG newRefValue = --m_refCount;
 
     if (newRefValue == 0)
         ;
-    //  delete this;
     
     return newRefValue;
 }
@@ -281,7 +267,6 @@ static const char* getFourCCName(FourCCNameMapping* mappings, INT32_UNSIGNED fou
 }
 
 
-// The callback that is called when a property of the video input stream has changed.
 HRESULT DeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedEvents notificationEvents,
                                                                IDeckLinkDisplayMode *newDisplayMode,
                                                                BMDDetectedVideoInputFormatFlags detectedSignalFlags)
@@ -290,16 +275,11 @@ HRESULT DeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedEvent
     std::cout << "VideoInputFormatChanged" << std::endl;
     
 
-    /**
-     * @brief pixelFormat
-     *
-     * note: openCV wants 8bit input, we can force this to go to 8bit here, but it seems to require starting and stopping the stream every time which is surely a bad idea
-     */
+    /** OpenCV wants 8-bit input; forcing it here needs a stream stop/start. */
 
-    BMDPixelFormat pixelFormat = bmdFormat8BitYUV; //bmdFormat10BitYUV
+    BMDPixelFormat pixelFormat = bmdFormat8BitYUV;
     STRINGOBJ displayModeString = NULL;
 
-    // Check for video field changes
     if (notificationEvents & bmdVideoInputFieldDominanceChanged)
     {
         BMDFieldDominance fieldDominance;
@@ -327,10 +307,8 @@ HRESULT DeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedEvent
         }
     }
     
-    //  printf("%-40s %s\n", "Current Video Input Pixel Format:", getFourCCName(kPixelFormatMappings, videoFrame->GetPixelFormat()));
     
 
-    // Check if the pixel format has changed
     if (notificationEvents & bmdVideoInputColorspaceChanged)
     {
         printf("Input color space changed to ");
@@ -353,33 +331,26 @@ HRESULT DeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedEvent
         }
     }
 
-    // Check if the video mode has changed
     if (notificationEvents & bmdVideoInputDisplayModeChanged)
     {
         std::string modeName;
         
-        // Obtain the name of the video mode
         newDisplayMode->GetName(&displayModeString);
         StringToStdString(displayModeString, modeName);
         
         printf("Input display mode changed to: %s\n", modeName.c_str());
-        // Release the video mode name string
         STRINGFREE(displayModeString);
     }
 
     if( (notificationEvents & bmdVideoInputDisplayModeChanged) || (m_pixelFormat != pixelFormat) )
     {
-        // Pause video capture
         m_deckLinkInput->PauseStreams();
 
-        // Enable video input with the properties of the new video stream
         m_deckLinkInput->EnableVideoInput(newDisplayMode->GetDisplayMode(), pixelFormat, bmdVideoInputEnableFormatDetection);
         m_pixelFormat = pixelFormat;
 
-        // Flush any queued video frames
         m_deckLinkInput->FlushStreams();
 
-        // Start video capture
         m_deckLinkInput->StartStreams();
 
         m_width = (int)newDisplayMode->GetWidth();
@@ -392,14 +363,6 @@ HRESULT DeckLinkCamera::VideoInputFormatChanged (BMDVideoInputFormatChangedEvent
     }
 
     std::cout << "unlocking camera " << m_deckLink << " with size " << m_width << " " << m_height << std::endl;
-/*
-    if( !m_width || !m_height )
-    {
-        m_deckLinkInput->StopStreams();
-        m_opencamera = false;
-        cout << "stopped empty stream " << endl;
-    }
-  */
 bail:
     return S_OK;
 }
@@ -408,7 +371,6 @@ bail:
 
     HRESULT STDMETHODCALLTYPE DeckLinkCamera::VideoInputFrameArrived( IDeckLinkVideoInputFrame* videoFrame, IDeckLinkAudioInputPacket* audioPacket )
 {
-    // std::cout << "new frame : " << videoFrame->GetWidth() << " " << videoFrame->GetHeight() << std::endl;
     
     if( init_softlock )
     {
@@ -428,11 +390,9 @@ bail:
         fprintf(stdout,"Fail obtaining the data from videoFrame\n");
         return E_FAIL;
     }
-    // printf("%-40s %s\n", "Current Video Input Pixel Format:", getFourCCName(kPixelFormatMappings, videoFrame->GetPixelFormat()));
     
     if( data )
     {
-        //checkFrameOrderStart();
         
         // Only the two 8-bit formats VideoInputFormatChanged requests; anything else is dropped
         // rather than read as the wrong layout.
@@ -447,7 +407,6 @@ bail:
         else
             return S_OK;
         
-        // --- Apply Flip ---
         applyFlip(mRGB);
 
         /**
@@ -455,15 +414,10 @@ bail:
          */
         if( blackmagic && m_processFrameCallback ){
             m_thread_pool->enqueue([&](cv::UMat _data){ m_processFrameCallback(_data);}, std::move(mRGB));
-            //m_processFrameCallback( mRGB );
         }
-           // m_thread_pool->enqueue([&](cv::Mat _data){ m_processFrameCallback(_data);}, std::move(mRGB));
-           // m_processFrameCallback( mRGB );
-
-        // changed to making a copy with the thread pool, maybe 
 
 
-        //checkFrameOrderEnde();
+
     }
     
     return S_OK;

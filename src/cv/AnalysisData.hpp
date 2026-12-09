@@ -20,8 +20,6 @@ struct PixStats
   long count = 0;
 };
 
-// convert everything to eigen here?
-
 struct AnalysisData
 {
 
@@ -47,7 +45,6 @@ struct AnalysisData
   std::vector<cv::Point2f> centroids;
 
   // data used for mapping:
-  // Eigen::ArrayXi          id;
   Eigen::ArrayXi parent; // (idx)
 
   Eigen::ArrayXd contour_area;
@@ -82,10 +79,6 @@ struct AnalysisData
   Eigen::ArrayXd solidity;      // contourArea / hullArea (1.0 = convex)
   Eigen::ArrayXd extent;        // contourArea / bboxArea
 
-  // maybe useful someday, but leaving out for now
-  // Eigen::ArrayXd          defect_rel_x; // rel from centroid
-  // Eigen::ArrayXd          defect_rel_y;
-  // Eigen::ArrayXd          defect_rel_angle;
 
   Eigen::ArrayXd defect_rel_depthweight;
   Eigen::ArrayXd defect_rel_mean_angle;
@@ -135,15 +128,12 @@ struct AnalysisData
     size_t n = contour_idx.size();
     ncontours = n;
 
-    // --- Resize all std::vector members ---
-    id_idx.reserve(n); // Reserve is fine here as it's populated with emplace
+    id_idx.reserve(n);
     start_time.resize(n);
     pix_channel_stats.resize(n);
-    centroids.resize(n); // This was missing and is critical for the parallel thread
+    centroids.resize(n);
 
-    // --- Resize all Eigen::Array members ---
-    // This ensures every array has the correct size before any thread
-    // attempts to write to it.
+    // Every array is sized before any thread writes to it.
     parent.resize(n);
     contour_area.resize(n); contour_area.setZero();
     hull_area.resize(n);    hull_area.setZero();
@@ -173,10 +163,6 @@ struct AnalysisData
     solidity.resize(n);        solidity.setZero();
     extent.resize(n);          extent.setZero();
 
-    // --- FIX: Explicitly resize all tracking-related arrays ---
-    // Previously, these were initialized via assignment, which is less robust.
-    // Explicitly resizing them here makes the initialization strategy uniform
-    // and guarantees they are correctly sized.
     delta_centroid_x.resize(n);     delta_centroid_x.setZero();
     delta_centroid_y.resize(n);     delta_centroid_y.setZero();
     delta_centroid_dist.resize(n);  delta_centroid_dist.setZero();
@@ -184,8 +170,7 @@ struct AnalysisData
     start_centroid_y.resize(n);     start_centroid_y.setZero();
     elapsed_contour.resize(n);      elapsed_contour.setZero();
 
-    // --- Clear containers that are built during the tracking stage ---
-    // These don't need resizing, but should be cleared to ensure a clean state.
+    // Built during the tracking stage.
     id.clear();
     noteOn_idx.clear();
     sustain_idx.clear();

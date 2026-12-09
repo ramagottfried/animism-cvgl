@@ -47,11 +47,7 @@ private:
     AnalysisInput analysisInput() override;
     void setKernel(std::atomic<int>& target_size_atomic, cv::Mat& target_mat, int new_size);
     
-    // Parameters
-    // std::atomic is useful if we ever multithread parameter updates vs processing,
-    // though typically param updates happen on main thread and process on cv thread.
-    // For now, simple types are fine as long as writes are atomic-ish or guarded.
-    // Using atomic for scalars to be safe.
+    // Parameters: atomic scalars, written by param setters and read on the cv thread.
     std::atomic<bool> m_invert{false};
     std::atomic<double> m_thresh{100.0};
     

@@ -45,7 +45,6 @@ void ProcessorGraphSeg::process(const UMat& input, UMat& output) {
     } else {
         img_small = input_mat;
     }
-    // --- Timing ---
     double t0 = (double)cv::getTickCount();
 
     // Guided Filter (edge-preserving smoothing, O(N))

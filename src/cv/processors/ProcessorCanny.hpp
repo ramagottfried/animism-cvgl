@@ -53,11 +53,10 @@ private:
     cv::UMat m_resized;
     
     // Parameters
-    // Legacy Canny used shared params for logic AFTER Canny (Blur->Thresh)
     std::atomic<float> m_min_thresh{50.0f};
     std::atomic<float> m_max_thresh{150.0f};
     
-    std::atomic<bool> m_invert{false}; // Legacy invert happens on src_gray
+    std::atomic<bool> m_invert{false}; // applied to src_gray
     std::atomic<double> m_thresh{100.0}; // Threshold after Canny
     
     std::atomic<int> m_gauss_sigma{5};

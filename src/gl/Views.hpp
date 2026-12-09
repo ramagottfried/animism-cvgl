@@ -9,7 +9,7 @@
 #include "gl/GLWindow.hpp"
 
 // The output windows ("views"), each showing a region of the one offscreen screen texture, and the
-// loop's pacing (docs/output-plan.md, S4). View 0 is the GLWindow's own window and context:
+// loop's pacing. View 0 is the GLWindow's own window and context:
 // the scene, ImGui and the recorder live there. Every other view is a window sharing that
 // context's objects, blitting the screen texture through a read FBO of its own. All of it runs on
 // the main thread; the display link's callback thread touches only the tick state.

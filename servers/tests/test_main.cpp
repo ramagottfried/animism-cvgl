@@ -1,6 +1,6 @@
 #include <nlohmann/json.hpp>
 #include <array>
-#include <cassert> // For assertions
+#include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -14,12 +14,10 @@
 #include <unistd.h>
 using json = nlohmann::json;
 
-// Include the headers for the classes we want to test
 #include "camera/CVCamera.hpp"
 #include "camera/VideoPlayer.hpp"
 #include "camera/CameraBase.hpp"
 
-// Include the Lua and FFI components
 #include "app/ConfigLoader.hpp"
 #include "lua/CueRunner.hpp"
 #include "gl/IsfOperation.hpp"
@@ -45,7 +43,6 @@ using json = nlohmann::json;
 #include <cmath>
 
 // --- FFI Initialization ---
-// Include the actual FFI headers directly. This is cleaner and safer.
 #include "lua/ffi/CVAnalysis_FFI.hpp"
 #include "lua/LuaWrapper.hpp"
 #include "lua/ffi/MapOSC_FFI.hpp"
@@ -53,10 +50,8 @@ using json = nlohmann::json;
 #include "lua/ffi/SuperColliderManager_FFI.hpp"
 #include "lua/ffi/Utility_FFI.hpp"
 
-// A dummy callback function that does nothing.
 void dummyFrameProcessor(cv::UMat &mat)
 {
-  // This function is intentionally empty for testing.
 }
 
 bool test_supercollider_manager()
@@ -101,7 +96,6 @@ bool test_supercollider_manager()
   return success;
 }
 
-// Helper for FFI test
 template <typename T> void pushObjectToLua(LuaWrapper &lua, T &obj, const char *metatableName)
 {
   void *userdata = lua.newUserdata(sizeof(T *));
@@ -126,8 +120,7 @@ bool test_supercollider_ffi()
   lua_setglobal(lua.ptr(), "sc");
 
   // Test 1: nextID
-  // This test is about the FFI plumbing, not the allocator's base address --
-  // which has already moved once (2000 -> 4000) and broke this assertion.
+  // This test is about the FFI plumbing, not the allocator's base address;
   // test_supercollider_manager covers the allocation behaviour itself.
   int firstId = 0;
   lua.evalString("return sc:nextID()");
@@ -201,7 +194,6 @@ bool test_supercollider_ffi()
 }
 
 // --- Test for CVCamera ---
-// ... (this function is unchanged)
 bool test_cv_camera_atomics()
 {
   std::cout << "\n--- Running Test: CVCamera Atomic Stress Test ---" << std::endl;
@@ -242,7 +234,6 @@ bool test_cv_camera_atomics()
 }
 
 // --- Test for VideoPlayer ---
-// ... (this function is unchanged)
 bool test_video_player_atomics()
 {
   std::cout << "\n--- Running Test: VideoPlayer Atomic Stress Test ---" << std::endl;
@@ -292,7 +283,6 @@ bool test_video_player_atomics()
 }
 
 // --- Test for CueRunner ---
-// This test verifies the full stateful cueing system.
 bool test_lua_show_runner()
 {
   std::cout << "\n--- Running Test: CueRunner State and Cueing ---" << std::endl;
@@ -356,7 +346,6 @@ bool test_lua_show_runner()
   std::cout << "Frame 0 Output: ";
   outputBundle_frame0.print();
 
-  // --- Robust Verification ---
   // The 'init' function runs during the first tick, which happened during processOSC.
   // The output from 'init' is stored in pendingCVSettings.
   MapOSC pendingSettings = showRunner.getPendingCVSettings();
@@ -368,7 +357,6 @@ bool test_lua_show_runner()
               << "' not found in pending settings. The Lua init script may have "
                  "failed or is incorrect."
               << std::endl;
-    // Debug print keys
     std::cerr << "Available keys in pending: ";
     for (auto &p : pendingSettings.getMap())
       std::cerr << p.first << " ";
@@ -377,7 +365,6 @@ bool test_lua_show_runner()
   }
   else
   {
-    // Key exists, now we can safely access it and check the value.
     float expected_resonance = 0.7f;
     float actual_resonance = pendingSettings.at(resonance_addr).getFloat();
     if (std::abs(actual_resonance - expected_resonance) > 1e-5)
@@ -473,18 +460,18 @@ bool test_ntom()
   // consumer re-deriving through ntom() must match.
   struct Case { const char *note; double midi; };
   const Case cases[] = {
-      // the 17 spellings the old lookup table had, one octave each
+      // the plain spellings, one octave each
       {"c:4", 60}, {"c#:4", 61}, {"db:4", 61}, {"d:4", 62}, {"d#:4", 63}, {"eb:4", 63},
       {"e:4", 64}, {"f:4", 65}, {"f#:4", 66}, {"gb:4", 66}, {"g:4", 67}, {"g#:4", 68},
       {"ab:4", 68}, {"a:4", 69}, {"a#:4", 70}, {"bb:4", 70}, {"b:4", 71},
       // the holes: enharmonic naturals and double accidentals
       {"B#:4", 72}, {"E#:4", 65}, {"Cb:4", 59}, {"Fb:4", 64},
       {"Cx:4", 62}, {"C##:4", 62}, {"Ebb:4", 62}, {"Bbb:4", 69}, {"Fn:4", 65},
-      // case: the old code lowercased only the first character
+      // case: every letter of the name, not only the first
       {"EB:5", 75}, {"Eb:5", 75}, {"eb:5", 75},
       // cents, both signs, fractional
       {"F#:4-21", 65.79}, {"Bb:3+15", 58.15}, {"A:4+0.5", 69.005},
-      // negative octave: the octave's own sign is not the cents sign (threw before)
+      // negative octave: the octave's own sign is not the cents sign
       {"C:-1", 0}, {"C:-1-50", -0.5}, {"G#:-1+10", 8.1},
       // no colon at all: octave 0 -> 12*(0+1)
       {"a", 21},
@@ -502,9 +489,8 @@ bool test_ntom()
     }
   }
 
-  // Unresolvable input still returns 0 (no caller's arithmetic changes shape)
-  // -- the point of the change is that it now SAYS so on stderr, which the
-  // lines below will show in the test output.
+  // Unresolvable input returns 0 and says so on stderr, which the lines below show in the
+  // test output.
   const char *bad[] = {"H:4", "Cbbb:4", "C:", "C:x", "C:4=10", "C:4-", ""};
   for (const char *b : bad)
   {
@@ -543,7 +529,6 @@ bool test_timetags()
   uint64_t later = MapOSC::computeTimetag(1.0);
 
   // High 32 bits = seconds. Difference should be roughly 1 second * 2^32.
-  // Actually, just check that later > now.
   if (later <= now)
   {
     std::cerr << "FAILED: computeTimetag(1.0) <= computeTimetag(0.0)" << std::endl;
@@ -583,10 +568,7 @@ bool test_timetags()
 // Buffer pool ownership.
 //
 // The pool hands one slot to a (node, synth arg name) pair for the lifetime of
-// the node, so updates rewrite it in place instead of consuming the pool. The
-// defect this replaced was a blind ring counter that recycled slots out from
-// under running synths while scsynth read them at audio rate.
-// See docs/sc-sequencing-plan.md item 2.
+// the node, so updates rewrite it in place instead of consuming the pool.
 // ---------------------------------------------------------------------------
 bool test_supercollider_pool()
 {
@@ -774,7 +756,7 @@ bool test_sc_id_pool_refuses_when_full()
 // is a first-fit over the (base, channels) run /sc/chainBusPool carries.
 //
 // The owning node is normally the chain's GROUP, and scsynth sends /n_end for a
-// freed group as it does for a synth (measured, tests/sc/test_chain.scd), which
+// freed group as it does for a synth (tests/sc/test_chain.scd), which
 // is why nothing here has to be group-aware.
 // ---------------------------------------------------------------------------
 bool test_sc_leak_sweep_gate()
@@ -1336,13 +1318,7 @@ bool test_manual_bundle_construction()
   MapOSC bundle;
   bundle.addMessage("/sc/01/s_new", 100);
   bundle.addMessage("/sc/02/s_new", 200);
-  // Add timetag
-  // MapOSC doesn't easily let us add a timetag message with a double that gets read as uint64
-  // unless we mimic the Lua behavior or just trust the default.
-  // For the test, let's skip explicit timetag message and rely on default immediate or check logic
-  // separately. Actually, let's add it to verify extraction. We need to add a double that
-  // represents our uint64 if that's what the logic expects? Logic: if (typetag == 'd') scTimetag =
-  // (uint64_t)atom.getFloat(); So:
+  // The timetag is a double that the manager reads as a uint64: (uint64_t)atom.getFloat().
   bundle.addMessage("/sc/sc_timetag", (double)123456789.0);
 
   // 2. Call Manager
@@ -2883,7 +2859,7 @@ static std::array<float, 4> readScreenTexel(const Scene &scene, float fx, float 
 }
 
 // Places the analysed camera (id 0) on a 128x128 screen as `transform` (a scale and a translation,
-// as the scene's render once took) did: the area is the rect the transform covers, the size has
+// as the scene's render takes): the area is the rect the transform covers, the size has
 // that rect's pixels, so `fit` gives the transform back. A zero scale is an unknown size
 // (unplaced). The scene needs setCameraCount(>= 1) before getParameters.
 static void placeAnalysed(Scene &scene, std::vector<Parameter> &params,
@@ -3218,7 +3194,7 @@ static bool test_gl_feedback()
            "contour on top " + rgba(a) + ", frame on top " + rgba(b));
   }
 
-  // Mask tests (G2-mask). The Frame is a two-tone texture: left half grey 51 (luma 0.2), right half
+  // Mask tests. The Frame is a two-tone texture: left half grey 51 (luma 0.2), right half
   // grey 204 (luma 0.8); read at x 0.25 and 0.75.
   {
     scene.setEnabled(obj::AutoContour, false);
@@ -3445,7 +3421,7 @@ static bool test_gl_feedback()
   return ok;
 }
 
-// GPU flow on camera frames and displace in the loop (G1): frames go in through newCameraFrame,
+// GPU flow on camera frames and displace in the loop: frames go in through newCameraFrame,
 // then render; the field and the loop buffer are read back.
 static bool test_gl_flow()
 {
@@ -3960,7 +3936,7 @@ static bool test_gl_flow()
                num(after[1]));
   }
 
-  // Mask tests (G2-mask): the motion mask, read back through maskTexture. A moving pair is 4 px at
+  // Mask tests: the motion mask, read back through maskTexture. A moving pair is 4 px at
   // 1/30 s on 320x180, 0.667 frame heights per second.
   {
     struct Mk
@@ -4081,7 +4057,7 @@ static bool test_gl_flow()
              "lumakey " + mk(l) + " " + mk(r) + ", motion " + mk(m));
     }
 
-    // Mask tests (G2-combine): mask_combine over lumakey and motion. The Frame is the lumakey's
+    // Mask tests: mask_combine over lumakey and motion. The Frame is the lumakey's
     // source, grey(51) (luma 0.2, the target), so lumakey at mix 0.5 reads 0.502 where drawn.
     auto grey = [](int v) { return cv::Mat(16, 16, CV_8UC3, cv::Scalar(v, v, v)); };
     auto resetCombine = [&](const char *a, const char *b, const char *op, float lumaMix)
@@ -6181,8 +6157,7 @@ static bool test_gl_ops()
                (noSource ? "" : "source printed; ") + (noUniforms ? "" : "uniforms printed"));
   }
 
-  // 14. An input whose name is longer than 27 characters is set (Shader once cached uniform
-  // names in a 28-byte buffer, so such a uniform was never found).
+  // 14. An input whose name is longer than 27 characters is set.
   begin({"fixtures/shaders_long", "shader-lib"});
   {
     chain("long_name");
@@ -6409,7 +6384,7 @@ static bool test_gl_layers()
     Px l = read(0.25f, 0.5f);
     report("13 order", isRgb(l, 0, 0, 1), "got " + str(l) + " want 0,0,1 (layer 2 on top)");
   }
-  // --- G2: CV textures as masks (loop enabled for these) ---
+  // --- CV textures as masks (loop enabled for these) ---
   {
     struct Mk
     {
@@ -6618,7 +6593,7 @@ static bool test_gl_layers()
                  num(v));
     }
 
-    // --- G2-tex: fills, camera textures, masks drawn ---
+    // --- fills, camera textures, masks drawn ---
     // The Frame is off for these: what a drawable shows is read alone.
     scene.setEnabled(obj::Frame, false);
     auto cap = [&](const std::function<void()> &fn)
@@ -7179,7 +7154,7 @@ static bool test_gl_chain()
   const float LEFT = 0.25f, RIGHT = 0.75f, MID = 0.5f;
   auto grey = [](int v) { return cv::Mat(16, 16, CV_8UC3, cv::Scalar(v, v, v)); };
 
-  // 1. Default: the screen as before the chain existed, and nothing makes input.
+  // 1. Default: the screen alone, and nothing makes input.
   begin();
   {
     enable(obj::Frame, true);
@@ -8077,7 +8052,7 @@ static bool test_gl_chain()
   }
 
   // 25. A new point set replaces the last one: a line through the middle, then one along the top
-  // edge, leaves the middle empty (the line mesh appends, so this was a trail of every set sent).
+  // edge, leaves the middle empty (the line mesh must not append).
   begin();
   {
     line();
@@ -8383,7 +8358,7 @@ int main()
 
   // all_tests_passed &= test_cv_camera_atomics();
   // all_tests_passed &= test_video_player_atomics();
-  all_tests_passed &= test_lua_show_runner();            // Use the new, more comprehensive test
+  all_tests_passed &= test_lua_show_runner();
   all_tests_passed &= test_ntom();                       // Verify note-name -> MIDI
   all_tests_passed &= test_timetags();                   // Verify timetag functionality
   all_tests_passed &= test_supercollider_manager();      // Verify SuperColliderManager
@@ -8429,11 +8404,6 @@ int main()
   all_tests_passed &= test_gl_chain();   // /chain, routing, targets, the loop stage (hidden window)
   all_tests_passed &= test_gl_views();   // the views' windows and their regions (hidden windows)
   all_tests_passed &= test_gl_record();  // screen recording through ffmpeg (hidden window)
-
-  // We can add a placeholder for the DeckLink test for when you have the
-  // hardware #ifdef WITH_BLACKMAGIC
-  //     all_tests_passed &= test_decklink_camera_atomics();
-  // #endif
 
   std::cout << "\n---------------------------------" << std::endl;
   if (all_tests_passed)

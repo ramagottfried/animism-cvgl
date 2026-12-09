@@ -20,7 +20,6 @@ ProcessorTextureSynthesis::ProcessorTextureSynthesis() {
 }
 
 void ProcessorTextureSynthesis::reset() {
-    // Clear history? 
 }
 
 void ProcessorTextureSynthesis::loadModel(const std::string& path) {
@@ -39,7 +38,6 @@ void ProcessorTextureSynthesis::loadModel(const std::string& path) {
         m_model_loaded = true;
         std::cout << "\033[1;32m[TextureSynthesis] Loaded model: " << path << "\033[0m" << std::endl;
         
-        // List layers for debug
         m_layer_names = m_net.getLayerNames();
         
         std::cout << "Layers (" << m_layer_names.size() << "): ";
@@ -47,7 +45,6 @@ void ProcessorTextureSynthesis::loadModel(const std::string& path) {
             std::cout << m_layer_names[i]  << std::endl;
         std::cout << std::endl;
 
-        // Reset index if valid
         m_layer_index = 0;
         if (!m_layer_names.empty()) {
             m_layer_name = m_layer_names[0];
@@ -67,12 +64,11 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
     
     std::unique_lock<std::mutex> lock(m_net_mutex, std::try_to_lock);
     if (!lock.owns_lock()) {
-        // std::cerr << "[ONNX] Mutex contention - skip frame" << std::endl;
         return;
     }
     
     if (m_net.empty()) {
-        // Only print once per second to avoid spam
+        // At most once per second.
         static auto last_print = std::chrono::steady_clock::now();
         auto now = std::chrono::steady_clock::now();
         if (std::chrono::duration_cast<std::chrono::seconds>(now - last_print).count() >= 1) {
@@ -96,12 +92,7 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
     cv::resize(input, resized_input, Size(w, h));
     
     // Create Blob (NCHW)
-    // Scale: 1/255.0 to normalize to 0-1 if that's what model expects?
-    // User didn't specify, but typical StyleTransfer/TextureSynth models expect floats 0-1 or 0-255.
-    // Let's assume standard 0-1 normalization for now or just pass raw if it handles it.
-    // Actually, blobFromImage defaults to no scaling if scalefactor=1.0. 
-    // Let's use 1.0 (0-255 range) first. If typical PyTorch, might need 1/255.
-    // Let's default to Normalization [0,1].
+    // Scaled 1/255 to 0-1.
     Mat blob = blobFromImage(resized_input, 1.0/255.0, Size(w, h), Scalar(0,0,0), false, false);
     
     m_net.setInput(blob);
@@ -110,14 +101,11 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
     Mat resultBlob;
     try {
         if (!m_layer_name.empty()) {
-            // Debug: uncomment to trace layer issues
-            // std::cout << "[ONNX] Forward layer: " << m_layer_name << std::endl;
             resultBlob = m_net.forward(m_layer_name);
         } else {
             resultBlob = m_net.forward();
         }
     } catch (const cv::Exception& e) {
-        // Log the error so we know what's happening
         std::cerr << "\033[1;33m[ONNX] Forward failed for layer '" << m_layer_name << "': " << e.what() << "\033[0m" << std::endl;
         return;
     }
@@ -188,7 +176,7 @@ void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
                 }
                 out_f /= (float)channels;
             } else {
-                // Max across channels (original behavior)
+                // Max across channels
                 out_f = Mat::zeros(outH, outW, CV_32F);
                 for (int c = 0; c < channels; c++) {
                     Mat channel_slice(outH, outW, CV_32F, blob3d.ptr<float>(c));

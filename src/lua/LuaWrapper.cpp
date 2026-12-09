@@ -9,21 +9,18 @@
 
 using namespace std;
 
-// stack is already unwound when pcall is finished, so to get full error report
-// we will have to push a c callback function to the stack and point to it with pcall
+// Expects the error string on top of the stack; call only after a failure. Removes it.
 void LuaWrapper::printError(const char *msg)
 {
     std::string err = "lua error: ";
     if(msg)
         err = string(msg);
         
-    err += lua_tostring(L, -1); // error string (note, only call this fuction if there is an error!)
-    
-    //printf("%s\n", err.c_str());
+    err += lua_tostring(L, -1);
     
     error_cb(err);
 
-    lua_remove(L, -1); // Remove error/"msg" from stack.x
+    lua_remove(L, -1);
 }
 
 int LuaWrapper::loadFile(const string& filename)
@@ -31,10 +28,7 @@ int LuaWrapper::loadFile(const string& filename)
     int iErr = luaL_loadfile(L, filename.c_str() );
     if( !iErr )
     {
-        // printf("loaded %s\n", filename.c_str());
-        /*
-         call lua file main which puts functions in global table
-         */
+        // runs the file's main chunk, which puts its functions in the global table
         iErr = lua_pcall (L, 0, LUA_MULTRET, 0);
         if( iErr ){
             std::string err = "error evaluating file  " + filename + "\n";
@@ -54,13 +48,11 @@ void LuaWrapper::callFunction(const char* fnName, int nargs, int nreturns )
 {
     // usage: args should be already on top of stack
     
-    // Push the function name onto the stack before the args
     lua_pushstring (L, fnName );
     lua_gettable (L, LUA_GLOBALSINDEX);
     lua_insert(L, -1 - nargs);
 
     lua_pushcfunction( L, pcall_error_handler );
-    // move it before function and arguments
     lua_insert( L, -2 - nargs );
     
     if( lua_pcall (L, nargs, nreturns, -2 - nargs) != 0 )
@@ -68,9 +60,7 @@ void LuaWrapper::callFunction(const char* fnName, int nargs, int nreturns )
         printError();
     }
 
-    // function is still on stack here, but we wait to pop it until
-    // after the return value has been retreaved.
-    // caller should next call clearStack() after getting the return value via table2bundle()
+    // The return values stay on the stack; the caller calls clearStack() after reading them.
 }
 
 void LuaWrapper::evalString(const char* str)
@@ -134,7 +124,6 @@ void LuaWrapper::printstack(const char * tag)
     printf("[%s stack ]:\t", tag);
 
       for (int i=1; i <= top; i++) {
-        //printf("%d\t%s\t", i, luaL_typename(L,i));
         switch (lua_type(L, i)) {
           case LUA_TNUMBER:
             printf("%g (number) \t",lua_tonumber(L,i));
@@ -163,7 +152,7 @@ void LuaWrapper::printstack(const char * tag)
 }
 
 std::optional<std::string> LuaWrapper::getTableString(const char* key, int tableIndex) {
-    getField(key, tableIndex); // Use the existing wrapper method
+    getField(key, tableIndex);
     if (isString()) {
         std::string val = getString();
         pop(1);

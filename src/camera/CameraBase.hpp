@@ -10,9 +10,6 @@
 class CameraBase
 {
 public:
-    // A virtual destructor is ESSENTIAL for any base class
-    // with virtual functions. This prevents resource leaks when a derived
-    // object is deleted via a base class pointer.
     virtual ~CameraBase() = default;
 
     inline bool hasCamera() const { return m_opencamera; }
@@ -29,8 +26,6 @@ public:
     inline void setFlip(Flip flip) { m_flip = flip; }
     inline Flip getFlip() const { return m_flip; }
 
-    // These methods should all be virtual to allow for polymorphic control.
-    // We use a consistent signature for pause() across all cameras.
     virtual void start() {}
     virtual void stop() {}
     virtual void pause(bool should_pause) {}

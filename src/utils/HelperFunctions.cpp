@@ -10,10 +10,8 @@ namespace {
 // "<letter><accidental?>" -> semitone within the octave (Cb is -1, B# is 12 --
 // the octave arithmetic absorbs both), or nullopt when the name
 // is not a note name at all. The semitone is COMPUTED from the letter plus the
-// accidental rather than looked up in a list of spellings: a hand-kept list
-// cannot be complete (the one this replaced had 17 entries and no b#, e#, cb,
-// fb or double accidental, and fell through to 0 -- which is C-1, a real note --
-// for anything it didn't know). The first character is the letter and everything
+// accidental rather than looked up in a list of spellings, so b#, e#, cb, fb and double
+// accidentals all work. The first character is the letter and everything
 // after it is the accidental, so "bb" is B-flat and "bbb" is B-double-flat.
 // Case-insensitive throughout ("EB:5" == "eb:5" == "Eb:5").
 optional<int32_t> noteNameToStep( const string & noteName )
@@ -55,10 +53,8 @@ optional<int32_t> noteNameToStep( const string & noteName )
 // that repo precomputes `midi` from this same arithmetic, so a consumer
 // re-deriving from a `pitch` string through the Lua ntom() global must agree.
 //
-// A name it cannot read returns 0 -- as before, so no caller's arithmetic
-// changes shape -- but says so on stderr: 0 is MIDI note C-1, not an error
-// code, and the silent fallback is how a B# read off a drawing became C-1 with
-// nothing in the log.
+// A name it cannot read returns 0 and says so on stderr: 0 is MIDI note C-1, not an error
+// code.
 double cvgl::ntom( const string & note )
 {
     int32_t oct = 0;
@@ -72,9 +68,7 @@ double cvgl::ntom( const string & note )
         const string offset_str = note.substr(found+1);
 
         // The octave's own sign is part of the octave: the cents sign is the
-        // first +/- AFTER the octave digits, not the first one in the string
-        // (searching for the first '-' read "-1" as an empty octave plus -1
-        // cents, and stoi("") threw).
+        // first +/- AFTER the octave digits, not the first one in the string.
         size_t pos = 0;
         if( pos < offset_str.size() && (offset_str[pos] == '-' || offset_str[pos] == '+') ) ++pos;
         const size_t digits_start = pos;
@@ -138,7 +132,6 @@ double cvgl::lineLookup( double t, std::vector<double> x, std::vector<double> y 
     }
     
     
-//    if( i >= len-1 )
     
     return y.back();
    

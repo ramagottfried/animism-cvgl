@@ -10,9 +10,6 @@
 
 #include <opencv2/core.hpp>
 
-// We remove background_segm.hpp as it's now internal to ProcessorDifference
-// #include "opencv2/video/background_segm.hpp" 
-
 #include "cv/AnalysisData.hpp"
 #include "utils/ThreadPool.hpp"
 #include "utils/NewestGate.hpp"
@@ -24,7 +21,7 @@ class CVPipeline : public IControllable
 {
 
 public:
-  CVPipeline(); // Defined in cpp
+  CVPipeline();
 
   // Preprocess: runs `proc` on the frame and returns the `in_use` textures it published (names
   // without "cv_"). `proc` is reset when it differs from the last one run (null included). `proc`
@@ -104,13 +101,12 @@ public:
   virtual void stop();
 
 
-  // setters
   std::vector<Parameter> getParameters() override;
   std::vector<Parameter> getStrategyParams();
 
   inline size_t imageSize()
   {
-    // This will now be based on the back buffer, which is correct for analysis purposes.
+    // Of the back buffer, which is what analysis reads.
     return m_frame_back.rows * m_frame_back.cols;
   }
 
@@ -138,7 +134,7 @@ protected:
   void processResult(uint64_t seq, ICVProcessor *proc, AnalysisData data);
 
   // Processor Integration
-  // We hold all available strategies. (Moved up for safe destruction order: ThreadPool dies first)
+  // Every available strategy; declared before the thread pools so the pools' threads die first.
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
   std::vector<std::string> m_processor_keys; // parallel to m_processors
   // Written by /cv/use/preprocess on whichever thread sets it; read by the camera thread and the
@@ -147,13 +143,9 @@ protected:
   // Processor change count: bumped by a real processor change (selectProcessor).
   std::atomic<uint64_t> m_n_processor_changes{1};
   // Makes (m_n_processor_changes, m_n_tracking_restarts, m_active_processor) change and be read
-  // together. With three separate atomics no load order makes the triple consistent: a frame
-  // stamped with an old tracking restart count but a new processor change count (or the reverse)
-  // would let a cue see one frame tracked against stale history. Under this lock a frame's
-  // processor change count, tracking restart count and processor always belong together, so a new
-  // processor change count implies a new tracking restart count and the new processor. The
-  // atomics stay atomic because the GUI and CueRunner read them lock-free. Lock order:
-  // m_process_lock -> m_select_lock; nothing takes m_process_lock while holding this.
+  // together, so a frame's processor change count, tracking restart count and processor always
+  // belong together. The atomics stay atomic because the GUI and CueRunner read them lock-free.
+  // Lock order: m_process_lock -> m_select_lock; nothing takes m_process_lock while holding this.
   std::mutex m_select_lock;
   // Tracking restart count: bumped by a real processor change and by /cv/track/reset. Guarded by
   // m_select_lock. A frame tracked after a restart starts from empty history (runTracking).

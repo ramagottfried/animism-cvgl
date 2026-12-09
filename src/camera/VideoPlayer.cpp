@@ -3,11 +3,9 @@
 
 using namespace std;
 
-// Constructor definitions...
 VideoPlayer::VideoPlayer() { m_type = "videoplayer"; }
 VideoPlayer::VideoPlayer(const string& file) { m_type = "videoplayer"; loadFile(file); }
 
-// The virtual destructor ensures stop() is called correctly.
 VideoPlayer::~VideoPlayer()
 {
     stop();
@@ -33,7 +31,6 @@ bool VideoPlayer::loadFile(const string &file)
 
 void VideoPlayer::setFrame(size_t frameNum)
 {
-    // This write is now thread-safe.
     manual_frame.store(frameNum);
 }
 
@@ -53,7 +50,6 @@ void VideoPlayer::cvCamLoop()
             {
                 bool do_callback = true;
 
-                // This read is now thread-safe.
                 bool seeked = false;
                 long frame_to_set = manual_frame.load();
                 if( frame_to_set >= 0 && frame_to_set < (long)nFrames )
@@ -141,7 +137,6 @@ void VideoPlayer::stop()
         cap.release();
 }
 
-// Implementations for getCurrentFrame, getNumFrames, getFrameRate...
 double VideoPlayer::getCurrentFrame()
 {
     return (double)m_position.load();

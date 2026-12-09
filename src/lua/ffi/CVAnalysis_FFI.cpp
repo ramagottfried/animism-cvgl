@@ -3,13 +3,10 @@
 #include "lua.hpp"
 #include <iostream>
 
-// Helper to safely get the AnalysisData* from the Lua userdata object.
 static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
     void* userdata = luaL_checkudata(L, index, "cvgl.AnalysisData");
     return *static_cast<const AnalysisData**>(userdata);
 }
-
-// --- Lua Method Implementations ---
 
 // Special case for get_num_contours, which takes no contour_idx argument.
 static int l_analysis_num_contours(lua_State* L) {
@@ -54,7 +51,6 @@ static int l_analysis_aspect(lua_State* L) {
         return 1; \
     }
 
-// Macro for properties that return an int.
 #define LUA_ANALYSIS_GETTER_INT(name, property) \
     static int l_analysis_##name(lua_State* L) { \
         const AnalysisData* data = check_analysis_data(L); \
@@ -68,7 +64,6 @@ static int l_analysis_aspect(lua_State* L) {
         return 1; \
     }
 
-// Generate all the simple getter methods using the macros.
 LUA_ANALYSIS_GETTER_INT(parent, parent)
 LUA_ANALYSIS_GETTER(contour_area, contour_area)
 LUA_ANALYSIS_GETTER(hull_area, hull_area)
@@ -100,15 +95,13 @@ LUA_ANALYSIS_GETTER(start_centroid_y, start_centroid_y)
 LUA_ANALYSIS_GETTER(delta_centroid_x, delta_centroid_x)
 LUA_ANALYSIS_GETTER(delta_centroid_y, delta_centroid_y)
 LUA_ANALYSIS_GETTER(delta_centroid_dist, delta_centroid_dist)
-// Shape Metrics
 LUA_ANALYSIS_GETTER(fill_ratio, fill_ratio)
 LUA_ANALYSIS_GETTER(solidity, solidity)
 LUA_ANALYSIS_GETTER(extent, extent)
 
-// ID getter (returns ID for a given index)
 LUA_ANALYSIS_GETTER_INT(id, id)
 
-// Helper macro for vector getters (returns table of 1-based indices)
+// Vector getters: a table of 1-based indices.
 #define LUA_ANALYSIS_VECTOR_GETTER(name, property) \
     static int l_analysis_##name(lua_State* L) { \
         const AnalysisData* data = check_analysis_data(L); \
@@ -127,14 +120,14 @@ LUA_ANALYSIS_VECTOR_GETTER(noteOn_idx, noteOn_idx)
 LUA_ANALYSIS_VECTOR_GETTER(sustain_idx, sustain_idx)
 LUA_ANALYSIS_VECTOR_GETTER(noteOff_prev_idx, noteOff_prev_idx)
 
-// Special getter for prev_id that doesn't add +1 to values (they are IDs, not indices)
+// prev_id holds IDs, not indices: values are not shifted to 1-based.
 static int l_analysis_prev_id(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L);
     lua_newtable(L);
     if (data) {
         for (size_t i = 0; i < data->prev_id.size(); ++i) {
-            lua_pushinteger(L, data->prev_id[i]); // No +1 for IDs
-            lua_rawseti(L, -2, i + 1); // But Lua table is still 1-indexed
+            lua_pushinteger(L, data->prev_id[i]);
+            lua_rawseti(L, -2, i + 1);
         }
     }
     return 1;
@@ -144,18 +137,15 @@ static int l_analysis_prev_id(lua_State* L) {
 
 
 static int l_analysis_contour_points(lua_State* L) {
-    // 1. Get the AnalysisData* from the userdata at stack index 1.
     const AnalysisData* data = check_analysis_data(L);
 
-    // 2. Get the contour index (as an integer) from stack index 2.
     int contour_index = luaL_checkinteger(L, 2);
 
-    // 3. Create the table that we will return.
     lua_newtable(L);
     int return_table_idx = lua_gettop(L);
 
-    // --- Normalization and Population Logic ---
-    // Lua uses 1-based indexing, C++ uses 0-based.
+    // contour_index is 1-based. Points are normalized to 0-1 with y flipped (up is +y), like
+    // centroid_y.
     if (data && contour_index >= 1 && contour_index <= data->ncontours) {
         const auto& contour = data->contours[data->contour_idx[contour_index - 1]];
         float full_width = 2.f * data->halfW;
@@ -163,48 +153,40 @@ static int l_analysis_contour_points(lua_State* L) {
 
         if (full_width > 0 && full_height > 0) {
             for (int i = 0; i < contour.rows; ++i) {
-                // Create a table for a single point: {x = ..., y = ...}
                 lua_newtable(L);
 
                 float px = static_cast<float>(contour.at<cv::Point>(i).x);
                 float py = static_cast<float>(contour.at<cv::Point>(i).y);
 
-                // Normalize to [0, 1] range and flip Y-axis for graphics coordinates
                 lua_pushnumber(L, px / full_width);
                 lua_setfield(L, -2, "x");
 
                 lua_pushnumber(L, 1.f - (py / full_height));
                 lua_setfield(L, -2, "y");
 
-                // Add this point table to our return table at the correct index.
                 lua_rawseti(L, return_table_idx, i + 1);
             }
         }
     }
 
-    // The table of points is now at the top of the stack. Return 1 to indicate one return value.
     return 1;
 }
 
-// Helper to get MapOSC* from Lua (copied from MapOSC_FFI.cpp logic)
 static MapOSC* get_maposc_from_lua(lua_State* L, int index) {
     void* userdata = luaL_checkudata(L, index, "cvgl.MapOSC");
     return *static_cast<MapOSC**>(userdata);
 }
 
-// Method to populate an OSC bundle with the full analysis data
 static int l_analysis_populate_bundle(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L, 1);
     MapOSC* bundle = get_maposc_from_lua(L, 2);
     
     if (data && bundle) {
-        // Efficiently merge C++ analysis data into the destination bundle
         bundle->merge(data->getOSC());
     }
     return 0;
 }
 
-// A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg analysis_methods[] = {
     { "populate_bundle", l_analysis_populate_bundle },
     { "contour_points", l_analysis_contour_points },

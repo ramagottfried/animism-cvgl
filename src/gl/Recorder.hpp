@@ -18,7 +18,7 @@
 // render never waits on the GPU) and piped, as raw BGRA, to an `ffmpeg` child process that encodes
 // it. Output is a fixed rate (Recording.hpp's schedule): a repeat when the render is slow, a skip
 // when it is fast. Everything but request()/requested() is for the GL thread; the writer thread
-// shares only one mutex with it. Spec: docs/output-plan.md, S3.
+// shares only one mutex with it.
 class Recorder
 {
 public:

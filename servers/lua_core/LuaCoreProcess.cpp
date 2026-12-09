@@ -1,4 +1,3 @@
-// in servers/lua_core/LuaCoreProcess.cpp
 
 #include "LuaCoreProcess.hpp"
 
@@ -6,7 +5,6 @@
 #include "app/CueAppSetup.hpp"
 #include <nlohmann/json.hpp>
 
-// Core CVGL includes
 #include "params/IControllable.hpp"
 #include "lua/OscAutocomplete.hpp"
 #include "params/ParameterHelpers.hpp"
@@ -14,7 +12,6 @@
 #include "lua/ffi/Utility_FFI.hpp"
 #include "gl/Scene.hpp"
 
-// Camera provider headers
 #include "camera/CameraFactory.hpp"
 
 #include "camera/VideoPlayer.hpp"
@@ -107,8 +104,7 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
   //
   // receivedBundle -> setMainParams does an unguarded lookup in m_params, which
   // initMainParamHandlers is still inserting into (and rehashing) until the line above.
-  // Starting the reader earlier is a data race that crashes in unordered_map::find -- rare
-  // until scsynth was actually registered for /notify, which made it reply during setup.
+  // Starting the reader earlier is a data race that crashes in unordered_map::find.
   //
   // m_params is build-once-then-read-only, so no lock is needed as long as this ordering
   // holds. Do not move this call earlier.
@@ -220,10 +216,8 @@ void LuaCoreProcess::setMainParams(MapOSC &b)
 {
   for (const auto &[addr, val] : b.getMap())
   {
-    // Find the handlers for this address (O(1) average time).
     if (const auto *handlers = m_params.handlers(addr))
     {
-      // If found, call the associated lambda functions.
       for (const auto &handler : *handlers)
       {
         handler(val);
@@ -396,11 +390,9 @@ void LuaCoreProcess::initMainParamHandlers()
   }
 
   std::cout << "--- Discovered OSC API ---" << std::endl;
-  // Sort for a clean, alphabetical printout
   std::sort(doc_params.begin(), doc_params.end(),
             [](const Parameter *a, const Parameter *b) { return a->address < b->address; });
 
-  // Unique (simple address check)
   auto last =
       std::unique(doc_params.begin(), doc_params.end(),
                   [](const Parameter *a, const Parameter *b) { return a->address == b->address; });
@@ -516,9 +508,9 @@ void LuaCoreProcess::stop()
 
   // Silence what we started. Synths spawned with a doneAction free themselves,
   // but a persistent voice (granubuf with loop = 1, say) runs until something
-  // frees it -- so quitting the app used to leave the group playing, with no
-  // client left to control it. Only the voice group is touched; group 1 keeps
-  // the boot script's fx chain, which is not ours to end.
+  // frees it, and would keep playing with no client left to control it. Only the
+  // clearable groups are touched; group 1 keeps the boot script's fx chain, which is
+  // not ours to end.
   m_sc_manager.freeVoiceGroup();
 
   // Send /notify 0 (bye) to deregister from SuperCollider
@@ -652,7 +644,6 @@ void LuaCoreProcess::processFrame(cv::UMat &frame, int camera_id)
     }
     else
     {
-      // Log dropped frame?
       static int drop_count = 0;
       if (drop_count++ % 30 == 0)
         std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
@@ -691,8 +682,7 @@ void LuaCoreProcess::sendOSCBundle(MapOSC &bundle)
   if (bundle.getMap().empty())
     return;
 
-  // This function can be called from multiple threads.
-  // We assume setMainParams is internally thread-safe or its effects are non-critical.
+  // Called from multiple threads.
   setMainParams(bundle);
 
   cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, [this](const std::string &addr)
@@ -957,7 +947,7 @@ void LuaCoreProcess::installInputCallbacks()
     claimed += sc.label;
   }
   // Not a key event: GLFW's macOS menu turns Cmd+Q into a window-close request. (Cmd+Esc never
-  // reaches the key callback on macOS, measured, so it cannot be a shortcut.)
+  // reaches the key callback on macOS, so it cannot be a shortcut.)
   claimed += ", cmd+q=quit";
   std::cout << "\033[1;32mKeyboard reserved by the window: " << claimed << "\033[0m" << std::endl;
 }
@@ -1115,7 +1105,7 @@ void LuaCoreProcess::onMouseButton(GLFWwindow *window, int button, int action, i
 void LuaCoreProcess::captureFrame(int camera_id, const std::string &filename)
 {
   // Capture from the thread-safe analysis frame buffer.
-  // The camera_id parameter is now ignored to guarantee safety.
+  // camera_id is ignored.
   const cv::UMat &analysis_frame = m_cv.analysisFrame();
   if (!analysis_frame.empty())
   {

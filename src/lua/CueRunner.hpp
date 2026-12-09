@@ -80,7 +80,8 @@ public:
   void keyToLua(int glfwKey, int action, int mods);
 
   // Deliver a mouse button press/release to the cue as a "mouse" event.
-  // Position is passed in both normalized (0-1 over the window) and pixel form.
+  // Position is 0-1 over the screen the piece renders (past 0-1 over the black bars), Y down,
+  // and the same in screen pixels.
   void mouseToLua(int button, int action, int mods, double nx, double ny, double px, double py);
 
   // Check if there are pending CV settings from cue init
@@ -208,7 +209,7 @@ private:
   // Lock-free cache of the latest analysis data for timer/osc threads
   std::shared_ptr<const AnalysisData> m_cachedAnalysisData = std::make_shared<AnalysisData>();
 
-  // Integrated MIDI Manager and Parser
+  // MIDI
   MidiManager m_midiManager;
   std::vector<MidiManager::PortResult> m_midiResults;
   std::unordered_map<std::string, MidiParser> m_midiParsers; // keyed by device
@@ -233,9 +234,7 @@ private:
 
   SuperColliderManager *m_scManager = nullptr;
 
-  // The Janitor only needs to run often enough to notice a node that is already
-  // 500ms past its expected end, so it is throttled rather than run per tick,
-  // and always called with m_luaLock released.
+  // When maybeRunJanitor last ran SuperColliderManager::tick() (steady-clock ns).
   std::atomic<int64_t> m_lastJanitorNs{0};
 
   void timerLoop();
@@ -243,10 +242,10 @@ private:
   void stopTimer();
 
   /**
-   * Runs the SuperCollider Janitor at most every ~100ms, from whichever thread
-   * gets there first. MUST be called outside m_luaLock: it only touches
-   * SuperColliderManager state (which has its own mutex), and holding the Lua
-   * lock across it is what made the frame path wait on the timer thread.
+   * Runs SuperColliderManager::tick() (the leak sweep and buffer-map requests) at
+   * most every 100 ms, from whichever thread gets there first. MUST be called
+   * outside m_luaLock: tick() takes only the manager's own mutex, and holding the
+   * Lua lock across it makes the frame path wait on the timer thread.
    */
   void maybeRunJanitor();
 

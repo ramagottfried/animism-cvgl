@@ -2,9 +2,6 @@
 #include <chrono>
 #include <cstring>
 
-/**
- libo utills
- */
 #define OSC_HEADER_SIZE 16 // bundle\0 + 8 byte timetag.
 #define OSC_IDENTIFIER "#bundle\0"
 #define OSC_IDENTIFIER_SIZE 8
@@ -46,8 +43,6 @@
 #define OSC_LITTLE_ENDIAN __LITTLE_ENDIAN
 #endif
 #endif
-
-// need to handle the case where these are not defined
 
 #if OSC_BYTE_ORDER == OSC_LITTLE_ENDIAN
 #define hton16(x) OSC_BYTE_SWAP16(x)
@@ -107,12 +102,9 @@ inline size_t osc_util_getPaddingForNBytes(size_t n)
   return (n + 4) & 0xfffffffc;
 }
 
-/**
- OSC Atom
- */
-OSCAtom::OSCAtom(const OSCAtom &other) : type(other.type) // First, copy the type
+OSCAtom::OSCAtom(const OSCAtom &other) : type(other.type)
 {
-  // Now, copy only the active member based on the type
+  // Copies only the member the type says is active.
   switch (type)
   {
   case 'f':
@@ -142,18 +134,15 @@ OSCAtom::OSCAtom(const OSCAtom &other) : type(other.type) // First, copy the typ
       // No value to copy, type carries the information
       break;
   case 's':
-    // For std::string, use its copy constructor
     str_val = other.str_val;
     break;
   case OSC_BUNDLE_TYPETAG:
-    // For unique_ptr, create a new MapOSC by copying the one from other
     if (other.map_val)
     {
       map_val = std::make_unique<MapOSC>(*other.map_val);
     }
     break;
   default:
-    // For any other case, the default-initialized m_val is sufficient
     break;
   }
 }
@@ -192,10 +181,6 @@ size_t OSCAtom::getSizeInBytes() const
   }
 }
 
-/**
- OSCAtomVector
-*/
-
 OSCAtomVector::OSCAtomVector(std::vector<std::unique_ptr<OSCAtom>> vec)
 {
   for (size_t i = 0; i < vec.size(); i++)
@@ -212,10 +197,6 @@ OSCAtomVector::OSCAtomVector(const OSCAtomVector &other)
   }
 }
 
-/**
- MapOSC
- */
-
 MapOSC::MapOSC(const MapOSC &other)
 {
   for (auto &it : other.address_lookup)
@@ -228,24 +209,21 @@ void MapOSC::inputOSC(long len, char *ptr)
 {
 
   // MapOSC is a bundle, so we can add elements directly
-  // buf substr is crashing now, maybe because of the internal null chars, not sure yet
 
   // Check for Bundle Header
   if (len >= 8 && strncmp(ptr, "#bundle", 7) == 0)
   {
-      // It is a bundle, proceed below
+      // a bundle: parsed below
   }
   else
   {
-      // It is a raw message
+      // a bare message
       inputMessage(len, ptr);
       return;
   }
 
   string buf(ptr, len);
 
-  // printf("MapOSC::inputOSC %ld bytes\n %s\n", len, buf.c_str());
-  
 
   if(!buf.starts_with("#bundle")) {
     printf("MapOSC::inputOSC %ld bytes\n %s\n", len, buf.c_str());
@@ -255,7 +233,7 @@ void MapOSC::inputOSC(long len, char *ptr)
   // Parse Bundle Timetag (bytes 8-15)
   if (len >= 16)
   {
-    // Safe unaligned read
+    // unaligned read
     uint64_t net_val;
     memcpy(&net_val, ptr + 8, 8);
     m_timetag = ntoh64(net_val);
@@ -269,20 +247,8 @@ void MapOSC::inputOSC(long len, char *ptr)
     memcpy(&net_size, ptr + _n, 4);
     size_t msg_size = ntoh32(net_size);
 
-    // Recursively handle nested bundles or messages
-    // If it's a bundle, inputOSC (via inputMessage redirect or direct call) handles it?
-    // Actually, inputMessage checks for #bundle at start now? No, inputOSC does.
-    // But inputMessage is for Messages.
-    // If we want to support nested bundles merging into this map, we should check here.
-    // But sticking to strict refactor of existing logic:
-    
-    // Check for nested bundle
+    // A nested bundle is flattened into this map.
     if (msg_size >= 8 && strncmp(ptr + _n + 4, "#bundle", 7) == 0) {
-        // Recursive call to flatten nested bundle into this MapOSC
-        // inputOSC(msg_size, ptr + _n + 4); 
-        // Be careful with infinite recursion if malformed.
-        // For now, let's trust inputMessage can handle it if we modify it, 
-        // or just call inputOSC if we want recursive flattening.
         inputOSC(msg_size, ptr + _n + 4);
     } else {
         inputMessage(msg_size, ptr + _n + 4);
@@ -346,8 +312,6 @@ size_t MapOSC::serializeMessage(char *buf, size_t remaining_size, const char *ad
   {
     const OSCAtom &at = atoms[i];
     *ttptr++ = at.typetag();
-
-    // Safety check? (existing code commented it out)
 
     switch (at.typetag())
     {
@@ -434,7 +398,6 @@ size_t MapOSC::serializeMessage(char *buf, size_t remaining_size, const char *ad
 
 uint64_t MapOSC::hostToNet64(uint64_t val)
 {
-  // Use the macro defined in this file
   return OSC_BYTE_SWAP64(val);
 }
 
@@ -457,8 +420,6 @@ void MapOSC::serializeIntoBuffer(char *ptr, size_t size) const
                                    it.second         // OSCAtomVector
     );
   }
-
-  // printf("_n %ld \n", _n);
 }
 
 std::string MapOSC::getSerializedString() const
@@ -477,20 +438,15 @@ uint64_t MapOSC::computeTimetag(double offsetSeconds)
 {
   using namespace std::chrono;
 
-  // 1. Get current time since epoch (Jan 1 1970)
   auto now = system_clock::now();
 
-  // 2. Add offset
   if (offsetSeconds != 0.0)
   {
-    // Convert double seconds to duration
     auto offsetDuration = duration_cast<system_clock::duration>(duration<double>(offsetSeconds));
     now += offsetDuration;
   }
 
-  // 3. Convert to NTP time
-  // NTP Epoch is Jan 1 1900. Unix Epoch is Jan 1 1970.
-  // Difference is 2,208,988,800 seconds.
+  // NTP epoch is 1900, Unix epoch 1970: 2,208,988,800 seconds apart.
   const uint64_t NTP_OFFSET_SECONDS = 2208988800ULL;
 
   auto durationSinceEpoch = now.time_since_epoch();
@@ -499,10 +455,7 @@ uint64_t MapOSC::computeTimetag(double offsetSeconds)
 
   uint64_t ntpSeconds = secondsSinceEpoch.count() + NTP_OFFSET_SECONDS;
 
-  // Convert fractional part (usually nanoseconds for system_clock) to 32-bit fraction
-  // 2^32 = 4294967296
-  // fraction = (fractional_part_in_ns * 2^32) / 1,000,000,000
-
+  // 32-bit fraction: fractional seconds * 2^32
   double fractionalPart = duration_cast<duration<double>>(fractionalSeconds).count();
   uint32_t ntpFraction = (uint32_t)(fractionalPart * 4294967296.0);
 
@@ -549,8 +502,6 @@ void MapOSC::inputMessage(long len, char *ptr)
 {
     if (len < 4) return;
 
-    // Use string_view/string for convenience, but be careful with binary data construction
-    // Constructing string from ptr, len copies the data. 
     string msgBuf(ptr, len);
 
     // 1. Address Pattern
@@ -571,7 +522,7 @@ void MapOSC::inputMessage(long len, char *ptr)
 
     size_t typetags_end = msgBuf.find('\0', typetags_start);
     if (typetags_end == string::npos) {
-         // Maybe non-null terminated? Treat as empty args or invalid.
+         // unterminated type tags: treated as no args
          address_lookup.emplace(addr, OSCAtomVector());
          return;
     }
@@ -691,24 +642,11 @@ void MapOSC::inputMessage(long len, char *ptr)
                 if (current_offset + 4 > static_cast<size_t>(len)) break;
                 int32_t blob_len;
                 memcpy(&blob_len, dataPtr, 4);
-                // Be careful with bounds
-                // blob_len is size of bundle INCLUDING header?
-                // MapOSC constructor takes len and ptr.
                 newVec.appendValue(MapOSC((long)ntoh32(blob_len), (char*)dataPtr + 4)); 
-                // dataPtr points to size? No, typetags logic in switch assumes dataPtr is at value.
-                // For bundle, is it size then bundle?
-                // OSC spec: "Length of the following bundle" (4 bytes) "The bundle contents".
-                // So if type is '[', the arg is a bundle.
-                // Wait, OSC_BUNDLE_TYPETAG is usually not a type tag char.
-                // It's a placeholder? No, standard OSC uses brackets [ ] for arrays.
-                // The switch in inputOSC used `OSC_BUNDLE_TYPETAG`.
-                // Checking MapOSC.hpp/OSCAtom: OSC_BUNDLE_TYPETAG might be defined as something specific?
-                // Assuming it works as per previous code.
                 bytes_to_next = 4 + ntoh32(blob_len); // Size integer + bundle content
             }
             break;
             default:
-                 // printf("MapOSC::inputMessage: unhandled input type %c\n", type);
                  break;
             }
 

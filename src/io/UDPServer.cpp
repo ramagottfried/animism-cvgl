@@ -101,7 +101,7 @@ void UDPServer::openReceiveSocket()
   }
 
   memset(&hints, 0, sizeof(struct addrinfo));
-  hints.ai_family = AF_UNSPEC; // could be ipv6 also
+  hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_DGRAM;
 
   char portStr[100];
@@ -119,8 +119,6 @@ void UDPServer::openReceiveSocket()
     void *addr;
     char *ipver;
 
-    // get the pointer to the address itself,
-    // different fields in IPv4 and IPv6:
     if (rp->ai_family == AF_INET)
     { // IPv4
       struct sockaddr_in *ipv4 = (struct sockaddr_in *)rp->ai_addr;
@@ -134,7 +132,6 @@ void UDPServer::openReceiveSocket()
       ipver = (char *)"IPv6";
     }
 
-    // convert the IP to a string and print it:
     inet_ntop(rp->ai_family, addr, buf, sizeof buf);
     printf("  Receive %s: %s\n  Receive Port: %s \n", ipver, buf, portStr);
 
@@ -314,12 +311,8 @@ void UDPServer::loop()
     return;
   }
 
-  // struct sockaddr_in from;
-  //  socklen_t fromlen = sizeof(from);
-
   printf("starting loop (buffersize %zu)\n", kReceiveBufSize);
 
-  // Use heap allocation for large buffers to avoid stack overflow
   std::vector<char> buf(kReceiveBufSize);
 
   fd_set readfds;
@@ -337,25 +330,10 @@ void UDPServer::loop()
 
     if (select(selectN, &readfds, NULL, NULL, &timeout))
     {
-      /*
-      if( FD_ISSET(m_recv_fd, &readfds) )
-          cout << "set selected" << endl;
-      */
-
       size_t read = recvfrom(m_recv_fd, buf.data(), kReceiveBufSize, 0, NULL, NULL);
-      // cout << " read " << read << endl;
 
       if (read)
       {
-        /*
-                        for( size_t i = 0; i < read; ++i )
-                        {
-
-                            printf("%c[%ld] ", (buf[i] == '\0' ? '_' : buf[i]), i);
-                        }
-
-                        cout << endl;
-        */
         MapOSC o;
         o.inputOSC(read, buf.data());
         if (m_receive_callback)

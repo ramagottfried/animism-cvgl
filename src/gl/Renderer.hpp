@@ -12,7 +12,7 @@ class Renderer {
 public:
     bool init();
 
-    // The primary draw call, now accepting a list of objects to render. A screen-space drawable is
+    // The primary draw call. A screen-space drawable is
     // drawn with the identity transform and no scissor; a camera-space one with the context's
     // cameraToScreen as its transform, scissored to the context's cameraScissor, and skipped while
     // there is no cameraToScreen. The scissor is left disabled.

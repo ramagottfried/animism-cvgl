@@ -28,12 +28,13 @@
 
 /**
  * @class Scene
-// Hidden Lines
+ * @brief The renderable world: every Drawable, ShaderSpec and shader program, the CV and camera
+ * textures, and the /gl/chain compositing that render() runs.
  */
 class Scene : public IControllable
 {
 public:
-  // --- Naming Authority for Scene Objects ---
+  // The built-in drawables' names.
   struct object
   {
     static constexpr const char *Frame = "frame";

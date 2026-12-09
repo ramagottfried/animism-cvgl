@@ -44,15 +44,12 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     
     if (m_prev_frame.empty() || m_prev_frame.size() != m_resized.size()) {
         m_prev_frame = m_resized.clone();
-        // Return blank or current? User wants diff, so first frame has no diff.
+        // First frame has no diff.
         output = UMat::zeros(m_resized.size(), CV_8UC1);
         m_threshold_output = output; 
         return;
     }
     
-    // Legacy Logic: subtract(prev, current)
-    // Note: this is directional/signed (clamped to 0).
-    // Use member m_diff
     absdiff(m_resized, m_prev_frame, m_diff);
     
     // Update prev frame with CURRENT frame (for next iteration)
@@ -62,7 +59,6 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
     cv::UMat gray;
     cvtColor(m_diff, gray, COLOR_BGR2GRAY);
     
-    // Invert?
     if (m_invert.load()) {
         bitwise_not(gray, gray);
     }
@@ -86,8 +82,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
         if (di_sz > 0) local_di = m_di_element;
     }
     
-    // Perform operations OUTSIDE the lock to avoid blocking the GUI/OSC thread 
-    // trying to update the kernel.
+    // Applied outside the lock so a kernel update from the GUI/OSC thread is not blocked.
     if (er_sz > 0) erode(gray, gray, local_er);
     if (di_sz > 0) dilate(gray, gray, local_di);
     
@@ -96,7 +91,6 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
 
     output = m_threshold_output;
 
-    // m_threshold_output is also returned for mask
     publish("display", output);
 }
 

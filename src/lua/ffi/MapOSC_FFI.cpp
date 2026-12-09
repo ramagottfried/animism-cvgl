@@ -1,12 +1,9 @@
-// In /Users/rgottfri/Documents/dev/animism-cvgl/src/lua/ffi/MapOSC_FFI.cpp
-
 #include "lua/ffi/MapOSC_FFI.hpp"
 #include "io/MapOSC.hpp"
 #include "lua.hpp"
 
 #include <iostream>
 
-// Helper to safely get the MapOSC* from the Lua userdata object.
 static MapOSC *check_maposc_bundle(lua_State *L, int index = 1)
 {
   void *userdata = luaL_checkudata(L, index, "cvgl.MapOSC");
@@ -19,7 +16,6 @@ static MapOSC *check_maposc_bundle(lua_State *L, int index = 1)
  */
 static int l_bundle_add(lua_State *L)
 {
-  // 1. Get the bundle and address.
   MapOSC *bundle = check_maposc_bundle(L);
   const char *address = luaL_checkstring(L, 2);
   if (!bundle || !address)
@@ -27,11 +23,10 @@ static int l_bundle_add(lua_State *L)
     return luaL_error(L, "Invalid bundle or address passed to add()");
   }
 
-  // 2. Create an OSCAtomVector to hold the arguments.
   OSCAtomVector atoms;
-  int n_stack_args = lua_gettop(L); // Total number of items on the stack.
+  int n_stack_args = lua_gettop(L);
 
-  // 3. Loop through all value arguments (from index 3 to top).
+  // Value arguments run from index 3 to the top.
   for (int i = 3; i <= n_stack_args; ++i)
   {
     int type = lua_type(L, i);
@@ -39,7 +34,7 @@ static int l_bundle_add(lua_State *L)
     {
     case LUA_TNUMBER:
     {
-      // Use lua_tonumber and manually check if it's an integer for LuaJIT.
+      // LuaJIT numbers are doubles: a whole value is sent as int32, else as float.
       double num = lua_tonumber(L, i);
       if (num == static_cast<double>(static_cast<int32_t>(num)))
       {
@@ -59,9 +54,8 @@ static int l_bundle_add(lua_State *L)
       break;
 
     case LUA_TTABLE:
-      // If we get a table, iterate through it assuming it's an array of
-      // numbers.
-      lua_pushnil(L); // first key for lua_next
+      // A table is an array of numbers.
+      lua_pushnil(L);
       while (lua_next(L, i) != 0)
       {
         if (lua_isnumber(L, -1))
@@ -73,16 +67,14 @@ static int l_bundle_add(lua_State *L)
       break;
 
     default:
-      // Ignore other types like nil, function, etc.
+      // other types (nil, function, ...) are ignored
       break;
     }
   }
 
-  // 4. FIX: Directly assign the completed atom vector to the bundle's map.
-  // This avoids the incorrect template instantiation.
   (*bundle)[address] = atoms;
 
-  return 0; // This function returns nothing to Lua.
+  return 0;
 }
 
 /**
@@ -97,17 +89,14 @@ static int l_bundle_set(lua_State *L)
     return luaL_error(L, "Invalid bundle passed to set()");
   }
 
-  // Check that argument 2 is a table
   if (!lua_istable(L, 2))
   {
     return luaL_error(L, "set() requires a table argument");
   }
 
-  // Iterate through the table
   lua_pushnil(L); // First key
   while (lua_next(L, 2) != 0)
   {
-    // Key is at index -2, value at index -1
     if (!lua_isstring(L, -2))
     {
       lua_pop(L, 1); // Pop value, continue
@@ -224,7 +213,6 @@ static int l_bundle_get(lua_State *L)
   MapOSC *bundle = check_maposc_bundle(L);
   const char *address = luaL_checkstring(L, 2);
 
-  // Case 1: The address exists in the bundle.
   if (bundle && bundle->addressExists(address))
   {
     const OSCAtomVector &msg = bundle->at(address);
@@ -236,7 +224,6 @@ static int l_bundle_get(lua_State *L)
       return 1;
     }
 
-    // Helper lambda to push a single atom to Lua stack
     auto pushAtom = [&](const OSCAtom &atom)
     {
       char type = atom.typetag();
@@ -248,7 +235,6 @@ static int l_bundle_get(lua_State *L)
       case 'd':
         lua_pushnumber(L, atom.get<double>());
         break;
-      // FIX: Use lua_pushnumber for LuaJIT compatibility
       case 'i':
         lua_pushnumber(L, atom.get<int32_t>());
         break;
@@ -268,26 +254,24 @@ static int l_bundle_get(lua_State *L)
       }
     };
 
-    // Hybrid approach:
-    // 1. If single value, return it directly.
+    // One value is returned directly, several as a 1-based table.
     if (msgSize == 1)
     {
       pushAtom(msg[0]);
       return 1;
     }
 
-    // 2. If multiple values, return a table.
-    lua_newtable(L); // Push new table
+    lua_newtable(L);
     for (size_t i = 0; i < msgSize; ++i)
     {
-      lua_pushinteger(L, i + 1); // Key (1-based index)
-      pushAtom(msg[i]);          // Value
-      lua_settable(L, -3);       // table[key] = value
+      lua_pushinteger(L, i + 1);
+      pushAtom(msg[i]);
+      lua_settable(L, -3);
     }
     return 1;
   }
 
-  // Case 2 & 3 (default value handling)
+  // Address missing: the optional default, else nil.
   if (n_args >= 3)
   {
     lua_pushvalue(L, 3);
@@ -307,8 +291,7 @@ static int l_bundle_setTimetag(lua_State *L)
   if (bundle)
   {
     double val = luaL_checknumber(L, 2);
-    // Cast to uint64_t. Precision loss acceptable for high numbers?
-    // User is aware of 53-bit double precision limit.
+    // A double carries 53 bits, so a large timetag loses precision.
     bundle->setTimetag(static_cast<uint64_t>(val));
   }
   return 0;
@@ -336,8 +319,7 @@ static int l_bundle_getTimetag(lua_State *L)
  */
 static int l_computeTimetag(lua_State *L)
 {
-  // This is a static helper, so we don't strictly need the bundle instance,
-  // but it's called as a method usually. We ignore self.
+  // Static helper: self is ignored.
   double offset = luaL_optnumber(L, 2, 0.0);
   uint64_t tag = MapOSC::computeTimetag(offset);
   lua_pushnumber(L, static_cast<double>(tag));
@@ -357,23 +339,19 @@ static int l_bundle_print(lua_State *L)
   return 0;
 }
 
-// A list of all methods to be registered for our bundle object.
 static const struct luaL_Reg bundle_methods[] = {
-    // Setters
     {"add", l_bundle_add},
     {"set", l_bundle_set},
     {"clear", l_bundle_clear},
     {"print", l_bundle_print},
-    // Getters
     {"exists", l_bundle_exists},
     {"get", l_bundle_get},
     {"setTimetag", l_bundle_setTimetag},
     {"getTimetag", l_bundle_getTimetag},
     {"computeTimetag", l_computeTimetag},
-    {NULL, NULL} // Sentinel
+    {NULL, NULL}
 };
 
-// The main initialization function that sets up the Lua environment.
 void MapOSC_FFI::init(lua_State *L)
 {
   luaL_newmetatable(L, "cvgl.MapOSC");

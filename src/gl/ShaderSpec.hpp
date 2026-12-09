@@ -1,8 +1,7 @@
 #pragma once
 
 #include "gl/Shader.hpp"
- // Forward declare to avoid circular dependency
-#include "gl/GLWindow.hpp" // For RenderContext
+#include "gl/GLWindow.hpp"
 #include "gl/FillMesh.hpp"
 #include <glm/glm.hpp>
 #include <string>
@@ -10,14 +9,7 @@
 
 #include "params/IControllable.hpp"
 
-/**
- * @class ShaderSpec
- * @brief A complete blueprint for a shader program.
- *
- * This abstract class defines the interface for a shader blueprint. Each concrete
- * implementation will provide the specific details for one shader program,
- * such as its name, its source files, and the data attributes it requires.
- */
+/** One shader program: its name, source files, attribute block and uniforms. */
 class ShaderSpec {
 public:
     // Nested base class for shader-specific uniform data.
@@ -29,12 +21,10 @@ public:
 
     virtual ~ShaderSpec() = default;
 
-    // Gets the canonical name of the shader program.
     virtual const char* getName() const = 0;
     // Source files, as paths relative to a shader folder (e.g. "engine/basic_vertex.vs").
     virtual std::string vertexFile() const = 0;
     virtual std::string fragmentFile() const = 0;
-    // Factory method to create the corresponding Attributes data block.
     virtual std::unique_ptr<Attributes> createAttributes() const = 0;
     // The mesh type this shader's vertex layout expects, and the primitive it is drawn with.
     virtual std::unique_ptr<Mesh> createMesh() const { return std::make_unique<FillMesh>(); }
@@ -42,6 +32,5 @@ public:
     // The parameters controlling one drawable's attribute block. Addresses are leaf names (no
     // leading slash); the scene prefixes them per drawable.
     virtual std::vector<Parameter> bindParameters(Attributes &attributes) const { return {}; }
-    // Sets the specific uniforms for this shader.
     virtual void setupUniforms(Shader* shader, Attributes* attributes, const RenderContext& context) const = 0;
 };

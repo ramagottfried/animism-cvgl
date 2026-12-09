@@ -25,7 +25,6 @@ CVCamera::CVCamera(int index)
   cout << "cv cam size " << m_width << " " << m_height << endl;
 }
 
-// The virtual destructor ensures stop() is called correctly.
 CVCamera::~CVCamera()
 {
   stop();
@@ -35,10 +34,8 @@ void CVCamera::cvCamLoop()
 {
 
 
-  // The read from m_stop_cv_loop is now thread-safe.
   while (cap.isOpened() && !m_stop_cv_loop.load())
   {
-    // The read from m_paused is also thread-safe.
     if (!m_paused.load())
     {
       cv::UMat _frame;
@@ -68,13 +65,11 @@ void CVCamera::start()
 
 void CVCamera::pause(bool state)
 {
-  // The write to m_paused is now thread-safe.
   m_paused.store(state);
 }
 
 void CVCamera::stop()
 {
-  // The write to m_stop_cv_loop is now thread-safe.
   m_stop_cv_loop.store(true);
 
   if (m_cvCam_thread.joinable())
