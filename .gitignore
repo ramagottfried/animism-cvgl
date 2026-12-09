@@ -23,3 +23,6 @@ proj/*/recordings/
 
 # Per-project run logs
 proj/*/logs/
+
+# Claude Code: local settings, session brief, probes, worktrees
+.claude/
