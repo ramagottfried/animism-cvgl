@@ -7,19 +7,19 @@
 // ==========================================================================
 
 
-~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
+~libPath = "~/Documents/SuperCollider/lib".standardizePath;
 
 (~libPath +/+ "ServerFramework.scd").load;
 
-~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
+~synthPath = "~/Documents/SuperCollider/synths".standardizePath;
 
 ~projDir = ~serverFramework.scriptDir;
 
-~samplePath = ["/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav",
-"/Users/rgottfri/Documents/_r-lib/_samples/DOOM/GazzillionEar.mp3",
-"/Users/rgottfri/Documents/_r-lib/_samples/ircam_samples/sounds/bsn_tele_44.aif" ];
+~samplePath = ["~/Documents/SuperCollider/lib/samps/std_808_wav".standardizePath,
+~projDir +/+ "media/GazzillionEar.mp3",
+~projDir +/+ "media/bsn_tele_44.aif" ];
 
-~irPath = "/Users/rgottfri/Documents/Supercollider/lib/samps/IRs/greatHall-WXYZ_48k";
+~irPath = "~/Documents/SuperCollider/lib/samps/IRs/greatHall-WXYZ_48k".standardizePath;
 
 // IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];

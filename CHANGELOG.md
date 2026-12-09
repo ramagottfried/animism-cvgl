@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (g) — Boot scripts name no home path
+
+The `sc-dev`, `sc-basic` and `svg-score-player` boot scripts reach the SuperCollider library as
+`"~/Documents/SuperCollider/...".standardizePath`, and load samples that are not part of that
+library from the project's own `media/` folder (`~projDir +/+ "media/<file>"`, gitignored like
+movie clips). `~projDir` is set before `~samplePath` for that reason. Put the sample files there
+to boot with them: `GazzillionEar.mp3` in all three, `bsn_tele_44.aif` in `sc-dev` and `sc-basic`.
+
 ## 2026-12-09 (f) — A movie camera's `path` resolves like other config paths
 
 `cameras[].path` for a `"movie"` entry now goes through `ConfigLoader::rebasePath`: a relative

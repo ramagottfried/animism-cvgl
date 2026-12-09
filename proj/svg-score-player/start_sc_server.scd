@@ -26,25 +26,25 @@ calls ~bootServer.() itself. Both are safe to call repeatedly.
 // ==========================================================================
 
 
-~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
+~libPath = "~/Documents/SuperCollider/lib".standardizePath;
 
 // First: defines the ~helpers used below (~chansOf, ~hoaChans, ~irArgs, ...).
 (~libPath +/+ "ServerFramework.scd").load;
 
-~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
+~synthPath = "~/Documents/SuperCollider/synths".standardizePath;
 
-~samplePath = ["/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav", 
-"/Users/rgottfri/Documents/_r-lib/_samples/DOOM/GazzillionEar.mp3" ];
+~projDir = ~serverFramework.scriptDir;
 
-~irPath = "/Users/rgottfri/Documents/Supercollider/lib/samps/IRs/greatHall-WXYZ_48k";
+~samplePath = ["~/Documents/SuperCollider/lib/samps/std_808_wav".standardizePath, 
+~projDir +/+ "media/GazzillionEar.mp3" ];
+
+~irPath = "~/Documents/SuperCollider/lib/samps/IRs/greatHall-WXYZ_48k".standardizePath;
 // no, it does not resample -- it warns. Resample offline; for an IR nothing
 // corrects the rate the way BufRateScale corrects a played sample.
 
 
 // IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
-
-~projDir = ~serverFramework.scriptDir;
 
 // Where designed decoder matrices live, and where ~writeVenue exports the room.
 ~venueDir = ~libPath +/+ "../venue";
