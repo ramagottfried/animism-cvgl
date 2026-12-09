@@ -170,7 +170,7 @@ public:
     return glGetUniformLocation(m_shaderProgram, name);
   }
 
-  inline GLuint getUniformLocation(const std::string &name) const
+  inline GLint getUniformLocation(const std::string &name) const
   {
     auto it = uniforms.find(name);
     if (it != uniforms.end())
@@ -189,7 +189,7 @@ private:
 
   bool freeShader = true;
 
-  std::unordered_map<std::string, GLuint> uniforms;
+  std::unordered_map<std::string, GLint> uniforms;
 
   std::string getFileString(const char *file_path)
   {

@@ -10,6 +10,7 @@
 using namespace std;
 
 // Expects the error string on top of the stack; call only after a failure. Removes it.
+// `msg`, if given, replaces the default "lua error: " prefix.
 void LuaWrapper::printError(const char *msg)
 {
     std::string err = "lua error: ";

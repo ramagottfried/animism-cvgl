@@ -6,6 +6,16 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 — Small fixes found in the comment pass
+
+- **`lib.sc` reload:** an edit to `lib/sc/phrase.lua` now takes effect on the next cue reload, like
+  the other `lib/sc/` submodules. The facade's clear-on-reload list still named `param`, the
+  module's name before it became `phrase`, so `phrase.lua` stayed cached until the app restarted.
+- C++ only: `Shader` stores uniform locations as `GLint` (they were `GLuint`, so the "not found"
+  `-1` from `getUniformLocation` wrapped); the Windows branch of `GLWindow` no longer assigns an
+  undeclared variable; `CueRunner` no longer calls `printError` with no error on the Lua stack;
+  `ProcessorDifference` drops an unused `m_learningRate`.
+
 ## 2026-12-08 (i) — Shared code out of `servers/`; `OscAutocomplete`
 
 - **Moved (C++ only):** `servers/` now holds only each program's own files; the rest of

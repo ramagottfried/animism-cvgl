@@ -65,8 +65,6 @@ private:
     std::atomic<int> m_gauss_sigma{0};
     std::atomic<int> m_gauss_ksize{0};
     
-    std::atomic<double> m_learningRate{-1.0}; // -1 = auto
-    
     // Morphology - GUARDED BY MUTEX
     mutable std::mutex m_mutex;
     cv::Mat m_er_element;

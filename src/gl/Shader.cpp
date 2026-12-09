@@ -264,7 +264,7 @@ void Shader::cacheUniforms()
     glGetActiveUniform(m_shaderProgram, (GLuint)i, GLsizei(buffer.size()), &length, &size, &type,
                        buffer.data());
     const std::string name(buffer.data(), size_t(length));
-    GLuint location = glGetUniformLocation(m_shaderProgram, name.c_str());
+    GLint location = glGetUniformLocation(m_shaderProgram, name.c_str());
     uniforms[name] = location;
   }
 }

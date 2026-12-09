@@ -74,7 +74,6 @@ bool GLWindow::setupWindow(int width, int height, std::string name, bool visible
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
 #elif _WIN32
     // GL 3.2
-    glsl_version = "#version 130";
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
 #endif

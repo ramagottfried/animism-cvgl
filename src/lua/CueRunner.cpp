@@ -579,7 +579,8 @@ bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths
   }
   else
   {
-    m_luaWrapper->printError("Global 'CueManager' table not found");
+    // Not printError: nothing on the stack is an error string.
+    std::cerr << "\033[1;31mFATAL: Global 'CueManager' table not found\033[0m" << std::endl;
     m_luaWrapper->pop(1);
     return false;
   }
