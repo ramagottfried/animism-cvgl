@@ -28,7 +28,7 @@ s.options.numAudioBusChannels = 1024;
 
 s.waitForBoot({
     fork {
-        var sclib = "/Users/rgottfri/Documents/SuperCollider/";
+        var sclib = ~scRoot ++ "/";
         var sr, probe, atomically;
         var destA, destB, dest4, mono, stereo, m, threw, msg;
 

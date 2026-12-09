@@ -51,7 +51,7 @@ watcher reload it, and re-run. Nothing else needs touching -- that is the design
 ============================================================================
 */
 
-"/Users/rgottfri/Documents/dev/animism-cvgl/proj/sc-dev/start_sc_server.scd".load;
+(thisProcess.nowExecutingPath.dirname +/+ "../../proj/sc-dev/start_sc_server.scd").load;
 
 fork {
     var cnt = 0, level, play, sampBuf, r, calBus;

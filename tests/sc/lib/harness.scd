@@ -32,6 +32,10 @@ Tests are written as `fork { ... ~report.("name") }` because ~render waits.
 ============================================================================
 */
 
+// The SuperCollider repo the tests load the framework and synth bodies from.
+// SC_ROOT points a run at another checkout.
+~scRoot = "SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath;
+
 ~pass = 0;
 ~fail = 0;
 ~hazards = 0;

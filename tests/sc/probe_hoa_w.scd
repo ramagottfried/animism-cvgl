@@ -14,7 +14,7 @@ A probe, not a test: run.sh skips probe_*.scd.
 (thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
 s.waitForBoot({
     fork {
-        var root = "/Users/rgottfri/Documents/SuperCollider", enc, sum0, sum90;
+        var root = ~scRoot, enc, sum0, sum90;
         // The gains come from the hoaEncode body's own core run on a unit
         // signal -- the same thing a hoaEncode node with gainsMode 1 does for granubuf.
         ~libPath = root +/+ "lib";

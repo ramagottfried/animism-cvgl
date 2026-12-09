@@ -52,7 +52,7 @@ s.options.memSize = 524288; // 512 MB
 
 s.waitForBoot({
     fork {
-        var sclib = "/Users/rgottfri/Documents/SuperCollider/";
+        var sclib = ("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) ++ "/";
         var sr, dummyBus, bgBus, freqCurve, ampCurve;
         var defOld, defDriver, defPhrase, defSine;
         var bgGroup, bgN = 100;

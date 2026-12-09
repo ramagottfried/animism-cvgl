@@ -31,14 +31,12 @@ TAIL, and the decode group (1601) between them.
 ============================================================================
 */
 
-// SC_PP_ROOT lets a run point at another checkout of the SuperCollider repo
-~ppRoot  = "SC_PP_ROOT".getenv ? "/Users/rgottfri/Documents/SuperCollider";
 ~ppN     = 0;
 
 ~ppInit = { |speakers, sends|
-    var sf = ~ppRoot +/+ "lib/ServerFramework.scd";
-    ~libPath = ~ppRoot +/+ "lib";
-    ~synthPath = ~ppRoot +/+ "synths";
+    var sf = ~scRoot +/+ "lib/ServerFramework.scd";
+    ~libPath = ~scRoot +/+ "lib";
+    ~synthPath = ~scRoot +/+ "synths";
     sf.load;
     ~speakers = speakers;
     ~vbapLib.buildSpeakerBuffers(s, ~speakers);

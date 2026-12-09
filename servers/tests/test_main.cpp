@@ -241,8 +241,7 @@ bool test_video_player_atomics()
   auto player = std::make_shared<VideoPlayer>();
 
   // IMPORTANT: You must change this to a valid video file path on your system.
-  if (!player->loadFile("/Users/rgottfri/Documents/__rama/yarn-wire/"
-                        "4_moth-sun-to-end_HD.mov"))
+  if (!player->loadFile("path/to/a/video.mov"))
   {
     std::cerr << "SKIPPED: Could not open video file. Please update path in "
                  "test_main.cpp."

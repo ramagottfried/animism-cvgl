@@ -14,6 +14,10 @@ library from the project's own `media/` folder (`~projDir +/+ "media/<file>"`, g
 movie clips). `~projDir` is set before `~samplePath` for that reason. Put the sample files there
 to boot with them: `GazzillionEar.mp3` in all three, `bsn_tele_44.aif` in `sc-dev` and `sc-basic`.
 
+`tests/sc/` finds the SuperCollider repo through one setting, `~scRoot` in `lib/harness.scd`:
+`$SC_ROOT`, else `~/Documents/SuperCollider`. It replaces `panprobe.scd`'s `SC_PP_ROOT` and the
+hard-coded home paths in the other files.
+
 ## 2026-12-09 (f) — A movie camera's `path` resolves like other config paths
 
 `cameras[].path` for a `"movie"` entry now goes through `ConfigLoader::rebasePath`: a relative

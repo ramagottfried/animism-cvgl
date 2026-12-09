@@ -32,7 +32,7 @@ s.waitForBoot({
     fork {
         var sends;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+        (~scRoot +/+ "lib/ServerFramework.scd").load;
         0.2.wait;
 
         // ~chansOf resolves through ~speakerArray, so the venue has to be set

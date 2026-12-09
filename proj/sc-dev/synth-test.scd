@@ -51,7 +51,7 @@ b = Buffer.alloc(s, 512, 1, { |buf| buf.sine1Msg(1.0/[1, 2, 3, 4, 5, 6, 7, 8, 9,
 )
 
 (
-"/Users/rgottfri/Documents/SuperCollider/tools/synth-inspector/sc/SynthInspector.scd".load;
+"~/Documents/SuperCollider/tools/synth-inspector/sc/SynthInspector.scd".standardizePath.load;
 ~setupInspector.();
 
 SynthDef(\inspectorSmokeTest, { |out = 0, freq = 440, amp = 0|

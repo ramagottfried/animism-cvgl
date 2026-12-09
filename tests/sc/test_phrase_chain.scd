@@ -39,7 +39,7 @@ s.options.maxNodes = 4096;
 
 s.waitForBoot({
     fork {
-        var sclib = "/Users/rgottfri/Documents/SuperCollider/";
+        var sclib = ~scRoot ++ "/";
         var nodeEndTimes, endWatcher;
         var bus1, evalCurve, atomically, startRec, fetchRec, waitEnd, mkCurve;
         var gainBuf, sineOutBus, sr;

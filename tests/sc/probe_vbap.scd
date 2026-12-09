@@ -34,7 +34,7 @@ s.waitForBoot({
     a = VBAPSpeakerArray.new(2, [0, 45, 90, 135, 180, -135, -90, -45]);
     b = a.loadToBuffer;          // the UNSAFE buffer -- see the header
     // For the safe one, and what project code actually uses:
-    //   "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+    //   "~/Documents/SuperCollider/lib/ServerFramework.scd".standardizePath.load;
     //   b = ~vbapLib.makeBuffer(s, [0, 45, 90, 135, 180, -135, -90, -45], 2);
     s.sync;
 

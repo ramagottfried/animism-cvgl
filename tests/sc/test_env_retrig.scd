@@ -18,7 +18,7 @@ sample a /n_set lands on is not assumed: the event is FOUND in the recording.
 
 s.waitForBoot({
     fork {
-        var sclib = "/Users/rgottfri/Documents/SuperCollider/";
+        var sclib = ~scRoot ++ "/";
         var sr, run, maxStep, minOf, maxOf, firstAbove;
         var arr, pre, idx, win, lo, hi, peak, later, step, lvlBefore, tail;
 

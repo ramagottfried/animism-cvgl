@@ -123,7 +123,7 @@ s.waitForBoot({
         // 6. shareSamples. The map goes to sendToPort; point it at sclang
         //    itself so the re-send on an add can be counted.
         // ------------------------------------------------------------------
-        "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+        (~scRoot +/+ "lib/ServerFramework.scd").load;
         0.2.wait;
         ~bootConfig = (sendToPort: NetAddr.langPort);
         ~sharedSamples = nil;

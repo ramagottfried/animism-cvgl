@@ -34,8 +34,8 @@ s.waitForBoot({
         var n = 0, build, buildErr, sends;
         var ctlDefault, controlNames, countIndex, ended, watcher;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/PhraseLib.scd".load;
-        "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+        (~scRoot +/+ "lib/PhraseLib.scd").load;
+        (~scRoot +/+ "lib/ServerFramework.scd").load;
         0.2.wait;
 
         sends = ~serverFramework.packSends([

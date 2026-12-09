@@ -51,6 +51,10 @@ SC_TEST_TIMEOUT=240 ./tests/sc/run.sh      # default 120s per file
 SCLANG_CONF=/path/to/other.yaml ./tests/sc/run.sh   # or SCLANG_CONF= for none
 ```
 
+The tests load the framework and synth bodies from the SuperCollider repo at
+`~/Documents/SuperCollider` (`~scRoot`, set in `lib/harness.scd`). `SC_ROOT=/path/to/checkout`
+points a run at another one.
+
 **The runner passes a class-path config**, defaulting to
 `~/Documents/SuperCollider/config.yaml` when it exists — the same one the IDE and
 `sclang-run.sh` use. Without it a bare `sclang` gets the default paths plus `Extensions`

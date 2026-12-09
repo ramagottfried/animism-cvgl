@@ -130,7 +130,7 @@ m.waitForBoot({
     {
         // scoped for sc var at tope of fn rule
         var libPath = thisProcess.nowExecutingPath.dirname +/+ "SeqLib.scd";
-        //var libPath = "/Users/rgottfri/Documents/Supercollider/lib/SeqLib.scd";
+        //var libPath = "~/Documents/SuperCollider/lib/SeqLib.scd".standardizePath;
         if(File.exists(libPath), {
             libPath.load; // Executes the file, populating ~seqLib
         }, {
@@ -184,7 +184,7 @@ m.waitForBoot({
     //load sample library and create lookup table
     // this is project specfic
 
-    ~tr808SamplePath = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+    ~tr808SamplePath = "~/Documents/SuperCollider/lib/samps/std_808_wav".standardizePath;
     ~sampManager = SampleManager(~tr808SamplePath, m, 1);
 
     ~sampManager.sendOSCMap("127.0.0.1", send_to_port, "/sampleMap");
@@ -479,7 +479,7 @@ fork {
 fork {
     // 1. Load a sound file
 
-    ~path = "/Users/rgottfri/Documents/Supercollider/lib/samps/std_808_wav";
+    ~path = "~/Documents/SuperCollider/lib/samps/std_808_wav".standardizePath;
     // Platform.resourceDir +/+ "sounds";
     
     ~manager = SampleManager(~path, m, 1);

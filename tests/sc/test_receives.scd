@@ -43,7 +43,7 @@ s.waitForBoot({
     fork {
         var n = 0, sends, speakers, width, readErr, ctlDefault;
 
-        "/Users/rgottfri/Documents/SuperCollider/lib/ServerFramework.scd".load;
+        (~scRoot +/+ "lib/ServerFramework.scd").load;
         0.2.wait;
 
         speakers = ( main: ( chans: 8, azim: [0, 45, 90, 135, 180, 225, 270, 315] ) );
