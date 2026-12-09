@@ -205,7 +205,7 @@ naming the param and both sizes, instead of letting `/b_setn` truncate it silent
 ## 6. Assumed, not yet checked
 
 - ~~The `writes`-counter rebuild (§3) is read from source~~ — measured 2026-10-30,
-  `tests/sc/test_bezier_reload.scd`: a same-size re-read reaches a running node with no `t_reload`,
+  the SuperCollider repo's `test/test_bezier_reload.scd`: a same-size re-read reaches a running node with no `t_reload`,
   and the same case fails with the check removed. The node survived both re-reads (same and new
   size), which is weak evidence for the next point, not a test of it.
 - `Buffer:allocRead` on a live buffer frees the old memory only after the swap, so a playing node

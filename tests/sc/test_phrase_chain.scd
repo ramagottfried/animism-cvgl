@@ -32,7 +32,7 @@ measurement, not a pass/fail check, and does not belong in this file's
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.options.numAudioBusChannels = 1024;
 s.options.maxNodes = 4096;

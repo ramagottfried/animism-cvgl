@@ -93,7 +93,7 @@ Two problems with this:
 5. Migrate `synths/granubuf.scd`: offer shape changes from
    `( placed: ( <renderName>: sig ) )` to `( render: ( sig: sig ) )`
    (no `pos:`), and its `~renders` entry gains `method: \direct`.
-6. Update `tests/sc/test_renders.scd` (already exercises `routeRenders`
+6. Update the SuperCollider repo's `test/test_renders.scd` (already exercises `routeRenders`
    directly per its existing pattern): replace any `\placed` case with a
    `method: \direct` case; add a case asserting a missing `method:` throws.
 7. Grep the repo for `\\placed` / `offers\[\\placed\]` / `\\.placed` to catch
@@ -143,8 +143,8 @@ at **boot**, from the config, before any def compiles; `routeRenders` catches it
 at build time for a map that never went through validation (every test fixture,
 for one). Both name `\direct` in the error.
 
-Migrated: `synths/granubuf.scd`, `tests/sc/test_renders.scd` (+5 assertions),
-`tests/sc/test_sends.scd` (+2), `tests/sc/test_chain.scd`'s fixture. No project
+Migrated: `synths/granubuf.scd`, the SuperCollider repo's `test/test_renders.scd` (+5 assertions),
+the SuperCollider repo's `test/test_sends.scd` (+2), `tests/sc/test_chain.scd`'s fixture. No project
 config changed — every `~renders` entry in `proj/sc-dev/start_sc_server.scd`
 already named a method.
 

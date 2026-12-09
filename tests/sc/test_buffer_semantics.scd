@@ -9,7 +9,7 @@ the write, or whether the reading UGens somehow see the shorter length.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.options.numOutputBusChannels = 2;
 

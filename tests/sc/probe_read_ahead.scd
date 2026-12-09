@@ -6,7 +6,7 @@ cost of one block of delay, or whether it just gets silence.
 
 A probe, not a test: run.sh skips probe_*.scd.
 */
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 s.waitForBoot({
     fork {
         var early, late, cbA, cbB, read;

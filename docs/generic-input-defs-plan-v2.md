@@ -25,7 +25,7 @@ where it means a LIST OF DESTINATION NAMES rather than a count -- the two halves
 spelled identically. **The `~nodes` `reads:` key is untouched.** `from:` became a count because
 every real usage was a single-element placeholder array whose only content was its length: the bus
 numbers in it were never read, since `sc_lib.chain` sets the real bus at spawn time. The authority
-for the current shape is `tests/sc/test_receives.scd`.
+for the current shape is the SuperCollider repo's `test/test_receives.scd`.
 
 That doc proposed a `dynamic:` offer key living ALONGSIDE the existing
 compile-time-named `from: [\name]` case. This version goes further, per the

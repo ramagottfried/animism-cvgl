@@ -224,7 +224,7 @@ guessing the shape blind.
 ## 5. Migration / testing checklist
 
 1. Implement 1a-1c in `ServerFramework.scd`/`PhraseLib.scd`. Add/extend
-   `tests/sc/test_renders.scd` (already exercises `routeRenders` directly
+   the SuperCollider repo's `test/test_renders.scd` (already exercises `routeRenders` directly
    per its existing pattern) with cases for `\link` and raw-bus `from:`.
 2. Empirically verify group-free `/n_end` cascade behavior (see design
    summary above) with a throwaway scratch test before relying on it in 4b.

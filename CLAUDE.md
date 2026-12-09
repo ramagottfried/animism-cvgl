@@ -161,9 +161,13 @@ luajit servers/tests/lua/test_tracker.lua     # lib.Tracker
 luajit servers/tests/lua/test_physics.lua    # lib.physics
 luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
-./tests/sc/run.sh                             # headless sclang; boots a real scsynth per file
-./tests/sc/parse.sh <file.scd> ...            # does it parse? no server, a few seconds
+./tests/sc/run.sh                             # this repo's 12 tests/sc tests, through the SC repo's harness; boots a real scsynth per file
+./tests/sc/parse.sh <file.scd> ...            # does it parse? no server, a few seconds (the SC repo's test/parse.sh)
 ```
+
+The two `tests/sc/` scripts are thin wrappers: the harness lives in the SuperCollider repo's
+`test/` (`$SC_ROOT`, default `~/Documents/SuperCollider`), as do the tests for its framework
+(panning, sends, receives, ambisonics, sample watching), run there with `./test/run.sh`.
 
 **Call the two `tests/sc/` scripts bare too**, from the repo root: `./tests/sc/run.sh test_x`,
 never `./tests/sc/run.sh test_x 2>&1 | tail`. sclang cannot start inside the Bash sandbox, and its
@@ -187,7 +191,7 @@ It also reports an advisory `unset` count for phrase params a spawn leaves readi
 advisory, not a failure, because a param can legitimately be driven later by `/n_set`, which a source
 scan cannot see.
 
-`tests/sc/` measures server-side assumptions (buffer semantics, `IndexInBetween` scan range, whether
+`tests/sc/` measures server-side assumptions this repo's messages rely on (buffer semantics, `IndexInBetween` scan range, whether
 `/b_setn` tears) so claims about SuperCollider rest on measurement rather than reasoning. It has
 **three** outcomes, not two: `HAZARD` asserts a defect live in *our* code is still present — read
 those as red — and a hazard that stops holding becomes a `FAIL`. Once a fix lands, its assertions
@@ -259,7 +263,7 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
   Nothing prints and nothing fails; a test suite just gets shorter. Measured: it happens once
   the throw is two Event-dispatch frames deep, not at one, which is why it hides until a
   library grows a level. **Sequence, never nest:** assign the try's result to a variable, then
-  assert on the variable. `tests/sc/lib/harness.scd`'s `~report` takes an expected assertion
+  assert on the variable. The SuperCollider repo's `test/lib/harness.scd` has a `~report` that takes an expected assertion
   count to catch a recurrence — pass it in any file that asserts on thrown errors.
 - **Integer vs Float matters for iteration.** `(n / 10)` yields a Float, and `Float:do`
   does not exist — the routine dies mid-way with no useful message. Use `.asInteger`.
@@ -286,7 +290,7 @@ produce a *plausible wrong answer* or *no output at all* rather than an error.
 - **A file argument to `sclang` runs and exits; piping to stdin does not.** `echo ... |
   sclang` closes stdin immediately and sclang quits before the class library is even
   compiled ("Exiting sclang (ctrl-D)"), printing nothing. Use `sclang file.scd < /dev/null`
-  as `tests/sc/run.sh` does, or a fifo like `sclang-run.sh`. There is **no `-e` flag** —
+  as the SuperCollider repo's `test/run.sh` does, or a fifo like `sclang-run.sh`. There is **no `-e` flag** —
   `sclang -e '...'` is "unrecognised option". Everything goes through a file.
 - **A `~` name inside a STRING is not a reference.** Auditing which globals a file needs by
   grepping for `~foo` over-reports badly: `ServerFramework.scd`'s help banner contains the
@@ -333,7 +337,7 @@ every headless probe needs. Read that first; neither is repeated here. From this
 is `./tests/sc/parse.sh <file.scd> ...`: it passes the class-path config, applies the timeout, and
 checks a synth body only up to its `// ==== dev ====` line.
 
-What is specific to *this* repo's harness (`tests/sc/`, `run.sh`, `lib/harness.scd`):
+What is specific to the harness, which lives in the SuperCollider repo (`test/`, `test/run.sh`, `test/lib/harness.scd`; `tests/sc/run.sh` here wraps it):
 
 - **Probe before you assert.** `tests/sc/probe_*.scd` are deliberately not `test_*`, so
   `run.sh` skips them. Measuring first and then writing the assertion with the number already
@@ -675,7 +679,7 @@ Rules when writing cue code:
   **`link`** is `( sig:, chans: )` — one direct write to a private bus (no body offers it today;
   `out:` is the usual way): plumbing between two halves of one instrument, no gain slot. Gains fold
   in **ahead of the panner**: one multiply per sub-source, not per output channel.
-  `tests/sc/test_renders.scd`, `tests/sc/test_render_stage.scd`, `tests/sc/test_chain.scd`.
+  The SuperCollider repo's `test/test_renders.scd` and `test/test_render_stage.scd`, and `tests/sc/test_chain.scd`.
 - **A chain is one group, and nothing frees it for you.** `sc_lib.chain(output, { stages = {...} })`
   spawns each stage to the tail of one fresh group (list order = execution order) and wires them
   with pooled private buses: the writer's `out`, the reader's generated `in`. **The writer declares
@@ -745,7 +749,7 @@ Rules when writing cue code:
   the width of `in`), and starting a node throws if a `readsBus:` destination is NARROWER than the def
   reads there, or if the list length is not the number of inputs the def reads. A SHORT read stays
   legal — a prefix of a wider bus is how a lower-order effect works.
-  `tests/sc/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
+  The SuperCollider repo's `test/test_receives.scd`, `docs/generic-input-defs-plan-v2.md`.
 - **Positions handed to the routing layer are DEGREES**, 0 ahead and **positive CLOCKWISE** (90 is
   RIGHT; Spat style, the user's convention) — the same convention `~speakers` is written in, and method-independent because the config
   picks the method. `panLinear` and `panRing` convert internally.
@@ -762,12 +766,12 @@ Rules when writing cue code:
   are not genuinely evenly spread around a full circle, stereo pairs included. A per-grain placer
   (`granubuf`) gets its gains from a pan body spawned with `\gainsMode 1`, which pans a unit signal. The `hoaEncode` fx tap is `sig[0]` (W) rather than `sig.sum`: W's gain is
   1.0 in every direction while the harmonic sum is direction-dependent. Both measured,
-  `tests/sc/probe_hoa_w.scd`.
+  the SuperCollider repo's `test/probe_hoa_w.scd`.
   `docs/panning-plan.md` is the working document: what landed, the VBAP buffer hazard, and the
   ambisonics design. **Build the speaker buffer with `~vbapLib.makeBuffer`, never `VBAPSpeakerArray`'s
   own `loadToBuffer`** — the latter's 2D layout crashes scsynth (sc3-plugins writes 10 floats
   per speaker set where the UGen reads 6; details in `Vbap.scd`). Verified end to end in
-  `tests/sc/test_vbap.scd`.
+  the SuperCollider repo's `test/test_vbap.scd`.
 - **A `~sends` destination is a WIDTH, and nothing else.** `chans:` — a number, or a **function**
   resolved at pack time (`{ ~chansOf.(\main) }`, `{ ~hoaChans.(3) }`), because the helpers a width
   is derived from do not exist yet while the block is read. What a bus *carries* is decided by
@@ -776,7 +780,7 @@ Rules when writing cue code:
   elsewhere, because nothing in `~sends` restates it. Any destination can be sent to (there is
   no `auxBus:` flag any more; it throws). **Every destination is private**: `~hardware` owns the converter channels
   in both directions and its wrappers are the only synths that name one. `bus:` is optional and
-  anchors what follows. `tests/sc/test_sends.scd`.
+  anchors what follows. The SuperCollider repo's `test/test_sends.scd`.
 - **The pan body ENTRY carries the geometry.** `( name:, body:, inChans:, speakers: | order: )` —
   `speakers:` for `panLinear`/`panRing`/`panVbap`, `order:` for `hoaEncode`. Then the chain's width
   check (`to =` against the send map's `in_widths`/`out_widths`) insists the result fits
@@ -807,7 +811,7 @@ Rules when writing cue code:
   is the case it exists for. The destination's width goes through `~hoaLib.orderFromChans`, so a
   non-ambisonic width throws — 8 speakers are not order 2. Writing *up* needs no check of its own:
   more harmonics than the bus is wide is never a short write, and the ordinary width error catches
-  it. `tests/sc/test_renders.scd`.
+  it. The SuperCollider repo's `test/test_renders.scd`.
 - **Ambisonics: encode per source, decode per venue.** Encoding is per-instrument like any other
   method — a `hoaEncode` pan body, degrees, same sense as `vbap`; decoding is
   *not* — it is one persistent `~nodes`
@@ -820,8 +824,8 @@ Rules when writing cue code:
   encoded voice comes out of a 2-speaker decode at an identical level either side while the
   B-format bus behind it moves correctly. ATK's kernel/matrix download warnings are irrelevant
   here (they back the FOA file-based decoders), but the **quark class path is required**: a bare
-  `sclang` has no ATK, which is why `tests/sc/run.sh` passes `-l ~/Documents/SuperCollider/config.yaml`.
-  `tests/sc/test_hoa.scd`.
+  `sclang` has no ATK, which is why the SuperCollider repo's `test/run.sh` passes `-l <repo>/config.yaml`.
+  The SuperCollider repo's `test/test_hoa.scd`.
 - **A decoder can be designed outside SuperCollider.** A `hoaDecode` `~synthDefs` entry takes **either**
   `method:` (ATK builds it) **or** `matrixFile:` (a matrix designed in `~/Documents/SuperCollider/python/`
   on `spaudiopy` and loaded by `~hoaLib.loadMatrix`) — both is an error, not a precedence
@@ -832,7 +836,7 @@ Rules when writing cue code:
   derived from the ambisonic destinations, so the JSON shape and the Python reader are unchanged),
   so the room stays described in the boot script alone. The two libraries' ACN/N3D conventions agree to 1.8e-15 up to one
   scalar of `2*sqrt(pi)`, measured elementwise against ATK's own matrices — never re-derive this
-  by reasoning; run `compare_atk.py`. `tests/sc/test_hoa_matrix.scd`.
+  by reasoning; run `compare_atk.py`. The SuperCollider repo's `test/test_hoa_matrix.scd`.
 - **Several decoders may read one B-format bus**, which is the point of decoding per venue: one
   encode, several renders — an array plus a stereo monitor downmix, say. `~soloDecoder.(\name)`
   puts one of them on outs 0.. and mutes the rest, in a single call: repointing without muting
@@ -841,7 +845,7 @@ Rules when writing cue code:
   lagged, so it fades. That is the difference from `~switchDecoder`, which changes the *matrix*
   and so costs a def rebuild and a respawn. A two-speaker decode cannot resolve azimuth at all
   (measured), so treat it as a downmix for balance and mono-compatibility, not a spatial render.
-  `tests/sc/probe_solo_decoder.scd`.
+  The SuperCollider repo's `test/test_solo_decoder.scd`.
 - **A bank of decoders is auditioned live, not chosen from a plot.** `--bank` writes every
   candidate into one file; the `hoaDecode` entry names it plus `matrixKey:`, and
   `~switchDecoder.(\houseDec, \epad)` (the decoder's node name) swaps it with the music playing. Naming a bank with no key
@@ -861,7 +865,7 @@ Rules when writing cue code:
   `python/spatial/positions.py to_azi_zen` negates on the way into spaudiopy — so a source at azimuth
   A lands on the speaker declared at A and the field is not mirrored against ATK material. A matrix
   file designed before 2026-10-09 assumed the old (cancelling) convention and is mirrored: regenerate
-  it. `tests/sc/test_convention.scd` pins all of it. **Everything is 3D** — elevation and z are zero
+  it. The SuperCollider repo's `test/test_convention.scd` pins all of it. **Everything is 3D** — elevation and z are zero
   unless set, there is no `dim:` key, and VBAP's ring-vs-dome choice is derived (`~speakerLib.dimOf`)
   so it cannot contradict the positions. Read a layout with `~speakerLib.positionsOf(cfg, name)`,
   which returns `[azimuth, elevation, distance]` triples whichever key was written, so nothing

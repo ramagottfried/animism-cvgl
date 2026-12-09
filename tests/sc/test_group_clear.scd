@@ -22,7 +22,7 @@ in both directions.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.waitForBoot({
     fork {

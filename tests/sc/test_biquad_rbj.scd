@@ -15,8 +15,8 @@ Sections:
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
-(thisProcess.nowExecutingPath.dirname +/+ "lib/panprobe.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
+(~scRoot +/+ "test/lib/panprobe.scd").load;
 
 s.waitForBoot({
     fork {

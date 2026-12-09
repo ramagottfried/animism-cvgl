@@ -10,7 +10,7 @@ Promoted from probe_in_bus.scd once routeInput started depending on it.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 s.waitForBoot({
     fork {
         var cb, reader, read, busBuf;

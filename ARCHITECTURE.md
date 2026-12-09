@@ -804,7 +804,7 @@ or 2 s have passed (`SuperColliderManager::readyForFirstCueInit`, polled in `hol
 earlier and its spawns are refused for want of the pools, with nothing to run it again.
 
 Full analysis, measurements and open items: `docs/sc-sequencing-plan.md`, with the server-side
-assumptions measured in `tests/sc/`.
+assumptions measured in `tests/sc/` (and, for the SC framework, the SuperCollider repo's `test/`).
 
 ### Dev notes: SuperCollider gotchas
 
@@ -1014,8 +1014,8 @@ a regression and not fixable by reinstalling.
 
 Design rationale, what has landed, and the open ambisonics work are in `docs/panning-plan.md`.
 
-`tests/sc/test_pan_methods.scd` measures `panLinear`/`panRing` (a constant source through each body,
-bus levels compared with the maths); `tests/sc/test_vbap.scd` covers the VBAP body end to end and is a
+The SuperCollider repo's `test/test_pan_methods.scd` measures `panLinear`/`panRing` (a constant source through each body,
+bus levels compared with the maths); the SuperCollider repo's `test/test_vbap.scd` covers the VBAP body end to end and is a
 separate file so a crash there cannot take the other suite with it. Both open by validating their
 measurement against a known signal — see the "measuring the
 server without fooling yourself" notes in `CLAUDE.md`, which exist because a faulty instrument

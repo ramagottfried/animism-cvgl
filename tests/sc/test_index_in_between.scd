@@ -19,7 +19,7 @@ Numbers are taken from proj/sc-dev/sc-1.lua:54's live sineSlider spawn.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.options.numOutputBusChannels = 2;
 

@@ -15,7 +15,7 @@ See docs/sc-sequencing-plan.md item 2.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.options.numOutputBusChannels = 2;
 

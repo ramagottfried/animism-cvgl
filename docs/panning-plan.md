@@ -103,10 +103,10 @@ regression, and no plugin version avoids it. Full write-up sits next to the meth
 
 | file | what it covers |
 |---|---|
-| `tests/sc/test_pan_methods.scd` | 33 assertions. `PanAz` is a **pure per-channel gain** (which is what makes the `*Gains` variants exact rather than a model), orientation 0 vs PanAz's 0.5, the `width < 2` dead zone, and `linear`/`widen` checked against the real file. |
-| `tests/sc/test_vbap.scd` | 19 assertions, end to end: `~speakers` → `buildSpeakerBuffers` → `vbap`/`vbapGains` → `widen`. **Its own file** so a VBAP crash costs one suite; `run.sh` gives each file its own process. |
+| The SuperCollider repo's `test/test_pan_methods.scd` | 33 assertions. `PanAz` is a **pure per-channel gain** (which is what makes the `*Gains` variants exact rather than a model), orientation 0 vs PanAz's 0.5, the `width < 2` dead zone, and `linear`/`widen` checked against the real file. |
+| The SuperCollider repo's `test/test_vbap.scd` | 19 assertions, end to end: `~speakers` → `buildSpeakerBuffers` → `vbap`/`vbapGains` → `widen`. **Its own file** so a VBAP crash costs one suite; `run.sh` gives each file its own process. |
 | `tests/sc/probe_audio_chain.scd` | Not a `test_`. Boots the **real** project on 9999 and meters actual output buses for every def. Needs port 9999 free. |
-| `tests/sc/probe_vbap.scd` | Not a `test_`. By-ear/scope check; deliberately exercises the **unsafe** buffer path. |
+| The SuperCollider repo's `test/probe_vbap.scd` | Not a `test_`. By-ear/scope check; deliberately exercises the **unsafe** buffer path. |
 
 ---
 
@@ -121,7 +121,7 @@ Two things the earlier brief got wrong, both measured:
 
 - **ATK's kernel/matrix warnings are irrelevant to this.** They back the FOA file-based decoders
   and `*newFromFile`; every HOA matrix used here is computed in the language. `Atk.downloadKernels`
-  is *not* a prerequisite, and `tests/sc/test_hoa.scd` passes with both warnings on screen.
+  is *not* a prerequisite, and the SuperCollider repo's `test/test_hoa.scd` passes with both warnings on screen.
 - **The quark class path is a prerequisite**, and `tests/sc/run.sh` did not have it. A bare
   `sclang` gets Extensions only, so VBAP resolved and every ATK class was "not defined". `run.sh`
   now passes `-l ~/Documents/SuperCollider/config.yaml`; the whole existing suite was re-run under
@@ -309,9 +309,9 @@ that ate one substitution and shifted every argument after it.
 
 | file | what it covers |
 |---|---|
-| `tests/sc/test_sends.scd` | 21 assertions. Typed destinations: `\mono` vs a rendered array, two equal-width arrays that are still not interchangeable, a misspelled offer key, a width mismatch — plus every `validateSends` rejection and the generated Lua mirror. |
-| `tests/sc/test_hoa.scd` | 25 assertions, end to end: `~ambi` → `buildDecoders` → `encode` → `decode`, azimuth landing on the right speaker at 0/90/180/−90°, the first-order opposite-speaker leak, two decoders off one B-format, and order 3 measured against order 1 on the same array. Its own file, as VBAP is. |
-| `tests/sc/test_hoa_matrix.scd` | 27 assertions: a matrix designed in Python loading through `matrixFile:`, placement on all 8 speakers of a ring, an even split between neighbours, an imported and an ATK-built decoder side by side, and five error cases. |
+| The SuperCollider repo's `test/test_sends.scd` | 21 assertions. Typed destinations: `\mono` vs a rendered array, two equal-width arrays that are still not interchangeable, a misspelled offer key, a width mismatch — plus every `validateSends` rejection and the generated Lua mirror. |
+| The SuperCollider repo's `test/test_hoa.scd` | 25 assertions, end to end: `~ambi` → `buildDecoders` → `encode` → `decode`, azimuth landing on the right speaker at 0/90/180/−90°, the first-order opposite-speaker leak, two decoders off one B-format, and order 3 measured against order 1 on the same array. Its own file, as VBAP is. |
+| The SuperCollider repo's `test/test_hoa_matrix.scd` | 27 assertions: a matrix designed in Python loading through `matrixFile:`, placement on all 8 speakers of a ring, an even split between neighbours, an imported and an ATK-built decoder side by side, and five error cases. |
 
 ---
 

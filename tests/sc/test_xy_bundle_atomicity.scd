@@ -32,7 +32,7 @@ a breakpoint, so no result depends on a boundary tie.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 s.options.numOutputBusChannels = 2;
 

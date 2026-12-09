@@ -6,6 +6,18 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (h) — The headless SC test harness moved to the SuperCollider repo
+
+`tests/sc/`'s harness (`run.sh`, `parse.sh`, `lib/harness.scd`, `lib/panprobe.scd`, fixtures) and
+the 21 files that test the SC framework itself (panning, sends, receives, ambisonics, sample
+watching, `bench_*`, `probe_hoa_w`, `probe_vbap`) now live in the SuperCollider repo's `test/`,
+run there with `./test/run.sh`. What stays here are the 12 files that check server behavior
+this repo's messages rely on (buffers, `/b_setn`, groups, `In.ar`, chains). `./tests/sc/run.sh`
+and `./tests/sc/parse.sh` are now wrappers that run them through that harness: they need the
+SuperCollider repo at `$SC_ROOT` (default `~/Documents/SuperCollider`). `~scRoot` in the harness
+is derived from where the harness lives, so `SC_ROOT` now only tells a test file and the wrappers
+where that repo is. The runner takes `SC_TEST_DIR` to run another folder's `test_*.scd`.
+
 ## 2026-12-09 (g) — Boot scripts name no home path
 
 The `sc-dev`, `sc-basic` and `svg-score-player` boot scripts reach the SuperCollider library as

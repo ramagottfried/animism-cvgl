@@ -437,7 +437,7 @@ hand-written/generated split for it to distinguish, so one watcher covers everyt
 - **`~/Documents/SuperCollider/start_sc_server_example.scd`** — the documentation twin; per
   CLAUDE.md, "carries the same blocks in the same order" as the project script, so it needs the
   same restructuring, tutorial-style comments.
-- **`tests/sc/test_chain.scd`, `tests/sc/test_receives.scd`** (animism-cvgl) — update the
+- **`tests/sc/test_chain.scd`, the SuperCollider repo's `test/test_receives.scd`** (animism-cvgl) — update the
   `from:`/`reads:` call sites exercising `routeInput` directly to the new key names.
 - **`CHANGELOG.md`** (animism-cvgl) — one entry: the offer-key rename, and the whole-library
   `~synths`/body/`tryBody`/`~bodyWatcher` mechanism.
@@ -491,9 +491,9 @@ hand-written/generated split for it to distinguish, so one watcher covers everyt
 - **Final step**: one real `~bootServer.()` in `proj/sc-dev` plus a listening check across the
   whole `~synths` list (every migrated def, not just the new ones), kept as a separate milestone
   from "compiles and config-checks clean," per this project's own established rhythm
-  (`tests/sc/README.md`'s three-outcome discipline).
+  (the SuperCollider repo's `test/README.md` three-outcome discipline).
 - Existing suites to re-run once the rename lands: `tests/sc/test_chain.scd`,
-  `tests/sc/test_receives.scd`, `luajit servers/tests/lua/test_cue_args.lua`.
+  the SuperCollider repo's `test/test_receives.scd`, `luajit servers/tests/lua/test_cue_args.lua`.
 
 ## As built (2026-08-23)
 

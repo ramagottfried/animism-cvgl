@@ -25,7 +25,7 @@ properties the fix relies on.
 ============================================================================
 */
 
-(thisProcess.nowExecutingPath.dirname +/+ "lib/harness.scd").load;
+(("SC_ROOT".getenv ? "~/Documents/SuperCollider".standardizePath) +/+ "test/lib/harness.scd").load;
 
 // Replicate the project's server: a named server asking for clientID 1.
 //

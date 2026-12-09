@@ -23,7 +23,7 @@ The important structural fact, and the reason this is a small job rather than a 
 **the core library is already parameterized.** Every method takes its config as an argument —
 `routeOutput(sends, offers)`, `validateSends(server, sends, speakers, ambi)`,
 `buildDecoders(server, decoders, speakers, ambi)`, `~panLib.linear(sig, pan, cfg)`.
-`tests/sc/test_sends.scd` proves it by exercising `routeOutput` against a scratch destination
+The SuperCollider repo's `test/test_sends.scd` proves it by exercising `routeOutput` against a scratch destination
 map with no boot script in sight.
 
 Globals are read in exactly two places:
@@ -584,7 +584,7 @@ Two defs needed more than a swapped offer:
 - **`granubuf`** moves to `hoa.encodeGains` with `numChannels` = 16 harmonics rather than 8
   speakers; the granulator does not know the difference, which is why per-grain encoding works at
   all. **Its fx tap changes from `sig.sum` to `sig[0]`** — W, the omni component. Measured in
-  `tests/sc/probe_hoa_w.scd`: W's gain is exactly 1.0 at 0/45/90/180/270/337.5°, while the sum of
+  the SuperCollider repo's `test/probe_hoa_w.scd`: W's gain is exactly 1.0 at 0/45/90/180/270/337.5°, while the sum of
   all 16 harmonics is direction-dependent and so is not the source.
 
 ### The stereo decoder
@@ -614,7 +614,7 @@ and `gain` is lagged, so it fades. That is the difference from `~switchDecoder`,
 matrix and therefore costs a def rebuild and a respawn. A decoder that is not soloed keeps its own
 `out`, so a feed a recorder is watching stays where it was.
 
-Measured on the buses in `tests/sc/probe_solo_decoder.scd`, including the failure it exists to
+Measured on the buses in the SuperCollider repo's `test/test_solo_decoder.scd`, including the failure it exists to
 prevent: after soloing the monitor, out 7 is silent rather than still carrying the ring.
 
 **Known gap this exposes:** `validateReaders` treats any destination accepting a `~speakers`
