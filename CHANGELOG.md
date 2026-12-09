@@ -5599,7 +5599,9 @@ over 3 cycles with no drift.
 ## Future improvements
 
 Roughly in priority order within each group. Items resolved by the
-2026-07-25 (b) entry have been struck from this list.
+2026-07-25 (b) entry have been struck from this list. Items resolved or overtaken
+since are struck in place, one line each, so that the numbers other docs cite stay
+put (checked against the code 2026-12-09).
 
 ### Ergonomics
 
@@ -5607,22 +5609,17 @@ Roughly in priority order within each group. Items resolved by the
    the nanosecond snapping already in the combinators, and would cover the
    "round rather than floor" trap that `t / step` division sets for callers
    writing their own `filter` predicates.
-2. **A `snapshot()` helper on cursor results.** `at()` reuses its result table
-   between calls, and the default `event` is a live reference into the sequence.
-   Needed if you want to hold a result across ticks; `copy = true` covers the
-   event but not the result wrapper.
+2. ~~**A `snapshot()` helper on cursor results.**~~ — overtaken: cursors and their
+   reused result table are gone; `seq:at` is a pure read returning plain values.
 3. **Audit the other cues for hand-rolled SC messages.** `cue_3.lua` was
    building `/b_setn` and `/s_new` by hand with literal `/sc/NN/` prefixes when
-   `lib.sc` already covers that. Worth a sweep for the same pattern elsewhere —
-   `grep -rn '"/sc/' proj` is the quick check.
+   `lib.sc` already covers that. `grep -rn '"/sc/' proj` is the quick check; on
+   2026-12-09 the one live hit was `proj/basic-test/cue_2.lua`, three `/b_setn`.
 
 ### Envelopes and the SC bridge
 
-4. **`Sequencer:toXY(key, n)` returning an `env`.** The Lua `Sequencer` and
-   `SeqLib`'s `makeXYParam` are the same breakpoint model at two rates, but
-   there is no converter, so phrases built with the combinators (`reverse`,
-   `mapTimes` for swing, `concat`) cannot be handed to the server. See item 5
-   of `docs/sc-sequencing-plan.md`.
+4. ~~**`Sequencer:toXY(key, n)` returning an `env`.**~~ — done: `Sequence:toXY`
+   (2026-08-26, `docs/sc-sequencing-plan.md` item 5).
 5. **Phase read-back.** The server knows where it is in a gesture and Lua does
    not, which matters for audio-visual sync. Either `SendReply.kr` on
    `driver.phase`, or the `toXY` route where both sides run the same
@@ -5635,12 +5632,11 @@ Roughly in priority order within each group. Items resolved by the
 
 ### Performance
 
-7. **The `interp` path deep-copies the source event every tick.** At the 1000Hz
-   clock rate that's real GC churn. It could interpolate into a reusable scratch
-   table when `copy = false`, the way the result table already is.
-8. **`duration()` is recomputed on every `Cursor:at`** when looping or clipping,
-   and it scans all events. Worth caching on the sequence and invalidating in
-   `init()`.
+7. **The `interp` path builds a fresh table every read.** `seq:at` with `interp`
+   on returns a new interpolated segment per call; at the 1000Hz clock rate that's
+   real GC churn. It could interpolate into a reusable scratch table instead.
+8. ~~**`duration()` is recomputed on every `Cursor:at`**~~ — overtaken: cursors are
+   gone and `Sequence:duration()` is O(1) (last onset plus its `_dur`).
 
 ### Coverage and follow-through
 
@@ -5650,69 +5646,45 @@ Roughly in priority order within each group. Items resolved by the
    migration is still unheard. In particular `sc-1.lua`'s `freqEnv` previously
    collapsed to 0 Hz for the second half of every note and now holds 100 Hz
    under the fading amp — audibly different, and possibly not what was wanted.
-10. **The Janitor is still not well covered by tests**, and is easy to misread —
-   two docs described it as force-freeing stuck synths, which it does not do (it
-   sends no `/n_free`; it only reclaims client-side IDs and buffer reservations
-   when `/n_end` goes missing). Worth a test that a node whose `/n_end` never
-   arrives has its ID returned to the pool after `duration` + 500 ms, and one
-   that the normal `/n_end` path reclaims linked buffers. Pool slots *are* now
-   reclaimed through it, since `runJanitor` calls `onNodeEnd`, but that path is
-   only covered indirectly.
-11. **Wire the Lua tests into a runner** — `test_sequencer.lua` and
-   `test_sc_env.lua` are both standalone `luajit` scripts run by hand. Either
-   into the `cvgl_tests` binary or a `make test-lua`.
+10. **The leak sweep is only partly covered by tests**, and is easy to misread —
+   it does not force-free stuck synths (it sends no `/n_free`; it only reclaims
+   client-side IDs and buffer reservations when `/n_end` goes missing). Its gate
+   is tested (`test_sc_leak_sweep_gate`: when the `/status` reply raises the
+   `/g_queryTree` request); what the tree reply then reclaims is not. Worth a test
+   that a node whose `/n_end` never arrives, and which the tree no longer lists,
+   has its ID and pool slots returned.
+11. **Wire the Lua tests into a runner** — the `servers/tests/lua/` suites are
+   standalone `luajit` scripts run by hand. Either into the `cvgl_tests` binary
+   or one script beside `tests/run_cvgl_tests.sh`.
 12. **Give the other lib modules the same treatment.** `ScalePlayer`,
    `RandomWalk`, `WFS`, and `KeyboardTracker` have no examples and haven't been
    reviewed for composability.
 
 ### Open after the 2026-08-15 routing/chaining work
 
-13. **`~sends[\lpMoog]` is `chans: 1`, which BREAKS THE BOOT.** `sineSlider`
-   offers a 2-channel aux tap (two detuned oscillators, kept decorrelated for
-   `FreeVerb2`), and an aux tap is one signal written to *every* `auxBus`
-   destination — so the narrowest aux bus constrains every def. Measured:
-   `\aux is 2 channels, but bus \lpMoog is 1 wide`. Either put it back to 2
-   (`lpMoog` folds to mono internally regardless), or make `sineSlider`'s tap
-   mono and accept a correlated reverb feed. Flagged in the boot script too.
+13. ~~**`~sends[\lpMoog]` is `chans: 1`, which BREAKS THE BOOT.**~~ — overtaken: the
+   `aux:` offer and `auxBus:` went (2026-10-01); `lpMoog` is a `~synthDefs` entry at
+   `inChans: 2`.
 14. **Nothing has been heard yet.** Everything from this work is verified by
-   test and by build-time probe; no chain, no `distortStage`, no `lpMoog` and no
-   `\direct` rendering has been listened to. `proj/sc-dev/chain-test.lua` is the
-   way in (`c` series, `v` fan-out, `b` kill).
-15. **Should `adaptWidth` fold N→1?** Today it widens a mono source to any bus
-   and throws on every other mismatch, which is what couples all `auxBus` widths
-   together (item 13). Folding down is well defined and would let each aux
-   destination pick its own width — but it weakens the guard that catches "this
-   was rendered for the wrong array", and `adaptWidth` is shared with the placed
-   -render path where an exact match is the point. Would need to be opt-in per
-   call site. Raised, not taken.
-16. **The example boot script documents chains but demonstrates none.**
-   `~chainBusPool` is explained in `start_sc_server_example.scd`, but its
-   `~synthList` has no chain-capable def, so nothing there shows `\link` or a
-   `from:` bus in use. Adding `distortStage` plus a `~renders` entry would close
-   it.
-17. **B-format reverb** — `synths/bformatReverb.scd` is a sketch that will not
-   build as written. See `docs/bformat-reverb-plan.md` for the four fixes and
-   the open IR-preparation questions (channel-order convention above all: the
-   files are WXYZ, everything here is ACN, and getting it wrong rotates the
-   reverb rather than failing).
-18. **`synths/reverb.scd` carries an unfinished edit** predating this work,
-   including a `//<< dangerous` note that `posR` at 90 was inaudible on stereo.
-   Untouched throughout; needs a decision rather than being swept into a commit.
+   test and by build-time probe; no chain, no `distortStage` and no `lpMoog` has
+   been listened to. `proj/sc-dev/chain-test.lua` is the way in (`c` series,
+   `v` fan-out, `b` kill).
+15. ~~**Should `adaptWidth` fold N→1?**~~ — overtaken: the `auxBus` coupling it
+   was raised for went with `aux:` (item 13).
+16. ~~**The example boot script documents chains but demonstrates none.**~~ —
+   overtaken: chains are built by cues (`sc_lib.chain`), not the boot script, and
+   `~synthList`, `~renders` and `from:` are gone; `proj/sc-dev/chain-test.lua`
+   is the demonstration.
+17. ~~**B-format reverb**~~ — done: `convBFormat` on the `\bRev` destination;
+   `docs/bformat-reverb-plan.md` is "built, and it makes sound".
+18. ~~**`synths/reverb.scd` carries an unfinished edit**~~ — done: committed, and
+   `reverb.scd` is now width-agnostic with no `posL`/`posR` defaults left to settle.
 
 ### Open after the 2026-08-26 synth-inspector `\rbjBiquad` work
 
-19. **Should an offered `render:` with no matching `~renders` entry stop throwing?**
-   `routeRenders` currently requires one whenever a body offers `render:` at all, which
-   is right for catching a genuinely forgotten placement but forces a throwaway
-   `~renders` entry on a generic/reusable body meant to be sometimes render+aux,
-   sometimes aux-only (hit repeatedly writing `synths/pinkNoise.scd`). Discussed three
-   shapes -- leave the throw as-is, make it a silent no-op (symmetric with how an
-   unused `aux` offer already behaves), or warn without throwing -- and deliberately
-   left it unresolved rather than picking one. A related idea (make `aux` automatic
-   for every body, not opt-in) was rejected: `\reverb`/`\delay`/`\lpMoog` all
-   deliberately don't offer `aux` because they read from an auxBus destination
-   themselves, so an automatic tap would feed each one's own output back into the bus
-   it reads.
+19. ~~**Should an offered `render:` with no matching `~renders` entry stop
+   throwing?**~~ — overtaken: the `render:` offer and `~renders` were removed
+   (2026-10-01) and now throw naming their replacement.
 
 ### Open after the 2026-08-26 synth-inspector multi-band/routing-graph work
 
@@ -5723,6 +5695,9 @@ Roughly in priority order within each group. Items resolved by the
    vs. a master-group `\amp` control (mutes the actual DSP, cheaper on CPU while
    muted), vs. both as separate controls. Whichever, it should be reachable from
    the synth-inspector web UI too, not just the REPL.
+   *Since then:* the first candidate exists — every `~hardware` output wrapper has a
+   lagged `gain` and an instant `mute` (`~hardwareNodes[\mainOut].set(\mute, 1)`).
+   Not built: one call that mutes them all, a control for it in the inspector.
 21. **Visualizing SC data (levels, not audio) in the synth-inspector web UI — wanted, not
    built.** Scoped down from an initial "monitoring" ask: not audio playback in the
    browser (a much bigger lift -- a real streaming bridge from scsynth to a browser tab
@@ -5732,6 +5707,9 @@ Roughly in priority order within each group. Items resolved by the
    already uses, and the OSC-plumbing precedent from this session (sclang pushing a fact
    to the relay unprompted, e.g. `/inspector/routingSvgPath`) is the same shape a meter
    feed would take.
+   *Since then:* the terminal client (`tui/client.js`) has output meters and a spectrum
+   analyser, pointed at a synth from the tree (`SynthInspector.scd`, "OUTPUT METERS +
+   SPECTRUM"). Per-destination meters in the web UI are not built.
 
 ### Open after the 2026-11-21 CV-staleness work
 

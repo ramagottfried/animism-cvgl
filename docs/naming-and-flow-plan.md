@@ -1,9 +1,12 @@
 # Naming and flow cleanup (lua_core app and the frame's path)
 
 Status: **in discussion.** What is marked **agreed** is decided; everything else is a candidate.
-Everything agreed is built, except "The `cvgl` prefix" (agreed 2026-12-08, in progress).
+Everything agreed is built.
 Open: Q5 (when contours update) deferred.
 See Open questions.
+
+**Built 2026-12-08 (d): "The `cvgl` prefix"** (bef49d8), as agreed: classes and their files are
+unprefixed and global, free functions stay in `namespace cvgl` in unprefixed files.
 
 **Built 2026-12-08 (c): "Where a picture sits"** (`Transform2D`), as agreed. "Nullopt when a size
 is not positive" was read as the image's, the screen's or the area's (an area of zero size gave NaN
