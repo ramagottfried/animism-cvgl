@@ -26,3 +26,6 @@ proj/*/logs/
 
 # Claude Code: local settings, session brief, probes, worktrees
 .claude/
+
+# project media (movie clips etc.), kept out of git
+proj/*/media/

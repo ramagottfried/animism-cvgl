@@ -371,7 +371,12 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
         outConfig.camera_configs = config["cameras"];
         if (outConfig.camera_configs.is_array()) {
             for (size_t i = 0; i < outConfig.camera_configs.size(); ++i) {
-                const json& cam = outConfig.camera_configs[i];
+                json& cam = outConfig.camera_configs[i];
+                // A movie's path resolves like every other config path (project folder first).
+                if (cam.is_object() && cam.value("type", "") == "movie" && cam.contains("path") &&
+                    cam["path"].is_string()) {
+                    cam["path"] = rebasePath(cam["path"].get<std::string>(), projectRoot);
+                }
                 if (!cam.is_object() || !cam.contains("flip")) continue;
                 const json& f = cam["flip"];
                 if (!f.is_string() || !flipFromName(f.get<std::string>())) {

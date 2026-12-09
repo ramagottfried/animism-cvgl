@@ -2084,6 +2084,42 @@ static bool test_record_config()
   return ok;
 }
 
+// A movie camera's path resolves against the project folder; an absolute one is kept.
+static bool test_movie_path_config()
+{
+  std::cout << "\n--- Testing movie camera path resolution ---" << std::endl;
+  namespace fs = std::filesystem;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED: " << what << std::endl;
+      ok = false;
+    }
+  };
+  const fs::path proj = fs::temp_directory_path() / "cvgl_test_movie_proj";
+  fs::create_directories(proj / "media");
+  std::ofstream(proj / "media" / "clip.mov") << "x";
+  const fs::path cfg = proj / "config.json";
+  std::ofstream(cfg) << R"({"cameras": [{"type": "movie", "path": "media/clip.mov"},
+                                         {"type": "movie", "path": "/abs/clip.mov"},
+                                         {"type": "cv", "id": 1}]})";
+  AppConfig c;
+  check(ConfigLoader::load(cfg.string(), proj.string(), c), "config loads");
+  const json &cams = c.camera_configs;
+  check(cams.size() == 3 &&
+            cams[0]["path"].get<std::string>() == (proj / "media/clip.mov").string(),
+        "relative movie path resolves against the project folder");
+  check(cams.size() == 3 && cams[1]["path"].get<std::string>() == "/abs/clip.mov",
+        "absolute movie path is kept");
+  check(cams.size() == 3 && !cams[2].contains("path"), "non-movie camera untouched");
+  fs::remove_all(proj);
+
+  std::cout << (ok ? "OK: movie path config." : "movie path config FAILED.") << std::endl;
+  return ok;
+}
+
 static bool test_gl_record()
 {
   std::cout << "\n--- Testing GL recording ---" << std::endl;
@@ -8453,6 +8489,7 @@ int main()
   all_tests_passed &= test_camera_flip();
   all_tests_passed &= test_recording();
   all_tests_passed &= test_record_config();
+  all_tests_passed &= test_movie_path_config();
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback

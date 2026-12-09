@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (f) — A movie camera's `path` resolves like other config paths
+
+`cameras[].path` for a `"movie"` entry now goes through `ConfigLoader::rebasePath`: a relative
+path is looked up in the project folder, then the repo root, then `$ANIMISM_ROOT`; an absolute
+one is unchanged. Before, it reached OpenCV raw and a relative path resolved against `build/`.
+The bundled configs (`basic-test`, `apo-basic-send`, `servers/lua_core`) now name
+`media/<file>.mov` in their project folder instead of a home path; put the clip there to use it.
+
 ## 2026-12-09 (e) — `test_cue_args.lua` checks `d.<def>` stages
 
 - **Fixed:** `servers/tests/lua/test_cue_args.lua` checked no arguments at all. Cues build stages

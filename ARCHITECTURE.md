@@ -464,7 +464,7 @@ The main configuration file defines all runtime settings:
 - **`cameras`**: Array of video sources.
     - `type: "cv"`: Standard webcam (OpenCV VideoCapture). Use `camera_probe` to find the correct `id`.
     - `type: "decklink"`: Blackmagic capture card.
-    - `type: "movie"`: Video file path for testing.
+    - `type: "movie"`: Video file path for testing; a relative path resolves like other config paths (project folder first).
     - `flip` (optional, on any camera type): `"none"` (default), `"x"` (left-right mirror), `"y"` (upside down) or `"xy"`. Turns each frame as it arrives (`CameraBase::applyFlip`, in the capture callback of `CVCamera`, `DeckLinkCamera` and `VideoPlayer`, which flips a held frame at delivery), before analysis, so the picture, contours and every analysis value agree. A number or any other string is FATAL at load. Live per camera: `/video/<n>/flip` (a camera that failed to open has none). A view's `flip` (`screen.views[].flip`, same four names) turns only that view's copy of the screen. Design: `docs/output-plan.md`, S5.
 
 ## 7. Hardware Discovery Tools

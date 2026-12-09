@@ -35,7 +35,7 @@
     },
     {
       "type": "movie",
-      "path": "/Users/rgottfri/Documents/_r-lib/apo-plasti/apo-scene4-video.mov"
+      "path": "media/apo-scene4-video.mov"
     },
     {
       "type": "decklink",
