@@ -42,13 +42,6 @@ public:
   void stop();
   ~LuaCoreProcess();
 
-  // Ctrl-C / SIGTERM. The handler only flips an atomic; the run loop polls it,
-  // so an interrupt leaves through stop() like Cmd+Q does instead of killing
-  // the process mid-frame and orphaning SC voices (ARCHITECTURE.md §2a).
-  static void installSignalHandlers();
-  static void requestShutdown();
-  static bool shutdownRequested();
-
   GLWindow context;
 
 private:
@@ -106,8 +99,6 @@ private:
   void processMapping(AnalysisData data);
   void sendOSCBundle(MapOSC &bundle);
   void geometryToGL(AnalysisData &data);
-
-  static std::atomic<bool> s_shutdown_requested;
 
   std::atomic<bool> m_has_received_first_frame = {false};
 

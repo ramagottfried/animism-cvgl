@@ -69,10 +69,15 @@ void connectAppStatus(AppStatus &status, CueRunner &runner, const AppConfig &con
 
 // Sends a cue's output (docs/osc-routing-plan.md, osc_routing::routeCueOutput): "/<name>/x" for
 // a configured destination goes there as "/x" with the bundle's timetag; "/sc/*" goes to the
-// "scsynth" destination through processSCMessages; anything else is not sent, and is reported
-// once per address unless `handledLocally` says the app itself consumed it (an engine
-// parameter). There is no default destination.
+// "scsynth" destination through SuperColliderManager::sendCueMessages; anything else is not sent,
+// and is reported once per address unless `handledLocally` says the app itself consumed it (an
+// engine parameter). There is no default destination.
 void sendCueOutput(SuperColliderManager &sc, UDPServer &udp, MapOSC &bundle,
                    const std::function<bool(const std::string &)> &handledLocally = {});
+
+// The counterpart of connectSuperCollider and newAppStatus, for a program's stop():
+// SuperColliderManager::leave (no cue voice can be spawned after it frees the voice group,
+// then /notify 0), then /anim/bye.
+void disconnect(SuperColliderManager &sc, AppStatus &status);
 
 } // namespace cue_app

@@ -4,49 +4,20 @@
 #include "utils/AppConfig.hpp"
 #include "app/ConfigLoader.hpp"
 #include "app/CueAppSetup.hpp"
+#include "app/ShutdownSignal.hpp"
 #include "io/KeyboardParser.hpp"
 
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
-#include <atomic>
-#include <csignal>
-#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
 
-namespace
-{
-std::atomic<bool> s_shutdown_requested{false};
-
-void handleShutdownSignal(int)
-{
-  s_shutdown_requested.store(true, std::memory_order_relaxed);
-}
-} // namespace
-
 LuaCliProcess::~LuaCliProcess()
 {
   stop();
-}
-
-void LuaCliProcess::installSignalHandlers()
-{
-  // No SA_RESTART: a blocked getline must return so the loop can see the flag.
-  struct sigaction sa;
-  std::memset(&sa, 0, sizeof(sa));
-  sa.sa_handler = handleShutdownSignal;
-  sigemptyset(&sa.sa_mask);
-  sa.sa_flags = 0;
-  sigaction(SIGINT, &sa, nullptr);
-  sigaction(SIGTERM, &sa, nullptr);
-}
-
-bool LuaCliProcess::shutdownRequested()
-{
-  return s_shutdown_requested.load(std::memory_order_relaxed);
 }
 
 bool LuaCliProcess::init(const std::string &projectRoot, const std::string &configPath)
@@ -195,7 +166,7 @@ void LuaCliProcess::repl()
 {
   printHelp();
   std::string line;
-  while (!shutdownRequested())
+  while (!cue_app::shutdownRequested())
   {
     std::cout << "cue " << m_show_runner->currentCue() << "> " << std::flush;
     if (!std::getline(std::cin, line))
@@ -212,10 +183,7 @@ void LuaCliProcess::stop()
     return;
   m_stopped = true;
 
-  m_sc_manager.freeVoiceGroup();
-  // From the listener socket, so scsynth matches it against the registration.
-  m_sc_manager.registerForNotifications(false);
-  m_status->stop(); // /anim/bye
+  cue_app::disconnect(m_sc_manager, *m_status);
   m_udp.close();
   m_show_runner.reset();
 }

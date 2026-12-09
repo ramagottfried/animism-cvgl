@@ -1,6 +1,7 @@
 
 #include "app/BuildStamp.hpp"
 #include "app/CueAppSetup.hpp"
+#include "app/ShutdownSignal.hpp"
 #include "LuaCliProcess.hpp"
 #include <iostream>
 
@@ -8,7 +9,7 @@ int main(int argc, char *argv[])
 {
   std::cout << "[build] lua_cli " << cvgl::buildStamp() << std::endl;
 
-  LuaCliProcess::installSignalHandlers();
+  cue_app::installShutdownSignals(cue_app::RestartCalls::No);
 
   LuaCliProcess app;
 

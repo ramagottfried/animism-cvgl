@@ -21,9 +21,6 @@ public:
   void repl();
   void stop();
 
-  static void installSignalHandlers();
-  static bool shutdownRequested();
-
   void receivedBundle(MapOSC &b);
 
 private:

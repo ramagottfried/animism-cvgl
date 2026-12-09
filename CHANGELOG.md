@@ -6,7 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
-## 2026-12-09 — Small fixes found in the comment pass
+## 2026-12-09 (b) — Shutdown shared by `lua_core` and `lua_cli`; no voice spawned after the free
+
+- **Fixed:** quitting could leave a voice playing that nothing frees. `stop()` freed the voice group
+  while the cue was still ticking (timer, OSC, analysis, MIDI), and a tick sends its output after
+  releasing the Lua lock, so a spawn built just before the free could reach scsynth just after it.
+  `SuperColliderManager::leave()` now marks the manager left, waiting for a send in progress, before
+  it frees the groups and sends `/notify 0`; cue `/sc/` messages after that are dropped. Every
+  cue's `/sc/` output goes through the new `SuperColliderManager::sendCueMessages`.
+- **Moved (C++ only):** Ctrl-C/SIGTERM handling is `cue_app::installShutdownSignals` /
+  `cue_app::shutdownRequested` in `src/app/ShutdownSignal.hpp`, replacing each program's own copy;
+  the leave sequence is `cue_app::disconnect(sc, status)` (`leave()`, then `/anim/bye`) in
+  `CueAppSetup`. `lua_cli` gains `lua_core`'s second-Ctrl-C force quit and its interrupt message.
+- After pulling: `cmake -B build` (a new `.cpp`). Detail: `ARCHITECTURE.md` §2a, §2g.
+
+## 2026-12-09 (a) — Small fixes found in the comment pass
 
 - **`lib.sc` reload:** an edit to `lib/sc/phrase.lua` now takes effect on the next cue reload, like
   the other `lib/sc/` submodules. The facade's clear-on-reload list still named `param`, the

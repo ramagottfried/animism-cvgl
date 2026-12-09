@@ -5,8 +5,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +26,8 @@
 class SuperColliderManager
 {
 private:
+  std::shared_mutex m_leaveMutex;
+  bool m_left = false; // guarded by m_leaveMutex
   // One handler per address scsynth or the boot script sends; see processInputBundle.
   void onServerReset(const OSCAtomVector &args);
   void onGroupList(const OSCAtomVector &args);
@@ -301,10 +305,20 @@ public:
 
   /**
    * Frees every synth in the clearable groups, leaving the groups themselves.
-   * Used at shutdown so persistent voices (which have no doneAction) do not
+   * leave() calls it, so persistent voices (which have no doneAction) do not
    * outlive the app that was controlling them.
    */
   void freeVoiceGroup();
+
+  // Cue output to scsynth: runs processSCMessages on `bundle` (which removes its /sc/ messages)
+  // and passes the bytes to `send` -- unless leave() has run, when they are dropped. Callable
+  // from any thread.
+  void sendCueMessages(MapOSC &bundle, const std::function<void(const std::vector<char> &)> &send);
+
+  // The app is quitting: from here on cue /sc/ messages are dropped, and a sendCueMessages
+  // already in progress finishes first, so no voice is spawned after the free. Then frees the
+  // clearable groups (freeVoiceGroup) and deregisters (registerForNotifications(false)).
+  void leave();
 
   /**
    * The next free node ID, round-robin through [m_minId, m_maxId].

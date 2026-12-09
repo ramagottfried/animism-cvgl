@@ -3,6 +3,7 @@
 
 #include "app/ConfigLoader.hpp"
 #include "app/CueAppSetup.hpp"
+#include "app/ShutdownSignal.hpp"
 #include <nlohmann/json.hpp>
 
 #include "params/IControllable.hpp"
@@ -17,12 +18,9 @@
 #include "camera/VideoPlayer.hpp"
 
 #include <algorithm>
-#include <csignal>
-#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <unistd.h>
 
 #include <glm/gtx/string_cast.hpp>
 #include <iostream>
@@ -425,59 +423,9 @@ void LuaCoreProcess::initMainParamHandlers()
 
 // --- Execution Control & Cleanup ---
 
-std::atomic<bool> LuaCoreProcess::s_shutdown_requested{false};
-
-// Everything here has to be async-signal-safe: set a lock-free atomic, write a
-// fixed string with write(2), nothing else. std::cout, or freeing SC nodes from
-// the handler, can deadlock against whatever the main thread was holding when
-// the signal arrived -- which is exactly the mess the graceful path avoids.
-namespace
-{
-void handleShutdownSignal(int sig)
-{
-  if (LuaCoreProcess::shutdownRequested())
-  {
-    // Second Ctrl-C: the graceful path is wedged (a camera thread that will not
-    // join, say). Restore the default disposition and let the signal kill us.
-    std::signal(sig, SIG_DFL);
-    std::raise(sig);
-    return;
-  }
-  LuaCoreProcess::requestShutdown();
-
-  static const char msg[] = "\n[cvgl] interrupt -- shutting down (Ctrl-C again to force quit)\n";
-  ssize_t ignored = ::write(STDERR_FILENO, msg, sizeof(msg) - 1);
-  (void)ignored;
-}
-} // namespace
-
-void LuaCoreProcess::installSignalHandlers()
-{
-  // SA_RESTART: the UDP listener blocks in recvfrom, and an interrupted read there would show as
-  // a socket error while the socket is still needed for /notify 0.
-  struct sigaction sa;
-  std::memset(&sa, 0, sizeof(sa));
-  sa.sa_handler = handleShutdownSignal;
-  sigemptyset(&sa.sa_mask);
-  sa.sa_flags = SA_RESTART;
-
-  sigaction(SIGINT, &sa, nullptr);
-  sigaction(SIGTERM, &sa, nullptr);
-}
-
-void LuaCoreProcess::requestShutdown()
-{
-  s_shutdown_requested.store(true, std::memory_order_relaxed);
-}
-
-bool LuaCoreProcess::shutdownRequested()
-{
-  return s_shutdown_requested.load(std::memory_order_relaxed);
-}
-
 void LuaCoreProcess::run()
 {
-  while (!context.shouldClose() && !shutdownRequested())
+  while (!context.shouldClose() && !cue_app::shutdownRequested())
   {
     glfwPollEvents();
     draw();
@@ -499,18 +447,8 @@ void LuaCoreProcess::stop()
                 << std::endl;
   }
 
-  // A persistent voice (loop = 1) has no doneAction and would play on with no client left.
-  // Only the app's own groups: group 1 holds the boot script's fx.
-  m_sc_manager.freeVoiceGroup();
-
-  // /notify 0, or scsynth's logins fill up across restarts ("too many users"). It must come from
-  // the listener socket: scsynth matches it against the address that registered, refuses one
-  // from any other, and the login then leaks until the server restarts.
-  m_sc_manager.registerForNotifications(false);
-
-  // Tell status listeners we are going (/anim/bye).
-  if (m_status)
-    m_status->stop();
+  // Frees the app's voices (none can be spawned after), /notify 0, /anim/bye.
+  cue_app::disconnect(m_sc_manager, *m_status);
 
   // Closes the recording's file; the rest of the shutdown follows while ffmpeg finishes.
   if (m_recorder)

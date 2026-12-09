@@ -1,5 +1,6 @@
 #include <nlohmann/json.hpp>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -759,6 +760,78 @@ bool test_sc_id_pool_refuses_when_full()
 // freed group as it does for a synth (tests/sc/test_chain.scd), which
 // is why nothing here has to be group-aware.
 // ---------------------------------------------------------------------------
+bool test_sc_leave_drops_cue_messages()
+{
+  std::cout << "\n--- Running Test: SuperColliderManager leave() drops cue messages ---"
+            << std::endl;
+  bool success = true;
+  auto check = [&](const char *name, bool ok)
+  {
+    if (!ok)
+    {
+      std::cerr << "FAILED: leave: " << name << std::endl;
+      success = false;
+    }
+  };
+
+  SuperColliderManager scm;
+
+  // (a) Before leave() a cue's /sc/ message is sent and removed from the bundle.
+  {
+    MapOSC bundle;
+    bundle.addMessage("/sc/00100/s_new", 100);
+    int sent = 0;
+    size_t bytes = 0;
+    scm.sendCueMessages(bundle,
+                        [&](const std::vector<char> &b)
+                        {
+                          sent++;
+                          bytes = b.size();
+                        });
+    check("a: send called once", sent == 1);
+    check("a: buffer non-empty", bytes > 0);
+    check("a: /sc/ key removed", bundle.getMap().count("/sc/00100/s_new") == 0);
+  }
+
+  // (b) leave() waits for a send in progress.
+  {
+    MapOSC bundle;
+    bundle.addMessage("/sc/00100/s_new", 100);
+    std::atomic<bool> inSend{false};
+    std::atomic<bool> sendDone{false};
+    std::thread t(
+        [&]
+        {
+          scm.sendCueMessages(bundle,
+                              [&](const std::vector<char> &)
+                              {
+                                inSend = true;
+                                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                                sendDone = true;
+                              });
+        });
+    while (!inSend)
+      std::this_thread::yield();
+    scm.leave();
+    check("b: leave() waited for the send in progress", sendDone.load());
+    t.join();
+  }
+
+  // (c) After leave() nothing is sent, but the /sc/ key is still removed.
+  {
+    MapOSC bundle;
+    bundle.addMessage("/sc/00101/s_new", 100);
+    int sent = 0;
+    scm.sendCueMessages(bundle, [&](const std::vector<char> &) { sent++; });
+    check("c: send not called after leave", sent == 0);
+    check("c: /sc/ key still removed", bundle.getMap().count("/sc/00101/s_new") == 0);
+  }
+
+  if (success)
+    std::cout << "OK: leave() drops cue messages and waits for a send in progress." << std::endl;
+  return success;
+}
+
 bool test_sc_leak_sweep_gate()
 {
   std::cout << "\n--- Running Test: SuperColliderManager leak sweep gate ---" << std::endl;
@@ -8367,6 +8440,7 @@ int main()
   all_tests_passed &= test_supercollider_chain_buses();  // Verify chain bus pool ownership
   all_tests_passed &= test_supercollider_reset_reload(); // /sc/reset -> cue re-entry, once
   all_tests_passed &= test_sc_id_pool_refuses_when_full(); // Full pool returns -1
+  all_tests_passed &= test_sc_leave_drops_cue_messages();
   all_tests_passed &= test_sc_leak_sweep_gate();         // Verify the /status gate
   all_tests_passed &= test_supercollider_boot_messages(); // Verify boot config consume + strip
   all_tests_passed &= test_supercollider_pool_startup(); // Verify pool across server startup

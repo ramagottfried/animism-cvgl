@@ -117,6 +117,25 @@ void SuperColliderManager::reset()
   m_udp->sendBundleFromListenerTo(bundle, m_sc_ip, m_sc_port);
 }
 
+void SuperColliderManager::sendCueMessages(
+    MapOSC &bundle, const std::function<void(const std::vector<char> &)> &send)
+{
+  std::shared_lock lock(m_leaveMutex);
+  std::vector<char> buffer;
+  if (processSCMessages(bundle, buffer) > 0 && !m_left)
+    send(buffer);
+}
+
+void SuperColliderManager::leave()
+{
+  {
+    std::unique_lock lock(m_leaveMutex);
+    m_left = true;
+  }
+  freeVoiceGroup();
+  registerForNotifications(false);
+}
+
 void SuperColliderManager::freeVoiceGroup()
 {
   if (!m_udp || m_sc_port <= 0)

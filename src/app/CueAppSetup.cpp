@@ -169,13 +169,15 @@ void sendCueOutput(SuperColliderManager &sc, UDPServer &udp, MapOSC &bundle,
   for (const auto &[name, b] : routed.perDestination)
     udp.sendBundleToDestination(name, b);
 
-  // processSCMessages removes the /sc/ messages from the bundle.
   if (udp.hasDestination("scsynth"))
-  {
-    std::vector<char> scsynth_buffer;
-    if (sc.processSCMessages(bundle, scsynth_buffer) > 0)
-      udp.sendRawBufferToDestination("scsynth", scsynth_buffer.data(), scsynth_buffer.size());
-  }
+    sc.sendCueMessages(bundle, [&udp](const std::vector<char> &b)
+                       { udp.sendRawBufferToDestination("scsynth", b.data(), b.size()); });
+}
+
+void disconnect(SuperColliderManager &sc, AppStatus &status)
+{
+  sc.leave();
+  status.stop();
 }
 
 } // namespace cue_app

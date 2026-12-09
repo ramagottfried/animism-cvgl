@@ -1,6 +1,7 @@
 
 #include "app/BuildStamp.hpp"
 #include "app/CueAppSetup.hpp"
+#include "app/ShutdownSignal.hpp"
 #include "LuaCoreProcess.hpp"
 #include <iostream>
 
@@ -10,7 +11,7 @@ int main(int argc, char *argv[])
 
   // Before anything is constructed, so a Ctrl-C during a slow camera open is caught too: it
   // flips the flag, init finishes, and run() falls straight through to stop().
-  LuaCoreProcess::installSignalHandlers();
+  cue_app::installShutdownSignals(cue_app::RestartCalls::Yes);
 
   LuaCoreProcess app;
 
