@@ -1,87 +1,85 @@
--- File: lua-lib/lib/SvgScore.lua
---
--- From a drawn score (an svg-parse-to-data export) to synth parameters.
--- The layer between lib/Tracker.lua and lib/sc.lua: the Tracker says which events
--- are sounding right now, sc_lib says how to spawn and drive a synth; this
--- resolves the score's differently-scoped sources -- a dynamic that stays in
--- force, a hairpin that crosses several notes, a curve drawn over a whole
--- stave -- into the facts of each note that sits under them. The cue decides
--- WHICH score and WHICH instrument plays each stave (ORCH); an instrument
--- definition decides what its notation means (§1 of the doc) -- the library
--- never spawns and never maps a curve to a synth arg.
---
---   local SvgScore = require("lib.SvgScore")
---   local player = SvgScore.load("exported-score-sequence", { score = "exported-score" })
---                    :player{ orch = ORCH, trace = true }
---   -- on every "timer" tick:
---   player:tick(event, analysis, output, state, cueTime, pieceTime, source)
---   -- in cue.close:
---   player:stop(output)
---
--- The design, the rejected alternatives and the open items are in
--- docs/score-to-sound.md; this header only says what the code does.
---
--- WHAT `resolve(orch)` RESOLVES, ONCE, BEFORE ANYTHING PLAYS
---
---   Per voice, dynamics and hairpins compose into ONE piecewise-linear
---   expression BPF over the whole page, through that instrument's own `dyn`:
---   a dynamic is a breakpoint, a hairpin says the segment between two of them
---   RAMPS instead of steps, and the ramp's own arrival is a breakpoint in its
---   turn (so the hold after a wedge holds what the wedge arrived at). Reading it:
---
---     level(t) = a ramp covering t      -> lerp
---                otherwise              -> the last breakpoint at or before t
---                nothing authored yet   -> dyn.mf
---
---   A ramp ends at the drawn tip (its `_dur` past the entry); a WRITTEN hairpin (cresc. as
---   text) has no tip and ends at its `toTime`, the only end it has.
---
---   A note's PITCH is a function of time over the note, `r.pitch`, beside the
---   scalar `r.midi`: flat at `r.midi` for an ordinary note, the drawn curve
---   where a `gliss~` is drawn. The export hands the gliss over in staff
---   steps from the head with the diatonic ladder beside it (`semitones`), and
---   the ladder is applied per sample here -- it is nonlinear (E->F is one
---   semitone over one step, F->G two), so it cannot be applied to the bezier's
---   control points without bending the curve.
---
---   A `curve` event on a voice that also has notes is CONTEXT for them: its
---   window over each note's span is `r.curves.<name>` -- which synth arg that
---   drives, and at what range, is the instrument's line, not the library's. A
---   curve on a voice with NO notes is a sound of its own, spawned over the
---   stave's span, role "standalone" (`SvgScore:curveRole(inst)` says which).
---   `xy` curves have no readout yet and are skipped in both roles, loudly.
---
--- SLICING
---
---   The expression BPF is linear, so a note's slice is exact: its two
---   endpoints plus every knot strictly inside. A slice that is flat within
---   epsilon becomes a scalar param. A drawn curve is not sliced: `curveWindow`
---   names its server Bezier buffer (`lookup.buffer`) and the phase window the
---   note covers. `curveSamples` (default 16) is the number of intervals
---   sampled for a gliss.
---
--- HANDLERS
---
---   Every ORCH entry is a plain instrument definition: `dyn` (required),
---   `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
---   `(v, r, tick)` -- `v` the Tracker event, `r` what the player resolved at
---   the event's onset (`inst`, `orch`, `event`, `role`, `midi`, `pitch`,
---   `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
---   the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
---   the entry is what makes that instrument's voices PERSISTENT: the player
---   spawns with a filled `r.key`, so `hold` can set against it.
---   `SvgScore.defaultOff` -- releases a persistent voice still registered --
---   is the only default, used when the entry has no `off` of its own.
---
---   `dynamic`, `hairpin`, `slur`, `rest` and a context `curve` never reach an
---   instrument; they are consumed at load or carry no sound of their own.
---
--- TRACE (`trace = true`)
---
---   One line per `on` and per `off` (including `player:stop`), never `hold`:
---     <score time> on  <inst> note midi=64 dur=0.500s key=.. | expr .. | pitch .. | <curve> ..
---     <score time> off <inst> note midi=64 key=..
---   `r.trace` is `{ expr = desc, pitch = desc|nil (a gliss only), curves = { [name] = desc } }`.
+--[[ From a drawn score (an svg-parse-to-data export) to synth parameters.
+The layer between lib/Tracker.lua and lib/sc.lua: the Tracker says which events
+are sounding right now, sc_lib says how to spawn and drive a synth; this
+resolves the score's differently-scoped sources -- a dynamic that stays in
+force, a hairpin that crosses several notes, a curve drawn over a whole
+stave -- into the facts of each note that sits under them. The cue decides
+WHICH score and WHICH instrument plays each stave (ORCH); an instrument
+definition decides what its notation means (§1 of the doc) -- the library
+never spawns and never maps a curve to a synth arg.
+
+  local SvgScore = require("lib.SvgScore")
+  local player = SvgScore.load("exported-score-sequence", { score = "exported-score" })
+                   :player{ orch = ORCH, trace = true }
+  -- on every "timer" tick:
+  player:tick(event, analysis, output, state, cueTime, pieceTime, source)
+  -- in cue.close:
+  player:stop(output)
+
+The design, the rejected alternatives and the open items are in
+docs/score-to-sound.md; this header only says what the code does.
+
+WHAT `resolve(orch)` RESOLVES, ONCE, BEFORE ANYTHING PLAYS
+
+  Per voice, dynamics and hairpins compose into ONE piecewise-linear
+  expression BPF over the whole page, through that instrument's own `dyn`:
+  a dynamic is a breakpoint, a hairpin says the segment between two of them
+  RAMPS instead of steps, and the ramp's own arrival is a breakpoint in its
+  turn (so the hold after a wedge holds what the wedge arrived at). Reading it:
+
+    level(t) = a ramp covering t      -> lerp
+               otherwise              -> the last breakpoint at or before t
+               nothing authored yet   -> dyn.mf
+
+  A ramp ends at the drawn tip (its `_dur` past the entry); a WRITTEN hairpin (cresc. as
+  text) has no tip and ends at its `toTime`, the only end it has.
+
+  A note's PITCH is a function of time over the note, `r.pitch`, beside the
+  scalar `r.midi`: flat at `r.midi` for an ordinary note, the drawn curve
+  where a `gliss~` is drawn. The export hands the gliss over in staff
+  steps from the head with the diatonic ladder beside it (`semitones`), and
+  the ladder is applied per sample here -- it is nonlinear (E->F is one
+  semitone over one step, F->G two), so it cannot be applied to the bezier's
+  control points without bending the curve.
+
+  A `curve` event on a voice that also has notes is CONTEXT for them: its
+  window over each note's span is `r.curves.<name>` -- which synth arg that
+  drives, and at what range, is the instrument's line, not the library's. A
+  curve on a voice with NO notes is a sound of its own, spawned over the
+  stave's span, role "standalone" (`SvgScore:curveRole(inst)` says which).
+  `xy` curves have no readout yet and are skipped in both roles, loudly.
+
+SLICING
+
+  The expression BPF is linear, so a note's slice is exact: its two
+  endpoints plus every knot strictly inside. A slice that is flat within
+  epsilon becomes a scalar param. A drawn curve is not sliced: `curveWindow`
+  names its server Bezier buffer (`lookup.buffer`) and the phase window the
+  note covers. `curveSamples` (default 16) is the number of intervals
+  sampled for a gliss.
+
+HANDLERS
+
+  Every ORCH entry is a plain instrument definition: `dyn` (required),
+  `on` (required), `hold`/`off` (optional). `on`/`hold`/`off` all take
+  `(v, r, tick)` -- `v` the Tracker event, `r` what the player resolved at
+  the event's onset (`inst`, `orch`, `event`, `role`, `midi`, `pitch`,
+  `dur` seconds, `expr`, `dynamics`, `curves`, `key`, `score`, `trace`), `tick`
+  the cue's own `update` arguments by name plus `scoreTime`. A `hold` on
+  the entry is what makes that instrument's voices PERSISTENT: the player
+  spawns with a filled `r.key`, so `hold` can set against it.
+  `SvgScore.defaultOff` -- releases a persistent voice still registered --
+  is the only default, used when the entry has no `off` of its own.
+
+  `dynamic`, `hairpin`, `slur`, `rest` and a context `curve` never reach an
+  instrument; they are consumed at load or carry no sound of their own.
+
+TRACE (`trace = true`)
+
+  One line per `on` and per `off` (including `player:stop`), never `hold`:
+    <score time> on  <inst> note midi=64 dur=0.500s key=.. | expr .. | pitch .. | <curve> ..
+    <score time> off <inst> note midi=64 key=..
+  `r.trace` is `{ expr = desc, pitch = desc|nil (a gliss only), curves = { [name] = desc } }`. ]]
 
 local Sequence  = require("lib.Sequence")
 local Lookup    = require("lib.Lookup")
@@ -475,8 +473,7 @@ function SvgScore:sliceExpression(inst, t0, t1)
         end
     end
     -- The end reads the level just BEFORE bt1: a dynamic placed exactly
-    -- where this note ends (the next event's level) is a step at bt1, and
-    -- reading it here turned a fade to niente into a ramp back up to it.
+    -- where this note ends (the next event's level) is a step at bt1.
     push(bt1, expressionAtBeat(self, inst, (span > 0) and (bt1 - STEP) or bt1))
 
     local ymin, ymax = ys[1], ys[1]

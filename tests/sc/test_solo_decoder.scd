@@ -96,7 +96,7 @@ s.waitForBoot({
 
         ~soloDecoder.(\monDec);
         0.5.wait;
-        // the monitor decode now writes the main bus's channels 0..1 and the 8ch
+        // the monitor decode writes the main bus's channels 0..1 and the 8ch
         // decode is muted: channel 0..1 carry the MONITOR feeds, 2..7 are silent
         near.("after solo: \\mainOut carries the monitor decode on channels 0-1",
             level.(mainBus, 2), monDecWant);

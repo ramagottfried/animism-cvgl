@@ -1,24 +1,24 @@
--- lib.sc.defs: a stage constructor per SynthDef, for editor autocompletion.
---
---     local d = require("lib.sc.defs")
---     d.tb303Filter("flt", { cutoff = 800 }, { to = "mainPre" })
---
--- name first (what other stages' `to` points at), then the def's args, then
--- the rest of the stage (`to`, ...).
---
--- returns the ordinary stage table { def = "tb303Filter", name = "flt",
--- to = "mainPre", args = { cutoff = 800 } } that sc_lib.chain takes unchanged.
--- Pure: nothing here knows which defs exist, with ONE exception: `phrase`, the
--- only def with curve buffers. Its `val` takes a sc_lib.phrase{...} object, so
--- d.phrase accepts that object bare as its args (the short form) and lifts the
--- spec's pass-through controls (modDepth, loop, ...) into the stage args,
--- checked against the generated synth_controls manifest. Every other def's
--- names, args and the bus names come from the generated
--- proj/<name>/synth_types.lua, which LuaLS reads for the SynthDefs type below;
--- at runtime any name works.
---
--- No state, so there is nothing to reset when a cue reloads (lib/sc.lua clears
--- "lib.sc.defs" along with the other submodules, so an edit here is picked up).
+--[[ lib.sc.defs: a stage constructor per SynthDef, for editor autocompletion.
+
+    local d = require("lib.sc.defs")
+    d.tb303Filter("flt", { cutoff = 800 }, { to = "mainPre" })
+
+name first (what other stages' `to` points at), then the def's args, then
+the rest of the stage (`to`, ...).
+
+returns the ordinary stage table { def = "tb303Filter", name = "flt",
+to = "mainPre", args = { cutoff = 800 } } that sc_lib.chain takes unchanged.
+Pure: nothing here knows which defs exist, with ONE exception: `phrase`, the
+only def with curve buffers. Its `val` takes a sc_lib.phrase{...} object, so
+d.phrase accepts that object bare as its args (the short form) and lifts the
+spec's pass-through controls (modDepth, loop, ...) into the stage args,
+checked against the generated synth_controls manifest. Every other def's
+names, args and the bus names come from the generated
+proj/<name>/synth_types.lua, which LuaLS reads for the SynthDefs type below;
+at runtime any name works.
+
+No state, so there is nothing to reset when a cue reloads (lib/sc.lua clears
+"lib.sc.defs" along with the other submodules, so an edit here is picked up). ]]
 
 local sc_phrase = require("lib.sc.phrase")
 

@@ -1,37 +1,35 @@
--- File: proj/svg-score-player/instr/held.lua
---
--- A HELD instrument: the example of the Lua-driven path in
--- docs/score-to-sound.md §2.4. Where instr/foo.lua bakes the drawn curve into
--- a one-shot spawn, this one keeps a persistent node alive for the event's
--- whole span and drives it every tick from the score at the transport's
--- current time -- so a scrubbed, warped or held `scoreTime` is followed, and
--- live input could be mixed in at the same place.
---
--- WHO KEEPS TRACK OF THE NODE ID
---
---   Nobody here. The player mints `r.key` ("mod.curve.3") for every voice of
---   an instrument that has a `hold`, and that string is the only handle the
---   instrument needs:
---
---     chain{ key = r.key }              asks the engine for a node id under
---                                       that key (sc:persistentID(key, true))
---                                       and builds the chain's GROUP with it;
---     set(output, r.key, args)          looks the id up and sends /n_set to
---                                       the group, which reaches every stage;
---     kill(output, r.key)               looks it up, frees the group, and drops
---                                       the key client-side at once.
---
---   The engine drops the key on its own when scsynth reports /n_end -- a
---   node that ended ITSELF (its driver's dur ran out, or its gate released) -- after which
---   `sc:persistentID(key, false)` is -1 and set warns "unknown
---   key" every tick. That is why a held voice has no phraseDriver: there
---   is no dur to run out, so the node lives exactly until `off` says so. The id
---   chain returns is kept in `v.data.node` only for things that
---   take a raw id (sc_lib.order's before/after -- it is the group's); the key is the durable name.
---
---   `off` below is what SvgScore.defaultOff does, written out: check the key
---   is still registered before freeing, so a node that somehow ended early is
---   left alone rather than a stale id being freed under a new synth.
+--[[ A HELD instrument: the example of the Lua-driven path in
+docs/score-to-sound.md §2.4. Where instr/foo.lua bakes the drawn curve into
+a one-shot spawn, this one keeps a persistent node alive for the event's
+whole span and drives it every tick from the score at the transport's
+current time -- so a scrubbed, warped or held `scoreTime` is followed, and
+live input could be mixed in at the same place.
+
+WHO KEEPS TRACK OF THE NODE ID
+
+  Nobody here. The player mints `r.key` ("mod.curve.3") for every voice of
+  an instrument that has a `hold`, and that string is the only handle the
+  instrument needs:
+
+    chain{ key = r.key }              asks the engine for a node id under
+                                      that key (sc:persistentID(key, true))
+                                      and builds the chain's GROUP with it;
+    set(output, r.key, args)          looks the id up and sends /n_set to
+                                      the group, which reaches every stage;
+    kill(output, r.key)               looks it up, frees the group, and drops
+                                      the key client-side at once.
+
+  The engine drops the key on its own when scsynth reports /n_end -- a
+  node that ended ITSELF (its driver's dur ran out, or its gate released) -- after which
+  `sc:persistentID(key, false)` is -1 and set warns "unknown
+  key" every tick. That is why a held voice has no phraseDriver: there
+  is no dur to run out, so the node lives exactly until `off` says so. The id
+  chain returns is kept in `v.data.node` only for things that
+  take a raw id (sc_lib.order's before/after -- it is the group's); the key is the durable name.
+
+  `off` below is what SvgScore.defaultOff does, written out: check the key
+  is still registered before freeing, so a node that somehow ended early is
+  left alone rather than a stale id being freed under a new synth. ]]
 
 local sc_lib = require("lib.sc")
 local d = require("lib.sc.defs")

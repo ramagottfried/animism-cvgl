@@ -1,18 +1,16 @@
--- File: proj/svg-score-player/drive.lua
---
--- Runs score.lua headless: no engine, no OSC, no SuperCollider. The engine
--- globals the cue's spawns need (`sc`, `printc`) and the MapOSC bundle are
--- stubbed below, so every /s_new the library would send is printed instead
--- and nothing depends on a server.
---
---   luajit proj/svg-score-player/drive.lua               # 45s at 60fps
---   luajit proj/svg-score-player/drive.lua 60            # 60 seconds
---   luajit proj/svg-score-player/drive.lua 45 0.5        # a 0.5fps tick
---   luajit proj/svg-score-player/drive.lua other 45 60   # another cue file
---
--- The cue name is an optional leading argument: a numeric arg[1] is the stop
--- time as before. A coarse frame rate is the useful case -- it is how a frame
--- hitch looks, and what the player's `catchUp` knob decides.
+--[[ Runs score.lua headless: no engine, no OSC, no SuperCollider. The engine
+globals the cue's spawns need (`sc`, `printc`) and the MapOSC bundle are
+stubbed below, so every /s_new the library would send is printed instead
+and nothing depends on a server.
+
+  luajit proj/svg-score-player/drive.lua               # 45s at 60fps
+  luajit proj/svg-score-player/drive.lua 60            # 60 seconds
+  luajit proj/svg-score-player/drive.lua 45 0.5        # a 0.5fps tick
+  luajit proj/svg-score-player/drive.lua other 45 60   # another cue file
+
+The cue name is an optional leading argument: a numeric arg[1] is the stop
+time. A coarse frame rate is the useful case -- it is how a frame
+hitch looks, and what the player's `catchUp` knob decides. ]]
 
 local here = debug.getinfo(1, "S").source:sub(2):match("(.*/)") or "./"
 package.path = here .. "../../lua-lib/?.lua;" .. here .. "../../lua-lib/lib/?.lua;"

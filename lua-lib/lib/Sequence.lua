@@ -1,33 +1,32 @@
--- File: lib/Sequence.lua
--- Time-keyed segments: build them, compose them, read them.
---
--- MODEL
---
---   A Sequence is *data*: segments stored by time, plus a sorted index, plus a
---   few reader settings (loop, interp, ease, curve). seq:at(t) is a pure read:
---   the same t always gives the same answer. The only object with memory is the
---   Tracker (lib/Tracker.lua, made with seq:tracker{}), which reports events as
---   they start, sustain and end. See docs/sequence-redesign-plan.md.
---
--- KEYS THE LIBRARY READS (inside a segment, or an event inside `_events`)
---
---   _dur     how long the table it is written in lasts
---   _ease    segment: easing function of the interpolation to the next segment
---   _curve   segment: Env-style curve number for the same (_ease wins)
---   _events  segment: list of events when a segment holds more than one
---
---   Every other key is yours. Sequence.payload(t) copies a table without the
---   underscore keys.
---
--- QUICK START
---
---   local pat = Sequence.steps(0.1, { { note = 60 }, 0.1, { note = 67 }, false })
---   pat:set{ loop = true }
---   local seg, relPhase, phase = pat:at(cueTime)
---   local tracker = pat:tracker{}
---   for _, e in ipairs(tracker:at(cueTime)) do
---       if e.state == 1 then play(e.data.note, e.dur) end
---   end
+--[[ Time-keyed segments: build them, compose them, read them.
+
+MODEL
+
+  A Sequence is *data*: segments stored by time, plus a sorted index, plus a
+  few reader settings (loop, interp, ease, curve). seq:at(t) is a pure read:
+  the same t always gives the same answer. The only object with memory is the
+  Tracker (lib/Tracker.lua, made with seq:tracker{}), which reports events as
+  they start, sustain and end. See docs/sequence-redesign-plan.md.
+
+KEYS THE LIBRARY READS (inside a segment, or an event inside `_events`)
+
+  _dur     how long the table it is written in lasts
+  _ease    segment: easing function of the interpolation to the next segment
+  _curve   segment: Env-style curve number for the same (_ease wins)
+  _events  segment: list of events when a segment holds more than one
+
+  Every other key is yours. Sequence.payload(t) copies a table without the
+  underscore keys.
+
+QUICK START
+
+  local pat = Sequence.steps(0.1, { { note = 60 }, 0.1, { note = 67 }, false })
+  pat:set{ loop = true }
+  local seg, relPhase, phase = pat:at(cueTime)
+  local tracker = pat:tracker{}
+  for _, e in ipairs(tracker:at(cueTime)) do
+      if e.state == 1 then play(e.data.note, e.dur) end
+  end ]]
 
 local lib_table = require("lib.table")
 local lib_vector = require("lib.vector")

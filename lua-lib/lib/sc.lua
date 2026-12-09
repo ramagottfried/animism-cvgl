@@ -1,20 +1,19 @@
--- lib.sc: the Lua side of the SuperCollider spawn/param/chain API. This file is
--- only a facade: the code lives in lib/sc/*.lua, one submodule per concern.
---
---   core   OSC prefix + message counter, group/key resolution, buffer helpers
---   phrase Phrase (offset/scale/envelope), built by sc_lib.phrase{...}
---   args   buffer pool, synth_controls manifest and checks, describe, resolve_args
---   sends  the generated send map and `to =` resolution
---   nodes  spawn, spawn_persistent, set, kill, release, order,
---          spawnGroup, done, node
---   chain  chain()
+--[[ lib.sc: the Lua side of the SuperCollider spawn/param/chain API. This file is
+only a facade: the code lives in lib/sc/*.lua, one submodule per concern.
+
+  core   OSC prefix + message counter, group/key resolution, buffer helpers
+  phrase Phrase (offset/scale/envelope), built by sc_lib.phrase{...}
+  args   buffer pool, synth_controls manifest and checks, describe, resolve_args
+  sends  the generated send map and `to =` resolution
+  nodes  spawn, spawn_persistent, set, kill, release, order,
+         spawnGroup, done, node
+  chain  chain() ]]
 
 local M = {}
 
 -- Cue scripts clear package.loaded["lib.sc"] and re-require to pick up live
 -- edits. Clearing every submodule too keeps that working for an edit to any of
--- them, and keeps the "fresh state on reload" semantics (warn-once tables, the
--- manifest, the send map) the single file had.
+-- them, and resets the warn-once tables, the manifest and the send map.
 for _, name in ipairs({ "core", "phrase", "args", "sends", "nodes", "chain", "defs", "rbj", "patch" }) do
     package.loaded["lib.sc." .. name] = nil
 end

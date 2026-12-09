@@ -1,4 +1,3 @@
--- input-test.lua
 -- Scratch cue for the "key" / "mouse" event sources and the mouseX()/mouseY()
 -- poll. No SC involvement -- it only prints, so it is safe to leave loaded.
 --

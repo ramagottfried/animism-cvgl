@@ -1,24 +1,22 @@
--- File: proj/sc-dev/chains.lua
---
--- Two chain setups to copy from, one per key. Each key toggles: the chain is
--- KEYED, so a second press frees its group (both stages at once).
---
---   g  granubuf. granubuf does not place itself: it reads per-grain gains on
---      its input, written by a `renderHoa3` stage (gainsMode = 1) (an order-3 encode of a unit
---      signal, `pos` in degrees). Its output is the 16 harmonics, so it writes
---      straight onto `ambi` with no render stage.
---
---   a  the autotune, one node per stage (pitchQuantize.scd dev example 2):
---      a looping sample (bufPlayer) -> pitchTrack -> pitchQuantizeBuf, which
---      writes a chord on the quantized note into a buffer; three bufTaps read one
---      note each (`to = "saw1.freq"` MAPS a tap onto a voice's `freq`), and the
---      three voices are summed onto one named bus, `{ bus = "harm" }`, whose `to`
---      feeds the second input (`in2`) of the cross synth and the vocoder. Those
---      two also get `voice` on their `in` (voice's `to` lists them), and each is
---      placed on `ambi` by its own render stage. Every connection is declared by
---      the WRITER: a stage's `to` names who reads it.
---
--- Both are plain controls with no driver, so the chains live until killed.
+--[[ Two chain setups to copy from, one per key. Each key toggles: the chain is
+KEYED, so a second press frees its group (both stages at once).
+
+  g  granubuf. granubuf does not place itself: it reads per-grain gains on
+     its input, written by a `renderHoa3` stage (gainsMode = 1) (an order-3 encode of a unit
+     signal, `pos` in degrees). Its output is the 16 harmonics, so it writes
+     straight onto `ambi` with no render stage.
+
+  a  the autotune, one node per stage (pitchQuantize.scd dev example 2):
+     a looping sample (bufPlayer) -> pitchTrack -> pitchQuantizeBuf, which
+     writes a chord on the quantized note into a buffer; three bufTaps read one
+     note each (`to = "saw1.freq"` MAPS a tap onto a voice's `freq`), and the
+     three voices are summed onto one named bus, `{ bus = "harm" }`, whose `to`
+     feeds the second input (`in2`) of the cross synth and the vocoder. Those
+     two also get `voice` on their `in` (voice's `to` lists them), and each is
+     placed on `ambi` by its own render stage. Every connection is declared by
+     the WRITER: a stage's `to` names who reads it.
+
+Both are plain controls with no driver, so the chains live until killed. ]]
 package.loaded["lib.sc"] = nil -- dev: reload with the cue
 local sc_lib = require("lib.sc")
 local d = require("lib.sc.defs")

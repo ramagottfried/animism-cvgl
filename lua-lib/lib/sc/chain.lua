@@ -251,8 +251,8 @@ end
 --- goes, and so does each writer's target into it), and an
 --- `sc_lib.phrase{ bezier = }` whose bezier is not loaded (dropped at spawn: the
 --- stage plays without it, at its offset). Stage names
---- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` no longer
---- exist and are refused, naming `to` on the writer.
+--- may not contain `.`. `inputs`, `from`, `map` and `inputs = false` are
+--- refused, naming `to` on the writer.
 ---
 --- NAMED OUTPUTS: a def may have more than the main `out`, a control `<k>Out`
 --- (phraseDriver's `doneOut`, 1 at the end of a one-shot). A named key in `to`
@@ -1110,171 +1110,173 @@ local function resolve_stage_links(stages)
     return plan
 end
 
--- sc_lib.chain: design notes. The hover doc is the `---` block below; this is
--- the why, kept in the source where it is read alongside the code.
---
--- Assembles several synths into one logical unit: source -> distortion ->
--- filter, each stage writing the next one's input through a private bus, all
--- of them inside one freshly-created group.
---
--- The group is what makes this one unit rather than N tracked voices. Freeing
--- it frees every stage; a stage whose phrase was built with `doneAction: 14`
--- (Done.freeGroup) frees it when that phrase ends, which is how a chain's
--- lifetime is decided by the audio graph rather than by Lua polling; and the
--- link buses are pooled against the GROUP, so they come back through the same
--- /n_end path a voice's buffers do, with nothing group-aware anywhere.
---
--- Stages are spawned to the TAIL of the group in list order, so a stage runs
--- after everything it reads and sees it in the same block. The buses come from
--- the pool the boot script declared (`~chainBusPool`, sent as /sc/chainBusPool),
--- each bus claimed at exactly its width (the widest use of its key, from the
--- send map); every stage's `\link chans:` must match its width.
---
--- EVERY `to` IS A PATCH CABLE, AND THE WRITER DECLARES IT. A stage's `to` says
--- where its output goes; the stage it names reads that bus through its `in`
--- control. A receiver hears the sum of every cable into it and nothing else.
--- A named bus (`{ bus = "harm", to = { ... } }`) is an optional summing point
--- with a name. One writer feeding several readers costs ONE bus and no extra
--- stage, because `In.ar` does not consume a bus:
---
---     stages = {
---         { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
---         { name = "d1",  def = "distSaturate" },                      -- both read
---         { name = "d2",  def = "distSaturate" },                      -- ...one bus
---     }
---
--- A `to` list is fan-out; nothing in it is positional. When a writer fans out
--- AND one of its targets also has another writer (or the target is a `~sends`
--- bus), the framework spawns a `linkCopy<W>` stage that adds the writer's bus
--- onto that slot's bus; it is in the group like any stage and is freed with it. A stage with no
--- `to` leaves its `out` at -1 (silence), and a stage nothing writes to reads
--- silence: there is no "previous stage" default.
---
--- MULTI-INPUT: the autotune chord chain. `voice` feeds three readers, a
--- tracker feeds a quantizer that fans out to three taps, each tap MAPS onto a
--- saw's `freq`, the three saws share the named bus `harm`, and `harm` is the
--- second input (`in2`) of both the cross-synth and the vocoder, whose first
--- input (`in`) is the voice:
---
---     stages = {
---         { name = "voice", def = "bufPlayer",  to = { "track", "xsynth", "vocoder" } },
---         { name = "track", def = "pitchTrack", to = "quant" },
---         { name = "quant", def = "pitchQuantizeBuf", to = { "tap1", "tap2", "tap3" } },
---         { name = "tap1",  def = "bufTap", to = "saw1.freq", args = { index = 0 } },
---         { name = "tap2",  def = "bufTap", to = "saw2.freq", args = { index = 1 } },
---         { name = "tap3",  def = "bufTap", to = "saw3.freq", args = { index = 2 } },
---         { name = "saw1",  def = "sawtooth", to = "harm" },
---         { name = "saw2",  def = "sawtooth", to = "harm" },
---         { name = "saw3",  def = "sawtooth", to = "harm" },
---         { bus  = "harm",  to = { "xsynth.in2", "vocoder.in2" } },
---         { name = "xsynth",  def = "fftCrossSynth", to = "xpan" },
---         { name = "vocoder", def = "moogVocoder",        to = "vpan" },
---         { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
---         { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
---     }
---
--- The wiring convention is two control names, and it is why nothing here needs
--- to know anything about a particular def: the writer's `out` (built by
--- `~synthOutputWrapper` for an `out:` or `link:` offer) and the reader's `in`
--- (`in2`, ... for a def with several inputs; built by `~synthInputWrapper` for a
--- numeric `in:`). A stage that names its own controls opts out of `chain` and
--- wires them by hand.
---
--- A source's own renderings still play. `chain` never touches a level -- those
--- are the cue's, per the rule that an instrument's choices stay at the call
--- site -- so chaining `noiseSynth` into a distortion and giving BOTH `encoded`
--- and `chainOut` a level is parallel dry/wet, not a series insert. Zero the
--- source's own slot for a true insert.
---
--- A map target, `to = "saw1.freq"`, connects the writer's bus to a plain
--- control via `/n_mapa` (audio-rate; the bus's channel 0), instead of that
--- control reading a constant or its own buffer -- for a control a def was not
--- written to read through `in`. The writer must be 1 wide, or the `to` picks one
--- channel of a wider one with "k->" (0-based): pitchTrack writes 6 analysis
--- channels, so `{ name = "track", def = "pitchTrack", to = { "0->saw1.freq" } }`
--- maps its channel 0 onto saw1's freq. A later `/n_set` of
--- that control UNMAPS it (scsynth resets the mapping when a control is set
--- directly): a feature, since a cue can always take a param back with a plain
--- set, and a trap, since it silently disconnects a phrase that was supposed to
--- keep driving it.
---
--- Full reference (the hover keeps the short form):
--- `output` (userdata) MapOSC bundle
--- `cfg` (table)
---    - stages (array, required): per entry, either a stage
---         { def=, args=, name=, to= } or a named bus { bus=, to= }.
---         `name` (string, optional, no `.`) is how a `to` refers to the stage.
---         `to` (string | list of strings, optional) is where the stage's output
---         goes; a list is always fan-out. Each entry is one of:
---             "quant"        that stage's `in`
---             "xsynth.in2"   that stage's `in2` (any `in<k>`; the first is `in`)
---             "saw1.freq"    /n_mapa onto that control (writer must be 1 wide)
---             "0->saw1.freq" any target may start "<k>->" (k 0-based): only channel
---                            k of the writer goes down that cable, as 1 channel.
---                            Lets a wide writer (pitchTrack's 6 channels) drive a
---                            control, or feed a 1-wide `in`; "1->a.x" and "a" can
---                            sit in one list. Refused: k past the writer's width,
---                            a bad prefix, a cable into a reader wider than 1.
---             "harm"         a named bus, declared by a `{ bus = "harm" }` entry
---             "ambi"         a `~sends` bus: the stage's `out` is written there,
---                            checked against the def's `out:` width
---         A name resolves as a stage, then a named bus, then a `~sends` bus; one
---         name that is two of those is refused; a name that is none is a
---         dangling target: warned about (listing the stages, buses and `~sends`
---         names) and dropped, the rest of the chain is built. So is
---         `stage.control` for a control the def lacks, and a named key the def
---         has no `<k>Out` for. A writer left with no target acts as if it had
---         no `to`.
---         A named key routes one of the def's other outputs (`<k>Out`), 1 wide:
---         `to = { "saw1.freq", done = "fade.incr" }` sends phraseDriver's `doneOut`
---         to `fade`'s `incr`. Same targets as above; the writer precedes its readers.
---         A stage with no `to` writes nothing (`out` stays -1).
---         Patch cables: any number of writers may `to` one slot (it hears
---         their sum), and a list may mix stages, named buses and `~sends` buses.
---         Buses are assigned so a copy stage appears only where needed (see
---         resolve_stage_links): a one-target writer writes its target's bus; a
---         fan-out writer owns a bus its sole-writer targets read directly; a
---         slot with other writers, or a `~sends` target, is fed by a `linkCopy<W>`
---         stage (W = the writer's width; refused if the send map's
---         link_copy_widths lacks it). A named bus is a summing point:
---             { name = "v1", def = "sine", to = "harm" }
---             { name = "v2", def = "sine", to = "harm" }
---             { bus = "harm", to = { "vocoder.in2" } }   -- a bus has `to` too
---         A bus's `to` reaches stage inputs and controls only (a send goes
---         through a send<W> stage); a bus nothing writes, or with no `to`, is
---         warned about and dropped (with each writer's target into it). Its position in the list does not matter.
---         Every writer must come BEFORE each stage it reaches (list order is
---         execution order, so feedback cannot be written down). Writing a slot
---         the receiver does not have (send map in_widths: `in3` on a two-input
---         def, `.in` on a source) is refused, and so is a reader wider than its
---         writer on a `k->` cable (a reader wider than its writer is otherwise
---         allowed, with a note: its bus is sized to the reader; narrower is fine).
---         `inputs`, `from` and `map` no longer exist; each is refused, naming
---         the `to` that replaces it on the writer.
---         `to` together with args.out, or a bad `~sends` `to`, refuses the whole
---         chain. Sends and pan bodies are ordinary stages:
---             { name = "src", def = "mono", to = { "snd", "pan" } }
---             { name = "snd", def = "send2", to = "reverbSend", args = { amp = 0.3 } }
---             { name = "pan", def = "renderVbapMain", to = "main", args = { pos = 0.25 } }
---    - fade (number or false, optional, seconds): a keyed chain fades by default
---         (0 s, a hard cut at release); an unkeyed one only when given a number.
---         Copies into a `~sends` bus become `linkFade<W>` (fadeTime = fade); stages
---         writing the same send directly share one extra pooled bus
---         ("fade:<send>") and one linkFade<W> (W = widest writer), spawned last.
---         release sends fadeGate 0 to each linkFade (fade, then free the group);
---         release(output, key, t) overrides the time. `fade = false` opts out.
---         Refused if the send map's link_fade_widths lacks a needed W.
---    - key (string, optional): register the group under this persistent key,
---         as spawn_persistent does -- set / kill then address the
---         whole chain. A key already running is not rebuilt (red message);
---         the running chain's group and stage ids are returned.
---    - group / before / after / action: where the chain's GROUP lands, exactly
---         as on spawn. Defaults to the voice group.
--- Returns group_id (int), stage_ids (table) -- indexed by position AND by any
---        `name` a stage was given (a `{ bus = }` entry has no id). nil if the
---        chain could not be built (a malformed stage list, an exhausted bus
---        pool, an unresolvable placement, a stage whose buffers could not be
---        served); nothing is left half-spawned in any of those cases.
+--[[ ==== TUTORIAL: sc_lib.chain =================================================
+How a chain is built, two worked examples, then the full cfg reference.
+The hover doc is the `---` block after this section.
+
+Assembles several synths into one logical unit: source -> distortion ->
+filter, each stage writing the next one's input through a private bus, all
+of them inside one freshly-created group.
+
+The group is what makes this one unit rather than N tracked voices. Freeing
+it frees every stage; a stage whose phrase was built with `doneAction: 14`
+(Done.freeGroup) frees it when that phrase ends, which is how a chain's
+lifetime is decided by the audio graph rather than by Lua polling; and the
+link buses are pooled against the GROUP, so they come back through the same
+/n_end path a voice's buffers do, with nothing group-aware anywhere.
+
+Stages are spawned to the TAIL of the group in list order, so a stage runs
+after everything it reads and sees it in the same block. The buses come from
+the pool packed at boot (`~chainBusPool`, sent as /sc/chainBusPool), each bus
+claimed at exactly its width: the widest use of its key, writer or reader,
+from the send map. A reader wider than its writer hears silence on the
+channels nobody writes.
+
+EVERY `to` IS A PATCH CABLE, AND THE WRITER DECLARES IT. A stage's `to` says
+where its output goes; the stage it names reads that bus through its `in`
+control. A receiver hears the sum of every cable into it and nothing else.
+A named bus (`{ bus = "harm", to = { ... } }`) is an optional summing point
+with a name. One writer feeding several readers costs ONE bus and no extra
+stage, because `In.ar` does not consume a bus:
+
+    stages = {
+        { name = "src", def = "noiseSynth", to = { "d1", "d2" } },   -- fan-out
+        { name = "d1",  def = "distSaturate" },                      -- both read
+        { name = "d2",  def = "distSaturate" },                      -- ...one bus
+    }
+
+A `to` list is fan-out; nothing in it is positional. When a writer fans out
+AND one of its targets also has another writer (or the target is a `~sends`
+bus), the framework spawns a `linkCopy<W>` stage that adds the writer's bus
+onto that slot's bus; it is in the group like any stage and is freed with it. A stage with no
+`to` leaves its `out` at -1 (silence), and a stage nothing writes to reads
+silence: there is no "previous stage" default.
+
+MULTI-INPUT: the autotune chord chain. `voice` feeds three readers, a
+tracker feeds a quantizer that fans out to three taps, each tap MAPS onto a
+saw's `freq`, the three saws share the named bus `harm`, and `harm` is the
+second input (`in2`) of both the cross-synth and the vocoder, whose first
+input (`in`) is the voice:
+
+    stages = {
+        { name = "voice", def = "bufPlayer",  to = { "track", "xsynth", "vocoder" } },
+        { name = "track", def = "pitchTrack", to = "quant" },
+        { name = "quant", def = "pitchQuantizeBuf", to = { "tap1", "tap2", "tap3" } },
+        { name = "tap1",  def = "bufTap", to = "saw1.freq", args = { index = 0 } },
+        { name = "tap2",  def = "bufTap", to = "saw2.freq", args = { index = 1 } },
+        { name = "tap3",  def = "bufTap", to = "saw3.freq", args = { index = 2 } },
+        { name = "saw1",  def = "sawtooth", to = "harm" },
+        { name = "saw2",  def = "sawtooth", to = "harm" },
+        { name = "saw3",  def = "sawtooth", to = "harm" },
+        { bus  = "harm",  to = { "xsynth.in2", "vocoder.in2" } },
+        { name = "xsynth",  def = "fftCrossSynth", to = "xpan" },
+        { name = "vocoder", def = "moogVocoder",        to = "vpan" },
+        { name = "xpan", def = "renderHoa3", to = "ambi", args = { pos = -45 } },
+        { name = "vpan", def = "renderHoa3", to = "ambi", args = { pos = 45 } },
+    }
+
+The wiring convention is two control names, and it is why nothing here needs
+to know anything about a particular def: the writer's `out` (built by
+`~synthOutputWrapper` for an `out:` or `link:` offer) and the reader's `in`
+(`in2`, ... for a def with several inputs; built by `~synthInputWrapper` for a
+numeric `in:`). A stage that names its own controls opts out of `chain` and
+wires them by hand.
+
+`chain` never touches a level, and a stage's output goes only where its `to`
+says. So `noiseSynth` into a distortion is a series insert: you hear the
+distortion, not the dry source. For parallel dry/wet, give the source a second
+`to` (a pan stage) beside the effect. `proj/sc-dev/chain-test.lua` has both.
+
+A map target, `to = "saw1.freq"`, connects the writer's bus to a plain
+control via `/n_mapa` (audio-rate; the bus's channel 0), instead of that
+control reading a constant or its own buffer -- for a control a def was not
+written to read through `in`. The writer must be 1 wide, or the `to` picks one
+channel of a wider one with "k->" (0-based): pitchTrack writes 6 analysis
+channels, so `{ name = "track", def = "pitchTrack", to = { "0->saw1.freq" } }`
+maps its channel 0 onto saw1's freq. A later `/n_set` of
+that control UNMAPS it (scsynth resets the mapping when a control is set
+directly): a feature, since a cue can always take a param back with a plain
+set, and a trap, since it silently disconnects a phrase that was supposed to
+keep driving it.
+
+Full reference (the hover keeps the short form):
+`output` (userdata) MapOSC bundle
+`cfg` (table)
+   - stages (array, required): per entry, either a stage
+        { def=, args=, name=, to= } or a named bus { bus=, to= }.
+        `name` (string, optional, no `.`) is how a `to` refers to the stage.
+        `to` (string | list of strings, optional) is where the stage's output
+        goes; a list is always fan-out. Each entry is one of:
+            "quant"        that stage's `in`
+            "xsynth.in2"   that stage's `in2` (any `in<k>`; the first is `in`)
+            "saw1.freq"    /n_mapa onto that control (writer must be 1 wide)
+            "0->saw1.freq" any target may start "<k>->" (k 0-based): only channel
+                           k of the writer goes down that cable, as 1 channel.
+                           Lets a wide writer (pitchTrack's 6 channels) drive a
+                           control, or feed a 1-wide `in`; "1->a.x" and "a" can
+                           sit in one list. Refused: k past the writer's width,
+                           a bad prefix, a cable into a reader wider than 1.
+            "harm"         a named bus, declared by a `{ bus = "harm" }` entry
+            "ambi"         a `~sends` bus: the stage's `out` is written there,
+                           checked against the def's `out:` width
+        A name resolves as a stage, then a named bus, then a `~sends` bus; one
+        name that is two of those is refused; a name that is none is a
+        dangling target: warned about (listing the stages, buses and `~sends`
+        names) and dropped, the rest of the chain is built. So is
+        `stage.control` for a control the def lacks, and a named key the def
+        has no `<k>Out` for. A writer left with no target acts as if it had
+        no `to`.
+        A named key routes one of the def's other outputs (`<k>Out`), 1 wide:
+        `to = { "saw1.freq", done = "fade.incr" }` sends phraseDriver's `doneOut`
+        to `fade`'s `incr`. Same targets as above; the writer precedes its readers.
+        A stage with no `to` writes nothing (`out` stays -1).
+        Patch cables: any number of writers may `to` one slot (it hears
+        their sum), and a list may mix stages, named buses and `~sends` buses.
+        Buses are assigned so a copy stage appears only where needed (see
+        resolve_stage_links): a one-target writer writes its target's bus; a
+        fan-out writer owns a bus its sole-writer targets read directly; a
+        slot with other writers, or a `~sends` target, is fed by a `linkCopy<W>`
+        stage (W = the writer's width; refused if the send map's
+        link_copy_widths lacks it). A named bus is a summing point:
+            { name = "v1", def = "sine", to = "harm" }
+            { name = "v2", def = "sine", to = "harm" }
+            { bus = "harm", to = { "vocoder.in2" } }   -- a bus has `to` too
+        A bus's `to` reaches stage inputs and controls only (a send goes
+        through a send<W> stage); a bus nothing writes, or with no `to`, is
+        warned about and dropped (with each writer's target into it). Its position in the list does not matter.
+        Every writer must come BEFORE each stage it reaches (list order is
+        execution order, so feedback cannot be written down). Writing a slot
+        the receiver does not have (send map in_widths: `in3` on a two-input
+        def, `.in` on a source) is refused, and so is a reader wider than its
+        writer on a `k->` cable (a reader wider than its writer is otherwise
+        allowed, with a note: its bus is sized to the reader; narrower is fine).
+        `inputs`, `from` and `map` no longer exist; each is refused, naming
+        the `to` that replaces it on the writer.
+        `to` together with args.out, or a bad `~sends` `to`, refuses the whole
+        chain. Sends and pan bodies are ordinary stages:
+            { name = "src", def = "mono", to = { "snd", "pan" } }
+            { name = "snd", def = "send2", to = "reverbSend", args = { amp = 0.3 } }
+            { name = "pan", def = "renderVbapMain", to = "main", args = { pos = 0.25 } }
+   - fade (number or false, optional, seconds): a keyed chain fades by default
+        (0 s, a hard cut at release); an unkeyed one only when given a number.
+        Copies into a `~sends` bus become `linkFade<W>` (fadeTime = fade); stages
+        writing the same send directly share one extra pooled bus
+        ("fade:<send>") and one linkFade<W> (W = widest writer), spawned last.
+        release sends fadeGate 0 to each linkFade (fade, then free the group);
+        release(output, key, t) overrides the time. `fade = false` opts out.
+        Refused if the send map's link_fade_widths lacks a needed W.
+   - key (string, optional): register the group under this persistent key,
+        as spawn_persistent does -- set / kill then address the
+        whole chain. A key already running is not rebuilt (red message);
+        the running chain's group and stage ids are returned.
+   - group / before / after / action: where the chain's GROUP lands, exactly
+        as on spawn. Defaults to the voice group.
+Returns group_id (int), stage_ids (table) -- indexed by position AND by any
+       `name` a stage was given (a `{ bus = }` entry has no id). nil if the
+       chain could not be built (a malformed stage list, an exhausted bus
+       pool, an unresolvable placement, a stage whose buffers could not be
+       served); nothing is left half-spawned in any of those cases.
+==== end TUTORIAL: sc_lib.chain ============================================= ]]
 
 --- Spawns several stages as ONE unit inside a fresh group. Each stage's `to`
 --- patches its output into other stages, named buses or `~sends` buses through
@@ -1553,12 +1555,8 @@ function M.chain(output, cfg)
         local bus = sc:poolChainBusFor(group_id, key, width[key])
         if not bus or bus < 0 then
             -- Hands back whatever earlier links already claimed, plus the
-            -- ID. The manager warns too, but only ONCE per process, so by
-            -- the second attempt its message has scrolled away and `chain`
-            -- returning nil is the only symptom left -- which reads as the
-            -- cue being wrong rather than the server never having said how
-            -- wide its bus pool is. Said here once per module load, i.e.
-            -- once per cue reload, which is the rate you actually want.
+            -- ID. The manager warns only ONCE per process; this says it once
+            -- per module load, i.e. once per cue reload.
             warn_no_chain_pool(key, width[key])
             release()
             return false

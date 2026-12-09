@@ -22,26 +22,24 @@ local M = {}
 ---@field link_copy_widths? table  widths the framework has linkCopy nodes for
 ---@field link_fade_widths? table  widths the framework has linkFade nodes for
 
--- ---------------------------------------------------------------------------
--- The generated send map -- gain slots, buses and persistent node IDs
---
--- `sc_send_map.lua` is written into the project directory by the server on
--- every boot (ServerFramework.writeSendMap, from ~sends / ~nodes / ~groups;
--- a decoder is an ordinary ~nodes entry, so it is a `nodes` row). It is the single source of truth for what a cue needs and cannot
--- derive: each ~sends destination's bus and width, the node ID of every
--- persistent fx, and how wide each compiled def's `out` (out_widths) and chain
--- read (in_widths) is. There are no output gain slots: a destination is written
--- by a ~nodes `to:` (a pan node reads its source with `from:`) or by a chain's send / render stage.
---
--- A checkout whose server has not booted gets a warning and no map, not a
--- plausible wrong one.
---
--- Printing the routing (which node writes which bus, as text or as a graph or
--- an SVG) is NOT here -- it is server-side, `~printRouting.()` /
--- `~printGraph.()` / `~writeRoutingGraph.()`. That data is already in memory
--- the moment ~sends/~nodes are built; reconstructing it
--- here would only ever read what was true as of the last boot.
--- ---------------------------------------------------------------------------
+--[[ ---------------------------------------------------------------------------
+The generated send map -- buses and persistent node IDs
+
+`sc_send_map.lua` is written into the project directory by the server on
+every boot (ServerFramework.writeSendMap, from ~sends / ~nodes / ~groups;
+a decoder is an ordinary ~nodes entry, so it is a `nodes` row). It is the single source of truth for what a cue needs and cannot
+derive: each ~sends destination's bus and width, the node ID of every
+persistent fx, and how wide each compiled def's `out` (out_widths) and chain
+read (in_widths) is. A destination is written
+by a ~nodes entry's `to:` or by a chain stage's `to` (a send or pan-body stage).
+
+A checkout whose server has not booted gets a warning and no map, not a
+plausible wrong one.
+
+Printing the routing (which node writes which bus, as text or as a graph or
+an SVG) is NOT here -- it is server-side, `~printRouting.()` /
+`~printGraph.()` / `~writeRoutingGraph.()`.
+--------------------------------------------------------------------------- ]]
 
 local send_map = nil                -- nil = not looked up, false = unavailable
 

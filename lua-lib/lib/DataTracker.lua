@@ -1,4 +1,3 @@
--- File: lib/DataTracker.lua
 -- Tracks a stream of numeric values (controllers, analysis, anything): history, smoothing, velocity and acceleration.
 --
 -- Values (e.g. controller events) arrive irregularly, so everything is time-based (seconds), not

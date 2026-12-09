@@ -1,13 +1,11 @@
--- File: servers/tests/lua/test_physics.lua
---
--- Standalone regression tests for lib.physics: the tied spring and its
--- overshoot, the three anchor modes, substepping and maxGap, events, rest,
--- membership, handler errors and the no-allocation tick. Not wired into the
--- C++ cvgl_tests binary -- run it directly from the repo root:
---
---   luajit servers/tests/lua/test_physics.lua
---
--- Exits non-zero if any assertion fails. Spec: docs/physics-plan.md.
+--[[ Standalone regression tests for lib.physics: the tied spring and its
+overshoot, the three anchor modes, substepping and maxGap, events, rest,
+membership, handler errors and the no-allocation tick. Not wired into the
+C++ cvgl_tests binary -- run it directly from the repo root:
+
+  luajit servers/tests/lua/test_physics.lua
+
+Exits non-zero if any assertion fails. Spec: docs/physics-plan.md. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 local physics = require("lib.physics")

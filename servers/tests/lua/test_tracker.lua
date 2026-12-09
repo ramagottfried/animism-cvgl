@@ -1,15 +1,13 @@
--- File: servers/tests/lua/test_tracker.lua
---
--- Standalone regression tests for lib.Tracker: event lifetimes over a
--- Sequence, reported as 1 = new / 0 = sustaining / -1 = ended. Not wired into
--- the C++ cvgl_tests binary -- run it directly from the repo root:
---
---   luajit servers/tests/lua/test_tracker.lua
---
--- Exits non-zero if any assertion fails. Spec: docs/sequence-redesign-plan.md.
---
--- Ticks are shown as a string: each event as its data.n plus a state mark,
--- "+" new, "=" sustaining, "-" ended, in list order (ended, sustaining, new).
+--[[ Standalone regression tests for lib.Tracker: event lifetimes over a
+Sequence, reported as 1 = new / 0 = sustaining / -1 = ended. Not wired into
+the C++ cvgl_tests binary -- run it directly from the repo root:
+
+  luajit servers/tests/lua/test_tracker.lua
+
+Exits non-zero if any assertion fails. Spec: docs/sequence-redesign-plan.md.
+
+Ticks are shown as a string: each event as its data.n plus a state mark,
+"+" new, "=" sustaining, "-" ended, in list order (ended, sustaining, new). ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 local Sequence = require("lib.Sequence")

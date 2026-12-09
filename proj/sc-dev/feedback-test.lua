@@ -1,37 +1,37 @@
--- Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace, the
--- masks on the two gains (docs/compositing-framework-plan.md, G2), G3's /chain (the spec's
--- "Tests", last paragraph) and G4's user operations (the G4 spec's manual check). init sends the
--- starting state once: the loop listed in /chain, the frame in the loop and under it (route both),
--- held, DIS flow, lumakey on pregain (dark content stays out of the loop, so the held trails show
--- there). Set the rest from the ImGui panel, whose mask dropdowns also list the CV masks
--- (cv_display, cv_mask).
--- Move the mouse: a trail of recent positions is drawn as lua_shape, routed through the loop.
--- The loop is shown by layer 4 (/layer/4/tex feedback), at its /layer/4/order.
---
--- Keys (r reloads the cue, which is the starting state again):
---   l  loop off / on by rewriting /chain. Off: layer 4 shows nothing and warns once that
---      'feedback' is not in /chain; the frame and the bezier stay. On: the trails restart empty.
---   s  G3 item 1's example on / off: /chain "shapes input lumakey feedback", /contour/to shapes,
---      /lumakey/in shapes. The mouse trail goes into `shapes` instead of the loop (wide, so there is
---      a shape without a camera), and a swept bezier goes into `input` (content without a camera).
---      The pregain mask is lumakey inverted and the trails fade, so the frame and the bezier enter
---      the loop everywhere except under the shapes: a dark stroke follows the mouse (and the
---      contours, with a camera).
---   k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
---      reads `shapes` alone).
---   m  G3-mix: off -> dissolve -> wipe -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
---      the loop (b). Dissolve: /chain gains `mix`, and amount follows mouseX() on frame ticks (left
---      is the camera, right the loop). Wipe: /chain gains `wipe mix`, the mouse trail goes `to wipe`
---      (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
---      camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
---      Composes with l and s.
---   i  G4: off -> rgb_split -> rgb_split then invert -> off. Layer 1 (above layer 2) shows the last
---      operation: rgb_split of the camera, then invert reading rgb_split. While it shows, edit
---      shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error keeps the
---      old program and prints the log, and a new input prints the restart line. Composes with l, s
---      and m.
--- Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
--- Minimise and restore at the same size: the trails are kept.
+--[[ Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace, the
+masks on the two gains (docs/compositing-framework-plan.md, G2), G3's /chain (the spec's
+"Tests", last paragraph) and G4's user operations (the G4 spec's manual check). init sends the
+starting state once: the loop listed in /chain, the frame in the loop and under it (route both),
+held, DIS flow, lumakey on pregain (dark content stays out of the loop, so the held trails show
+there). Set the rest from the ImGui panel, whose mask dropdowns also list the CV masks
+(cv_display, cv_mask).
+Move the mouse: a trail of recent positions is drawn as lua_shape, routed through the loop.
+The loop is shown by layer 4 (/layer/4/tex feedback), at its /layer/4/order.
+
+Keys (r reloads the cue, which is the starting state again):
+  l  loop off / on by rewriting /chain. Off: layer 4 shows nothing and warns once that
+     'feedback' is not in /chain; the frame and the bezier stay. On: the trails restart empty.
+  s  G3 item 1's example on / off: /chain "shapes input lumakey feedback", /contour/to shapes,
+     /lumakey/in shapes. The mouse trail goes into `shapes` instead of the loop (wide, so there is
+     a shape without a camera), and a swept bezier goes into `input` (content without a camera).
+     The pregain mask is lumakey inverted and the trails fade, so the frame and the bezier enter
+     the loop everywhere except under the shapes: a dark stroke follows the mouse (and the
+     contours, with a camera).
+  k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
+     reads `shapes` alone).
+  m  G3-mix: off -> dissolve -> wipe -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
+     the loop (b). Dissolve: /chain gains `mix`, and amount follows mouseX() on frame ticks (left
+     is the camera, right the loop). Wipe: /chain gains `wipe mix`, the mouse trail goes `to wipe`
+     (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
+     camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
+     Composes with l and s.
+  i  G4: off -> rgb_split -> rgb_split then invert -> off. Layer 1 (above layer 2) shows the last
+     operation: rgb_split of the camera, then invert reading rgb_split. While it shows, edit
+     shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error keeps the
+     old program and prints the log, and a new input prints the restart line. Composes with l, s
+     and m.
+Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
+Minimise and restore at the same size: the trails are kept. ]]
 
 ---@type cvgl.Cue
 local cue = {}

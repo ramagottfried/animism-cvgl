@@ -1,36 +1,36 @@
--- B-format reverb test.
---
--- The claim this cue exists to check by ear: the reverb PRESERVES DIRECTION.
--- A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then a send to bRev), each harmonic is convolved with
--- the matching channel of a B-format IR, and the return goes back onto \ambi --
--- so a source at 90 degrees should reverberate at 90 degrees. A send of the
--- unplaced source cannot do that; this one sends the ENCODED signal.
---
--- How to hear it:
---
---   a s d f   a burst at 0 / 90 / 180 / 270 degrees, WET ONLY (dry muted).
---             The tail should arrive from the key's direction, not from
---             everywhere. That is the whole test -- if all four sound the
---             same, the reverb is working but the direction is not.
---   q w e r   the same four, DRY ONLY. Reference: where the source itself is.
---   v         dry+wet together, at whatever azimuth was last used
---   z         a slow sweep 0 -> 360 in one voice, wet only. The tail should
---             travel; if it sits still, harmonics are being convolved with the
---             wrong IR channel (a wrong ACN order rotates and mirrors rather
---             than failing).
---   g         granubuf, wet only -- the case that needs its \bRevSend to be
---             harmonics 0..3 of its own per-grain encode.
---   0         toggle the reverb node's amp between 0 and 1
---
--- LETTERS, not digits, and no letter used twice. 1-9 are claimed by
--- keyboard_map.lua for direct cue selection and never reach a cue at all, and
--- the four azimuth keys are matched before anything else, so reusing one of
--- them for a second action makes that action unreachable.
---
--- NOTE the reverb is a persistent node started by the boot script (~nodes), so
--- nothing here spawns it. If there is no tail at all, check that first: it
--- reads \bRev and writes \bRevOut, and its IR buffers are
--- creation arguments (PartConv reads them once, in its constructor).
+--[[ B-format reverb test.
+
+The claim this cue exists to check by ear: the reverb PRESERVES DIRECTION.
+A voice sends its ENCODED signal to \bRev (a renderHoa1 stage, then a send to bRev), each harmonic is convolved with
+the matching channel of a B-format IR, and the return goes back onto \ambi --
+so a source at 90 degrees should reverberate at 90 degrees. A send of the
+unplaced source cannot do that; this one sends the ENCODED signal.
+
+How to hear it:
+
+  a s d f   a burst at 0 / 90 / 180 / 270 degrees, WET ONLY (dry muted).
+            The tail should arrive from the key's direction, not from
+            everywhere. That is the whole test -- if all four sound the
+            same, the reverb is working but the direction is not.
+  q w e r   the same four, DRY ONLY. Reference: where the source itself is.
+  v         dry+wet together, at whatever azimuth was last used
+  z         a slow sweep 0 -> 360 in one voice, wet only. The tail should
+            travel; if it sits still, harmonics are being convolved with the
+            wrong IR channel (a wrong ACN order rotates and mirrors rather
+            than failing).
+  g         granubuf, wet only -- the case that needs its \bRevSend to be
+            harmonics 0..3 of its own per-grain encode.
+  0         toggle the reverb node's amp between 0 and 1
+
+LETTERS, not digits, and no letter used twice. 1-9 are claimed by
+keyboard_map.lua for direct cue selection and never reach a cue at all, and
+the four azimuth keys are matched before anything else, so reusing one of
+them for a second action makes that action unreachable.
+
+NOTE the reverb is a persistent node started by the boot script (~nodes), so
+nothing here spawns it. If there is no tail at all, check that first: it
+reads \bRev and writes \bRevOut, and its IR buffers are
+creation arguments (PartConv reads them once, in its constructor). ]]
 
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev

@@ -1,21 +1,19 @@
--- File: servers/tests/lua/test_lookup.lua
---
--- Standalone regression tests for lib.Lookup -- a Lua port of the
--- PhraseLookup UGen's evaluation core (see lua-lib/lib/Lookup.lua header).
--- Ports the numeric assertions of
--- ugens/source/PhraseLookup/PhraseLookup_verify.scd (the SC-side spec,
--- checked against a booted server) into pure-language checks, plus a set of
--- Lua-specific cases the SC file cannot express (mode strings, 1-based
--- stepIndex, result-table reuse, live re-reads). Not wired into the C++
--- cvgl_tests binary -- run it directly from the repo root:
---
---   luajit servers/tests/lua/test_lookup.lua
---
--- Exits non-zero if any assertion fails.
---
--- Step-queue cases (PhraseLookup_verify.scd cases 10-15, plus Lua-only
--- additions for burst mode, ring overflow and :reload()) live in their own
--- section below, after case 10.
+--[[ Standalone regression tests for lib.Lookup -- a Lua port of the
+PhraseLookup UGen's evaluation core (see lua-lib/lib/Lookup.lua header).
+Ports the numeric assertions of
+ugens/source/PhraseLookup/PhraseLookup_verify.scd (the SC-side spec,
+checked against a booted server) into pure-language checks, plus a set of
+Lua-specific cases the SC file cannot express (mode strings, 1-based
+stepIndex, result-table reuse, live re-reads). Not wired into the C++
+cvgl_tests binary -- run it directly from the repo root:
+
+  luajit servers/tests/lua/test_lookup.lua
+
+Exits non-zero if any assertion fails.
+
+Step-queue cases (PhraseLookup_verify.scd cases 10-15, plus Lua-only
+additions for burst mode, ring overflow and :reload()) live in their own
+section below, after case 10. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 local Lookup = require("lib.Lookup")
@@ -344,10 +342,8 @@ do
 end
 
 -- ===========================================================================
--- 9b. Bezier env solve is BRACKETED (2026-09-13): a vertical tangent and a
---     fold in x, the two shapes the four-iteration Newton got wrong. The
---     reference is a double-precision bisection on the same cubic -- the
---     measurement svg-parse-to-data's PLAN.md row 3 rested on.
+-- 9b. Bezier env solve is BRACKETED: a vertical tangent and a fold in x. The
+--     reference is a double-precision bisection on the same cubic.
 -- ===========================================================================
 print("=== 9b. bracketed env solve ===")
 do
@@ -367,8 +363,8 @@ do
     end
     -- (a) Handles pulled straight up at BOTH anchors (x1 == x0, x2 == x3):
     -- x'(0) = x'(1) = 0, which is what Illustrator emits for a vertical
-    -- handle. The old solve returned y3 for the first samples of every
-    -- such segment.
+    -- handle. A solve that misses it returns y3 for the first samples of
+    -- every such segment.
     local segs = {
         { name = "vertical start handle", cp = { 0, 0, 0, 0.9, 0.9, 1, 1, 1 } },
         { name = "vertical end handle",   cp = { 0, 0, 0.1, 0, 1, 1, 1, 0.3 } },
@@ -390,7 +386,7 @@ do
     -- (b) A FOLD: x1 = 1.2, x2 = -0.2, so x(t) overshoots and doubles
     -- back. Several t reach some targets, so no value is asserted -- but
     -- every returned t must be a genuine root of x(t) = target, and the
-    -- solve must not stall (the old one froze for 18-40 samples here).
+    -- solve must not stall (a stalled one froze for 18-40 samples here).
     local lk = Lookup:new{ bezier = { 1.0, 0, 0, 1.2, 0.2, -0.2, 0.8, 1, 1 }, loop = 0 }
     local rootsOK, longestRun, run, last = true, 0, 0, nil
     for _, ph in ipairs(sweep(0, 1, 1001)) do

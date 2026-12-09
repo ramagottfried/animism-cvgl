@@ -1,18 +1,16 @@
--- File: servers/tests/lua/test_cues_basic.lua
---
--- Drives the proj/basic-test cues against a stubbed engine, so cue logic can be
--- checked without the app, a camera, or a running SuperCollider server. Stubs
--- the globals cues touch (`sc` FFI manager, `printc`) and a MapOSC-shaped output
--- bundle that records messages instead of sending them.
---
--- This catches sequencing regressions (wrong trigger counts, drift, metadata
--- leaking into OSC addresses) but NOT audio behaviour -- the SynthDefs still
--- have to be right, and that needs a real sclang.
---
--- Run from the repo root:
---   luajit servers/tests/lua/test_cues_basic.lua
---
--- Exits non-zero if any assertion fails.
+--[[ Drives the proj/basic-test cues against a stubbed engine, so cue logic can be
+checked without the app, a camera, or a running SuperCollider server. Stubs
+the globals cues touch (`sc` FFI manager, `printc`) and a MapOSC-shaped output
+bundle that records messages instead of sending them.
+
+This catches sequencing regressions (wrong trigger counts, drift, metadata
+leaking into OSC addresses) but NOT audio behaviour -- the SynthDefs still
+have to be right, and that needs a real sclang.
+
+Run from the repo root:
+  luajit servers/tests/lua/test_cues_basic.lua
+
+Exits non-zero if any assertion fails. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 

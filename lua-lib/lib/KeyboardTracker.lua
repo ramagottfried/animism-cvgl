@@ -1,4 +1,3 @@
--- File: lib/KeyboardTracker.lua
 -- A class for tracking the state of pressed keys, like from a MIDI keyboard.
 
 ---@class KeyboardTrackerInput  note event; each key may be given nested or as the flat OSC address
@@ -26,7 +25,6 @@ local KeyboardTracker = {}
 KeyboardTracker.__index = KeyboardTracker
 
 --- Creates a new KeyboardTracker instance.
--- @return KeyboardTracker
 ---@return KeyboardTracker
 function KeyboardTracker:new()
     local self = setmetatable({}, KeyboardTracker)
@@ -36,13 +34,10 @@ function KeyboardTracker:new()
 end
 
 --- Processes incoming note events and updates the tracker's state.
--- @param input table A table containing note data, e.g., {["/key"]=60, ["/vel"]=100, ["/voice"]=1, ["/time"]=12.3}
--- @return table An output table containing event info and a list of currently held notes.
 ---@param input KeyboardTrackerInput
 ---@return KeyboardTrackerEvent
 function KeyboardTracker:track(input)
-    -- Sanitize input: Gracefully handle both nested (`input.key`) and flat (`input["/key"]`) formats.
-    -- This makes the class robust and reusable in any context.
+    -- Accept both nested (`input.key`) and flat (`input["/key"]`) keys.
     local key   = input.key   or input["/key"]
     local vel   = input.vel   or input["/vel"]
     local voice = input.voice or input["/voice"]
@@ -105,8 +100,6 @@ function KeyboardTracker:track(input)
 end
 
 --- Returns a list of currently held notes with their elapsed times.
--- @param now number The current time to calculate elapsed time against.
--- @return table A table containing lists of note properties.
 ---@param now number  current time, in the same units as the `time` given to `track`
 ---@return KeyboardTrackerHeld
 function KeyboardTracker:getElapsed(now)

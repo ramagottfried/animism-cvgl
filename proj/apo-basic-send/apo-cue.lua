@@ -31,7 +31,6 @@ local fadeDuration = 5
 local active = false
 
 --- update() is called every frame.
--- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
     
     if source == "osc" then

@@ -1,4 +1,3 @@
--- keyboard_map.lua
 -- Maps keyboard keys to actions
 -- Note: Number keys can be specified as numbers (1, 2, 3) or strings ("1", "2", "3")
 

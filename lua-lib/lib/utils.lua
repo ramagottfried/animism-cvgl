@@ -1,10 +1,9 @@
--- File: lib/utils.lua
 -- This is a convenience module that loads and combines all other `lib`
--- modules into a single `lib` table for ease of use and backward compatibility.
+-- modules into a single `lib` table for ease of use.
 --
 -- For new code, it is recommended to require the specific modules you need, e.g.,
 -- local tbl = require("lib.table")
--- local mathutil = require("lib.math")
+-- local vec = require("lib.vector")
 
 
 ---@class lib.utils: lib.table, lib.vector, lib.osc, lib.random

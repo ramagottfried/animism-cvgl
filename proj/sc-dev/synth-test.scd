@@ -331,7 +331,7 @@ g = Group.basicNew(m, ~voiceGroupID); // the app's voice group, see quick_cmds.s
 // ampOffset:0.3 because its default scale is 1 against the null buffer,
 // i.e. silent until you pass an offset -- see MouseTestLib.scd header.
 // x -> henonFreqOffset (Henon chaos osc freq), y -> downSampOffset (Latch/
-// downsample rate), matching the original SeqSynths.scd scratch ranges.
+// downsample rate).
 (
 ~mt = ~mouseTestLib.test(m, \noiseSynth,
     \henonFreqOffset, [10, 20000, 1],

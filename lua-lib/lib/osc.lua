@@ -1,4 +1,3 @@
--- File: lib/osc.lua
 -- Utilities for handling OSC-style address paths and strings.
 
 ---@class lib.osc
@@ -56,7 +55,6 @@ local function isStringKeyedTable(t)
 end
 
 --- Recursively unnests a table with slash-separated keys into a nested table structure.
--- This function is designed to be robust and can handle mixed input.
 ---@param t table The table to convert, with keys like "/foo/bar".
 ---@return table # A new, deeply nested table.
 function M.deslashify(t)

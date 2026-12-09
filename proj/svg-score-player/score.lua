@@ -1,5 +1,3 @@
--- File: proj/svg-score-player/score.lua
---
 -- Plays an svg-parse-to-data export through lib/SvgScore.lua. The cue decides
 -- which score and which instrument definition plays each stave (ORCH); each
 -- instrument decides what its own notation means -- docs/score-to-sound.md is

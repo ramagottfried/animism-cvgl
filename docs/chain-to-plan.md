@@ -203,3 +203,40 @@ Nothing below is committed. Ask the user whether to commit it first, as a "befor
 - **The app reads `build/lua-lib/`, a copy made at build time.** Rebuild CVGL before listening.
 - **Known nit:** the `quant` stage's `shift = -2` comment says "scale steps". That is `degree`;
   `shift` is in semitones. Flag it to the user rather than changing it.
+
+## 11. Design notes, as kept in `chain.lua`
+
+A copy of the why-prose in `lua-lib/lib/sc/chain.lua`'s `TUTORIAL: sc_lib.chain` section, kept here
+as raw material for the docs cleanup. The source keeps its copy; this one may be reworked freely.
+
+**The group is the unit.** A chain is several synths in one freshly created group, each stage writing
+the next one's input through a private bus, rather than N tracked voices. Freeing the group frees
+every stage. A stage whose phrase ends with `doneAction: 14` (Done.freeGroup) frees it, so a chain's
+lifetime is decided by the audio graph rather than by Lua polling. The link buses are pooled against
+the GROUP, so they come back through the same `/n_end` path a voice's buffers do, with nothing
+group-aware anywhere.
+
+**Order and buses.** Stages are spawned to the tail of the group in list order, so a stage runs after
+everything it reads and sees it in the same block. The buses come from the pool packed at boot
+(`~chainBusPool`, sent as `/sc/chainBusPool`). Each bus is claimed at exactly its width: the widest
+use of its key, writer or reader, from the send map.
+
+**Every `to` is a patch cable, and the writer declares it.** A receiver hears the sum of every cable
+into it and nothing else. A named bus is an optional summing point with a name. One writer feeding
+several readers costs one bus and no extra stage, because `In.ar` does not consume a bus. A
+`linkCopy<W>` stage appears only where one bus cannot serve: a fan-out writer whose target also has
+another writer, or a `~sends` target. There is no "previous stage" default.
+
+**The wiring convention is two control names**, which is why nothing in `chain` needs to know
+anything about a particular def: the writer's `out` (from `~synthOutputWrapper`) and the reader's `in`
+(`in2`, ... for several inputs; from `~synthInputWrapper`). A stage that names its own controls opts
+out and wires them by hand.
+
+**Levels belong to the cue.** `chain` never touches a level, and a stage's output goes only where its
+`to` says, so a source into an effect is a series insert. Parallel dry/wet is a second `to` from the
+source (a pan stage) beside the effect.
+
+**Map targets.** `to = "saw1.freq"` connects the writer's bus to a plain control by `/n_mapa`
+(audio rate, channel 0), for a control a def was not written to read through `in`. A wider writer
+picks one channel with `"k->"`. A later `/n_set` of that control unmaps it: a cue can always take a
+param back with a plain set, and that same set silently disconnects a phrase meant to keep driving it.

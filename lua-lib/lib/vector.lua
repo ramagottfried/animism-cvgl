@@ -1,4 +1,3 @@
--- File: lib/vector.lua
 -- A comprehensive library for vector-like operations on Lua tables,
 -- including operator overloading and a suite of named vectorized functions.
 

@@ -1,14 +1,12 @@
 ---@diagnostic disable: undefined-global, undefined-field
--- File: servers/tests/lua/test_chain_plan.lua
---
--- Standalone tests for the planner behind sc_lib.chain (resolve_stage_links):
--- a dangling `to` is warned about once and dropped, the rest of the chain is
--- planned; structural mistakes still refuse (the planner returns nil). Tests the
--- planner directly, not M.chain end to end (that needs a live OSC bundle).
---
---   luajit servers/tests/lua/test_chain_plan.lua
---
--- `printc` and the send map are stubbed. Exits non-zero if any check fails.
+--[[ Standalone tests for the planner behind sc_lib.chain (resolve_stage_links):
+a dangling `to` is warned about once and dropped, the rest of the chain is
+planned; structural mistakes still refuse (the planner returns nil). Tests the
+planner directly, not M.chain end to end (that needs a live OSC bundle).
+
+  luajit servers/tests/lua/test_chain_plan.lua
+
+`printc` and the send map are stubbed. Exits non-zero if any check fails. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 

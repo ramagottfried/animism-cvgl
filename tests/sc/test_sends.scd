@@ -159,7 +159,7 @@ s.waitForBoot({
                 "this exact overlap is what a 4-channel voice used to write."
                 ++ " got " ++ overlap);
 
-            // EVERY destination is private now: ~hardware owns the converter
+            // EVERY destination is private: ~hardware owns the converter
             // channels in both directions, and its wrappers are the only synths
             // that name one.
             inHardware = bad.([( name: \x, bus: 0, chans: 2 )]);

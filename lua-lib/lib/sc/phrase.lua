@@ -8,40 +8,40 @@ local M = {}
 
 local lib_vector = require("lib.vector")
 
--- ===========================================================================
--- Phrase: offset + scale x an optional breakpoint envelope
---
--- The `phrase` def reads a phrase as offset/scale plus, when scale wants one, a
--- pair of buffers -- x (phase) and y (value) -- via PhraseLookup.ar(phase,
--- xBuf, yBuf, ...). Two things about that pairing are easy to get wrong by
--- hand, so `Phrase` makes them structural rather than remembered:
---
---   1. PhraseLookup reads the table's length off its CONTENTS: the table ends
---      at the first strict decrease in x (equal x is a step). A pool slot is
---      128 frames and /b_setn only writes #data of them, so past the data the
---      slot holds whatever it held before -- on a recycled slot the previous
---      occupant's x, which can continue non-decreasingly from the new table's
---      last point and would then be played as part of it. `Phrase` appends one
---      x frame below every real point (X_END) after the data, so the table
---      always ends where the data does. Measured in the SC repo's
---      ugens/source/PhraseLookup/PhraseLookup_verify.scd, case 9b.
---
---   2. x and y must reach the server in the SAME bundle, or a swap can be read
---      as new-x-against-old-y for a control block, which is a wrong lookup
---      rather than a blend. Measured in tests/sc/test_xy_bundle_atomicity.scd
---      (0 mismatches bundled, 120 unbundled). Expanding a pair together keeps
---      both writes in one tick's bundle.
---
--- An envelope's x/y stay plain arrays carrying lib.vector's metatable, so all
--- the elementwise manipulation you'd want is already available:
---
---     local p = sc_lib.phrase(percEnvs.amp[0])
---     p.env.y = p.env.y * 0.8
---     p.env.y = vec.clip(p.env.y, 0, 1)
---
--- Anything richer than elementwise belongs in lib.Sequence, not here.
--- See docs/phrase-param-design.md for the full constructor-shape spec.
--- ===========================================================================
+--[[ ===========================================================================
+Phrase: offset + scale x an optional breakpoint envelope
+
+The `phrase` def reads a phrase as offset/scale plus, when scale wants one, a
+pair of buffers -- x (phase) and y (value) -- via PhraseLookup.ar(phase,
+xBuf, yBuf, ...). Two things about that pairing are easy to get wrong by
+hand, so `Phrase` makes them structural rather than remembered:
+
+  1. PhraseLookup reads the table's length off its CONTENTS: the table ends
+     at the first strict decrease in x (equal x is a step). A pool slot is
+     128 frames and /b_setn only writes #data of them, so past the data the
+     slot holds whatever it held before -- on a recycled slot the previous
+     occupant's x, which can continue non-decreasingly from the new table's
+     last point and would then be played as part of it. `Phrase` appends one
+     x frame below every real point (X_END) after the data, so the table
+     always ends where the data does. Measured in the SC repo's
+     ugens/source/PhraseLookup/PhraseLookup_verify.scd, case 9b.
+
+  2. x and y must reach the server in the SAME bundle, or a swap can be read
+     as new-x-against-old-y for a control block, which is a wrong lookup
+     rather than a blend. Measured in tests/sc/test_xy_bundle_atomicity.scd
+     (0 mismatches bundled, 120 unbundled). Expanding a pair together keeps
+     both writes in one tick's bundle.
+
+An envelope's x/y stay plain arrays carrying lib.vector's metatable, so all
+the elementwise manipulation you'd want is already available:
+
+    local p = sc_lib.phrase(percEnvs.amp[0])
+    p.env.y = p.env.y * 0.8
+    p.env.y = vec.clip(p.env.y, 0, 1)
+
+Anything richer than elementwise belongs in lib.Sequence, not here.
+See docs/phrase-param-design.md for the full constructor-shape spec.
+=========================================================================== ]]
 
 -- The end-of-table mark PhraseLookup reads: one x frame strictly below the
 -- point before it. x is a phase and never negative (Phrase:expand rejects a

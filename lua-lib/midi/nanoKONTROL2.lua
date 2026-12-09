@@ -1,4 +1,3 @@
--- nanoKONTROL2.lua
 -- MIDI mapping for Korg nanoKONTROL2
 
 return {

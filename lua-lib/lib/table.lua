@@ -1,4 +1,3 @@
--- File: lib/table.lua
 -- A collection of utility functions for manipulating Lua tables.
 
 ---@class lib.table

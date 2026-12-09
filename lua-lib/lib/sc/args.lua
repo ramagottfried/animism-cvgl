@@ -1,27 +1,27 @@
--- lib.sc.args: turning a spawn's `args` table into what goes on the wire -- the
--- pooled-buffer writer, the generated synth_controls.lua manifest and the checks
--- made against it (unknown args, silent defaults), array-part splicing, describe,
--- and resolve_args/process_args. A table-valued arg is a pooled buffer, except
--- on a control the manifest records with channels > 1 (a SynthDef array
--- control), where it is an /n_setn of the values. Owns the manifest, the warn-once tables and the
--- node ID -> def map (node_defs). Loaded through the lib.sc facade; see
--- lua-lib/lib/sc.lua.
+--[[ lib.sc.args: turning a spawn's `args` table into what goes on the wire -- the
+pooled-buffer writer, the generated synth_controls.lua manifest and the checks
+made against it (unknown args, silent defaults), array-part splicing, describe,
+and resolve_args/process_args. A table-valued arg is a pooled buffer, except
+on a control the manifest records with channels > 1 (a SynthDef array
+control), where it is an /n_setn of the values. Owns the manifest, the warn-once tables and the
+node ID -> def map (node_defs). Loaded through the lib.sc facade; see
+lua-lib/lib/sc.lua. ]]
 
 local M = {}
 
 local sc_core = require("lib.sc.core")
 local sc_phrase = require("lib.sc.phrase")
 
--- ===========================================================================
--- Buffer pool
---
--- Slots are owned by a (node, synth arg name) pair for the lifetime of the
--- node, so an update rewrites the same buffer in place rather than claiming a
--- new one. That keeps a voice's holding set bounded (one slot per buffer arg,
--- however many updates it receives) and lets the C++ side release slots on
--- /n_end. Exhaustion is then a real capacity limit that reports itself, not a
--- silent recycle out from under a running synth.
--- ===========================================================================
+--[[ ===========================================================================
+Buffer pool
+
+Slots are owned by a (node, synth arg name) pair for the lifetime of the
+node, so an update rewrites the same buffer in place rather than claiming a
+new one. That keeps a voice's holding set bounded (one slot per buffer arg,
+however many updates it receives) and lets the C++ side release slots on
+/n_end. Exhaustion is then a real capacity limit that reports itself, not a
+silent recycle out from under a running synth.
+=========================================================================== ]]
 
 local pool_size = 512
 
@@ -36,34 +36,32 @@ function M.configure_pool(count)
     print("[sc.lua] Buffer Pool Configured: " .. pool_size .. " slots")
 end
 
--- ---------------------------------------------------------------------------
--- SynthDef argument checking
---
--- scsynth silently ignores an s_new/n_set argument a SynthDef does not have.
--- A typo, or an argument renamed on the SC side, therefore costs a pool buffer
--- and changes the sound with no error anywhere -- `freqSlideBuf` was being sent
--- to `sineSlider`, which has no such argument, for a long time before anyone
--- noticed.
---
--- proj/<name>/synth_controls.lua is generated on every server boot from the
--- SynthDefs actually loaded (ServerFramework.writeSynthControls), so it cannot
--- drift from the server we are talking to. Fails open: no manifest, no checks.
--- ---------------------------------------------------------------------------
+--[[ ---------------------------------------------------------------------------
+SynthDef argument checking
+
+scsynth silently ignores an s_new/n_set argument a SynthDef does not have.
+A typo, or an argument renamed on the SC side, therefore costs a pool buffer
+and changes the sound with no error anywhere.
+
+proj/<name>/synth_controls.lua is generated on every server boot from the
+SynthDefs actually loaded (ServerFramework.writeSynthControls), so it cannot
+drift from the server we are talking to. Fails open: no manifest, no checks.
+--------------------------------------------------------------------------- ]]
 local synth_controls = nil          -- nil = not looked up, false = unavailable
 local warned_args = {}
 local warned_defs = {}
 local warned_unset = {}   -- see "Phrase-parameter completeness" below
 local warned_collisions = {}   -- see "Array-part splicing" below
 
--- node ID -> SynthDef name, remembered at spawn so set (which is
--- given a key or a node_id, never a def) can be checked too.
---
--- Only persistent voices are tracked, because those are killed explicitly and
--- so can be un-tracked; a transient spawn self-frees on doneAction and would
--- leave an entry behind forever. Node IDs are recycled, so a stale entry could
--- mislabel a later node -- spawn() therefore clears any entry for an ID it is
--- handed. Lost on module reload, which just means checking resumes when the
--- next voice spawns.
+--[[ node ID -> SynthDef name, remembered at spawn so set (which is
+given a key or a node_id, never a def) can be checked too.
+
+Only persistent voices are tracked, because those are killed explicitly and
+so can be un-tracked; a transient spawn self-frees on doneAction and would
+leave an entry behind forever. Node IDs are recycled, so a stale entry could
+mislabel a later node -- spawn() therefore clears any entry for an ID it is
+handed. Lost on module reload, which just means checking resumes when the
+next voice spawns. ]]
 ---@type table<integer, string>
 local node_defs = {}
 M.node_defs = node_defs
@@ -167,37 +165,37 @@ local function check_args(def, arg_map)
 end
 M.check_args = check_args
 
--- ---------------------------------------------------------------------------
--- Phrase-parameter completeness
---
--- `check_args` catches an argument name the SynthDef does not have. The other
--- half of the same problem is an argument the SynthDef DOES have and the cue
--- never sends -- which for a `phrase` def param is not "leave it alone",
--- it is an active value, arrived at through three defaults at once:
---
---   makeLookupParam(driver, offset, scale, xBuf, yBuf, ...)
---       value = PhraseLookup(phase, xBuf, yBuf, ...) * scale + offset
---
--- With `yBuf` left at its default of 0, the read hits buffer 0 -- the
--- 128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
--- buffer term is 0 and the parameter is pinned at `offset`'s default,
--- however elaborate the SynthDef looks. When that default is also 0 the
--- parameter is a hard zero, and a hard zero into a rate or frequency input is
--- silence or a frozen sample, not a quiet version of the intended sound.
---
--- Two shapes, and only one of them is a mistake:
---
---   scale default == 0   the SynthDef author is saying "this param is a
---                        constant unless a cue overrides it". The buffer is
---                        never read. Nothing to report.
---   scale default ~= 0   the author is saying "read the buffer". A cue that
---                        sends neither `val` nor `offset` gets the
---                        null buffer, silently.
---
--- Reported at spawn only, never from `set`: `resolve_args` omits a
--- buffer arg whose pool slot is already claimed, so a live update legitimately
--- carries no yBuf. It is a spawn-time property anyway.
--- ---------------------------------------------------------------------------
+--[[ ---------------------------------------------------------------------------
+Phrase-parameter completeness
+
+`check_args` catches an argument name the SynthDef does not have. The other
+half of the same problem is an argument the SynthDef DOES have and the cue
+never sends -- which for a `phrase` def param is not "leave it alone",
+it is an active value, arrived at through three defaults at once:
+
+  makeLookupParam(driver, offset, scale, xBuf, yBuf, ...)
+      value = PhraseLookup(phase, xBuf, yBuf, ...) * scale + offset
+
+With `yBuf` left at its default of 0, the read hits buffer 0 -- the
+128-frame zeroed null buffer (ServerFramework `allocNullBuffer`) -- so the
+buffer term is 0 and the parameter is pinned at `offset`'s default,
+however elaborate the SynthDef looks. When that default is also 0 the
+parameter is a hard zero, and a hard zero into a rate or frequency input is
+silence or a frozen sample, not a quiet version of the intended sound.
+
+Two shapes, and only one of them is a mistake:
+
+  scale default == 0   the SynthDef author is saying "this param is a
+                       constant unless a cue overrides it". The buffer is
+                       never read. Nothing to report.
+  scale default ~= 0   the author is saying "read the buffer". A cue that
+                       sends neither `val` nor `offset` gets the
+                       null buffer, silently.
+
+Reported at spawn only, never from `set`: `resolve_args` omits a
+buffer arg whose pool slot is already claimed, so a live update legitimately
+carries no yBuf. It is a spawn-time property anyway.
+--------------------------------------------------------------------------- ]]
 
 --- The curve controls of the `phrase` def: ONE unprefixed family, so a Phrase
 --- value expands to exactly these names (Phrase:expand) whatever its args key.
@@ -351,23 +349,21 @@ local function check_silent_defaults(def, arg_map, mapped)
 end
 M.check_silent_defaults = check_silent_defaults
 
--- ---------------------------------------------------------------------------
--- Array-part splicing
---
--- An `args` table may carry flat arg-maps in its ARRAY part (the legacy
--- `sc_lib.phrase(cfg)` helper, now deleted, was the original reason). A spawn
--- call combines such a sub-table with plain scalar/buffer args:
---
---     args = { { henonFreq_mode = 1 }, bufNum = ... }
---
--- `flatten_args` does the one pass this needs: splice every array-part
--- sub-table's keys in, then the string-keyed part of `args` itself, warning
--- (once per key, not per call -- this runs at frame rate) rather than
--- silently overwriting on a collision between sources. See
--- docs/phrase-param-design.md for why this replaced a standalone `merge()`.
--- `warned_collisions` is declared up near the other warned_* state (so
--- M.set_synth_controls's reset covers it too), not here.
--- ---------------------------------------------------------------------------
+--[[ ---------------------------------------------------------------------------
+Array-part splicing
+
+An `args` table may carry flat arg-maps in its ARRAY part. A spawn
+call combines such a sub-table with plain scalar/buffer args:
+
+    args = { { henonFreq_mode = 1 }, bufNum = ... }
+
+`flatten_args` does the one pass this needs: splice every array-part
+sub-table's keys in, then the string-keyed part of `args` itself, warning
+(once per key, not per call -- this runs at frame rate) rather than
+silently overwriting on a collision between sources.
+`warned_collisions` is declared up near the other warned_* state (so
+M.set_synth_controls's reset covers it too), not here.
+--------------------------------------------------------------------------- ]]
 
 ---@param args table|nil  scalar/buffer keys plus phrase tables in the array part
 ---@return table flat  string-keyed map
@@ -480,8 +476,7 @@ function M.describe(def, args)
         -- offset`, so scale 0 discards the buffer term entirely -- an env sent
         -- alongside `scale = 0` is dead code that still costs a pool slot
         -- and a /b_setn, and reading the env first would report it as driving
-        -- the param. That combination is easy to arrive at while narrowing a
-        -- param down to a constant by ear, so it gets its own line.
+        -- the param.
         if scale == 0 then
             if env or bezier then
                 color = "yellow"
@@ -623,12 +618,10 @@ end
 --- plus an /n_set. A Phrase's offset/scale/interp are NOT buffer args -- they
 --- are the param's own value, not a pointer -- so re-sending a Phrase always
 --- resends them via /n_set alongside any rewritten envelope buffers. This is
---- deliberate, not something to "fix" by skipping unchanged values: it is a
---- handful of floats on a control already going out that tick, both sides are
---- lagged (`offsetLag`/`scaleLag`) so an unchanged value re-arriving is a
---- no-op sonically, and it is what makes a Phrase the single source of truth
---- for a param's whole state -- no more split-brain between an envelope and a
---- separately-tracked offset/scale that could silently disagree.
+--- deliberate, not something to "fix" by skipping unchanged values: both sides
+--- are lagged (`offsetLag`/`scaleLag`) so an unchanged value re-arriving is a
+--- no-op sonically, and it keeps a Phrase the single source of truth for a
+--- param's whole state.
 ---
 --- The third return value is false when a buffer-valued arg could not be
 --- resolved -- the pool is unmapped (server not up yet) or exhausted. Callers

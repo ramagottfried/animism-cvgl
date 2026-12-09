@@ -1,4 +1,3 @@
--- File: lib/ScalePlayer.lua
 -- A utility for mapping scale degrees and MIDI notes to a musical scale.
 local table_utils = require("lib.table")
 
@@ -124,8 +123,6 @@ end
 
 --[[
 Maps an incoming MIDI note `m` to a note in a scale.
-This version is corrected to handle octave boundaries and uses the
- `getLowerIDXinSortedSet` helper function.
 
 @param m (number): The input MIDI note.
 @param params (table): A table with `{ baseMIDI, scale, shift }`.
@@ -151,14 +148,11 @@ function ScalePlayer.midiScaleShift(m, params, offset)
     -- Apply the global shift from params.
     local mm = m + (params.shift or 0)
 
-    -- The core of the fix: correctly separate the note into its octave and
-    -- chroma components relative to the scale's base MIDI note.
-    -- The old method using `% 12` lost the octave context.
+    -- Separate the note into its octave and chroma components relative to baseMIDI.
     local diff = mm - baseMIDI
     local octave = math.floor(diff / 12)
     local chroma = diff - (octave * 12) -- A value from 0 to 11.999...
 
-    -- Use the robust helper to find the scale degree index.
     local lowerIDX = getLowerIDXinSortedSet(chroma, scale)
 
     -- Handle the case where the chroma was below the first scale degree.

@@ -1,32 +1,30 @@
--- File: lua-lib/lib/SvgModules.lua
---
--- Reading the `modules` of an svg-parse-to-data export: snippets drawn in
--- Illustrator outside any system (a `<name>-stave` or `<name>-frame` group),
--- for a cue to take apart and recombine -- a rhythm from one stave, pitches
--- from another, one measure looped. Data only: nothing here spawns or plays.
--- lib/SvgScore.lua is the other reader, for a whole score's sequence.
---
---   local SvgModules = require("lib.SvgModules")
---   local score   = SvgModules.load("env-library")           -- re-required each call
---   local rhythm  = SvgModules.get(score, "rhythm-pattern", 1, 2) -- module 1, measure 2
---   local seq     = SvgModules.sequence(rhythm)               -- loops at the barline
---   local pitches = SvgModules.cycle(SvgModules.pitchSlots(SvgModules.get(score, "pattern")))
---
--- THE SHAPE (svg-parse-to-data REFERENCE.md, "modules")
---
---   score.modules[name]            every module so tagged, in reading order
---   score.modules[name][i]         a stream: { {time, _events = {members}}, ... },
---                                  times in beats on its own clock from 0; the
---                                  final entry also has _dur (time to the end);
---                                  a member's own length is its _dur (a point has
---                                  none); named keys
---                                  after the list part: id, duration,
---                                  tempo ({bpm, ...} or nil), measures, extent
---   score.modules[name][i].measures[n]  the same stream shape on ITS OWN clock
---                                  from 0, plus time/duration (its place on the
---                                  module's clock) and tempo (in force at its start)
---
--- `ipairs` over a stream walks the onsets and never sees the named keys.
+--[[ Reading the `modules` of an svg-parse-to-data export: snippets drawn in
+Illustrator outside any system (a `<name>-stave` or `<name>-frame` group),
+for a cue to take apart and recombine -- a rhythm from one stave, pitches
+from another, one measure looped. Data only: nothing here spawns or plays.
+lib/SvgScore.lua is the other reader, for a whole score's sequence.
+
+  local SvgModules = require("lib.SvgModules")
+  local score   = SvgModules.load("env-library")           -- re-required each call
+  local rhythm  = SvgModules.get(score, "rhythm-pattern", 1, 2) -- module 1, measure 2
+  local seq     = SvgModules.sequence(rhythm)               -- loops at the barline
+  local pitches = SvgModules.cycle(SvgModules.pitchSlots(SvgModules.get(score, "pattern")))
+
+THE SHAPE (svg-parse-to-data REFERENCE.md, "modules")
+
+  score.modules[name]            every module so tagged, in reading order
+  score.modules[name][i]         a stream: { {time, _events = {members}}, ... },
+                                 times in beats on its own clock from 0; the
+                                 final entry also has _dur (time to the end);
+                                 a member's own length is its _dur (a point has
+                                 none); named keys
+                                 after the list part: id, duration,
+                                 tempo ({bpm, ...} or nil), measures, extent
+  score.modules[name][i].measures[n]  the same stream shape on ITS OWN clock
+                                 from 0, plus time/duration (its place on the
+                                 module's clock) and tempo (in force at its start)
+
+`ipairs` over a stream walks the onsets and never sees the named keys. ]]
 
 local Sequence = require("lib.Sequence")
 

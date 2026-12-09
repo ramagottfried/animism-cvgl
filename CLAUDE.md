@@ -685,9 +685,10 @@ Rules when writing cue code:
   readers) is what makes list order a topological order, so a feedback loop cannot be written down. Several
   writers share one **named bus** by a `{ bus = "harm", to = { "xsynth.in2", "vocoder.in2" } }` entry that
   they name as their `to` (`{ def = "saw", to = "harm" }` x3): it is the same kind of bus as any link, with a
-  name. Each writer's targets must share one bus (no mixing a send with a stage). `docs/chain-to-plan.md` has the rules. `chain` never touches a level, so a source whose own rendering still has one gives parallel
-  dry/wet rather than a series insert — zero it for an insert. `proj/sc-dev/chain-test.lua` has both
-  shapes. Both link controls default to bus **-1**, "not connected", which reads and writes as
+  name. A `to` list may mix stages, named buses and `~sends` buses; a `linkCopy<W>` stage appears where
+  one bus cannot serve. `docs/chain-to-plan.md` has the rules. `chain` never touches a level, and a stage's
+  output goes only where its `to` says, so a source into an effect is a series insert; parallel dry/wet is
+  a second `to` (a pan stage) from the source. `proj/sc-dev/chain-test.lua` has both shapes. Both link controls default to bus **-1**, "not connected", which reads and writes as
   silence — bus 0 is hardware output 0, so an unwired stage would otherwise arrive at a speaker
   unplaced, or read the mains back into itself. Each bus is claimed
   at exactly its width (the widest use of its key, from the send map; a def the map lacks refuses the

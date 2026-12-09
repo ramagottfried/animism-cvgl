@@ -4,22 +4,20 @@
 -- The fake pools stand in for the global `sc` (typed as cvgl.SuperColliderManager so
 -- lib code keeps the real type) but carry test-only fields and get methods swapped.
 ---@diagnostic disable: undefined-field, inject-field, duplicate-set-field
--- File: servers/tests/lua/test_sc_lib.lua
---
--- Standalone regression tests for lib.sc's Phrase (offset/scale + optional
--- breakpoint envelope), sc_lib.phrase, and the single buffer-pooling choke
--- point. Not wired into the C++ cvgl_tests binary -- run it directly from the
--- repo root:
---
---   luajit servers/tests/lua/test_sc_lib.lua
---
--- The engine globals (`sc`, `printc`) and the MapOSC output bundle are stubbed,
--- so this exercises the Lua logic only. What the SERVER does with the resulting
--- buffers is measured separately in tests/sc/ -- in particular that an x table
--- reaching past max phase is what stops IndexInBetween scanning into stale
--- frames (tests/sc/test_index_in_between.scd).
---
--- Exits non-zero if any assertion fails.
+--[[ Standalone regression tests for lib.sc's Phrase (offset/scale + optional
+breakpoint envelope), sc_lib.phrase, and the single buffer-pooling choke
+point. Not wired into the C++ cvgl_tests binary -- run it directly from the
+repo root:
+
+  luajit servers/tests/lua/test_sc_lib.lua
+
+The engine globals (`sc`, `printc`) and the MapOSC output bundle are stubbed,
+so this exercises the Lua logic only. What the SERVER does with the resulting
+buffers is measured separately in tests/sc/ -- in particular that an x table
+reaching past max phase is what stops IndexInBetween scanning into stale
+frames (tests/sc/test_index_in_between.scd).
+
+Exits non-zero if any assertion fails. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 
@@ -525,8 +523,8 @@ print("\n=== unknown persistent keys are reported, not acted on ===")
 -- ---------------------------------------------------------------------------
 
 -- persistentID(key, false) answers {-1, false} for a key it does not know. The
--- guards used to test the second return, which is false either way, so kill
--- sent /n_free -1 to the server.
+-- guards must test the id, not the second return (false either way), or kill
+-- sends /n_free -1 to the server.
 local MissPool = {}
 MissPool.__index = MissPool
 ---@return cvgl.SuperColliderManager
@@ -577,7 +575,7 @@ warnings = {}
 sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, amp = 0.5 } })
 check("valid args produce no warning", #warnings, 0)
 
--- The real bug this exists for: an arg the SynthDef does not have.
+-- An arg the SynthDef does not have.
 sc = newPool()
 warnings = {}
 sc_lib.spawn(newOut(), { def = "sineSlider", args = { dur = 0.3, freqSlideBuf = { 1, 0 } } })
@@ -932,7 +930,7 @@ check("a plain control is never a problem", n_plain, 0)
 check("family members are not listed twice", plain:find("interp") == nil, true)
 check("driver scalars are not listed twice", plain:find("loop%s+default") == nil, true)
 
--- A def with no phrase params at all used to describe as a bare driver line.
+-- A def with no phrase params at all still describes each of its params.
 sc_lib.set_synth_controls({
     reverb = { roomSize = { default = 0.85 }, mix = { default = 1 } },
 })
@@ -1248,7 +1246,7 @@ refused("a duplicate in one `to` list is refused", {
     { name = "b", def = "b" },
 }, "twice")
 
--- The old reader-side keys are gone, each pointing at `to` on the writer.
+-- The reader-side keys are refused, each pointing at `to` on the writer.
 refused("`inputs` is refused, naming `to`", {
     { name = "a", def = "a" },
     { def = "b", inputs = "a" },

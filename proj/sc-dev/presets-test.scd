@@ -15,8 +15,6 @@
 
 
 
-// i googled later, and realized there was a much simpler way
-// to iterate over the keys of a dictionary! just keys.do (keys returns at Set)
 ~presets[2].keys.do({|key|
     postln("Key: " ++ key);
     postln("Value: " ++ ~presets[2][key]);
@@ -37,8 +35,6 @@
     // interate over the keys and interpolate the values from both presets
     // note this assumes that both presets have the same keys and that the values are numbers or arrays of numbers
     keys.do { |k|
-        // i realized supercollider will automatically handle the interpolation of arrays of numbers (like multichannel expansion)
-        // so we can just use the linearInterp function on the values directly, cool!
         interpPreset[k] = ~linearInterp.(preset1[k], preset2[k], phase);
     };
     // return the interpolated preset

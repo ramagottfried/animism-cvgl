@@ -9,7 +9,6 @@ local cue = {}
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "test cue, looping sequence")
-    -- You can perform one-time setup here if needed.
     --outputBundle:add("/cv/track/reset", 1)
 
     --outputBundle:print()
@@ -26,7 +25,6 @@ local prevPh = 0
 
 
 --- update() is called every frame.
--- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
 
     if source == "timer" then

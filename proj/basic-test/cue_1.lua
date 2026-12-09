@@ -13,17 +13,15 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/gl/hull/enable"] = 1,    
         ["/gl/minrect/enable"] = 1  
     })
-    -- You can perform one-time setup here if needed.
 end
 
 --- update() is called every frame.
--- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
     
     -- Only run visual logic on frame updates
     if source == "frame" then
 
-        -- OSC logic for audio server (unchanged)
+        -- OSC logic for audio server
         if cueTime < 0.5 then outputBundle:add("/vca/gain", cueTime / 0.5) end
         local sine_wave = (math.sin(cueTime * ((2 * math.pi) / 10.0)) + 1) / 2
         outputBundle:add("/filter/cutoff", sine_wave * 5000 + 200)

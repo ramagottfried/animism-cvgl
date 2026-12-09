@@ -1,4 +1,3 @@
--- faderFoxEC4.lua
 -- MIDI mapping for faderFoxEC4 (encoders in NRPN mode, parameters 0-15, 14-bit)
 
 return {

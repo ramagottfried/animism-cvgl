@@ -133,7 +133,8 @@ function M.spawn(output, params)
     check_args(synth_name, final_args)
     check_silent_defaults(synth_name, final_args, params.mapped)
 
-    -- Support separate .buffers table for backward compatibility / explicit separation
+    -- `buffers`: arrays too big for a pool slot (over 128 frames), one fresh buffer each
+    -- per node (async /b_alloc, freed on /n_end).
     if params.buffers then
         for k, v in pairs(params.buffers) do
             local buf_id = sc_core.alloc_buffer(output, node_id, v)
@@ -202,7 +203,6 @@ function M.spawn_persistent(output, params)
         -- Already exists - just update it
         M.set(output, node_id, params.args)
         printc("red", "[sc.lua] M.spawn_persistent error, synth already exists: " .. key .. " (ID: " .. node_id .. ")")
-        -- printc("blue", "[sc.lua] spawn_persistent: updating existing node " .. key .. " (" .. node_id .. ")")
         return node_id, false
     end
     

@@ -80,8 +80,7 @@ M.resolve_group = resolve_group
 --
 -- Once per key, not once per call: the caller is usually inside a per-contour
 -- loop running at frame rate, so an unthrottled print buries everything else in
--- the terminal. The key itself is the diagnostic -- the old message printed only
--- the resolved id (always -1) and left you unable to tell which voice it was.
+-- the terminal.
 local warned_keys = {}
 local warned_key_count = 0
 local function warn_unknown_key(fn, key, node_id)
@@ -118,12 +117,10 @@ local function resolve_key(fn_name, id)
 end
 M.resolve_key = resolve_key
 
--- Helper to check if a table is an array of tables (multichannel)
 local function is_multichannel(t)
     return type(t) == "table" and #t > 0 and type(t[1]) == "table"
 end
 
--- Helper to pad a table to a specific length with zeros
 ---@param t number[]
 ---@param len integer  length to pad to, with zeros
 ---@return number[]
@@ -135,11 +132,10 @@ function M.pad_to(t, len)
     return padded
 end
 
--- Helper to interleave channels
 local function interleave(source)
     local num_ch = #source
     local len = 0
-    -- Find max length to be safe, or assume equal? Let's assume first defines length
+    -- the first channel defines the length
     if num_ch > 0 then len = #(source[1]) end
     
     local mixed = {}
@@ -162,7 +158,6 @@ function M.set_buffer(output, buf_id, data)
     -- /b_setn: bufNum, startFrame, count, val1...
     ---@type any[]
     local set_msg = {prefix("/b_setn"), buf_id, 0, #data}
-    -- Append data
     for _, val in ipairs(data) do
         table.insert(set_msg, val)
     end

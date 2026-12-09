@@ -1,15 +1,13 @@
--- File: seq-toxy-test.lua
---
--- Demonstrates docs/sc-sequencing-plan.md item 5: Sequence:toXY bridges a
--- Lua-side Sequence (built and reshaped with its own combinators) straight
--- into an SC phrase envelope via sc_lib.phrase -- no hand-written x/y arrays,
--- no converter glue.
---
--- One Sequence, two fields (henonFreq, amp) sampled off the SAME timeline,
--- so the amp envelope and the pitch envelope stay in sync by construction.
--- Each keypress regenerates the envelope fresh -- per-trigger variation lives
--- in Lua (item 4's decision), not inside toXY, which only ever samples one
--- static cycle.
+--[[ Demonstrates docs/sc-sequencing-plan.md item 5: Sequence:toXY bridges a
+Lua-side Sequence (built and reshaped with its own combinators) straight
+into an SC phrase envelope via sc_lib.phrase -- no hand-written x/y arrays,
+no converter glue.
+
+One Sequence, two fields (henonFreq, amp) sampled off the SAME timeline,
+so the amp envelope and the pitch envelope stay in sync by construction.
+Each keypress regenerates the envelope fresh -- per-trigger variation lives
+in Lua, not inside toXY, which only ever samples one
+static cycle. ]]
 
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
@@ -75,7 +73,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             -- forward and reversed, then re-sample fresh each time.
             local seq = baseSeq
 
-            -- noiseSynth is a mono source now: placement and the reverb send are
+            -- noiseSynth is a mono source: placement and the reverb send are
             -- chain stages. The driver's dur ends the phrase and, with it, the group;
             -- freeGroup on the source does the same for a released gate.
             local phrase_event = { stages = {
@@ -107,7 +105,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
 
             local seq = timePitchSeq
 
-            -- sine is raw mono: placement (pos 0, the old pan) and the
+            -- sine is raw mono: placement (pos 0) and the
             -- reverb send are chain stages.
             local phrase_event = { stages = {
                 d.phraseDriver("drv", { dur = 1 }, { to = "freqP" }),

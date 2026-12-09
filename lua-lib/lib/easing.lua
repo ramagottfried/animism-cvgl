@@ -1,7 +1,5 @@
 -- https://gizma.com/easing/
--- File: lib/easing.lua
 -- A collection of standard easing functions.
--- Based on https://gizma.com/easing/
 
 local pow = math.pow
 local sin = math.sin

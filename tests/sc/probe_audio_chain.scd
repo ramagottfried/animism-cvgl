@@ -132,7 +132,7 @@ fork {
     m.sync; Synth(\__probe_fill); 1.2.wait;
 
     // ---- every source def, raw, then through renderVbapMon (stereo, +-30 deg) ----
-    // A def offers only its raw signal now, so the pan sweep is the PAN BODY's:
+    // A def offers only its raw signal, so the pan sweep is the PAN BODY's:
     // pos is degrees, 30 = left speaker, -30 = right, 0 = centre.
     "".postln; "================ VOICES ================".postln;
     [

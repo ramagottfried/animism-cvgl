@@ -1,38 +1,36 @@
--- File: lib/examples/sequence_examples.lua
---
--- Reference examples for lib.Sequence and lib.Tracker. These are plain Lua
--- functions with no dependency on outputBundle/state/OSC -- they print instead
--- of sending control messages, so they can be read (or run) without the engine.
---
--- Run standalone from the repo root:
---   luajit lua-lib/lib/examples/sequence_examples.lua
---
--- Or require a single demo from a cue/REPL to poke at it interactively:
---   local demo = require("lib.examples.sequence_examples")
---   demo.compose_concat()
---
--- Layout:
---   1. Building     -- Sequence.steps, Sequence.times, metadata
---   2. Composing    -- shift/scale/slice/map/mapTimes/filter/concat/merge/...
---   3. Reading      -- seq:at(t): stepped, looping, interpolated, lagging readers
---   4. Phrase lang  -- character-driven generative patterns
---   5. Lookup       -- curves and Bezier
---   6. Tracker      -- note-on / sustain / note-off over a sequence
---
--- Two things to know before reading:
---
---   Keys beginning with "_" are library keys; everything else is your payload
---   and is never touched. `_dur` is how long the table it is written in lasts.
---   With Sequence.steps, durations are primary and times are derived by
---   accumulating them, so every segment carries a _dur and the result loops
---   and concatenates flush -- an 8-step 0.1s pattern ends at 0.8, not 0.7.
---   With Sequence.times, onsets are primary; a _dur is only needed where the
---   length matters (the last segment, which loops and concats use, and any
---   event a tracker should sustain). Both modes appear below.
---
---   A Sequence is data and seq:at(t) is a pure read: the same t always gives
---   the same answer. The only thing with memory is a Tracker (seq:tracker{}),
---   which reports events as they start, sustain and end.
+--[[ Reference examples for lib.Sequence and lib.Tracker. These are plain Lua
+functions with no dependency on outputBundle/state/OSC -- they print instead
+of sending control messages, so they can be read (or run) without the engine.
+
+Run standalone from the repo root:
+  luajit lua-lib/lib/examples/sequence_examples.lua
+
+Or require a single demo from a cue/REPL to poke at it interactively:
+  local demo = require("lib.examples.sequence_examples")
+  demo.compose_concat()
+
+Layout:
+  1. Building     -- Sequence.steps, Sequence.times, metadata
+  2. Composing    -- shift/scale/slice/map/mapTimes/filter/concat/merge/...
+  3. Reading      -- seq:at(t): stepped, looping, interpolated, lagging readers
+  4. Phrase lang  -- character-driven generative patterns
+  5. Lookup       -- curves and Bezier
+  6. Tracker      -- note-on / sustain / note-off over a sequence
+
+Two things to know before reading:
+
+  Keys beginning with "_" are library keys; everything else is your payload
+  and is never touched. `_dur` is how long the table it is written in lasts.
+  With Sequence.steps, durations are primary and times are derived by
+  accumulating them, so every segment carries a _dur and the result loops
+  and concatenates flush -- an 8-step 0.1s pattern ends at 0.8, not 0.7.
+  With Sequence.times, onsets are primary; a _dur is only needed where the
+  length matters (the last segment, which loops and concats use, and any
+  event a tracker should sustain). Both modes appear below.
+
+  A Sequence is data and seq:at(t) is a pure read: the same t always gives
+  the same answer. The only thing with memory is a Tracker (seq:tracker{}),
+  which reports events as they start, sustain and end. ]]
 
 -- Make "lib.*" and bare requires resolve the same way the engine's
 -- package_paths do (see servers/lua_core/config.json), so this file also
@@ -101,16 +99,16 @@ function M.build_from_steps()
     print("[steps] uneven dur   :", uneven:duration())
 end
 
--- Sequence.times is a table keyed by time. Each segment describes the state
--- the show should be in from that time until the next -- colors, toggles,
--- enable flags.
---
--- Where _dur is and isn't needed here: only the LAST segment needs one,
--- because nothing follows it to measure against -- that's what carries
--- duration() to 1.0 rather than stopping at 0.75, and so what makes this loop
--- and concatenate on the beat. Contrast Sequence.steps above, where every
--- entry's _dur is what advances the timeline, since there are no explicit
--- times at all.
+--[[ Sequence.times is a table keyed by time. Each segment describes the state
+the show should be in from that time until the next -- colors, toggles,
+enable flags.
+
+Where _dur is and isn't needed here: only the LAST segment needs one,
+because nothing follows it to measure against -- that's what carries
+duration() to 1.0 rather than stopping at 0.75, and so what makes this loop
+and concatenate on the beat. Contrast Sequence.steps above, where every
+entry's _dur is what advances the timeline, since there are no explicit
+times at all. ]]
 
 function M.build_from_times()
     local seq = Sequence.times{

@@ -1,5 +1,3 @@
--- File: servers/tests/lua/test_sequence.lua
---
 -- Standalone regression tests for lib.Sequence: construction, the pure read
 -- seq:at, combinators, resolve/payload, toXY. Not wired into the C++
 -- cvgl_tests binary -- run it directly from the repo root:

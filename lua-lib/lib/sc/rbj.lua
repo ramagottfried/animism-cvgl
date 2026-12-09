@@ -1,23 +1,23 @@
--- lib.sc.rbj: RBJ Audio-EQ-Cookbook biquad coefficients, for the raw-coefficient
--- SynthDefs `biquad` and `biquadCascade` (SuperCollider synths/biquad.scd).
---
---     local rbj = require("lib.sc.rbj")
---     d.biquad(rbj.lowpass(200, 0.707), { name = "lp", to = "mainPre" })
---
--- A port of the BiquadCoefs UGen's C++ (ugens/source/BiquadCoefs/
--- BiquadCoefs.cpp in the SuperCollider repo), which is the source of truth;
--- synths/biquadRBJ.scd runs that UGen in the def. Same type numbers, same
--- hz/q guards (hz clipped to [1, sr/2], q = |q|, 0 -> 1e-7). Coefficients are
--- a0-normalised and a1/a2 are NOT negated (ClippingBiquad's recurrence
--- y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2).
---
--- Not returned: BiquadCoefs' sixth output `amp` (sqrt of the dB gain for the
--- non-peak/shelf types, 1 otherwise), because the raw biquad bodies have no
--- level control to take it. The shelves take q as BiquadCoefs does
--- (beta = sqrt(A) / q), not the cookbook's shelf slope S; the synth-inspector's
--- tools/synth-inspector/public/rbj-cookbook.js computes the same.
---
--- Pure and stateless: nothing to reset when a cue reloads.
+--[[ lib.sc.rbj: RBJ Audio-EQ-Cookbook biquad coefficients, for the raw-coefficient
+SynthDefs `biquad` and `biquadCascade` (SuperCollider synths/biquad.scd).
+
+    local rbj = require("lib.sc.rbj")
+    d.biquad(rbj.lowpass(200, 0.707), { name = "lp", to = "mainPre" })
+
+A port of the BiquadCoefs UGen's C++ (ugens/source/BiquadCoefs/
+BiquadCoefs.cpp in the SuperCollider repo), which is the source of truth;
+synths/biquadRBJ.scd runs that UGen in the def. Same type numbers, same
+hz/q guards (hz clipped to [1, sr/2], q = |q|, 0 -> 1e-7). Coefficients are
+a0-normalised and a1/a2 are NOT negated (ClippingBiquad's recurrence
+y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2).
+
+Not returned: BiquadCoefs' sixth output `amp` (sqrt of the dB gain for the
+non-peak/shelf types, 1 otherwise), because the raw biquad bodies have no
+level control to take it. The shelves take q as BiquadCoefs does
+(beta = sqrt(A) / q), not the cookbook's shelf slope S; the synth-inspector's
+tools/synth-inspector/public/rbj-cookbook.js computes the same.
+
+Pure and stateless: nothing to reset when a cue reloads. ]]
 
 local rbj = {}
 

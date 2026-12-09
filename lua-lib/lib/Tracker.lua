@@ -1,69 +1,68 @@
--- File: lib/Tracker.lua
--- The one object with memory: follows a Sequence and reports each event as it
--- starts, sustains and ends. Made with seq:tracker{}; see
--- docs/sequence-redesign-plan.md for the agreed behaviour.
---
---   local tracker = seq:tracker{ catchUp = 0.5 }
---   -- in update(), with a time that keeps growing (loops need no modulo):
---   for _, e in ipairs(tracker:at(cueTime)) do
---       if e.state == 1 then e.stash.id = play(e.data, e.dur)
---       elseif e.state == -1 then stop(e.stash.id) end
---   end
---
--- Each event: state (1 new, 0 sustaining, -1 ended), t0, t1, dur (= t1 - t0),
--- phase (0..1 through the event; a point has phase 1), data (the event's own
--- table in the sequence), stash (a fresh {} at the start, the same table for
--- the event's whole life). One event object lives for one sounding: the same
--- object on every tick of it, a new object for the next loop cycle.
---
--- Options (seq:tracker{...}):
---   loop       true | number | false  loop length (default: the sequence's own)
---   catchUp    true | false | number  how late a missed event is still reported
---   span       function               custom span, (event, t0, segment) -> t0, t1
---   eventWrap  "cut" | "lv"         what a loop wrap does to sounding events.
---                "cut" (default): every sounding event gets -1 at the wrap and an
---                event running past the loop length is clipped to it.
---                "lv" (laissez vibrer): an event keeps its written span across the wrap and ends
---                partway into the next cycle by the ordinary rule; nothing is
---                clipped. If it starts again while the old one rings, they are
---                two separate event objects.
---   backward   "reset" | "error" | "reverse" | "onset"   a tick earlier than the last one.
---                "reset" (default): everything sounding ends (-1, in the same
---                list), then the tracker acts as reset(t).
---                "error": raises and changes no state. Equal ticks are not
---                backward. reset(t) itself is explicit, never subject to this.
---                "reverse": time may run either way (scrubbing). An event
---                sounds exactly while t0 <= position < t1, whichever way the
---                position got there: going backward it starts (1) when time
---                drops below t1 and ends (-1) when time drops below t0, its
---                phase falling toward 0. Events sounding at a turnaround stay
---                sounding (same object, same stash). A point is reported when
---                time crosses it, in either direction. catchUp is mirrored: an
---                event jumped over whole is reported if it is no further
---                behind than the limit, and ends on the next tick. In a loop,
---                moving backward past a cycle start enters the previous cycle
---                at its end, below time 0 as well. Every reported event has
---                `dir`: 1 if the last movement of time was forward, -1 if
---                backward. A jump is still reset(t): a big backward tick is
---                played as reverse, like a big forward tick is played forward.
---                "onset": time may run either way, and the onsets stay the
---                attacks. Going backward a note starts (1) when time crosses
---                its t0, as it does going forward, and lasts its duration of
---                travel: it sounds from t0 down to t0 - dur, its phase rising
---                0..1. (With "reverse" the end of a note becomes its start, so
---                the backward rhythm is the rhythm of the note ends; with
---                "onset" it is the rhythm of the onsets, and a note sounds
---                below its written start.) A note belongs to the direction it
---                started in: if time turns around it unwinds (phase falling)
---                and ends when time is back at its onset, where crossing the
---                onset the other way starts it afresh as a new object. Points,
---                catchUp, loops and `dir` are as for "reverse"; "cut" ends a
---                backward note at the cycle start, "lv" lets it ring into the
---                cycle below. After reset(t), notes already under way at t are
---                picked up by a forward or equal tick, not by a backward one.
---
--- Spans are computed once, at creation and in :rebuild(); a tick never reads
--- `_dur`. Time is sequence time: the tracker does no rate or offset conversion.
+--[[ The one object with memory: follows a Sequence and reports each event as it
+starts, sustains and ends. Made with seq:tracker{}; see
+docs/sequence-redesign-plan.md for the agreed behaviour.
+
+  local tracker = seq:tracker{ catchUp = 0.5 }
+  -- in update(), with a time that keeps growing (loops need no modulo):
+  for _, e in ipairs(tracker:at(cueTime)) do
+      if e.state == 1 then e.stash.id = play(e.data, e.dur)
+      elseif e.state == -1 then stop(e.stash.id) end
+  end
+
+Each event: state (1 new, 0 sustaining, -1 ended), t0, t1, dur (= t1 - t0),
+phase (0..1 through the event; a point has phase 1), data (the event's own
+table in the sequence), stash (a fresh {} at the start, the same table for
+the event's whole life). One event object lives for one sounding: the same
+object on every tick of it, a new object for the next loop cycle.
+
+Options (seq:tracker{...}):
+  loop       true | number | false  loop length (default: the sequence's own)
+  catchUp    true | false | number  how late a missed event is still reported
+  span       function               custom span, (event, t0, segment) -> t0, t1
+  eventWrap  "cut" | "lv"         what a loop wrap does to sounding events.
+               "cut" (default): every sounding event gets -1 at the wrap and an
+               event running past the loop length is clipped to it.
+               "lv" (laissez vibrer): an event keeps its written span across the wrap and ends
+               partway into the next cycle by the ordinary rule; nothing is
+               clipped. If it starts again while the old one rings, they are
+               two separate event objects.
+  backward   "reset" | "error" | "reverse" | "onset"   a tick earlier than the last one.
+               "reset" (default): everything sounding ends (-1, in the same
+               list), then the tracker acts as reset(t).
+               "error": raises and changes no state. Equal ticks are not
+               backward. reset(t) itself is explicit, never subject to this.
+               "reverse": time may run either way (scrubbing). An event
+               sounds exactly while t0 <= position < t1, whichever way the
+               position got there: going backward it starts (1) when time
+               drops below t1 and ends (-1) when time drops below t0, its
+               phase falling toward 0. Events sounding at a turnaround stay
+               sounding (same object, same stash). A point is reported when
+               time crosses it, in either direction. catchUp is mirrored: an
+               event jumped over whole is reported if it is no further
+               behind than the limit, and ends on the next tick. In a loop,
+               moving backward past a cycle start enters the previous cycle
+               at its end, below time 0 as well. Every reported event has
+               `dir`: 1 if the last movement of time was forward, -1 if
+               backward. A jump is still reset(t): a big backward tick is
+               played as reverse, like a big forward tick is played forward.
+               "onset": time may run either way, and the onsets stay the
+               attacks. Going backward a note starts (1) when time crosses
+               its t0, as it does going forward, and lasts its duration of
+               travel: it sounds from t0 down to t0 - dur, its phase rising
+               0..1. (With "reverse" the end of a note becomes its start, so
+               the backward rhythm is the rhythm of the note ends; with
+               "onset" it is the rhythm of the onsets, and a note sounds
+               below its written start.) A note belongs to the direction it
+               started in: if time turns around it unwinds (phase falling)
+               and ends when time is back at its onset, where crossing the
+               onset the other way starts it afresh as a new object. Points,
+               catchUp, loops and `dir` are as for "reverse"; "cut" ends a
+               backward note at the cycle start, "lv" lets it ring into the
+               cycle below. After reset(t), notes already under way at t are
+               picked up by a forward or equal tick, not by a backward one.
+
+Spans are computed once, at creation and in :rebuild(); a tick never reads
+`_dur`. Time is sequence time: the tracker does no rate or offset conversion. ]]
 
 local Tracker = {}
 Tracker.__index = Tracker

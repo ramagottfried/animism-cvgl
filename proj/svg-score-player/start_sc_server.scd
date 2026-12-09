@@ -7,9 +7,6 @@ Generic mechanics live in ServerFramework.scd; this file holds only the
 settings that make this project what it is (ports, bus/id defs, sample
 path, synth load order, persistent synths).
 
-See the SuperCollider repo z_backup/SeqSynths.scd for the original
-monolithic version this was split from (reference only, nothing loads it).
-
 Runs either in the IDE (evaluate the block below) or headless, via the
 SuperCollider repo's sclang-run.sh, which adds a REPL and a Ctrl-C that
 shuts down cleanly.
@@ -18,7 +15,6 @@ The ~bootServer.() at the end of this file is ACTIVE and runs on first load.
 `~bootServer.()` re-boots without reloading the file; `~reload.()` reloads this
 file from disk first (picks up a ~sends/~speakers/~synthDefs/etc. edit), then
 calls ~bootServer.() itself. Both are safe to call repeatedly.
-See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 ============================================================================
 */
 
@@ -32,9 +28,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 
 ~libPath = "/Users/rgottfri/Documents/SuperCollider/lib";
 
-// First, so every ~helper used below is defined above its use: ~chansOf,
-// ~hoaChans, ~irArgs ... (~help.() lists them). The framework reads the
-// settings below when it is CALLED, so loading it first changes nothing else.
+// First: defines the ~helpers used below (~chansOf, ~hoaChans, ~irArgs, ...).
 (~libPath +/+ "ServerFramework.scd").load;
 
 ~synthPath = "/Users/rgottfri/Documents/SuperCollider/synths";
@@ -50,15 +44,12 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 // IR files in ACN order -- 0=W 1=Y 2=Z 3=X, not the FuMa W,X,Y,Z they are named in
 ~irACN = [ \Wx06y12_48k, \Yx06y12_48k, \Zx06y12_48k, \Xx06y12_48k ];
 
-// Where the generated Lua files are written: this file's directory. Throws if
-// the script is evaluated as a selection rather than run as a whole.
 ~projDir = ~serverFramework.scriptDir;
 
 // Where designed decoder matrices live, and where ~writeVenue exports the room.
 ~venueDir = ~libPath +/+ "../venue";
 
-// The converter patch. The server opens exactly the channels this uses
-// (highest startCh + width); serverOptions: ( numOutputBusChannels: n ) for more.
+// The converter patch.
 ~hardware = (
     out: [ ( readsBus: \mainOut, startCh: 0 ) ],       // -> outs 0..7
     in:  [ ( to:   \liveIn,  startCh: 0 ) ]        // ins 0..1 ->
@@ -73,24 +64,10 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
     );
 
 // INTERNAL BUSES
-//
-// Every destination is a plain bus: a width and nothing else. What feeds one is
-// a ~nodes `to:`, or a send stage in a chain ({ def = "send2", to = "reverbSend" }).
-// The old `auxBus: true` tap -- every voice's dry signal into every flagged bus --
-// is gone, and a ~sends entry that still says it throws.
-//
-// \mainPre / \monPre are PRE-MASTER: everything that used to write straight to
-// \mainOut or \monOut writes to these instead, an outputStage node reads each
-// one and writes the real destination (`to:`), and only then does
-// ~hardware carry it out. That is what makes an output stage an INSERT rather
-// than a send -- reading and writing the same bus would be a loop -- and it is
-// why the two exist at all.
 ~sends = [
     ( name: \mainOut, bus: 64, chans: { ~chansOf.(\main) } ),   // -> 64..71
     ( name: \monOut,           chans: { ~chansOf.(\monitor) } ),// -> 72..73
     ( name: \ambi,             chans: { ~hoaChans.(3) } ),      // -> 74..89
-    // The B-format reverb is fed by hoaEncode renders, so what reaches it is
-    // ENCODED and keeps its direction
     ( name: \bRev,             chans: { ~hoaChans.(1) } ),      // -> 90..93
     ( name: \mainPre,          chans: { ~chansOf.(\main) } ),
     ( name: \monPre,           chans: { ~chansOf.(\monitor) } ),
@@ -110,26 +87,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 
 
 // SYNTHDEFS THAT DIFFER FROM A BODY'S DEFAULTS -- one entry per INSTANCE.
-// Every other body in synths/ is preloaded under its own name from its
-// ~synthDefaults (~preloadAllSynthDefs), so a cue can spawn it without an entry.
-//
-//   name     what the compiled SynthDef is called: what a cue spawns, what a
-//            ~nodes entry starts.
-//   body     which body in synths/ to compile, when it differs from `name`.
-//            \mainComp and \monComp are one file at two widths.
-//   inChans  how wide this instance reads. A number, or a function when the
-//            width comes from a helper that does not exist yet up here.
-//   (other)  the build keys the body lists in its ~synthDefaults: a pan body takes
-//            `speakers:` (panLinear, panRing, panVbap) or `order:` (hoaEncode).
-//            Anything else throws. (A pan body also takes the creation-time
-//            arg `\gainsMode`, 1 = output the gains themselves; not an entry key.)
 ~synthDefs = [
-    // granubuf does not place itself: it READS its per-grain gains on its input
-    // bus, so its inChans is also its output width (16, order 3). The gains
-    // come from \renderHoa3 spawned with `\gainsMode, 1` (it encodes a
-    // unit signal, so it reads nothing and is a source; `pos` is degrees). A cue
-    // chains pan -> granubuf, writes it with `to: \ambi` and taps harmonics 0..3
-    // for the B-format reverb.
     ( name: \granubuf,  inChans: { ~hoaChans.(3) } ),
 
     // a chain stage; inChans is the chain bus it reads, not a ~sends width
@@ -147,19 +105,11 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
     // ONE def, TWO ~nodes entries on two delay sends -- see \delay1 / \delay2
     ( name: \delay, inChans: 2 ),
 
-    // ONE BODY, TWO WIDTHS. Same file, same DSP, compiled 8 wide across the
-    // house rig and 2 wide across the monitor pair -- which is the whole reason
-    // inChans is config and not a literal in the def.
+    // ONE BODY, TWO WIDTHS
     ( name: \mainComp, body: \outputStage, inChans: { ~chansOf.(\main) } ),
     ( name: \monComp,  body: \outputStage, inChans: { ~chansOf.(\monitor) } ),
 
-    // SENDS (synths/send.scd, synths/sendDup.scd), one pair per destination
-    // width in ~sends: 2 (monitor, reverb, ...), 4 (bRev), 8 (main), 16 (ambi).
-    // A W-wide stage reaches a W-wide destination through send<W>; a MONO
-    // source reaches it through sendDup<W> (there,
-    // inChans is the OUTPUT width). There is no send1: no destination is 1 wide.
-    // A new destination width needs its pair added here -- a stage naming a
-    // missing one is a red error when it is spawned.
+    // SENDS (synths/send.scd, synths/sendDup.scd), one pair per destination width
     ( name: \send1, body: \send, inChans: 1 ),
     ( name: \send2, body: \send, inChans: 2 ),
     ( name: \send4, body: \send, inChans: 4 ),
@@ -170,55 +120,23 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
     ( name: \sendDup8, body: \sendDup, inChans: 8 ),
     ( name: \sendDup16, body: \sendDup, inChans: 16 ),
 
-    // AMBISONIC DECODERS (synths/hoaDecode.scd) -- an ordinary entry each, run by
-    // the ~nodes entry of the same name. `inChans` is the width of the B-format
-    // bus it reads (\ambi); speakers/method are the body's build keys.
+    // AMBISONIC DECODERS (synths/hoaDecode.scd), run by the ~nodes entry of the same name
     ( name: \mainDec, body: \hoaDecode, inChans: { ~hoaChans.(3) },
       speakers: \main, method: \modeMatch ),
     ( name: \monDec,  body: \hoaDecode, inChans: { ~hoaChans.(3) },
       speakers: \monitor, method: \projection )
 ];
 
-// Pan renders, built per geometry from the pan bodies in synths/ -- one
-// ~synthDefs entry each. Every body writes its raw signal to its own `out`; a pan
-// def reads it on a private bus and places it on a destination (one mono input, one `pos` in
-// degrees; a stereo source is two pan nodes, fed by `'0->'`/`'1->'` cables). Cues reach them as chain stages
-// with `to =` (`{ def = "renderHoa3", to = "ambi", args = { pos = 0 } }`); ~nodes below, named by their source's `to:`. Sends are named above, the
-// same way (send<W>, sendDup<W>).
-//
-// renderHoa1 -> send to \bRev is the per-voice wet send into the B-format reverb:
-// placed at order 1 on a PRIVATE chain bus, then sent with a level. The chain
-// bus pool is 16 wide so granubuf's order-3 out fits one slot.
+// Pan renders, one ~synthDefs entry per geometry (pan bodies in synths/).
 ~synthDefs = ~synthDefs ++ [
     ( name: \renderHoa3,    body: \hoaEncode, inChans: 1, order: 3 ),
     ( name: \renderHoa1,    body: \hoaEncode, inChans: 1, order: 1 ),
-    // \panVbap, not \panRing, for the monitor pair: ring assumes equidistant
-    // speakers around the full 360 and ignores azim, so on a +/-30 pair pos 0
-    // lands on channel 0. VBAP reads the real positions.
     ( name: \renderVbapMon,   body: \panVbap, inChans: 1, speakers: \monitor ),
     ( name: \renderVbapMain,  body: \panVbap, inChans: 1, speakers: \main ),
     ( name: \renderRingMain, body: \panRing, inChans: 1, speakers: \main )
 ];
 
 // persistent synths
-//
-//   readsBus  which ~sends destinations this node's inputs read, in order: first
-//           fills the def's `in`, second `in2`. The def says only how many. A
-//           node has this OR nodes writing to it with `to:`, not both.
-//   def     which ~synthDefs entry this node runs, when the node's own name differs.
-//           \delay1 / \delay2 are two instances of \delay on two sends.
-//   to      where `out` goes: a name or an ARRAY of names (fan-out), each a ~sends
-//           destination or another ~nodes entry. How a body is PLACED: the pan is
-//           its own node -- ( def: <a pan ~synthDefs entry>, to: <dest>,
-//           args: [ \pos, deg ] ) -- and its source says
-//           `to: \thePan`. The writer starts first (same group: node order; across
-//           groups the writer's group must come first in ~groups). Every `to:` is
-//           a patch cable: a node hears the SUM of the cables into it, and the
-//           framework adds a copy node (linkCopy<W>) where one bus can't serve.
-//           A pan is mono (fixedInChans): a stereo source says
-//           `to: [ '0->panL', '1->panR' ]`, one pan node per channel.
-//
-// A node whose body writes `out` with no `to:` is refused as silent.
 ~nodes = (
     pinkNoise: ( 
         group: \source,
@@ -240,14 +158,12 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         group: \fx,
         def: \renderRingMain,
         to: \mainPre,
-        // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
         args: [ \pos, -90 ]
     ),
     reverbPanR: (
         group: \fx,
         def: \renderRingMain,
         to: \mainPre,
-        // L and R: 90 was inaudible on stereo -- see synths/reverb.scd
         args: [ \pos, 90 ]
     ),
     lpMoog: (
@@ -306,16 +222,10 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         group: \fx,
         readsBus: [ \bRev ],
         to: \ambi,
-        // creation args: PartConv caches its IR bufnum, so /n_set is too late.
-        // ~irArgs also checks each IR's prepared fftsize against the def's fftSize:.
         args: { ~irArgs.(~irManager, \convBFormat, ~irACN) }
     ),
 
-    // TWO DELAYS FROM ONE DEF. `def:` is what makes these two instances of
-    // \delay rather than two files, and each reads its own send at its own
-    // level. A persistent node here simply runs until it is freed (a delay has
-    // no gate or envelope, see synths/delay.scd); a cue spawning \delay gets one
-    // that is freed with its chain's group.
+    // TWO DELAYS FROM ONE DEF
     delay1: (
         group: \fx,
         def: \delay,
@@ -353,10 +263,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         args: [ \pos, 30 ]
     ),
 
-    // THE OUTPUT STAGES, in \master: after \fx and \decode have written the
-    // pre-master buses, before \hwOut carries the result to the converter.
-    // Each reads its own pre-master bus and writes the destination ~hardware
-    // actually reads.
+    // THE OUTPUT STAGES, in \master
     mainComp: (
         group: \master,
         readsBus: [ \mainPre ],
@@ -368,8 +275,6 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         to: \monOut
     ),
 
-    // A decode lands on the PRE-MASTER bus like everything else, so the output
-    // stage compresses the decoded scene rather than sitting in front of it.
     mainDec: ( readsBus: [ \ambi ], to: \mainPre, group: \decode ),
     monDec:  ( readsBus: [ \ambi ], to: \monPre,  group: \decode )
 );
@@ -379,8 +284,7 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
 // BOOT
 // ==========================================================================
 
-// Boot-only settings. Every key, its default and what it does:
-// lib/FrameworkBootDefaults.scd -- an unknown key throws.
+// Boot-only settings.
 ~serverFramework.boot((
     udpPort: 9999,       // << must match the cvgl app's config.json
     sendToPort: 8888,    // the cvgl app's port
@@ -393,9 +297,6 @@ See ARCHITECTURE.md section 9 dev notes and CHANGELOG.md 2026-08-24.
         server.sync;
         ~samps.print;
 
-        // only used locally so not sent to lua. preparePartConv builds the
-        // frequency-domain buffers PartConv actually reads; ~nodes[\convBFormat]
-        // hands them over as creation args, in ~irACN order.
         ~irManager = SampleManager(~irPath, server).preparePartConv(2048);   // = the convBFormat entry's fftSize:
         server.sync;
         ~irManager.print;

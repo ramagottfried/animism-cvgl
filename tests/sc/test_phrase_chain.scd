@@ -409,10 +409,8 @@ s.waitForBoot({
             // With scale -1 every cycle starts at r = 0, i.e. phase exactly 1.0,
             // which a LOOPING lookup reads as 0 (1 == 0 on a loop), i.e. y(0) = 0
             // rather than y(1) = 0.5 -- loop semantics on a curve whose ends
-            // differ, not a reverse-motion defect. The old Phasor only dodged
-            // this past the first cycle because accumulated drift left r slightly
-            // above 0 at the wrap; ScrubPhasor's wrap is exact, so every cycle
-            // starts identically to the first. Gate on every sample that is not
+            // differ, not a reverse-motion defect. ScrubPhasor's wrap is exact, so
+            // every cycle starts identically to the first. Gate on every sample that is not
             // exactly 1.0, and assert there is one such sample per cycle.
             ~near.("5. backward: matches the curve after the phase-1.0 sample",
                 eBack[\rest], 0, 0.01);

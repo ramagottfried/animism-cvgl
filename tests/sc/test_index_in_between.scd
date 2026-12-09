@@ -77,8 +77,8 @@ s.waitForBoot({
         // Asserted as correct-per-spec, not as a defect: IndexInBetween sizes
         // its scan from BufFrames and has no way to know how much was written.
         // Sections 2-4 measure what an UNTERMINATED table therefore does --
-        // input lib/sc.lua no longer produces, since sc_lib.env terminates on
-        // expansion. They stay because they are why it has to.
+        // input lib/sc.lua does not produce, since sc_lib.env terminates on
+        // expansion. They are why it has to.
         ~eq.("out of range: index runs to the END OF THE BUFFER (127), not to "
              "the end of the 2 written values",
             ~at.(idx, 0.75), 127, 0.5);

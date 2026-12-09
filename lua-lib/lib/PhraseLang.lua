@@ -1,14 +1,13 @@
--- File: lib/PhraseLang.lua
--- Phrase strings: each character maps, through a langDef, to a function that
--- generates an event. A phrase is read by phase 0..1 or by wrapping index.
--- `default` in the langDef catches characters with no entry.
---
--- The typical use is a triggered sequence read by phase over a duration, like
--- an envelope:
---
---   local lang = { x = function(a) return { hit = true } end, default = function() return {} end }
---   local r = PhraseLang.at(elapsed / dur, "x..x", lang)   -- r.event, r.char, r.phase, r.idx
---   local r = PhraseLang.atIndex(step, "x..x", lang)       -- steps through, wrapping
+--[[ Phrase strings: each character maps, through a langDef, to a function that
+generates an event. A phrase is read by phase 0..1 or by wrapping index.
+`default` in the langDef catches characters with no entry.
+
+The typical use is a triggered sequence read by phase over a duration, like
+an envelope:
+
+  local lang = { x = function(a) return { hit = true } end, default = function() return {} end }
+  local r = PhraseLang.at(elapsed / dur, "x..x", lang)   -- r.event, r.char, r.phase, r.idx
+  local r = PhraseLang.atIndex(step, "x..x", lang)       -- steps through, wrapping ]]
 
 local PhraseLang = {}
 

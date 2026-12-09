@@ -162,9 +162,8 @@ s.waitForBoot({
                 r.flatten.every { |x| (x - 0.25).abs < 1e-4 });
         }.value;
 
-        // ~stages and buildStages are gone, so `stage: \send` has no handler to
-        // throw a replacement message. What is left to catch the old spelling is
-        // the entry check: a ~synthDefs entry carrying `stage:`/`to:` is not a
+        // `stage: \send` has no handler to throw a replacement message. What
+        // catches that spelling is the entry check: a ~synthDefs entry carrying `stage:`/`to:` is not a
         // framework key and not in send's params, so it is refused by name.
         threw = false;
         try {

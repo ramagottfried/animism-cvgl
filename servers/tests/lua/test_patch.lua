@@ -1,6 +1,4 @@
 ---@diagnostic disable: undefined-global, undefined-field
--- File: servers/tests/lua/test_patch.lua
---
 -- Standalone tests for lib.sc.patch (sc_lib.patch): expressions compile to the
 -- stage list sc_lib.chain takes, and that list passes the chain planner.
 --

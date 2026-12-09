@@ -1,4 +1,3 @@
--- File: lib/random.lua
 -- A collection of utility functions related to randomness.
 
 ---@class lib.random
@@ -19,8 +18,6 @@ function M.nrand(v)
 end
 
 --- Selects a random index from a list based on weights.
--- @param weights table A list of numbers representing weights.
--- @return number The 1-based index of the selected item.
 ---@param weights number[]  non-negative weights
 ---@return integer  1-based index of the selected item
 function M.weighted(weights)

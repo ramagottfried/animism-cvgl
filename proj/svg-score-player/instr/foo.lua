@@ -1,5 +1,3 @@
--- File: proj/svg-score-player/instr/foo.lua
---
 -- Noise-synth instrument for a curve-only stave: r.curves.env is the drawn
 -- filter shape, ranged into noiseSynth's lpFreq (MIDI) before spawning.
 local sc_lib = require("lib.sc")

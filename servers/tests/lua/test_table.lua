@@ -1,6 +1,4 @@
 ---@diagnostic disable: undefined-global, undefined-field
--- File: servers/tests/lua/test_table.lua
---
 -- Standalone tests for lib.table helpers.
 --
 --   luajit servers/tests/lua/test_table.lua

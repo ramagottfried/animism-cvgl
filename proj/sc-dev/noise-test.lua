@@ -24,10 +24,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
     elseif source == "key" and event:get("/key/state", 0) == 1 then
             local key = event:get("/key/name", "?")
             if key == "x" then
-                -- ok this is fine,
-                -- but toggling over to the gl window to press the button is annoying
-                -- better to use a midi controller for this or automate the call with a timer
-                -- for testing.
                 -- noiseSynth writes raw mono and nothing else: placement and the
                 -- reverb send are chain stages. The driver's dur ends the chain (and
                 -- its render stage).

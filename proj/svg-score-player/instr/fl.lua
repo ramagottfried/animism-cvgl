@@ -1,5 +1,3 @@
--- File: proj/svg-score-player/instr/fl.lua
---
 -- Flute-role instrument, sketched with sine (docs/score-to-sound.md §1.6 --
 -- a real flute body is SC-repo work). freq is the note's pitch function
 -- (flat, or the drawn gliss); amp is the drawn breath curve where one is drawn, the

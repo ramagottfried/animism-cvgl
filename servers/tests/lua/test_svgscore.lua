@@ -1,21 +1,19 @@
 -- The fake pool stands in for the global `sc` (typed as cvgl.SuperColliderManager so
 -- lib code keeps the real type) but carries test-only fields.
 ---@diagnostic disable: undefined-field, inject-field
--- File: servers/tests/lua/test_svgscore.lua
---
--- Standalone regression tests for lib.SvgScore's resolver: the expression
--- BPF (dynamics + hairpins, now per instrument through its own `dyn`), its
--- exact slicing, curve classification and slicing, `dynamics()`, and the
--- player's `r` resolution / on-hold-off dispatch through the instrument
--- (ORCH) entries, the persistence switch and `stop()`. Not wired into the
--- C++ cvgl_tests binary -- run it from the repo root:
---
---   luajit servers/tests/lua/test_svgscore.lua
---
--- The engine globals (`sc`, `printc`) and the MapOSC bundle are stubbed, as
--- in test_sc_lib.lua. The design is docs/score-to-sound.md.
---
--- Exits non-zero if any assertion fails.
+--[[ Standalone regression tests for lib.SvgScore's resolver: the expression
+BPF (dynamics + hairpins, per instrument through its own `dyn`), its
+exact slicing, curve classification and slicing, `dynamics()`, and the
+player's `r` resolution / on-hold-off dispatch through the instrument
+(ORCH) entries, the persistence switch and `stop()`. Not wired into the
+C++ cvgl_tests binary -- run it from the repo root:
+
+  luajit servers/tests/lua/test_svgscore.lua
+
+The engine globals (`sc`, `printc`) and the MapOSC bundle are stubbed, as
+in test_sc_lib.lua. The design is docs/score-to-sound.md.
+
+Exits non-zero if any assertion fails. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 

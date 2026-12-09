@@ -9,7 +9,6 @@ local cue = {}
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "test cue, triggered on object movement")
-    -- You can perform one-time setup here if needed.
     --outputBundle:add("/sclang/getBuffers", 1) -- dont' need this since it is stored in C++, and will be updated when scsynth boots, but sometimes it gets lost in the mix
     --outputBundle:print()
 end
@@ -20,7 +19,6 @@ local prevPh = 0
 
 
 --- update() is called every frame.
--- It now receives a 'draw_bundle' to populate directly.
 function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTime, source)
 
     if nil and source == "timer" then
@@ -64,13 +62,11 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             for _, idx in ipairs(noteOn) do
                 local id = analysis:id(idx)
                 -- granubuf reads its per-grain order-3 gains from the pan stage (pan.to = "src"), so it
-                -- writes straight to ambi (`to`). No send fits a 16-channel source, so
-                -- the old reverb send is dropped (see the sustain block).
+                -- writes straight to ambi (`to`). No send fits a 16-channel source.
                 local node_id = sc_lib.chain(outputBundle, { key = "granu_" .. id, stages = {
                     d.renderHoa3("pan", { pos = 0, gainsMode = 1 }, { to = "src" }),
                     d.granubuf("src", {
                         -- no driver: the plain controls never end, so the node lives until killed
-                        -- (loop = 1 was what kept the old in-def phrase from auto-killing it).
                         -- <name>Lag smooths the per-frame sets below.
                         trigRate = 1,
                         trigRateLag = 0.1, rateLag = 0.1, ampLag = 0.01,
@@ -97,7 +93,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                         trigRate = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 0.02, 0.000001),
                         amp = lib.scale_clip(analysis:elapsed_contour(idx), 0, 1, 1, 0.0) * lib.scale_clip(analysis:contour_area(idx), 0, 0.025, 0., 1.0),
                         rate = lib.scale(analysis:contour_area(idx), 0, 0.25, 10, 1.0),
-                        -- (old reverb send ramp dropped: no send stage fits granubuf's 16 channels)
                 })
                -- printc("green", "elapsed_contour " .. tostring(analysis:elapsed_contour(idx)))
             end

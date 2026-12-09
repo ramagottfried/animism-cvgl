@@ -41,8 +41,7 @@ local function read(path)
     return s
 end
 
---- Strips block and line comments. Commented-out code is not code, and leaving
---- it in produced findings for cue blocks that no longer exist.
+--- Strips block and line comments, so commented-out code produces no findings.
 local function strip_comments(src)
     src = src:gsub("%-%-%[%[.-%]%]", " ")
     src = src:gsub("%-%-[^\n]*", "")

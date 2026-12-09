@@ -1,61 +1,59 @@
--- File: lua-lib/lib/physics.lua
---
--- Virtual masses on springs to moving targets (stage 1 of docs/physics-plan.md).
--- The module is the core only: it never reads `analysis`. A cue decides which
--- contours (or MIDI notes, or the mouse) become masses and drives them with
--- follow/untie; every motion happens in world:tick, from the timer.
---
--- Units: the module is unit-agnostic. The cue convention is frame widths on
--- both axes, y up (x 0-1, y = height fraction / aspect), so speed is frame
--- widths per second and energy is mass * (frame widths/s)^2 * 0.5.
---
---   local physics = require("lib.physics")
---
---   world = physics.World:new{
---       tie    = { freq = 2, damp = 0.5 },  -- Hz, damping ratio (1 = critical, < 1 overshoots)
---       anchor = "lerp",                    -- "hold" | "lerp" | "extrapolate"
---       coast  = 0.5,                       -- s, velocity time constant of an untied mass
---       rest   = { speed = 0.01, time = 0.25 }, -- frame widths/s, s: that slow that long = at rest
---       maxDt  = 0.005,                     -- s, longest integration step; longer ticks substep
---       maxGap = 0.1,                       -- s, a longer gap between ticks counts as this long
---       onEvent = function(m, kind, ctx) end, -- kind: "add" | "untie" | "rest" | "remove"
---   }
---   local m = world:add({ x = 0.5, y = 0.5, vx = 0, vy = 0, mass = 1 }, output) -- "add"
---   world:follow(m, x, y, t, vx, vy)   -- tie m to a target stamped t, or move its target
---   world:untie(m, output)             -- "untie": stops following, coasts to rest
---   if source == "timer" then world:tick(cueTime, output) end
---   world:clear(output)                -- in close: "remove" for every mass
---   world.masses                       -- live masses, array in add order
---
--- Config lives on the world as plain fields and is read on every tick, so
--- `world.tie.freq = 3` or `world.anchor = "hold"` apply at once. A mass's own
--- `m.tie` ({ freq, damp }, either key) and `m.coast`, when the cue sets them,
--- win over the world's, key by key.
---
--- Events (onEvent(m, kind, ctx), ctx = the output bundle of the call that fired it):
---   "add"    the mass exists (speed, energy, stretch already set)
---   "untie"  it stopped following (tied false, stretch 0, velocity unchanged)
---   "rest"   untied and below rest.speed for rest.time; "remove" follows at once
---   "remove" the mass leaves world.masses right after the callback, whatever the cause
--- A handler may call add/follow/untie; tick and clear from a handler error. A
--- handler that errors does not break the world: the call finishes its own work,
--- then raises the first handler error.
---
--- Mass fields the module owns (public): id, x, y, vx, vy, mass, speed, energy,
--- stretch, tied, ax, ay (anchor, nil unless tied). A cue may add its own fields,
--- and set mass, tie, coast.
---
--- Private state, the module's own (a cue never names a leading `_`):
---   mass:  _world (nil once removed), _tx _ty (target), _tvx _tvy (its velocity),
---          _prevT (stamp of the latest follow), _gap (that stamp minus the one
---          before, 0 if <= 0), _sx _sy (glide start), _st (glide start time; nil
---          = begins at the first tick), _timer (s below rest.speed),
---          _fc _frun (tick counter at the last follow, follows since a tick)
---   world: _nextId, _last (clock of the latest tick, nil before the first),
---          _ticks (tick calls), _depth (handler nesting), _failed _err (first
---          handler error pending), _warned
---
--- Spec: docs/physics-plan.md. Test: luajit servers/tests/lua/test_physics.lua
+--[[ Virtual masses on springs to moving targets.
+The module is the core only: it never reads `analysis`. A cue decides which
+contours (or MIDI notes, or the mouse) become masses and drives them with
+follow/untie; every motion happens in world:tick, from the timer.
+
+Units: the module is unit-agnostic. The cue convention is frame widths on
+both axes, y up (x 0-1, y = height fraction / aspect), so speed is frame
+widths per second and energy is mass * (frame widths/s)^2 * 0.5.
+
+  local physics = require("lib.physics")
+
+  world = physics.World:new{
+      tie    = { freq = 2, damp = 0.5 },  -- Hz, damping ratio (1 = critical, < 1 overshoots)
+      anchor = "lerp",                    -- "hold" | "lerp" | "extrapolate"
+      coast  = 0.5,                       -- s, velocity time constant of an untied mass
+      rest   = { speed = 0.01, time = 0.25 }, -- frame widths/s, s: that slow that long = at rest
+      maxDt  = 0.005,                     -- s, longest integration step; longer ticks substep
+      maxGap = 0.1,                       -- s, a longer gap between ticks counts as this long
+      onEvent = function(m, kind, ctx) end, -- kind: "add" | "untie" | "rest" | "remove"
+  }
+  local m = world:add({ x = 0.5, y = 0.5, vx = 0, vy = 0, mass = 1 }, output) -- "add"
+  world:follow(m, x, y, t, vx, vy)   -- tie m to a target stamped t, or move its target
+  world:untie(m, output)             -- "untie": stops following, coasts to rest
+  if source == "timer" then world:tick(cueTime, output) end
+  world:clear(output)                -- in close: "remove" for every mass
+  world.masses                       -- live masses, array in add order
+
+Config lives on the world as plain fields and is read on every tick, so
+`world.tie.freq = 3` or `world.anchor = "hold"` apply at once. A mass's own
+`m.tie` ({ freq, damp }, either key) and `m.coast`, when the cue sets them,
+win over the world's, key by key.
+
+Events (onEvent(m, kind, ctx), ctx = the output bundle of the call that fired it):
+  "add"    the mass exists (speed, energy, stretch already set)
+  "untie"  it stopped following (tied false, stretch 0, velocity unchanged)
+  "rest"   untied and below rest.speed for rest.time; "remove" follows at once
+  "remove" the mass leaves world.masses right after the callback, whatever the cause
+A handler may call add/follow/untie; tick and clear from a handler error. A
+handler that errors does not break the world: the call finishes its own work,
+then raises the first handler error.
+
+Mass fields the module owns (public): id, x, y, vx, vy, mass, speed, energy,
+stretch, tied, ax, ay (anchor, nil unless tied). A cue may add its own fields,
+and set mass, tie, coast.
+
+Private state, the module's own (a cue never names a leading `_`):
+  mass:  _world (nil once removed), _tx _ty (target), _tvx _tvy (its velocity),
+         _prevT (stamp of the latest follow), _gap (that stamp minus the one
+         before, 0 if <= 0), _sx _sy (glide start), _st (glide start time; nil
+         = begins at the first tick), _timer (s below rest.speed),
+         _fc _frun (tick counter at the last follow, follows since a tick)
+  world: _nextId, _last (clock of the latest tick, nil before the first),
+         _ticks (tick calls), _depth (handler nesting), _failed _err (first
+         handler error pending), _warned
+
+Spec: docs/physics-plan.md. Test: luajit servers/tests/lua/test_physics.lua ]]
 
 local sqrt, exp, ceil, pi = math.sqrt, math.exp, math.ceil, math.pi
 local xpcall, traceback = xpcall, debug.traceback

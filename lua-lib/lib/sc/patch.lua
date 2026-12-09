@@ -1,49 +1,49 @@
--- lib.sc.patch: write a chain as expressions (PROTOTYPE, 2026-11-13).
---
---     local p = sc_lib.patch()
---     local t     = p.phraseDriver{ loop = 1, dur = 4 }
---     local car   = p.phrase(t, sc_lib.phrase(110))
---     local index = p.phrase(t, sc_lib.phrase{ y = { 1, 8 } })
---     local modHz = car * 2
---     local mod   = p.fbSine{ freq = modHz }
---     local out   = p.fbSine{ freq = car + mod * (modHz * index) }
---     sc_lib.chain(output, { key = "fm", stages = p:stages(out, "mainPre") })
---
--- The stage list form (lib.sc.defs, `d.<def>(name, args, { to = ... })`) says on
--- each stage where its output GOES. That reads well for audio flow and badly for
--- control maths, where the question is what a value is MADE OF. Here a stage's
--- output is a Lua value (a signal), and a connection is made by using it:
---
---   p.<def>([name], [signal, ...], [args])
---       name      optional, first. Give one to a stage you will sc_lib.set later;
---                 the others are named <def><n> (fbSine1, mul2, ...).
---       signals   the stage's inlets in order: `in`, then `in2`, `in3`, ...
---       args      the def's controls, as for d.<def>. A control whose value is a
---                 signal is MAPPED from it; the rest are sent as numbers.
---   a * b         two signals: a `mul` stage. A signal and a number: a
---                 `scaleOffset` stage (also for / number, + number, - number, -a).
---   a / b         two signals, or a number over a signal: a `div` stage.
---   a % b, a ^ b  a `mod` / `pow` stage, for signals and numbers on either side.
---   a + b         two signals: no stage. Whatever reads the sum gets a cable from
---                 each, and a destination hears the sum of its cables (chain.lua).
---   p:sum(list)   the same sum over a list of signals (a loop's or lib.mapFn's result).
---   sig:to("mainPre", "rev")   cables to a ~sends bus, or to a stage of the same
---                 chain written in the stage list form ("rev", "rev.in2", "flt.freq").
---   sig:out("done")            a named output (phraseDriver's `doneOut`).
---   sig:ch(0)                  channel 0 only (the "0->" prefix of a `to` entry).
---   p:stages([sig, target...]) the stage list, for sc_lib.chain; the optional
---                 arguments are a last `sig:to(target...)`.
---   p:print()     what the patch compiled to, one line per stage (also tostring(p)).
---
--- Nothing here plans or spawns: the result is the same stage tables lib.sc.defs
--- makes, with `to` filled in, in the order they were created. A signal exists
--- before whatever uses it, so that order is already writer-before-reader, and a
--- feedback loop cannot be written (as in the stage list). The list can be mixed
--- with d.<def> stages in one chain: `stages = { p:stages(out, "lowpass"), d.svf("lowpass", ...) }`.
---
--- Mistakes in a patch are errors raised at the line that made them, not
--- warnings: a refused expression would hand back nil, and the next line would
--- fail with a message about arithmetic on nil.
+--[[ lib.sc.patch: write a chain as expressions (PROTOTYPE).
+
+    local p = sc_lib.patch()
+    local t     = p.phraseDriver{ loop = 1, dur = 4 }
+    local car   = p.phrase(t, sc_lib.phrase(110))
+    local index = p.phrase(t, sc_lib.phrase{ y = { 1, 8 } })
+    local modHz = car * 2
+    local mod   = p.fbSine{ freq = modHz }
+    local out   = p.fbSine{ freq = car + mod * (modHz * index) }
+    sc_lib.chain(output, { key = "fm", stages = p:stages(out, "mainPre") })
+
+The stage list form (lib.sc.defs, `d.<def>(name, args, { to = ... })`) says on
+each stage where its output GOES. That reads well for audio flow and badly for
+control maths, where the question is what a value is MADE OF. Here a stage's
+output is a Lua value (a signal), and a connection is made by using it:
+
+  p.<def>([name], [signal, ...], [args])
+      name      optional, first. Give one to a stage you will sc_lib.set later;
+                the others are named <def><n> (fbSine1, mul2, ...).
+      signals   the stage's inlets in order: `in`, then `in2`, `in3`, ...
+      args      the def's controls, as for d.<def>. A control whose value is a
+                signal is MAPPED from it; the rest are sent as numbers.
+  a * b         two signals: a `mul` stage. A signal and a number: a
+                `scaleOffset` stage (also for / number, + number, - number, -a).
+  a / b         two signals, or a number over a signal: a `div` stage.
+  a % b, a ^ b  a `mod` / `pow` stage, for signals and numbers on either side.
+  a + b         two signals: no stage. Whatever reads the sum gets a cable from
+                each, and a destination hears the sum of its cables (chain.lua).
+  p:sum(list)   the same sum over a list of signals (a loop's or lib.mapFn's result).
+  sig:to("mainPre", "rev")   cables to a ~sends bus, or to a stage of the same
+                chain written in the stage list form ("rev", "rev.in2", "flt.freq").
+  sig:out("done")            a named output (phraseDriver's `doneOut`).
+  sig:ch(0)                  channel 0 only (the "0->" prefix of a `to` entry).
+  p:stages([sig, target...]) the stage list, for sc_lib.chain; the optional
+                arguments are a last `sig:to(target...)`.
+  p:print()     what the patch compiled to, one line per stage (also tostring(p)).
+
+Nothing here plans or spawns: the result is the same stage tables lib.sc.defs
+makes, with `to` filled in, in the order they were created. A signal exists
+before whatever uses it, so that order is already writer-before-reader, and a
+feedback loop cannot be written (as in the stage list). The list can be mixed
+with d.<def> stages in one chain: `stages = { p:stages(out, "lowpass"), d.svf("lowpass", ...) }`.
+
+Mistakes in a patch are errors raised at the line that made them, not
+warnings: a refused expression would hand back nil, and the next line would
+fail with a message about arithmetic on nil. ]]
 
 local defs = require("lib.sc.defs")
 local sc_phrase = require("lib.sc.phrase")

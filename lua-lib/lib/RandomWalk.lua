@@ -1,6 +1,3 @@
--- File: lib/RandomWalk.lua
--- A simple class for generating a 1D random walk value.
-
 local vector_utils = require("lib.vector")
 
 ---@class RandomWalkConfig

@@ -1,69 +1,68 @@
--- File: lib/Lookup.lua
--- A faithful, standalone port of the PhraseLookup UGen's evaluation core
--- (ugens/source/PhraseLookup/PhraseLookup.cpp's XYStep) plus the Bezier
--- segment/solve machinery it shares with BezierEnv/BezierXY
--- (ugens/source/Bezier/BezierCore.hpp). See
--- ugens/source/PhraseLookup/phase3-lua-lookup-plan.md for the full spec.
---
--- PORTING NOTES -- read these before changing anything below
---
---   * 1-BASED INDICES THROUGHOUT, diverging from the UGen's 0-based ones.
---     `stepIndex` in the result table is 1-based: segment `i` runs between
---     points `i` and `i+1` in `x`/`y` (or Bezier control block `i`), so
---     `y[r.stepIndex]` works directly. The UGen's `len==1` case reports stepIndex 0 (0-based "no
---     segment" sentinel); ported here it is stepIndex 1, since 1 is the
---     only valid 1-based point index. `len==0`/no-table/Bezier-with-no-
---     segments keep stepIndex 0 as the "nothing selected" sentinel in both
---     bases, matching `mode = "none"`.
---   * WRAP RANGE ASYMMETRY, and it is intentional, not a bug: XY loop mode
---     wraps `phase` into `[0, maxPhase)` where `maxPhase = x[len]` -- real
---     units, whatever `x` is measured in. Bezier loop mode wraps into
---     `[0, 1)` because its segment-edge table is normalized to sum to 1.
---     `delta` follows the same split: an XY `delta` is a real span in
---     `x`'s units, a Bezier `delta` is a duration *ratio*.
---   * LUA IS DOUBLE-PRECISION throughout; the UGen is float32. Ported
---     assertions need a tolerance (the spec's own verify script uses
---     1e-4 for the Bezier case) -- do not expect bit-exact agreement.
---   * TWO DELIBERATE DIVERGENCES FROM MAX'S `o.lookup~`: no Max-style
---     curve pre-warp is applied anywhere here, and `c` is indexed BY
---     SEGMENT (`c[i]` shapes the whole i'th span), matching SC's
---     `Env(levels, times, curves)` convention rather than `o.lookup~`'s
---     per-destination-point one.
---   * `x`/`y`/`c` are re-read LIVE on every `at()` call -- mutating
---     `lk.x` in place takes effect on the very next call, mirroring how
---     the UGen re-reads `buf->data` every sample. The Bezier segment-edge table is
---     the one exception: it is cached, and only rebuilt by `new`/`set`/
---     `reload` -- never by `at()` -- because it is a normalized prefix
---     sum, not a plain re-read. This asymmetry is the UGen's own and is
---     deliberate; don't "fix" it into symmetry.
---   * THE STEP QUEUE HAS TWO MODES over one crossing mechanism, and only
---     runs in stepped mode (`interp == 0`) -- an interpolating sweep is
---     already traversing the intervening values call by call, so nothing
---     went unheard. `queueMode = "stream"` is the UGen's own: a ring of
---     indices, ONE popped per `at()` call, so the live result lags by
---     however many are pending. `queueMode = "burst"` never lags -- `at()`
---     returns the live landing segment and `crossed` lists what was
---     skipped. Both are bit-for-bit the no-queue output until a step is
---     genuinely skipped.
---   * A `bezier` TABLE IS READ TWO WAYS, and `path_mode` says which --
---     the same split as the BezierEnv/BezierXY UGen pair. `"env"` (the
---     default) is BezierEnv: x is the domain, so each sample SOLVES the
---     segment for the t whose x matches the phase and returns y. `"xy"`
---     is BezierXY: the path's own parameter is the motion, so t IS the
---     local phase u and both x(t) and y(t) are evaluated directly --
---     no solve, no monotonicity requirement, and the segment's duration
---     column (arc length, as the exporter packs it) is the only thing
---     placing phase on the curve. The result then carries `x` beside
---     `y` and reports `mode = "bezierxy"`; every other mode leaves `x`
---     nil, so reading a coordinate off an envelope fails loudly instead
---     of returning something stale. The key is spelled
---     `path_mode`, not `mode`, because `mode` is already the result
---     table's representation word ("bezier"/"xy"/"none").
---   * DIRECTION FILTER VS. LOOPING, inherited from the UGen and documented
---     rather than fixed: a wrap is one large REVERSE crossing, so
---     `stepQueue = 1` ignores it (correct), while `stepQueue = 2` emits the
---     whole table backwards on every wrap. Use 2 for scrubbing, 1 for a
---     forward sequence that loops.
+--[[ A faithful, standalone port of the PhraseLookup UGen's evaluation core
+(ugens/source/PhraseLookup/PhraseLookup.cpp's XYStep) plus the Bezier
+segment/solve machinery it shares with BezierEnv/BezierXY
+(ugens/source/Bezier/BezierCore.hpp). See
+ugens/source/PhraseLookup/phase3-lua-lookup-plan.md for the full spec.
+
+PORTING NOTES -- read these before changing anything below
+
+  * 1-BASED INDICES THROUGHOUT, diverging from the UGen's 0-based ones.
+    `stepIndex` in the result table is 1-based: segment `i` runs between
+    points `i` and `i+1` in `x`/`y` (or Bezier control block `i`), so
+    `y[r.stepIndex]` works directly. The UGen's `len==1` case reports stepIndex 0 (0-based "no
+    segment" sentinel); ported here it is stepIndex 1, since 1 is the
+    only valid 1-based point index. `len==0`/no-table/Bezier-with-no-
+    segments keep stepIndex 0 as the "nothing selected" sentinel in both
+    bases, matching `mode = "none"`.
+  * WRAP RANGE ASYMMETRY, and it is intentional, not a bug: XY loop mode
+    wraps `phase` into `[0, maxPhase)` where `maxPhase = x[len]` -- real
+    units, whatever `x` is measured in. Bezier loop mode wraps into
+    `[0, 1)` because its segment-edge table is normalized to sum to 1.
+    `delta` follows the same split: an XY `delta` is a real span in
+    `x`'s units, a Bezier `delta` is a duration *ratio*.
+  * LUA IS DOUBLE-PRECISION throughout; the UGen is float32. Ported
+    assertions need a tolerance (the spec's own verify script uses
+    1e-4 for the Bezier case) -- do not expect bit-exact agreement.
+  * TWO DELIBERATE DIVERGENCES FROM MAX'S `o.lookup~`: no Max-style
+    curve pre-warp is applied anywhere here, and `c` is indexed BY
+    SEGMENT (`c[i]` shapes the whole i'th span), matching SC's
+    `Env(levels, times, curves)` convention rather than `o.lookup~`'s
+    per-destination-point one.
+  * `x`/`y`/`c` are re-read LIVE on every `at()` call -- mutating
+    `lk.x` in place takes effect on the very next call, mirroring how
+    the UGen re-reads `buf->data` every sample. The Bezier segment-edge table is
+    the one exception: it is cached, and only rebuilt by `new`/`set`/
+    `reload` -- never by `at()` -- because it is a normalized prefix
+    sum, not a plain re-read. This asymmetry is the UGen's own and is
+    deliberate; don't "fix" it into symmetry.
+  * THE STEP QUEUE HAS TWO MODES over one crossing mechanism, and only
+    runs in stepped mode (`interp == 0`) -- an interpolating sweep is
+    already traversing the intervening values call by call, so nothing
+    went unheard. `queueMode = "stream"` is the UGen's own: a ring of
+    indices, ONE popped per `at()` call, so the live result lags by
+    however many are pending. `queueMode = "burst"` never lags -- `at()`
+    returns the live landing segment and `crossed` lists what was
+    skipped. Both are bit-for-bit the no-queue output until a step is
+    genuinely skipped.
+  * A `bezier` TABLE IS READ TWO WAYS, and `path_mode` says which --
+    the same split as the BezierEnv/BezierXY UGen pair. `"env"` (the
+    default) is BezierEnv: x is the domain, so each sample SOLVES the
+    segment for the t whose x matches the phase and returns y. `"xy"`
+    is BezierXY: the path's own parameter is the motion, so t IS the
+    local phase u and both x(t) and y(t) are evaluated directly --
+    no solve, no monotonicity requirement, and the segment's duration
+    column (arc length, as the exporter packs it) is the only thing
+    placing phase on the curve. The result then carries `x` beside
+    `y` and reports `mode = "bezierxy"`; every other mode leaves `x`
+    nil, so reading a coordinate off an envelope fails loudly instead
+    of returning something stale. The key is spelled
+    `path_mode`, not `mode`, because `mode` is already the result
+    table's representation word ("bezier"/"xy"/"none").
+  * DIRECTION FILTER VS. LOOPING, inherited from the UGen and documented
+    rather than fixed: a wrap is one large REVERSE crossing, so
+    `stepQueue = 1` ignores it (correct), while `stepQueue = 2` emits the
+    whole table backwards on every wrap. Use 2 for scrubbing, 1 for a
+    forward sequence that loops. ]]
 
 --- Options for Lookup:new / Lookup:set. Every key is optional; see `Lookup:set`.
 ---@class LookupOpts
@@ -359,7 +358,7 @@ end
 --- Public crossing step, for callers that own their own segment search and
 --- want only the admission rule: walk your own event index, then ask a bare
 --- burst-mode `Lookup` which indices were stepped over, rather than restating
---- the direction filter. (No caller since the old Sequencer was removed.)
+--- the direction filter.
 ---
 --- Returns the reused `crossed` array (empty on a one-segment advance).
 ---@param i number the segment index just selected, 1-based
@@ -430,21 +429,18 @@ end
 
 --- Port of BezierSolveY (BezierCore.hpp): solve target-x -> t within the
 --- active segment, then evaluate y at the solved t. A BRACKETED Newton
---- (Numerical Recipes' rtsafe) since 2026-09-13, moving together with the
---- C++: a Newton step that would leave the bracket, or that is not shrinking
+--- (Numerical Recipes' rtsafe), moving together with the C++: a Newton step
+--- that would leave the bracket, or that is not shrinking
 --- it at least as fast as bisection would, is replaced by a bisection step.
 --- f(0) = x0 - target and f(1) = x3 - target always have opposite signs, so
 --- a root is guaranteed inside [0, 1] and every step either converges
---- quadratically or halves the interval. The four unbracketed iterations
---- this replaces returned a segment's END anchor wherever a handle was
---- pulled straight up (x'(0) = 0), and stalled for 18-40 samples across a
---- fold in x -- see svg-parse-to-data's PLAN.md, row 3 (closed by this).
+--- quadratically or halves the interval.
 ---
 --- On a segment whose x doubles back there can be several roots; the
 --- bracket keeps whichever one the sign test leaves on its side, which is
 --- deterministic and never stalls but is no promise of continuity across
 --- the fold. Seeded from the previous call's t when still in the same
---- segment (else from u), as before. Lua is double where the UGen is
+--- segment (else from u). Lua is double where the UGen is
 --- float32, so the two agree to \~1e-6, not bit-exactly.
 local SOLVE_MAX_ITER = 24
 local SOLVE_TOL_T = 1e-6
@@ -615,14 +611,7 @@ function Lookup:_xyStep(phaseVal)
         -- stitches the trace (-jv shows `[TRACE 1 stitch math.fmod]`) and
         -- calls out to C every sample. Lua 5.1 DEFINES `a % b` as
         -- `a - floor(a/b)*b`, so this is that port, bit-identical, and the
-        -- operator is slightly cheaper than spelling the floor out --
-        -- 0.69 vs 0.99 ns on the bare op, ~17.5 vs ~19.2 ns on a whole
-        -- loop-mode `at()`, against ~27-31 ns for the fmod original.
-        -- Measured on LuaJIT 2.1, three harness variants. Beware smaller
-        -- in-situ numbers here: `at()` sits near a trace-formation cliff
-        -- and some source layouts fall into a ~1.8 ns regime that any
-        -- perturbation (a -jv flag, one extra warmup call, raising
-        -- -Omaxtrace) loses again. It is not a property of the operator.
+        -- operator is slightly cheaper than spelling the floor out.
         -- The floored forms both drift from a true fmod once `phase` gets
         -- large (~1e-11 at phase 1e6), which no caller feeding phase in
         -- x's own units gets near.
@@ -718,8 +707,7 @@ end
 --- everything, including `interp`), then XY, else a zeroed fallback.
 ---
 --- Returns a table REUSED between calls --
---- `y` (the value -- named `val` until 2026-09-13, so a trajectory reads as
---- the `x`/`y` pair it is), `relPhase` (local phase within the active
+--- `y` (the value), `relPhase` (local phase within the active
 --- segment, clamped 0..1),
 --- `stepIndex` (**1-based**, see the module header), `delta` (active segment
 --- width -- real units for XY, a duration ratio for Bezier), `mode`

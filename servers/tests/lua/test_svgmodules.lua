@@ -1,15 +1,13 @@
--- File: servers/tests/lua/test_svgmodules.lua
---
--- Standalone regression tests for lib.SvgModules: get (+ error messages),
--- bpm fallbacks, loopable (copy, barline-length), sequence/join durations,
--- pitchSlots, onsets, cycle and describe, over an inline fixture shaped like
--- an svg-parse-to-data export. Run it from the repo root:
---
---   luajit servers/tests/lua/test_svgmodules.lua
---
--- No engine globals are needed (the module only requires lib.Sequence).
---
--- Exits non-zero if any assertion fails.
+--[[ Standalone regression tests for lib.SvgModules: get (+ error messages),
+bpm fallbacks, loopable (copy, barline-length), sequence/join durations,
+pitchSlots, onsets, cycle and describe, over an inline fixture shaped like
+an svg-parse-to-data export. Run it from the repo root:
+
+  luajit servers/tests/lua/test_svgmodules.lua
+
+No engine globals are needed (the module only requires lib.Sequence).
+
+Exits non-zero if any assertion fails. ]]
 
 package.path = "./lua-lib/?.lua;./lua-lib/lib/?.lua;" .. package.path
 

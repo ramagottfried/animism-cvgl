@@ -11,11 +11,7 @@ local running_avg = 0
 
 --- init() is called once when the cue is first loaded.
 function cue.init(outputBundle, stateBundle, pieceTime)
-    -- With persistent ID, we don't strictly need to declare it as a local variable 
-    -- if we fetch it every frame, but fetching once in update/init is more efficient.
     
-    -- BUT, if we hot-reload, init is called again. 
-    -- The beauty of sc:persistent is that we can just get it.
     
     prevTime = pieceTime
     print("Minimal Test Cue Initialized 2.")
@@ -30,8 +26,6 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/gl/minrect/enable"] = 1  -- Explicitly re-enable
     })
     
-    -- In a real scenario, we might want to ensure the synth is running on init?
-    -- For now, let's just use the ID in update.
 end
 
 --- update() is called every frame.
@@ -129,7 +123,6 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         outputBundle:add("/gl/contour/color", 0, 1, 1, 0.1)
 
 
-        -- All dynamic, per-contour drawing loops have been removed for this test.
     end
 end
 

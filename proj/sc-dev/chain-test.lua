@@ -1,13 +1,13 @@
--- Runtime synth chains, both shapes.
---
---   c   a SERIES chain: noiseSynth -> distSaturate -> lpMoog -> distSaturate -> lpMoog
---   v   a FAN-OUT:      noiseSynth -> two distSaturate -> lpMoog branches in parallel
---   b   kill whatever is playing, without waiting for it to end itself
---
--- What a chain buys over three separate spawns is that it is ONE thing: one
--- group holds every stage, private buses carry the signal between them, and
--- freeing the group frees the lot. Nothing here polls or schedules -- the chain
--- ends when a phraseDriver with the default doneAction (free the group) runs out its dur.
+--[[ Runtime synth chains, both shapes.
+
+  c   a SERIES chain: noiseSynth -> distSaturate -> lpMoog -> distSaturate -> lpMoog
+  v   a FAN-OUT:      noiseSynth -> two distSaturate -> lpMoog branches in parallel
+  b   kill whatever is playing, without waiting for it to end itself
+
+What a chain buys over three separate spawns is that it is ONE thing: one
+group holds every stage, private buses carry the signal between them, and
+freeing the group frees the lot. Nothing here polls or schedules -- the chain
+ends when a phraseDriver with the default doneAction (free the group) runs out its dur. ]]
 
 local lib = require("lib.utils")
 package.loaded["lib.sc"] = nil -- Force reload for dev
@@ -79,7 +79,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
                 d.phrase("d2AmpP", sc_lib.phrase{ x = {0.0, 0.8, 1.0}, y = {1.0, 0.8, 0.0} }, { to = "d2.amp" }),
                 d.distSaturate("d2", { drive = 3.0 }, { to = "d2Lp" }),
                 d.lpMoog("d2Lp", {}, { to = { "0->rendL", "1->rendR", "wet" } }),
-                -- The old pan curve (-40 -> 40) is a phrase stage mapped onto the
+                -- The pan curve (-40 -> 40) is a phrase stage mapped onto the
                 -- two renders' pos (rendL/rendR; the chain is stereo, one pan per channel).
                 -- Only d2 is heard; d1 is a middle stage and gets no render.
                 d.renderHoa3("rendL", {}, { to = "ambi" }),
