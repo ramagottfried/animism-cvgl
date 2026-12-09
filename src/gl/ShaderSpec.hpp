@@ -12,7 +12,9 @@
 /** One shader program: its name, source files, attribute block and uniforms. */
 class ShaderSpec {
 public:
-    // Nested base class for shader-specific uniform data.
+    // Nested base class for shader-specific uniform data. Parameter setters write the fields on
+    // any thread and the GL thread reads them, with no lock, on purpose: a float, int or bool
+    // does not tear, and a vec can mix old and new components for one frame.
     struct Attributes {
         virtual ~Attributes() = default;
         // A drawable's default color. A shader with no color leaves this as a no-op.

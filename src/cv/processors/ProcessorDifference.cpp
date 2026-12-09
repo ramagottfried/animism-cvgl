@@ -24,11 +24,9 @@ void ProcessorDifference::setKernel(std::atomic<int>& target_size_atomic, cv::Ma
     if (new_size < 0) new_size = 0;
     if (new_size > 20) new_size = 20;
 
-    if (target_size_atomic.load() == new_size) return;
-
-    target_size_atomic = new_size;
-    
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (target_size_atomic.load() == new_size) return;
+    target_size_atomic = new_size;
     target_mat = getStructuringElement(MORPH_RECT, 
         Size(2 * new_size + 1, 2 * new_size + 1), Point(new_size, new_size));
 }

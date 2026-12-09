@@ -180,11 +180,13 @@ protected:
   std::atomic<float> m_minsize{0.00};
   std::atomic<float> m_maxsize{0.59};
   std::atomic<bool> m_parents_only{0};
-  double m_track_radius = 0.2;
+  std::atomic<double> m_track_radius{0.2};
 
   // Mode Selection
   int m_color_mode = 2; 
-  std::atomic<int> m_use_preprocess{0}; // index into m_processors, -1 = "none" (passthrough)
+  // Index into m_processors, -1 = "none" (passthrough). Stored under m_select_lock with
+  // m_active_processor, so two selections at once leave both naming the same processor.
+  std::atomic<int> m_use_preprocess{0};
 
   std::atomic<bool> m_shutting_down{false};
 

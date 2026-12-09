@@ -22,16 +22,19 @@ public:
         return {
             // Model Path
             param::String(
-                "/cv/model/path", "Path to ONNX model file.", [this]() { return m_model_path; },
+                "/cv/model/path", "Path to ONNX model file.",
+                [this]()
+                {
+                    std::lock_guard<std::mutex> lock(m_path_mutex);
+                    return m_model_path;
+                },
                 [this](const std::string &s)
                 {
                     // Replaying the loaded path (a cue init, the settings dump) must not
-                    // reload the model. m_net_mutex guards m_model_path in loadModel.
-                    {
-                        std::lock_guard<std::mutex> lock(m_net_mutex);
-                        if (s == m_model_path && !m_reload_model)
-                            return;
-                    }
+                    // reload the model.
+                    std::lock_guard<std::mutex> lock(m_path_mutex);
+                    if (s == m_model_path && !m_reload_model)
+                        return;
                     m_model_path_pending = s;
                     m_reload_model = true;
                 }),
@@ -107,9 +110,11 @@ private:
     // Thread safety for model loading vs processing
     std::mutex m_net_mutex;
     
-    // Pending changes
+    // Pending changes. m_path_mutex guards these and m_model_path: the setter and getter run on
+    // any thread, the load on the cv thread. Lock order: m_net_mutex -> m_path_mutex.
+    std::mutex m_path_mutex;
     std::string m_model_path_pending;
-    std::atomic<bool> m_reload_model{false};
+    bool m_reload_model = false;
     std::atomic<bool> m_model_loaded{false};
     
     // Parameters

@@ -187,8 +187,8 @@ private:
 
   std::atomic<int> m_use_camera_id{0};
 
-  bool m_draw_frame = true;
-  bool m_draw_black = false;
+  std::atomic<bool> m_draw_frame{true};
+  std::atomic<bool> m_draw_black{false};
   glm::ivec2 m_screen_size{1280, 720}; // the screen's pixels, decided at boot
   bool m_contour_analysis = true;
   // GL thread only: the contours shown came from a deselected processor (or none were made yet),

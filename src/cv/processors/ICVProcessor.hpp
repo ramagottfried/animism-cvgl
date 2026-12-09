@@ -3,6 +3,7 @@
 #include "params/IControllable.hpp"
 #include "cv/AnalysisData.hpp"
 #include <opencv2/core.hpp>
+#include <atomic>
 #include <string>
 #include <functional>
 #include <chrono>
@@ -164,6 +165,6 @@ protected:
     std::mutex m_track_lock;
     
     // Tracking parameters
-    double m_track_radius = 0.2;
+    std::atomic<double> m_track_radius{0.2};
     const size_t m_maxIDs = 2048;
 };

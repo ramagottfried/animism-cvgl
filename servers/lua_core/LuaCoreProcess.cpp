@@ -482,11 +482,16 @@ LuaCoreProcess::~LuaCoreProcess()
       cam->setProcessFrameCallback(nullptr);
     }
   }
-  m_camera_providers.clear();
 
-  // In-flight analysis tasks finish here, and may call processMapping: m_show_runner is
-  // destroyed only after this body.
+  // In-flight analysis tasks finish here, and may call processMapping, which needs m_show_runner.
   m_cv.shutdownWorkers();
+
+  // Joins the cue's timer, MIDI and file-watch threads while everything a parameter handler
+  // reaches still exists: a tick's output goes through setMainParams, and m_scene and m_recorder,
+  // declared after m_show_runner, would otherwise be destroyed first.
+  m_show_runner.reset();
+
+  m_camera_providers.clear();
 }
 
 // --- Thread Callbacks & Processing ---

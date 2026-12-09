@@ -34,7 +34,10 @@ void ProcessorTextureSynthesis::loadModel(const std::string& path) {
         m_net.setPreferableBackend(DNN_BACKEND_OPENCV);
         m_net.setPreferableTarget(DNN_TARGET_CPU); // Or OPENCL if available/stable
         
-        m_model_path = path;
+        {
+            std::lock_guard<std::mutex> path_lock(m_path_mutex);
+            m_model_path = path;
+        }
         m_model_loaded = true;
         std::cout << "\033[1;32m[TextureSynthesis] Loaded model: " << path << "\033[0m" << std::endl;
         
@@ -56,11 +59,17 @@ void ProcessorTextureSynthesis::loadModel(const std::string& path) {
 }
 
 void ProcessorTextureSynthesis::process(const UMat& input, UMat& output) {
-    // Handle Model Reload
-    if (m_reload_model) {
-        loadModel(m_model_path_pending);
-        m_reload_model = false;
+    // Handle Model Reload. Taken and cleared in one step, so a path set during the load is
+    // loaded next frame rather than lost.
+    std::string pending;
+    bool reload = false;
+    {
+        std::lock_guard<std::mutex> path_lock(m_path_mutex);
+        std::swap(reload, m_reload_model);
+        pending = m_model_path_pending;
     }
+    if (reload)
+        loadModel(pending);
     
     std::unique_lock<std::mutex> lock(m_net_mutex, std::try_to_lock);
     if (!lock.owns_lock()) {

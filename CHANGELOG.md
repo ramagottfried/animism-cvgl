@@ -6,6 +6,26 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-09 (c) — Parameter setters on several threads
+
+- **Fixed:** quitting could crash when a cue with a timer sent a `/gl/...` or `/anim/record`
+  parameter during shutdown. `~LuaCoreProcess` destroyed the `Scene` and the `Recorder` before the
+  `CueRunner`, whose timer, MIDI and file-watch threads were still ticking; it now destroys the
+  `CueRunner` first, once the analysis workers have finished.
+- **Fixed:** races between parameter setters, which run on the OSC, camera, cue-tick and GUI
+  threads at once:
+  - `/cv/model/path` read and wrote its path strings with no lock, which could corrupt memory while
+    a model loaded; a path set during a load is no longer lost.
+  - an `/order` set while the scene was sorting is no longer lost until the next `/order`.
+  - two `/cv/use/preprocess` at once could leave the processor the GUI and the settings log name
+    differing from the one running.
+  - two `/cv/erosion` or `/cv/dilation` at once could leave the size and the kernel disagreeing,
+    and sending the size again did not repair it.
+  - `/video/enable`, `/anim/black` and `/cv/track_radius` are atomic. Shader attributes,
+    user-operation values, `/gl/defect/*` and a drawable's `/enable` and `/order` stay plain on
+    purpose (`ShaderSpec::Attributes`).
+- Detail: `ARCHITECTURE.md` §4a. Still open: Future improvements 24, ticks sending out of order.
+
 ## 2026-12-09 (b) — Shutdown shared by `lua_core` and `lua_cli`; no voice spawned after the free
 
 - **Fixed:** quitting could leave a voice playing that nothing frees. `stop()` freed the voice group
@@ -5702,6 +5722,16 @@ Roughly in priority order within each group. Items resolved by the
    switches processors mid-cue. `docs/lua-core-health-check.md`.
 23. **Should `cvgl_tests` fail when a fixture cue throws?** The fixture cue threw on every frame
    tick for as long as its stale `get_num_contours` call existed, and the suite still passed.
+
+### Open after the 2026-12-09 parameter-thread work
+
+24. **Cue output from two ticks can arrive out of order.** Every tick sends after releasing
+   `m_luaLock` (`CueRunner::sendOutput`; the frame path in `LuaCoreProcess::processMapping`), so a
+   tick on one thread can send after a later tick on another. A parameter can end on the older
+   value, and on the SC side a later `/n_free` can reach scsynth before an earlier `/s_new`,
+   leaving a synth running that nothing frees. The window is the few microseconds between the
+   lock's release and the send. A possible fix: take a send-order lock before releasing
+   `m_luaLock` and hold it through the send, so sends keep tick order while the next tick runs Lua.
 
 ### Resolved
 

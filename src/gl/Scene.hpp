@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <opencv2/opencv.hpp>
 #include <opencv2/video/tracking.hpp>
@@ -181,7 +182,9 @@ private:
   std::unordered_map<std::string, Drawable> m_drawables;
   std::vector<const Drawable *> m_draw_order_cache;
   std::vector<const Drawable *> m_pass_list; // scratch: one pass's drawables
-  bool m_draw_order_dirty = true;
+  // Set by the /order setter on any thread; cleared by render() before it sorts, so an order set
+  // during the sort is sorted next frame.
+  std::atomic<bool> m_draw_order_dirty{true};
 
 
   ContourGeometryExtractor m_geometry_extractor;
@@ -338,7 +341,7 @@ private:
   bool m_mix_made = false; // written this frame
   std::unique_ptr<ShaderSpec::Attributes> m_mix_attrs;
   // A user operation's non-image input: float in v.x, color in v, point2D in v.xy, bool and long
-  // in i.
+  // in i. Plain, like ShaderSpec::Attributes: set on any thread, read on the GL thread.
   struct UserValue
   {
     glm::vec4 v{0.0f};
@@ -476,7 +479,8 @@ private:
   // unknown); the count is not checked.
   static int cameraIndex(const std::string &name);
 
-  // Defect parameters
+  // Defect parameters. Plain, like ShaderSpec::Attributes: set on any thread, read on the GL
+  // thread.
   DefectStyle m_defect;
 
   // Pending Lua geometry state

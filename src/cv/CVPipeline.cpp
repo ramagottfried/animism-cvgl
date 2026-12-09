@@ -93,8 +93,8 @@ std::vector<Parameter> CVPipeline::getStrategyParams()
 // change.
 void CVPipeline::selectProcessor(int index, ICVProcessor* proc)
 {
-  m_use_preprocess = index;
   std::lock_guard<std::mutex> lock(m_select_lock);
+  m_use_preprocess = index;
   if (m_active_processor.exchange(proc) != proc)
   {
     m_n_processor_changes.fetch_add(1);

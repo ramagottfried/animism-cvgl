@@ -237,7 +237,7 @@ void Scene::uploadAllStatic()
 void Scene::render(float dt)
 {
   applyShaderChanges();
-  if (m_draw_order_dirty)
+  if (m_draw_order_dirty.exchange(false))
   {
     sortDrawables();
   }
@@ -2110,20 +2110,23 @@ void Scene::updateWithQuad(const std::string &name, const cv::Rect2f &normalized
 
 void Scene::sortDrawables()
 {
-  m_draw_order_cache.clear();
+  // Each order is read once: the /order setter may change one on another thread mid-sort, and a
+  // comparison must not see two values for it.
+  std::vector<std::pair<int, const Drawable *>> keyed;
+  keyed.reserve(m_drawables.size());
   for (const auto &[name, d] : m_drawables)
-  {
-    m_draw_order_cache.push_back(&d);
-  }
+    keyed.emplace_back(d.draw_order, &d);
   // The map is unordered, so ties break on the name to keep the order deterministic.
-  std::stable_sort(m_draw_order_cache.begin(), m_draw_order_cache.end(),
-                   [](const Drawable *a, const Drawable *b)
+  std::stable_sort(keyed.begin(), keyed.end(),
+                   [](const auto &a, const auto &b)
                    {
-                     if (a->draw_order != b->draw_order)
-                       return a->draw_order < b->draw_order;
-                     return a->name < b->name;
+                     if (a.first != b.first)
+                       return a.first < b.first;
+                     return a.second->name < b.second->name;
                    });
-  m_draw_order_dirty = false;
+  m_draw_order_cache.clear();
+  for (const auto &k : keyed)
+    m_draw_order_cache.push_back(k.second);
 }
 
 std::vector<Parameter> Scene::getParameters()

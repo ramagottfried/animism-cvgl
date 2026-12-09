@@ -20,10 +20,10 @@ struct Drawable {
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Texture> texture;
     std::unique_ptr<ShaderSpec::Attributes> attributes;
-    bool enabled = false;
+    bool enabled = false; // set on any thread by /enable; plain, like ShaderSpec::Attributes
     GLenum draw_mode = GL_TRIANGLES;
     bool is_static = false; // not rebuilt from analysis: kept until its owner replaces it
-    int draw_order = 0;
+    int draw_order = 0; // set on any thread by /order; Scene::sortDrawables reads it once
     bool camera_space = false; // drawn through the analysed camera's placement; else screen space
     std::string shader_name;
     std::string osc_prefix; // OSC address prefix for this drawable's parameters, without slashes at the ends
