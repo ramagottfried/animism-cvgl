@@ -1,7 +1,7 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
-G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Not started: C2, C3, W. Replaces stage 2 (flow smear) of
+G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Agreed, not specified: G5. Not started: C2, C3, W. Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
@@ -351,6 +351,9 @@ Each step is usable on its own.
   shaders loaded from folders at boot, each an operation in `/chain` with its parameters from its
   ISF header; the built-in shaders read from those folders too, nothing embedded. Discussed: see
   G4 (in discussion). Specified 2026-11-27: see the G4 spec. Built 2026-11-27 (G4 as built).
+- **G5** (name provisional; added 2026-12-10, G4 item 8). Persistent buffers for user operations: a
+  file reads its own last frame, so a trail or echo is a shader file beside the loop. Agreed in
+  chat: see G5 (in discussion). After the `Scene` split (`docs/scene-split-plan.md`).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -4149,6 +4152,61 @@ did, or departs from it:
   stage), and whoever knows the files prints it indented under the line naming them (the scene's
   four compile sites; `loadShaderFiles` for the legacy apps); the uniform print is deleted. Test 13b
   checks the log follows the file's line with neither the source nor the uniform lines.
+
+## G5 (in discussion, 2026-12-10)
+
+Name provisional. Persistent buffers for user operations: G4 item 8, deferred there as "its own
+discussion, after G4". The case that raised it: motion trails drawn apart from the loop's datamosh,
+a second accumulating stage with its own decay, without moving the shape into the one `feedback`.
+
+Considered and set aside for this: several built-in `feedback` loops fixed at boot (one struct per
+loop and `/gl/<name>/...` parameters; needs a way to name the loops, which the plan gives only to W),
+and W itself (instances made at runtime, so a parameter registry that grows; still wanted, later).
+Persistent buffers fit what exists: operations are loaded at boot, take their parameters from the
+header, and the registry stays fixed.
+
+Every image an operation can name is an input, so one trails file serves any graphical object: a
+drawable reaches it by drawing into a target listed in `/chain` (`/<prefix>/to` takes a list, so it
+can also draw where it did), and `camera`, a CV tex, another operation or `feedback` can be read
+directly. Everything drawn into one target shares one loop and one decay. Separate trails per object
+are one loop each, and one file is one operation (several instances of a file are W), so until W a
+copy of the file under another name is a second loop.
+
+Order: the `Scene` split (`docs/scene-split-plan.md`) lands first, so this lands in the
+user-operation code's own file.
+
+### Open questions (recommendation first)
+
+Agreed in chat 2026-12-10: items 1-5 as recommended.
+
+1. **How a file asks for state.** One header key, `"PERSISTENT": true`, and one pass: the
+   operation's output becomes a pair swapped each frame, and the prelude gives the shader a name for
+   last frame's output, read like any image (`IMG_THIS_PIXEL(<name>)`). The name is chosen in the
+   spec. Since G4's ISF-shaped files are not ISF files (Decided against (G4), ISF compatibility),
+   ISF's `PASSES`/`TARGET` spelling is not needed.
+2. **Precision.** The pair is RGBA32F, after G3 item 8 ("only the accumulating loop pair needs
+   32F"); other operations' outputs stay RGBA16F. About 66 MB for the pair at 1920x1080.
+3. **Lifecycle**, the loop's: the pair is made empty when the operation is listed in `/chain` and
+   freed when it is not, so listing it again clears it; it runs every frame while listed, read or
+   not (G3 item 6's rule for a stage with state). The screen's size is set once, at init, so there is
+   no resize case.
+4. **Saving the file while it runs.** A save that leaves `PERSISTENT` as it was keeps the pair, so
+   the shader can be edited while the trails go on. Adding or removing `PERSISTENT` is a header
+   change: "restart to apply", as for changed inputs (G4 item 9).
+5. **Clearing on demand.** The engine gives each operation with state a `/gl/<op>/clear` that zeroes
+   its pair (the shader never sees it), and the built-in loop gets `/gl/feedback/clear`. A file with
+   an input named `clear` is refused.
+
+### Decided against (G5)
+
+- ISF `PASSES` with `TARGET`/`PERSISTENT` per pass: pays off only with ISF import, which is not a
+  requirement, and can be added then. (item 1)
+- An image input naming the operation itself to mean last frame: refused today as not made yet, and
+  easy to wire wrong; a fixed prelude name cannot be. (item 1)
+- RGBA16F for the pair: the accumulating case G3 item 8 gave 32F. (item 2)
+- Clearing the pair on every save. (item 4)
+- An `event` input type (trimmed in G4) so the shader decides what clearing means; and clearing only
+  by rewriting `/chain`, which works but is clumsy from a cue. (item 5)
 
 ## To explore later
 
