@@ -11,11 +11,6 @@
 
 /** Concrete ShaderSpecs: one per shader program. */
 
-struct common_uniform
-{
-  inline static constexpr const char *TransformMatrix = "transform_matrix";
-};
-
 // --- Definition for the "solid" shader ---
 class SolidShaderSpec : public ShaderSpec
 {

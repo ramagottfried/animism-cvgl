@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gl/Scene.hpp"
+#include "gl/scene/Scene.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>

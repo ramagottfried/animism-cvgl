@@ -2,7 +2,7 @@
 
 Status: **in progress** (agreed 2026-12-10). Step (i) landed: `Scene.cpp` split into the files
 below, functions moved byte for byte; the four file helpers several of them share went to
-`gl/SceneHelpers.hpp`. `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
+`gl/SceneHelpers.hpp` (now `gl/scene/`). `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
 `UserOperations.cpp` hold their areas' `Scene::` functions until steps (iii)-(vi) make them classes.
 Lands before G5 (`docs/compositing-framework-plan.md`,
 persistent buffers), so that G5 is built in the user-operation code's own file.
@@ -49,7 +49,7 @@ reads the sources, targets, loop, `mix`, masks and operations. 8 is one function
   across `Scene.cpp` (`init`, `render`, drawables and geometry), `SceneChain.cpp` (5),
   `ScenePasses.cpp` (6) and `SceneParameters.cpp` (what is left of 8). The types 5 and 6 share
   (`Names`, `EntryKind`, `ChainEntry`, `Plan`, `Lookup`, `TexRef`) move out of the class into
-  `gl/ScenePlan.hpp`.
+  `gl/scene/ScenePlan.hpp`, as `scene_plan::Names` and so on (agreed 2026-12-10).
 - **What a component needs from `Scene` is passed in, not reached for.** `Scene` resolves an
   operation's images (it owns the plan) and hands `UserOperations` the `TexRef`s to draw with; it
   works out whether flow is in use and tells `FlowField`; it gives `UserOperations` the reserved
@@ -70,7 +70,8 @@ Agreed in chat 2026-12-10: items 1-5 as recommended.
    today's order. Checked by comparing the addresses `getParameters()` returns, in order, before and
    after (a one-off comparison, not a committed fixture). Alternative: keep one `builtInParameters`.
 3. **Names.** `ShaderLibrary`, `UserOperations`, `FlowField`, `Sources`; `SceneChain.cpp`,
-   `ScenePasses.cpp`, `SceneParameters.cpp`; `ScenePlan.hpp`.
+   `ScenePasses.cpp`, `SceneParameters.cpp`; `ScenePlan.hpp`. All in `src/gl/scene/` (agreed 2026-12-10, with
+   `src/gl/window/` for the windows and recording; the GL toolkit stays at `src/gl/`).
 4. **Steps**, one commit each, each building with `./tests/run_cvgl_tests.sh` green: (i) split
    `Scene.cpp` into the files, a pure move; (ii) the shared types to `ScenePlan.hpp`; then one class
    at a time, (iii) `FlowField`, (iv) `Sources`, (v) `ShaderLibrary`, (vi) `UserOperations`. A worker

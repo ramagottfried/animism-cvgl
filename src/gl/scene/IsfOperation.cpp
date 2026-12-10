@@ -1,4 +1,4 @@
-#include "gl/IsfOperation.hpp"
+#include "gl/scene/IsfOperation.hpp"
 
 #include <nlohmann/json.hpp>
 

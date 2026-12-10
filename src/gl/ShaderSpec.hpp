@@ -1,13 +1,33 @@
 #pragma once
 
 #include "gl/Shader.hpp"
-#include "gl/GLWindow.hpp"
+#include "gl/Transform2D.hpp"
 #include "gl/FillMesh.hpp"
+#include <glad/glad.h>
 #include <glm/glm.hpp>
+#include <optional>
+#include <vector>
 #include <string>
 #include <memory>
 
 #include "params/IControllable.hpp"
+
+// What the shader specs need to know about the screen they draw into.
+struct RenderContext
+{
+  float screenAspect = 1;  // the screen's width / height
+  int screenHeight = 0;    // the screen's height in pixels
+  float pictureAspect = 1; // the camera picture's aspect as placed in the screen
+  // The analysed source's camera 0-1 -> screen 0-1 map, nullopt when unplaced, and the area it is
+  // drawn in: the screen pixels, GL's bottom-left origin. What a camera-space drawable is drawn with.
+  std::optional<Transform2D> cameraToScreen;
+  glm::ivec4 cameraScissor{0};
+};
+
+struct common_uniform
+{
+  inline static constexpr const char *TransformMatrix = "transform_matrix";
+};
 
 /** One shader program: its name, source files, attribute block and uniforms. */
 class ShaderSpec {

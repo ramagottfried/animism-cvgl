@@ -1,7 +1,7 @@
 // Scene: the built-in parameters.
-#include "gl/Scene.hpp"
-#include "gl/SceneHelpers.hpp"
-#include "gl/StandardShaderSpecs.hpp"
+#include "gl/scene/Scene.hpp"
+#include "gl/scene/SceneHelpers.hpp"
+#include "gl/scene/StandardShaderSpecs.hpp"
 #include "params/ParameterHelpers.hpp"
 #include <iostream>
 

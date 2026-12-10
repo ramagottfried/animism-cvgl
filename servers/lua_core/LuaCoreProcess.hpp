@@ -19,13 +19,13 @@
 #include "utils/SwapBuffer.hpp"
 #include "cv/AnalysisData.hpp"
 #include "cv/CVPipeline.hpp"
-#include "gl/GLWindow.hpp"
+#include "gl/window/GLWindow.hpp"
 #include "ui/GUI.hpp"
-#include "gl/Recorder.hpp"
+#include "gl/window/Recorder.hpp"
 #include "gl/Renderer.hpp"
-#include "gl/Scene.hpp"
+#include "gl/scene/Scene.hpp"
 #include "io/UDPServer.hpp"
-#include "gl/Views.hpp"
+#include "gl/window/Views.hpp"
 
 class CameraBase;
 

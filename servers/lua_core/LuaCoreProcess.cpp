@@ -11,7 +11,7 @@
 #include "params/ParameterHelpers.hpp"
 #include "gl/Transform2D.hpp"
 #include "lua/ffi/Utility_FFI.hpp"
-#include "gl/Scene.hpp"
+#include "gl/scene/Scene.hpp"
 
 #include "camera/CameraFactory.hpp"
 

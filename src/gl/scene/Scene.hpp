@@ -2,11 +2,11 @@
 
 #include "gl/Drawable.hpp"
 #include "params/IControllable.hpp"
-#include "gl/IsfOperation.hpp"
+#include "gl/scene/IsfOperation.hpp"
 #include "gl/Transform2D.hpp"
 #include "gl/ShaderSpec.hpp"
 #include "cv/AnalysisData.hpp"
-#include "gl/ContourGeometryExtractor.hpp"
+#include "gl/scene/ContourGeometryExtractor.hpp"
 #include "gl/Framebuffer.hpp"
 #include "gl/Renderer.hpp"
 #include "gl/Screen.hpp"

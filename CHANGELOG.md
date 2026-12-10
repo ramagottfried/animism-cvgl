@@ -6,6 +6,19 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-10 (a) — `src/gl/` sorted into the GL toolkit, `gl/scene/` and `gl/window/`
+
+No behaviour change; include paths change. `src/gl/` keeps the GL toolkit (shaders, textures,
+framebuffers, `Screen`, meshes, `Drawable`, `ShaderSpec`, `Renderer`). `Scene` and what only it
+uses (`StandardShaderSpecs.hpp`, `IsfOperation`, `ContourGeometryExtractor`) are in `gl/scene/`,
+with `Scene.cpp` split by area into `Scene.cpp`, `SceneChain.cpp`, `ScenePasses.cpp`,
+`SceneParameters.cpp`, `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
+`UserOperations.cpp` (`docs/scene-split-plan.md`, step (i); the last four become classes in later
+steps). `GLWindow`, `Views`, `Recorder` and `Recording` are in `gl/window/`. `RenderContext` and
+`common_uniform` moved into `ShaderSpec.hpp`, so the toolkit includes neither folder.
+`gl/DrawCommand.hpp`, unused since Lua drawing became the `/gl/lua_shape/points` and
+`/gl/lua_bezier/points` parameters, is deleted.
+
 ## 2026-12-09 (h) — The headless SC test harness moved to the SuperCollider repo
 
 `tests/sc/`'s harness (`run.sh`, `parse.sh`, `lib/harness.scd`, `lib/panprobe.scd`, fixtures) and

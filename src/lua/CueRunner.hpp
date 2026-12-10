@@ -1,6 +1,5 @@
 #pragma once
 
-#include "gl/DrawCommand.hpp"
 #include "io/KeyboardParser.hpp"
 #include "lua/LuaWrapper.hpp"
 #include "io/MapOSC.hpp"

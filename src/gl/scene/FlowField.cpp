@@ -1,5 +1,5 @@
-#include "gl/Scene.hpp"
-#include "gl/StandardShaderSpecs.hpp"
+#include "gl/scene/Scene.hpp"
+#include "gl/scene/StandardShaderSpecs.hpp"
 #include <algorithm>
 
 GLuint Scene::flowFieldTexture() const

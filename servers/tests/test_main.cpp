@@ -21,12 +21,12 @@ using json = nlohmann::json;
 
 #include "app/ConfigLoader.hpp"
 #include "lua/CueRunner.hpp"
-#include "gl/IsfOperation.hpp"
+#include "gl/scene/IsfOperation.hpp"
 #include "io/MapOSC.hpp"
 #include "utils/NewestGate.hpp"
 #include "io/OscRouting.hpp"
 #include "ui/PlotStore.hpp"
-#include "gl/Recording.hpp"
+#include "gl/window/Recording.hpp"
 #include "gl/Transform2D.hpp"
 #include "lua/OscAutocomplete.hpp"
 #include "lua/SettingsDump.hpp"
@@ -36,11 +36,11 @@ using json = nlohmann::json;
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/AnalysisData.hpp"
 #include "cv/CVPipeline.hpp"
-#include "gl/GLWindow.hpp"
+#include "gl/window/GLWindow.hpp"
 #include "utils/HelperFunctions.hpp"
-#include "gl/Recorder.hpp"
-#include "gl/Scene.hpp"
-#include "gl/Views.hpp"
+#include "gl/window/Recorder.hpp"
+#include "gl/scene/Scene.hpp"
+#include "gl/window/Views.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---

@@ -1,5 +1,5 @@
-#include "gl/ContourGeometryExtractor.hpp"
-#include "gl/Scene.hpp"
+#include "gl/scene/ContourGeometryExtractor.hpp"
+#include "gl/scene/Scene.hpp"
 #include "gl/FillMesh.hpp"
 #include <glm/glm.hpp>
 

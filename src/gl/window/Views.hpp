@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "utils/AppConfig.hpp"
-#include "gl/GLWindow.hpp"
+#include "gl/window/GLWindow.hpp"
 
 // The output windows ("views"), each showing a region of the one offscreen screen texture, and the
 // loop's pacing. View 0 is the GLWindow's own window and context:

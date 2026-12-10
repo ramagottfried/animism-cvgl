@@ -18,22 +18,12 @@
 
 #include "gl/Transform2D.hpp"
 #include "gl/Framebuffer.hpp"
+#include "gl/ShaderSpec.hpp"
 
 #define GLM_ENABLE_EXPERIMENTAL 1
 #include <glm/gtx/transform.hpp> // after <glm/glm.hpp>
 
 
-// What the shader specs need to know about the screen they draw into.
-struct RenderContext
-{
-  float screenAspect = 1;  // the screen's width / height
-  int screenHeight = 0;    // the screen's height in pixels
-  float pictureAspect = 1; // the camera picture's aspect as placed in the screen
-  // The analysed source's camera 0-1 -> screen 0-1 map, nullopt when unplaced, and the area it is
-  // drawn in: the screen pixels, GL's bottom-left origin. What a camera-space drawable is drawn with.
-  std::optional<Transform2D> cameraToScreen;
-  glm::ivec4 cameraScissor{0};
-};
 
 // A window size larger than the primary monitor's work area shrinks to fit it, keeping the aspect.
 // Unchanged when it fits or there is no monitor.

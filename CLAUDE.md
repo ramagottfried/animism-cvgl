@@ -486,7 +486,9 @@ what matters most when making changes:
   bridge, SuperCollider management, MIDI/OSC/keyboard input, camera drivers, and the app setup
   `lua_core` and `lua_cli` share (`src/app/`: config loading, `CueAppSetup`, `AppStatus`). Each
   header sits beside its `.cpp` (header-only ones in the same area's folder; `src/params/` holds the
-  parameter system), and `src/` is the include root: `#include "gl/Scene.hpp"`, folder always named.
+  parameter system), and `src/` is the include root: `#include "gl/scene/Scene.hpp"`, folder always named. `src/gl/`
+  itself holds the GL toolkit (shaders, textures, framebuffers, meshes, `Renderer`); `gl/scene/`
+  holds `Scene` and its parts, `gl/window/` the windows, views and recording.
   Vendored single headers are in `extern/include/` (`<nlohmann/json.hpp>`).
 - **`servers/`** holds only what one program alone uses: its `main`, its process class, and
   `lua_core`'s default `config.json`. Anything two programs use (the tests count) goes in `src/`.
@@ -509,7 +511,7 @@ what matters most when making changes:
   for renderable world state.
 - `Renderer` — stateless: iterates drawables and delegates all shader-specific uniform setup
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
-- `ShaderSpec` hierarchy (`src/gl/StandardShaderSpecs.hpp`) — one "expert" class per shader
+- `ShaderSpec` hierarchy (`src/gl/scene/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
   `bindParameters()`. Adding a new built-in shader = its files in `shader-lib/engine/` + a new
   `ShaderSpec` subclass naming them (`vertexFile()`/`fragmentFile()`) + registering it in

@@ -1,8 +1,8 @@
 // Scene: the passes — targets, the loop, mix, masks, tex resolution.
-#include "gl/Scene.hpp"
-#include "gl/SceneHelpers.hpp"
+#include "gl/scene/Scene.hpp"
+#include "gl/scene/SceneHelpers.hpp"
 #include "gl/Transform2D.hpp"
-#include "gl/StandardShaderSpecs.hpp"
+#include "gl/scene/StandardShaderSpecs.hpp"
 #include <algorithm>
 
 using scene_helpers::oscAddr;

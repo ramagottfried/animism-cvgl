@@ -10,6 +10,10 @@ Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the
 `m_publish_wanted` -> `m_publish_in_use`, `m_camera_wanted` -> `m_camera_in_use`). The text below
 keeps the old names.
 
+Moved 2026-12-10: `src/gl/Scene.*`, `StandardShaderSpecs.hpp` and `IsfOperation.*` are in
+`src/gl/scene/` (with `Scene.cpp` split by area, `docs/scene-split-plan.md`); `GLWindow`, `Views`
+and `Recorder` are in `src/gl/window/`. Paths below are as written.
+
 ## Goal
 
 A framework for many pieces, not one effect:

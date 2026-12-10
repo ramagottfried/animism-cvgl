@@ -1,7 +1,7 @@
-#include "gl/Scene.hpp"
-#include "gl/SceneHelpers.hpp"
+#include "gl/scene/Scene.hpp"
+#include "gl/scene/SceneHelpers.hpp"
 #include "gl/FillMesh.hpp"
-#include "gl/StandardShaderSpecs.hpp"
+#include "gl/scene/StandardShaderSpecs.hpp"
 #include <algorithm>
 #include <iostream>
 
