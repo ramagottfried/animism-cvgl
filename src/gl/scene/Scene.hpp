@@ -14,6 +14,7 @@
 #include "gl/scene/FlowField.hpp"
 #include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/ScenePlan.hpp"
+#include "gl/scene/Sources.hpp"
 #include "params/IControllable.hpp"
 #include <atomic>
 #include <efsw/efsw.hpp>
@@ -84,11 +85,14 @@ public:
   // The camera that the analysis frame, the CV textures, the flow field and the geometry come
   // from, and the analysis frame's size. A size with a zero component is unknown: the source is
   // unplaced. GL thread.
-  void setAnalysisCamera(int camera_id, glm::ivec2 size);
+  void setAnalysisCamera(int camera_id, glm::ivec2 size)
+  {
+    m_sources.setAnalysisCamera(camera_id, size);
+  }
   // The analysed source's camera 0-1 -> screen 0-1 map as of the last render; nullopt when unplaced.
   const std::optional<Transform2D> &analysisToScreen() const
   {
-    return m_analysis_to_screen;
+    return m_sources.analysisToScreen();
   }
 
   // The screen itself, for the recorder to read back. Only after init.
@@ -129,7 +133,10 @@ public:
   void setCvTexNames(std::vector<std::string> names);
   // The latest set (GL thread): uploads each tex once, however many layers name it, and marks every
   // known name the set lacks as absent.
-  void setCvTextures(const CvTexMap &textures);
+  void setCvTextures(const CvTexMap &textures)
+  {
+    m_sources.setCvTextures(textures);
+  }
   // The known tex names (no "cv_") that a drawable or stage that runs names (see Plan).
   std::set<std::string> cvTexturesInUse() const;
 
@@ -137,12 +144,18 @@ public:
   // The number of configured cameras: makes the camera_<n> slots and names, and the /video/<n>/fit
   // and /video/<n>/area parameters. Call after init() and before getParameters(), beside
   // setCvTexNames.
-  void setCameraCount(int n);
+  void setCameraCount(int n)
+  {
+    m_sources.setCameraCount(n);
+  }
   // GL thread: the analysed frame (the `camera` tex, which `frame` shows) and camera id's newest
   // frame (camera_<id>). BGR or single-channel 8-bit; an empty Mat, or another channel count,
   // leaves the tex with no data.
   void setAnalysisFrame(const cv::Mat &frame);
-  void setCameraFrame(int id, const cv::Mat &frame);
+  void setCameraFrame(int id, const cv::Mat &frame)
+  {
+    m_sources.setCameraFrame(id, frame);
+  }
   // The camera ids that a drawable or stage that runs names as camera_<n>.
   std::set<int> camerasInUse() const;
 
@@ -344,52 +357,8 @@ private:
   std::vector<std::string> targetChoices() const;
   glm::ivec2 m_screen_size{0, 0}; // the screen's size, fixed at init
   std::unique_ptr<Screen> m_screen;
-  // Each source's placement: set by /video/<id>/fit and /video/<id>/area (any thread, under
-  // m_placement_lock) and read by render.
-  struct Placement
-  {
-    Fit fit = Fit::Fit;
-    glm::vec4 area{0.0f, 0.0f, 1.0f, 1.0f}; // x, y, w, h in screen 0-1, top-left origin
-  };
-  mutable std::mutex m_placement_lock;
-  std::vector<Placement> m_placements;        // by camera id
-  Placement placementOf(int camera_id) const; // the default for an id with no entry
-  // The analysed source, set by setAnalysisCamera (GL thread) and placed in every render. A
-  // camera-space image is read through the placement of the source it came from.
-  int m_analysis_camera = -1;
-  glm::ivec2 m_analysis_size{0, 0};
-  // This render's maps, set at the top of render. Each area is the copy its transform was made
-  // from: OSC can change a placement mid-render, so every reader in one render uses the copy.
-  std::optional<Transform2D> m_analysis_to_screen; // nullopt: unplaced
-  glm::vec4 m_analysis_area{0.0f, 0.0f, 1.0f, 1.0f};
-  std::vector<std::optional<Transform2D>> m_camera_to_screen; // by camera id: camera_<n>'s
-  std::vector<glm::vec4> m_camera_areas;                      // by camera id
-  // Camera-space velocity -> screen-space, from the analysis camera's map.
-  glm::mat2 m_vel_to_screen{1.0f};
-
-  // CV textures: the known names, a scene-owned texture for each and the channel count of its
-  // latest upload (0 = absent from the latest set).
-  struct CvTexSlot
-  {
-    std::unique_ptr<Texture> texture;
-    int channels = 0;
-  };
-  std::vector<std::string> m_cv_tex_names;
-  std::map<std::string, CvTexSlot> m_cv_textures;
-  // Camera textures: the analysed frame, and each camera's newest. channels is that of the latest
-  // upload (0 = no data).
-  struct CameraSlot
-  {
-    std::unique_ptr<Texture> texture;
-    int channels = 0;
-    glm::ivec2 size{0, 0}; // of the latest upload
-  };
-  CameraSlot m_display_slot;
-  std::vector<CameraSlot> m_camera_slots;
-  static void uploadSlot(CameraSlot &slot, const cv::Mat &frame);
-  // n in camera_<n>, -1 when the name is not exactly that (nothing is parsed: camera_01 is
-  // unknown); the count is not checked.
-  static int cameraIndex(const std::string &name);
+  // The CV and camera textures, and where each camera's picture sits on the screen.
+  Sources m_sources;
 
   // Defect parameters. Plain, like ShaderSpec::Attributes: set on any thread, read on the GL
   // thread.

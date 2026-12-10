@@ -116,7 +116,7 @@ Lookup Scene::texLookup(const std::string &name, int position,
   Lookup r;
   if (name.empty())
     return r;
-  if (name.compare(0, 3, "cv_") == 0 && m_cv_textures.count(name.substr(3)))
+  if (name.compare(0, 3, "cv_") == 0 && m_sources.hasCvTex(name.substr(3)))
   {
     r.kind = Lookup::CvTex;
     return r;
@@ -126,7 +126,7 @@ Lookup Scene::texLookup(const std::string &name, int position,
     r.kind = Lookup::Camera;
     return r;
   }
-  if (const int n = cameraIndex(name); n >= 0 && n < int(m_camera_slots.size()))
+  if (const int n = Sources::cameraIndex(name); n >= 0 && n < m_sources.cameraCount())
   {
     r.kind = Lookup::Camera;
     r.index = n;
@@ -400,7 +400,7 @@ std::vector<std::string> Scene::targetChoices() const
 std::vector<std::string> Scene::texChoices() const
 {
   std::vector<std::string> out{""};
-  for (const auto &n : m_cv_tex_names)
+  for (const auto &n : m_sources.cvTexNames())
     out.push_back("cv_" + n);
   for (const auto &m : m_masks)
     if (m.shader != CvMaskShaderSpec::tag::Name)
@@ -412,7 +412,7 @@ std::vector<std::string> Scene::texChoices() const
   const std::vector<std::string> targets = targetChoices();
   out.insert(out.end(), targets.begin() + 1, targets.end());
   out.push_back("camera");
-  for (size_t n = 0; n < m_camera_slots.size(); ++n)
+  for (int n = 0; n < m_sources.cameraCount(); ++n)
     out.push_back("camera_" + std::to_string(n));
   return out;
 }

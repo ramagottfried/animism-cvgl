@@ -108,13 +108,14 @@ void Scene::runLoopPass(const Names &nm, const Plan &plan, int position, float d
   Framebuffer &previous = *m_loop[1 - m_loop_n];
 
   auto *attrs = static_cast<FeedbackShaderSpec::Attributes *>(m_feedback_attrs.get());
-  attrs->field_map = m_analysis_to_screen ? m_analysis_to_screen->sampleMatrix() : glm::mat3(1.0f);
-  attrs->field_bounds = m_analysis_to_screen ? visibleBounds(*m_analysis_to_screen, m_analysis_area)
-                                             : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
-  attrs->vel_to_screen = m_vel_to_screen;
+  const std::optional<Transform2D> &toScreen = m_sources.analysisToScreen();
+  attrs->field_map = toScreen ? toScreen->sampleMatrix() : glm::mat3(1.0f);
+  attrs->field_bounds = toScreen ? visibleBounds(*toScreen, m_sources.analysisArea())
+                                 : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+  attrs->vel_to_screen = m_sources.velToScreen();
   attrs->k = FeedbackShaderSpec::computeK(attrs->decay, attrs->fb, dt);
   attrs->fb_mask_exp = dt > 0.0f ? 60.0f * dt : 0.0f;
-  attrs->step = (m_analysis_to_screen && fresh) ? attrs->amt * dt : 0.0f;
+  attrs->step = (toScreen && fresh) ? attrs->amt * dt : 0.0f;
 
   // What goes in: a listed target before the loop, once made this frame.
   GLuint in = m_no_color->getTexID();
@@ -252,15 +253,16 @@ void Scene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, i
     mask.target = std::make_unique<Framebuffer>(w, h, GL_RG8);
 
   const bool cv = mask.shader == CvMaskShaderSpec::tag::Name;
-  const CvTexSlot *cv_slot = cv ? &m_cv_textures.at(mask.name.substr(3)) : nullptr;
-  if (cv && (!m_analysis_to_screen || cv_slot->channels == 0 || !cv_slot->texture))
+  const TexRef cv_tex = cv ? m_sources.cvTex(mask.name.substr(3)) : TexRef{};
+  if (cv && cv_tex.channels == 0)
   {
     mask.target->clear(); // no data anywhere
     return;
   }
 
+  const std::optional<Transform2D> &toScreen = m_sources.analysisToScreen();
   const bool motion = mask.shader == MotionShaderSpec::tag::Name;
-  if (motion && !m_analysis_to_screen)
+  if (motion && !toScreen)
   {
     mask.target->clear(); // no data anywhere
     return;
@@ -270,8 +272,8 @@ void Scene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, i
   if (motion)
   {
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
-    ma->field_map = m_analysis_to_screen->sampleMatrix();
-    ma->field_bounds = visibleBounds(*m_analysis_to_screen, m_analysis_area);
+    ma->field_map = toScreen->sampleMatrix();
+    ma->field_bounds = visibleBounds(*toScreen, m_sources.analysisArea());
     ma->aspect = m_flow.aspect();
     ma->fresh = fresh ? 1.0f : 0.0f;
     // A stale or missing field is never read, but the sampler needs a complete texture.
@@ -281,10 +283,10 @@ void Scene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, i
   else if (cv)
   {
     auto *ca = static_cast<CvMaskShaderSpec::Attributes *>(mask.attrs.get());
-    ca->map = m_analysis_to_screen->sampleMatrix();
-    ca->bounds = visibleBounds(*m_analysis_to_screen, m_analysis_area);
-    ca->channels = cv_slot->channels;
-    input = cv_slot->texture->getTexID();
+    ca->map = cv_tex.map;
+    ca->bounds = cv_tex.bounds;
+    ca->channels = cv_tex.channels;
+    input = cv_tex.id;
   }
   else if (mask.shader == LumakeyShaderSpec::tag::Name)
   {
@@ -360,17 +362,6 @@ TexRef Scene::resolveTex(const std::string &name, const std::string &address, co
       r.id = m->target->getTexID();
     }
   };
-  // A camera-space image is read through its source's placement; an unplaced source has no data.
-  auto cameraRef = [&](const std::optional<Transform2D> &toScreen, glm::vec4 area, int channels,
-                       GLuint id)
-  {
-    if (!toScreen)
-      return;
-    r.channels = channels;
-    r.id = id;
-    r.map = toScreen->sampleMatrix();
-    r.bounds = visibleBounds(*toScreen, area);
-  };
   auto screenRef = [&](GLuint id)
   {
     r.channels = 3;
@@ -382,24 +373,11 @@ TexRef Scene::resolveTex(const std::string &name, const std::string &address, co
   case Lookup::None:
     break;
   case Lookup::CvTex:
-  {
-    const CvTexSlot &slot = m_cv_textures.at(name.substr(3));
-    if (slot.texture && slot.channels > 0)
-      cameraRef(m_analysis_to_screen, m_analysis_area, slot.channels, slot.texture->getTexID());
+    r = m_sources.cvTex(name.substr(3));
     break;
-  }
   case Lookup::Camera:
-  {
-    const CameraSlot &cam = l.index < 0 ? m_display_slot : m_camera_slots[l.index];
-    if (!cam.texture || cam.channels <= 0)
-      break;
-    if (l.index < 0)
-      cameraRef(m_analysis_to_screen, m_analysis_area, cam.channels, cam.texture->getTexID());
-    else if (l.index < int(m_camera_to_screen.size()))
-      cameraRef(m_camera_to_screen[l.index], m_camera_areas[l.index], cam.channels,
-                cam.texture->getTexID());
+    r = m_sources.cameraTex(l.index);
     break;
-  }
   case Lookup::Mask:
     maskRef(&m_masks[l.index]);
     break;

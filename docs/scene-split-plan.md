@@ -8,6 +8,11 @@ Step (ii) landed: the shared types are `scene_plan::` in `gl/scene/ScenePlan.hpp
 Step (iii) landed: `FlowField` (`gl/scene/FlowField.hpp`) holds the flow state and registers the
 `/gl/flow/` parameters; `Scene` keeps `flowInUse()` and tells it. The per-render struct is
 `scene_plan::RenderInfo`, holding only what a reader uses so far (the quad, the scene time).
+Step (iv) landed: `Sources` (`gl/scene/Sources.hpp`) holds the camera and CV textures, the
+placements and each render's maps (made by `place(screen_size)` at the top of `render`; they stay
+in `Sources`, not `RenderInfo`, because `analysisToScreen()` is read between renders), registers
+`/video/<n>/fit|area`, and hands its images out as `TexRef`s (`cvTex`, `cameraTex`). `Scene` keeps
+the `cv_` masks, the `frame` drawable's texture and `cvTexturesInUse`/`camerasInUse`.
 Lands before G5 (`docs/compositing-framework-plan.md`,
 persistent buffers), so that G5 is built in the user-operation code's own file.
 

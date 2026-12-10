@@ -299,58 +299,8 @@ std::vector<Parameter> Scene::builtInParameters()
         m_lua_bezier_dirty = true;
       }));
 
-  // Where each camera's picture sits in the screen: its area, and the fit inside it.
-  for (int id = 0; id < int(m_camera_slots.size()); ++id)
-  {
-    const std::string base = "/video/" + std::to_string(id);
-    final_params.push_back(param::Choice(
-        base + "/fit",
-        "How camera " + std::to_string(id) +
-            "'s picture sits in its area: fit (the whole picture, bars) or fill (covers the area, "
-            "crops).",
-        std::vector<std::string>{"fit", "fill"},
-        [this, id]() { return placementOf(id).fit == Fit::Fill ? std::string("fill") : "fit"; },
-        [this, id, address = base + "/fit"](const std::string &v)
-        {
-          if (v != "fit" && v != "fill")
-          {
-            std::cerr << "\033[1;33m[Scene] " << address << ": '" << v
-                      << "' is not fit or fill; unchanged\033[0m" << std::endl;
-            return;
-          }
-          std::lock_guard<std::mutex> lock(m_placement_lock);
-          if (id < int(m_placements.size()))
-            m_placements[id].fit = v == "fill" ? Fit::Fill : Fit::Fit;
-        }));
-    final_params.push_back(param::FloatArray(
-        base + "/area",
-        "The part of the screen camera " + std::to_string(id) +
-            "'s picture is placed in: x y w h in 0-1, top-left origin, Y down (w and h above 0).",
-        [this, id]()
-        {
-          const glm::vec4 a = placementOf(id).area;
-          return std::vector<float>{a.x, a.y, a.z, a.w};
-        },
-        [this, id, address = base + "/area"](const OSCAtomVector &v)
-        {
-          std::vector<float> values;
-          for (size_t i = 0; i < v.size(); ++i)
-            values.push_back(v.get<float>(i));
-          if (values.size() != 4 || !(values[2] > 0.0f) || !(values[3] > 0.0f))
-          {
-            std::string text;
-            for (float x : values)
-              text += (text.empty() ? "" : " ") + std::to_string(x);
-            std::cerr << "\033[1;33m[Scene] " << address << ": '" << text
-                      << "' is not x y w h with w and h above 0; unchanged\033[0m" << std::endl;
-            return;
-          }
-          std::lock_guard<std::mutex> lock(m_placement_lock);
-          if (id < int(m_placements.size()))
-            m_placements[id].area = glm::vec4(values[0], values[1], values[2], values[3]);
-        },
-        0.0f, 1.0f));
-  }
+  for (auto &p : m_sources.parameters())
+    final_params.push_back(std::move(p));
 
   return final_params;
 }

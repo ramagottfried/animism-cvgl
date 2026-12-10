@@ -203,6 +203,27 @@ void Scene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
     m_flow.forget();
 }
 
+void Scene::setCvTexNames(std::vector<std::string> names)
+{
+  m_sources.setCvTexNames(std::move(names));
+  // One mask per name, ahead of the GL producers: it reads no mask, and any later one may read it.
+  auto isCv = [](const MaskProducer &m) { return m.name.compare(0, 3, "cv_") == 0; };
+  m_masks.erase(std::remove_if(m_masks.begin(), m_masks.end(), isCv), m_masks.end());
+  const ShaderSpec &spec = *m_shader_specs.at(CvMaskShaderSpec::tag::Name);
+  std::vector<MaskProducer> cv;
+  for (const auto &n : m_sources.cvTexNames())
+    cv.push_back({"cv_" + n, CvMaskShaderSpec::tag::Name, spec.createAttributes(), nullptr});
+  m_masks.insert(m_masks.begin(), std::make_move_iterator(cv.begin()),
+                 std::make_move_iterator(cv.end()));
+}
+
+void Scene::setAnalysisFrame(const cv::Mat &frame)
+{
+  m_sources.setAnalysisFrame(frame);
+  if (const GLuint id = m_sources.analysisFrameTexture())
+    m_drawables.at(object::Frame).external_texture = id;
+}
+
 void Scene::render(float dt)
 {
   applyShaderChanges();
@@ -228,41 +249,20 @@ void Scene::render(float dt)
   for (auto &op : m_ops)
     op.made = false;
 
-  // Each source's map to the screen: the analysed one, and camera_<n> from its slot's frame. One
-  // placementOf call per source gives the transform and the area copy, so the two agree for the
-  // whole render even if OSC changes the area meanwhile.
-  const glm::vec2 screen(m_screen_size);
-  {
-    const Placement placement = placementOf(m_analysis_camera);
-    m_analysis_area = placement.area;
-    m_analysis_to_screen =
-        cameraToScreen(glm::vec2(m_analysis_size), screen, placement.area, placement.fit);
-  }
-  m_camera_to_screen.resize(m_camera_slots.size());
-  m_camera_areas.resize(m_camera_slots.size());
-  for (size_t n = 0; n < m_camera_slots.size(); ++n)
-  {
-    const Placement placement = placementOf(int(n));
-    m_camera_areas[n] = placement.area;
-    m_camera_to_screen[n] =
-        cameraToScreen(glm::vec2(m_camera_slots[n].size), screen, placement.area, placement.fit);
-  }
-  // Camera-space velocity -> screen-space: the transform's scale, with Y flipped.
-  m_vel_to_screen = glm::mat2(1.0f);
-  if (m_analysis_to_screen)
-    m_vel_to_screen = glm::mat2(m_analysis_to_screen->scale.x, 0, 0, -m_analysis_to_screen->scale.y);
+  // Each source's map to the screen, for this render.
+  m_sources.place(m_screen_size);
 
   RenderContext context;
   context.screenAspect = float(m_screen_size.x) / float(m_screen_size.y);
   context.screenHeight = m_screen_size.y;
-  context.pictureAspect = m_analysis_to_screen
-                              ? float(m_analysis_size.x) / float(m_analysis_size.y)
-                              : context.screenAspect;
-  context.cameraToScreen = m_analysis_to_screen;
-  if (m_analysis_to_screen)
+  const std::optional<Transform2D> &toScreen = m_sources.analysisToScreen();
+  const glm::ivec2 picture = m_sources.analysisSize();
+  context.pictureAspect = toScreen ? float(picture.x) / float(picture.y) : context.screenAspect;
+  context.cameraToScreen = toScreen;
+  if (toScreen)
   {
     // The area clamped to the screen, in pixels.
-    const glm::vec4 &a = m_analysis_area;
+    const glm::vec4 a = m_sources.analysisArea();
     const float x0 = std::clamp(a.x, 0.0f, 1.0f), x1 = std::clamp(a.x + a.z, 0.0f, 1.0f);
     const float y0 = std::clamp(a.y, 0.0f, 1.0f), y1 = std::clamp(a.y + a.w, 0.0f, 1.0f);
     context.cameraScissor =
