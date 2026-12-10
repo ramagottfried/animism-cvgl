@@ -507,15 +507,17 @@ what matters most when making changes:
 - `CueRunner` — the engine: drives the cue lifecycle (`driveCueTick`), hot-reloads cue files
   via `efsw` filesystem watching, and routes MIDI/OSC/keyboard/timer events into the currently
   loaded cue's `update()`.
-- `Scene` — owns all `Drawable`s, `ShaderSpec`s, and shader programs; single source of truth
-  for renderable world state.
+- `Scene` — owns all `Drawable`s and the `/gl/chain` compositing; single source of truth for
+  renderable world state. Its parts are classes of their own in `gl/scene/`: `ShaderLibrary` (the
+  `ShaderSpec`s, shader files, reload on save), `UserOperations`, `FlowField`, `Sources` (camera and
+  CV textures, placements).
 - `Renderer` — stateless: iterates drawables and delegates all shader-specific uniform setup
   to the object's `ShaderSpec`. Never gains shader-specific knowledge itself.
 - `ShaderSpec` hierarchy (`src/gl/scene/StandardShaderSpecs.hpp`) — one "expert" class per shader
   program, owning its uniform names/types and advertising OSC-controllable parameters via
   `bindParameters()`. Adding a new built-in shader = its files in `shader-lib/engine/` + a new
   `ShaderSpec` subclass naming them (`vertexFile()`/`fragmentFile()`) + registering it in
-  `Scene::defineShaderSpecs` + registering a `Drawable` in `Scene::init` — nothing else
+  `ShaderLibrary::defineShaderSpecs` + registering a `Drawable` in `Scene::init` — nothing else
   needs to change (`MainProcess`/`Renderer`/OSC dispatch auto-discover it). A fullscreen effect
   that reads texes needs none of that: it is a user operation, only a `.fs` file in `shader-lib/`
   (or a project's own shader folder), its parameters from its header.

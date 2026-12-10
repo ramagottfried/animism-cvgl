@@ -12,10 +12,10 @@
 #include "gl/Transform2D.hpp"
 #include "gl/scene/ContourGeometryExtractor.hpp"
 #include "gl/scene/FlowField.hpp"
-#include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/ScenePlan.hpp"
 #include "gl/scene/ShaderLibrary.hpp"
 #include "gl/scene/Sources.hpp"
+#include "gl/scene/UserOperations.hpp"
 #include "params/IControllable.hpp"
 #include <atomic>
 #include <functional>
@@ -63,10 +63,9 @@ public:
   // False if it exceeds the GPU's limits, or a built-in has no file or fails to compile.
   bool init(const std::vector<std::string> &shader_paths, glm::ivec2 screen_size);
 
-  // User operations: every regular .fs directly in a shader folder that starts with an ISF-style
-  // header (folders in order, names sorted within each). A name is refused if it is a segment the
-  // scene already owns directly under kOscRoot. GL thread, once, after init() and before
-  // getParameters(); m_ops does not change size after it.
+  // Loads the user operations (UserOperations::load): an operation's name is refused if it is a
+  // segment the scene already owns directly under kOscRoot. GL thread, once, after init() and
+  // before getParameters().
   void loadOperations();
 
   // Reload on save: one watcher over every shader folder (recursive). A change is noted on the
@@ -267,38 +266,12 @@ private:
   std::unique_ptr<Framebuffer> m_mix;
   bool m_mix_made = false; // written this frame
   std::unique_ptr<ShaderSpec::Attributes> m_mix_attrs;
-  // A user operation's non-image input: float in v.x, color in v, point2D in v.xy, bool and long
-  // in i. Plain, like ShaderSpec::Attributes: set on any thread, read on the GL thread.
-  struct UserValue
-  {
-    glm::vec4 v{0.0f};
-    int i = 0;
-  };
-  struct UserOperation
-  {
-    std::string name;
-    std::string path;                        // canonical
-    std::optional<IsfDesc> desc;             // none when the header did not load
-    std::unique_ptr<Shader> program;     // owned here, not the renderer's; null: not compiled
-    // One entry per non-image input, by NAME, made by loadOperations and never changed in size:
-    // a parameter holds a pointer to its entry.
-    std::map<std::string, UserValue> values;
-    std::unique_ptr<Framebuffer> target; // RGBA16F at the screen's size
-    bool made = false;                       // written this frame
-  };
-  std::vector<UserOperation> m_ops;
-
-  std::set<std::string> m_told_new; // new .fs files already reported; GL thread
-  // Reloads each operation whose file is among changes.files (every one when the prelude changed)
-  // and tells, once each, of a new .fs directly in a shader folder.
-  void applyOperationChanges(const ShaderLibrary::Changes &changes);
-  // Re-reads the operation's file and recompiles it; false when the old program stays.
-  void reloadOperation(UserOperation &op);
-  bool isOperation(const std::string &name) const;
+  // The user operations: their files, programs, value inputs and targets.
+  UserOperations m_operations;
   uint64_t m_frame_index = 0; // render calls so far
   void syncTargets(const scene_plan::Plan &plan);
-  void runUserPass(UserOperation &op, const scene_plan::Names &names, const scene_plan::Plan &plan,
-                   int position, float dt);
+  void runUserPass(int index, const scene_plan::Names &names, const scene_plan::Plan &plan,
+                   int position, const scene_plan::RenderInfo &info);
   void runLoopPass(const scene_plan::Names &names, const scene_plan::Plan &plan, int position,
                    float dt, bool fresh);
   void runMixPass(const scene_plan::Names &names, const scene_plan::Plan &plan, int position);
@@ -328,7 +301,6 @@ private:
   // A parameter holding a tex name: the field of m_names it reads and writes, under m_names_lock.
   Parameter nameParam(std::string address, const std::string &description, const Choices &choices,
                       Field field);
-  std::vector<Parameter> operationParameters();
   std::vector<std::string> targetChoices() const;
   glm::ivec2 m_screen_size{0, 0}; // the screen's size, fixed at init
   std::unique_ptr<Screen> m_screen;

@@ -61,12 +61,10 @@ Scene::parseChain(const std::string &chain,
       kind = EntryKind::Feedback;
     else if (word == MixShaderSpec::tag::Name)
       kind = EntryKind::Mix;
-    else if (isOperation(word))
+    else if (const int q = m_operations.indexOf(word); q >= 0)
     {
       kind = EntryKind::User;
-      for (size_t q = 0; q < m_ops.size(); ++q)
-        if (m_ops[q].name == word)
-          op = int(q);
+      op = q;
     }
     else
       is_operation = false;
@@ -147,7 +145,7 @@ Lookup Scene::texLookup(const std::string &name, int position,
     }
   r.kind = (name == LumakeyShaderSpec::tag::Name || name == MaskCombineShaderSpec::tag::Name ||
             name == FeedbackShaderSpec::tag::Name || name == MixShaderSpec::tag::Name ||
-            isOperation(name))
+            m_operations.indexOf(name) >= 0)
                ? Lookup::NotListed
                : Lookup::Unknown;
   return r;
@@ -314,8 +312,8 @@ Plan Scene::plan(const Names &nm) const
       break;
     case EntryKind::User:
     {
-      const UserOperation &op = m_ops[p.chain[position].op];
-      if (!op.program || !op.desc)
+      const UserOperations::Operation &op = m_operations.list()[p.chain[position].op];
+      if (!op.compiled())
       {
         p.warnings.emplace_back(oscAddr("chain ") + op.name + " not compiled",
                                 oscAddr("chain") + ": '" + op.name +
@@ -407,7 +405,7 @@ std::vector<std::string> Scene::texChoices() const
       out.push_back(m.name);
   out.push_back(FeedbackShaderSpec::tag::Name);
   out.push_back(MixShaderSpec::tag::Name);
-  for (const UserOperation &op : m_ops)
+  for (const UserOperations::Operation &op : m_operations.list())
     out.push_back(op.name);
   const std::vector<std::string> targets = targetChoices();
   out.insert(out.end(), targets.begin() + 1, targets.end());

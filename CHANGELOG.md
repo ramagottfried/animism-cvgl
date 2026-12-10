@@ -6,6 +6,15 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-10 (b) — `Scene` split into classes
+
+No behaviour change, except that when one save batch changes a built-in shader's file and an
+operation's, the built-ins' log lines print first. `Scene` keeps the compositing (`/gl/chain`
+planning, passes, drawables) and owns four new classes in `src/gl/scene/`: `ShaderLibrary` (shader
+specs and files, reload on save), `UserOperations`, `FlowField` and `Sources` (camera and CV
+textures, placements). A new built-in shader is registered in `ShaderLibrary::defineShaderSpecs`.
+Design: `docs/scene-split-plan.md`.
+
 ## 2026-12-10 (a) — `src/gl/` sorted into the GL toolkit, `gl/scene/` and `gl/window/`
 
 No behaviour change; include paths change. `src/gl/` keeps the GL toolkit (shaders, textures,
@@ -13,9 +22,8 @@ framebuffers, `Screen`, meshes, `Drawable`, `ShaderSpec`, `Renderer`). `Scene` a
 uses (`StandardShaderSpecs.hpp`, `IsfOperation`, `ContourGeometryExtractor`) are in `gl/scene/`,
 with `Scene.cpp` split by area into `Scene.cpp`, `SceneChain.cpp`, `ScenePasses.cpp`,
 `SceneParameters.cpp`, `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
-`UserOperations.cpp` (`docs/scene-split-plan.md`, step (i); the last four become classes in later
-steps). `GLWindow`, `Views`, `Recorder` and `Recording` are in `gl/window/`. `RenderContext` and
-`common_uniform` moved into `ShaderSpec.hpp`, so the toolkit includes neither folder.
+`UserOperations.cpp` (`docs/scene-split-plan.md`; the last four are classes, see (b)). `GLWindow`,
+`Views`, `Recorder` and `Recording` are in `gl/window/`. `RenderContext` and `common_uniform` moved into `ShaderSpec.hpp`, so the toolkit includes neither folder.
 `gl/DrawCommand.hpp`, unused since Lua drawing became the `/gl/lua_shape/points` and
 `/gl/lua_bezier/points` parameters, is deleted.
 

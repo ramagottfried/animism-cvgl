@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <glad/glad.h>
 #include <glm/glm.hpp>
 #include <map>
@@ -56,7 +57,7 @@ struct ChainEntry
 {
   std::string name;
   EntryKind kind;
-  int op = -1; // User: the index in Scene::m_ops
+  int op = -1; // User: the index in UserOperations::list()
 };
 
 // One frame's work, from the names and the enabled flags (GL thread; nothing caches it). An
@@ -112,7 +113,11 @@ struct TexRef
 // One render's values that its passes read, built at the top of Scene::render.
 struct RenderInfo
 {
-  FillMesh &quad;    // the fullscreen quad every full-target pass draws
-  double scene_time; // dt summed over every render call, this one included
+  FillMesh &quad;         // the fullscreen quad every full-target pass draws
+  double scene_time;      // dt summed over every render call, this one included
+  float dt;               // seconds since the last render call
+  glm::ivec2 screen_size; // in pixels
+  GLuint no_color;        // a 1x1 transparent black texture, for a sampler with nothing to read
+  uint64_t frame_index;   // render calls before this one
 };
 } // namespace scene_plan

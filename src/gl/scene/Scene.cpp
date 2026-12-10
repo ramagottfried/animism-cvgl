@@ -204,13 +204,18 @@ void Scene::setAnalysisFrame(const cv::Mat &frame)
 
 void Scene::render(float dt)
 {
-  applyOperationChanges(m_library.applyShaderChanges(*m_renderer));
+  m_operations.applyChanges(m_library.applyShaderChanges(*m_renderer), m_library);
   if (m_draw_order_dirty.exchange(false))
   {
     sortDrawables();
   }
   m_scene_time += dt;
-  const RenderInfo info{*m_quad, m_scene_time};
+  const RenderInfo info{.quad = *m_quad,
+                        .scene_time = m_scene_time,
+                        .dt = dt,
+                        .screen_size = m_screen_size,
+                        .no_color = m_no_color->getTexID(),
+                        .frame_index = m_frame_index};
 
   const Names nm = names();
   const Plan P = plan(nm);
@@ -224,8 +229,7 @@ void Scene::render(float dt)
     t.made = false;
   m_loop_made = false;
   m_mix_made = false;
-  for (auto &op : m_ops)
-    op.made = false;
+  m_operations.clearMade();
 
   // Each source's map to the screen, for this render.
   m_sources.place(m_screen_size);
@@ -302,7 +306,7 @@ void Scene::render(float dt)
       runMixPass(nm, P, position);
       break;
     case EntryKind::User:
-      runUserPass(m_ops[entry.op], nm, P, position, dt);
+      runUserPass(entry.op, nm, P, position, info);
       break;
     }
   }

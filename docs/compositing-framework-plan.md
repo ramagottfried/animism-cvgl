@@ -12,7 +12,10 @@ keeps the old names.
 
 Moved 2026-12-10: `src/gl/Scene.*`, `StandardShaderSpecs.hpp` and `IsfOperation.*` are in
 `src/gl/scene/` (with `Scene.cpp` split by area, `docs/scene-split-plan.md`); `GLWindow`, `Views`
-and `Recorder` are in `src/gl/window/`. Paths below are as written.
+and `Recorder` are in `src/gl/window/`. Four areas of `Scene` became classes there: `ShaderLibrary`
+(specs, shader files, reload), `UserOperations` (`m_ops`, `loadOperations`'s body, the draw half of
+`runUserPass`), `FlowField` (the flow pass) and `Sources` (camera and CV textures, placements).
+Paths and names below are as written.
 
 ## Goal
 

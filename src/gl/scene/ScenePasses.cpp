@@ -11,6 +11,7 @@ using scene_plan::EntryKind;
 using scene_plan::Lookup;
 using scene_plan::Names;
 using scene_plan::Plan;
+using scene_plan::RenderInfo;
 using scene_plan::TexRef;
 
 GLuint Scene::getTexture(const std::string &name) const
@@ -21,9 +22,8 @@ GLuint Scene::getTexture(const std::string &name) const
     return m_loop_made && m_loop[m_loop_n] ? m_loop[m_loop_n]->getTexID() : 0;
   if (name == MixShaderSpec::tag::Name)
     return m_mix_made && m_mix ? m_mix->getTexID() : 0;
-  for (const UserOperation &op : m_ops)
-    if (op.name == name)
-      return op.made && op.target ? op.target->getTexID() : 0;
+  if (const int op = m_operations.indexOf(name); op >= 0)
+    return m_operations.outputTexture(op);
   if (const auto it = m_targets.find(name); it != m_targets.end())
     return it->second.made && it->second.fb ? it->second.fb->getTexID() : 0;
   const MaskProducer *m = findMask(name);
@@ -82,13 +82,29 @@ void Scene::syncTargets(const Plan &plan)
       buffer.reset();
   if (!mix_listed)
     m_mix.reset();
-  for (size_t i = 0; i < m_ops.size(); ++i)
+  m_operations.freeUnlisted(plan.chain);
+}
+
+// A user operation's pass: its image inputs as its position reads them, then the draw. One that is
+// not compiled makes nothing.
+void Scene::runUserPass(int index, const Names &nm, const Plan &plan, int position,
+                        const RenderInfo &info)
+{
+  const UserOperations::Operation &op = m_operations.list()[index];
+  if (!op.compiled())
+    return;
+  UserOperations::Images images;
+  int count = 0;
+  for (const IsfInput &in : op.desc->inputs)
   {
-    const bool listed = std::any_of(plan.chain.begin(), plan.chain.end(), [&](const ChainEntry &e)
-                                    { return e.kind == EntryKind::User && e.op == int(i); });
-    if (!listed)
-      m_ops[i].target.reset();
+    if (in.type != IsfType::Image)
+      continue;
+    const std::string key = op.name + "/" + in.name;
+    const auto it = nm.op_images.find(key);
+    images[count++] = resolveTex(it == nm.op_images.end() ? "" : it->second, oscAddr(key), plan,
+                                 position, op.name, false);
   }
+  m_operations.run(index, images, info);
 }
 
 // New content over the faded trails, into the buffer that is not last frame's.
@@ -402,9 +418,8 @@ TexRef Scene::resolveTex(const std::string &name, const std::string &address, co
     }
     else if (e.kind == EntryKind::User)
     {
-      const UserOperation &op = m_ops[e.op];
-      if (op.made && op.target)
-        screenRef(op.target->getTexID());
+      if (const GLuint id = m_operations.outputTexture(e.op))
+        screenRef(id);
     }
     else
       maskRef(findMask(e.name));

@@ -1,6 +1,6 @@
-#include "gl/scene/Scene.hpp"
+#include "gl/scene/UserOperations.hpp"
+#include "gl/FillMesh.hpp"
 #include "gl/scene/SceneHelpers.hpp"
-#include "gl/scene/StandardShaderSpecs.hpp"
 #include "params/ParameterHelpers.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -11,106 +11,9 @@ using scene_helpers::canonicalPath;
 using scene_helpers::oscAddr;
 using scene_helpers::printShaderLog;
 using scene_helpers::readTextFile;
-using scene_plan::Names;
-using scene_plan::Plan;
-using scene_plan::TexRef;
-
-bool Scene::isOperation(const std::string &name) const
-{
-  return std::any_of(m_ops.begin(), m_ops.end(),
-                     [&](const UserOperation &op) { return op.name == name; });
-}
-
-// An operation's shader over the screen into its target; every pixel is written. Its image inputs
-// are units 0..k-1 in file order, the units after them hold no data.
-void Scene::runUserPass(UserOperation &op, const Names &nm, const Plan &plan, int position,
-                            float dt)
-{
-  if (!op.program || !op.desc)
-    return;
-  const int w = m_screen_size.x, h = m_screen_size.y;
-  if (!op.target)
-    op.target = std::make_unique<Framebuffer>(w, h, GL_RGBA16F);
-
-  constexpr int kUnits = 8;
-  TexRef images[kUnits];
-  int count = 0;
-  for (const IsfInput &in : op.desc->inputs)
-  {
-    if (in.type != IsfType::Image)
-      continue;
-    const auto it = nm.op_images.find(op.name + "/" + in.name);
-    const TexRef r = resolveTex(it == nm.op_images.end() ? "" : it->second,
-                                oscAddr(op.name + "/" + in.name), plan, position, op.name, false);
-    images[count++] = r;
-  }
-
-  op.target->bind();
-  glDisable(GL_BLEND); // bind() turns it on
-  Shader &shader = *op.program;
-  shader.use();
-  for (int k = 0; k < kUnits; ++k)
-  {
-    const std::string n = std::to_string(k);
-    shader.setInt("_isf_tex" + n, k);
-    shader.setInt("_isf_ch" + n, images[k].channels);
-    shader.setMat3("_isf_map" + n, images[k].map);
-    shader.setVec4("_isf_bnd" + n, images[k].bounds);
-    shader.setInt("_isf_pm" + n, images[k].premultiplied ? 1 : 0);
-    // Every sampler needs a complete texture, used or not.
-    glActiveTexture(GL_TEXTURE0 + k);
-    glBindTexture(GL_TEXTURE_2D,
-                  images[k].channels > 0 ? images[k].id : m_no_color->getTexID());
-  }
-  shader.setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
-  shader.setVec2("RENDERSIZE", glm::vec2(float(w), float(h)));
-  shader.setFloat("TIME", float(m_scene_time));
-  shader.setFloat("TIMEDELTA", dt);
-  shader.setInt("FRAMEINDEX", int(m_frame_index));
-  for (const IsfInput &in : op.desc->inputs)
-  {
-    const auto it = op.values.find(in.name);
-    if (in.type == IsfType::Image || it == op.values.end())
-      continue;
-    const UserValue &val = it->second;
-    switch (in.type)
-    {
-    case IsfType::Float:
-      shader.setFloat(in.name, val.v.x);
-      break;
-    case IsfType::Bool:
-      shader.setBool(in.name, val.i != 0);
-      break;
-    case IsfType::Long:
-      shader.setInt(in.name, val.i);
-      break;
-    case IsfType::Color:
-      shader.setVec4(in.name, val.v);
-      break;
-    case IsfType::Point2D:
-      shader.setVec2(in.name, val.v.x, val.v.y);
-      break;
-    case IsfType::Image:
-      break;
-    }
-  }
-  m_quad->draw(GL_TRIANGLES);
-  glActiveTexture(GL_TEXTURE0);
-  op.made = true;
-}
 
 namespace
 {
-// The segment directly after the root: "/gl/mix/amount" -> "mix". "" if the address is not
-// under the root.
-std::string segmentAfterRoot(const std::string &address)
-{
-  const std::string root = oscAddr("");
-  if (address.compare(0, root.size(), root) != 0)
-    return "";
-  return address.substr(root.size(), address.find('/', root.size()) - root.size());
-}
-
 bool nameFits(const std::string &stem)
 {
   return !stem.empty() && std::all_of(stem.begin(), stem.end(), [](char c)
@@ -131,14 +34,10 @@ bool reservedName(const std::string &stem)
 constexpr int kIsfLineAdjust = 0;
 } // namespace
 
-void Scene::loadOperations()
+void UserOperations::load(ShaderLibrary &library, const std::set<std::string> &owned)
 {
-  std::set<std::string> owned;
-  for (const Parameter &p : builtInParameters())
-    owned.insert(segmentAfterRoot(p.address));
-
   std::string vertexSource;
-  if (!readTextFile(m_library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  if (!readTextFile(library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
   {
     std::cerr << "[Scene] cannot read engine/basic_vertex.vs; no operation is loaded"
               << std::endl;
@@ -146,7 +45,7 @@ void Scene::loadOperations()
   }
 
   std::map<std::string, std::string> claimed; // name -> the file that has it
-  for (const std::string &folder : m_library.folders())
+  for (const std::string &folder : library.folders())
   {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
@@ -200,7 +99,7 @@ void Scene::loadOperations()
       }
 
       claimed[name] = path;
-      UserOperation op;
+      Operation op;
       op.name = name;
       op.path = path;
       IsfDesc desc;
@@ -208,14 +107,14 @@ void Scene::loadOperations()
       if (!parseIsf(text, desc, error))
       {
         std::cerr << "[Scene] " << path << ": " << error << std::endl;
-        m_ops.push_back(std::move(op));
+        m_list.push_back(std::move(op));
         continue;
       }
       for (const IsfInput &in : desc.inputs)
       {
         if (in.type == IsfType::Image)
           continue;
-        UserValue &v = op.values[in.name];
+        Value &v = op.values[in.name];
         const auto first = [](const std::optional<std::vector<double>> &d, size_t i)
         { return float((*d)[i]); };
         switch (in.type)
@@ -243,7 +142,7 @@ void Scene::loadOperations()
         }
       }
       auto program = std::make_unique<Shader>(
-          vertexSource, assembleSource(desc, text, m_library.prelude(), kIsfLineAdjust), true);
+          vertexSource, assembleSource(desc, text, library.prelude(), kIsfLineAdjust), true);
       if (program->getProgram())
         op.program = std::move(program);
       else
@@ -252,14 +151,14 @@ void Scene::loadOperations()
         printShaderLog(*program);
       }
       op.desc = std::move(desc);
-      m_ops.push_back(std::move(op));
+      m_list.push_back(std::move(op));
     }
   }
-  if (!m_ops.empty())
-    std::cout << "[Scene] " << m_ops.size() << " user operation(s) loaded" << std::endl;
+  if (!m_list.empty())
+    std::cout << "[Scene] " << m_list.size() << " user operation(s) loaded" << std::endl;
 }
 
-void Scene::reloadOperation(UserOperation &op)
+void UserOperations::reload(Operation &op, ShaderLibrary &library)
 {
   std::string text;
   if (!readTextFile(op.path, text))
@@ -290,13 +189,13 @@ void Scene::reloadOperation(UserOperation &op)
   }
 
   std::string vertexSource;
-  if (!readTextFile(m_library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  if (!readTextFile(library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
   {
     std::cerr << "[Scene] " << op.path << ": cannot read engine/basic_vertex.vs" << std::endl;
     return;
   }
   auto program = std::make_unique<Shader>(
-      vertexSource, assembleSource(desc, text, m_library.prelude(), kIsfLineAdjust), true);
+      vertexSource, assembleSource(desc, text, library.prelude(), kIsfLineAdjust), true);
   if (!program->getProgram())
   {
     std::cerr << "[Scene] " << op.path << ": failed to compile; old program kept"
@@ -320,22 +219,22 @@ void Scene::reloadOperation(UserOperation &op)
               << ": ranges, defaults or labels changed: they apply at restart" << std::endl;
 }
 
-void Scene::applyOperationChanges(const ShaderLibrary::Changes &changes)
+void UserOperations::applyChanges(const ShaderLibrary::Changes &changes, ShaderLibrary &library)
 {
   if (changes.files.empty() && !changes.prelude)
     return;
   std::vector<std::string> folders;
-  for (const std::string &folder : m_library.folders())
+  for (const std::string &folder : library.folders())
     folders.push_back(canonicalPath(folder));
 
   std::set<std::string> done; // operations recompiled in this batch
   for (const std::string &path : changes.files)
   {
     bool handled = false;
-    for (UserOperation &op : m_ops)
+    for (Operation &op : m_list)
       if (op.path == path)
       {
-        reloadOperation(op);
+        reload(op, library);
         done.insert(op.name);
         handled = true;
       }
@@ -347,26 +246,31 @@ void Scene::applyOperationChanges(const ShaderLibrary::Changes &changes)
         std::find(folders.begin(), folders.end(), fp.parent_path().string()) == folders.end())
       continue;
     const std::string stem = fp.stem().string();
-    if (std::any_of(m_ops.begin(), m_ops.end(),
-                    [&](const UserOperation &op) { return op.name == stem; }))
+    if (indexOf(stem) >= 0)
       continue;
     if (m_told_new.insert(path).second)
       std::cout << "[Scene] " << path << ": new shader: restart to load" << std::endl;
   }
 
   if (changes.prelude)
-    for (UserOperation &op : m_ops)
+    for (Operation &op : m_list)
       if (op.desc && !done.count(op.name))
-        reloadOperation(op);
+        reload(op, library);
 }
 
-// Each operation's inputs under /<name>/, in file order. A value's pointer stays valid: values is
-// made by loadOperations and m_ops does not change size after it.
-std::vector<Parameter> Scene::operationParameters()
+int UserOperations::indexOf(const std::string &name) const
+{
+  for (size_t i = 0; i < m_list.size(); ++i)
+    if (m_list[i].name == name)
+      return int(i);
+  return -1;
+}
+
+// A value's pointer stays valid: values is made by load and m_list does not change size after it.
+std::vector<Parameter> UserOperations::parameters(const ImageParameter &image)
 {
   std::vector<Parameter> out;
-  const Choices tex_choices = [this]() { return texChoices(); };
-  for (UserOperation &op : m_ops)
+  for (Operation &op : m_list)
   {
     if (!op.desc)
       continue;
@@ -377,13 +281,10 @@ std::vector<Parameter> Scene::operationParameters()
       { return (in.label.empty() ? in.name : in.label) + " [" + type + "]"; };
       if (in.type == IsfType::Image)
       {
-        const std::string key = op.name + "/" + in.name;
-        out.push_back(nameParam(address, describe("image") + ": any tex name (\"\" = no data)",
-                                tex_choices,
-                                [key](Names &n) -> std::string & { return n.op_images[key]; }));
+        out.push_back(image(op.name + "/" + in.name, describe("image")));
         continue;
       }
-      UserValue *v = &op.values.at(in.name);
+      Value *v = &op.values.at(in.name);
       auto at = [](const std::optional<std::vector<double>> &d, size_t i, float fallback)
       { return d ? float((*d)[i]) : fallback; };
       switch (in.type)
@@ -429,4 +330,90 @@ std::vector<Parameter> Scene::operationParameters()
     }
   }
   return out;
+}
+
+void UserOperations::clearMade()
+{
+  for (Operation &op : m_list)
+    op.made = false;
+}
+
+void UserOperations::freeUnlisted(const std::vector<scene_plan::ChainEntry> &chain)
+{
+  for (size_t i = 0; i < m_list.size(); ++i)
+  {
+    const bool listed =
+        std::any_of(chain.begin(), chain.end(), [&](const scene_plan::ChainEntry &e)
+                    { return e.kind == scene_plan::EntryKind::User && e.op == int(i); });
+    if (!listed)
+      m_list[i].target.reset();
+  }
+}
+
+GLuint UserOperations::outputTexture(int index) const
+{
+  const Operation &op = m_list[index];
+  return op.made && op.target ? op.target->getTexID() : 0;
+}
+
+// An operation's shader over the screen into its target; every pixel is written. Its image inputs
+// are units 0..k-1 in file order, the units after them hold no data.
+void UserOperations::run(int index, const Images &images, const scene_plan::RenderInfo &info)
+{
+  Operation &op = m_list[index];
+  const int w = info.screen_size.x, h = info.screen_size.y;
+  if (!op.target)
+    op.target = std::make_unique<Framebuffer>(w, h, GL_RGBA16F);
+
+  op.target->bind();
+  glDisable(GL_BLEND); // bind() turns it on
+  Shader &shader = *op.program;
+  shader.use();
+  for (int k = 0; k < kImages; ++k)
+  {
+    const std::string n = std::to_string(k);
+    shader.setInt("_isf_tex" + n, k);
+    shader.setInt("_isf_ch" + n, images[k].channels);
+    shader.setMat3("_isf_map" + n, images[k].map);
+    shader.setVec4("_isf_bnd" + n, images[k].bounds);
+    shader.setInt("_isf_pm" + n, images[k].premultiplied ? 1 : 0);
+    // Every sampler needs a complete texture, used or not.
+    glActiveTexture(GL_TEXTURE0 + k);
+    glBindTexture(GL_TEXTURE_2D, images[k].channels > 0 ? images[k].id : info.no_color);
+  }
+  shader.setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
+  shader.setVec2("RENDERSIZE", glm::vec2(float(w), float(h)));
+  shader.setFloat("TIME", float(info.scene_time));
+  shader.setFloat("TIMEDELTA", info.dt);
+  shader.setInt("FRAMEINDEX", int(info.frame_index));
+  for (const IsfInput &in : op.desc->inputs)
+  {
+    const auto it = op.values.find(in.name);
+    if (in.type == IsfType::Image || it == op.values.end())
+      continue;
+    const Value &val = it->second;
+    switch (in.type)
+    {
+    case IsfType::Float:
+      shader.setFloat(in.name, val.v.x);
+      break;
+    case IsfType::Bool:
+      shader.setBool(in.name, val.i != 0);
+      break;
+    case IsfType::Long:
+      shader.setInt(in.name, val.i);
+      break;
+    case IsfType::Color:
+      shader.setVec4(in.name, val.v);
+      break;
+    case IsfType::Point2D:
+      shader.setVec2(in.name, val.v.x, val.v.y);
+      break;
+    case IsfType::Image:
+      break;
+    }
+  }
+  info.quad.draw(GL_TRIANGLES);
+  glActiveTexture(GL_TEXTURE0);
+  op.made = true;
 }

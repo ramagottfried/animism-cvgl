@@ -8,10 +8,38 @@
 using scene_helpers::oscAddr;
 using scene_plan::Names;
 
+namespace
+{
+// The segment directly after the root: "/gl/mix/amount" -> "mix". "" if the address is not
+// under the root.
+std::string segmentAfterRoot(const std::string &address)
+{
+  const std::string root = oscAddr("");
+  if (address.compare(0, root.size(), root) != 0)
+    return "";
+  return address.substr(root.size(), address.find('/', root.size()) - root.size());
+}
+} // namespace
+
+void Scene::loadOperations()
+{
+  std::set<std::string> owned;
+  for (const Parameter &p : builtInParameters())
+    owned.insert(segmentAfterRoot(p.address));
+  m_operations.load(m_library, owned);
+}
+
 std::vector<Parameter> Scene::getParameters()
 {
   std::vector<Parameter> params = builtInParameters();
-  std::vector<Parameter> ops = operationParameters();
+  // An operation's image input is one of the scene's tex names.
+  const Choices tex_choices = [this]() { return texChoices(); };
+  std::vector<Parameter> ops = m_operations.parameters(
+      [&](const std::string &key, const std::string &description)
+      {
+        return nameParam(oscAddr(key), description + ": any tex name (\"\" = no data)", tex_choices,
+                         [key](Names &n) -> std::string & { return n.op_images[key]; });
+      });
   params.insert(params.end(), std::make_move_iterator(ops.begin()),
                 std::make_move_iterator(ops.end()));
   return params;
@@ -139,10 +167,10 @@ std::vector<Parameter> Scene::builtInParameters()
       "The targets and operations in run order, separated by spaces: targets are free names "
       "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine, feedback and mix (listing "
       "feedback switches the loop on). The screen is implicit and last.";
-  if (!m_ops.empty())
+  if (!m_operations.list().empty())
   {
     chain_help += " User operations:";
-    for (const UserOperation &op : m_ops)
+    for (const UserOperations::Operation &op : m_operations.list())
       chain_help += " " + op.name +
                     (op.desc && !op.desc->description.empty() ? " (" + op.desc->description + ")"
                                                               : "");

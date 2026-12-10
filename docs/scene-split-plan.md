@@ -1,9 +1,9 @@
 # Splitting `Scene` — plan
 
-Status: **in progress** (agreed 2026-12-10). Step (i) landed: `Scene.cpp` split into the files
+Status: **built** (agreed and built 2026-12-10). Step (i) landed: `Scene.cpp` split into the files
 below, functions moved byte for byte; the four file helpers several of them share went to
 `gl/SceneHelpers.hpp` (now `gl/scene/`). `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
-`UserOperations.cpp` hold their areas' `Scene::` functions until steps (iii)-(vi) make them classes.
+`UserOperations.cpp` held their areas' `Scene::` functions until steps (iii)-(vi) made them classes.
 Step (ii) landed: the shared types are `scene_plan::` in `gl/scene/ScenePlan.hpp`.
 Step (iii) landed: `FlowField` (`gl/scene/FlowField.hpp`) holds the flow state and registers the
 `/gl/flow/` parameters; `Scene` keeps `flowInUse()` and tells it. The per-render struct is
@@ -20,6 +20,12 @@ re-reads the prelude, recompiles the built-ins and returns the other changed fil
 `Scene::applyOperationChanges` gives to the operations (`m_told_new` stays with them). One
 observable difference: when a single render's batch holds both a built-in's file and an operation's,
 the built-ins' lines print first, where before they interleaved in path order.
+Step (vi) landed: `UserOperations` (`gl/scene/UserOperations.hpp`) holds the operations (read through
+`list()`), their programs, value inputs and targets. `Scene::loadOperations` gives it the segments
+already taken under `/gl/`; `Scene::runUserPass` resolves an operation's images into `TexRef`s and
+calls `run`. Value and image inputs are one list in file order, so `parameters` takes a function
+that makes an image input's parameter (`Scene`'s, in `Names`). `RenderInfo` gained the screen size,
+the no-colour texture, the frame index (`Scene` still counts it) and `dt`.
 Lands before G5 (`docs/compositing-framework-plan.md`,
 persistent buffers), so that G5 is built in the user-operation code's own file.
 
