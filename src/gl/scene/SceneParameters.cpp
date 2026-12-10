@@ -6,6 +6,7 @@
 #include <iostream>
 
 using scene_helpers::oscAddr;
+using scene_plan::Names;
 
 std::vector<Parameter> Scene::getParameters()
 {

@@ -4,6 +4,7 @@ Status: **in progress** (agreed 2026-12-10). Step (i) landed: `Scene.cpp` split 
 below, functions moved byte for byte; the four file helpers several of them share went to
 `gl/SceneHelpers.hpp` (now `gl/scene/`). `FlowField.cpp`, `Sources.cpp`, `ShaderLibrary.cpp` and
 `UserOperations.cpp` hold their areas' `Scene::` functions until steps (iii)-(vi) make them classes.
+Step (ii) landed: the shared types are `scene_plan::` in `gl/scene/ScenePlan.hpp`.
 Lands before G5 (`docs/compositing-framework-plan.md`,
 persistent buffers), so that G5 is built in the user-operation code's own file.
 

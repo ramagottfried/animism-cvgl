@@ -8,6 +8,11 @@
 #include <sstream>
 
 using scene_helpers::oscAddr;
+using scene_plan::ChainEntry;
+using scene_plan::EntryKind;
+using scene_plan::Lookup;
+using scene_plan::Names;
+using scene_plan::Plan;
 
 void Scene::warnOnce(const std::string &key, const std::string &message)
 {
@@ -15,15 +20,15 @@ void Scene::warnOnce(const std::string &key, const std::string &message)
     std::cerr << "\033[1;33m[Scene] " << message << "\033[0m" << std::endl;
 }
 
-Scene::Names Scene::names() const
+Names Scene::names() const
 {
   std::lock_guard<std::mutex> lock(m_names_lock);
   return m_names;
 }
 
-std::vector<Scene::ChainEntry>
+std::vector<ChainEntry>
 Scene::parseChain(const std::string &chain,
-                      std::vector<std::pair<std::string, std::string>> &warnings) const
+                  std::vector<std::pair<std::string, std::string>> &warnings) const
 {
   static constexpr int kMaxTargets = 8;
   std::vector<ChainEntry> entries;
@@ -105,8 +110,8 @@ Scene::parseChain(const std::string &chain,
 
 // What a name is, read by something at a position: earlier-only, with the sources readable
 // anywhere.
-Scene::Lookup Scene::texLookup(const std::string &name, int position,
-                                       const std::vector<ChainEntry> &chain) const
+Lookup Scene::texLookup(const std::string &name, int position,
+                        const std::vector<ChainEntry> &chain) const
 {
   Lookup r;
   if (name.empty())
@@ -148,8 +153,8 @@ Scene::Lookup Scene::texLookup(const std::string &name, int position,
   return r;
 }
 
-Scene::Lookup Scene::maskLookup(const std::string &name, int position,
-                                        const std::vector<ChainEntry> &chain) const
+Lookup Scene::maskLookup(const std::string &name, int position,
+                         const std::vector<ChainEntry> &chain) const
 {
   Lookup r;
   if (name.empty())
@@ -187,7 +192,7 @@ int Scene::consumerIndex(const Drawable *d) const
 
 // The marking is one pass from the screen back to entry 0: every read points earlier, so by the
 // time it reaches an entry all of that entry's readers have marked it.
-Scene::Plan Scene::plan(const Names &nm) const
+Plan Scene::plan(const Names &nm) const
 {
   Plan p;
   p.chain = parseChain(nm.chain, p.warnings);

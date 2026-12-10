@@ -1,23 +1,24 @@
 #pragma once
 
-#include "gl/Drawable.hpp"
-#include "params/IControllable.hpp"
-#include "gl/scene/IsfOperation.hpp"
-#include "gl/Transform2D.hpp"
-#include "gl/ShaderSpec.hpp"
 #include "cv/AnalysisData.hpp"
-#include "gl/scene/ContourGeometryExtractor.hpp"
+#include "gl/Drawable.hpp"
+#include "gl/FillMesh.hpp"
 #include "gl/Framebuffer.hpp"
 #include "gl/Renderer.hpp"
 #include "gl/Screen.hpp"
 #include "gl/Shader.hpp"
-#include "gl/FillMesh.hpp"
+#include "gl/ShaderSpec.hpp"
 #include "gl/Texture.hpp"
+#include "gl/Transform2D.hpp"
+#include "gl/scene/ContourGeometryExtractor.hpp"
+#include "gl/scene/IsfOperation.hpp"
+#include "gl/scene/ScenePlan.hpp"
+#include "params/IControllable.hpp"
+#include <atomic>
 #include <efsw/efsw.hpp>
 #include <functional>
 #include <map>
 #include <memory>
-#include <atomic>
 #include <mutex>
 #include <opencv2/opencv.hpp>
 #include <opencv2/video/tracking.hpp>
@@ -205,94 +206,19 @@ private:
   double m_scene_time = 0.0;   // dt summed on every render call
   void forgetFlow();
   void runFlowPass();
-  // The names and strings set on the scene: the mask names, each drawing consumer's tex (the four
-  // layers, the contour and the filled hull; consumer(k) takes them as 0-3, 4, 5), /chain and each
-  // drawable's /to.
-  struct Names
-  {
-    std::string pregain, fb, combine_a, combine_b;
-    std::string layer[4] = {"cv_display", "", "", ""};
-    std::string contour, hull_filled;
-    std::string layer_mask[4];
-    std::string mix_a, mix_b, mix_mask; // /mix/a, /mix/b, /mix/amount/mask
-    // An operation's image inputs: "<operation>/<NAME>" -> tex name ("" when absent).
-    std::map<std::string, std::string> op_images;
-    std::string chain = "input lumakey mask_combine";
-    std::string feedback_in = "input", lumakey_in = "input";
-    std::map<std::string, std::string> to; // drawable name -> its /to
-    std::string &consumer(int k)
-    {
-      return k < 4 ? layer[k] : (k == 4 ? contour : hull_filled);
-    }
-    const std::string &consumer(int k) const
-    {
-      return k < 4 ? layer[k] : (k == 4 ? contour : hull_filled);
-    }
-  };
   static constexpr int kConsumers = 6;
 
-  // One accepted word of /chain.
-  enum class EntryKind
-  {
-    Target,
-    Lumakey,
-    MaskCombine,
-    Feedback,
-    Mix,
-    User
-  };
-  struct ChainEntry
-  {
-    std::string name;
-    EntryKind kind;
-    int op = -1; // User: the index in m_ops
-  };
   // The accepted entries of a /chain string, in order; the refused words' warnings (key, message).
-  std::vector<ChainEntry>
+  std::vector<scene_plan::ChainEntry>
   parseChain(const std::string &chain,
              std::vector<std::pair<std::string, std::string>> &warnings) const;
 
-  // One frame's work, from the names and the enabled flags (GL thread; nothing caches it). An
-  // entry's position is its index in chain, and the screen's is chain.size().
-  struct Plan
-  {
-    std::vector<ChainEntry> chain;
-    std::vector<bool> runs;    // per entry: it is made this frame
-    std::vector<bool> sources; // per m_masks entry: the source (cv_<name>, motion) is made
-    // Per enabled drawable that draws somewhere: the positions it is drawn into that run (the
-    // screen's always does).
-    std::unordered_map<const Drawable *, std::vector<int>> into;
-    bool flow = false;                 // the flow field is in use
-    std::set<int> cameras;             // camera_<n> ids a running reader names
-    std::set<std::string> cv_textures; // CV tex names (no "cv_") a running reader names
-    std::vector<std::pair<std::string, std::string>> warnings; // (key, message)
-    int screen() const
-    {
-      return int(chain.size());
-    }
-  };
-  Plan plan(const Names &names) const;
+  scene_plan::Plan plan(const scene_plan::Names &names) const;
 
-  // What a name refers to, read at a position by earlier-only.
-  struct Lookup
-  {
-    enum Kind
-    {
-      None,      // "" or nothing
-      CvTex,     // a CV tex: cv_<name>
-      Camera,    // index: the camera id, -1 for camera
-      Mask,      // a source mask: index in m_masks
-      Entry,     // a listed entry made before the position: index in the chain
-      Refused,   // a listed entry at or after the position: index in the chain
-      NotListed, // lumakey, mask_combine, feedback, mix or an operation, not in /chain
-      Unknown
-    } kind = None;
-    int index = -1;
-  };
-  Lookup texLookup(const std::string &name, int position,
-                   const std::vector<ChainEntry> &chain) const;
-  Lookup maskLookup(const std::string &name, int position,
-                    const std::vector<ChainEntry> &chain) const;
+  scene_plan::Lookup texLookup(const std::string &name, int position,
+                               const std::vector<scene_plan::ChainEntry> &chain) const;
+  scene_plan::Lookup maskLookup(const std::string &name, int position,
+                                const std::vector<scene_plan::ChainEntry> &chain) const;
   int consumerIndex(const Drawable *d) const; // -1 when d is not a consumer
 
   // The loop is listed and displace/amt is not 0, or motion is needed.
@@ -315,10 +241,10 @@ private:
   // The names, written by their parameters on any thread, read on the GL thread, copied once per
   // use by names(). Every scene warning is printed once per key (an address and a name).
   mutable std::mutex m_names_lock;
-  Names m_names;
+  scene_plan::Names m_names;
   std::set<std::string> m_warned;
   void warnOnce(const std::string &key, const std::string &message);
-  Names names() const; // a copy, under the lock
+  scene_plan::Names names() const; // a copy, under the lock
   MaskProducer *findMask(const std::string &name);
   const MaskProducer *findMask(const std::string &name) const;
   int maskIndex(const std::string &name) const; // index in m_masks, -1 if none
@@ -387,43 +313,34 @@ private:
   void reloadOperation(UserOperation &op);
   bool isOperation(const std::string &name) const;
   uint64_t m_frame_index = 0; // render calls so far
-  void syncTargets(const Plan &plan);
-  void runUserPass(UserOperation &op, const Names &names, const Plan &plan, int position, float dt);
-  void runLoopPass(const Names &names, const Plan &plan, int position, float dt, bool fresh);
-  void runMixPass(const Names &names, const Plan &plan, int position);
+  void syncTargets(const scene_plan::Plan &plan);
+  void runUserPass(UserOperation &op, const scene_plan::Names &names, const scene_plan::Plan &plan,
+                   int position, float dt);
+  void runLoopPass(const scene_plan::Names &names, const scene_plan::Plan &plan, int position,
+                   float dt, bool fresh);
+  void runMixPass(const scene_plan::Names &names, const scene_plan::Plan &plan, int position);
   // Runs lumakey or mask_combine (at position) or a source mask (position -1).
-  void runMaskPass(MaskProducer &mask, const Names &names, const Plan &plan, int position,
-                   bool fresh);
+  void runMaskPass(MaskProducer &mask, const scene_plan::Names &names, const scene_plan::Plan &plan,
+                   int position, bool fresh);
   // The target of the mask a reader names, at its position: 0 for no mask, with a warning (once)
   // for a name that cannot be read.
-  GLuint resolveMask(const std::string &name, const std::string &address, const Plan &plan,
-                     int position, const std::string &reader);
+  GLuint resolveMask(const std::string &name, const std::string &address,
+                     const scene_plan::Plan &plan, int position, const std::string &reader);
 
-  // A named tex as a reader at a position reads it.
-  struct TexRef
-  {
-    int channels = 0; // 0 nothing, 1 mono, 2 mask, 3 colour
-    bool premultiplied = false;
-    GLuint id = 0;
-    // Screen texcoords -> the image's, and the area of the image that is read (min.xy, max.xy in
-    // image texcoords): the placement of a camera-space image's source. A screen-space one has the
-    // identity and no bounds, so a read past its edge gets what the texture's wrap mode gives.
-    glm::mat3 map{1.0f};
-    glm::vec4 bounds{-1e9f, -1e9f, 1e9f, 1e9f};
-  };
   // reader: what the name is read from ("input, which this drawable draws into", "lumakey"),
   // drawable: whether that is a drawable (for the wording of the warning).
-  TexRef resolveTex(const std::string &name, const std::string &address, const Plan &plan,
-                    int position, const std::string &reader, bool drawable);
+  scene_plan::TexRef resolveTex(const std::string &name, const std::string &address,
+                                const scene_plan::Plan &plan, int position,
+                                const std::string &reader, bool drawable);
   // Sets each consumer drawn into the entry at position: its attributes and external_texture.
-  void resolveConsumers(const Names &names, const Plan &plan, int position);
+  void resolveConsumers(const scene_plan::Names &names, const scene_plan::Plan &plan, int position);
   Drawable &consumerDrawable(int k);
   const Drawable &consumerDrawable(int k) const;
   static std::string consumerAddress(int k);
   // The tex names a reader may name, in order: "", cv_<name>, the GL masks, feedback, mix, the
   // operations, the targets /chain lists, camera, camera_<n>. And "" and the targets, for /feedback/in.
   std::vector<std::string> texChoices() const;
-  using Field = std::function<std::string &(Names &)>;
+  using Field = std::function<std::string &(scene_plan::Names &)>;
   using Choices = std::function<std::vector<std::string>()>;
   // A parameter holding a tex name: the field of m_names it reads and writes, under m_names_lock.
   Parameter nameParam(std::string address, const std::string &description, const Choices &choices,

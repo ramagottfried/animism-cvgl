@@ -6,6 +6,10 @@
 #include <iostream>
 
 using scene_helpers::readTextFile;
+using scene_plan::ChainEntry;
+using scene_plan::EntryKind;
+using scene_plan::Names;
+using scene_plan::Plan;
 
 bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen_size)
 {

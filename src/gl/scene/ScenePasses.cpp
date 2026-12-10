@@ -6,6 +6,12 @@
 #include <algorithm>
 
 using scene_helpers::oscAddr;
+using scene_plan::ChainEntry;
+using scene_plan::EntryKind;
+using scene_plan::Lookup;
+using scene_plan::Names;
+using scene_plan::Plan;
+using scene_plan::TexRef;
 
 GLuint Scene::getTexture(const std::string &name) const
 {
@@ -339,9 +345,8 @@ std::string Scene::consumerAddress(int k)
   return k == 4 ? "/gl/contour/tex" : "/gl/hull/filled/tex";
 }
 
-Scene::TexRef Scene::resolveTex(const std::string &name, const std::string &address,
-                                        const Plan &plan, int position, const std::string &reader,
-                                        bool drawable)
+TexRef Scene::resolveTex(const std::string &name, const std::string &address, const Plan &plan,
+                         int position, const std::string &reader, bool drawable)
 {
   TexRef r;
   const Lookup l = texLookup(name, position, plan.chain);

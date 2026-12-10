@@ -6,10 +6,13 @@
 #include <filesystem>
 #include <iostream>
 
-using scene_helpers::oscAddr;
 using scene_helpers::canonicalPath;
-using scene_helpers::readTextFile;
+using scene_helpers::oscAddr;
 using scene_helpers::printShaderLog;
+using scene_helpers::readTextFile;
+using scene_plan::Names;
+using scene_plan::Plan;
+using scene_plan::TexRef;
 
 bool Scene::isOperation(const std::string &name) const
 {
