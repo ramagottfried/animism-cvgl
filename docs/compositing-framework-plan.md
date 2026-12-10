@@ -1,7 +1,7 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
-G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Agreed, not specified: G5. Not started: C2, C3, W. Replaces stage 2 (flow smear) of
+G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Specified, not built: G5. Not started: C2, C3, W. Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
@@ -359,8 +359,8 @@ Each step is usable on its own.
   ISF header; the built-in shaders read from those folders too, nothing embedded. Discussed: see
   G4 (in discussion). Specified 2026-11-27: see the G4 spec. Built 2026-11-27 (G4 as built).
 - **G5** (name provisional; added 2026-12-10, G4 item 8). Persistent buffers for user operations: a
-  file reads its own last frame, so a trail or echo is a shader file beside the loop. Agreed in
-  chat: see G5 (in discussion). After the `Scene` split (`docs/scene-split-plan.md`).
+  file reads its own last frame, so a trail or echo is a shader file beside the loop. Discussed:
+  see G5 (in discussion). Specified 2026-12-10: see the G5 spec.
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -4214,6 +4214,211 @@ Agreed in chat 2026-12-10: items 1-5 as recommended.
 - Clearing the pair on every save. (item 4)
 - An `event` input type (trimmed in G4) so the shader decides what clearing means; and clearing only
   by rewriting `/chain`, which works but is clumsy from a cue. (item 5)
+
+## G5 spec
+
+Written 2026-12-10 from items 1-5 above. Points A-C ("Raised while writing") were agreed in chat the
+same day. Code names are the current ones
+(`src/gl/scene/`).
+
+### What it does
+
+A `.fs` file whose header says `"PERSISTENT": true` can read its own output from the frame before:
+
+```glsl
+/*{
+  "DESCRIPTION": "Trails: what was drawn fades over decay seconds.",
+  "PERSISTENT": true,
+  "INPUTS": [
+    { "NAME": "inputImage", "TYPE": "image" },
+    { "NAME": "decay", "TYPE": "float", "DEFAULT": 1.0, "MIN": 0.0, "MAX": 60.0,
+      "LABEL": "Seconds for the trails to fall to -60 dB (0 = no trails)" }
+  ]
+}*/
+#version 330 core
+out vec4 FragColor;
+void main()
+{
+  vec4 c = IMG_THIS_PIXEL(inputImage);
+  float k = decay > 0.0 ? pow(0.001, TIMEDELTA / decay) : 0.0;
+  FragColor = c + IMG_THIS_PIXEL(LASTFRAME) * k * (1.0 - c.a);
+}
+```
+
+That file is `shader-lib/trails.fs` (C): the built-in loop's fade, without its masks, gains and
+displacement.
+
+### The file's format (added to the G4 spec's)
+
+- `PERSISTENT`: a JSON boolean, optional; absent is `false`. Any other JSON type refuses the file.
+- `LASTFRAME` (A) is an image name that exists only in a `PERSISTENT` file, read through the same
+  `IMG_*` functions as an image input. It is premultiplied, like everything an operation reads. In
+  any other file it is an undeclared name, so using it there does not compile.
+- Reading `LASTFRAME` past the screen's edges gives transparent (B). An image input from a target
+  gives its edge colour there (G2-tex as built).
+- It is empty (transparent) on the first frame after the operation is listed, and after a clear.
+- An input may not be named `LASTFRAME` (a name the prelude defines) or `clear` (the operation's own
+  address), in any file.
+- Every pixel is still written every frame: a `discard` leaves what was there two frames ago.
+- A value written is read back every frame after, so an infinity or NaN stays until a clear.
+
+### What runs, and for how long
+
+- A `PERSISTENT` operation that has compiled runs every frame while listed in `/chain`, read or not,
+  as `feedback` does. So what it reads is made too: its image inputs' targets, cameras and CV texes
+  count as in use.
+- Its pair of `GL_RGBA32F` targets, at the screen's size, is made on its first run and freed at the
+  first render that does not list it. So unlisting and relisting it between two renders (both in one
+  cue bundle, say) clears nothing; `/clear` is for that. The loop already works this way.
+- Saving the file: `PERSISTENT` unchanged keeps the pair, whatever else changed in the code. Adding
+  or removing it keeps the old program and prints `<name>: PERSISTENT changed: restart to apply`.
+  The prelude recompiling keeps the pair.
+- `/gl/<op>/clear` and `/gl/feedback/clear` are triggers (no argument, or a number above 0; a 0 does
+  nothing), write-only like `/cv/track/reset`, so not in the panel. The operation's next run reads
+  an empty last frame and draws as usual, so that frame shows the new content alone. One sent while
+  it is not listed has no effect, since listing it starts empty.
+
+### Code
+
+`IsfOperation.hpp`, `IsfDesc`: `bool persistent = false;`. Read by `load`, `reload`, `parameters`,
+`plan`, `run` (the last four through `Operation::persistent()`) and `assembleSource`.
+
+`IsfOperation.cpp`:
+- `validName`: `LASTFRAME` joins the reserved set; `clear` is refused with
+  `"is the operation's own address"`.
+- `parseIsf`: the `PERSISTENT` key; `"PERSISTENT must be a boolean"`.
+- `assembleSource`: `#define LASTFRAME 8` ahead of the inputs' lines, when `desc.persistent`.
+
+`isf_prelude.glsl`: the ninth sampler, always declared, so that one prelude serves every file.
+
+```glsl
+uniform sampler2D _isf_last; // a PERSISTENT operation's own output, the frame before
+// in _isf_pixel:
+  if (i == 8) // LASTFRAME
+    return _isf_place(_isf_last, 3, mat3(1.0), vec4(0.0, 0.0, 1.0, 1.0), 1, uv);
+```
+
+`UserOperations::Operation`:
+
+```cpp
+    // What it drew, at the screen's size: RGBA16F, or RGBA32F when persistent.
+    std::unique_ptr<Framebuffer> target;
+    // Persistent only: what it drew the frame before. run swaps the two.
+    std::unique_ptr<Framebuffer> last;
+    bool made = false; // target was written this frame
+    // Persistent only, made by load: /clear was sent (any thread); the next run empties the pair.
+    std::unique_ptr<std::atomic<bool>> clear_pending;
+
+    bool persistent() const { return desc && desc->persistent; }
+```
+
+A pointer, because an `Operation` is moved into the list and an atomic cannot be.
+
+`UserOperations.cpp`:
+- `load`: after the values, `if (desc.persistent) op.clear_pending = ...(false)`.
+- `reload`: after the inputs' comparison, before anything compiles:
+  `if (desc.persistent != op.persistent())` prints the restart line and returns. An operation whose
+  header failed at boot counts as not persistent, so one that turns up `PERSISTENT` needs a restart
+  (its `/clear` is not registered). So a running operation that is persistent always has its flag.
+- `parameters`: for a persistent operation, before its inputs, `param::Trigger` at
+  `/gl/<op>/clear`, storing true in the flag.
+- `freeUnlisted`: frees `last` with `target`.
+- `run`:
+
+```cpp
+  const bool persistent = op.persistent();
+  if (!op.target)
+  {
+    op.target = std::make_unique<Framebuffer>(w, h, persistent ? GL_RGBA32F : GL_RGBA16F);
+    if (persistent)
+    {
+      op.last = std::make_unique<Framebuffer>(w, h, GL_RGBA32F);
+      *op.clear_pending = true; // a new pair holds whatever the memory held
+    }
+  }
+  if (persistent)
+  {
+    if (op.clear_pending->exchange(false))
+    {
+      op.target->clear();
+      op.last->clear();
+    }
+    std::swap(op.target, op.last);
+  }
+  // ... as now, and after the image units:
+  shader.setInt("_isf_last", kImages);
+  glActiveTexture(GL_TEXTURE0 + kImages);
+  glBindTexture(GL_TEXTURE_2D, persistent ? op.last->getTexID() : info.no_color);
+```
+
+`Scene::plan`: the pass that finds `feedback` also sets `runs` for a `User` entry whose operation is
+`persistent() && compiled()`. One that has not compiled keeps G4's rule (warned about only when
+something reads it).
+
+`Scene`: `std::atomic<bool> m_loop_clear{false}`, set by `/gl/feedback/clear` (registered after the
+loop's other parameters). `runLoopPass`, after making the pair if it has to: if
+`m_loop_clear.exchange(false)`, clears both buffers.
+
+Nothing else changes: `outputTexture` returns `target`, which is this frame's output in both cases,
+so `resolveTex`, `getTexture`, `texChoices` and `texLookup` are untouched. An operation naming itself
+as an image input stays refused.
+
+### Tests
+
+`test_isf`:
+- 2a gains: `"PERSISTENT": 1`, an input named `clear`, an input named `LASTFRAME`.
+- 2d. `"PERSISTENT": true` parses as persistent; `false` and absent do not.
+- 3c. The assembled source has `#define LASTFRAME 8` when persistent, and not otherwise.
+
+`test_gl_ops`, with a fixture `fixtures/shaders/accumulate.fs` (`PERSISTENT`; adds its float
+`amount`, default 0.25, to every channel of `LASTFRAME` read at `+ shift`):
+- 15. Listed and read by nothing: three renders give 0.75. Unlisted for a render, then listed: 0.25.
+- 15b. `trails` listed, reading a target, read by nothing: the target is made and `trails` shows it.
+- 16. `accumulate`'s texture is `GL_RGBA32F`, `copy`'s `GL_RGBA16F`.
+- 17. `/gl/accumulate/clear`: 0 does nothing; 1, and no argument, start again at 0.25; one sent while
+  unlisted leaves the next two renders at 0.25 and 0.5.
+- 18. `shift` 0.5, two renders: 0.5 on the left, 0.25 on the right (read past the edge).
+- 19. `trails` equals the loop: one target into both, one frame drawn, then five with nothing, at
+  decay 0.5 s: equal, at 0.316.
+- 20. Then `/gl/feedback/clear`: the loop is empty, `trails` is not.
+- 12g-i. Reload: new code keeps the pair; `PERSISTENT` removed, and added, print the restart line and
+  keep the old program.
+
+Manual check, `feedback-test.lua` (C): `i` gains a fourth state, `trails`: the mouse trail also goes
+into a target `strokes`, `/gl/chain` gains `strokes trails`, and layer 1 shows `trails` at 4 s, over
+the held loop. A new key `c` sends `/gl/trails/clear` and `/gl/feedback/clear`.
+
+### Not in G5
+
+Several instances of one file (W); ISF's `PASSES`; a size other than the screen's; reading another
+operation's last frame, or one listed later (still refused: earlier-only).
+
+### Docs on landing
+
+`CHANGELOG.md`; `ARCHITECTURE.md` §2 (user operations, reload on save, `render`, `getParameters`);
+this plan's status and "G5 as built".
+
+### Raised while writing (agreed 2026-12-10, as recommended)
+
+- **A. The name is `LASTFRAME`**, upper case like `TIME` and `FRAMEINDEX`, the other names the
+  engine supplies. Alternatives: `LASTOUTPUT`, which says whose frame it is; `lastFrame`, cased as
+  `inputImage` is.
+- **B. Past the edges, `LASTFRAME` is transparent**, as the loop's displaced read is. Alternative:
+  the edge colour, as image inputs give, which needs no rule of its own; but an operation that
+  moves its trails would draw streaks in from any edge they touch.
+- **C. `shader-lib/trails.fs` ships with it**, and `feedback-test.lua` gets the `i` state and the
+  `c` key. Alternative: the test fixture only, and you write the first real one.
+
+### Audit (2026-12-10, before building)
+
+Against the checklist (readers of every field, meaning to a fresh reader, triggers against what
+changes the data, lifecycle, user-chosen names):
+- A fresh pair was cleared at creation and the flag tested separately; a clear sent while unlisted
+  would have survived to the second frame. Now one path: making the pair sets the flag, and the same
+  run uses it.
+- A `PERSISTENT` operation that failed to compile would have run every frame only to warn. It runs
+  only when compiled.
+- "Listing it again clears it" (item 3) holds only across a render; stated above.
 
 ## To explore later
 
