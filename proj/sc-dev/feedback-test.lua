@@ -20,18 +20,18 @@ Keys (r reloads the cue, which is the starting state again):
      contours, with a camera).
   k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
      reads `shapes` alone).
-  m  G3-mix: off -> dissolve -> wipe -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
+  m  G3-mix: off -> dissolve -> reveal -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
      the loop (b). Dissolve: /chain gains `mix`, and amount follows mouseX() on frame ticks (left
-     is the camera, right the loop). Wipe: /chain gains `wipe mix`, the mouse trail goes `to wipe`
+     is the camera, right the loop). Reveal: /chain gains `reveal mix`, the mouse trail goes `to reveal`
      (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
-     camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
+     camera elsewhere. Off: layer 2 off, `mix` and `reveal` unlisted, the trail routed back.
      Composes with l and s.
   i  G4, G5: off -> rgb_split -> rgb_split then invert -> trails -> off. Layer 1 (above layer 2)
      shows the last operation: rgb_split of the camera, then invert reading rgb_split. While it
      shows, edit shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error
      keeps the old program and prints the log, and a new input prints the restart line. Trails:
      the loop is cleared and then takes only the camera; the mouse trail goes into a target
-     `strokes` instead (and `wipe`, when m is on it), /chain gains `strokes trails`, and layer 1
+     `strokes` instead (and `reveal`, when m is on it), /chain gains `strokes trails`, and layer 1
      shows `trails` (4 s to fall to -60 dB) above the loop. Composes with l, s and m.
   c  sends /gl/trails/clear and /gl/feedback/clear: both the operation's and the loop's trails
      empty at their next run.
@@ -46,25 +46,25 @@ local trail = {}
 local loop = true     -- `feedback` listed in /chain
 local shapes = false  -- item 1's example
 local keyLayer = false
-local mixMode = 0         -- 0 off, 1 dissolve, 2 wipe
+local mixMode = 0         -- 0 off, 1 dissolve, 2 reveal
 local opMode = 0          -- 0 off, 1 rgb_split, 2 rgb_split then invert, 3 trails
 
 local function chain()
     local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
     if loop then c = c .. " feedback" end
-    if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " wipe mix" end
+    if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " reveal mix" end
     if opMode == 1 then c = c .. " rgb_split"
     elseif opMode == 2 then c = c .. " rgb_split invert"
     elseif opMode == 3 then c = c .. " strokes trails" end
     return c
 end
 
--- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop. In
--- trails mode it stays out of the loop: into `strokes`, and the wipe's shape in wipe mode.
+-- Where the mouse trail goes: the `reveal` target in reveal mode, else item 1's shapes or the loop.
+-- In trails mode it stays out of the loop: into `strokes`, and `reveal` in reveal mode.
 local function sendTrail(out)
     local trails = opMode == 3
     if mixMode == 2 then
-        out:add("/gl/lua_shape/to", trails and "wipe strokes" or "wipe")
+        out:add("/gl/lua_shape/to", trails and "reveal strokes" or "reveal")
         out:add("/gl/lua_shape/width", 30)
     elseif trails then
         out:add("/gl/lua_shape/to", "strokes")
@@ -89,7 +89,7 @@ local function sendMix(out)
     out:add("/gl/mix/b", "feedback")
     out:add("/gl/mix/amount/invert", 0)
     if mixMode == 2 then
-        out:add("/gl/mix/amount/mask", "wipe")
+        out:add("/gl/mix/amount/mask", "reveal")
         out:add("/gl/mix/amount", 1.0)
     else
         out:add("/gl/mix/amount/mask", "")
@@ -224,7 +224,7 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         elseif key == "m" then
             mixMode = (mixMode + 1) % 3
             sendMix(outputBundle)
-            printc("green", "mix " .. ({ [0] = "off", "dissolve", "wipe" })[mixMode] ..
+            printc("green", "mix " .. ({ [0] = "off", "dissolve", "reveal" })[mixMode] ..
                 ": /chain \"" .. chain() .. "\"")
         elseif key == "i" then
             opMode = (opMode + 1) % 4
