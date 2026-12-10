@@ -10,8 +10,9 @@
 #include <vector>
 
 // The types Scene's chain planning and passes share: the names set on the scene, the parsed
-// /chain, one frame's plan, a name's lookup, a resolved tex.
+// /chain, one frame's plan, a name's lookup, a resolved tex, one render's values.
 
+class FillMesh;
 struct Drawable;
 
 namespace scene_plan
@@ -106,5 +107,12 @@ struct TexRef
   // identity and no bounds, so a read past its edge gets what the texture's wrap mode gives.
   glm::mat3 map{1.0f};
   glm::vec4 bounds{-1e9f, -1e9f, 1e9f, 1e9f};
+};
+
+// One render's values that its passes read, built at the top of Scene::render.
+struct RenderInfo
+{
+  FillMesh &quad;    // the fullscreen quad every full-target pass draws
+  double scene_time; // dt summed over every render call, this one included
 };
 } // namespace scene_plan

@@ -101,7 +101,7 @@ void Scene::runLoopPass(const Names &nm, const Plan &plan, int position, float d
       buffer = std::make_unique<Framebuffer>(m_screen_size.x, m_screen_size.y, GL_RGBA32F);
       buffer->clear();
     }
-    m_field_valid = false; // an old field must not move the new trails
+    m_flow.forgetField(); // an old field must not move the new trails
   }
   m_loop_n = 1 - m_loop_n;
   Framebuffer &current = *m_loop[m_loop_n];
@@ -150,8 +150,9 @@ void Scene::runLoopPass(const Names &nm, const Plan &plan, int position, float d
   glBindTexture(GL_TEXTURE_2D, previous.getTexID());
   // With no field the shader never reads unit 2 (step 0), but the driver checks every sampler
   // the program declares: texture 0 there is "unloadable" (macOS logs it).
+  const GLuint field = m_flow.fieldTexture();
   glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID());
+  glBindTexture(GL_TEXTURE_2D, field ? field : m_absent_mask->getTexID());
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_2D, pregain ? pregain : m_absent_mask->getTexID());
   glActiveTexture(GL_TEXTURE4);
@@ -271,10 +272,11 @@ void Scene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, i
     auto *ma = static_cast<MotionShaderSpec::Attributes *>(mask.attrs.get());
     ma->field_map = m_analysis_to_screen->sampleMatrix();
     ma->field_bounds = visibleBounds(*m_analysis_to_screen, m_analysis_area);
-    ma->aspect = m_flow ? float(m_flow->width()) / float(m_flow->height()) : 1.0f;
+    ma->aspect = m_flow.aspect();
     ma->fresh = fresh ? 1.0f : 0.0f;
     // A stale or missing field is never read, but the sampler needs a complete texture.
-    input = m_flow ? m_flow->field().getTexID() : m_absent_mask->getTexID();
+    const GLuint field = m_flow.fieldTexture();
+    input = field ? field : m_absent_mask->getTexID();
   }
   else if (cv)
   {

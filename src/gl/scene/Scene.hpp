@@ -11,6 +11,7 @@
 #include "gl/Texture.hpp"
 #include "gl/Transform2D.hpp"
 #include "gl/scene/ContourGeometryExtractor.hpp"
+#include "gl/scene/FlowField.hpp"
 #include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/ScenePlan.hpp"
 #include "params/IControllable.hpp"
@@ -21,7 +22,6 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/opencv.hpp>
-#include <opencv2/video/tracking.hpp>
 #include <optional>
 #include <set>
 #include <string>
@@ -108,7 +108,10 @@ public:
   void newCameraFrame(const cv::UMat &frame, double captureSeconds);
 
   // The flow field texture (RG16F, camera texcoords per second); 0 until flow has allocated it.
-  GLuint flowFieldTexture() const;
+  GLuint flowFieldTexture() const
+  {
+    return m_flow.fieldTexture();
+  }
 
   // The built-in parameters, then each operation's inputs under /<name>/.
   std::vector<Parameter> getParameters() override;
@@ -195,17 +198,9 @@ private:
   std::unique_ptr<ShaderSpec::Attributes> m_feedback_attrs;
   std::unique_ptr<FillMesh> m_quad;
 
-  // GPU flow on camera frames, feeding the loop's displace. The /flow/ parameters live in
-  // m_flow_attrs; the targets are made when a frame arrives, sized by it.
-  std::unique_ptr<ShaderSpec::Attributes> m_flow_attrs;
-  std::unique_ptr<FlowTargets> m_flow;
-  cv::Ptr<cv::DISOpticalFlow> m_dis; // method 2, created on first use
-  bool m_flow_pending = false; // a frame arrived that render has not consumed
-  bool m_field_valid = false;  // the field holds a result
-  double m_field_time = 0.0;   // scene time the field was written
-  double m_scene_time = 0.0;   // dt summed on every render call
-  void forgetFlow();
-  void runFlowPass();
+  // GPU flow on camera frames, feeding the loop's displace and the motion mask.
+  FlowField m_flow;
+  double m_scene_time = 0.0; // dt summed on every render call
   static constexpr int kConsumers = 6;
 
   // The accepted entries of a /chain string, in order; the refused words' warnings (key, message).

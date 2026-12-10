@@ -116,14 +116,8 @@ std::vector<Parameter> Scene::builtInParameters()
       final_params.push_back(std::move(p));
     }
   }
-  if (m_flow_attrs)
-  {
-    for (auto &p : m_shader_specs.at(FlowShaderSpec::tag::Name)->bindParameters(*m_flow_attrs))
-    {
-      p.address = "/gl/flow/" + p.address;
-      final_params.push_back(std::move(p));
-    }
-  }
+  for (auto &p : m_flow.parameters())
+    final_params.push_back(std::move(p));
   if (m_mix_attrs)
   {
     for (auto &p : m_shader_specs.at(MixShaderSpec::tag::Name)->bindParameters(*m_mix_attrs))

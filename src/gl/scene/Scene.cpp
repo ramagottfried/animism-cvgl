@@ -10,6 +10,7 @@ using scene_plan::ChainEntry;
 using scene_plan::EntryKind;
 using scene_plan::Names;
 using scene_plan::Plan;
+using scene_plan::RenderInfo;
 
 bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen_size)
 {
@@ -144,7 +145,7 @@ bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen
                     .camera_space = true});
 
   m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
-  m_flow_attrs = m_shader_specs.at(FlowShaderSpec::tag::Name)->createAttributes();
+  m_flow.init(*m_shader_specs.at(FlowShaderSpec::tag::Name));
   m_mix_attrs = m_shader_specs.at(MixShaderSpec::tag::Name)->createAttributes();
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
@@ -194,6 +195,14 @@ void Scene::uploadAllStatic()
   }
 }
 
+void Scene::newCameraFrame(const cv::UMat &frame, double captureSeconds)
+{
+  if (flowInUse())
+    m_flow.newCameraFrame(frame, captureSeconds);
+  else
+    m_flow.forget();
+}
+
 void Scene::render(float dt)
 {
   applyShaderChanges();
@@ -202,6 +211,7 @@ void Scene::render(float dt)
     sortDrawables();
   }
   m_scene_time += dt;
+  const RenderInfo info{*m_quad, m_scene_time};
 
   const Names nm = names();
   const Plan P = plan(nm);
@@ -278,10 +288,10 @@ void Scene::render(float dt)
 
   // Flow: a camera frame that arrived since the last render gives a new field.
   if (P.flow)
-    runFlowPass();
+    m_flow.run(m_renderer->getShader(FlowShaderSpec::tag::Name), info);
   else
-    forgetFlow();
-  const bool fresh = m_field_valid && m_scene_time - m_field_time <= 1.0;
+    m_flow.forget();
+  const bool fresh = m_flow.fresh(info);
 
   // The sources, then each entry that runs, in /chain order.
   for (size_t i = 0; i < m_masks.size(); ++i)
