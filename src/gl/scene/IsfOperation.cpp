@@ -81,11 +81,16 @@ bool validName(const std::string &n, std::string &why)
     why = "must not contain __";
     return false;
   }
-  static const std::set<std::string> reserved = {"TIME",      "TIMEDELTA", "FRAMEINDEX",
-                                                 "RENDERSIZE", "Texcoord",  "unpremultiply"};
+  static const std::set<std::string> reserved = {
+      "TIME", "TIMEDELTA", "FRAMEINDEX", "RENDERSIZE", "Texcoord", "unpremultiply", "LASTFRAME"};
   if (reserved.count(n) || startsWith(n, "IMG_") || startsWith(n, "isf_"))
   {
     why = "is a name the prelude defines";
+    return false;
+  }
+  if (n == "clear")
+  {
+    why = "is the operation's own address";
     return false;
   }
   return true;
@@ -315,6 +320,15 @@ bool parseIsf(const std::string &text, IsfDesc &out, std::string &error)
         out.inputs.push_back(std::move(in));
       }
     }
+    else if (k == "PERSISTENT")
+    {
+      if (!it.value().is_boolean())
+      {
+        error = "PERSISTENT must be a boolean";
+        return false;
+      }
+      out.persistent = it.value().get<bool>();
+    }
     else if (k != "ISFVSN")
     {
       error = "unknown header key " + k;
@@ -376,6 +390,8 @@ std::string assembleSource(const IsfDesc &desc, const std::string &fileText,
   out += prelude;
   if (!prelude.empty() && prelude.back() != '\n')
     out += '\n';
+  if (desc.persistent)
+    out += "#define LASTFRAME 8\n";
   int unit = 0;
   for (const auto &in : desc.inputs)
   {

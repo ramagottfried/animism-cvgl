@@ -217,6 +217,9 @@ std::vector<Parameter> Scene::builtInParameters()
       "/gl/feedback/in",
       "The target the loop takes in (\"\" = nothing: the loop holds only its trails).", [this]()
       { return targetChoices(); }, [](Names &n) -> std::string & { return n.feedback_in; }));
+  final_params.push_back(param::Trigger("/gl/feedback/clear",
+                                        "Empty the loop's trails, at its next run.",
+                                        [this]() { m_loop_clear = true; }));
   const Choices tex_choices = [this]() { return texChoices(); };
   final_params.push_back(nameParam(
       "/gl/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",

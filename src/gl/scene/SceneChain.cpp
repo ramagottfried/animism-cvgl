@@ -203,6 +203,13 @@ Plan Scene::plan(const Names &nm) const
       feedback_at = i;
   if (feedback_at >= 0)
     p.runs[feedback_at] = true;
+  for (int i = 0; i < n; ++i)
+    if (p.chain[i].kind == EntryKind::User)
+    {
+      const UserOperations::Operation &op = m_operations.list()[p.chain[i].op];
+      if (op.persistent() && op.compiled())
+        p.runs[i] = true;
+    }
 
   // Where each enabled drawable is drawn: the screen's position, or a listed target's.
   struct Drawn

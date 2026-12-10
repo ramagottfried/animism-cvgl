@@ -7,6 +7,7 @@
 #include "gl/scene/ShaderLibrary.hpp"
 #include "params/IControllable.hpp"
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -37,8 +38,18 @@ public:
     // One entry per non-image input, by NAME, made by load and never changed in size: a parameter
     // holds a pointer to its entry.
     std::map<std::string, Value> values;
-    std::unique_ptr<Framebuffer> target; // RGBA16F at the screen's size
-    bool made = false;                   // written this frame
+    // What it drew, at the screen's size: RGBA16F, or RGBA32F when persistent.
+    std::unique_ptr<Framebuffer> target;
+    // Persistent only: what it drew the frame before. run swaps the two.
+    std::unique_ptr<Framebuffer> last;
+    bool made = false; // target was written this frame
+    // Persistent only, made by load: /clear was sent (any thread); the next run empties the pair.
+    std::unique_ptr<std::atomic<bool>> clear_pending;
+
+    bool persistent() const
+    {
+      return desc && desc->persistent;
+    }
 
     bool compiled() const
     {
@@ -73,7 +84,7 @@ public:
 
   // The start of a render: no operation has drawn in it yet.
   void clearMade();
-  // Frees the target of each operation that chain does not list.
+  // Frees the target (and last frame) of each operation that chain does not list.
   void freeUnlisted(const std::vector<scene_plan::ChainEntry> &chain);
 
   static constexpr int kImages = 8; // parseIsf refuses more image inputs

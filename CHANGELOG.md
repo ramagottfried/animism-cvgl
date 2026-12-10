@@ -6,6 +6,38 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-10 (c) — Persistent user operations: a shader that reads its own last frame
+
+A user operation (a `.fs` file `/gl/chain` can list) whose header says `"PERSISTENT": true` can
+read what it drew the frame before, as the image `LASTFRAME`, through the same `IMG_*` functions as
+an image input. Trails, echoes and other accumulating effects are now a shader file, beside the
+built-in loop and with their own decay. `shader-lib/trails.fs` is one:
+
+```glsl
+vec4 c = IMG_THIS_PIXEL(inputImage);
+float k = decay > 0.0 ? pow(0.001, TIMEDELTA / decay) : 0.0;
+FragColor = c + IMG_THIS_PIXEL(LASTFRAME) * k * (1.0 - c.a);
+```
+
+```lua
+out:add("/gl/chain", "strokes trails")          -- `strokes` is a target
+out:add("/gl/lua_shape/to", "strokes screen")   -- draw into it, and on the screen as before
+out:add("/gl/trails/inputImage", "strokes")
+out:add("/gl/trails/decay", 4.0)                -- seconds to -60 dB
+out:add("/gl/layer/1/tex", "trails")
+out:add("/gl/layer/1/enable", 1)
+```
+
+- It runs every frame while listed, read or not, as `feedback` does, and starts empty when listed.
+- `LASTFRAME` is transparent past the screen's edge. A value that reaches infinity or NaN stays
+  until a clear.
+- `/gl/<name>/clear` and the new `/gl/feedback/clear` empty the trails (no argument, or a number
+  above 0). Neither is in the panel.
+- Saving the file keeps what it has accumulated; adding or removing `PERSISTENT` needs a restart.
+- An operation's input may no longer be named `clear` or `LASTFRAME` (the file is refused).
+
+Design: `docs/compositing-framework-plan.md`, G5 spec.
+
 ## 2026-12-10 (b) — `Scene` split into classes
 
 No behaviour change, except that when one save batch changes a built-in shader's file and an

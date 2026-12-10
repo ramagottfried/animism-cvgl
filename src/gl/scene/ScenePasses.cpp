@@ -119,6 +119,9 @@ void Scene::runLoopPass(const Names &nm, const Plan &plan, int position, float d
     }
     m_flow.forgetField(); // an old field must not move the new trails
   }
+  if (m_loop_clear.exchange(false))
+    for (auto &buffer : m_loop)
+      buffer->clear();
   m_loop_n = 1 - m_loop_n;
   Framebuffer &current = *m_loop[m_loop_n];
   Framebuffer &previous = *m_loop[1 - m_loop_n];

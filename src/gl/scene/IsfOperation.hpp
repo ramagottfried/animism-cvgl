@@ -31,6 +31,7 @@ struct IsfDesc
 {
   std::string description;      // "" when absent
   std::vector<IsfInput> inputs; // file order
+  bool persistent = false;      // may read its own previous frame as LASTFRAME
   int version_line = 0;         // 1-based line number of the #version line in the file
 };
 
@@ -43,8 +44,8 @@ bool hasIsfHeader(const std::string &text);
 bool parseIsf(const std::string &text, IsfDesc &out, std::string &error);
 
 // The source to compile: the file text up to and including the #version line, the prelude,
-// generated lines (a #define per image input, a uniform per other input), "#line <N + lineAdjust>"
-// where N is the file's line number of the line after the #version line, then the rest of the file
-// unchanged.
+// generated lines (LASTFRAME when persistent, a #define per image input, a uniform per other
+// input), "#line <N + lineAdjust>" where N is the file's line number of the line after the
+// #version line, then the rest of the file unchanged.
 std::string assembleSource(const IsfDesc &desc, const std::string &fileText,
                            const std::string &prelude, int lineAdjust);

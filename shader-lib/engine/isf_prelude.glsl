@@ -16,6 +16,7 @@ uniform mat3 _isf_map0, _isf_map1, _isf_map2, _isf_map3, _isf_map4, _isf_map5, _
 uniform vec4 _isf_bnd0, _isf_bnd1, _isf_bnd2, _isf_bnd3, _isf_bnd4, _isf_bnd5, _isf_bnd6,
     _isf_bnd7; // where each image is read: min.xy, max.xy
 uniform int _isf_pm0, _isf_pm1, _isf_pm2, _isf_pm3, _isf_pm4, _isf_pm5, _isf_pm6, _isf_pm7;
+uniform sampler2D _isf_last; // a PERSISTENT operation's own output, the frame before
 
 // mix.fs's sampleTex, with the coordinate as an argument.
 vec4 _isf_place(sampler2D t, int channels, mat3 map, vec4 bounds, int premultiplied, vec2 uv)
@@ -41,6 +42,8 @@ vec4 _isf_pixel(int i, vec2 uv)
   if (i == 5) return _isf_place(_isf_tex5, _isf_ch5, _isf_map5, _isf_bnd5, _isf_pm5, uv);
   if (i == 6) return _isf_place(_isf_tex6, _isf_ch6, _isf_map6, _isf_bnd6, _isf_pm6, uv);
   if (i == 7) return _isf_place(_isf_tex7, _isf_ch7, _isf_map7, _isf_bnd7, _isf_pm7, uv);
+  if (i == 8) // LASTFRAME
+    return _isf_place(_isf_last, 3, mat3(1.0), vec4(0.0, 0.0, 1.0, 1.0), 1, uv);
   return vec4(0.0);
 }
 

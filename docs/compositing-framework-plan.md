@@ -1,8 +1,8 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
-G3, G3-mix and G4 (2026-11-23 to 2026-11-27; see each "as built"). Specified, not built: G5. Not started: C2, C3, W. Replaces stage 2 (flow smear) of
-`docs/gl-feedback-plan.md`, which becomes step G1 here.
+G3, G3-mix, G4 (2026-11-23 to 2026-11-27) and G5 (2026-12-10); see each "as built". Not started:
+C2, C3, W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -360,7 +360,7 @@ Each step is usable on its own.
   G4 (in discussion). Specified 2026-11-27: see the G4 spec. Built 2026-11-27 (G4 as built).
 - **G5** (name provisional; added 2026-12-10, G4 item 8). Persistent buffers for user operations: a
   file reads its own last frame, so a trail or echo is a shader file beside the loop. Discussed:
-  see G5 (in discussion). Specified 2026-12-10: see the G5 spec.
+  see G5 (in discussion). Specified 2026-12-10: see the G5 spec. Built 2026-12-10 (G5 as built).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
   from any product.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
@@ -4217,6 +4217,8 @@ Agreed in chat 2026-12-10: items 1-5 as recommended.
 
 ## G5 spec
 
+Status: **built 2026-12-10**; see G5 as built, at the end of this spec. The manual check is not done.
+
 Written 2026-12-10 from items 1-5 above. Points A-C ("Raised while writing") were agreed in chat the
 same day. Code names are the current ones
 (`src/gl/scene/`).
@@ -4419,6 +4421,14 @@ changes the data, lifecycle, user-chosen names):
 - A `PERSISTENT` operation that failed to compile would have run every frame only to warn. It runs
   only when compiled.
 - "Listing it again clears it" (item 3) holds only across a render; stated above.
+
+### G5 as built
+
+Built to the spec, 2026-12-10, with no departures. What the spec left open:
+- **Test 20's number**: after the sixth frame without input, `trails` reads 0.251 (0.001^(6/30)).
+- **The `c` key** sends each clear with the argument 1.
+- **`feedback-test.lua`'s `i`** also re-sends where the mouse trail goes, so `strokes` joins
+  whichever destination `m` and `s` have chosen.
 
 ## To explore later
 

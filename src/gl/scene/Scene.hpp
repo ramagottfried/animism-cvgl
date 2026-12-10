@@ -260,6 +260,7 @@ private:
   // written each frame, the other holds last frame's. Made when the loop first runs.
   std::unique_ptr<Framebuffer> m_loop[2];
   int m_loop_n = 0;
+  std::atomic<bool> m_loop_clear{false}; // /gl/feedback/clear was sent; the next run empties both
   bool m_loop_made = false; // written this frame
   // The mix operation's output (RGBA16F, at the screen's size): made when mix first runs, freed
   // when it is not listed.

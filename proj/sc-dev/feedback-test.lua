@@ -1,6 +1,7 @@
 --[[ Manual check of the GL feedback loop (docs/gl-feedback-plan.md, stage 1), flow displace, the
 masks on the two gains (docs/compositing-framework-plan.md, G2), G3's /chain (the spec's
-"Tests", last paragraph) and G4's user operations (the G4 spec's manual check). init sends the
+"Tests", last paragraph), G4's user operations (the G4 spec's manual check) and G5's persistent
+operation `trails` (the G5 spec's manual check). init sends the
 starting state once: the loop listed in /chain, the frame in the loop and under it (route both),
 held, DIS flow, lumakey on pregain (dark content stays out of the loop, so the held trails show
 there). Set the rest from the ImGui panel, whose mask dropdowns also list the CV masks
@@ -25,11 +26,14 @@ Keys (r reloads the cue, which is the starting state again):
      (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
      camera elsewhere. Off: layer 2 off, `mix` and `wipe` unlisted, the trail routed back.
      Composes with l and s.
-  i  G4: off -> rgb_split -> rgb_split then invert -> off. Layer 1 (above layer 2) shows the last
-     operation: rgb_split of the camera, then invert reading rgb_split. While it shows, edit
-     shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error keeps the
-     old program and prints the log, and a new input prints the restart line. Composes with l, s
-     and m.
+  i  G4, G5: off -> rgb_split -> rgb_split then invert -> trails -> off. Layer 1 (above layer 2)
+     shows the last operation: rgb_split of the camera, then invert reading rgb_split. While it
+     shows, edit shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error
+     keeps the old program and prints the log, and a new input prints the restart line. Trails:
+     the mouse trail also goes into a target `strokes`, /chain gains `strokes trails`, and layer 1
+     shows `trails` (4 s to fall to -60 dB) over the held loop. Composes with l, s and m.
+  c  sends /gl/trails/clear and /gl/feedback/clear: both the operation's and the loop's trails
+     empty at their next run.
 Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
 Minimise and restore at the same size: the trails are kept. ]]
 
@@ -42,27 +46,30 @@ local loop = true     -- `feedback` listed in /chain
 local shapes = false  -- item 1's example
 local keyLayer = false
 local mixMode = 0         -- 0 off, 1 dissolve, 2 wipe
-local opMode = 0          -- 0 off, 1 rgb_split, 2 rgb_split then invert
+local opMode = 0          -- 0 off, 1 rgb_split, 2 rgb_split then invert, 3 trails
 
 local function chain()
     local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
     if loop then c = c .. " feedback" end
     if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " wipe mix" end
     if opMode == 1 then c = c .. " rgb_split"
-    elseif opMode == 2 then c = c .. " rgb_split invert" end
+    elseif opMode == 2 then c = c .. " rgb_split invert"
+    elseif opMode == 3 then c = c .. " strokes trails" end
     return c
 end
 
--- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop.
+-- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop; in
+-- trails mode also `strokes`.
 local function sendTrail(out)
+    local also = opMode == 3 and " strokes" or ""
     if mixMode == 2 then
-        out:add("/gl/lua_shape/to", "wipe")
+        out:add("/gl/lua_shape/to", "wipe" .. also)
         out:add("/gl/lua_shape/width", 30)
     elseif shapes then
-        out:add("/gl/lua_shape/to", "shapes")
+        out:add("/gl/lua_shape/to", "shapes" .. also)
         out:add("/gl/lua_shape/width", 30)
     else
-        out:add("/gl/lua_shape/to", "input")
+        out:add("/gl/lua_shape/to", "input" .. also)
         out:add("/gl/lua_shape/width", 4)
     end
 end
@@ -139,11 +146,14 @@ local function sendOps(out)
     out:add("/gl/chain", chain())
     out:add("/gl/rgb_split/inputImage", "camera")
     out:add("/gl/invert/inputImage", "rgb_split")
-    out:add("/gl/layer/1/tex", opMode == 2 and "invert" or "rgb_split")
+    out:add("/gl/trails/inputImage", "strokes")
+    out:add("/gl/trails/decay", 4.0)
+    out:add("/gl/layer/1/tex", opMode == 3 and "trails" or opMode == 2 and "invert" or "rgb_split")
     out:add("/gl/layer/1/to", "screen")
     out:add("/gl/layer/1/color", 1, 1, 1, 1)
     out:add("/gl/layer/1/order", 3)
     out:add("/gl/layer/1/enable", opMode ~= 0 and 1 or 0)
+    sendTrail(out)
 end
 
 local function sendKeyLayer(out)
@@ -154,7 +164,7 @@ end
 
 function cue.init(outputBundle, stateBundle, pieceTime)
     printc("green", "feedback test: mouse trail through the loop. " ..
-        "l loop, s item 1, k show the key, m mix, i operations")
+        "l loop, s item 1, k show the key, m mix, i operations, c clear trails")
     trail = {}
     loop, shapes, keyLayer, mixMode, opMode = true, false, false, 0, 0
     outputBundle:add("/gl/lua_shape/enable", 1)
@@ -213,10 +223,14 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
             printc("green", "mix " .. ({ [0] = "off", "dissolve", "wipe" })[mixMode] ..
                 ": /chain \"" .. chain() .. "\"")
         elseif key == "i" then
-            opMode = (opMode + 1) % 3
+            opMode = (opMode + 1) % 4
             sendOps(outputBundle)
-            local what = ({ [0] = "off", "rgb_split", "rgb_split, invert" })[opMode]
+            local what = ({ [0] = "off", "rgb_split", "rgb_split, invert", "trails" })[opMode]
             printc("green", "operations " .. what .. ": /chain \"" .. chain() .. "\"")
+        elseif key == "c" then
+            outputBundle:add("/gl/trails/clear", 1)
+            outputBundle:add("/gl/feedback/clear", 1)
+            printc("green", "cleared trails and the loop")
         end
     end
 end

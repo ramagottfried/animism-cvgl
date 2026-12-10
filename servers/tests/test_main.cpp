@@ -5413,8 +5413,11 @@ static bool test_isf()
       {"#version 410", "/*{}*/\n#version 410 core\n", "#version"},
       {"no #version", "/*{}*/\n// just a comment\n", "#version"},
       {"bad JSON", "/*{ \"DESCRIPTION\": }*/\n#version 330 core\n", "JSON"},
-      {"string DEFAULT on float",
-       wrap(in("{\"NAME\":\"a\",\"TYPE\":\"float\",\"DEFAULT\":\"x\"}")), "DEFAULT"},
+      {"string DEFAULT on float", wrap(in("{\"NAME\":\"a\",\"TYPE\":\"float\",\"DEFAULT\":\"x\"}")),
+       "DEFAULT"},
+      {"PERSISTENT 1", wrap("\"PERSISTENT\": 1"), "PERSISTENT"},
+      {"name clear", wrap(in("{\"NAME\":\"clear\",\"TYPE\":\"float\"}")), "clear"},
+      {"name LASTFRAME", wrap(in("{\"NAME\":\"LASTFRAME\",\"TYPE\":\"image\"}")), "LASTFRAME"},
   };
   bool allRefused = true;
   std::string firstBad;
@@ -5450,6 +5453,15 @@ static bool test_isf()
              !hasIsfHeader("// comment\n/*{}*/"),
          "header true; plain shader and // start false");
 
+  {
+    IsfDesc yes, no, absent;
+    std::string e1, e2, e3;
+    bool a = parseIsf(wrap("\"PERSISTENT\": true"), yes, e1) && yes.persistent;
+    bool b = parseIsf(wrap("\"PERSISTENT\": false"), no, e2) && !no.persistent;
+    bool c = parseIsf(wrap(""), absent, e3) && !absent.persistent;
+    report("2d PERSISTENT: true, false, absent", a && b && c, e1 + e2 + e3);
+  }
+
   // 3: assembleSource.
   {
     IsfDesc d;
@@ -5475,6 +5487,16 @@ static bool test_isf()
                                      has("uniform vec4 c;") && has("uniform vec2 p;") &&
                                      has("#define i0 0\n") && has("#define i1 1\n"),
            p ? "" : e);
+
+    IsfDesc yes, no;
+    parseIsf(wrap("\"PERSISTENT\": true"), yes, e);
+    parseIsf(wrap(""), no, e);
+    const std::string withLast = assembleSource(yes, wrap("\"PERSISTENT\": true"), "", 0);
+    const std::string without = assembleSource(no, wrap(""), "", 0);
+    report("3c #define LASTFRAME 8 only when persistent",
+           withLast.find("#define LASTFRAME 8\n") != std::string::npos &&
+               without.find("LASTFRAME") == std::string::npos,
+           "");
   }
   return ok;
 }
@@ -6244,6 +6266,53 @@ static bool test_gl_ops()
            occurrences(first, "rl_new.fs: new shader: restart to load") == 1 &&
                first.find("rl_old") == std::string::npos && second.find("rl_new") == std::string::npos,
            first.empty() ? "nothing printed" : first.substr(0, 100));
+
+    // 12g-i. PERSISTENT: new code keeps the pair; adding or removing the key keeps the old program.
+    auto pOp = [](bool persistent, const std::string &body)
+    {
+      return std::string("/*{ ") + (persistent ? "\"PERSISTENT\": true, " : "") +
+             "\"INPUTS\": [] }*/\n#version 330 core\nout vec4 FragColor;\nvoid main()\n{\n  " +
+             body + "\n}\n";
+    };
+    const std::string addTo = "FragColor = IMG_THIS_PIXEL(LASTFRAME) + vec4(";
+    const fs::path pFile = lib / "rl_p.fs";
+    auto freshP = [&](bool persistent, const std::string &body)
+    {
+      put(preludeFile, preludeOrig);
+      put(pFile, pOp(persistent, body));
+      begin({lib.string()});
+      chain("rl_p");
+      layer(1, "rl_p", "screen", 1, 1, 1, 1);
+      draw();
+      draw();
+    };
+    freshP(true, addTo + "0.25);");
+    Px p0 = readTex("rl_p", 0.5f, MID);
+    put(pFile, pOp(true, addTo + "0.1);"));
+    const std::string logG = reload(pFile.string());
+    Px p1 = readTex("rl_p", 0.5f, MID);
+    report("12g PERSISTENT unchanged, new code: the pair is kept",
+           isRgb(p0, 0.5f, 0.5f, 0.5f) && isRgb(p1, 0.6f, 0.6f, 0.6f) &&
+               logG.find("rl_p: reloaded") != std::string::npos,
+           "before " + str(p0) + "; after " + str(p1));
+
+    freshP(true, addTo + "0.25);");
+    put(pFile, pOp(false, "FragColor = vec4(0.9);"));
+    const std::string logH = reload(pFile.string());
+    Px p2 = readTex("rl_p", 0.5f, MID);
+    report("12h PERSISTENT removed: restart line, old program kept",
+           isRgb(p2, 0.75f, 0.75f, 0.75f) &&
+               logH.find("rl_p: PERSISTENT changed: restart to apply") != std::string::npos,
+           "pixel " + str(p2));
+
+    freshP(false, "FragColor = vec4(0.5, 0.0, 0.0, 1.0);");
+    put(pFile, pOp(true, addTo + "0.25);"));
+    const std::string logI = reload(pFile.string());
+    Px p3 = readTex("rl_p", 0.5f, MID);
+    report("12i PERSISTENT added: restart line, old program kept",
+           isRgb(p3, 0.5f, 0, 0) &&
+               logI.find("rl_p: PERSISTENT changed: restart to apply") != std::string::npos,
+           "pixel " + str(p3));
     fs::remove_all(tmp);
   }
 
@@ -6277,6 +6346,137 @@ static bool test_gl_ops()
     const Px s = readTex("long_name", 0.5f, MID);
     report("14 a long input name is set: its default, then a new value",
            close(d[0], 0.25f) && close(s[0], 0.75f), "default " + str(d) + "; set " + str(s));
+  }
+
+  // --- 15-20: persistent operations: accumulate (fixtures/shaders) adds amount to what it drew
+  // the frame before; trails is shader-lib's. ---
+  auto internalFormat = [&](const std::string &name)
+  {
+    const GLuint tex = scene->getTexture(name);
+    GLint f = 0;
+    if (tex)
+    {
+      glBindTexture(GL_TEXTURE_2D, tex);
+      glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &f);
+    }
+    return f;
+  };
+  auto drawN = [&](int n)
+  {
+    for (int i = 0; i < n; ++i)
+      draw();
+  };
+
+  // 15. Listed and read by nothing it still runs every frame; unlisting for a render empties it.
+  begin(kFolders);
+  {
+    chain("accumulate");
+    drawN(3);
+    Px three = readTex("accumulate", 0.5f, MID);
+    chain("");
+    draw();
+    chain("accumulate");
+    draw();
+    Px again = readTex("accumulate", 0.5f, MID);
+    report("15 persistent, read by nothing: 0.75 after three renders; unlisted once, 0.25",
+           isRgb(three, 0.75f, 0.75f, 0.75f) && close(three[3], 0.75f) &&
+               isRgb(again, 0.25f, 0.25f, 0.25f),
+           "three " + str(three) + "; relisted " + str(again));
+  }
+
+  // 15b. trails, listed and read by nothing, still makes its target and shows it.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("ta trails");
+    text("/gl/frame/to", "ta");
+    text("/gl/trails/inputImage", "ta");
+    draw();
+    Px l = readTex("trails", LEFT, MID), r = readTex("trails", RIGHT, MID);
+    report("15b trails, read by nothing, shows its target", isRgb(l, 1, 1, 1) && isRgb(r, 0, 0, 0),
+           "left " + str(l) + "; right " + str(r));
+  }
+
+  // 16. A persistent operation's texture is RGBA32F, another's RGBA16F.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("ta copy accumulate");
+    text("/gl/frame/to", "ta");
+    text("/gl/copy/inputImage", "ta");
+    layer(1, "copy", "screen", 1, 1, 1, 1);
+    draw();
+    const GLint fa = internalFormat("accumulate"), fc = internalFormat("copy");
+    report("16 accumulate is RGBA32F, copy RGBA16F", fa == GL_RGBA32F && fc == GL_RGBA16F,
+           "accumulate " + std::to_string(fa) + "; copy " + std::to_string(fc));
+  }
+
+  // 17. /clear: 0 does nothing; 1 and no argument start again; one sent while unlisted is spent.
+  begin(kFolders);
+  {
+    chain("accumulate");
+    drawN(3);
+    setParam("/gl/accumulate/clear", {0.0f});
+    draw();
+    Px zero = readTex("accumulate", 0.5f, MID);
+    setParam("/gl/accumulate/clear", {1.0f});
+    draw();
+    Px one = readTex("accumulate", 0.5f, MID);
+    draw();
+    setParam("/gl/accumulate/clear", {});
+    draw();
+    Px none = readTex("accumulate", 0.5f, MID);
+    chain("");
+    draw();
+    setParam("/gl/accumulate/clear", {});
+    chain("accumulate");
+    draw();
+    Px first = readTex("accumulate", 0.5f, MID);
+    draw();
+    Px second = readTex("accumulate", 0.5f, MID);
+    report("17 /clear: 0 nothing; 1 and no argument restart; unlisted, 0.25 then 0.5",
+           close(zero[0], 1.0f) && close(one[0], 0.25f) && close(none[0], 0.25f) &&
+               close(first[0], 0.25f) && close(second[0], 0.5f),
+           "0: " + str(zero) + "; 1: " + str(one) + "; none: " + str(none) +
+               "; unlisted: " + str(first) + " then " + str(second));
+  }
+
+  // 18. Past the screen's edge the last frame is transparent.
+  begin(kFolders);
+  {
+    chain("accumulate");
+    setParam("/gl/accumulate/shift", {0.5f});
+    drawN(2);
+    Px l = readTex("accumulate", LEFT, MID), r = readTex("accumulate", RIGHT, MID);
+    report("18 shift 0.5: 0.5 on the left, 0.25 on the right (past the edge)",
+           close(l[0], 0.5f) && close(r[0], 0.25f), "left " + str(l) + "; right " + str(r));
+  }
+
+  // 19-20. trails equals the loop: one target into both, one frame drawn, then five with nothing.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("ta feedback trails");
+    text("/gl/frame/to", "ta");
+    text("/gl/feedback/in", "ta");
+    text("/gl/trails/inputImage", "ta");
+    setParam("/gl/feedback/decay", {0.5f});
+    setParam("/gl/trails/decay", {0.5f});
+    draw();
+    enable(obj::Frame, false);
+    drawN(5);
+    Px loop = readTex("feedback", LEFT, MID), trails = readTex("trails", LEFT, MID);
+    report("19 trails equals the loop: 0.316 after one frame and five empty",
+           same(loop, trails, 0.01f) && close(trails[0], 0.316f, 0.01f),
+           "loop " + str(loop) + "; trails " + str(trails));
+
+    setParam("/gl/feedback/clear", {});
+    draw();
+    loop = readTex("feedback", LEFT, MID);
+    trails = readTex("trails", LEFT, MID);
+    report("20 /feedback/clear empties the loop, not trails",
+           close(loop[0], 0.0f, 0.01f) && close(trails[0], 0.251f, 0.01f),
+           "loop " + str(loop) + "; trails " + str(trails));
   }
   return ok;
 }

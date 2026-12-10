@@ -141,6 +141,8 @@ void UserOperations::load(ShaderLibrary &library, const std::set<std::string> &o
           break;
         }
       }
+      if (desc.persistent)
+        op.clear_pending = std::make_unique<std::atomic<bool>>(false);
       auto program = std::make_unique<Shader>(
           vertexSource, assembleSource(desc, text, library.prelude(), kIsfLineAdjust), true);
       if (program->getProgram())
@@ -184,6 +186,12 @@ void UserOperations::reload(Operation &op, ShaderLibrary &library)
   if (now != before)
   {
     std::cerr << "[Scene] " << op.name << ": inputs changed: restart to apply (" << op.path
+              << ")" << std::endl;
+    return;
+  }
+  if (desc.persistent != op.persistent())
+  {
+    std::cerr << "[Scene] " << op.name << ": PERSISTENT changed: restart to apply (" << op.path
               << ")" << std::endl;
     return;
   }
@@ -274,6 +282,13 @@ std::vector<Parameter> UserOperations::parameters(const ImageParameter &image)
   {
     if (!op.desc)
       continue;
+    if (op.persistent())
+    {
+      std::atomic<bool> *flag = op.clear_pending.get();
+      out.push_back(param::Trigger(oscAddr(op.name + "/clear"),
+                                   "Empty the last frame it reads, at its next run.",
+                                   [flag]() { *flag = true; }));
+    }
     for (const IsfInput &in : op.desc->inputs)
     {
       const std::string address = oscAddr(op.name + "/" + in.name);
@@ -346,7 +361,10 @@ void UserOperations::freeUnlisted(const std::vector<scene_plan::ChainEntry> &cha
         std::any_of(chain.begin(), chain.end(), [&](const scene_plan::ChainEntry &e)
                     { return e.kind == scene_plan::EntryKind::User && e.op == int(i); });
     if (!listed)
+    {
       m_list[i].target.reset();
+      m_list[i].last.reset();
+    }
   }
 }
 
@@ -362,8 +380,25 @@ void UserOperations::run(int index, const Images &images, const scene_plan::Rend
 {
   Operation &op = m_list[index];
   const int w = info.screen_size.x, h = info.screen_size.y;
+  const bool persistent = op.persistent();
   if (!op.target)
-    op.target = std::make_unique<Framebuffer>(w, h, GL_RGBA16F);
+  {
+    op.target = std::make_unique<Framebuffer>(w, h, persistent ? GL_RGBA32F : GL_RGBA16F);
+    if (persistent)
+    {
+      op.last = std::make_unique<Framebuffer>(w, h, GL_RGBA32F);
+      *op.clear_pending = true; // a new pair holds whatever the memory held
+    }
+  }
+  if (persistent)
+  {
+    if (op.clear_pending->exchange(false))
+    {
+      op.target->clear();
+      op.last->clear();
+    }
+    std::swap(op.target, op.last);
+  }
 
   op.target->bind();
   glDisable(GL_BLEND); // bind() turns it on
@@ -381,6 +416,9 @@ void UserOperations::run(int index, const Images &images, const scene_plan::Rend
     glActiveTexture(GL_TEXTURE0 + k);
     glBindTexture(GL_TEXTURE_2D, images[k].channels > 0 ? images[k].id : info.no_color);
   }
+  shader.setInt("_isf_last", kImages);
+  glActiveTexture(GL_TEXTURE0 + kImages);
+  glBindTexture(GL_TEXTURE_2D, persistent ? op.last->getTexID() : info.no_color);
   shader.setMat4(common_uniform::TransformMatrix, glm::mat4(1.0f));
   shader.setVec2("RENDERSIZE", glm::vec2(float(w), float(h)));
   shader.setFloat("TIME", float(info.scene_time));
