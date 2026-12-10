@@ -1,10 +1,11 @@
 #include "gl/scene/Scene.hpp"
 #include "gl/scene/SceneHelpers.hpp"
-#include "params/ParameterHelpers.hpp"
 #include "gl/scene/StandardShaderSpecs.hpp"
+#include "params/ParameterHelpers.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <set>
 
 using scene_helpers::canonicalPath;
 using scene_helpers::oscAddr;
@@ -137,7 +138,7 @@ void Scene::loadOperations()
     owned.insert(segmentAfterRoot(p.address));
 
   std::string vertexSource;
-  if (!readTextFile(resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  if (!readTextFile(m_library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
   {
     std::cerr << "[Scene] cannot read engine/basic_vertex.vs; no operation is loaded"
               << std::endl;
@@ -145,7 +146,7 @@ void Scene::loadOperations()
   }
 
   std::map<std::string, std::string> claimed; // name -> the file that has it
-  for (const std::string &folder : m_shader_paths)
+  for (const std::string &folder : m_library.folders())
   {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
@@ -242,7 +243,7 @@ void Scene::loadOperations()
         }
       }
       auto program = std::make_unique<Shader>(
-          vertexSource, assembleSource(desc, text, m_prelude, kIsfLineAdjust), true);
+          vertexSource, assembleSource(desc, text, m_library.prelude(), kIsfLineAdjust), true);
       if (program->getProgram())
         op.program = std::move(program);
       else
@@ -289,13 +290,13 @@ void Scene::reloadOperation(UserOperation &op)
   }
 
   std::string vertexSource;
-  if (!readTextFile(resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
+  if (!readTextFile(m_library.resolveShaderFile("engine/basic_vertex.vs"), vertexSource))
   {
     std::cerr << "[Scene] " << op.path << ": cannot read engine/basic_vertex.vs" << std::endl;
     return;
   }
   auto program = std::make_unique<Shader>(
-      vertexSource, assembleSource(desc, text, m_prelude, kIsfLineAdjust), true);
+      vertexSource, assembleSource(desc, text, m_library.prelude(), kIsfLineAdjust), true);
   if (!program->getProgram())
   {
     std::cerr << "[Scene] " << op.path << ": failed to compile; old program kept"
@@ -317,6 +318,46 @@ void Scene::reloadOperation(UserOperation &op)
   if (metaChanged)
     std::cout << "[Scene] " << op.name
               << ": ranges, defaults or labels changed: they apply at restart" << std::endl;
+}
+
+void Scene::applyOperationChanges(const ShaderLibrary::Changes &changes)
+{
+  if (changes.files.empty() && !changes.prelude)
+    return;
+  std::vector<std::string> folders;
+  for (const std::string &folder : m_library.folders())
+    folders.push_back(canonicalPath(folder));
+
+  std::set<std::string> done; // operations recompiled in this batch
+  for (const std::string &path : changes.files)
+  {
+    bool handled = false;
+    for (UserOperation &op : m_ops)
+      if (op.path == path)
+      {
+        reloadOperation(op);
+        done.insert(op.name);
+        handled = true;
+      }
+    if (handled)
+      continue;
+
+    const std::filesystem::path fp(path);
+    if (fp.extension() != ".fs" ||
+        std::find(folders.begin(), folders.end(), fp.parent_path().string()) == folders.end())
+      continue;
+    const std::string stem = fp.stem().string();
+    if (std::any_of(m_ops.begin(), m_ops.end(),
+                    [&](const UserOperation &op) { return op.name == stem; }))
+      continue;
+    if (m_told_new.insert(path).second)
+      std::cout << "[Scene] " << path << ": new shader: restart to load" << std::endl;
+  }
+
+  if (changes.prelude)
+    for (UserOperation &op : m_ops)
+      if (op.desc && !done.count(op.name))
+        reloadOperation(op);
 }
 
 // Each operation's inputs under /<name>/, in file order. A value's pointer stays valid: values is

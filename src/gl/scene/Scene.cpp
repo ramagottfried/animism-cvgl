@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <iostream>
 
-using scene_helpers::readTextFile;
 using scene_plan::ChainEntry;
 using scene_plan::EntryKind;
 using scene_plan::Names;
@@ -36,27 +35,9 @@ bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen
   }
   m_screen_size = screen_size;
 
-  m_shader_paths = shader_paths;
-  m_resolved.clear();
-  // 1. Define all the shader blueprints for the application.
-  defineShaderSpecs();
-
-  // 2. Load the actual shader programs using the blueprints.
-  if (!loadShaders())
+  // 1-2. The built-in specs and their programs, and the ISF prelude.
+  if (!m_library.init(shader_paths))
   {
-    return false;
-  }
-
-  // The prelude is read like a built-in's file: without it no operation could compile.
-  m_prelude_path = resolveShaderFile("engine/isf_prelude.glsl");
-  if (m_prelude_path.empty())
-  {
-    reportMissingShaderFile("engine/isf_prelude.glsl", "the ISF prelude");
-    return false;
-  }
-  if (!readTextFile(m_prelude_path, m_prelude))
-  {
-    std::cerr << "FATAL: cannot read the ISF prelude: " << m_prelude_path << std::endl;
     return false;
   }
 
@@ -68,10 +49,7 @@ bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen
   }
 
   // 4. Pass the loaded shaders to the renderer.
-  for (auto &[name, shader] : m_shaders)
-  {
-    m_renderer->registerShader(name, std::move(shader));
-  }
+  m_library.registerPrograms(*m_renderer);
 
   // 5. Register all default drawable objects.
   registerDrawable({.name = object::Frame,
@@ -144,12 +122,12 @@ bool Scene::init(const std::vector<std::string> &shader_paths, glm::ivec2 screen
                     .osc_prefix = "defect/dot",
                     .camera_space = true});
 
-  m_feedback_attrs = m_shader_specs.at(FeedbackShaderSpec::tag::Name)->createAttributes();
-  m_flow.init(*m_shader_specs.at(FlowShaderSpec::tag::Name));
-  m_mix_attrs = m_shader_specs.at(MixShaderSpec::tag::Name)->createAttributes();
+  m_feedback_attrs = m_library.specs().at(FeedbackShaderSpec::tag::Name)->createAttributes();
+  m_flow.init(*m_library.specs().at(FlowShaderSpec::tag::Name));
+  m_mix_attrs = m_library.specs().at(MixShaderSpec::tag::Name)->createAttributes();
   for (const char *name : {LumakeyShaderSpec::tag::Name, MotionShaderSpec::tag::Name,
                            MaskCombineShaderSpec::tag::Name})
-    m_masks.push_back({name, name, m_shader_specs.at(name)->createAttributes(), nullptr});
+    m_masks.push_back({name, name, m_library.specs().at(name)->createAttributes(), nullptr});
   // 1x1 targets holding one value; also a complete texture for any sampler with nothing to read.
   auto makeConstant = [](GLenum internal_format, GLenum format, const unsigned char *value)
   {
@@ -209,7 +187,7 @@ void Scene::setCvTexNames(std::vector<std::string> names)
   // One mask per name, ahead of the GL producers: it reads no mask, and any later one may read it.
   auto isCv = [](const MaskProducer &m) { return m.name.compare(0, 3, "cv_") == 0; };
   m_masks.erase(std::remove_if(m_masks.begin(), m_masks.end(), isCv), m_masks.end());
-  const ShaderSpec &spec = *m_shader_specs.at(CvMaskShaderSpec::tag::Name);
+  const ShaderSpec &spec = *m_library.specs().at(CvMaskShaderSpec::tag::Name);
   std::vector<MaskProducer> cv;
   for (const auto &n : m_sources.cvTexNames())
     cv.push_back({"cv_" + n, CvMaskShaderSpec::tag::Name, spec.createAttributes(), nullptr});
@@ -226,7 +204,7 @@ void Scene::setAnalysisFrame(const cv::Mat &frame)
 
 void Scene::render(float dt)
 {
-  applyShaderChanges();
+  applyOperationChanges(m_library.applyShaderChanges(*m_renderer));
   if (m_draw_order_dirty.exchange(false))
   {
     sortDrawables();
@@ -281,7 +259,7 @@ void Scene::render(float dt)
           std::find(it->second.begin(), it->second.end(), position) != it->second.end())
         m_pass_list.push_back(d);
     }
-    m_renderer->draw(m_pass_list, m_shader_specs, context);
+    m_renderer->draw(m_pass_list, m_library.specs(), context);
   };
 
   syncTargets(P);
@@ -341,12 +319,6 @@ void Scene::render(float dt)
   ++m_frame_index;
 }
 
-Scene::~Scene()
-{
-  // The watcher's thread calls into this scene: stop it before anything else goes.
-  m_shader_watcher.reset();
-}
-
 void Scene::registerDrawable(const DrawableConfig &config)
 {
   Drawable &d = m_drawables[config.name];
@@ -362,8 +334,8 @@ void Scene::registerDrawable(const DrawableConfig &config)
     m_names.to[config.name] = "screen";
   }
 
-  const auto spec = m_shader_specs.find(config.shader);
-  if (spec == m_shader_specs.end())
+  const auto spec = m_library.specs().find(config.shader);
+  if (spec == m_library.specs().end())
   {
     std::cerr << "[Scene] drawable '" << config.name << "' names unknown shader '"
               << config.shader << "'" << std::endl;

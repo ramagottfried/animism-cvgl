@@ -13,6 +13,13 @@ placements and each render's maps (made by `place(screen_size)` at the top of `r
 in `Sources`, not `RenderInfo`, because `analysisToScreen()` is read between renders), registers
 `/video/<n>/fit|area`, and hands its images out as `TexRef`s (`cvTex`, `cameraTex`). `Scene` keeps
 the `cv_` masks, the `frame` drawable's texture and `cvTexturesInUse`/`camerasInUse`.
+Step (v) landed: `ShaderLibrary` (`gl/scene/ShaderLibrary.hpp`) holds the built-in specs (read
+through `specs()`), their programs until `registerPrograms` hands them to the renderer, the folders,
+the ISF prelude and reload on save. A render's reload has two halves: `applyShaderChanges(renderer)`
+re-reads the prelude, recompiles the built-ins and returns the other changed files (`Changes`), which
+`Scene::applyOperationChanges` gives to the operations (`m_told_new` stays with them). One
+observable difference: when a single render's batch holds both a built-in's file and an operation's,
+the built-ins' lines print first, where before they interleaved in path order.
 Lands before G5 (`docs/compositing-framework-plan.md`,
 persistent buffers), so that G5 is built in the user-operation code's own file.
 

@@ -14,10 +14,10 @@
 #include "gl/scene/FlowField.hpp"
 #include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/ScenePlan.hpp"
+#include "gl/scene/ShaderLibrary.hpp"
 #include "gl/scene/Sources.hpp"
 #include "params/IControllable.hpp"
 #include <atomic>
-#include <efsw/efsw.hpp>
 #include <functional>
 #include <map>
 #include <memory>
@@ -56,7 +56,7 @@ public:
   static constexpr const char *kOscRoot = "/gl";
 
   Scene() = default;
-  ~Scene() override;
+  ~Scene() override = default;
 
   // shader_paths: shader folders in priority order; a built-in's file is the first
   // <folder>/<file> that exists. screen_size is the screen's size in pixels, fixed from here on.
@@ -71,9 +71,15 @@ public:
 
   // Reload on save: one watcher over every shader folder (recursive). A change is noted on the
   // watcher's thread and acted on at the start of the next render. Call after loadOperations().
-  void watchShaders();
+  void watchShaders()
+  {
+    m_library.watchShaders();
+  }
   // Notes a changed file for the next render; any thread. Tests call it without a watcher.
-  void shaderFileChanged(const std::string &path);
+  void shaderFileChanged(const std::string &path)
+  {
+    m_library.shaderFileChanged(path);
+  }
 
   // /chain lists the targets and operations in run order; each drawable is drawn into the targets
   // /<prefix>/to names, and the screen comes last. The scene binds and clears its own screen and
@@ -175,26 +181,13 @@ public:
                         int resolution, float half_w, float half_h, float resize_factor);
 
 private:
-  void defineShaderSpecs();
-  bool loadShaders();
   std::vector<Parameter> builtInParameters();
-  // The canonical path of the first <folder>/<rel> that is a regular file, "" when none; a later
-  // folder holding it too prints one line naming both (once per rel).
-  std::string resolveShaderFile(const std::string &rel);
-  void reportMissingShaderFile(const std::string &rel, const std::string &what) const;
   void sortDrawables();
 
   std::unique_ptr<Renderer> m_renderer;
 
-  std::unordered_map<std::string, std::unique_ptr<ShaderSpec>> m_shader_specs;
-  std::unordered_map<std::string, std::unique_ptr<Shader>> m_shaders;
-  // The folders init() was given, in priority order.
-  std::vector<std::string> m_shader_paths;
-  std::map<std::string, std::string> m_resolved; // rel -> resolveShaderFile's answer
-  // engine/isf_prelude.glsl: its resolved path and text, put into every operation's source.
-  std::string m_prelude_path, m_prelude;
-  // Built-in spec name -> (vertex, fragment) resolved paths, canonical.
-  std::map<std::string, std::pair<std::string, std::string>> m_builtin_files;
+  // The built-in specs and their programs' files, the ISF prelude, and reload on save.
+  ShaderLibrary m_library;
 
   std::unordered_map<std::string, Drawable> m_drawables;
   std::vector<const Drawable *> m_draw_order_cache;
@@ -295,28 +288,10 @@ private:
   };
   std::vector<UserOperation> m_ops;
 
-  // Reload. The listener is declared before the watcher so the watcher, whose destructor joins
-  // its thread, is destroyed first.
-  class ShaderFileListener : public efsw::FileWatchListener
-  {
-  public:
-    explicit ShaderFileListener(Scene *scene) : m_scene(scene)
-    {
-    }
-    void handleFileAction(efsw::WatchID watchid, const std::string &dir,
-                          const std::string &filename, efsw::Action action,
-                          std::string oldFilename) override;
-
-  private:
-    Scene *m_scene;
-  };
-  std::unique_ptr<ShaderFileListener> m_shader_listener;
-  std::unique_ptr<efsw::FileWatcher> m_shader_watcher;
-  std::mutex m_reload_lock;
-  std::set<std::string> m_changed_files; // guarded by m_reload_lock
-  std::set<std::string> m_told_new;      // new .fs files already reported; GL thread
-  void applyShaderChanges();
-  void reloadBuiltIn(const std::string &name);
+  std::set<std::string> m_told_new; // new .fs files already reported; GL thread
+  // Reloads each operation whose file is among changes.files (every one when the prelude changed)
+  // and tells, once each, of a new .fs directly in a shader folder.
+  void applyOperationChanges(const ShaderLibrary::Changes &changes);
   // Re-reads the operation's file and recompiles it; false when the old program stays.
   void reloadOperation(UserOperation &op);
   bool isOperation(const std::string &name) const;

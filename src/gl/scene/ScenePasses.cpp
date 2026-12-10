@@ -140,7 +140,7 @@ void Scene::runLoopPass(const Names &nm, const Plan &plan, int position, float d
   GLuint fb = resolveMask(nm.fb, "/gl/feedback/fb/mask", plan, position, "feedback");
 
   Shader *shader = m_renderer->getShader(FeedbackShaderSpec::tag::Name);
-  const auto &spec = m_shader_specs.at(FeedbackShaderSpec::tag::Name);
+  const auto &spec = m_library.specs().at(FeedbackShaderSpec::tag::Name);
   current.bind();
   glDisable(GL_BLEND);
   shader->use();
@@ -195,7 +195,7 @@ void Scene::runMixPass(const Names &nm, const Plan &plan, int position)
   glDisable(GL_BLEND); // bind() turns it on
   Shader *shader = m_renderer->getShader(MixShaderSpec::tag::Name);
   shader->use();
-  m_shader_specs.at(MixShaderSpec::tag::Name)->setupUniforms(shader, attrs, RenderContext{});
+  m_library.specs().at(MixShaderSpec::tag::Name)->setupUniforms(shader, attrs, RenderContext{});
   // Every sampler needs a complete texture, used or not.
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, a.channels > 0 ? a.id : m_no_color->getTexID());
@@ -319,7 +319,7 @@ void Scene::runMaskPass(MaskProducer &mask, const Names &nm, const Plan &plan, i
   mask.target->bind();
   glDisable(GL_BLEND); // bind() turns it on
   shader->use();
-  m_shader_specs.at(mask.shader)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
+  m_library.specs().at(mask.shader)->setupUniforms(shader, mask.attrs.get(), RenderContext{});
   if (second)
   {
     glActiveTexture(GL_TEXTURE1);

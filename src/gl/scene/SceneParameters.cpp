@@ -96,9 +96,9 @@ std::vector<Parameter> Scene::builtInParameters()
         }));
 
     // The shader spec binds its parameters to this drawable's attribute block.
-    if (m_shader_specs.count(drawable.shader_name))
+    if (m_library.specs().count(drawable.shader_name))
     {
-      const auto &spec = m_shader_specs.at(drawable.shader_name);
+      const auto &spec = m_library.specs().at(drawable.shader_name);
       for (auto &p : spec->bindParameters(*drawable.attributes))
       {
         p.address = oscAddr(prefix + "/" + p.address);
@@ -110,7 +110,8 @@ std::vector<Parameter> Scene::builtInParameters()
   // Parameters that belong to the scene rather than to one drawable.
   if (m_feedback_attrs)
   {
-    for (auto &p : m_shader_specs.at(FeedbackShaderSpec::tag::Name)->bindParameters(*m_feedback_attrs))
+    for (auto &p :
+         m_library.specs().at(FeedbackShaderSpec::tag::Name)->bindParameters(*m_feedback_attrs))
     {
       p.address = "/gl/feedback/" + p.address;
       final_params.push_back(std::move(p));
@@ -120,7 +121,7 @@ std::vector<Parameter> Scene::builtInParameters()
     final_params.push_back(std::move(p));
   if (m_mix_attrs)
   {
-    for (auto &p : m_shader_specs.at(MixShaderSpec::tag::Name)->bindParameters(*m_mix_attrs))
+    for (auto &p : m_library.specs().at(MixShaderSpec::tag::Name)->bindParameters(*m_mix_attrs))
     {
       p.address = "/gl/mix/" + p.address;
       final_params.push_back(std::move(p));
@@ -128,7 +129,7 @@ std::vector<Parameter> Scene::builtInParameters()
   }
   for (auto &m : m_masks)
   {
-    for (auto &p : m_shader_specs.at(m.shader)->bindParameters(*m.attrs))
+    for (auto &p : m_library.specs().at(m.shader)->bindParameters(*m.attrs))
     {
       p.address = oscAddr(m.name + "/" + p.address);
       final_params.push_back(std::move(p));
