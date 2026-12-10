@@ -4217,7 +4217,8 @@ Agreed in chat 2026-12-10: items 1-5 as recommended.
 
 ## G5 spec
 
-Status: **built 2026-12-10**; see G5 as built, at the end of this spec. The manual check is not done.
+Status: **built 2026-12-10**; see G5 as built, at the end of this spec. Checked by hand:
+`feedback-test.lua`'s `trails` state. Not yet: its `c` key, and saving `trails.fs` while it runs.
 
 Written 2026-12-10 from items 1-5 above. Points A-C ("Raised while writing") were agreed in chat the
 same day. Code names are the current ones
@@ -4427,8 +4428,9 @@ changes the data, lifecycle, user-chosen names):
 Built to the spec, 2026-12-10, with no departures. What the spec left open:
 - **Test 20's number**: after the sixth frame without input, `trails` reads 0.251 (0.001^(6/30)).
 - **The `c` key** sends each clear with the argument 1.
-- **`feedback-test.lua`'s `i`** also re-sends where the mouse trail goes, so `strokes` joins
-  whichever destination `m` and `s` have chosen.
+- **`feedback-test.lua`'s `trails` state** departs from the manual check, at the first look at it: the
+  mouse trail goes into `strokes` only (plus `wipe` when `m` needs it), and the loop is cleared on
+  entry. Going into the loop too, it was held there and never faded, under the trails that do.
 
 ## To explore later
 

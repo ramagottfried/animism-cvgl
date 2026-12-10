@@ -30,8 +30,9 @@ Keys (r reloads the cue, which is the starting state again):
      shows the last operation: rgb_split of the camera, then invert reading rgb_split. While it
      shows, edit shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error
      keeps the old program and prints the log, and a new input prints the restart line. Trails:
-     the mouse trail also goes into a target `strokes`, /chain gains `strokes trails`, and layer 1
-     shows `trails` (4 s to fall to -60 dB) over the held loop. Composes with l, s and m.
+     the loop is cleared and then takes only the camera; the mouse trail goes into a target
+     `strokes` instead (and `wipe`, when m is on it), /chain gains `strokes trails`, and layer 1
+     shows `trails` (4 s to fall to -60 dB) above the loop. Composes with l, s and m.
   c  sends /gl/trails/clear and /gl/feedback/clear: both the operation's and the loop's trails
      empty at their next run.
 Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
@@ -58,18 +59,21 @@ local function chain()
     return c
 end
 
--- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop; in
--- trails mode also `strokes`.
+-- Where the mouse trail goes: the wipe's shape in wipe mode, else item 1's shapes or the loop. In
+-- trails mode it stays out of the loop: into `strokes`, and the wipe's shape in wipe mode.
 local function sendTrail(out)
-    local also = opMode == 3 and " strokes" or ""
+    local trails = opMode == 3
     if mixMode == 2 then
-        out:add("/gl/lua_shape/to", "wipe" .. also)
+        out:add("/gl/lua_shape/to", trails and "wipe strokes" or "wipe")
         out:add("/gl/lua_shape/width", 30)
+    elseif trails then
+        out:add("/gl/lua_shape/to", "strokes")
+        out:add("/gl/lua_shape/width", 4)
     elseif shapes then
-        out:add("/gl/lua_shape/to", "shapes" .. also)
+        out:add("/gl/lua_shape/to", "shapes")
         out:add("/gl/lua_shape/width", 30)
     else
-        out:add("/gl/lua_shape/to", "input" .. also)
+        out:add("/gl/lua_shape/to", "input")
         out:add("/gl/lua_shape/width", 4)
     end
 end
@@ -225,6 +229,8 @@ function cue.update(event, analysis, outputBundle, stateBundle, cueTime, pieceTi
         elseif key == "i" then
             opMode = (opMode + 1) % 4
             sendOps(outputBundle)
+            -- The loop may hold the mouse trail from before.
+            if opMode == 3 then outputBundle:add("/gl/feedback/clear", 1) end
             local what = ({ [0] = "off", "rgb_split", "rgb_split, invert", "trails" })[opMode]
             printc("green", "operations " .. what .. ": /chain \"" .. chain() .. "\"")
         elseif key == "c" then
