@@ -30,8 +30,8 @@ struct Names
   std::string mix_a, mix_b, mix_mask; // /mix/a, /mix/b, /mix/amount/mask
   // An operation's image inputs: "<operation>/<NAME>" -> tex name ("" when absent).
   std::map<std::string, std::string> op_images;
-  std::string chain = "input lumakey mask_combine";
-  std::string feedback_in = "input", lumakey_in = "input";
+  std::string chain = "_input lumakey mask_combine";
+  std::string feedback_in = "_input", lumakey_in = "_input";
   std::map<std::string, std::string> to; // drawable name -> its /to
   std::string &consumer(int k)
   {

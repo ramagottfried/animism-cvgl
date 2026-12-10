@@ -3,7 +3,6 @@
 #include "gl/scene/SceneHelpers.hpp"
 #include "gl/scene/StandardShaderSpecs.hpp"
 #include <algorithm>
-#include <cstring>
 #include <iostream>
 #include <sstream>
 
@@ -42,8 +41,6 @@ Scene::parseChain(const std::string &chain,
     return std::any_of(entries.begin(), entries.end(),
                        [&](const ChainEntry &e) { return e.name == word; });
   };
-  auto startsWith = [](const std::string &word, const char *prefix)
-  { return word.compare(0, std::strlen(prefix), prefix) == 0; };
 
   int targets = 0;
   std::istringstream in(chain);
@@ -82,17 +79,17 @@ Scene::parseChain(const std::string &chain,
       refuse(word, "is implicit and last");
       continue;
     }
-    if (word == MotionShaderSpec::tag::Name || startsWith(word, "cv_") ||
-        startsWith(word, "camera"))
+    if (word[0] != '_')
     {
-      refuse(word, "is reserved");
+      refuse(word, "is not an operation (a target's name starts with _)");
       continue;
     }
     const bool name =
+        word.size() > 1 &&
         std::all_of(word.begin(), word.end(), [](char c)
                     { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
     if (!name)
-      refuse(word, "is not a name ([a-z0-9_]+)");
+      refuse(word, "is not a target's name (_ then [a-z0-9_]+)");
     else if (listed(word))
       refuse(word, "is already listed");
     else if (targets >= kMaxTargets)

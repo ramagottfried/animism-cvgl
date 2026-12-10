@@ -12,27 +12,28 @@ The loop is shown by layer 4 (/layer/4/tex feedback), at its /layer/4/order.
 Keys (r reloads the cue, which is the starting state again):
   l  loop off / on by rewriting /chain. Off: layer 4 shows nothing and warns once that
      'feedback' is not in /chain; the frame and the bezier stay. On: the trails restart empty.
-  s  G3 item 1's example on / off: /chain "shapes input lumakey feedback", /contour/to shapes,
-     /lumakey/in shapes. The mouse trail goes into `shapes` instead of the loop (wide, so there is
-     a shape without a camera), and a swept bezier goes into `input` (content without a camera).
+  s  G3 item 1's example on / off: /chain "_shapes _input lumakey feedback", /contour/to _shapes,
+     /lumakey/in _shapes. The mouse trail goes into `_shapes` instead of the loop (wide, so there
+     is a shape without a camera), and a swept bezier goes into `_input` (content without a
+     camera).
      The pregain mask is lumakey inverted and the trails fade, so the frame and the bezier enter
      the loop everywhere except under the shapes: a dark stroke follows the mouse (and the
      contours, with a camera).
   k  layer 3 shows lumakey in red: red only where a shape is drawn, never over the frame (the key
-     reads `shapes` alone).
+     reads `_shapes` alone).
   m  G3-mix: off -> dissolve -> reveal -> off. Layer 2 (above layer 4) shows `mix` of camera (a) and
      the loop (b). Dissolve: /chain gains `mix`, and amount follows mouseX() on frame ticks (left
-     is the camera, right the loop). Reveal: /chain gains `reveal mix`, the mouse trail goes `to reveal`
-     (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the trail and the
-     camera elsewhere. Off: layer 2 off, `mix` and `reveal` unlisted, the trail routed back.
-     Composes with l and s.
+     is the camera, right the loop). Reveal: /chain gains `_reveal mix`, the mouse trail goes
+     `to _reveal` (width 30) and is /mix/amount/mask at amount 1: the loop shows only along the
+     trail and the camera elsewhere. Off: layer 2 off, `mix` and `_reveal` unlisted, the trail
+     routed back. Composes with l and s.
   i  G4, G5: off -> rgb_split -> rgb_split then invert -> trails -> off. Layer 1 (above layer 2)
      shows the last operation: rgb_split of the camera, then invert reading rgb_split. While it
      shows, edit shader-lib/rgb_split.fs: a code change shows at the next render, a syntax error
      keeps the old program and prints the log, and a new input prints the restart line. Trails:
      the loop is cleared and then takes only the camera; the mouse trail goes into a target
-     `strokes` instead (and `reveal`, when m is on it), /chain gains `strokes trails`, and layer 1
-     shows `trails` (4 s to fall to -60 dB) above the loop. Composes with l, s and m.
+     `_strokes` instead (and `_reveal`, when m is on it), /chain gains `_strokes trails`, and
+     layer 1 shows `trails` (4 s to fall to -60 dB) above the loop. Composes with l, s and m.
   c  sends /gl/trails/clear and /gl/feedback/clear: both the operation's and the loop's trails
      empty at their next run.
 Resize the window with the loop on: the trails clear and restart at the new size, unstretched.
@@ -50,30 +51,30 @@ local mixMode = 0         -- 0 off, 1 dissolve, 2 reveal
 local opMode = 0          -- 0 off, 1 rgb_split, 2 rgb_split then invert, 3 trails
 
 local function chain()
-    local c = shapes and "shapes input lumakey" or "input lumakey mask_combine"
+    local c = shapes and "_shapes _input lumakey" or "_input lumakey mask_combine"
     if loop then c = c .. " feedback" end
-    if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " reveal mix" end
+    if mixMode == 1 then c = c .. " mix" elseif mixMode == 2 then c = c .. " _reveal mix" end
     if opMode == 1 then c = c .. " rgb_split"
     elseif opMode == 2 then c = c .. " rgb_split invert"
-    elseif opMode == 3 then c = c .. " strokes trails" end
+    elseif opMode == 3 then c = c .. " _strokes trails" end
     return c
 end
 
--- Where the mouse trail goes: the `reveal` target in reveal mode, else item 1's shapes or the loop.
--- In trails mode it stays out of the loop: into `strokes`, and `reveal` in reveal mode.
+-- Where the mouse trail goes: the `_reveal` target in reveal mode, else item 1's shapes or the
+-- loop. In trails mode it stays out of the loop: into `_strokes`, and `_reveal` in reveal mode.
 local function sendTrail(out)
     local trails = opMode == 3
     if mixMode == 2 then
-        out:add("/gl/lua_shape/to", trails and "reveal strokes" or "reveal")
+        out:add("/gl/lua_shape/to", trails and "_reveal _strokes" or "_reveal")
         out:add("/gl/lua_shape/width", 30)
     elseif trails then
-        out:add("/gl/lua_shape/to", "strokes")
+        out:add("/gl/lua_shape/to", "_strokes")
         out:add("/gl/lua_shape/width", 4)
     elseif shapes then
-        out:add("/gl/lua_shape/to", "shapes")
+        out:add("/gl/lua_shape/to", "_shapes")
         out:add("/gl/lua_shape/width", 30)
     else
-        out:add("/gl/lua_shape/to", "input")
+        out:add("/gl/lua_shape/to", "_input")
         out:add("/gl/lua_shape/width", 4)
     end
 end
@@ -89,7 +90,7 @@ local function sendMix(out)
     out:add("/gl/mix/b", "feedback")
     out:add("/gl/mix/amount/invert", 0)
     if mixMode == 2 then
-        out:add("/gl/mix/amount/mask", "reveal")
+        out:add("/gl/mix/amount/mask", "_reveal")
         out:add("/gl/mix/amount", 1.0)
     else
         out:add("/gl/mix/amount/mask", "")
@@ -108,7 +109,7 @@ local function sendLoop(out)
     out:add("/gl/feedback/fb/mask", "")
     out:add("/gl/feedback/pregain/invert", 0)
     out:add("/gl/feedback/fb/invert", 0)
-    out:add("/gl/lumakey/in", "input")
+    out:add("/gl/lumakey/in", "_input")
     out:add("/gl/lumakey/luma", 0.0)
     out:add("/gl/lumakey/tol", 0.35)
     out:add("/gl/lumakey/fade", 0.1)
@@ -119,7 +120,7 @@ local function sendLoop(out)
     out:add("/gl/mask_combine/a/invert", 0)
     out:add("/gl/mask_combine/b/invert", 0)
     out:add("/gl/mask_combine/op", "multiply")
-    out:add("/gl/frame/to", "input screen") -- both: the frame also under the loop on screen
+    out:add("/gl/frame/to", "_input screen") -- both: the frame also under the loop on screen
     out:add("/gl/layer/4/tex", "feedback")
     out:add("/gl/layer/4/enable", 1)
     out:add("/gl/layer/4/color", 1, 1, 1, 1)
@@ -129,13 +130,13 @@ end
 local function sendShapes(out)
     if shapes then
         out:add("/gl/chain", chain())
-        out:add("/gl/contour/to", "shapes")
+        out:add("/gl/contour/to", "_shapes")
         out:add("/gl/contour/enable", 1)
-        out:add("/gl/lumakey/in", "shapes")
+        out:add("/gl/lumakey/in", "_shapes")
         out:add("/gl/feedback/pregain/invert", 1)
         out:add("/gl/feedback/fb", 0.9)
         sendTrail(out)
-        out:add("/gl/lua_bezier/to", "input")
+        out:add("/gl/lua_bezier/to", "_input")
     else
         sendLoop(out)
         out:add("/gl/contour/to", "screen")
@@ -150,7 +151,7 @@ local function sendOps(out)
     out:add("/gl/chain", chain())
     out:add("/gl/rgb_split/inputImage", "camera")
     out:add("/gl/invert/inputImage", "rgb_split")
-    out:add("/gl/trails/inputImage", "strokes")
+    out:add("/gl/trails/inputImage", "_strokes")
     out:add("/gl/trails/decay", 4.0)
     out:add("/gl/layer/1/tex", opMode == 3 and "trails" or opMode == 2 and "invert" or "rgb_split")
     out:add("/gl/layer/1/to", "screen")
@@ -172,7 +173,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     trail = {}
     loop, shapes, keyLayer, mixMode, opMode = true, false, false, 0, 0
     outputBundle:add("/gl/lua_shape/enable", 1)
-    outputBundle:add("/gl/lua_shape/to", "input")
+    outputBundle:add("/gl/lua_shape/to", "_input")
     outputBundle:add("/gl/lua_shape/color", 1, 1, 0, 1)
     outputBundle:add("/gl/lua_shape/width", 4)
     outputBundle:add("/gl/lua_bezier/enable", 1)

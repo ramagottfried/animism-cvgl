@@ -3053,7 +3053,7 @@ static bool test_gl_feedback()
   auto setLoop = [&](bool on)
   {
     setParam("/gl/chain",
-             on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
+             on ? "_input lumakey mask_combine feedback" : "_input lumakey mask_combine");
     scene.setEnabled(obj::Layer[0], on);
   };
   setParam("/gl/layer/1/tex", "feedback");
@@ -3120,7 +3120,7 @@ static bool test_gl_feedback()
     setParam("/gl/feedback/decay", 1.0f);
     setParam("/gl/feedback/fb", 0.0f);
     setParam("/gl/feedback/pregain", 1.0f);
-    setParam("/gl/frame/to", "input");
+    setParam("/gl/frame/to", "_input");
     scene.setEnabled(obj::Frame, true);
     setLoop(true);
   };
@@ -3288,7 +3288,7 @@ static bool test_gl_feedback()
     scene.uploadAllStatic();
     scene.uploadAllDynamic();
     setLoop(false);
-    setParam("/gl/frame/to", "screen"); // routed to input, with the loop off it would not be drawn
+    setParam("/gl/frame/to", "screen"); // routed to _input, with the loop off it would not be drawn
     scene.setEnabled(obj::Frame, true);
     setParam("/gl/frame/order", 0.0f);
     setParam("/gl/contour/order", 7.0f);
@@ -3594,7 +3594,7 @@ static bool test_gl_flow()
   auto setLoop = [&](bool on)
   {
     setParam("/gl/chain",
-             on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
+             on ? "_input lumakey mask_combine feedback" : "_input lumakey mask_combine");
     scene.setEnabled(obj::Layer[0], on);
   };
   setParam("/gl/layer/1/tex", "feedback");
@@ -3681,7 +3681,7 @@ static bool test_gl_flow()
     setParam("/gl/feedback/displace/amt", 0.0f);
     setParam("/gl/feedback/fb", 1.0f);
     setParam("/gl/feedback/pregain", 1.0f);
-    setParam("/gl/frame/to", "input");
+    setParam("/gl/frame/to", "_input");
     setParam("/gl/flow/method", 1);
     setParam("/gl/flow/radius", 0.05f);
     setParam("/gl/flow/lambda", 1e-6f);
@@ -5849,13 +5849,13 @@ static bool test_gl_ops()
   begin(kFolders);
   {
     enable(obj::Frame, true);
-    chain("ta copy");
-    text("/gl/frame/to", "ta");
-    text("/gl/copy/inputImage", "ta");
+    chain("_ta copy");
+    text("/gl/frame/to", "_ta");
+    text("/gl/copy/inputImage", "_ta");
     layer(1, "copy", "screen", 1, 1, 1, 1);
     draw();
     Px cl = read(LEFT, MID), cr = read(RIGHT, MID);
-    text("/gl/layer/1/tex", "ta");
+    text("/gl/layer/1/tex", "_ta");
     draw();
     Px tl = read(LEFT, MID), tr = read(RIGHT, MID);
     report("3 copy equals its target", isRgb(cl, 1, 1, 1) && isRgb(cr, 0, 0, 0) && same(cl, tl) &&
@@ -5870,9 +5870,9 @@ static bool test_gl_ops()
     cv::Mat(32, 32, CV_8UC1, cv::Scalar(128)).copyTo(set["mask"]);
     scene->setCvTextures(set);
     enable(obj::Frame, true);
-    chain("ta lumakey mix copy");
-    text("/gl/frame/to", "ta");
-    text("/gl/lumakey/in", "ta");
+    chain("_ta lumakey mix copy");
+    text("/gl/frame/to", "_ta");
+    text("/gl/lumakey/in", "_ta");
     setParam("/gl/lumakey/luma", {1.0f});
     setParam("/gl/lumakey/mix", {0.5f});
     setParam("/gl/mix/amount", {0.0f});
@@ -5880,7 +5880,7 @@ static bool test_gl_ops()
     layer(2, "copy", "screen", 1, 1, 1, 1);
     bool pass = true;
     std::string got;
-    for (const char *tex : {"ta", "camera", "cv_mask", "lumakey", ""})
+    for (const char *tex : {"_ta", "camera", "cv_mask", "lumakey", ""})
     {
       text("/gl/mix/a", tex);
       text("/gl/copy/inputImage", tex);
@@ -5912,14 +5912,14 @@ static bool test_gl_ops()
   {
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
-    chain("ta tb mix mix_isf");
-    text("/gl/frame/to", "ta");
-    text("/gl/contour/to", "tb");
-    text("/gl/mix/a", "ta");
-    text("/gl/mix/b", "tb");
+    chain("_ta _tb mix mix_isf");
+    text("/gl/frame/to", "_ta");
+    text("/gl/contour/to", "_tb");
+    text("/gl/mix/a", "_ta");
+    text("/gl/mix/b", "_tb");
     setParam("/gl/mix/amount", {0.25f});
-    text("/gl/mix_isf/startImage", "ta");
-    text("/gl/mix_isf/endImage", "tb");
+    text("/gl/mix_isf/startImage", "_ta");
+    text("/gl/mix_isf/endImage", "_tb");
     setParam("/gl/mix_isf/progress", {0.25f});
     layer(1, "mix", "screen", 1, 1, 1, 1);
     layer(2, "mix_isf", "screen", 1, 1, 1, 1);
@@ -5976,8 +5976,8 @@ static bool test_gl_ops()
     enable(obj::Frame, true);
     scene->updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
     scene->uploadAllStatic();
-    chain("ta all_types");
-    text("/gl/frame/to", "ta");
+    chain("_ta all_types");
+    text("/gl/frame/to", "_ta");
     layer(1, "all_types", "screen", 1, 1, 1, 1);
     draw();
     Px s0 = readTex("all_types", 0.1f, MID), s1 = readTex("all_types", 0.3f, MID),
@@ -5993,7 +5993,7 @@ static bool test_gl_ops()
     setParam("/gl/all_types/l", {4.0f});
     setParam("/gl/all_types/c", {0.1f, 0.2f, 0.3f, 0.5f});
     setParam("/gl/all_types/p", {1.0f, 2.0f});
-    text("/gl/all_types/img", "ta");
+    text("/gl/all_types/img", "_ta");
     draw();
     Px t0 = readTex("all_types", 0.1f, MID), t1 = readTex("all_types", 0.3f, MID),
        t2 = readTex("all_types", 0.5f, MID), t3 = readTex("all_types", 0.7f, MID),
@@ -6014,18 +6014,18 @@ static bool test_gl_ops()
   begin(kFolders);
   {
     enable(obj::Frame, true);
-    chain("copy ta");
-    text("/gl/frame/to", "ta");
-    text("/gl/copy/inputImage", "ta");
+    chain("copy _ta");
+    text("/gl/frame/to", "_ta");
+    text("/gl/copy/inputImage", "_ta");
     layer(1, "copy", "screen", 1, 1, 1, 1);
     const std::string w1 = cap([&] { draw(); });
-    const bool refused = occurrences(w1, "'ta' is not made before copy") == 1;
+    const bool refused = occurrences(w1, "'_ta' is not made before copy") == 1;
 
-    chain("ta");
+    chain("_ta");
     const std::string w2 = cap([&] { draw(); });
     const bool unlisted = occurrences(w2, "'copy' is not in /gl/chain") == 1;
 
-    chain("ta copy");
+    chain("_ta copy");
     enable(obj::Layer[0], false);
     draw();
     const bool unread = scene->getTexture("copy") == 0;
@@ -6040,29 +6040,34 @@ static bool test_gl_ops()
   begin({"fixtures/shaders_names", "fixtures/shaders", "shader-lib"});
   {
     bool logged = true;
-    for (const char *f : {"Bad-Name.fs", "mix.fs", "input.fs", "nohdr.fs"})
+    for (const char *f : {"Bad-Name.fs", "mix.fs", "_input.fs", "nohdr.fs"})
       logged = logged && bootLog.find(f) != std::string::npos;
     const bool reason = bootLog.find("no ISF header") != std::string::npos;
-    const bool none = count("/gl/input/") == 0 && count("/gl/nohdr/") == 0 &&
+    const bool none = count("/gl/_input/") == 0 && count("/gl/nohdr/") == 0 &&
                       count("/gl/Bad-Name/") == 0 &&
                       std::count_if(params.begin(), params.end(), [](const Parameter &p)
                                     { return p.address == "/gl/mix/amount"; }) == 1;
-    // The no-header stem is a target.
+    // The no-header stem is no operation, and a word that is neither an operation nor marked
+    // as a target is refused.
     enable(obj::Frame, true);
-    chain("nohdr");
-    text("/gl/frame/to", "nohdr");
-    layer(1, "nohdr", "screen", 1, 1, 1, 1);
-    draw();
-    Px l = read(LEFT, MID);
+    const std::string w = cap(
+        [&]
+        {
+          chain("nohdr");
+          draw();
+        });
     const std::vector<std::string> targets = choicesOf("/gl/feedback/in");
-    const bool target =
-        std::find(targets.begin(), targets.end(), "nohdr") != targets.end() && isRgb(l, 1, 1, 1);
-    report("8 names at boot: four refused with a warning, the no-header stem is a target",
-           logged && reason && none && target,
+    const bool refused =
+        occurrences(w, "/gl/chain: 'nohdr' is not an operation (a target's name starts with _)") ==
+            1 &&
+        std::find(targets.begin(), targets.end(), "nohdr") == targets.end() &&
+        scene->getTexture("nohdr") == 0;
+    report("8 names at boot: four refused with a warning, the no-header stem is not an operation",
+           logged && reason && none && refused,
            std::string(logged ? "all named" : "a file not named") + ", " +
                (reason ? "reason" : "no header reason") + ", " +
                (none ? "no parameters" : "parameters leaked") + ", " +
-               (target ? "target" : "not a target"));
+               (refused ? "'nohdr' refused" : "'nohdr' not refused"));
   }
 
   // 9. A header that loads and code that does not compile.
@@ -6071,14 +6076,14 @@ static bool test_gl_ops()
     const bool logged = bootLog.find("broken.fs") != std::string::npos &&
                         bootLog.find("failed to compile") != std::string::npos;
     enable(obj::Frame, true);
-    chain("ta broken");
-    text("/gl/frame/to", "ta");
+    chain("_ta broken");
+    text("/gl/frame/to", "_ta");
     layer(1, "broken", "screen", 1, 1, 1, 1);
     const std::string w = cap([&] { draw(); });
     Px l = read(LEFT, MID);
     const std::vector<std::string> targets = choicesOf("/gl/feedback/in");
     const bool entry = std::find(targets.begin(), targets.end(), "broken") == targets.end() &&
-                       std::find(targets.begin(), targets.end(), "ta") != targets.end();
+                       std::find(targets.begin(), targets.end(), "_ta") != targets.end();
     const bool warned = occurrences(w, "'broken' is not compiled; it makes nothing") == 1;
     report("9 no compile: an entry not a target, warns, shows nothing, keeps its parameters",
            logged && entry && warned && isRgb(l, 0, 0, 0) && scene->getTexture("broken") == 0 &&
@@ -6388,9 +6393,9 @@ static bool test_gl_ops()
   begin(kFolders);
   {
     enable(obj::Frame, true);
-    chain("ta trails");
-    text("/gl/frame/to", "ta");
-    text("/gl/trails/inputImage", "ta");
+    chain("_ta trails");
+    text("/gl/frame/to", "_ta");
+    text("/gl/trails/inputImage", "_ta");
     draw();
     Px l = readTex("trails", LEFT, MID), r = readTex("trails", RIGHT, MID);
     report("15b trails, read by nothing, shows its target", isRgb(l, 1, 1, 1) && isRgb(r, 0, 0, 0),
@@ -6401,9 +6406,9 @@ static bool test_gl_ops()
   begin(kFolders);
   {
     enable(obj::Frame, true);
-    chain("ta copy accumulate");
-    text("/gl/frame/to", "ta");
-    text("/gl/copy/inputImage", "ta");
+    chain("_ta copy accumulate");
+    text("/gl/frame/to", "_ta");
+    text("/gl/copy/inputImage", "_ta");
     layer(1, "copy", "screen", 1, 1, 1, 1);
     draw();
     const GLint fa = internalFormat("accumulate"), fc = internalFormat("copy");
@@ -6456,10 +6461,10 @@ static bool test_gl_ops()
   begin(kFolders);
   {
     enable(obj::Frame, true);
-    chain("ta feedback trails");
-    text("/gl/frame/to", "ta");
-    text("/gl/feedback/in", "ta");
-    text("/gl/trails/inputImage", "ta");
+    chain("_ta feedback trails");
+    text("/gl/frame/to", "_ta");
+    text("/gl/feedback/in", "_ta");
+    text("/gl/trails/inputImage", "_ta");
     setParam("/gl/feedback/decay", {0.5f});
     setParam("/gl/trails/decay", {0.5f});
     draw();
@@ -6477,6 +6482,23 @@ static bool test_gl_ops()
     report("20 /feedback/clear empties the loop, not trails",
            close(loop[0], 0.0f, 0.01f) && close(trails[0], 0.251f, 0.01f),
            "loop " + str(loop) + "; trails " + str(trails));
+  }
+
+  // 21. A target and an operation can share a word: _copy is the target, copy the operation.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("_copy copy");
+    text("/gl/frame/to", "_copy");
+    text("/gl/copy/inputImage", "_copy");
+    layer(1, "copy", "screen", 1, 1, 1, 1);
+    draw();
+    Px cl = readTex("copy", LEFT, MID), cr = readTex("copy", RIGHT, MID);
+    Px tl = readTex("_copy", LEFT, MID), tr = readTex("_copy", RIGHT, MID);
+    const bool both = scene->getTexture("copy") != 0 && scene->getTexture("_copy") != 0;
+    report("21 a target and an operation share a word: copy shows the frame drawn into _copy",
+           both && isRgb(cl, 1, 1, 1) && isRgb(cr, 0, 0, 0) && same(cl, tl) && same(cr, tr),
+           "copy " + str(cl) + " " + str(cr) + "; _copy " + str(tl) + " " + str(tr));
   }
   return ok;
 }
@@ -6589,7 +6611,7 @@ static bool test_gl_layers()
   {
     loop_on = on;
     setParam("/gl/chain", {},
-             on ? "input lumakey mask_combine feedback" : "input lumakey mask_combine");
+             on ? "_input lumakey mask_combine feedback" : "_input lumakey mask_combine");
     if (on)
       showLoop();
     else
@@ -6743,7 +6765,7 @@ static bool test_gl_layers()
       setParam("/gl/feedback/decay", {1.0f});
       setParam("/gl/feedback/fb", {0.0f});
       setParam("/gl/feedback/pregain", {1.0f});
-      setParam("/gl/frame/to", {}, "input");
+      setParam("/gl/frame/to", {}, "_input");
       setLoop(true);
     };
     allOff();
@@ -6928,7 +6950,7 @@ static bool test_gl_layers()
     cv::Mat(32, 32, CV_8UC3, cv::Scalar(0, 255, 0)).copyTo(rightSet["mask"]);
     // Layer n: tex, colour, where it is drawn (0 screen, 1 input, 2 both), enabled.
     auto routeOf = [](int to)
-    { return std::string(to == 0 ? "screen" : (to == 1 ? "input" : "input screen")); };
+    { return std::string(to == 0 ? "screen" : (to == 1 ? "_input" : "_input screen")); };
     auto layer = [&](int n, const char *tex, float r, float g, float b, int to)
     {
       setTex(n, tex);
@@ -6983,7 +7005,7 @@ static bool test_gl_layers()
     {
       const std::vector<std::string> want{"",       "cv_display",   "cv_mask",  "lumakey",
                                           "motion", "mask_combine", "feedback", "mix",
-                                          "input",  "camera",       "camera_0", "camera_1"};
+                                          "_input", "camera",       "camera_0", "camera_1"};
       bool pass = true;
       std::string got;
       for (const char *a : {"/gl/layer/1/tex", "/gl/contour/tex", "/gl/hull/filled/tex"})
@@ -7071,9 +7093,9 @@ static bool test_gl_layers()
           });
       // Drawn, the green would cover the white (R 0); refused, the white stays (R 1).
       report("28 into input naming lumakey: nothing into input, one warning",
-             within(loopL, 1.0f, 0.02f) && occurrences(w1, "is not made before input") == 1,
+             within(loopL, 1.0f, 0.02f) && occurrences(w1, "is not made before _input") == 1,
              "loop R " + num(loopL) + ", warnings " +
-                 std::to_string(occurrences(w1, "is not made before input")));
+                 std::to_string(occurrences(w1, "is not made before _input")));
       enable(1, false);
       layer(3, "lumakey", 0, 1, 0, 2); // green, into input and on the screen
       Px sc;
@@ -7084,9 +7106,9 @@ static bool test_gl_layers()
             sc = read(LEFT, 0.5f);
           });
       report("28 into input and screen naming lumakey: on screen, refused in input, one warning",
-             isRgb(sc, 0, 1, 0) && occurrences(w2, "is not made before input") == 1,
+             isRgb(sc, 0, 1, 0) && occurrences(w2, "is not made before _input") == 1,
              "screen " + str(sc) + ", warnings " +
-                 std::to_string(occurrences(w2, "is not made before input")));
+                 std::to_string(occurrences(w2, "is not made before _input")));
 
       // A mask_combine of CV masks is refused in input under the default order, which lists it
       // after input.
@@ -7097,12 +7119,12 @@ static bool test_gl_layers()
       std::string w3 = cap(draw);
       const float lr = readLoop(LEFT, 0.5f);
       report("28 into input naming a mask_combine listed after it: refused, one warning",
-             within(lr, 0.0f, 0.02f) && occurrences(w3, "is not made before input") == 1,
+             within(lr, 0.0f, 0.02f) && occurrences(w3, "is not made before _input") == 1,
              "loop " + num(lr) + ", warnings " +
-                 std::to_string(occurrences(w3, "is not made before input")));
+                 std::to_string(occurrences(w3, "is not made before _input")));
       // Listed before input, it is this frame's value there: the picture changes between two
       // frames.
-      setParam("/gl/chain", {}, "mask_combine input lumakey feedback");
+      setParam("/gl/chain", {}, "mask_combine _input lumakey feedback");
       draw();
       const float l1 = readLoop(LEFT, 0.5f), r1 = readLoop(RIGHT, 0.5f);
       scene.setCvTextures(rightSet);
@@ -7114,11 +7136,11 @@ static bool test_gl_layers()
              "frame 1 " + num(l1) + "," + num(r1) + "; frame 2 " + num(l2) + "," + num(r2));
       scene.setCvTextures(both);
       setParam("/gl/feedback/decay", {1.0f});
-      setParam("/gl/chain", {}, "input lumakey mask_combine feedback");
+      setParam("/gl/chain", {}, "_input lumakey mask_combine feedback");
 
       // A mask_combine fed by lumakey, listed before input: lumakey cannot read input, so it has no
       // data and nothing is drawn.
-      setParam("/gl/chain", {}, "lumakey mask_combine input feedback");
+      setParam("/gl/chain", {}, "lumakey mask_combine _input feedback");
       name("/gl/mask_combine/a", "lumakey");
       layerReset();
       layer(2, "cv_display", 1, 1, 1, 1);
@@ -7131,10 +7153,10 @@ static bool test_gl_layers()
             lc = readLoop(LEFT, 0.5f);
           });
       report("28 a mask_combine fed by a lumakey that cannot read input: no data, one warning",
-             within(lc, 1.0f, 0.02f) && occurrences(w4, "'input' is not made before lumakey") == 1,
+             within(lc, 1.0f, 0.02f) && occurrences(w4, "'_input' is not made before lumakey") == 1,
              "loop R " + num(lc) + ", warnings " +
-                 std::to_string(occurrences(w4, "'input' is not made before lumakey")));
-      setParam("/gl/chain", {}, "input lumakey mask_combine feedback");
+                 std::to_string(occurrences(w4, "'_input' is not made before lumakey")));
+      setParam("/gl/chain", {}, "_input lumakey mask_combine feedback");
       name("/gl/mask_combine/a", "");
     }
 
@@ -7470,9 +7492,9 @@ static bool test_gl_chain()
     draw();
     Px l = read(LEFT, MID), r = read(RIGHT, MID);
     report("1 default: frame white left, contour red right, input not made",
-           isRgb(l, 1, 1, 1) && isRgb(r, 1, 0, 0) && scene->getTexture("input") == 0,
-           "left " + str(l) + " right " + str(r) + " input tex " +
-               std::to_string(scene->getTexture("input")));
+           isRgb(l, 1, 1, 1) && isRgb(r, 1, 0, 0) && scene->getTexture("_input") == 0,
+           "left " + str(l) + " right " + str(r) + " _input tex " +
+               std::to_string(scene->getTexture("_input")));
   }
 
   // 2. Routing: a contour into a target, shown by a layer at half alpha.
@@ -7482,16 +7504,16 @@ static bool test_gl_chain()
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
     colour("contour", 1, 0, 0, 0.8f);
-    chain("shapes");
-    text("/gl/contour/to", "shapes");
-    layer(1, "shapes", "screen", 1, 1, 1, 0.5f);
+    chain("_shapes");
+    text("/gl/contour/to", "_shapes");
+    layer(1, "_shapes", "screen", 1, 1, 1, 0.5f);
     draw();
     Px in = read(RIGHT, MID), out = read(LEFT, MID);
     // Half of the contour's alpha: 0.4 red over white.
     report("2 routing: the contour at half its alpha over the background",
            isRgb(in, 1, 0.6f, 0.6f) && isRgb(out, 1, 1, 1),
            "inside " + str(in) + " outside " + str(out));
-    text("/gl/contour/to", "shapes screen");
+    text("/gl/contour/to", "_shapes screen");
     draw();
     Px both = read(RIGHT, MID);
     report("2 routing: shapes screen also draws it at its own alpha", isRgb(both, 1, 0.12f, 0.12f),
@@ -7507,9 +7529,9 @@ static bool test_gl_chain()
     colour("contour", 1, 0, 0, 0.5f);
     draw();
     Px direct = read(RIGHT, MID);
-    chain("shapes");
-    text("/gl/contour/to", "shapes");
-    layer(1, "shapes", "screen", 1, 1, 1, 1.0f);
+    chain("_shapes");
+    text("/gl/contour/to", "_shapes");
+    layer(1, "_shapes", "screen", 1, 1, 1, 1.0f);
     draw();
     Px via = read(RIGHT, MID);
     report("3 premultiplied: through a target equals drawn straight to the screen",
@@ -7524,7 +7546,8 @@ static bool test_gl_chain()
     const std::string w = cap(
         [&]
         {
-          chain("input input screen mix cv_a Bad x1 x2 x3 x4 x5 x6 x7 x8");
+          chain("_input _input screen mix cv_a Bad _Bad _ feedbak _x1 _x2 _x3 _x4 _x5 _x6 _x7 "
+                "_x8");
           draw();
           draw();
         });
@@ -7535,17 +7558,32 @@ static bool test_gl_chain()
           n != "motion" && n != "mask_combine" && n != "feedback" && n != "mix" &&
           n.compare(0, 6, "camera"))
         targets += n + " ";
+    const std::string notOp = "is not an operation (a target's name starts with _)";
+    const std::string notName = "is not a target's name (_ then [a-z0-9_]+)";
+    const std::pair<const char *, std::string> refused[] = {
+        {"_input", "is already listed"},
+        {"screen", "is implicit and last"},
+        {"cv_a", notOp},
+        {"Bad", notOp},
+        {"_Bad", notName},
+        {"_", notName},
+        {"feedbak", notOp},
+        {"_x8", "is past the limit of 8 targets"}};
     bool once = true;
     std::string seen;
-    for (const char *word : {"'input'", "'screen'", "'cv_a'", "'Bad'", "'x8'"})
+    for (const auto &[word, why] : refused)
     {
-      once = once && occurrences(w, std::string("/gl/chain: ") + word) == 1;
-      seen += std::string(word) + "=" +
-              std::to_string(occurrences(w, std::string("/gl/chain: ") + word)) + " ";
+      const std::string text = std::string("/gl/chain: '") + word + "' " + why + "; ignored";
+      once = once && occurrences(w, text) == 1;
+      seen += std::string(word) + "=" + std::to_string(occurrences(w, text)) + " ";
     }
-    report("4 parsing: input and x1..x7 accepted, each refused word warns once",
-           targets == "input x1 x2 x3 x4 x5 x6 x7 " && once && occurrences(w, "/gl/chain: '") == 5,
-           "targets " + targets + "; warnings " + seen);
+    const bool noMisspelt = std::find(tex.begin(), tex.end(), "feedbak") == tex.end() &&
+                            scene->getTexture("feedbak") == 0;
+    report("4 parsing: _input and _x1.._x7 accepted, each refused word warns once with its reason",
+           targets == "_input _x1 _x2 _x3 _x4 _x5 _x6 _x7 " && once &&
+               occurrences(w, "/gl/chain: '") == 8 && noMisspelt,
+           "targets " + targets + "; warnings " + seen +
+               (noMisspelt ? "; feedbak is no target" : "; feedbak became a target"));
   }
 
   // 5. Dangling: a word that is not a target.
@@ -7572,8 +7610,8 @@ static bool test_gl_chain()
   {
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
-    chain("input");
-    text("/gl/frame/to", "input");
+    chain("_input");
+    text("/gl/frame/to", "_input");
     Px l, r;
     const std::string w = cap(
         [&]
@@ -7585,19 +7623,19 @@ static bool test_gl_chain()
         });
     report("6 unread: the frame is not drawn, input has no texture, one warning",
            isRgb(l, 0, 0, 0) && close(l[3], 0) && isRgb(r, 1, 0, 0) &&
-               scene->getTexture("input") == 0 &&
-               occurrences(w, "drawn only into input, which nothing reads") == 1,
+               scene->getTexture("_input") == 0 &&
+               occurrences(w, "drawn only into _input, which nothing reads") == 1,
            "left " + str(l) + " right " + str(r) + ", warnings " +
-               std::to_string(occurrences(w, "drawn only into input, which nothing reads")));
+               std::to_string(occurrences(w, "drawn only into _input, which nothing reads")));
   }
 
   // 7. Earlier-only. The frame (white, left half) goes into input, which feedback reads.
   {
     begin();
     enable(obj::Frame, true);
-    text("/gl/frame/to", "input");
-    chain("input lumakey feedback");
-    layer(1, "lumakey", "input", 0, 1, 0, 1);
+    text("/gl/frame/to", "_input");
+    chain("_input lumakey feedback");
+    layer(1, "lumakey", "_input", 0, 1, 0, 1);
     Px fb, s;
     const std::string w = cap(
         [&]
@@ -7609,10 +7647,10 @@ static bool test_gl_chain()
     // Drawn, the green would cover the white (R 0); refused, the white stays (R 1).
     report("7 into input naming a later lumakey: nothing drawn, one warning",
            close(fb[0], 1.0f) && close(fb[3], 1.0f) &&
-               occurrences(w, "'lumakey' is not made before input") == 1,
+               occurrences(w, "'lumakey' is not made before _input") == 1,
            "feedback " + str(fb) + ", warnings " +
-               std::to_string(occurrences(w, "'lumakey' is not made before input")));
-    text("/gl/layer/1/to", "input screen");
+               std::to_string(occurrences(w, "'lumakey' is not made before _input")));
+    text("/gl/layer/1/to", "_input screen");
     draw();
     s = read(LEFT, MID);
     Px sr = read(RIGHT, MID);
@@ -7622,8 +7660,8 @@ static bool test_gl_chain()
   {
     begin();
     enable(obj::Frame, true);
-    text("/gl/frame/to", "input");
-    chain("lumakey input");
+    text("/gl/frame/to", "_input");
+    chain("lumakey _input");
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
     Px k;
     const std::string w = cap(
@@ -7634,9 +7672,9 @@ static bool test_gl_chain()
           k = readTex("lumakey", LEFT, MID, true);
         });
     report("7 lumakey before input: /lumakey/in refused, no data, one warning",
-           close(k[1], 0.0f) && occurrences(w, "'input' is not made before lumakey") == 1,
+           close(k[1], 0.0f) && occurrences(w, "'_input' is not made before lumakey") == 1,
            "lumakey " + str(k) + ", warnings " +
-               std::to_string(occurrences(w, "'input' is not made before lumakey")));
+               std::to_string(occurrences(w, "'_input' is not made before lumakey")));
   }
   {
     CvTexMap set;
@@ -7649,7 +7687,7 @@ static bool test_gl_chain()
       scene->setCvTextures(set);
       chain(chain_str);
       text("/gl/mask_combine/a", "cv_display");
-      layer(1, "mask_combine", "input", 1, 1, 1, 1);
+      layer(1, "mask_combine", "_input", 1, 1, 1, 1);
       warned = cap(
           [&]
           {
@@ -7659,11 +7697,11 @@ static bool test_gl_chain()
       return readTex("feedback", LEFT, MID);
     };
     std::string w1, w2;
-    Px refused = run("input lumakey mask_combine feedback", w1);
-    Px drawn = run("mask_combine input feedback", w2);
+    Px refused = run("_input lumakey mask_combine feedback", w1);
+    Px drawn = run("mask_combine _input feedback", w2);
     report("7 into input naming a mask_combine of a CV mask: refused after it, drawn before it",
            close(refused[3], 0.0f) &&
-               occurrences(w1, "'mask_combine' is not made before input") == 1 &&
+               occurrences(w1, "'mask_combine' is not made before _input") == 1 &&
                close(drawn[0], 1.0f) && close(drawn[3], 1.0f) && w2.empty(),
            "after " + str(refused) + ", before " + str(drawn));
   }
@@ -7674,32 +7712,32 @@ static bool test_gl_chain()
     enable(obj::Frame, true);
     draw();
     Px dl = read(LEFT, MID), dr = read(RIGHT, MID);
-    chain("input feedback");
-    text("/gl/frame/to", "input");
+    chain("_input feedback");
+    text("/gl/frame/to", "_input");
     layer(1, "feedback", "screen", 1, 1, 1, 1);
     draw();
     Px l = read(LEFT, MID), r = read(RIGHT, MID);
     report("8 the loop: with decay 0 the screen equals the frame drawn directly",
            isRgb(l, dl[0], dl[1], dl[2]) && close(l[3], dl[3]) && close(r[3], dr[3]),
            "direct " + str(dl) + " loop " + str(l));
-    chain("input");
+    chain("_input");
     draw();
     report("8 the loop: unlisted for a render, feedback has no texture",
            scene->getTexture("feedback") == 0, std::to_string(scene->getTexture("feedback")));
 
     // Listed again after content was held: the first frame holds only its own input.
     setParam("/gl/feedback/fb", {1.0f});
-    chain("input feedback");
+    chain("_input feedback");
     draw(); // white held
     Px held = readTex("feedback", LEFT, MID);
-    chain("input");
+    chain("_input");
     draw();
     enable(obj::Frame, false);
     enable(obj::AutoContour, true);
     colour("contour", 1, 0, 0, 0.5f);
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
-    text("/gl/contour/to", "input");
-    chain("input feedback");
+    text("/gl/contour/to", "_input");
+    chain("_input feedback");
     draw();
     Px again = readTex("feedback", LEFT, MID);
     report("8 the loop: listed again, the first frame holds only its own input",
@@ -7712,8 +7750,8 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::AutoContour, true);
-    chain("input feedback");
-    text("/gl/contour/to", "input");
+    chain("_input feedback");
+    text("/gl/contour/to", "_input");
     setParam("/gl/feedback/fb", {1.0f});
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
     draw();
@@ -7728,9 +7766,9 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::AutoContour, true);
-    chain("shapes feedback");
-    text("/gl/contour/to", "shapes");
-    text("/gl/feedback/in", "shapes");
+    chain("_shapes feedback");
+    text("/gl/contour/to", "_shapes");
+    text("/gl/feedback/in", "_shapes");
     draw();
     Px in = readTex("feedback", RIGHT, MID);
     report("10 /feedback/in: the loop takes in shapes", close(in[0], 1.0f) && close(in[3], 1.0f),
@@ -7738,7 +7776,7 @@ static bool test_gl_chain()
 
     // camera: nothing goes in, the trails stay.
     setParam("/gl/feedback/fb", {1.0f});
-    text("/gl/feedback/in", "shapes");
+    text("/gl/feedback/in", "_shapes");
     draw(); // red held on the right
     contourQuad(cv::Rect2f(-1, -1, 1, 2));
     text("/gl/feedback/in", "camera");
@@ -7760,9 +7798,9 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::AutoContour, true);
-    chain("feedback shapes");
-    text("/gl/contour/to", "shapes");
-    text("/gl/feedback/in", "shapes");
+    chain("feedback _shapes");
+    text("/gl/contour/to", "_shapes");
+    text("/gl/feedback/in", "_shapes");
     Px in;
     const std::string w = cap(
         [&]
@@ -7771,16 +7809,16 @@ static bool test_gl_chain()
           in = readTex("feedback", RIGHT, MID);
         });
     report("10 /feedback/in a target after feedback: refused",
-           close(in[3], 0.0f) && occurrences(w, "'shapes' is not made before feedback") == 1,
+           close(in[3], 0.0f) && occurrences(w, "'_shapes' is not made before feedback") == 1,
            str(in) + ", warnings " +
-               std::to_string(occurrences(w, "'shapes' is not made before feedback")));
+               std::to_string(occurrences(w, "'_shapes' is not made before feedback")));
   }
 
   // 11. A layer in input showing the loop.
   begin();
   {
-    chain("input feedback");
-    layer(1, "feedback", "input", 0, 1, 0, 1);
+    chain("_input feedback");
+    layer(1, "feedback", "_input", 0, 1, 0, 1);
     Px fb;
     const std::string w = cap(
         [&]
@@ -7790,9 +7828,9 @@ static bool test_gl_chain()
           fb = readTex("feedback", MID, MID);
         });
     report("11 the loop inside its own input: refused, one warning",
-           close(fb[3], 0.0f) && occurrences(w, "'feedback' is not made before input") == 1,
+           close(fb[3], 0.0f) && occurrences(w, "'feedback' is not made before _input") == 1,
            "feedback " + str(fb) + ", warnings " +
-               std::to_string(occurrences(w, "'feedback' is not made before input")));
+               std::to_string(occurrences(w, "'feedback' is not made before _input")));
   }
 
   // 12. Masks off the loop.
@@ -7834,9 +7872,9 @@ static bool test_gl_chain()
   {
     enable(obj::AutoContour, true);
     colour("contour", 0.8f, 0.8f, 0.8f, 0.5f);
-    chain("shapes lumakey");
-    text("/gl/contour/to", "shapes");
-    text("/gl/lumakey/in", "shapes");
+    chain("_shapes lumakey");
+    text("/gl/contour/to", "_shapes");
+    text("/gl/lumakey/in", "_shapes");
     layer(1, "lumakey", "screen", 1, 0, 0, 1);
     setParam("/gl/lumakey/luma", {0.8f});
     draw();
@@ -7871,9 +7909,9 @@ static bool test_gl_chain()
   begin();
   {
     line();
-    chain("shapes");
-    text("/gl/lua_shape/to", "shapes");
-    layer(1, "shapes", "screen", 1, 1, 1, 1);
+    chain("_shapes");
+    text("/gl/lua_shape/to", "_shapes");
+    layer(1, "_shapes", "screen", 1, 1, 1, 1);
     draw(half);
     Px out = read(0.1f, MID), in = read(MID, MID);
     text("/gl/layer/1/tex", "camera");
@@ -7882,51 +7920,52 @@ static bool test_gl_chain()
     report(
         "13 full window: shapes shows the line outside the picture's rect, camera only inside it",
         isRgb(out, 0, 0, 1) && isRgb(in, 0, 0, 1) && isRgb(cout, 0, 0, 0) && isRgb(cin, 1, 1, 1),
-        "shapes: outside " + str(out) + " inside " + str(in) + "; camera: outside " + str(cout) +
+        "_shapes: outside " + str(out) + " inside " + str(in) + "; camera: outside " + str(cout) +
             " inside " + str(cin));
   }
 
   // 14. Choices.
   begin();
   {
-    chain("a b feedback");
+    chain("_a _b feedback");
     auto tex = choicesOf("/gl/layer/1/tex");
     auto position = [&](const std::string &n)
     { return int(std::find(tex.begin(), tex.end(), n) - tex.begin()); };
-    const bool order = position("feedback") < position("a") && position("a") + 1 == position("b") &&
-                       position("b") < position("camera");
-    chain("c");
+    const bool order = position("feedback") < position("_a") &&
+                       position("_a") + 1 == position("_b") && position("_b") < position("camera");
+    chain("_c");
     tex = choicesOf("/gl/layer/1/tex");
-    const bool only = std::find(tex.begin(), tex.end(), "c") != tex.end() &&
-                      std::find(tex.begin(), tex.end(), "a") == tex.end() &&
-                      std::find(tex.begin(), tex.end(), "b") == tex.end();
-    chain("a b feedback");
+    const bool only = std::find(tex.begin(), tex.end(), "_c") != tex.end() &&
+                      std::find(tex.begin(), tex.end(), "_a") == tex.end() &&
+                      std::find(tex.begin(), tex.end(), "_b") == tex.end();
+    chain("_a _b feedback");
     const std::vector<std::string> fb = choicesOf("/gl/feedback/in");
     report("14 choices: the targets in /chain order after feedback; /feedback/in lists them",
-           order && only && fb == std::vector<std::string>{"", "a", "b"},
-           std::string(order ? "order ok" : "order differs") + (only ? ", c only" : ", c differs") +
-               ", /feedback/in " + std::to_string(fb.size()));
+           order && only && fb == std::vector<std::string>{"", "_a", "_b"},
+           std::string(order ? "order ok" : "order differs") +
+               (only ? ", _c only" : ", _c differs") + ", /feedback/in " +
+               std::to_string(fb.size()));
   }
 
   // 15. In use.
   begin();
   {
-    layer(1, "camera_1", "shapes", 1, 1, 1, 1);
-    chain("shapes");
+    layer(1, "camera_1", "_shapes", 1, 1, 1, 1);
+    chain("_shapes");
     const auto unread = scene->camerasInUse();
     text("/gl/layer/1/to", "screen");
     const auto shown = scene->camerasInUse();
     enable(obj::Layer[0], false);
     layer(2, "lumakey", "screen", 1, 1, 1, 1);
     text("/gl/lumakey/in", "camera_1");
-    chain("input lumakey mask_combine");
+    chain("_input lumakey mask_combine");
     const auto keyed = scene->camerasInUse();
     text("/gl/lumakey/in", "cv_b");
     const auto cv = scene->cvTexturesInUse();
     report("15 in use: only through a reader that runs",
            unread.empty() && shown == std::set<int>{1} && keyed == std::set<int>{1} &&
                cv == std::set<std::string>{"b"},
-           "to shapes " + std::to_string(unread.size()) + ", screen " +
+           "to _shapes " + std::to_string(unread.size()) + ", screen " +
                std::to_string(shown.size()) + ", lumakey " + std::to_string(keyed.size()) +
                ", cv_b " + std::to_string(cv.size()));
   }
@@ -7935,9 +7974,9 @@ static bool test_gl_chain()
   auto maskedLine = [&]()
   {
     line();
-    chain("shapes circle lumakey");
-    text("/gl/lua_shape/to", "shapes");
-    text("/gl/layer/1/tex", "shapes");
+    chain("_shapes _circle lumakey");
+    text("/gl/lua_shape/to", "_shapes");
+    text("/gl/layer/1/tex", "_shapes");
     colour("layer/1", 0, 0, 1, 1);
     enable(obj::Layer[0], true);
     text("/gl/layer/1/to", "screen");
@@ -7966,12 +8005,12 @@ static bool test_gl_chain()
     enable(obj::AutoContour, true);
     colour("contour", 1, 1, 1, 1);
     contourQuad(cv::Rect2f(-0.5f, -1, 1, 2)); // screen x 0.375-0.625 under the transform
-    text("/gl/contour/to", "circle");
-    text("/gl/layer/1/mask", "circle");
+    text("/gl/contour/to", "_circle");
+    text("/gl/layer/1/mask", "_circle");
     draw(half);
     const bool target = visibleAt(MID) && hiddenAt(0.7f) && hiddenAt(0.1f);
     text("/gl/layer/1/mask", "lumakey");
-    text("/gl/lumakey/in", "circle");
+    text("/gl/lumakey/in", "_circle");
     setParam("/gl/lumakey/luma", {0.0f});
     draw(half);
     const bool keyed = visibleAt(MID) && hiddenAt(0.7f) && hiddenAt(0.1f);
@@ -7985,7 +8024,7 @@ static bool test_gl_chain()
     const bool partial = isRgb(half_line, 0, 0, 0.5f) && hiddenAt(0.7f);
     report("16 layer mask a target, and lumakey keying it: inside the polygon only, by the value",
            target && keyed && value && partial,
-           std::string("circle ") + (target ? "ok" : "differs") + ", lumakey " +
+           std::string("_circle ") + (target ? "ok" : "differs") + ", lumakey " +
                (keyed ? "ok" : "differs") + ", keyed out " + (value ? "ok" : "differs") +
                ", half value " + str(half_line));
   }
@@ -8011,8 +8050,8 @@ static bool test_gl_chain()
   }
   begin();
   {
-    chain("input lumakey feedback");
-    layer(1, "camera", "input", 1, 1, 1, 1);
+    chain("_input lumakey feedback");
+    layer(1, "camera", "_input", 1, 1, 1, 1);
     text("/gl/layer/1/mask", "lumakey");
     Px fb;
     const std::string w = cap(
@@ -8023,15 +8062,15 @@ static bool test_gl_chain()
           fb = readTex("feedback", MID, MID);
         });
     report("16 layer mask refused by earlier-only: nothing drawn into input, one warning",
-           close(fb[3], 0.0f) && occurrences(w, "'lumakey' is not made before input") == 1,
+           close(fb[3], 0.0f) && occurrences(w, "'lumakey' is not made before _input") == 1,
            "feedback " + str(fb) + ", warnings " +
-               std::to_string(occurrences(w, "'lumakey' is not made before input")));
+               std::to_string(occurrences(w, "'lumakey' is not made before _input")));
   }
   begin();
   {
-    layer(1, "shapes", "screen", 1, 1, 1, 1);
+    layer(1, "_shapes", "screen", 1, 1, 1, 1);
     text("/gl/layer/1/mask", "camera_1");
-    chain("shapes");
+    chain("_shapes");
     const auto inUse = scene->camerasInUse();
     report("16 layer mask camera_1: 1 is in use", inUse == std::set<int>{1},
            std::to_string(inUse.size()) + " cameras");
@@ -8042,11 +8081,11 @@ static bool test_gl_chain()
   {
     enable(obj::Frame, true);
     enable(obj::AutoContour, true);
-    chain("ta tb mix");
-    text("/gl/frame/to", "ta");
-    text("/gl/contour/to", "tb");
-    text("/gl/mix/a", "ta");
-    text("/gl/mix/b", "tb");
+    chain("_ta _tb mix");
+    text("/gl/frame/to", "_ta");
+    text("/gl/contour/to", "_tb");
+    text("/gl/mix/a", "_ta");
+    text("/gl/mix/b", "_tb");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
     Px l0 = read(LEFT, MID), r0 = read(RIGHT, MID);
@@ -8144,9 +8183,9 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::Frame, true);
-    chain("input lumakey mix");
-    text("/gl/frame/to", "input");
-    text("/gl/lumakey/in", "input");
+    chain("_input lumakey mix");
+    text("/gl/frame/to", "_input");
+    text("/gl/lumakey/in", "_input");
     setParam("/gl/lumakey/luma", {1.0f});
     setParam("/gl/lumakey/mix", {0.5f});
     text("/gl/mix/a", "lumakey");
@@ -8168,9 +8207,9 @@ static bool test_gl_chain()
     colour("contour", 1, 1, 1, 1);
     text("/gl/mix/a", "camera_0");
     text("/gl/mix/b", "camera_1");
-    chain("shape mix");
-    text("/gl/contour/to", "shape");
-    text("/gl/mix/amount/mask", "shape");
+    chain("_shape mix");
+    text("/gl/contour/to", "_shape");
+    text("/gl/mix/amount/mask", "_shape");
     setParam("/gl/mix/amount", {1.0f});
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
@@ -8229,9 +8268,9 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::Frame, true);
-    chain("mix ta");
-    text("/gl/frame/to", "ta");
-    text("/gl/mix/a", "ta");
+    chain("mix _ta");
+    text("/gl/frame/to", "_ta");
+    text("/gl/mix/a", "_ta");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     Px m;
     const std::string w = cap(
@@ -8241,7 +8280,7 @@ static bool test_gl_chain()
           draw();
           m = readTex("mix", LEFT, MID);
         });
-    const int n = occurrences(w, "/gl/mix/a: 'ta' is not made before mix; no data");
+    const int n = occurrences(w, "/gl/mix/a: '_ta' is not made before mix; no data");
     text("/gl/mix/a", "mix");
     Px self;
     const std::string w2 = cap(
@@ -8260,7 +8299,7 @@ static bool test_gl_chain()
   }
   begin();
   {
-    chain("ta");
+    chain("_ta");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     const std::string w = cap(
         [&]
@@ -8290,8 +8329,8 @@ static bool test_gl_chain()
   begin();
   {
     enable(obj::Frame, true);
-    chain("input feedback mix");
-    text("/gl/frame/to", "input");
+    chain("_input feedback mix");
+    text("/gl/frame/to", "_input");
     text("/gl/mix/a", "feedback");
     layer(1, "mix", "screen", 1, 1, 1, 1);
     draw();
@@ -8312,7 +8351,7 @@ static bool test_gl_chain()
     bool same = true;
     for (const char *a : {"/gl/mix/a", "/gl/mix/b", "/gl/mix/amount/mask"})
       same = same && choicesOf(a) == want;
-    chain("a b");
+    chain("_a _b");
     const std::vector<std::string> listed = choicesOf("/gl/layer/1/tex");
     const auto at2 = std::find(listed.begin(), listed.end(), "feedback");
     const bool after2 = at2 != listed.end() && at2 + 1 != listed.end() && *(at2 + 1) == "mix";

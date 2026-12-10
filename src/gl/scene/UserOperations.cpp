@@ -16,15 +16,16 @@ namespace
 {
 bool nameFits(const std::string &stem)
 {
-  return !stem.empty() && std::all_of(stem.begin(), stem.end(), [](char c)
-                                      { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+  return !stem.empty() && stem[0] != '_' &&
+         std::all_of(stem.begin(), stem.end(), [](char c)
+                     { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
 }
 
-// Not an operation's name: a /chain word, the source and screen names, and the default target.
+// Not an operation's name: a /chain word, and the source and screen names.
 bool reservedName(const std::string &stem)
 {
-  static const char *const words[] = {"lumakey", "mask_combine", "feedback", "mix",
-                                      "screen",  "motion",       "input"};
+  static const char *const words[] = {"lumakey", "mask_combine", "feedback",
+                                      "mix",     "screen",       "motion"};
   return std::any_of(std::begin(words), std::end(words),
                      [&](const char *w) { return stem == w; }) ||
          stem.compare(0, 3, "cv_") == 0 || stem.compare(0, 6, "camera") == 0;
@@ -67,7 +68,7 @@ void UserOperations::load(ShaderLibrary &library, const std::set<std::string> &o
 
       if (!nameFits(name))
       {
-        refuse("'" + name + "' is not a name ([a-z0-9_]+)");
+        refuse("'" + name + "' is not a name ([a-z0-9_]+, not starting with _)");
         continue;
       }
       if (reservedName(name))

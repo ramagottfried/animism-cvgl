@@ -10,6 +10,13 @@ Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the
 `m_publish_wanted` -> `m_publish_in_use`, `m_camera_wanted` -> `m_camera_in_use`). The text below
 keeps the old names.
 
+Changed 2026-12-10, after G5: **a target's name in `/gl/chain` starts with `_`** (`_input`,
+`_strokes`), and any other word must be an operation, else it is ignored and warned about. Before, a
+misspelt operation became an empty target silently, and a new `.fs` file took over any target of its
+name. Decided against: marking the operations instead (as G4 item 2 already decided), because an
+operation's name is also its address (`/gl/feedback/decay`), while a target has none. The text below
+keeps the unmarked names.
+
 Moved 2026-12-10: `src/gl/Scene.*`, `StandardShaderSpecs.hpp` and `IsfOperation.*` are in
 `src/gl/scene/` (with `Scene.cpp` split by area, `docs/scene-split-plan.md`); `GLWindow`, `Views`
 and `Recorder` are in `src/gl/window/`. Four areas of `Scene` became classes there: `ShaderLibrary`

@@ -164,9 +164,9 @@ std::vector<Parameter> Scene::builtInParameters()
     }
   }
   std::string chain_help =
-      "The targets and operations in run order, separated by spaces: targets are free names "
-      "([a-z0-9_]+, up to 8), the operations lumakey, mask_combine, feedback and mix (listing "
-      "feedback switches the loop on). The screen is implicit and last.";
+      "The targets and operations in run order, separated by spaces: targets are names of your "
+      "own starting with _ ([a-z0-9_]+ after it, up to 8), the operations lumakey, mask_combine, "
+      "feedback and mix (listing feedback switches the loop on). The screen is implicit and last.";
   if (!m_operations.list().empty())
   {
     chain_help += " User operations:";

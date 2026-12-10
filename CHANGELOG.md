@@ -6,6 +6,25 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-10 (d) — A target's name in `/gl/chain` starts with `_`
+
+**Breaking.** The names you make up in `/gl/chain` (the targets, which things draw into) now start
+with `_`; every other word must be an operation.
+
+```lua
+out:add("/gl/chain", "input lumakey feedback")    -- before
+out:add("/gl/chain", "_input lumakey feedback")   -- now
+out:add("/gl/frame/to", "_input screen")
+```
+
+A misspelt operation (`feedbak`) used to become an empty target without a word; now it is ignored
+with the warning `'feedbak' is not an operation (a target's name starts with _)`. A new `.fs` file
+can no longer take over a target of the same name: an operation's name may not start with `_`.
+
+The defaults follow: `/gl/chain` is `_input lumakey mask_combine`, `/gl/feedback/in` and
+`/gl/lumakey/in` are `_input`. A saved or typed `input` has to become `_input`. Operations keep
+their names and addresses.
+
 ## 2026-12-10 (c) — Persistent user operations: a shader that reads its own last frame
 
 A user operation (a `.fs` file `/gl/chain` can list) whose header says `"PERSISTENT": true` can
@@ -20,9 +39,9 @@ FragColor = c + IMG_THIS_PIXEL(LASTFRAME) * k * (1.0 - c.a);
 ```
 
 ```lua
-out:add("/gl/chain", "strokes trails")          -- `strokes` is a target
-out:add("/gl/lua_shape/to", "strokes screen")   -- draw into it, and on the screen as before
-out:add("/gl/trails/inputImage", "strokes")
+out:add("/gl/chain", "_strokes trails")         -- `_strokes` is a target
+out:add("/gl/lua_shape/to", "_strokes screen")  -- draw into it, and on the screen as before
+out:add("/gl/trails/inputImage", "_strokes")
 out:add("/gl/trails/decay", 4.0)                -- seconds to -60 dB
 out:add("/gl/layer/1/tex", "trails")
 out:add("/gl/layer/1/enable", 1)

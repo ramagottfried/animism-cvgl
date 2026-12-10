@@ -284,7 +284,7 @@ private:
   GLuint resolveMask(const std::string &name, const std::string &address,
                      const scene_plan::Plan &plan, int position, const std::string &reader);
 
-  // reader: what the name is read from ("input, which this drawable draws into", "lumakey"),
+  // reader: what the name is read from ("_input, which this drawable draws into", "lumakey"),
   // drawable: whether that is a drawable (for the wording of the warning).
   scene_plan::TexRef resolveTex(const std::string &name, const std::string &address,
                                 const scene_plan::Plan &plan, int position,
