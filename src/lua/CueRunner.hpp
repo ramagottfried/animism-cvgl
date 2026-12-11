@@ -83,14 +83,6 @@ public:
   // and the same in screen pixels.
   void mouseToLua(int button, int action, int mods, double nx, double ny, double px, double py);
 
-  // Check if there are pending CV settings from cue init
-  bool hasPendingCVSettings();
-  // Return the pending CV settings and clear them (thread-safe)
-  MapOSC getPendingCVSettings();
-  // Counts cue inits (one per cue load, whether or not the cue has an init). Read it BEFORE
-  // getting pending settings: every init up to that number has its settings already pending.
-  std::uint64_t cueInitGeneration();
-
   using sys_clock_t = std::chrono::system_clock;
   using timepoint_t = std::chrono::time_point<sys_clock_t>;
   using duration_t = std::chrono::duration<double>;
@@ -105,6 +97,18 @@ public:
   // Unset (lua_cli, tests): every analysis is current. Takes the Lua lock, so it is safe once the
   // timer is running.
   void setProcessorChangedFn(std::function<bool(const AnalysisData &)> changed);
+
+  // Called when a cue starts: on the tick where its file has loaded and its init (if any) has
+  // run without an error, after init and before update, with that tick's output. `entered` is
+  // true when the cue was entered (/cue, the first cue), false when it was loaded again (a save,
+  // an SC boot); a cue entered with an error still counts as entered when it starts later.
+  // Runs under the Lua lock.
+  void setCueStartFn(std::function<void(MapOSC &output, bool entered)> fn);
+
+  // Makes the Lua global gl_settings = { addresses = {...}, operations = { name = { image
+  // input NAMEs } } }, which lib.gl reads to check a patch.
+  void setGlSettings(const std::vector<std::string> &addresses,
+                     const std::map<std::string, std::vector<std::string>> &operations);
 
   // Called at the end of every loadCue with the cue number, its name from the cue order ("" if
   // none) and whether its Lua loaded. Runs under the Lua lock, on whichever
@@ -157,7 +161,8 @@ private:
   void reportCueLoaded(int cueNumber, bool loaded);
   void callCueManager(const char *method); // a no-argument CueManager method; hold m_luaLock once threads run
   std::string cueNameAt(int cueNumber);
-  void callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
+  // True when there is no init or it ran without an error.
+  bool callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueUpdate(int updateFnRef, MapOSC &event, AnalysisData &data, MapOSC &output_bundle,
                      MapOSC &stateCache, double cueTime, double pieceTime,
@@ -193,17 +198,17 @@ private:
   std::atomic<int> m_cueCloseFnRef = LUA_NOREF;
   std::atomic<int> m_currentCueNumber = 0;
   std::atomic<bool> m_isNewCue = false;
+  // The last loadCue's file loaded. Guarded by m_luaLock.
+  bool m_cueLoaded = false;
+  // enterCue set it; a cue start clears it. Guarded by m_luaLock.
+  bool m_cueEntered = false;
+  std::function<void(MapOSC &, bool)> m_cueStartFn; // guarded by m_luaLock
   timepoint_t m_pieceStartTime;
   timepoint_t m_cueStartTime;
   // false until holdFirstCue() lets the first cue go (server answered, or 2 s)
   std::atomic<bool> m_firstInitReleased{false};
   MapOSC m_stateCache;
   MapOSC m_evalOutput; // `output` global during evalLua
-
-  // Pending CV settings from init, applied before next frame analysis
-  MapOSC m_pendingCVSettings;
-  std::uint64_t m_initGeneration = 0; // under m_pendingCVLock
-  std::mutex m_pendingCVLock;
 
   // Lock-free cache of the latest analysis data for timer/osc threads
   std::shared_ptr<const AnalysisData> m_cachedAnalysisData = std::make_shared<AnalysisData>();

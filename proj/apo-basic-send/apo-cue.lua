@@ -9,6 +9,8 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/gl/minrect/enable"] = 1,
         ["/gl/minrect/width"] = 0.5,
         ["/gl/minrect/color"] = {1, 1, 1, 0.25},
+        ["/gl/defect/line/enable"] = 1,
+        ["/gl/defect/dot/enable"] = 1,
         ["/gl/layer/1/enable"] = 0,
         ["/gl/hull/enable"] = 1,
         ["/gl/hull/width"] = 1,

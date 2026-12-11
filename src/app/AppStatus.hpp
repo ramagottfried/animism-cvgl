@@ -120,7 +120,7 @@ private:
 // "/anim/*" (/anim/black, ...) stays: it is a parameter. Returns false when nothing is left in the
 // bundle, like SuperColliderManager::stripSCInternalMessages: the caller then returns, so a status
 // request never fires a cue tick. Call it after stripSCInternalMessages and before
-// setMainParams/oscToLua.
+// ParameterRegistry::apply/oscToLua.
 bool handleAnimMessages(MapOSC &b, AppStatus &status);
 
 // Name and type of each entry in the `cameras` config, with the name the GUI shows when the

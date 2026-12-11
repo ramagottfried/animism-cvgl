@@ -82,6 +82,9 @@ public:
       std::function<Parameter(const std::string &key, const std::string &description)>;
   std::vector<Parameter> parameters(const ImageParameter &image);
 
+  // Empties every persistent operation's pair at its next run.
+  void clearTrails();
+
   // The start of a render: no operation has drawn in it yet.
   void clearMade();
   // Frees the target (and last frame) of each operation that chain does not list.

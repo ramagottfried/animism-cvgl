@@ -6,6 +6,68 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — the GL patch, and every cue starts from the same picture (breaking)
+
+**A cue's picture no longer depends on the cue before it.** When a cue starts (its file has loaded
+and its `init` ran without an error), every `/gl/` and `/cv/` setting it does not send in that first
+tick goes back to its value at app start. `/video/` and `/anim/` settings stay.
+
+- **Only the camera image starts on**, so that is what a cue that sends no GL shows. A cue that
+  counted on another drawable being on enables it:
+
+  ```lua
+  output:set{
+    ["/gl/hull/enable"] = 1,         -- likewise hull/filled, minrect, lua_shape, lua_bezier,
+    ["/gl/defect/line/enable"] = 1,  -- defect/line and defect/dot
+  }
+  ```
+
+  For black, switch the camera image off: `["/gl/frame/enable"] = 0`, or in a patch
+  `p.frame{ enable = false }`.
+
+- **Saving a cue undoes what was tuned in the panel** and not copied into the cue. `Cmd+P` prints it.
+- **Trails are emptied when a cue is entered**, and kept when it is loaded again (a save, the reload
+  key, SC booting).
+- A cue whose file or `init` fails does not start, and nothing is reset.
+
+Three new actions do this, and can be sent from a cue or from outside: `/gl/reset` and `/cv/reset`
+(every setting the same bundle does not name goes back), and `/gl/clear` (empties all trails). In any
+bundle, resets apply first, then settings, then actions.
+
+**`lib.gl` writes a cue's GL as expressions**, in place of `/gl/chain` and a list of addresses:
+
+```lua
+local gl = require("lib.gl")
+local p = gl.patch()
+
+local input = p.target("_input")
+p.frame{ to = { input, "screen" } }
+p.flow{ method = 2 }
+
+local key    = p.lumakey(input, { luma = 1, tol = 0.069, fade = 0.113 })
+local moving = p.motion{ tol = 0.763, fade = 0 }
+local mask   = p.mask_combine(key, moving)
+local loop   = p.feedback(input, { fb = 1, displace_amt = 1, pregain_mask = mask })
+
+p.layer(1, loop)
+output:set(p:settings())
+```
+
+Drawing with a drawable switches it on, an operation is listed in `/gl/chain` where it is called, and
+a setting is its address with `_` for `/` (`/gl/feedback/pregain/mask` is `pregain_mask`). What the
+patch does not mention is at its start value. A wrong name, or an image where it cannot go, is an
+error at the line that made it. `p:print()` shows the addresses. In `update`, plain addresses
+(`/gl/lumakey/tol`) work as before. The reference is the comment at the top of
+`lua-lib/lib/gl.lua`; `proj/sc-dev/feedback-test.lua` is a full example.
+
+Also:
+- `/gl/lua_bezier/resolution` is in the panel, limited to 1-256.
+- A user operation's file can't be named `reset`, `target`, `settings` or `print`.
+- The first cue now starts after the scene and its parameters exist. Before, its first settings could
+  be sent too early to apply.
+- What a cue's `init` sends is applied once. Before, it was applied again at the next camera frame,
+  which could overwrite what the first `update` had set, and a trigger in `init` fired twice.
+
 ## 2026-12-11 — DenseFlow's optical flow runs on the CPU
 
 It ran on the GPU (OpenCL), which is slower on an M5 Max. `/cv/denseflow/gpu` (off by default) puts

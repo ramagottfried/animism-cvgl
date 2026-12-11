@@ -2,7 +2,8 @@
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
 G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10), C2 and C3 (2026-12-11); see each "as
-built". Next: W, starting with the GL patch, then C4 (several analyses). Replaces stage 2 (flow smear) of
+built". W's first part, the GL patch, is built too (2026-12-11). Next: the rest of W, then C4 (several
+analyses). Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
@@ -379,7 +380,7 @@ Each step is usable on its own.
   algebra waits for a depth camera.
 - **W.** Wiring from Lua. Next (chat, 2026-12-11): before C4, because it settles how instances are
   named and addressed. Starts with the GL patch, over one of each operation; several of one are
-  parked. See "W: the GL patch (in discussion)".
+  parked. See "W: the GL patch" and "GL patch spec".
 - **C4** (name provisional; added 2026-12-11). Several analyses in parallel, each a camera with its
   own processors, settings, contours and tracking. See "C4 (in discussion)".
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
@@ -4940,12 +4941,12 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
   **Done after it, 2026-12-11**: on the CPU by default, `/cv/denseflow/gpu` for the GPU (the user's
   choice: other hardware may differ). It saves 8 ms; timings in `CHANGELOG.md`.
 
-## W: the GL patch (in discussion, 2026-12-11)
+## W: the GL patch (agreed 2026-12-11)
 
 Discussed in chat. The GL half of a cue is `/gl/chain` plus a pasted settings snapshot (124 `/gl/`
 lines in each of the Tzara project's two GL cues), which is cumbersome. The patch comes first and
-alone, before GL work on that piece starts; several of one operation wait (Parked, below). Nothing
-built, no spec yet.
+alone, before GL work on that piece starts; several of one operation wait (Parked, below). The spec
+is the next section.
 
 ### Agreed
 
@@ -4953,9 +4954,21 @@ built, no spec yet.
   each operation, as the engine does.
 - **What a patch does not mention is off or at its default**, never what the previous cue left: a
   cue's picture must not depend on the cue before it.
-- Setting names without slashes, so that no key needs `["a/b"] =`.
+- **The engine does the resetting, not the patch**: when a cue loads, every `/gl/` and `/cv/`
+  setting its `init` does not send goes back to its value at startup. So a cue with no patch
+  inherits nothing either (nine of the Tzara project's twelve cues set no GL). `/video/` and
+  `/anim/` keep theirs: they mostly describe the room. Saving a cue therefore loses what was tuned
+  in the panel and not copied into it.
+- **A cue with no GL shows the camera image**: every other drawable starts off. (Agreed first as
+  black; changed in chat later the same day, see "GL patch as built".)
+- **Trails are emptied when a cue is entered**, and kept when it is saved: the loop's, and those of
+  operations like `trails`.
+- Setting names without slashes, so that no key needs `["a/b"] =`: an address's `/` becomes `_`
+  (`pregain/mask` is `pregain_mask`, `hull/filled` is `p.hull_filled`), worked out from the address
+  list, so there is no alias table to keep. `p.hull{ filled_color = ... }` is an error naming
+  `p.hull_filled`; `/gl/defect/min_depth` is `p.defect{ min_depth = ... }`.
 
-The sketch, agreed as a direction, with the second point's names (the GL part of `bird-in-cage.lua`):
+The sketch (the GL part of `bird-in-cage.lua`):
 
 ```lua
 local p = gl.patch()
@@ -4973,29 +4986,6 @@ output:set(p:settings())
 ```
 
 In `update` a cue still sends plain addresses (`/gl/lumakey/tol`).
-
-### Proposed (not yet agreed)
-
-- **Names:** an address's `/` becomes `_` (`pregain/mask` is `pregain_mask`, `hull/filled` is
-  `p.hull_filled`), worked out from the address list, so there is no alias table to keep. No clash
-  among the Tzara project's 131 `/gl/` addresses (checked). Two cases to settle: `filled_color` on
-  `p.hull` would reach `p.hull_filled`'s setting, and `/gl/defect/min_depth` belongs to neither
-  `defect_line` nor `defect_dot`.
-- **Defaults:** parameters hold none, but at the end of `initMainParamHandlers` no cue has been
-  applied, so `lua_core` can write the `/gl/` values to a generated file then, beside
-  `osc_types.lua` and by the same rule (only when it changed, because a rewrite reloads the cue).
-  The library reads it as `lib.sc` reads `synth_controls.lua`, so it can also refuse a misspelt
-  setting.
-- A drawable the patch does not mention gets `enable = false`, whatever its default: the hull,
-  minrect, defect and Lua drawables start enabled.
-
-### Open
-
-1. A cue with no patch still shows the previous cue's picture. Alternatives: such a cue sends an
-   empty patch, or the engine resets GL at every cue change.
-2. `/cv/` and `/video/` settings still carry over between cues. The patch covers only `/gl/`.
-3. A cue reload sends the whole patch, so values tuned in the panel and not yet copied to the cue are
-   lost. True today of a pasted snapshot too, and regenerating `synth_controls.lua` is a reload.
 
 ### Parked: several of one operation
 
@@ -5019,6 +5009,243 @@ Recommended in chat, not decided:
 
 - Leaving what a patch does not mention as the previous cue set it: one cue's `fb = 1` would defeat
   the next one's `decay = 4`. (2026-12-11)
+- In chat, 2026-12-11: the patch doing the resetting (every cue without GL would have to send an
+  empty patch, and it needed a generated file of defaults); black for a cue with no GL (agreed
+  first, then changed); resetting `/gl/` alone; trails kept from cue to cue.
+
+## GL patch spec
+
+Status: **built 2026-12-11**, `cvgl_tests` and `test_gl_patch.lua` pass. By hand: `feedback-test`'s
+keys work in the app; trails on a cue change and on a save are not checked.
+"Init applied once" agreed in chat and built, 2026-12-11. See "GL patch as built" at the end of this
+section.
+
+### What it does
+
+**A cue starts** when its file has loaded and its `init`, if it has one, has run without an error.
+At the start:
+- Every `/gl/` and `/cv/` setting that the cue does not send in that tick (`init`, then the first
+  `update`) goes back to its value at app start.
+- If the cue was *entered* (the cue number was chosen), all trails are emptied. If it was loaded
+  again (saved, the reload key, SC booted), they are kept.
+
+A cue whose file or `init` fails does not start, and the picture stays as it was: a typo saved
+during a rehearsal does not turn the screen black.
+
+Three addresses do it, so that a patch sent in `update`, or anything outside, can use them too:
+
+| Address | What it does |
+|---|---|
+| `/gl/reset` | every `/gl/` setting the same bundle does not name goes back to its value at app start |
+| `/cv/reset` | the same for `/cv/` |
+| `/gl/clear` | empties all trails: the loop's and every persistent operation's |
+
+They are actions, listed in `osc_types.lua` but with nothing to show in the panel.
+
+**Order within a bundle** (a `MapOSC` is unordered): resets, then settings, then actions. So a
+`clear` empties the trails after the settings it came with are in.
+
+**All drawables but the camera image start off.** Today eight start on (frame, hull, filled hull, minrect, Lua shape and
+bezier, defect lines and dots).
+
+### `lua-lib/lib/gl.lua`
+
+`local gl = require("lib.gl")`; `gl.patch()` returns a new, empty patch `p`.
+
+- `p.target(name)`: a target, listed in `/gl/chain` where it was made. `_` then `[a-z0-9_]+`, at
+  most 8, as the engine requires.
+- `p.<operation>(image, ..., [settings])`: lists it in `/gl/chain` and returns its image. The
+  images fill its inputs in order: `lumakey` and `feedback` `in`; `mask_combine` and `mix` `a`, `b`;
+  a user operation its image inputs in file order. The first one is required, if it has any.
+- `p.motion([settings])`: returns its mask; not in `/gl/chain`.
+- `p.<drawable>([settings])`: switches it on (`enable = false` in its settings still wins). Returns
+  nothing. `p.layer(n, image, [settings])` is a layer. `p.contour` and `p.hull_filled` take an
+  optional image, their `tex`.
+- `p.flow{...}`, `p.defect{...}`: settings only. Return nothing.
+- An **image** is what a call returned, or a source's name: `"camera"`, `"camera_<n>"`, `"cv_<name>"`.
+  It is also what these settings take: `pregain_mask`, `fb_mask`, `amount_mask`, a layer's `mask`.
+- `to` on a drawable: a target, `"screen"`, or a list of them.
+- `p:settings()`: the table for `output:set`: `/gl/reset`, `/gl/chain`, and what was written.
+- `p:print()` (and `tostring(p)`): those lines, sorted, `/gl/chain` first. Returns `p`.
+
+Errors, raised at the line that made them (`patch.lua`'s rule):
+- an operation, drawable or setting that does not exist (naming the close one: the hull case, or the
+  list of known ones); the same one twice; an image from another patch; a `nil` image;
+- an image a setting cannot take: the loop's `in` takes only a target; `pregain_mask` and `fb_mask`
+  only `lumakey`, `motion`, `mask_combine` or a `cv_`; `mask_combine`'s only `lumakey`, `motion` or a
+  `cv_`; any other setting none. (The engine's rules today; they go when any input reads any image.)
+- a drawable drawn into a target that shows an image made after that target (the chain reads
+  earlier entries only);
+- `p:frame{...}`: a colon for a dot.
+
+**Names** come from the global `gl_settings` (below). For each address after `/gl/`: its owner is the
+longest of the operations' names and the drawables' prefixes (the addresses ending in `/enable`,
+unless an operation's) that it starts with, else its first segment. The rest is the setting. In both,
+`/` becomes `_`. Two that come out the same are an error naming both addresses.
+
+With no `gl_settings` (`lua_cli`, plain `luajit`) every call is accepted, every call returns an
+image, and `p:settings()` is empty: `lua_cli` drops `/gl/` output anyway.
+
+### Code: the registry
+
+`ParameterRegistry` moves from `IControllable.hpp` to `src/params/ParameterRegistry.{hpp,cpp}`.
+
+- `addReset(section, prefix)`: adds the action `<prefix>reset` (its setter does nothing: `apply` does
+  it, because it needs the rest of the bundle).
+- `rememberStartValues()`: the value now of every parameter that has a getter, hidden sections'
+  included; and for a list with no getter (`FLOAT_ARRAY`), the empty list. Called once.
+- `apply(const MapOSC &)`: what `LuaCoreProcess::setMainParams` does now, in the order above. A reset
+  calls the setter of each parameter under its prefix whose address the bundle does not hold and
+  whose value differs from its start value (a list with no getter: always). `<prefix>reset` with a
+  first value of 0 or less does nothing, like any action.
+
+`param::Raw` gains a type argument. `/gl/lua_shape/points` and `/gl/lua_bezier/points` become
+`FLOAT_ARRAY`: an empty list already clears the shape, so a reset does. `/gl/lua_bezier/resolution`
+becomes a `param::Int` (1..256), which has a getter.
+
+### Code: the scene
+
+- `Scene::init`: no drawable starts on.
+- `/gl/clear`: sets `m_loop_clear`, and `UserOperations::clearTrails()` (new) every persistent
+  operation's `clear_pending`.
+- `Scene::operationImages()`: each operation with a valid header -> its image inputs, in file order.
+- `UserOperations.cpp` `reservedName`: also `reset`, and the patch's own words `target`, `settings`,
+  `print`. (`clear`, `layer` and `chain` are refused already, as built-in addresses.)
+
+### Code: the cue runner
+
+- `setGlSettings(addresses, operations)`: makes the Lua global
+  `gl_settings = { addresses = { "/gl/lumakey/tol", ... }, operations = { rgb_split = { "inputImage" }, ... } }`,
+  under the Lua lock. Read by `lib/gl.lua` only.
+- `setCueStartFn(std::function<void(MapOSC &output, bool entered)>)`: called under the Lua lock when a
+  cue starts, after its `init`, with the tick's output.
+  - `loadCue` keeps whether the file loaded; `callCueInit` returns whether `init` ran without error.
+  - `enterCue` sets `m_cueEntered`; a start clears it. A cue entered with an error in it and then
+    fixed still counts as entered.
+- `reloadIfChanged` and `reenterIfSCBooted` do nothing while the cue number is 0: the default cue now
+  starts later (below), and a file written during startup must not load cue 0.
+
+### Code: `lua_core`
+
+- `startDefaultCue` moves to after `initMainParamHandlers`, before `m_udp.start()`. Before this, the
+  first cue's `init` could run with no scene and no parameters yet.
+- `initMainParamHandlers`: `addReset` for `/gl/` and `/cv/`; at its end `rememberStartValues()`, then
+  `setGlSettings` (every `/gl/` address but the actions and `/gl/chain`).
+- The cue start function adds `/gl/reset` and `/cv/reset` to the output, and `/gl/clear` if entered.
+
+### Init applied once (question)
+
+Today `init`'s output is applied twice: by the tick that ran it, and again by the camera thread
+before the next frame (`m_pendingCVSettings`). The second time would reset again, undoing anything
+set in between. It also already lets `init`'s value overwrite one that the first `update` set.
+**Proposed:** remove the second one. It only buffered settings sent before the parameters existed,
+which the later `startDefaultCue` rules out; with no camera it never ran at all.
+
+- Out: `m_pendingCVSettings`, its lock, `hasPendingCVSettings`, `getPendingCVSettings`,
+  `m_initGeneration`, `cueInitGeneration`; `applyCVSettings`, `m_appliedInitGeneration`,
+  `m_baselineGeneration`.
+- The `-- was` baseline is taken once `sendOSCBundle` has applied a cue's output holding `/cv/reset`,
+  which is how a cue's start is recognised there.
+- If it stays instead: `applyCVSettings` takes the two resets out of what it applies.
+
+### Cues and tests that count on today's start
+
+- `proj/basic-test/*.lua`, `proj/apo-basic-send/apo-cue.lua`: add what they leave to the default,
+  other than `/gl/frame/enable`.
+- `proj/sc-dev/feedback-test.lua`: rewritten as a patch, same keys and modes. Each key changes a flag
+  and sends a whole new patch; the mouse trail's points stay a plain address; `c` sends `/gl/clear`.
+
+### Tests
+
+`servers/tests/lua/test_gl_patch.lua` (plain `luajit`, its own `gl_settings`):
+1. The sketch gives exactly the expected table.
+2. Names: `p.layer(2, ..., { mask_invert = ... })`, `p.frame{ drawRange_x = ... }`,
+   `p.defect{ min_depth = ... }`; `p.hull{ filled_color = ... }` is refused and names `p.hull_filled`;
+   an operation with an input named `enable` is not taken for a drawable; a clash is an error.
+3. User operations: images in file order, then settings.
+4. Every error above.
+5. With no `gl_settings`: the sketch runs, `p:settings()` is empty.
+
+`cvgl_tests`:
+6. Registry: a reset restores only unnamed settings under its prefix, hidden sections' too; does not
+   set one already at its start value; empties a list with no getter; `0` does nothing. A bundle's
+   actions run after its settings.
+7. Cue start (fixtures): entered on `/cue`, not entered on a reload; not called for a missing cue or a
+   failing `init`; then fixed and reloaded, entered. `gl_settings` is readable from a cue.
+8. GL: only the frame starts on; with it off, black. `/gl/clear` empties the loop and `trails`.
+9. GL: a fixture cue sends the sketch; every address in its output is registered, and after `apply`
+   the scene's values are the patch's.
+
+Manual: `feedback-test`, all its keys; a cue change between two cues using the loop.
+
+### Not in this step
+
+- Editor completion for a patch's settings. `osc_types.lua` could hold it, as the SC boot's
+  `synth_types.lua` does for `sc_lib.patch`.
+- What "Parked" lists.
+- The "Print settings" report still prints addresses.
+
+### Docs on landing
+
+`CHANGELOG.md` (breaking: the start, black, the reset); `ARCHITECTURE.md` (startup order, cue
+lifecycle, the parameter registry); `CLAUDE.md` (a summary of `lib.gl` and the reset);
+`lua-lib/cvgl_annotations.lua` and `.luarc.json` (`gl_settings`); this section's "As built".
+
+### Decided against (spec, proposed)
+
+- A `/gl/reset` found by its trigger's setter alone: the bundle is unordered, so it would undo
+  settings sent with it.
+- The address list as a generated file: it needs a place on every project's `package_paths`, and is
+  missing on a project's first run.
+- Emptying the trails by calling the scene when the cue starts: a frame drawn before the new settings
+  are in would leave the old cue's picture in a held loop.
+- A cue that fails to start resetting anyway.
+
+### Audit (2026-12-11, before building)
+
+1. **Fields have readers.** `gl_settings.addresses` and `.operations`: `lib/gl.lua`. `entered`: the
+   cue start function. A type per address was dropped: nothing would read it.
+2. **Fresh readers.** Start values are fixed before any message is applied. `m_cueEntered` is the
+   only history flag; it lasts until a start uses it.
+3. **Triggers match the change.** Found: a file that fails to load still reaches `callCueInit` with no
+   `init`, so "no init" alone would have reset the screen on a syntax error; hence the kept result of
+   the load. Found: `init`'s second application (above).
+4. **Gathered = used.** Actions are left out of `addresses`, so `p.feedback{ clear = 1 }` is an error.
+5. **Lifecycle.** Found: the first cue could start before the parameters exist; hence the move. Found:
+   a file written at startup would then load cue 0; hence the guard.
+6. **One call site.** `rememberStartValues` is called once by design. "Differs from its start value"
+   is not change detection for its own sake: setting `/cv/texturesynthesis/path` or a kernel size
+   does work.
+7. **Input as identifiers.** Target names as the engine's. Operation names are file names: the patch's
+   own words are now reserved.
+8. **Comments that claim a property.** "Resets first" holds within one bundle only; two threads'
+   bundles may interleave, as today.
+
+Two limits: a getter may be read from a tick's thread while another sets it, as the panel does now;
+and a one-frame mix of two cues' settings is possible at a change, as now.
+
+### GL patch as built (2026-12-11)
+
+Built to the spec. What is not obvious from it:
+- **`init` is applied once**, as proposed. `sendOSCBundle` runs on several threads and the baseline is
+  the main thread's, so an atomic (`m_cueStartApplied`) passes it on. A cue whose `init` fails adds no
+  `/cv/reset`, so the last baseline stays. A cue that sends `/cv/reset` itself takes a new one.
+- **A failing `init` can still change the picture.** Nothing is reset or cleared, but what it had
+  written before the error is sent, as it always was, and `update` runs. If that includes a whole
+  patch, the patch's own `/gl/reset` goes with it.
+- **The reset makes the two-thread limit count for more.** A tick's output is sent after the Lua lock
+  is released (`CHANGELOG.md`, Future improvements 24), so a tick on another thread can be applied
+  ahead of the one that started the cue, and the reset then undoes what it set.
+
+- **The camera image starts on.** Built off, as first agreed; in the app nine `sc-dev` cues that send
+  no GL then looked broken. The cues are built around the camera, so it is the starting picture. A
+  patch that never calls `p.frame` has it behind its layers: `p.frame{ enable = false }` leaves it
+  out. Not done: the patch sending that by itself, which would be a second rule.
+
+Tests: `test_parameter_registry`, `test_gl_scene_defaults` (which also moves every setting, resets
+and checks: 127 under `/gl/` and all of `/cv/`, except the texture model's path and layer index),
+`test_cue_start`, `test_gl_patch_cue`, and `test_gl_patch.lua`. `feedback-test.lua` was run in a stub
+through 19530 key sequences with no error.
 
 ## C4 (in discussion, 2026-12-11)
 

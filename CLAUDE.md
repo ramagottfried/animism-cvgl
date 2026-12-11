@@ -160,6 +160,7 @@ luajit servers/tests/lua/test_sequence.lua    # lib.Sequence
 luajit servers/tests/lua/test_tracker.lua     # lib.Tracker
 luajit servers/tests/lua/test_physics.lua    # lib.physics
 luajit servers/tests/lua/test_sc_lib.lua    # lib.sc: Phrase, buffer pooling, chains (stubs `sc`)
+luajit servers/tests/lua/test_gl_patch.lua    # lib.gl: the GL patch (its own `gl_settings`)
 luajit servers/tests/lua/test_cue_args.lua    # cue args vs proj/*/synth_controls.lua (static)
 ./tests/sc/run.sh                             # this repo's 12 tests/sc tests, through the SC repo's harness; boots a real scsynth per file
 ./tests/sc/parse.sh <file.scd> ...            # does it parse? no server, a few seconds (the SC repo's test/parse.sh)
@@ -532,7 +533,7 @@ what matters most when making changes:
 - `IControllable` / `Parameter` — the pattern subsystems (`Scene`, `CVPipeline`, processors)
   implement to self-advertise their OSC-controllable parameters. Write one with a `param::` call
   (`src/params/ParameterHelpers.hpp`). They are collected once at startup into a `ParameterRegistry`
-  that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
+  that OSC dispatch (`apply`, one bundle at a time: resets, then settings, then actions), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
 CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor change count, tracking restart count and processors one consistent triple):
@@ -573,6 +574,12 @@ key/click presses and releases). `cueTime` resets per-cue, `pieceTime` is monoto
 `engine/`/`cues/` folders under `lua-lib/` are deprecated — the cue manager is embedded in C++ now
 (`CueRunner`), and cues live in `proj/`.
 
+A cue inherits no settings: when it starts, every `/gl/` and `/cv/` setting it does not send in its
+first tick goes back to its value at app start. Of the drawables only `frame` starts on, so a cue
+with no GL shows the camera image. Write a cue's GL with `lib.gl` (`gl.patch()`, then
+`output:set(p:settings())`; reference at the top of `lua-lib/lib/gl.lua`); in `update`, plain
+addresses (`/gl/lumakey/tol`).
+
 Keyboard/mouse specifics (detail in `ARCHITECTURE.md` §7d and §8a): keys claimed for cue navigation
 by `lua-lib/keyboard/keyboard_map.lua`, and the window's `Cmd` chords, are **eaten** and never reach
 a cue — both claimed sets are printed once at boot, so check that output before wondering why a
@@ -582,7 +589,7 @@ region; past 0-1 over the black bars) from whatever tick you like, while only cl
 there, not from `/mouse/*`.
 
 Shared Lua utilities live in `lua-lib/lib/` (easing, vector, random, `Sequence.lua` / `Tracker.lua` for
-time-based event sequences, `sc.lua` for SuperCollider helpers, `physics.lua` for virtual masses on
+time-based event sequences, `sc.lua` for SuperCollider helpers, `gl.lua` for a cue's GL picture, `physics.lua` for virtual masses on
 springs to moving targets such as CV contours, etc.); input device mappings live
 in `lua-lib/keyboard/` and `lua-lib/midi/`. Runnable, engine-free usage examples are in
 `lua-lib/lib/examples/`, and `CHANGELOG.md` records API changes to these modules — check it

@@ -19,11 +19,14 @@ function cue.init(outputBundle, stateBundle, pieceTime)
         ["/cv/process"] = "basic",
         ["/cv/basic/gauss/sigma"] = 5,  -- smaller blur to preserve edges
         ["/cv/basic/thresh"] = 100,
+        ["/gl/hull/filled/enable"] = 1,
+        ["/gl/defect/line/enable"] = 1,
+        ["/gl/defect/dot/enable"] = 1,
         ["/gl/layer/1/enable"] = 1,
         ["/gl/layer/1/color"] = {1, 0, 1, 0.3},
         ["/gl/layer/1/invert"] = 1,
-        ["/gl/hull/enable"] = 1,    -- Explicitly re-enable in case previous cue disabled it
-        ["/gl/minrect/enable"] = 1  -- Explicitly re-enable
+        ["/gl/hull/enable"] = 1,
+        ["/gl/minrect/enable"] = 1
     })
     
 end

@@ -72,8 +72,17 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
   // Before the first cue: its ticks already read analysis through this.
   m_show_runner->setProcessorChangedFn(
       [this](const AnalysisData &data) { return m_cv.processorChanged(data); });
+  // A cue's first tick resets the scene and the CV settings to their start values, then the
+  // cue's own settings (already in its output) apply over that; entering also empties trails.
+  m_show_runner->setCueStartFn(
+      [](MapOSC &output, bool entered)
+      {
+        output.addMessage("/gl/reset", 1);
+        output.addMessage("/cv/reset", 1);
+        if (entered)
+          output.addMessage("/gl/clear", 1);
+      });
   cue_app::connectAppStatus(*m_status, *m_show_runner, appConfig);
-  cue_app::startDefaultCue(*m_show_runner, appConfig);
 
   // Before the cameras start: analysis threads call these.
   m_cv.setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });
@@ -100,8 +109,11 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
           printSettings();
       });
 
+  // The first cue's settings need the scene and m_params.
+  cue_app::startDefaultCue(*m_show_runner, appConfig);
+
   // Start reading last. The socket has been bound since openSockets, so the kernel buffered
-  // whatever arrived during setup. Do not move this earlier: receivedBundle -> setMainParams
+  // whatever arrived during setup. Do not move this earlier: receivedBundle -> m_params.apply
   // looks up m_params without a lock, which is safe only because initMainParamHandlers has
   // finished filling it (an earlier reader crashed in unordered_map::find).
   m_udp.setReceiveCallback([this](MapOSC &b) { receivedBundle(b); });
@@ -207,20 +219,6 @@ void LuaCoreProcess::initGui(const AppConfig &appConfig)
 }
 
 // --- Parameter & State Management ---
-
-void LuaCoreProcess::setMainParams(MapOSC &b)
-{
-  for (const auto &[addr, val] : b.getMap())
-  {
-    if (const auto *handlers = m_params.handlers(addr))
-    {
-      for (const auto &handler : *handlers)
-      {
-        handler(val);
-      }
-    }
-  }
-}
 
 std::vector<Parameter> LuaCoreProcess::mainParameters()
 {
@@ -372,8 +370,10 @@ void LuaCoreProcess::initMainParamHandlers()
     m_scene->setCameraCount(int(m_camera_providers.size()));
     m_scene->loadOperations();
     m_params.add("Scene / Shaders", m_scene->getParameters());
+    m_params.addReset("Scene / Shaders", "/gl/");
     m_scene->watchShaders();
   }
+  m_params.addReset("CV Analysis", "/cv/");
 
   // The OSC API listing printed at boot: every address once, sorted.
   std::vector<const Parameter *> doc_params;
@@ -418,7 +418,21 @@ void LuaCoreProcess::initMainParamHandlers()
   }
 
   m_gui.setParameters(&m_params);
-  m_paramsReady.store(true, std::memory_order_release);
+
+  m_params.rememberStartValues();
+  // The addresses a cue's gl patch may set: every /gl/ setting, not the actions.
+  std::vector<std::string> gl_addresses;
+  for (const auto &section : m_params.sections())
+    for (const auto &p : section.params)
+      if (p.address.compare(0, 4, "/gl/") == 0 && p.type != ParamType::TRIGGER &&
+          p.address != "/gl/chain")
+        gl_addresses.push_back(p.address);
+  std::sort(gl_addresses.begin(), gl_addresses.end());
+  gl_addresses.erase(std::unique(gl_addresses.begin(), gl_addresses.end()), gl_addresses.end());
+  m_show_runner->setGlSettings(gl_addresses,
+                               m_scene ? m_scene->operationImages()
+                                       : std::map<std::string, std::vector<std::string>>{});
+  m_paramsReady = true;
 }
 
 // --- Execution Control & Cleanup ---
@@ -439,7 +453,7 @@ void LuaCoreProcess::run()
 void LuaCoreProcess::stop()
 {
   // First, while everything the getters read is still alive.
-  if (m_paramsReady.load(std::memory_order_acquire))
+  if (m_paramsReady)
   {
     std::string error;
     if (!writeSettingsLog(settingsReport(), &error))
@@ -487,7 +501,7 @@ LuaCoreProcess::~LuaCoreProcess()
   m_cv.shutdownWorkers();
 
   // Joins the cue's timer, MIDI and file-watch threads while everything a parameter handler
-  // reaches still exists: a tick's output goes through setMainParams, and m_scene and m_recorder,
+  // reaches still exists: a tick's output goes through m_params.apply, and m_scene and m_recorder,
   // declared after m_show_runner, would otherwise be destroyed first.
   m_show_runner.reset();
 
@@ -512,7 +526,7 @@ void LuaCoreProcess::receivedBundle(MapOSC &b)
     return;
 
   // Parameters (/cv/min_size, /anim/black, ...) apply here, whatever the cue does with them.
-  setMainParams(b);
+  m_params.apply(b);
 
   m_gui.addOSCLog(b);
 
@@ -552,9 +566,6 @@ void LuaCoreProcess::processFrame(cv::UMat &frame, int camera_id)
     // AnalysisData::frame_time.
     auto frame_timestamp = std::chrono::system_clock::now();
 
-    // Pending CV settings from a cue's init go in first, so they apply to this frame's analysis.
-    applyCVSettings();
-
     // False when the pipeline is busy and drops the frame (the gate is in CVPipeline).
     if (m_cv.processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
     {
@@ -566,23 +577,6 @@ void LuaCoreProcess::processFrame(cv::UMat &frame, int camera_id)
       if (drop_count++ % 30 == 0)
         std::cout << "[WARN] Frame dropped - CV Busy" << std::endl;
     }
-  }
-}
-
-void LuaCoreProcess::applyCVSettings()
-{
-  // Held back until m_params is built: the settings wait rather than being lost.
-  if (m_show_runner && m_paramsReady.load(std::memory_order_acquire))
-  {
-    // Read BEFORE getting: every init up to this number has its settings pending already,
-    // so the baseline is never labelled with a cue whose settings are not yet applied.
-    const std::uint64_t generation = m_show_runner->cueInitGeneration();
-    if (m_show_runner->hasPendingCVSettings())
-    {
-      MapOSC cvSettings = m_show_runner->getPendingCVSettings();
-      setMainParams(cvSettings);
-    }
-    m_appliedInitGeneration.store(generation, std::memory_order_release);
   }
 }
 
@@ -601,10 +595,14 @@ void LuaCoreProcess::sendOSCBundle(MapOSC &bundle)
     return;
 
   // Called from multiple threads.
-  setMainParams(bundle);
+  m_params.apply(bundle);
 
-  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle, [this](const std::string &addr)
-                         { return m_params.handlers(addr) != nullptr; });
+  // A cue's start puts /cv/reset in its first tick's output (setCueStartFn, in init).
+  if (bundle.addressExists("/cv/reset"))
+    m_cueStartApplied.store(true, std::memory_order_release);
+
+  cue_app::sendCueOutput(m_sc_manager, m_udp, bundle,
+                         [this](const std::string &addr) { return m_params.has(addr); });
 }
 
 void LuaCoreProcess::processMapping(AnalysisData data)
@@ -1045,18 +1043,14 @@ std::string localClock()
 }
 } // namespace
 
-// Once the camera thread has applied a cue's init settings (m_appliedInitGeneration moved on),
-// every value as it stands is the baseline the `-- was` marks compare against.
+// Once a cue's start has been applied (m_cueStartApplied), every value as it stands is the
+// baseline the `-- was` marks compare against.
 void LuaCoreProcess::updateSettingsBaseline()
 {
-  if (!m_paramsReady.load(std::memory_order_acquire) || !m_show_runner)
-    return;
-  const std::uint64_t applied = m_appliedInitGeneration.load(std::memory_order_acquire);
-  if (applied == m_baselineGeneration)
+  if (!m_cueStartApplied.exchange(false, std::memory_order_acquire))
     return;
 
   m_baseline = cue_app::baselineOf(cue_app::captureSettings(m_params));
-  m_baselineGeneration = applied;
   m_hasBaseline = true;
 
   const int cue = m_show_runner->currentCue();
@@ -1106,7 +1100,7 @@ bool LuaCoreProcess::writeSettingsLog(const std::string &text, std::string *erro
 
 void LuaCoreProcess::autosaveSettingsLog()
 {
-  if (!m_autosaveOn || !m_paramsReady.load(std::memory_order_acquire))
+  if (!m_autosaveOn || !m_paramsReady)
     return;
   const auto now = std::chrono::steady_clock::now();
   if (now - m_lastAutosave < std::chrono::seconds(2))
@@ -1128,7 +1122,7 @@ void LuaCoreProcess::autosaveSettingsLog()
 
 void LuaCoreProcess::printSettings()
 {
-  if (!m_paramsReady.load(std::memory_order_acquire))
+  if (!m_paramsReady)
     return;
 
   const std::string report = settingsReport();

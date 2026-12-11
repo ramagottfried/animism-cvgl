@@ -41,7 +41,7 @@ The architecture is built on several key software engineering principles:
 
 #### `lua_cli` - the windowless alternative
 
-* `servers/lua_cli/` (`LuaCliProcess`, holding a `UDPServer m_udp` and receiving through its callback) is a second application controller for work with no video: the same setup steps as `LuaCoreProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, `start()` last), which both apps call from `src/app/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` just skips `setMainParams`.
+* `servers/lua_cli/` (`LuaCliProcess`, holding a `UDPServer m_udp` and receiving through its callback) is a second application controller for work with no video: the same setup steps as `LuaCoreProcess::init` (config, UDP + scsynth socket, `SuperColliderManager`, `CueRunner`, default cue, then `start()` last; `lua_core` starts the default cue only once the scene and its parameters exist), which both apps call from `src/app/CueAppSetup.hpp` (namespace `cue_app`), but no cameras, GL context, scene, GUI or keyboard map. MIDI, OSC in/out, the timer tick and cue hot-reload all live in `CueRunner`, so they work unchanged. Outgoing OSC goes through the shared `cue_app::sendCueOutput`; `lua_cli` has no parameters to apply it to.
 * The main thread is a stdin REPL: `<int>`, `n`, `p`, `r`, `h`, `q`, `.<key> ...` (a press and a release per name, through `keyToLua`, so a cue's `"key"` handlers work without a window), and any other line goes to `CueRunner::evalLua`, which evaluates it under `m_luaLock` with `output` and `state` set as globals and sends what was written to `output` after releasing the lock. Shutdown is SIGINT/SIGTERM (`installShutdownSignals(RestartCalls::No)`: no `SA_RESTART`, so `getline` returns; a second one force-quits, as in `lua_core`) or EOF, then the same `cue_app::disconnect` as `lua_core`. Start it with `CVGL_BIN=lua_cli launch_animism.sh`. Usage: `docs/lua-cli.md`; design: `docs/lua-cli-plan.md`.
 
 ### b. `Scene` - The World Model
@@ -96,9 +96,11 @@ The architecture is built on several key software engineering principles:
 * **Responsibility:** To run the show's cues: it owns the Lua state, loads and hot-reloads cue files, and turns every input into one call of the current cue's `update()`.
 * **Key Interactions:**
     * **Entry points, one per input:** `frameDataToLua` (camera frame), `oscToLua`, `keyToLua`, `mouseToLua`, `processMidiMessage` (the MIDI callback) and `timerLoop` (the clock thread). They are called from different threads. Each builds its event, takes `m_luaLock`, and calls the one private tick path, `runTick(event, [analysis,] source)`; what the cue wrote is sent with `sendOutput` after the lock is released (the frame path returns it to its caller instead). Two ticks on different threads can therefore send in the opposite order to the one they ran in: open, `CHANGELOG.md` Future improvements 24.
-    * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot. Analysis a deselected CV processor made (its `n_processor_changes` is not the current `processorChangeCount()`, §3d; `lua_core` wires this with `setProcessorChangedFn`, asking `CVPipeline::processorChanged`) runs no frame tick, and the other ticks read empty analysis in its place until the new processor's first frame. Nothing else drops a frame: a cue change, hot reload or pending CV settings do not.
+    * **`runTick()`:** Copies the event and the analysis into member storage (so a cue that wrongly keeps a reference past `update()` reads stale data rather than freed stack), runs `driveCueTick`, and returns the output bundle. A frame tick passes its own analysis; every other tick reads the latest frame's from a lock-free snapshot. Analysis a deselected CV processor made (its `n_processor_changes` is not the current `processorChangeCount()`, §3d; `lua_core` wires this with `setProcessorChangedFn`, asking `CVPipeline::processorChanged`) runs no frame tick, and the other ticks read empty analysis in its place until the new processor's first frame. Nothing else drops a frame: a cue change or hot reload does not.
     * **Closing open contours (`closeOpenContours`):** `frameDataToLua` keeps the set of contour ids the cue has an open note-on for (`m_openContourIds`, from the frames it ran; note-offs then note-ons of each) and the `n_tracking_restarts` of the last such frame. On the first frame after a tracking restart (processor change, passthrough, `/cv/track/reset`; §3a) it rewrites that frame's `prev_id` / `noteOff_prev_idx` to every open id, since the frame's own tracking was reset, so every note-on a cue sees gets one note-off. It runs before the analysis snapshot is stored, so timer/osc ticks see the same lists, modifies the frame in place (the inspector shows what the cue saw), skips stale frames, and survives cue changes and reloads (it describes the tracking stream).
-    * **`driveCueTick()`:** The cue lifecycle for one tick: hot reload if a file changed (`reloadIfChanged`), re-enter the cue after a SuperCollider boot (`reenterIfSCBooted`), hold the first cue until the server has answered (`holdFirstCue`), then `init()` once after a cue change and `update()`.
+    * **`driveCueTick()`:** The cue lifecycle for one tick: hot reload if a file changed (`reloadIfChanged`), re-enter the cue after a SuperCollider boot (`reenterIfSCBooted`), hold the first cue until the server has answered (`holdFirstCue`), then `init()` once after a cue change and `update()`. While no cue has been entered (cue number 0: startup, before `startDefaultCue`) the first two do nothing.
+    * **A cue's start (`setCueStartFn`):** on the tick where a cue's file has loaded and its `init` (if any) ran without an error, the start function is called after `init` and before `update`, with the tick's output and `entered`: true when the cue was entered, false when it was loaded again (`m_cueEntered`, set by `enterCue`, cleared by a start, so a cue entered with an error in it counts as entered once fixed). `lua_core`'s adds `/gl/reset` and `/cv/reset`, and `/gl/clear` if entered, so a cue inherits no setting from the one before (§4a). `lua_cli` sets none.
+    * **`setGlSettings()`:** makes the Lua global `gl_settings` (every `/gl/` setting's address, and each user operation's image inputs) that `lua-lib/lib/gl.lua` checks a patch against. `lua_core` calls it once the parameters are collected.
     * **`enterCue()`:** The one way to switch cue (OSC `/cue`, MIDI map action, keyboard map, startup default): sets the cue number, clears `state`, restarts the cue clock and loads the cue; its `init()` runs on the next tick.
     * **Resource Management:** It integrates the `SuperColliderManager` so cues can allocate node IDs and pool buffers without tracking them. Note that reclamation is driven by the *synth* ending (`/n_end`), not by the cue changing — a cue transition frees nothing on its own, so a cue that spawns persistent voices is responsible for killing them.
     * **Hot Reloading:** Watches the filesystem and automatically reloads Lua cues when they change.
@@ -281,7 +283,7 @@ param::Float("/cv/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 25
 param::Int("/video/source", "...", [this] { return id(); }, [this](int v) { use(v); }); // get + set
 ```
 
-Parameters are collected once at startup into one `ParameterRegistry`, which OSC dispatch, the
+Parameters are collected once at startup into one `ParameterRegistry` (`src/params/ParameterRegistry.{hpp,cpp}`), which OSC dispatch, the
 ImGui panel and the printed API listing all read:
 
 ```
@@ -305,13 +307,20 @@ a message to it, whether their section is visible or not. No `/cv/` address is s
 processor's are under its own name (`/cv/basic/thresh`, `/cv/denseflow/thresh`), so a message sets
 that processor whether or not it is running.
 
-**Result:** A single O(1) lookup (`m_params.handlers(address)`) dispatches any OSC address.
+**Result:** `m_params.apply(bundle)` dispatches a whole OSC bundle, one O(1) lookup per address. A bundle
+is unordered, so `apply` sets the order: resets, then settings, then actions (the triggers).
+
+**Resets.** `addReset(section, prefix)` adds the action `<prefix>reset`; `lua_core` adds `/gl/reset` and
+`/cv/reset`. `rememberStartValues()`, at the end of `initMainParamHandlers`, stores every value as it
+is then. A reset sets each parameter under its prefix back to that value, hidden sections' too, unless
+the same bundle names it or it has not moved. `/gl/clear` is the scene's own action: it empties the
+feedback loop and every persistent operation's trails. Of the drawables only `frame` starts
+on, so after a reset alone the screen shows the camera image.
 
 **Threads.** A setter runs on whichever thread delivers the value, often several at once: the OSC
-listener (`receivedBundle`), a camera thread (a cue init's CV settings, `applyCVSettings`), every
-cue tick's sender (`sendOSCBundle`, after `m_luaLock` is released) and the main thread (GUI
-widgets). So a setter only stores, and the thread that owns the work (GL, cv) applies it; no setter
-calls GL. What it stores is an atomic, a field under its owner's lock (`m_names_lock`,
+listener (`receivedBundle`), every cue tick's sender (`sendOSCBundle`, after `m_luaLock` is
+released) and the main thread (GUI widgets). So a setter only stores, and the thread that owns the
+work (GL, cv) applies it; no setter calls GL. What it stores is an atomic, a field under its owner's lock (`m_names_lock`,
 `m_lua_geometry_lock`, `m_placement_lock`, `m_select_lock`, a processor's own mutex), or a plain
 shader attribute that the GL thread reads with no lock on purpose (`ShaderSpec::Attributes`: a
 scalar does not tear, a vec can mix old and new components for one frame).
@@ -377,9 +386,7 @@ This flow describes how a parameter change is processed.
 ```
 [MainProcess::receivedBundle()]
  |
- +-> m_params.handlers("/gl/hull/width") -> the setters registered for that address.
- |
- +-> Runs each one.
+ +-> m_params.apply(bundle) -> runs the setters registered for "/gl/hull/width".
       |
       | // Built at init by LineExtrudeShaderSpec::bindParameters for the hull drawable's
       | // attribute block, so it writes that drawable's `width` directly.
@@ -402,7 +409,6 @@ A fullscreen effect that reads texes and writes one does not need this: it is a 
     registerDrawable({.name = object::AutoHull,
                       .shader = LineExtrudeShaderSpec::tag::Name,
                       .color = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f),
-                      .enabled = true,
                       .draw_order = 10,
                       .osc_prefix = "hull"});
     ```
@@ -667,8 +673,8 @@ terminal quits by the same path — see §2a — but is a signal, not a key even
 `outputBundle:set({...})` block, copy it to the clipboard and rewrite the run's log,
 `<project>/logs/cvgl-settings-<start time>.txt` (also autosaved every 2 s when it changed, and
 written first thing in `stop()`). A trailing `-- was X` marks a value that differs from the
-baseline, taken on the main thread once the current cue's `init` settings have been applied
-(`CueRunner::cueInitGeneration`, read by `processFrame` before it gets the pending settings).
+baseline, taken on the main thread once a cue's start has been applied (`sendOSCBundle` sees its
+`/cv/reset`).
 `src/lua/SettingsDump.{hpp,cpp}`; `docs/settings-dump-plan.md`.
 
 Every *other* key reaches the current cue as a `"key"` event (§7d). Because that split is invisible
@@ -737,6 +743,7 @@ lua-lib/
 │   ├── DataTracker.lua     # Value stream tracking: history, smoothing, velocity, gestures; MIDI/OSC banks
 │   ├── WFS.lua             # Wave field synthesis helpers
 │   ├── sc.lua              # SuperCollider spawn/buffer wrapper: facade over sc/ (see note below)
+│   ├── gl.lua              # gl.patch(): a cue's GL picture as expressions -> /gl/ settings
 │   ├── easing.lua          # Animation easing functions
 │   ├── vector.lua          # Vector ops + operator metatables
 │   ├── table.lua           # Table utilities (deepCopy, obj2string, ...)
@@ -763,7 +770,7 @@ Two conventions worth knowing before writing cue code against these modules:
 -   **Voices land in the voice group, not group 1.** `spawn` defaults `group` to `sc:voiceGroup()`; group 1 is shared with the boot script's persistent fx synths and is not the app's to clear. `group` also takes a name from the boot script's `~groups` (`"fx"`, `"source"`, `"decode"`, ...) — passing `1` puts the voice back in with the fx. `before`/`after` place a voice relative to another node (by node ID or `spawn_persistent` key) instead, overriding `group`; `sc_lib.order` repositions an already-running node the same way via `/n_order`, with no rebuild. Note the app frees its voice group on a clean quit but *not* on a cue change — a cue's voices keep sounding until it kills them, which lets transitions overlap.
 -   **A curve goes through a `d.phrase` stage built with `sc_lib.phrase{...}`**, never as hand-written `xBuf`/`yBuf` pairs and never on another synth's control (`phrase` is the only SynthDef with curve buffers): `d.phrase("env", sc_lib.phrase{ x = {...}, y = {...} }, { to = "src.freq" })`. `IndexInBetween` scans a buffer's *allocated* length rather than the number of values written, so an x table stopping short of phase 1.0 silently reads the previous occupant's data; and x/y must land in one bundle or a swap can pair a new x with an old y. `Phrase` handles both. Controls of the `phrase` def itself (`modDepth`, `loop`, ...) can ride on the spec and are lifted into the stage args by `d.phrase`. Measured in `tests/sc/`; rationale in `docs/sc-sequencing-plan.md` and `docs/phrase-param-design.md`. All buffer writes funnel through `M.resolve_args`, which is where new spawn/set paths belong.
 
-Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequence.lua` and `test_tracker.lua` (run standalone with `luajit servers/tests/lua/test_sequence.lua`).
+Examples for both live in `lua-lib/lib/examples/`; regression tests are in `servers/tests/lua/test_sequence.lua` and `test_tracker.lua`, and `lib.gl`'s in `test_gl_patch.lua` (run standalone with `luajit servers/tests/lua/test_sequence.lua`).
 
 ### SuperCollider: where the code lives, and what runs where
 

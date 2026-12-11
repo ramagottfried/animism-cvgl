@@ -24,8 +24,8 @@ bool nameFits(const std::string &stem)
 // Not an operation's name: a /chain word, and the source and screen names.
 bool reservedName(const std::string &stem)
 {
-  static const char *const words[] = {"lumakey", "mask_combine", "feedback",
-                                      "mix",     "screen",       "motion"};
+  static const char *const words[] = {"lumakey", "mask_combine", "feedback", "mix",      "screen",
+                                      "motion",  "reset",        "target",   "settings", "print"};
   return std::any_of(std::begin(words), std::end(words),
                      [&](const char *w) { return stem == w; }) ||
          stem.compare(0, 3, "cv_") == 0 || stem.compare(0, 6, "camera") == 0;
@@ -373,6 +373,13 @@ GLuint UserOperations::outputTexture(int index) const
 {
   const Operation &op = m_list[index];
   return op.made && op.target ? op.target->getTexID() : 0;
+}
+
+void UserOperations::clearTrails()
+{
+  for (Operation &op : m_list)
+    if (op.persistent() && op.clear_pending)
+      *op.clear_pending = true;
 }
 
 // An operation's shader over the screen into its target; every pixel is written. Its image inputs

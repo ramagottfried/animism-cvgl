@@ -143,8 +143,8 @@ void CVPipeline::setProcess(const std::string &names)
   selectProcessors(std::move(running));
 }
 
-// A cue's init output is applied twice, and a cue may send the same list again: neither is a
-// change. Only a different first processor is: it finds the contours.
+// A cue may send the same list again, which is no change. Only a different first processor is:
+// it finds the contours.
 void CVPipeline::selectProcessors(std::vector<ICVProcessor *> running)
 {
   std::lock_guard<std::mutex> lock(m_select_lock);

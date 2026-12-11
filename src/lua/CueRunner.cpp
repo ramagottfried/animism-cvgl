@@ -507,6 +507,40 @@ MapOSC CueRunner::runTick(const MapOSC &event, const char *source)
   return runTick(event, *latest, source);
 }
 
+void CueRunner::setCueStartFn(std::function<void(MapOSC &, bool)> fn)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  m_cueStartFn = std::move(fn);
+}
+
+void CueRunner::setGlSettings(const std::vector<std::string> &addresses,
+                              const std::map<std::string, std::vector<std::string>> &operations)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  lua_State *L = m_luaWrapper->ptr();
+  lua_newtable(L);
+  lua_newtable(L);
+  for (size_t i = 0; i < addresses.size(); ++i)
+  {
+    m_luaWrapper->push(addresses[i]);
+    lua_rawseti(L, -2, static_cast<int>(i + 1));
+  }
+  m_luaWrapper->setField("addresses", -2);
+  lua_newtable(L);
+  for (const auto &[name, images] : operations)
+  {
+    lua_newtable(L);
+    for (size_t i = 0; i < images.size(); ++i)
+    {
+      m_luaWrapper->push(images[i]);
+      lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    m_luaWrapper->setField(name.c_str(), -2);
+  }
+  m_luaWrapper->setField("operations", -2);
+  lua_setglobal(L, "gl_settings");
+}
+
 void CueRunner::setProcessorChangedFn(std::function<bool(const AnalysisData &)> changed)
 {
   std::lock_guard<std::recursive_mutex> lock(m_luaLock);
@@ -520,6 +554,7 @@ bool CueRunner::processorChanged(const AnalysisData &data) const
 
 void CueRunner::enterCue(int cueNumber)
 {
+  m_cueEntered = true;
   m_currentCueNumber.store(cueNumber);
   m_stateCache.clear();
   // Set here as well as in loadCue, which puts the old start time back when a load fails:
@@ -662,6 +697,7 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
 
   // Marked new at once to block stale GL updates during loading.
   m_isNewCue = true;
+  m_cueLoaded = false;
   m_cueStartTime = sys_clock_t::now();
 
   int closeRef = m_cueCloseFnRef.load();
@@ -699,6 +735,7 @@ void CueRunner::loadCue(int cueNumber, bool callClose)
 
   // Stack: [cue_module_table]. update, init and close are each optional.
   const bool loaded = m_luaWrapper->isTable();
+  m_cueLoaded = loaded;
   if (loaded)
   {
     auto refCueFn = [this](const char *name, std::atomic<int> &ref)
@@ -733,31 +770,16 @@ template <typename T> void CueRunner::pushObjectToLua(T &obj, const char *metata
   m_luaWrapper->setMetatableOnUserdata();
 }
 
-void CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
+bool CueRunner::callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache,
                             double pieceTime)
 {
-  // Every cue load starts a new settings baseline (cueInitGeneration), including one with no
-  // init. Bumped under the pending lock, after init has run, so a frame that reads the new
-  // number is guaranteed to find this init's settings pending.
   if (initFnRef == LUA_NOREF)
-  {
-    std::lock_guard<std::mutex> lock(m_pendingCVLock);
-    ++m_initGeneration;
-    return;
-  }
+    return true;
   m_luaWrapper->getRef(initFnRef);
   pushObjectToLua(outputBundle, "cvgl.MapOSC");
   pushObjectToLua(stateCache, "cvgl.MapOSC");
   m_luaWrapper->push(pieceTime);
-  m_luaWrapper->pcall(3, 0);
-
-  // Init's output waits in the pending buffer, applied before the next frame's preprocess via
-  // setMainParams.
-  {
-    std::lock_guard<std::mutex> lock(m_pendingCVLock);
-    m_pendingCVSettings.merge(outputBundle);
-    ++m_initGeneration;
-  }
+  return m_luaWrapper->pcall(3, 0);
 }
 
 void CueRunner::callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache,
@@ -804,7 +826,13 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
   // Init runs once, on the first tick after a cue is loaded.
   if (m_isNewCue.exchange(false))
   {
-    callCueInit(m_cueInitFnRef.load(), output, m_stateCache, pieceTime.count());
+    const bool initOk = callCueInit(m_cueInitFnRef.load(), output, m_stateCache, pieceTime.count());
+    if (m_cueLoaded && initOk && m_cueStartFn)
+    {
+      const bool entered = m_cueEntered;
+      m_cueEntered = false;
+      m_cueStartFn(output, entered);
+    }
   }
 
   callCueUpdate(m_cueUpdateFnRef.load(), event, data, output, m_stateCache, cueTime.count(),
@@ -815,6 +843,8 @@ void CueRunner::driveCueTick(MapOSC &event, AnalysisData &data, MapOSC &output,
 void CueRunner::reloadIfChanged()
 {
   if (!m_cueNeedsReload.exchange(false))
+    return;
+  if (m_currentCueNumber.load() == 0)
     return;
   std::cout << "File change detected. Reloading cue: " << m_currentCueNumber.load() << std::endl;
   loadCue(m_currentCueNumber.load());
@@ -827,6 +857,8 @@ void CueRunner::reloadIfChanged()
 void CueRunner::reenterIfSCBooted()
 {
   if (!m_scManager || !m_scManager->getCueReload())
+    return;
+  if (m_currentCueNumber.load() == 0)
     return;
   std::cout << "SC booted: re-entering cue " << m_currentCueNumber.load()
             << " (its voices were cleared)" << std::endl;
@@ -932,24 +964,4 @@ void CueRunner::timerLoop()
       }
     }
   }
-}
-
-bool CueRunner::hasPendingCVSettings()
-{
-  std::lock_guard<std::mutex> lock(m_pendingCVLock);
-  return !m_pendingCVSettings.getMap().empty();
-}
-
-std::uint64_t CueRunner::cueInitGeneration()
-{
-  std::lock_guard<std::mutex> lock(m_pendingCVLock);
-  return m_initGeneration;
-}
-
-MapOSC CueRunner::getPendingCVSettings()
-{
-  std::lock_guard<std::mutex> lock(m_pendingCVLock);
-  MapOSC result = std::move(m_pendingCVSettings);
-  m_pendingCVSettings.clear();
-  return result;
 }

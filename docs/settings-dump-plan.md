@@ -6,7 +6,9 @@ the button, the clipboard and autosave are not yet checked in the running app.
 As built, one departure: `m_initGeneration` is bumped AFTER `init` runs (with the pending merge,
 under the same lock), not at the top of `callCueInit`. Bumped at the top, a frame could read the
 new number while Lua `init` was still running, find nothing pending, and capture the baseline
-before that cue's settings were applied. The baseline label uses `cueNames()[currentCue()-1]`,
+before that cue's settings were applied. (Replaced 2026-12-11 with the GL patch: the pending bundle
+and the generation counters are gone, and the baseline is taken once `sendOSCBundle` has applied a
+cue's start.) The baseline label uses `cueNames()[currentCue()-1]`,
 since `cueNameAt` is private.
 Quit: the plan says cmd+esc, but on macOS that chord never reaches the key callback (measured with
 a key log: the cmd press arrives, the esc never does), so it only ever worked through the bare-esc

@@ -1,6 +1,7 @@
 #define GL_SILENCE_DEPRECATION
 #include <glad/glad.h> // before GLFW, which would pull in the system GL header
 #include "ui/GUI.hpp"
+#include "params/ParameterRegistry.hpp"
 #include <iostream>
 #include <algorithm>
 #include "cv/CVPipeline.hpp"

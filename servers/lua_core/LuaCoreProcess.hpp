@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "lua/CueRunner.hpp"
+#include "params/ParameterRegistry.hpp"
 #include "io/MapOSC.hpp"
 #include "lua/SettingsDump.hpp"
 #include "app/AppStatus.hpp"
@@ -93,7 +94,6 @@ private:
 
   void processFrame(cv::UMat &frame, int camera_id);
   void cacheCameraFrame(const cv::UMat &frame, int camera_id);
-  void applyCVSettings();
 
   // Called on the analysis threads, through the CVPipeline callbacks init() sets.
   void processMapping(AnalysisData data);
@@ -110,7 +110,6 @@ private:
   std::vector<Parameter> mainParameters();
 
   // --- Parameter & State Management ---
-  void setMainParams(MapOSC &b);
   void captureFrame(int camera_id = 1, const std::string &filename = "imageCap.png");
   inline void useCameraID(int i)
   {
@@ -121,14 +120,11 @@ private:
   // the printed API listing all read it.
   ParameterRegistry m_params;
   void initMainParamHandlers();
-  // Set at the end of initMainParamHandlers. The cameras start before it, and a frame must not
-  // apply pending cue settings into m_params while it is being filled.
-  std::atomic<bool> m_paramsReady{false};
+  bool m_paramsReady = false; // set at the end of initMainParamHandlers; main thread only
 
   // --- Settings dump and log (docs/settings-dump-plan.md). Main thread only, except the atomic.
-  // Written by processFrame: the cue init generation whose settings have been applied.
-  std::atomic<std::uint64_t> m_appliedInitGeneration{0};
-  std::uint64_t m_baselineGeneration = 0; // the one m_baseline was captured for
+  // A cue's start has been applied (sendOSCBundle sets it, updateSettingsBaseline clears it).
+  std::atomic<bool> m_cueStartApplied{false};
   bool m_hasBaseline = false;
   cue_app::SettingsBaseline m_baseline;
   std::string m_baselineLabel; // "cue 3 (name), taken 12:34:56"

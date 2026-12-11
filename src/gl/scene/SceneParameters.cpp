@@ -29,6 +29,21 @@ void Scene::loadOperations()
   m_operations.load(m_library, owned);
 }
 
+std::map<std::string, std::vector<std::string>> Scene::operationImages() const
+{
+  std::map<std::string, std::vector<std::string>> out;
+  for (const auto &op : m_operations.list())
+  {
+    if (!op.desc)
+      continue;
+    auto &names = out[op.name];
+    for (const IsfInput &in : op.desc->inputs)
+      if (in.type == IsfType::Image)
+        names.push_back(in.name);
+  }
+  return out;
+}
+
 std::vector<Parameter> Scene::getParameters()
 {
   std::vector<Parameter> params = builtInParameters();
@@ -220,6 +235,14 @@ std::vector<Parameter> Scene::builtInParameters()
   final_params.push_back(param::Trigger("/gl/feedback/clear",
                                         "Empty the loop's trails, at its next run.",
                                         [this]() { m_loop_clear = true; }));
+  final_params.push_back(param::Trigger(
+      "/gl/clear",
+      "Empty all trails: the loop's and every persistent operation's, at their next run.",
+      [this]()
+      {
+        m_loop_clear = true;
+        m_operations.clearTrails();
+      }));
   const Choices tex_choices = [this]() { return texChoices(); };
   final_params.push_back(nameParam(
       "/gl/lumakey/in", "The tex lumakey keys: any tex name (\"\" = no data).",
@@ -307,15 +330,23 @@ std::vector<Parameter> Scene::builtInParameters()
           m_lua_shape_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
         }
         m_lua_shape_dirty = true;
-      }));
+      },
+      ParamType::FLOAT_ARRAY));
 
   // lua_bezier
-  final_params.push_back(param::Raw("/gl/lua_bezier/resolution", "Set bezier curve resolution.",
-                                    [this](const auto &v)
-                                    {
-                                      std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
-                                      m_lua_bezier_resolution = v.getInt();
-                                    }));
+  final_params.push_back(param::Int(
+      "/gl/lua_bezier/resolution", "Set bezier curve resolution.",
+      [this]
+      {
+        std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+        return m_lua_bezier_resolution;
+      },
+      [this](int v)
+      {
+        std::lock_guard<std::mutex> lock(m_lua_geometry_lock);
+        m_lua_bezier_resolution = v;
+      },
+      1, 256));
 
   final_params.push_back(param::Raw(
       "/gl/lua_bezier/points", "Set lua bezier control points (x1,y1,x2,y2,...).",
@@ -329,7 +360,8 @@ std::vector<Parameter> Scene::builtInParameters()
           m_lua_bezier_points.emplace_back(v.template get<float>(i), v.template get<float>(i + 1));
         }
         m_lua_bezier_dirty = true;
-      }));
+      },
+      ParamType::FLOAT_ARRAY));
 
   for (auto &p : m_sources.parameters())
     final_params.push_back(std::move(p));

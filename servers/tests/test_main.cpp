@@ -29,6 +29,8 @@ using json = nlohmann::json;
 #include "gl/window/Recording.hpp"
 #include "gl/Transform2D.hpp"
 #include "lua/OscAutocomplete.hpp"
+#include "params/ParameterRegistry.hpp"
+#include "params/ParameterHelpers.hpp"
 #include "lua/SettingsDump.hpp"
 #include "app/AppStatus.hpp"
 #include "sc/SuperColliderManager.hpp"
@@ -323,7 +325,10 @@ bool test_lua_show_runner()
   SuperColliderManager scm;
 
   // 2. Create the show runner
+  MapOSC sent; // every tick's output but a frame tick's, which returns its own
   CueRunner showRunner(&scm, lua_paths, cue_dir, "", cue_order, default_cue, 0, {});
+
+  showRunner.setOSCSender([&sent](MapOSC &b) { sent.merge(b); });
 
   // 3. Run the test logic...
   std::cout << ">>> Sending initial OSC command: /cue 1, /gain 0.7" << std::endl;
@@ -346,19 +351,17 @@ bool test_lua_show_runner()
   std::cout << "Frame 0 Output: ";
   outputBundle_frame0.print();
 
-  // The 'init' function runs during the first tick, which happened during processOSC.
-  // The output from 'init' is stored in pendingCVSettings.
-  MapOSC pendingSettings = showRunner.getPendingCVSettings();
+  // 'init' ran in the first tick, oscToLua's, so its output was sent with that tick's.
   const std::string resonance_addr = "/filter/resonance";
 
-  if (!pendingSettings.addressExists(resonance_addr))
+  if (!sent.addressExists(resonance_addr))
   {
     std::cerr << "FAILED (Frame 0): Key '" << resonance_addr
-              << "' not found in pending settings. The Lua init script may have "
+              << "' not found in the sent output. The Lua init script may have "
                  "failed or is incorrect."
               << std::endl;
-    std::cerr << "Available keys in pending: ";
-    for (auto &p : pendingSettings.getMap())
+    std::cerr << "Addresses sent: ";
+    for (auto &p : sent.getMap())
       std::cerr << p.first << " ";
     std::cerr << std::endl;
     success = false;
@@ -366,7 +369,7 @@ bool test_lua_show_runner()
   else
   {
     float expected_resonance = 0.7f;
-    float actual_resonance = pendingSettings.at(resonance_addr).getFloat();
+    float actual_resonance = sent.at(resonance_addr).getFloat();
     if (std::abs(actual_resonance - expected_resonance) > 1e-5)
     {
       std::cerr << "FAILED (Frame 0): Resonance mismatch. Expected " << expected_resonance
@@ -375,7 +378,7 @@ bool test_lua_show_runner()
     }
     else
     {
-      std::cout << "OK (Frame 0): Initial resonance is correct (found in pending settings)."
+      std::cout << "OK (Frame 0): Initial resonance is correct (found in the sent output)."
                 << std::endl;
     }
   }
@@ -2783,6 +2786,298 @@ static bool test_cue_status_callback()
   return ok;
 }
 
+// --- Cue start: when the engine's reset and clear join a cue's first tick ---
+
+// A temporary folder holding cue files; removed with it.
+struct TempCueDir
+{
+  std::filesystem::path path;
+  TempCueDir(const char *tag)
+  {
+    path = std::filesystem::temp_directory_path() /
+           (std::string("cvgl_") + tag + "_" + std::to_string(::getpid()));
+    std::filesystem::remove_all(path);
+    std::filesystem::create_directories(path);
+  }
+  ~TempCueDir()
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+  void write(const std::string &file, const std::string &text) const
+  {
+    std::ofstream(path / file, std::ios::trunc) << text;
+  }
+};
+
+static bool test_cue_start()
+{
+  std::cout << "\n--- Testing cue start ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED (cue start): " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  TempCueDir dir("cue_start");
+  dir.write("set-cue-order.lua",
+            "return { 'c_init', 'c_none', 'c_syntax', 'c_initerr', 'c_settings' }\n");
+  const std::string good = "local cue = {}\n"
+                           "function cue.init(output) output:add('/from_init', 1) end\n"
+                           "function cue.update() end\n"
+                           "return cue\n";
+  dir.write("c_init.lua", good);
+  dir.write("c_none.lua", "return {}\n");
+  dir.write("c_syntax.lua", "local cue = {\n");
+  dir.write("c_initerr.lua", "local cue = {}\nfunction cue.init() error('boom') end\nreturn cue\n");
+  dir.write("c_settings.lua", "local cue = {}\n"
+                              "function cue.init(output)\n"
+                              "  output:add('/n_addresses', #gl_settings.addresses)\n"
+                              "  output:add('/split_image', gl_settings.operations.rgb_split[1])\n"
+                              "  output:add('/plain_images', #gl_settings.operations.plain)\n"
+                              "end\n"
+                              "return cue\n");
+
+  struct Start
+  {
+    bool entered;
+  };
+  std::vector<Start> starts;
+  std::vector<MapOSC> sent;
+
+  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  runner.setOSCSender([&sent](MapOSC &b) { sent.push_back(b); });
+  runner.setCueStartFn(
+      [&starts](MapOSC &output, bool entered)
+      {
+        starts.push_back({entered});
+        output.addMessage("/from_start", 1);
+      });
+  runner.setGlSettings({"/gl/a", "/gl/b"}, {{"rgb_split", {"inputImage"}}, {"plain", {}}});
+
+  auto tick = [&]
+  {
+    MapOSC m;
+    m.addMessage("/tick", 1);
+    runner.oscToLua(m);
+  };
+  auto enter = [&](int n)
+  {
+    MapOSC m;
+    m.addMessage("/cue", n);
+    runner.oscToLua(m);
+  };
+  auto reload = [&]
+  {
+    runner.reloadCue();
+    tick();
+  };
+
+  // Entered: once, entered; later ticks do not start it again.
+  enter(1);
+  check(starts.size() == 1 && starts[0].entered, "entering a cue starts it once, entered");
+  check(!sent.empty() && sent.back().addressExists("/from_init") &&
+            sent.back().addressExists("/from_start"),
+        "what the start function adds goes out in the bundle with init's output");
+  tick();
+  tick();
+  check(starts.size() == 1, "further ticks do not start it again");
+
+  reload();
+  check(starts.size() == 2 && !starts[1].entered, "a reload starts it, not entered");
+
+  starts.clear();
+  enter(2);
+  check(starts.size() == 1 && starts[0].entered, "a cue with no init and no output starts");
+
+  starts.clear();
+  enter(99);
+  check(starts.empty(), "a cue number with no cue does not start");
+
+  // A file with a syntax error: no start; fixed, it starts as entered.
+  starts.clear();
+  enter(3);
+  check(starts.empty(), "a cue file with a syntax error does not start");
+  dir.write("c_syntax.lua", good);
+  reload();
+  check(starts.size() == 1 && starts[0].entered,
+        "fixed and reloaded, an entered cue starts entered");
+
+  // An init that errors: no start; fixed, it starts as entered.
+  starts.clear();
+  enter(4);
+  check(starts.empty(), "a cue whose init errors does not start");
+  dir.write("c_initerr.lua", good);
+  reload();
+  check(starts.size() == 1 && starts[0].entered, "init fixed and reloaded, starts entered");
+
+  // A running cue saved with a syntax error, then fixed.
+  starts.clear();
+  enter(1);
+  starts.clear();
+  dir.write("c_init.lua", "local cue = {\n");
+  reload();
+  check(starts.empty(), "a running cue saved with a syntax error does not start");
+  dir.write("c_init.lua", good);
+  reload();
+  check(starts.size() == 1 && !starts[0].entered, "fixed, it starts again, not entered");
+
+  // gl_settings from a cue's init.
+  sent.clear();
+  enter(5);
+  const bool seen = !sent.empty() && sent.back().addressExists("/n_addresses");
+  check(seen && sent.back().at("/n_addresses").getInt() == 2 &&
+            sent.back().at("/split_image").get<std::string>() == "inputImage" &&
+            sent.back().at("/plain_images").getInt() == 0,
+        "gl_settings is readable from init; an operation with no images has an empty table");
+
+  if (ok)
+    std::cout << "OK: cue start." << std::endl;
+  return ok;
+}
+
+// A cue whose init is lib.gl's patch, through the real scene's parameters (needs a window; hidden,
+// SKIPs without a display).
+static bool test_gl_patch_cue()
+{
+  std::cout << "\n--- Testing a GL patch as a cue ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const std::string &what)
+  {
+    std::cout << (c ? "  PASS " : "  FAIL ") << what << std::endl;
+    if (!c)
+      ok = false;
+  };
+
+  GLWindow ctx;
+  const int W = 128, H = 128;
+  if (!ctx.setupWindow(W, H, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_patch_cue: no window/GL context available" << std::endl;
+    return true;
+  }
+  Scene scene;
+  if (!scene.init({"shader-lib"}, {W, H}))
+  {
+    std::cerr << "FAILED (gl patch cue): scene.init" << std::endl;
+    return false;
+  }
+  scene.setCvTexNames({"display", "mask", "b"});
+  scene.setCameraCount(2);
+  scene.loadOperations();
+
+  ParameterRegistry reg;
+  reg.add("Scene / Shaders", scene.getParameters());
+  reg.addReset("Scene / Shaders", "/gl/");
+  reg.addReset("CV Analysis", "/cv/");
+  reg.rememberStartValues();
+  std::vector<std::string> addresses;
+  for (const auto &section : reg.sections())
+    for (const auto &p : section.params)
+      if (p.address.compare(0, 4, "/gl/") == 0 && p.type != ParamType::TRIGGER &&
+          p.address != "/gl/chain")
+        addresses.push_back(p.address);
+  std::sort(addresses.begin(), addresses.end());
+  addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
+
+  TempCueDir dir("gl_patch");
+  dir.write("set-cue-order.lua", "return { 'patch' }\n");
+  dir.write(
+      "patch.lua",
+      "local cue = {}\n"
+      "function cue.init(output)\n"
+      "  local gl = require('lib.gl')\n"
+      "  local p = gl.patch()\n"
+      "  local input = p.target('_input')\n"
+      "  p.frame{ to = { input, 'screen' } }\n"
+      "  p.flow{ method = 2 }\n"
+      "  local key    = p.lumakey(input, { luma = 1, tol = 0.069, fade = 0.113 })\n"
+      "  local moving = p.motion{ tol = 0.763, fade = 0 }\n"
+      "  local mask   = p.mask_combine(key, moving)\n"
+      "  local loop   = p.feedback(input, { fb = 1, displace_amt = 1, pregain_mask = mask })\n"
+      "  p.layer(1, loop)\n"
+      "  output:set(p:settings())\n"
+      "end\n"
+      "return cue\n");
+
+  std::vector<MapOSC> sent;
+  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  runner.setOSCSender([&sent](MapOSC &b) { sent.push_back(b); });
+  runner.setCueStartFn(
+      [](MapOSC &output, bool entered)
+      {
+        output.addMessage("/gl/reset", 1);
+        output.addMessage("/cv/reset", 1);
+        if (entered)
+          output.addMessage("/gl/clear", 1);
+      });
+  runner.setGlSettings(addresses, scene.operationImages());
+
+  auto find = [&](const std::string &addr) -> const Parameter *
+  {
+    for (const auto &section : reg.sections())
+      for (const auto &p : section.params)
+        if (p.address == addr && p.get)
+          return &p;
+    return nullptr;
+  };
+  auto setFloat = [&](const std::string &addr, float v)
+  {
+    OSCAtomVector av;
+    av.appendValue(v);
+    find(addr)->set(av);
+  };
+  const Parameter *minrect = find("/gl/minrect/enable");
+  const Parameter *decay = find("/gl/feedback/decay");
+  check(minrect && decay, "/gl/minrect/enable and /gl/feedback/decay are settings");
+  if (!minrect || !decay)
+    return false;
+  const ParamValue minrectStart = minrect->get(), decayStart = decay->get();
+  setFloat("/gl/minrect/enable", 1.0f);
+  setFloat("/gl/feedback/decay", std::get<float>(decayStart) == 0.123f ? 0.2f : 0.123f);
+  check(minrect->get() != minrectStart && decay->get() != decayStart,
+        "both moved from their start");
+
+  MapOSC go;
+  go.addMessage("/cue", 1);
+  runner.oscToLua(go);
+  check(sent.size() == 1, "the cue's first tick sent one bundle");
+  if (sent.empty())
+    return false;
+
+  std::string unknown;
+  for (const auto &[addr, v] : sent[0].getMap())
+    if (!reg.has(addr))
+      unknown += " " + addr;
+  check(unknown.empty(), "every address in the output is registered" +
+                             (unknown.empty() ? std::string() : ":" + unknown));
+
+  reg.apply(sent[0]);
+  auto near = [&](const char *addr, float want)
+  {
+    const Parameter *p = find(addr);
+    if (!p)
+      return false;
+    const ParamValue v = p->get();
+    const auto *f = std::get_if<float>(&v);
+    return f && std::fabs(*f - want) < 1e-4f;
+  };
+  check(near("/gl/lumakey/tol", 0.069f) && near("/gl/lumakey/fade", 0.113f) &&
+            near("/gl/feedback/fb", 1.0f) && near("/gl/motion/tol", 0.763f),
+        "the patch's values are in the scene's parameters");
+  const Parameter *chain = find("/gl/chain");
+  check(chain && std::get<std::string>(chain->get()).find("lumakey") != std::string::npos,
+        "the patch's chain is set");
+  check(minrect->get() == minrectStart,
+        "a setting the patch does not mention is back at its start");
+  check(decay->get() == decayStart, "feedback/decay, not mentioned, is back at its start");
+  return ok;
+}
+
 // --- OSC autocomplete file (src/lua/OscAutocomplete) ---
 
 static bool test_osc_autocomplete()
@@ -2990,6 +3285,305 @@ static void placeAnalysed(Scene &scene, std::vector<Parameter> &params,
       break;
     }
   scene.setAnalysisCamera(0, {int(std::lround(sx * 128.0f)), int(std::lround(sy * 128.0f))});
+}
+
+// --- ParameterRegistry: reset, settings, actions (no GL) ---
+static bool test_parameter_registry()
+{
+  std::cout << "\n--- Testing ParameterRegistry ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  float a = 1.0f, b = 2.0f, other = 3.0f, hidden = 4.0f, shared = 5.0f, twin = 5.0f;
+  int a_sets = 0, shared_sets = 0;
+  std::vector<float> list{9.0f, 8.0f};
+  std::vector<std::string> order; // what ran, in order
+  auto floatParam = [&](const char *addr, float &var, int *sets = nullptr)
+  {
+    return param::Float(
+        addr, "", [&var] { return var; },
+        [&var, sets, addr, &order](float v)
+        {
+          var = v;
+          if (sets)
+            ++*sets;
+          order.push_back(addr);
+        });
+  };
+  int fired = 0;
+
+  ParameterRegistry reg;
+  reg.add("gl", {floatParam("/gl/a", a, &a_sets), floatParam("/gl/b", b)});
+  Parameter listParam = param::Raw(
+      "/gl/list", "",
+      [&](const OSCAtomVector &v)
+      {
+        list.clear();
+        for (size_t i = 0; i < v.size(); ++i)
+          list.push_back(v.get<float>(i));
+      },
+      ParamType::FLOAT_ARRAY);
+  reg.add("gl", {listParam});
+  reg.add("gl", {param::Trigger("/gl/go", "",
+                                [&]
+                                {
+                                  ++fired;
+                                  order.push_back("go");
+                                })});
+  reg.add("gl hidden", {floatParam("/gl/hidden", hidden)}, [] { return false; });
+  reg.add("gl twin", {floatParam("/gl/shared", shared, &shared_sets)});
+  reg.add("gl twin", {floatParam("/gl/shared", twin, &shared_sets)});
+  reg.add("cv", {floatParam("/cv/other", other)});
+  reg.addReset("gl", "/gl/");
+  reg.addReset("cv", "/cv/");
+
+  auto bundle = [](std::initializer_list<std::pair<const char *, std::vector<float>>> items)
+  {
+    MapOSC m;
+    for (const auto &[addr, vals] : items)
+    {
+      m.addMessage(addr);
+      for (float v : vals)
+        m[addr].appendValue(v);
+    }
+    return m;
+  };
+  auto moveAll = [&]
+  {
+    a = 10;
+    b = 20;
+    other = 30;
+    hidden = 40;
+    shared = 50;
+    twin = 50;
+    list = {1.0f, 2.0f, 3.0f};
+    a_sets = shared_sets = 0;
+    order.clear();
+    fired = 0;
+  };
+
+  // Before the start values are stored a reset has nothing to restore.
+  moveAll();
+  reg.apply(bundle({{"/gl/reset", {}}}));
+  report("1 reset before rememberStartValues changes nothing",
+         a == 10 && b == 20 && hidden == 40 && shared == 50 && list.size() == 3 && a_sets == 0,
+         "a " + std::to_string(a) + ", b " + std::to_string(b));
+
+  a = 1;
+  b = 2;
+  other = 3;
+  hidden = 4;
+  shared = 5;
+  twin = 5;
+  list = {9.0f, 8.0f};
+  reg.rememberStartValues();
+
+  // A reset restores settings under its prefix that the bundle does not name.
+  moveAll();
+  reg.apply(bundle({{"/gl/reset", {}}, {"/gl/b", {7.0f}}}));
+  report("2 reset restores unnamed settings under the prefix, keeps the named one",
+         a == 1 && b == 7 && hidden == 4 && other == 30,
+         "a " + std::to_string(a) + ", b " + std::to_string(b) + ", hidden " +
+             std::to_string(hidden) + ", other " + std::to_string(other));
+  report("3 a section whose visible is false is restored too", hidden == 4,
+         "hidden " + std::to_string(hidden));
+  report("4 a getter-less FLOAT_ARRAY is emptied", list.empty(),
+         "size " + std::to_string(list.size()));
+  report("5 two parameters sharing an address are both restored",
+         shared == 5 && twin == 5 && shared_sets == 2,
+         "shared " + std::to_string(shared) + ", sets " + std::to_string(shared_sets));
+
+  // One already at its start value is not set.
+  moveAll();
+  a = 1;
+  reg.apply(bundle({{"/gl/reset", {1.0f}}}));
+  report("6 a setting already at its start value is not set (and a 1 fires)", a_sets == 0 && b == 2,
+         "a_sets " + std::to_string(a_sets) + ", b " + std::to_string(b));
+
+  moveAll();
+  reg.apply(bundle({{"/gl/reset", {0.0f}}}));
+  report("7 a reset of 0 does nothing", a == 10 && b == 20 && list.size() == 3,
+         "a " + std::to_string(a));
+
+  moveAll();
+  reg.apply(bundle({{"/cv/reset", {}}}));
+  report("8 one prefix's reset leaves the other alone", other == 3 && a == 10 && b == 20,
+         "other " + std::to_string(other) + ", a " + std::to_string(a));
+
+  // Settings first, then the action.
+  moveAll();
+  reg.apply(bundle({{"/gl/go", {}}, {"/gl/b", {6.0f}}, {"/gl/a", {5.0f}}}));
+  const bool goLast = order.size() == 3 && order.back() == "go" && fired == 1;
+  report("9 an action runs after the bundle's settings", goLast,
+         "ran " + std::to_string(order.size()) + ", fired " + std::to_string(fired));
+
+  report("10 has: a registered address, an unknown one", reg.has("/gl/go") && !reg.has("/gl/nope"),
+         "");
+  return ok;
+}
+
+// Moves every setting under prefix that has a getter to another value, sends <prefix>reset, and
+// reports the ones that are not back at their start value. `skip` names ones left alone.
+template <typename Report>
+static void reportReset(ParameterRegistry &reg, const std::string &prefix, const char *what,
+                        const Report &report, const std::set<std::string> &skip = {})
+{
+  struct Moved
+  {
+    const Parameter *p;
+    ParamValue start;
+  };
+  auto other = [](const Parameter &p, const ParamValue &start)
+  {
+    OSCAtomVector out;
+    if (const auto *f = std::get_if<float>(&start))
+      out.appendValue(*f < p.max_val ? p.max_val : p.min_val);
+    else if (const auto *i = std::get_if<int>(&start))
+      out.appendValue(*i < int(p.max_val) ? *i + 1 : *i - 1);
+    else if (const auto *b = std::get_if<bool>(&start))
+      out.appendValue(*b ? 0.0f : 1.0f);
+    else if (const auto *list = std::get_if<std::vector<float>>(&start))
+      for (float v : *list)
+        out.appendValue(v > 0.5f ? v - 0.25f : v + 0.25f);
+    else
+    {
+      const std::string &s = std::get<std::string>(start);
+      std::string to = "zz";
+      if (p.choices)
+        for (const std::string &c : p.choices())
+          if (c != s)
+          {
+            to = c;
+            break;
+          }
+      out.appendValue(to);
+    }
+    return out;
+  };
+
+  std::vector<Moved> settings;
+  for (const auto &section : reg.sections())
+    for (const Parameter &p : section.params)
+      if (p.get && p.address.rfind(prefix, 0) == 0 && !skip.count(p.address))
+        settings.push_back({&p, p.get()});
+  for (const Moved &m : settings)
+    m.p->set(other(*m.p, m.start));
+  std::string stayed, differ;
+  for (const Moved &m : settings)
+    if (m.p->get() == m.start)
+      stayed += " " + m.p->address;
+
+  MapOSC bundle;
+  bundle.addMessage(prefix + "reset", 1);
+  reg.apply(bundle);
+  for (const Moved &m : settings)
+    if (m.p->get() != m.start)
+      differ += " " + m.p->address;
+  report(what, !settings.empty() && differ.empty() && stayed.empty(),
+         std::to_string(settings.size()) + " settings" +
+             (stayed.empty() ? "" : "; could not be moved:" + stayed) +
+             (differ.empty() ? "" : "; not restored:" + differ));
+}
+
+// A scene's built-in state: only the camera image on, /gl/reset, /gl/clear, the operations'
+// image inputs (needs a window; hidden, SKIPs without a display).
+static bool test_gl_scene_defaults()
+{
+  std::cout << "\n--- Testing GL scene defaults ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+
+  GLWindow ctx;
+  const int W = 128, H = 128;
+  if (!ctx.setupWindow(W, H, "cvgl_test", false))
+  {
+    std::cout << "SKIP test_gl_scene_defaults: no window/GL context available" << std::endl;
+    return true;
+  }
+  Scene scene;
+  if (!scene.init({"shader-lib"}, {W, H}))
+  {
+    std::cerr << "FAILED (gl scene defaults): scene.init" << std::endl;
+    return false;
+  }
+  scene.setCvTexNames({"display", "mask", "b"});
+  scene.setCameraCount(2);
+  scene.loadOperations();
+  std::vector<Parameter> params = scene.getParameters();
+
+  // (a) Only the camera image is on; with it off too, the render is black, though a contour is
+  // there to draw.
+  {
+    std::string on;
+    for (const auto &p : params)
+    {
+      const std::string suffix = "/enable";
+      if (!p.get || p.address.size() < suffix.size() ||
+          p.address.compare(p.address.size() - suffix.size(), suffix.size(), suffix) != 0)
+        continue;
+      const ParamValue v = p.get();
+      const bool *b = std::get_if<bool>(&v);
+      if (b && *b)
+        on += " " + p.address;
+    }
+    report("a only the frame is on", on == " /gl/frame/enable", "on:" + on);
+  }
+  using obj = Scene::object;
+  scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(255, 255, 255)));
+  scene.updateWithQuad(obj::Frame, cv::Rect2f(-1, -1, 2, 2), cv::Rect2f(0, 1, 1, -1));
+  scene.uploadAllStatic();
+  scene.updateWithQuad(obj::AutoContour, cv::Rect2f(-1, -1, 2, 2));
+  scene.uploadAllDynamic();
+  placeAnalysed(scene, params, glm::mat4(1.0f));
+  auto renderCentre = [&scene]
+  {
+    scene.render(1.0f / 60);
+    glFinish();
+    return readScreenTexel(scene, 0.5f, 0.5f);
+  };
+  auto rgb = [](const auto &t)
+  { return std::to_string(t[0]) + "," + std::to_string(t[1]) + "," + std::to_string(t[2]); };
+  {
+    const auto t = renderCentre();
+    report("a at the start: the render is the (white) frame",
+           t[0] > 0.98f && t[1] > 0.98f && t[2] > 0.98f, rgb(t));
+  }
+  scene.setEnabled(obj::Frame, false);
+  {
+    const auto t = renderCentre();
+    report("a the frame off too: the render is black", t[0] == 0 && t[1] == 0 && t[2] == 0,
+           rgb(t));
+  }
+  scene.setEnabled(obj::Frame, true);
+
+  // (b) Every setting moved off its start value, then /gl/reset.
+  {
+    ParameterRegistry reg;
+    reg.add("gl", params);
+    reg.addReset("gl", "/gl/");
+    reg.rememberStartValues();
+    reportReset(reg, "/gl/", "b /gl/reset restores every setting", report);
+  }
+
+  // (d) The image inputs of the operations, by name.
+  {
+    const auto images = scene.operationImages();
+    auto it = images.find("rgb_split");
+    report("d operationImages: rgb_split has inputImage",
+           it != images.end() && it->second == std::vector<std::string>{"inputImage"},
+           it == images.end() ? "no rgb_split" : std::to_string(it->second.size()) + " inputs");
+  }
+  return ok;
 }
 
 static bool test_gl_feedback()
@@ -6169,6 +6763,13 @@ static bool test_osc_namespace_cv()
   report("3 each address is declared once, /cv/color_mode among them",
          shared.empty() && n_declared.count("/cv/color_mode") == 1,
          shared.empty() ? "no address twice" : "twice:" + shared);
+  ParameterRegistry reg;
+  reg.add("cv", all);
+  reg.addReset("cv", "/cv/");
+  reg.rememberStartValues();
+  // Not the model's path, which would load one, nor its layer's index, refused when none is loaded.
+  reportReset(reg, "/cv/", "4 /cv/reset restores every setting", report,
+              {"/cv/texturesynthesis/path", "/cv/texturesynthesis/layer/index"});
   return ok;
 }
 
@@ -7118,6 +7719,29 @@ static bool test_gl_ops()
            both && isRgb(cl, 1, 1, 1) && isRgb(cr, 0, 0, 0) && same(cl, tl) && same(cr, tr),
            "copy " + str(cl) + " " + str(cr) + "; _copy " + str(tl) + " " + str(tr));
   }
+  // 22. /gl/clear empties the loop and every persistent operation's trails.
+  begin(kFolders);
+  {
+    enable(obj::Frame, true);
+    chain("_ta feedback trails");
+    text("/gl/frame/to", "_ta");
+    text("/gl/feedback/in", "_ta");
+    text("/gl/trails/inputImage", "_ta");
+    setParam("/gl/feedback/decay", {0.5f});
+    setParam("/gl/trails/decay", {0.5f});
+    draw();
+    enable(obj::Frame, false);
+    drawN(5);
+    Px loop = readTex("feedback", LEFT, MID), trails = readTex("trails", LEFT, MID);
+    const bool held = loop[0] > 0.1f && trails[0] > 0.1f;
+    setParam("/gl/clear", {});
+    draw();
+    Px loopAfter = readTex("feedback", LEFT, MID), trailsAfter = readTex("trails", LEFT, MID);
+    report("22 /clear empties the loop and trails",
+           held && close(loopAfter[0], 0.0f, 0.01f) && close(trailsAfter[0], 0.0f, 0.01f),
+           "before " + str(loop) + " / " + str(trails) + "; after " + str(loopAfter) + " / " +
+               str(trailsAfter));
+  }
   return ok;
 }
 
@@ -7158,6 +7782,7 @@ static bool test_gl_layers()
   for (const char *n : {obj::AutoContour, obj::AutoHull, obj::AutoHullFilled, obj::AutoMinRect,
                         obj::LuaShape, obj::LuaBezier, obj::DefectLines, obj::DefectDots})
     scene.setEnabled(n, false);
+  scene.setEnabled(obj::Frame, true); // the loop reads it
   scene.setAnalysisFrame(cv::Mat(16, 16, CV_8UC3, cv::Scalar(0, 0, 0)));
 
   auto params = scene.getParameters();
@@ -9351,6 +9976,11 @@ int main()
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
   all_tests_passed &= test_osc_autocomplete();           // osc_types.lua formatting
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
+  all_tests_passed &= test_parameter_registry();         // reset, settings, actions
+  all_tests_passed &= test_gl_scene_defaults(); // only the frame on, parameter round trip (hidden window)
+  all_tests_passed &= test_cue_start();         // the cue start: reset and clear join its tick
+  all_tests_passed &=
+      test_gl_patch_cue(); // a lib.gl patch as a cue, through the registry (hidden window)
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)
   all_tests_passed &= test_gl_flow(); // GPU flow + displace readback (hidden window)
   all_tests_passed &= test_cv_textures(); // CV textures: in use, fresh, reset, publish rules

@@ -38,6 +38,11 @@ function mouseY() end
 ---@param id? integer
 function plot(name, value, id) end
 
+---What `lib.gl` checks a patch against: the address of every `/gl/` setting, and each user
+---operation's image inputs in file order. nil under lua_cli and plain luajit.
+---@type { addresses: string[], operations: table<string, string[]> }?
+gl_settings = nil
+
 ---A position as the analysis reports it (0-1 over the analysed frame, Y UP: centroid_x/centroid_y,
 ---center_x/center_y) to screen 0-1 (top-left origin, Y down, as mouseX/mouseY and lua_shape
 ---points), through the placement of that camera (/video/<n>/fit and /video/<n>/area). Use it to

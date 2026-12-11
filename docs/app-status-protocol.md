@@ -39,13 +39,13 @@ listener must respect:
   with `"console": { "ip": "127.0.0.1", "port": 7773 }`. Every status message goes to every listed
   destination, on that destination's socket. Absent or `[]` = no status sent.
 - **Not cue output:** status is sent directly to those sockets, never through the cue output
-  routing (`sendCueOutput`), `setMainParams`, or the `/sc/` handling.
+  routing (`sendCueOutput`), `ParameterRegistry::apply`, or the `/sc/` handling.
 - **The console listens on 7773** for the app; 7772 stays sclang's. It learns the app's
   receive port from `/anim/hello`.
 - **Inbound `/anim/query`** is removed from the bundle by the receive callback, after
-  `stripSCInternalMessages` and before `setMainParams`/`oscToLua`, so it never fires a cue tick
+  `stripSCInternalMessages` and before `ParameterRegistry::apply`/`oscToLua`, so it never fires a cue tick
   or reaches `state`. Every other `/anim/*` (`/anim/black`) is a parameter: it
-  stays in the bundle and reaches `setMainParams` and beyond like any parameter message (in
+  stays in the bundle and reaches `ParameterRegistry::apply` and beyond like any parameter message (in
   `lua_cli`, which has no registry, it reaches the cue as an ordinary message). Both servers
   duplicate the receive sequence (`cvgl_lua_MainProcess.cpp:436-457`, `LuaCliProcess.cpp:81-90`),
   so the handler is one shared

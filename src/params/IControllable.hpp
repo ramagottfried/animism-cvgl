@@ -3,7 +3,6 @@
 #include "io/MapOSC.hpp" // For OSCAtomVector
 #include <functional>
 #include <string>
-#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -59,49 +58,4 @@ class IControllable
 public:
   virtual ~IControllable() = default;
   virtual std::vector<Parameter> getParameters() = 0;
-};
-
-/**
- * Every parameter in the app, collected once at startup. OSC dispatch, the GUI and the printed
- * API listing all read this one list.
- *
- * Parameters are grouped into sections. Several sections may share a `name`: the GUI shows them
- * under one header, which is how the running CV processors' parameters appear beside the shared
- * CV ones. Several parameters may share an address: a message to it reaches all of them, hidden
- * sections included.
- */
-class ParameterRegistry
-{
-public:
-  struct Section
-  {
-    std::string name;
-    std::vector<Parameter> params;
-    std::function<bool()> visible; // empty: always shown
-  };
-
-  void add(std::string name, std::vector<Parameter> params, std::function<bool()> visible = {})
-  {
-    for (const auto &p : params)
-    {
-      m_handlers[p.address].push_back(p.set);
-    }
-    m_sections.push_back({std::move(name), std::move(params), std::move(visible)});
-  }
-
-  const std::vector<Section> &sections() const
-  {
-    return m_sections;
-  }
-
-  // The setters registered for an address, or nullptr when nothing claims it.
-  const std::vector<ParamSetter> *handlers(const std::string &address) const
-  {
-    auto it = m_handlers.find(address);
-    return it == m_handlers.end() ? nullptr : &it->second;
-  }
-
-private:
-  std::vector<Section> m_sections;
-  std::unordered_map<std::string, std::vector<ParamSetter>> m_handlers;
 };

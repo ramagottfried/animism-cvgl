@@ -203,11 +203,13 @@ inline Parameter Trigger(std::string address, std::string description, std::func
 
 // --- Raw: write-only, any arguments (a point list, say). Not shown in the GUI. ---
 
-inline Parameter Raw(std::string address, std::string description, ParamSetter set)
+inline Parameter Raw(std::string address, std::string description, ParamSetter set,
+                     ParamType type = ParamType::FLOAT)
 {
   Parameter p;
   p.address = std::move(address);
   p.description = std::move(description);
+  p.type = type;
   p.set = std::move(set);
   return p;
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "params/IControllable.hpp"
+#include "params/ParameterRegistry.hpp"
 
 #include <string>
 #include <unordered_map>

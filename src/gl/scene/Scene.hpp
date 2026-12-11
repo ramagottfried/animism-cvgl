@@ -122,6 +122,9 @@ public:
     return m_flow.fieldTexture();
   }
 
+  // Each user operation whose header loaded -> the NAMEs of its image inputs, in file order.
+  std::map<std::string, std::vector<std::string>> operationImages() const;
+
   // The built-in parameters, then each operation's inputs under /<name>/.
   std::vector<Parameter> getParameters() override;
 
