@@ -18,7 +18,7 @@ public:
         
     std::vector<Parameter> getParameters() override {
         return {
-            param::Bool("/cv/invert", "Invert input.", m_invert),
+            param::Bool("/cv/canny/invert", "Invert input.", m_invert),
             param::Float("/cv/canny/min", "Set Canny min threshold.", m_min_thresh, 0.0f, 255.0f),
             param::Float("/cv/canny/max", "Set Canny max threshold.", m_max_thresh, 0.0f, 255.0f),
 
@@ -28,7 +28,7 @@ public:
             param::Int("/cv/canny/edge_mask/v", "Set vertical pixels to trim (Top/Bottom).",
                        m_edge_mask_v, 0.0f, 400.0f),
             param::Int(
-                "/cv/gauss/sigma", "Set Gaussian blur sigma.",
+                "/cv/canny/gauss/sigma", "Set Gaussian blur sigma.",
                 [this] { return m_gauss_sigma.load(); },
                 [this](int v)
                 {
@@ -36,7 +36,7 @@ public:
                     m_gauss_ksize = m_gauss_sigma * 5;
                 },
                 0.0f, 20.0f),
-            param::Float("/cv/thresh", "Set post-Canny threshold.", m_thresh, 0.0f, 255.0f),
+            param::Float("/cv/canny/thresh", "Set post-Canny threshold.", m_thresh, 0.0f, 255.0f),
         };
     }
 

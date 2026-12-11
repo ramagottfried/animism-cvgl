@@ -2,7 +2,7 @@
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
 G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10) and C2 (2026-12-11); see each "as
-built". Not started: C3, W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+built". C3 is under way (its addresses, 2026-12-11). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -372,8 +372,8 @@ Each step is usable on its own.
   from any product. Specified 2026-12-11: see the C2 spec. Built 2026-12-11 (C2 as built).
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
   Starts (chat, 2026-12-11) with separate OSC addresses per processor, because `/cv/thresh` sets
-  five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); then Basic's contours with
-  DenseFlow's flow stats.
+  five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); built 2026-12-11, see "C3 spec,
+  addresses". Then Basic's contours with DenseFlow's flow stats.
 - **W.** Wiring from Lua, alongside G3 and C3.
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
   ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
@@ -4652,6 +4652,32 @@ As the spec. `cvgl_tests` passes; a quick test in the app looked right (2026-12-
   contour now has a mask of its own (chat, 2026-12-11), as before that commit, so a contour's
   numbers do not depend on what else is found. Decided against: one label map filled largest first,
   where a ring's numbers jump as a shape inside it comes and goes.
+
+## C3 spec, addresses
+
+Status: agreed in chat and **built 2026-12-11**. The first part of C3.
+
+**`/cv/<processor>/<setting>`**, `<processor>` being the name `/cv/use/preprocess` takes. A message
+sets that processor whether or not it is running. With several running, one `/cv/thresh` would set
+them all, though Basic's is a brightness (0 to 255) and DenseFlow's a speed (0 to 50); the panel
+would draw two sliders under one address, and the settings dump would keep one of the two values.
+
+- The word that stood for the processor goes: `/cv/flow/preset` is `/cv/denseflow/preset`,
+  `/cv/texture/sigma` `/cv/textureenergy/sigma`, `/cv/seg/*` `/cv/graphseg/*`, `/cv/model/*`
+  `/cv/texturesynthesis/*`. Canny's four `/cv/canny/*` and SEEDS's six `/cv/seeds/*` stay.
+- **`/cv/color_mode` stays one address**, the pipeline's, so it is one value. Five processors
+  declared it, but it only picks the color space of the contours' pixel stats.
+- Stay: `/cv/use/preprocess`, `/cv/resize`, and the contours' `/cv/min_size`, `/cv/max_size`,
+  `/cv/parents_only`, `/cv/track_radius`, `/cv/track/reset`, which several contour sets may move.
+
+Lost: setting the active processor's threshold without naming it, and a value carried over when the
+processor changes. A cue that switches processors builds the address from the name in Lua.
+
+Decided against (chat, 2026-12-11):
+- **Numbered slots** (`/cv/1/thresh`, as `/gl/layer/1`): two Basics at once, but addresses are fixed
+  at boot, so each slot needs every processor's settings, and what `/cv/1/thresh` means depends on
+  what is in slot 1. A second Basic can come later as `/cv/basic2/...`.
+- **The shared address kept beside the separate ones**: two ways to set one value.
 
 ## To explore later
 

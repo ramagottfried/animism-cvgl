@@ -187,7 +187,8 @@ falls under the same queue-full drop as any other frame.
 A processor's whole part in this is `analysisInput()`, which returns an `AnalysisInput`: the
 threshold image contours are found in, and a `layers` function that makes, on the analysis thread,
 the named images (`StatLayer`s) the contours' pixel stats are measured over. Processors whose
-layers are "color channels + focus layers of one image" return `colorLayers(image, color_mode)`;
+layers are "color channels + focus layers of one image" return `colorLayers(image, color_mode)`,
+where `color_mode` is the pipeline's one `/cv/color_mode`;
 Canny adds its edge image, DenseFlow its flow layers (masked by its motion mask, so a still interior
 does not dilute them), TextureSynthesis its threshold. Everything after that is `ContourSet`
 (`src/cv/ContourSet.hpp`, `CVPipeline::m_contours`): `analyzeContours` finds the contours,
@@ -286,8 +287,9 @@ ImGui panel and the printed API listing all read:
 ```
 
 Sections sharing a name are drawn under one GUI header. Parameters sharing an address all receive
-a message to it, whether their section is visible or not: `/cv/thresh` is declared by several
-processors, so one message sets it on each and the value carries over when the processor changes.
+a message to it, whether their section is visible or not. No `/cv/` address is shared: each
+processor's are under its own name (`/cv/basic/thresh`, `/cv/denseflow/thresh`), so a message sets
+that processor whether or not it is the active one.
 
 **Result:** A single O(1) lookup (`m_params.handlers(address)`) dispatches any OSC address.
 
@@ -310,14 +312,13 @@ and writes none. `lua-lib/cvgl_annotations.lua` types `MapOSC:add/exists/get` wi
 `scripts/nvim/animism-dev.lua` completes `["/...` table keys, which lua_ls does not.
 
 **Address roots** (`docs/osc-namespace-plan.md`). Every engine parameter address starts with one of
-four roots, by what it controls: `/cv/` (`CVPipeline`, every processor, and `/cv/resize` from the main
-process), `/gl/` (`Scene` only: drawables, built-in shaders, `/gl/chain`, user operations as
+four roots, by what it controls: `/cv/` (`CVPipeline`, every processor as `/cv/<processor>/<setting>`,
+and `/cv/resize` from the main process), `/gl/` (`Scene` only: drawables, built-in shaders, `/gl/chain`, user operations as
 `/gl/<op>/<input>`), `/video/` (the main process: `/video/source`, `/video/<n>/flip` per camera, `/video/enable`,
 `/video/movie/*`) and `/anim/` (the app: `/anim/black`, `/anim/record` (write-only: no getter, so not in the panel or the settings dump), and the status protocol's
 `/anim/query`). A literal address is written in full; where the scene composes or quotes one it takes
 the root from `Scene::kOscRoot`. An operation's name is refused only if it is a segment the scene
-already owns directly under `/gl/`, so `shader-lib/invert.fs` loads as `/gl/invert/...` beside the CV
-`/cv/invert`. `/cue`, `/sc/...`, `/<destination>/...` and the `/midi/*` input events stay at the root,
+already owns directly under `/gl/`, so `shader-lib/invert.fs` loads as `/gl/invert/...`. `/cue`, `/sc/...`, `/<destination>/...` and the `/midi/*` input events stay at the root,
 and `ConfigLoader` refuses `sc`, `cv`, `gl`, `video` and `anim` as destination names.
 
 ### b. Data Flow: Rendering a Frame

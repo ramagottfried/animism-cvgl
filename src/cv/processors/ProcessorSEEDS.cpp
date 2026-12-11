@@ -10,8 +10,6 @@ ProcessorSEEDS::ProcessorSEEDS() {
 
 std::vector<Parameter> ProcessorSEEDS::getParameters() {
     return {
-        param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
-                   0.0f, 2.0f),
         param::Int("/cv/seeds/num_superpixels", "Target number of superpixels.", m_num_superpixels,
                    10.0f, 2000.0f),
         param::Int("/cv/seeds/num_levels", "Number of block levels (higher = better but slower).",
@@ -503,6 +501,6 @@ ICVProcessor::AnalysisInput ProcessorSEEDS::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output),
-            [src = std::move(m_color_src), mode = m_color_mode.load()]
-            { return colorLayers(src, mode); }};
+            [src = std::move(m_color_src)](int color_mode)
+            { return colorLayers(src, color_mode); }};
 }

@@ -22,8 +22,8 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     outputBundle:set({
     ["/gl/lua_bezier/enable"] = 0,
     ["/cv/use/preprocess"] = "basic",
-    ["/cv/gauss/sigma"] = 5,
-    ["/cv/thresh"] = 100,
+    ["/cv/basic/gauss/sigma"] = 5,
+    ["/cv/basic/thresh"] = 100,
     ["/gl/layer/1/enable"] = 0,
     ["/gl/hull/enable"] = 1,
     ["/gl/minrect/enable"] = 1

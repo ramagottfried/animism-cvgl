@@ -169,6 +169,9 @@ protected:
 
 
   std::atomic<float> m_resize{1}; 
+  // Color space of the contours' pixel stats (ICVProcessor::colorLayers); read on an analysis
+  // thread.
+  std::atomic<int> m_color_mode{2}; // Lab
 
   // Mode Selection
   // Index into m_processors, -1 = "none" (passthrough). Stored under m_select_lock with

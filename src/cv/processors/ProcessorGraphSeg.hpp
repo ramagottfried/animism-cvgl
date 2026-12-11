@@ -31,7 +31,6 @@ private:
     // Parameters
     std::atomic<bool> m_invert{false}; 
     std::atomic<int> m_process_res{160};
-    std::atomic<int> m_color_mode{2};
     
     // Guided Filter (edge-preserving, O(N) complexity)
     std::atomic<int> m_guided_radius{8};

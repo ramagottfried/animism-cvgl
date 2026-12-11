@@ -95,6 +95,6 @@ ICVProcessor::AnalysisInput ProcessorDifference::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output),
-            [src = std::move(m_resized), mode = m_color_mode.load()]
-            { return colorLayers(src, mode); }};
+            [src = std::move(m_resized)](int color_mode)
+            { return colorLayers(src, color_mode); }};
 }

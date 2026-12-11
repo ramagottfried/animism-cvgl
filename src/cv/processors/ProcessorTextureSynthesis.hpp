@@ -22,7 +22,7 @@ public:
         return {
             // Model Path
             param::String(
-                "/cv/model/path", "Path to ONNX model file.",
+                "/cv/texturesynthesis/path", "Path to ONNX model file.",
                 [this]()
                 {
                     std::lock_guard<std::mutex> lock(m_path_mutex);
@@ -42,7 +42,7 @@ public:
             // Output Layer Index (Slider)
             // m_layer_names only changes on model load; the setter locks to match m_layer_name.
             param::Int(
-                "/cv/model/layer/index", "Select output layer by index.",
+                "/cv/texturesynthesis/layer/index", "Select output layer by index.",
                 [this]() { return m_layer_index.load(); },
                 [this](int idx)
                 {
@@ -56,7 +56,7 @@ public:
 
             // Output Layer Name (Read-Only Display mostly)
             param::String(
-                "/cv/model/layer", "Active layer name (updates with slider).",
+                "/cv/texturesynthesis/layer", "Active layer name (updates with slider).",
                 [this]()
                 {
                     std::lock_guard<std::mutex> lock(m_net_mutex);
@@ -69,30 +69,32 @@ public:
                 }),
 
             // Input Dimensions
-            param::Int("/cv/model/width", "Input Width (e.g. 256, 512).", m_input_width, 64.0f,
-                       1024.0f),
-            param::Int("/cv/model/height", "Input Height (e.g. 256, 512).", m_input_height, 64.0f,
-                       1024.0f),
+            param::Int("/cv/texturesynthesis/width", "Input Width (e.g. 256, 512).", m_input_width,
+                       64.0f, 1024.0f),
+            param::Int("/cv/texturesynthesis/height", "Input Height (e.g. 256, 512).",
+                       m_input_height, 64.0f, 1024.0f),
 
             // Intensity/Scaling
-            param::Float("/cv/model/scale", "Scalar multiplier for output visualization.",
-                         m_output_scale, 0.1f, 10.0f),
+            param::Float("/cv/texturesynthesis/scale",
+                         "Scalar multiplier for output visualization.", m_output_scale, 0.1f,
+                         10.0f),
 
             // Threshold for Contour Detection
-            param::Int("/cv/model/threshold",
+            param::Int("/cv/texturesynthesis/threshold",
                        "Threshold for binary output (0=off, 1-255=threshold value).", m_threshold,
                        0.0f, 255.0f),
 
             // Channel Selection
-            param::Int("/cv/model/channel", "View channel (-1=combined, 0+=specific channel).",
-                       m_channel, -1.0f, 512.0f),
+            param::Int("/cv/texturesynthesis/channel",
+                       "View channel (-1=combined, 0+=specific channel).", m_channel, -1.0f,
+                       512.0f),
 
             // Combine Mode (when channel == -1)
-            param::Int("/cv/model/mode", "Combine mode (0=max, 1=mean, 2=argmax).", m_combine_mode,
-                       0.0f, 2.0f),
+            param::Int("/cv/texturesynthesis/mode", "Combine mode (0=max, 1=mean, 2=argmax).",
+                       m_combine_mode, 0.0f, 2.0f),
 
             // Spatial Blur
-            param::Float("/cv/model/blur", "Spatial blur sigma on feature map (0=off).",
+            param::Float("/cv/texturesynthesis/blur", "Spatial blur sigma on feature map (0=off).",
                          m_blur_sigma, 0.0f, 20.0f),
         };
     }

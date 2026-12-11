@@ -246,7 +246,7 @@ ICVProcessor::AnalysisInput ProcessorTextureSynthesis::analysisInput()
 
     cv::UMat threshold_clone = m_threshold_output.clone();
 
-    return {threshold_clone, [threshold_clone]
+    return {threshold_clone, [threshold_clone](int)
     {
         return std::vector<StatLayer>{{"synthesis_thresh", threshold_clone, {}}};
     }};

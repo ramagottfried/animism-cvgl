@@ -79,6 +79,6 @@ ICVProcessor::AnalysisInput ProcessorBasic::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output),
-            [src = std::move(m_src_color_sized), mode = m_color_mode.load()]
-            { return colorLayers(src, mode); }};
+            [src = std::move(m_src_color_sized)](int color_mode)
+            { return colorLayers(src, color_mode); }};
 }

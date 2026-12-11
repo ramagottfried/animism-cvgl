@@ -6,6 +6,31 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — each CV processor has its own addresses (breaking)
+
+A CV processor's settings are at `/cv/<processor>/<setting>`, with the names `/cv/use/preprocess`
+takes. Before, several processors answered to one address (`/cv/thresh` set five), which cannot work
+once more than one runs at a time.
+
+```lua
+["/cv/use/preprocess"] = "denseflow",
+["/cv/denseflow/thresh"] = 4.728,   -- was /cv/thresh
+["/cv/denseflow/preset"] = 0,       -- was /cv/flow/preset
+```
+
+| before | now |
+|---|---|
+| `/cv/thresh`, `/cv/invert`, `/cv/gauss/sigma`, `/cv/erosion`, `/cv/dilation` | `/cv/<processor>/thresh`, ... |
+| `/cv/flow/preset` | `/cv/denseflow/preset` |
+| `/cv/texture/sigma` | `/cv/textureenergy/sigma` |
+| `/cv/seg/*`, `/cv/filter/*`, `/cv/temporal/alpha`, `/cv/unsharp/amount` | `/cv/graphseg/*` (`scale`, ..., `filter/radius`, ...) |
+| `/cv/model/*` | `/cv/texturesynthesis/*` |
+
+`/cv/canny/*` and `/cv/seeds/*` are as they were, and so is every `/cv/` address not listed.
+`/cv/color_mode` is now one value for all processors. A cue that sends an old address gets one
+warning in the console. A value no longer carries over to another processor; a cue that switches
+between them can build the address: `"/cv/" .. name .. "/thresh"`.
+
 ## 2026-12-11 — many contours: shapes are measured faster
 
 `ContourSet::measureShapes` queued a task for every contour, which took longer than measuring it.

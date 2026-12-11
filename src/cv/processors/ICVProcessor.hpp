@@ -86,8 +86,9 @@ protected:
     struct AnalysisInput {
         cv::UMat threshold; // contours are found in this; empty = nothing to do
         // Makes the layers the contours' pixel stats are measured over, on the analysis thread;
-        // empty = no stats.
-        std::function<std::vector<StatLayer>()> layers;
+        // empty = no stats. color_mode is /cv/color_mode, for a processor with color
+        // layers (colorLayers).
+        std::function<std::vector<StatLayer>(int color_mode)> layers;
     };
 
     /**

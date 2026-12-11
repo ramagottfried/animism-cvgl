@@ -27,7 +27,7 @@ public:
     std::vector<Parameter> getParameters() override{
         return {
             param::Int(
-                "/cv/flow/preset", "DIS Preset (0: Ultrafast, 1: Fast, 2: Medium).",
+                "/cv/denseflow/preset", "DIS Preset (0: Ultrafast, 1: Fast, 2: Medium).",
                 [this] { return m_preset.load(); },
                 [this](int p)
                 {
@@ -36,7 +36,7 @@ public:
                 },
                 0.0f, 2.0f),
             param::Int(
-                "/cv/gauss/sigma", "Set Gaussian blur sigma.",
+                "/cv/denseflow/gauss/sigma", "Set Gaussian blur sigma.",
                 [this] { return m_gauss_sigma.load(); },
                 [this](int v)
                 {
@@ -45,12 +45,15 @@ public:
                 },
                 0.0f, 20.0f),
             param::Int(
-                "/cv/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
+                "/cv/denseflow/erosion", "Set erosion size.",
+                [this] { return m_erosion_size.load(); },
                 [this](int v) { setKernel(m_erosion_size, m_er_element, v); }, 0.0f, 10.0f),
             param::Int(
-                "/cv/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
+                "/cv/denseflow/dilation", "Set dilation size.",
+                [this] { return m_dilation_size.load(); },
                 [this](int v) { setKernel(m_dilation_size, m_di_element, v); }, 0.0f, 10.0f),
-            param::Float("/cv/thresh", "Set Flow Magnitude Threshold.", m_thresh, 0.0f, 50.0f),
+            param::Float("/cv/denseflow/thresh", "Set Flow Magnitude Threshold.", m_thresh, 0.0f,
+                         50.0f),
         };
     }
 

@@ -124,7 +124,7 @@ ICVProcessor::AnalysisInput ProcessorDenseFlow::analysisInput()
     // flow) would dilute the flow stats. Shared, not copied: process() allocates a new one.
     cv::UMat moving = m_threshold_output;
 
-    return {std::move(m_threshold_output), [flow, gray, moving]
+    return {std::move(m_threshold_output), [flow, gray, moving](int)
     {
         std::vector<StatLayer> layers;
         if (flow.empty()) return layers;

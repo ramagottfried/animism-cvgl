@@ -23,7 +23,6 @@ private:
     cv::UMat m_color_src;
     
     // Parameters
-    std::atomic<int> m_color_mode{2};
     std::atomic<float> m_sigma{5.0f};
     std::atomic<float> m_thresh{30.0f};
     std::atomic<bool> m_invert{false};

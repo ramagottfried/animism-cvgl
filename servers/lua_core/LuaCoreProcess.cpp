@@ -511,7 +511,7 @@ void LuaCoreProcess::receivedBundle(MapOSC &b)
   if (!cue_app::handleAnimMessages(b, *m_status))
     return;
 
-  // Parameters (/cv/thresh, /anim/black, ...) apply here, whatever the cue does with them.
+  // Parameters (/cv/min_size, /anim/black, ...) apply here, whatever the cue does with them.
   setMainParams(b);
 
   m_gui.addOSCLog(b);

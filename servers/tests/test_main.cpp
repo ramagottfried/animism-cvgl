@@ -5414,7 +5414,8 @@ static bool test_cv_stats_layers()
 
   {
     choose("canny");
-    setParam(processorParams("canny"), "/cv/gauss/sigma", 0); // a one-pixel edge stays above /thresh
+    // no blur: a one-pixel edge stays above the threshold
+    setParam(processorParams("canny"), "/cv/canny/gauss/sigma", 0);
     setParam(eng.getParameters(), "/cv/parents_only", 1);
     cv::Mat frame(200, 200, CV_8UC3, cv::Scalar(0, 0, 0));
     cv::rectangle(frame, cv::Point(60, 60), cv::Point(140, 140), cv::Scalar(0, 0, 255), cv::FILLED);
@@ -5788,14 +5789,14 @@ static bool test_osc_namespace_cv()
   std::vector<Parameter> all = eng.getParameters();
   for (auto &p : eng.getStrategyParams())
     all.push_back(p);
-  bool hasInvert = false;
-  for (const auto &proc : eng.getProcessors())
+  std::string notOwn;
+  for (size_t i = 0; i < eng.getProcessors().size(); ++i)
   {
-    if (!proc)
-      continue;
-    for (auto &p : proc->getParameters())
+    const std::string own = "/cv/" + eng.getProcessorKeys()[i] + "/";
+    for (auto &p : eng.getProcessors()[i]->getParameters())
     {
-      hasInvert = hasInvert || p.address == "/cv/invert";
+      if (p.address.rfind(own, 0) != 0)
+        notOwn += " " + p.address + " (not " + own + ")";
       all.push_back(p);
     }
   }
@@ -5806,15 +5807,18 @@ static bool test_osc_namespace_cv()
   report("1 every address CVPipeline and its processors register starts with /cv/",
          !all.empty() && bad.empty(), bad.empty() ? std::to_string(all.size()) + " addresses"
                                                   : "outside /cv/:" + bad);
-  bool colorMode = false, oldColorMode = false;
+  report("2 a processor's addresses start with /cv/<its /cv/use/preprocess name>/", notOwn.empty(),
+         notOwn.empty() ? "all" : notOwn);
+  std::map<std::string, int> n_declared;
   for (const auto &p : all)
-  {
-    colorMode = colorMode || p.address == "/cv/color_mode";
-    oldColorMode = oldColorMode || p.address == "/cv/analysis/color_mode";
-  }
-  report("2 /analysis/color_mode became /cv/color_mode", colorMode && !oldColorMode && hasInvert,
-         std::string(colorMode ? "color_mode" : "no color_mode") + ", " +
-             (hasInvert ? "/cv/invert" : "no /cv/invert"));
+    ++n_declared[p.address];
+  std::string shared;
+  for (const auto &[address, n] : n_declared)
+    if (n > 1)
+      shared += " " + address;
+  report("3 each address is declared once, /cv/color_mode among them",
+         shared.empty() && n_declared.count("/cv/color_mode") == 1,
+         shared.empty() ? "no address twice" : "twice:" + shared);
   return ok;
 }
 
@@ -5892,14 +5896,8 @@ static bool test_osc_namespace_gl()
   for (const auto &p : params)
     if (p.address.rfind("/gl/invert/", 0) == 0)
       invertAddrs += " " + p.address;
-  CVPipeline eng;
-  bool cvInvert = false;
-  for (const auto &proc : eng.getProcessors())
-    if (proc)
-      for (auto &p : proc->getParameters())
-        cvInvert = cvInvert || p.address == "/cv/invert";
-  report("2 the operation invert loads as /gl/invert/... while CV registers /cv/invert",
-         !invertAddrs.empty() && cvInvert, "scene:" + invertAddrs);
+  report("2 the operation invert loads as /gl/invert/...", !invertAddrs.empty(),
+         "scene:" + invertAddrs);
   const std::string log = err.str() + out.str();
   report("3 an operation named contour (a scene segment) is still refused",
          !contourOp && log.find("contour.fs") != std::string::npos,

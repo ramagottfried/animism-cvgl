@@ -23,7 +23,6 @@ private:
     cv::UMat m_color_src;
     
     // Parameters
-    std::atomic<int> m_color_mode{2};
     std::atomic<int> m_num_superpixels{200};
     std::atomic<int> m_num_levels{4};
     std::atomic<int> m_num_iterations{4};

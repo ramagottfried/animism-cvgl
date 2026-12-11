@@ -1,6 +1,8 @@
 # OSC namespace: `/cv`, `/gl`, `/video`, `/anim`
 
-Status: agreed in chat 2026-11-27/28; built 2026-11-28 (see As built). The two items marked "spec
+Status: agreed in chat 2026-11-27/28; built 2026-11-28 (see As built). **Reversed 2026-12-11:** one
+shared `/cv/` prefix; each processor now has its own (`/cv/<processor>/<setting>`, "C3 spec,
+addresses" in `docs/compositing-framework-plan.md`). The two items marked "spec
 choice" were raised in chat with no objection, not discussed.
 
 ## Why

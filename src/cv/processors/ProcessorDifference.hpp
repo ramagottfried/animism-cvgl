@@ -18,11 +18,9 @@ public:
     void reset() override;
     std::vector<Parameter> getParameters() override {
         return {
-            param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)",
-                       m_color_mode, 0.0f, 2.0f),
-            param::Bool("/cv/invert", "Invert the mask.", m_invert),
+            param::Bool("/cv/difference/invert", "Invert the mask.", m_invert),
             param::Int(
-                "/cv/gauss/sigma", "Set Gaussian blur sigma.",
+                "/cv/difference/gauss/sigma", "Set Gaussian blur sigma.",
                 [this] { return m_gauss_sigma.load(); },
                 [this](int v)
                 {
@@ -31,12 +29,15 @@ public:
                 },
                 0.0f, 20.0f),
             param::Int(
-                "/cv/erosion", "Set erosion size.", [this] { return m_erosion_size.load(); },
+                "/cv/difference/erosion", "Set erosion size.",
+                [this] { return m_erosion_size.load(); },
                 [this](int v) { setKernel(m_erosion_size, m_er_element, v); }, 0.0f, 10.0f),
             param::Int(
-                "/cv/dilation", "Set dilation size.", [this] { return m_dilation_size.load(); },
+                "/cv/difference/dilation", "Set dilation size.",
+                [this] { return m_dilation_size.load(); },
                 [this](int v) { setKernel(m_dilation_size, m_di_element, v); }, 0.0f, 10.0f),
-            param::Float("/cv/thresh", "Set threshold for diff mask.", m_thresh, 0.0f, 255.0f),
+            param::Float("/cv/difference/thresh", "Set threshold for diff mask.", m_thresh, 0.0f,
+                         255.0f),
         };
     }
 
@@ -55,7 +56,6 @@ private:
     cv::UMat m_resized; // Often used as base for color/gray
     cv::UMat m_diff;
 
-    std::atomic<int> m_color_mode{2}; // Lab by default
     
     // Parameters
     std::atomic<bool> m_invert{false};

@@ -19,7 +19,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     print("Test Fixture Cue 1 Initialized.")
     outputBundle:set({
         ["/cv/use/preprocess"] = "basic",
-        ["/cv/gauss/sigma"] = 5,
+        ["/cv/basic/gauss/sigma"] = 5,
         ["/threshold"] = 100,
         ["/gl/layer/1/enable"] = 1,
         ["/gl/layer/1/color"] = {1, 0, 1, 0.3},

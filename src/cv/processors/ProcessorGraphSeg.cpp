@@ -12,21 +12,24 @@ ProcessorGraphSeg::ProcessorGraphSeg() {
 
 std::vector<Parameter> ProcessorGraphSeg::getParameters() {
     return {
-        param::Int("/cv/color_mode", "Set color space (0=BGR, 1=HLS, 2=Lab)", m_color_mode,
-                   0.0f, 2.0f),
-        param::Float("/cv/seg/scale", "Segmentation scale parameter.", m_seg_scale, 10.0f, 1000.0f),
-        param::Float("/cv/seg/sigma", "Segmentation Gaussian sigma.", m_seg_sigma, 0.1f, 5.0f),
-        param::Float("/cv/seg/min_size", "Segmentation minimum component size.", m_seg_min_size,
-                     1.0f, 1000.0f),
-        param::Int("/cv/seg/process_res", "Internal resolution for processing (lower = faster).",
-                   m_process_res, 32.0f, 1024.0f),
-        param::Int("/cv/filter/radius", "Guided filter radius.", m_guided_radius, 1.0f, 50.0f),
-        param::Float("/cv/filter/eps", "Guided filter regularization (higher = more smoothing).",
-                     m_guided_eps, 1.0f, 50000.0f),
-        param::Float("/cv/temporal/alpha", "Temporal smoothing alpha (0-1). 1=no smoothing.",
-                     m_temporal_alpha, 0.01f, 1.0f),
-        param::Float("/cv/unsharp/amount", "Unsharp mask blend amount.", m_unsharp_amount, 0.0f,
-                     3.0f),
+        param::Float("/cv/graphseg/scale", "Segmentation scale parameter.", m_seg_scale, 10.0f,
+                     1000.0f),
+        param::Float("/cv/graphseg/sigma", "Segmentation Gaussian sigma.", m_seg_sigma, 0.1f, 5.0f),
+        param::Float("/cv/graphseg/min_size", "Segmentation minimum component size.",
+                     m_seg_min_size, 1.0f, 1000.0f),
+        param::Int("/cv/graphseg/process_res",
+                   "Internal resolution for processing (lower = faster).", m_process_res, 32.0f,
+                   1024.0f),
+        param::Int("/cv/graphseg/filter/radius", "Guided filter radius.", m_guided_radius, 1.0f,
+                   50.0f),
+        param::Float("/cv/graphseg/filter/eps",
+                     "Guided filter regularization (higher = more smoothing).", m_guided_eps, 1.0f,
+                     50000.0f),
+        param::Float("/cv/graphseg/temporal/alpha",
+                     "Temporal smoothing alpha (0-1). 1=no smoothing.", m_temporal_alpha, 0.01f,
+                     1.0f),
+        param::Float("/cv/graphseg/unsharp/amount", "Unsharp mask blend amount.", m_unsharp_amount,
+                     0.0f, 3.0f),
     };
 }
 
@@ -153,6 +156,6 @@ ICVProcessor::AnalysisInput ProcessorGraphSeg::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
     return {std::move(m_threshold_output),
-            [src = std::move(m_color_src), mode = m_color_mode.load()]
-            { return colorLayers(src, mode); }};
+            [src = std::move(m_color_src)](int color_mode)
+            { return colorLayers(src, color_mode); }};
 }

@@ -164,7 +164,7 @@ void CVPipeline::analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc)
         if (m_shutting_down) return;
         // Passthrough (no processor) has an empty input, so an empty result
         AnalysisData data = m_contours.analyzeContours(input.threshold);
-        if (input.layers) ContourSet::measureStats(data, input.layers());
+        if (input.layers) ContourSet::measureStats(data, input.layers(m_color_mode));
         stampResult(data, stamp);
         processResult(seq, std::move(data));
     });
@@ -192,6 +192,10 @@ void CVPipeline::runTracking(AnalysisData &data)
 std::vector<Parameter> CVPipeline::getParameters()
 {
     std::vector<Parameter> params = m_contours.getParameters();
+    params.push_back(
+        param::Int("/cv/color_mode",
+            "Color space of the contours' pixel stats (0=BGR, 1=HLS, 2=Lab)",
+            m_color_mode, 0.0f, 2.0f));
     params.push_back(
         param::Trigger("/cv/track/reset",
             "Restart tracking from the next frame tracked; open contours get note-offs.",
