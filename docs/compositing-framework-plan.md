@@ -2,7 +2,8 @@
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
 G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10) and C2 (2026-12-11); see each "as
-built". C3 is under way (its addresses, 2026-12-11). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+built". C3 is under way (its addresses, 2026-12-11; its second part, several processors at once, is
+specified). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -373,7 +374,8 @@ Each step is usable on its own.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
   Starts (chat, 2026-12-11) with separate OSC addresses per processor, because `/cv/thresh` sets
   five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); built 2026-12-11, see "C3 spec,
-  addresses". Then Basic's contours with DenseFlow's flow stats.
+  addresses". Then Basic's contours with DenseFlow's flow stats: specified 2026-12-11, see "C3 spec,
+  several processors".
 - **W.** Wiring from Lua, alongside G3 and C3.
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
   ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
@@ -4678,6 +4680,236 @@ Decided against (chat, 2026-12-11):
   at boot, so each slot needs every processor's settings, and what `/cv/1/thresh` means depends on
   what is in slot 1. A second Basic can come later as `/cv/basic2/...`.
 - **The shared address kept beside the separate ones**: two ways to set one value.
+
+## C3 spec, several processors
+
+Status: design agreed in chat 2026-12-11, specified the same day. **Not built.** The second part of
+C3: Basic's contours with DenseFlow's flow stats, and any other pairing.
+
+### What it does
+
+**`/cv/process` lists the CV processors to run**, separated by spaces. It replaces
+`/cv/use/preprocess` (no shim), and its old values mean what they did:
+
+```lua
+["/cv/process"] = "basic denseflow"
+```
+
+- **The first one finds the contours**; only its image is searched. Every one's layers are measured
+  over those contours, so each blob has Basic's color and focus and DenseFlow's flow.
+- **The two connect by pixel position.** All see the same resized camera frame, so a filled contour
+  from one covers the same pixels in the other's layers. Contour `i` in Lua has both; nothing is
+  matched.
+- **Layers** come in list order. Of two with one name (`edge_strength`, `intensity`), the first is
+  kept. They are the same picture, except GraphSeg's, whose colors and focus are of its own
+  smoothed image.
+- **Flow is averaged over the contour's moving pixels** (those above `/cv/denseflow/thresh`), as for
+  DenseFlow's own contours. A blob with none reads 0.
+- **`moving`**, a new DenseFlow layer: its mean is the share of the contour's pixels that move (0 to
+  1). A few stray pixels in a still blob read as motion, because only they are averaged; `moving`
+  tells them from a real one, and a waving arm from a whole body.
+- **Lua reads a layer by name**: `analysis:layer_stat_mean("flow_x", i)`, 0 when no such layer was
+  measured. An index still works.
+- **`"none"`** or an empty list runs nothing (passthrough). A name listed twice runs once.
+- **A list that cannot run is refused whole**, with a red line in the console, and the running
+  processors stay: an unknown name, `none` with others, or `texturesynthesis` with others (its image
+  is the model's size, so its layers fit no other's contours).
+- **The panel's dropdown stays**: it shows the list, and choosing from it sets one processor. The
+  panel and the settings dump show the settings of every running processor.
+- **Textures** (`cv_mask`, `cv_display`) are the first processor's.
+- **Canny's color layers follow `/cv/color_mode`**, like the other processors'. They were always
+  BGR, and the blue `b` and Lab's `b` share a name.
+
+Changing the first processor counts as a processor change and restarts tracking, as now. Changing
+only the others does neither: the contours are the same ones. Frames already in analysis arrive
+without the new layers, so for a frame or two a cue reads 0 by name.
+
+### Code: `CVPipeline`
+
+`m_active_processor`, `m_use_preprocess`, `m_last_proc`, `getActiveProcessor` and `selectProcessor`
+go. In their place:
+
+```cpp
+// public
+// True while /cv/process lists this processor.
+bool isRunning(const ICVProcessor *proc) const;
+// The running processors' names, as /cv/process takes them ("basic denseflow", "none").
+std::string processNames() const;
+
+// protected
+// The processors that run on each frame, in order; the first finds the contours. Empty =
+// passthrough. Guarded by m_select_lock (now mutable).
+std::vector<ICVProcessor *> m_running;
+void setProcess(const std::string &names);                 // /cv/process: parses, then:
+void selectProcessors(std::vector<ICVProcessor *> running);
+// Every processor's layers, in list order; of two with one name, the first.
+static std::vector<StatLayer> statLayers(const std::vector<ICVProcessor::AnalysisInput> &inputs,
+                                         int color_mode);
+
+// private
+std::vector<ICVProcessor *> m_last_running;                // only under m_process_lock
+```
+
+The constructor sets `m_running` to Basic. `preprocess` and `analyzeFrame` take
+`const std::vector<ICVProcessor *> &running` where they took `proc`; `processFrame` copies
+`m_running` under `m_select_lock`, with the two counts, as it reads `proc` now.
+
+```cpp
+// A cue's init output is applied twice, and a cue may send the same list again: neither is a
+// change.
+void CVPipeline::selectProcessors(std::vector<ICVProcessor *> running)
+{
+  std::lock_guard<std::mutex> lock(m_select_lock);
+  ICVProcessor *before = m_running.empty() ? nullptr : m_running.front();
+  ICVProcessor *after = running.empty() ? nullptr : running.front();
+  m_running = std::move(running);
+  if (after != before)
+  {
+    m_n_processor_changes.fetch_add(1);
+    ++m_n_tracking_restarts;
+  }
+}
+```
+
+`preprocess`: every processor in `running` that is not in `m_last_running` is `reset()`, then
+`m_last_running = running`. Each runs on the same resized frame, in list order, one after another.
+The first gets `in_use` and its textures are returned; the others get an empty set, so they publish
+nothing.
+
+`analyzeFrame`, after the queue check:
+
+```cpp
+std::vector<ICVProcessor::AnalysisInput> inputs;
+for (ICVProcessor *proc : running)
+{
+  inputs.push_back(proc->analysisInput());
+  // The first finds the contours: with no image from it there is no result for this frame, and the
+  // others keep their buffers.
+  if (inputs.front().threshold.empty())
+    return;
+}
+```
+
+and in the task, `m_contours.analyzeContours(...)` of the first input's threshold (an empty `UMat`
+in passthrough), then `ContourSet::measureStats(data, statLayers(inputs, m_color_mode))`.
+`m_color_mode` is read once per frame, so every processor's colors are in one space.
+
+`ICVProcessor` gains `virtual bool runsAlone() const { return false; }` (true: `/cv/process` refuses
+it beside others), which `ProcessorTextureSynthesis` overrides.
+
+`/cv/process` stays a `param::Choice` in `getStrategyParams` (choices `none` and the keys), its
+getter `processNames()`, its setter `setProcess`.
+
+### Code: `ProcessorDenseFlow`
+
+- **No frame to compare with** (the first, or after a size or preset change): also
+  `m_flow = cv::UMat::zeros(flow_input.size(), CV_32FC2)` and `m_gray = gray`. Today `m_flow` is left
+  empty or, when the last frame was not analyzed, at the old size. Over its own contours neither
+  shows, because that frame has none. Over Basic's, an empty flow would leave the layers out, and an
+  old size would cost the frame all its stats (`measureStats` refuses the size).
+- **`moving`**, after `curl` and before the two focus layers, with no mask: the motion mask as 0 and
+  1 (`cv::threshold(moving, share, 0, 1, cv::THRESH_BINARY)`). Added in `analysisInput`, not in
+  `computeFlowLayers`, which knows only the flow.
+- The `flow.empty()` and `gray.empty()` tests in `analysisInput` go: both are always there now.
+
+### Code: the rest
+
+- `ProcessorCanny::analysisInput`: `colorLayers(color, color_mode)`.
+- `CVAnalysis_FFI.cpp`: the three `layer_stat_*` become one function taking `double PixStats::*`,
+  and the layer argument is a name or an index. Test `lua_type(L, 2) == LUA_TSTRING`, not
+  `lua_isstring`, which is true of numbers.
+- `GUI.cpp` (`drawParameterSections`): the "Active Processor" line becomes `Processors: <names>`.
+- `LuaCoreProcess::initMainParamHandlers`: `visible` asks `m_cv.isRunning(p)`.
+- Comments that say "the active processor" or `/cv/use/preprocess`: `CVPipeline.hpp`,
+  `ContourSet.hpp`, `AnalysisData.hpp`, `IControllable.hpp`, `GUI.hpp`, `LuaCoreProcess.cpp`.
+- Cues: five in `proj/basic-test/`, and `servers/tests/fixtures/cue_1.lua`. In tzara
+  (`bird-in-cage.lua:48`, `keyboard-dev.lua:49`) the user changes it; the sandbox cannot write there.
+
+### Tests (`cvgl_tests`)
+
+The four `"/cv/use/preprocess"` lookups and the namespace test's message become `/cv/process`.
+`test_cv_stats_layers` 1 (Canny) sets `/cv/color_mode` 0 for its red and blue, then also checks that
+mode 2 names them `l a b`.
+
+New `test_cv_process_list`, next to it. Frames 320x240: a dim textured background (10 to 60) and an
+80x80 bright textured square (150 to 240), from a seeded `cv::RNG`, blurred. `/cv/denseflow/thresh`
+1, the rest at defaults.
+
+1. **The list.** Set, then get, and the change count: `"basic denseflow"` (count the same, both
+   `isRunning`); `" denseflow  basic denseflow "` reads back `"denseflow basic"` (count + 1);
+   `"basic nosuch"`, `"none basic"` and `"basic texturesynthesis"` change nothing;
+   `"texturesynthesis"` alone is taken; `""` reads back `"none"`.
+2. **The first frame** of `"basic denseflow"`: the layers are `l a b edge_strength intensity flow_x
+   flow_y magnitude divergence curl moving`, and the square's `flow_x` and `moving` are 0.
+3. **The square moved 6 px right**: `flow_x` is 6/320 within 15%, `moving` over 0.9, and the area is
+   what `"basic"` alone gives (a second pipeline, same frames).
+4. **The same frame again**: `flow_x` and `moving` are 0.
+5. **`"denseflow basic"`**: the names start `flow_x`, end `l a b`, and none is there twice.
+6. **Textures**: with `mask` in use, `"basic denseflow"` publishes what `"basic"` does.
+7. **A size change after an unanalyzed frame** (`processFrame(..., false)`, then `resizeFactor()`
+   0.5): the next frame has contours with stats. Fails without the DenseFlow change.
+8. **`"none"`**: a result with no layers.
+
+New `test_lua_layer_stats`, with a fixture folder like `frame_stamps`: a hand-built `AnalysisData` (one
+contour, layers `a` and `flow_x`) read by name, by index, and by a name that is not there (0), for
+mean, var and max.
+
+### To measure, not to test
+
+What a 1080p frame costs `processFrame(..., false)` with `basic`, `denseflow` and both, in scratch
+code. They run one after another, so both should cost the sum. The result goes in "as built", and
+decides whether running them in parallel is worth a step.
+
+### Not in this step
+
+- Several contour sets: both processors' contours, side by side. A later setting could name which
+  of the running processors find contours, the first being the default.
+- Mask algebra (contours of motion AND brightness).
+- The second processor's textures in GL.
+- Processors in parallel.
+
+### Docs on landing
+
+`CHANGELOG.md` (breaking: the address; the list, by name, `moving`, Canny's colors);
+`ARCHITECTURE.md` §3a (the diagram, `analysisInput`) and §3d; `CLAUDE.md`'s CV processors paragraph
+(one clause); `cvgl_annotations.lua` (`layer_stat_*`: `string|integer`, the layers by processor);
+this plan's status and "as built".
+
+### Decided against
+
+In chat, 2026-12-11:
+- **A second list, `/cv/use/stats = "denseflow"`**, beside the processor choice. One list says it
+  all: what runs is what is measured.
+- **`/cv/basic/stats = "denseflow"`**, per processor: set again for each processor a cue switches to.
+- **A switch, `/cv/denseflow/stats = true`**: a cue has to turn off what an earlier one left on.
+- **The whole blob's average flow**: a waving arm's speed diluted by the still body.
+- **Layers by index only**: each cue searches for the number and handles the first frames.
+- **Measuring the flow from this frame back to the last**, so it lies where the blob is now. Not
+  needed (DIS on moving 80 px squares, 640x480): 5 to 20 px a frame reads within 6% as it is, 60
+  within 10%. Past its own width a square reads wrong either way.
+
+In writing (not discussed):
+- **Dropping only the unknown name of a list**: `"basc denseflow"` would find contours in the flow.
+- **Counting any change of the list as a processor change**: the drawn contours would blink, and
+  tracking would restart, over contours that have not changed.
+
+### Audit (2026-12-11, before building)
+
+Against the checklist:
+- Readers: `m_running`, `processFrame`, `isRunning` (panel, settings dump) and `processNames` (the
+  getter, the panel); `m_last_running`, `preprocess`; `runsAlone`, `setProcess`; `moving`, cues and
+  `/pix/moving/*` in the inspector.
+- **Found:** DenseFlow's stale flow after a size change (above). C2's audit had passed it because
+  that frame has no contours, which holds only for DenseFlow's own.
+- **Found:** `m_color_mode` read once per processor could split one frame's colors over two spaces.
+- Gathered but not used: a second processor's threshold image (DenseFlow's is its flow's mask), and
+  DenseFlow's focus layers when the first has made them (two Sobels, on the analysis thread).
+- An index into the layers stays right when a processor is added after the first: the first's layers
+  come first.
+- Lifecycle: the constructor sets `m_running` before any thread; a `/cv/process` after
+  `shutdownWorkers` changes a list nothing reads.
+- Lock order: `m_process_lock` then `m_select_lock`, as now. The panel and the getter take only the
+  second.
 
 ## To explore later
 
