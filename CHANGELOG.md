@@ -6,6 +6,12 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — many contours: shapes are measured faster
+
+`ContourSet::measureShapes` queued a task for every contour, which took longer than measuring it.
+It now queues one per pool thread. At 1080p, 200 contours take 0.1 ms instead of 0.6, 2,000 take 0.3
+instead of 5.9, and 11,700 take 0.6 instead of 34. The numbers are the same.
+
 ## 2026-12-11 — a contour inside another has pixel stats
 
 A contour's pixel stats (`layer_stat_mean(...)`, `focus(i)`, ...) are measured over everything inside

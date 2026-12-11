@@ -270,177 +270,187 @@ void ContourSet::measureShapes(AnalysisData &data)
       intensity_idx = (int)k;
   }
 
-  // Parallel geometry calculation, one task per contour.
-  std::vector<std::future<void>> futures;
-  futures.reserve(data.ncontours);
-
-  for (size_t i = 0; i < data.ncontours; i++)
+  auto measureContour = [&data, src_width, src_height, npix, energy_idx, intensity_idx](size_t i)
   {
+    const Mat &contour = data.contours[data.contour_idx[i]];
+
+    // Focus: contrast-normalized Tenengrad, RMS gradient / mean intensity over the
+    // contour, so it does not scale with lighting or the material's brightness.
+    // Near-black regions (mean below 1 of 255) read 0 rather than dividing by ~0.
+    data.focus(i) = 0.0;
+    if (energy_idx >= 0 && intensity_idx >= 0 && i < data.pix_channel_stats.size() &&
+        std::max(energy_idx, intensity_idx) < (int)data.pix_channel_stats[i].size())
+    {
+      const double e = data.pix_channel_stats[i][energy_idx].mean;
+      const double m = data.pix_channel_stats[i][intensity_idx].mean;
+      if (m >= 1.0)
+        data.focus(i) = std::sqrt(e) / m;
+    }
+
+    data.parent(i) = data.hierarchy[data.contour_idx[i]][3];
+    data.parimeter(i) = arcLength(contour, true);
+
+    // Contour area (normalized)
+    double contour_a = cv::contourArea(contour) / npix;
+    data.contour_area(i) = contour_a;
+
+    // Hull Area (normalized)
+    double hull_a = 0;
+    if (!data.hullP_vec.empty())
+    { // pushed in sync with contour_idx in analyzeContours
+      hull_a = cv::contourArea(data.hullP_vec[i]) / npix;
+    }
+    data.hull_area(i) = hull_a;
+
+    // Solidity = contour_area / hull_area
+    if (hull_a > 0)
+      data.solidity(i) = contour_a / hull_a;
+    else
+      data.solidity(i) = 0;
+
+    // Extent = contour_area / bounding_rect_area
+    cv::RotatedRect &minRect = data.minRect_vec[i];
+    double rect_area = minRect.size.area() / npix;
+    if (rect_area > 0)
+      data.extent(i) = contour_a / rect_area;
+    else
+      data.extent(i) = 0;
+
+    // Fill Ratio (placeholder)
+    data.fill_ratio(i) = 0;
+
+    double hh = minRect.size.height / src_height;
+    double ww = minRect.size.width / src_width;
+    double major = std::max(hh, ww);
+    double minor = std::min(hh, ww);
+
+    data.rotrect_minor(i) = minor;
+    data.rotrect_major(i) = major;
+
+    double centerx = minRect.center.x;
+    double centery = minRect.center.y;
+
+    data.center_x(i) = centerx / src_width;
+    data.center_y(i) = 1. - (centery / src_height);
+
+    double _a = major / 2.;
+    double _b = minor / 2.;
+    double ecc = 0;
+    if (_a > 0)
+      ecc = sqrt(1 - pow(_b / _a, 2));
+
+    data.eccentricity(i) = ecc;
+
+    double r_angle = minRect.angle;
+    double out_angle = 0.0;
+    if (minRect.size.height > minRect.size.width)
+      out_angle = -r_angle + 90.0;
+    else
+      out_angle = -r_angle;
+
+    data.angle(i) = out_angle;
+
+    cv::Rect straightRect = cv::boundingRect(contour);
+    data.size_x(i) = (double)straightRect.width / src_width;
+    data.size_y(i) = (double)straightRect.height / src_height;
+
+    // Moments
+    double ctrdx = -1, ctrdy = -1;
+    Moments moms = moments(contour);
+
+    if (moms.m00 != 0.0)
+    {
+      ctrdx = moms.m10 / moms.m00;
+      ctrdy = moms.m01 / moms.m00;
+    }
+
+    double scaled_centroidX = ctrdx / src_width;
+    double scaled_centroidY = 1. - (ctrdy / src_height);
+
+    data.centroids[i] = cv::Point2f(scaled_centroidX, scaled_centroidY);
+    data.centroid_x(i) = scaled_centroidX;
+    data.centroid_y(i) = scaled_centroidY;
+
+    data.convex(i) = cvgl::isContourConvex(contour);
+
+    // Defect Stats
+    data.defect_count(i) = (int)data.defects_vec[i].size();
+    data.hull_count(i) = (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols;
+
+    double graph_centroid_x = cvgl::scale(data.centroid_x(i), 0., 1., -1., 1.);
+    double graph_centroid_y = cvgl::scale(data.centroid_y(i), 0., 1., -1., 1.);
+
+    data.centroid_dist(i) =
+        sqrt(graph_centroid_x * graph_centroid_x + graph_centroid_y * graph_centroid_y);
+    data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131;
+
+    double aspect = src_width / src_height;
+    if (data.size_y(i) > 0)
+      data.elongation(i) = (data.size_x(i) * aspect) / data.size_y(i);
+    else
+      data.elongation(i) = 0;
+
+    data.verticality(i) = sin(data.angle(i) * 0.01745329252);
+
+    // Defect relative stats
+    double dist_sum = 0;
+    size_t n_defects = data.defects_vec[i].size();
+
+    Eigen::ArrayXd defect_depth(n_defects);
+    Eigen::ArrayXd defect_theta(n_defects);
+
+    for (size_t j = 0; j < n_defects; ++j)
+    {
+      Vec4i &v = data.defects_vec[i][j];
+      if (v[2] < contour.rows)
+      {
+        const cv::Point2i *ptFar = contour.ptr<const cv::Point2i>(v[2]);
+        double dx = ((double)ptFar->x / src_width) - data.centroid_x(i);
+        double dy = ((double)ptFar->y / src_height) - data.centroid_y(i);
+        defect_depth(j) = (double)v[3] / 256.;
+        defect_theta(j) = std::atan2(dy, dx);
+        dist_sum += defect_depth(j);
+      }
+      else
+      {
+        defect_depth(j) = 0;
+        defect_theta(j) = 0;
+      }
+    }
+
+    if (dist_sum > 0)
+    {
+      Eigen::ArrayXd defect_depthweight = defect_depth / dist_sum;
+      Eigen::ArrayXd defect_w_x = (defect_depthweight * defect_theta.sin());
+      Eigen::ArrayXd defect_w_y = (defect_depthweight * defect_theta.cos());
+      data.defect_rel_mean_angle(i) =
+          std::atan2(defect_w_x.sum(), defect_w_y.sum()) * 57.2957795131;
+      data.defect_rel_depthweight(i) = defect_depthweight.mean();
+      data.defect_dist_sum(i) = dist_sum;
+    }
+    else
+    {
+      data.defect_rel_mean_angle(i) = 0;
+      data.defect_rel_depthweight(i) = 0;
+      data.defect_dist_sum(i) = 0;
+    }
+  };
+
+  // One task per pool thread, a run of contours each: a task per contour takes longer to queue
+  // than to run.
+  const size_t num_tasks = std::min(m_contour_pool.size(), data.ncontours);
+  std::vector<std::future<void>> futures;
+  futures.reserve(num_tasks);
+
+  for (size_t t = 0; t < num_tasks; ++t)
+  {
+    const size_t begin = data.ncontours * t / num_tasks;
+    const size_t end = data.ncontours * (t + 1) / num_tasks;
     futures.emplace_back(m_contour_pool.enqueue(
-        [&data, i, src_width, src_height, npix, energy_idx, intensity_idx]()
+        [&measureContour, begin, end]()
         {
-          const Mat &contour = data.contours[data.contour_idx[i]];
-
-          // Focus: contrast-normalized Tenengrad, RMS gradient / mean intensity over the
-          // contour, so it does not scale with lighting or the material's brightness.
-          // Near-black regions (mean below 1 of 255) read 0 rather than dividing by ~0.
-          data.focus(i) = 0.0;
-          if (energy_idx >= 0 && intensity_idx >= 0 && i < data.pix_channel_stats.size() &&
-              std::max(energy_idx, intensity_idx) < (int)data.pix_channel_stats[i].size())
-          {
-            const double e = data.pix_channel_stats[i][energy_idx].mean;
-            const double m = data.pix_channel_stats[i][intensity_idx].mean;
-            if (m >= 1.0)
-              data.focus(i) = std::sqrt(e) / m;
-          }
-
-          data.parent(i) = data.hierarchy[data.contour_idx[i]][3];
-          data.parimeter(i) = arcLength(contour, true);
-
-          // Contour area (normalized)
-          double contour_a = cv::contourArea(contour) / npix;
-          data.contour_area(i) = contour_a;
-
-          // Hull Area (normalized)
-          double hull_a = 0;
-          if (!data.hullP_vec.empty())
-          { // pushed in sync with contour_idx in analyzeContours
-            hull_a = cv::contourArea(data.hullP_vec[i]) / npix;
-          }
-          data.hull_area(i) = hull_a;
-
-          // Solidity = contour_area / hull_area
-          if (hull_a > 0)
-            data.solidity(i) = contour_a / hull_a;
-          else
-            data.solidity(i) = 0;
-
-          // Extent = contour_area / bounding_rect_area
-          cv::RotatedRect &minRect = data.minRect_vec[i];
-          double rect_area = minRect.size.area() / npix;
-          if (rect_area > 0)
-            data.extent(i) = contour_a / rect_area;
-          else
-            data.extent(i) = 0;
-
-          // Fill Ratio (placeholder)
-          data.fill_ratio(i) = 0;
-
-          double hh = minRect.size.height / src_height;
-          double ww = minRect.size.width / src_width;
-          double major = std::max(hh, ww);
-          double minor = std::min(hh, ww);
-
-          data.rotrect_minor(i) = minor;
-          data.rotrect_major(i) = major;
-
-          double centerx = minRect.center.x;
-          double centery = minRect.center.y;
-
-          data.center_x(i) = centerx / src_width;
-          data.center_y(i) = 1. - (centery / src_height);
-
-          double _a = major / 2.;
-          double _b = minor / 2.;
-          double ecc = 0;
-          if (_a > 0)
-            ecc = sqrt(1 - pow(_b / _a, 2));
-
-          data.eccentricity(i) = ecc;
-
-          double r_angle = minRect.angle;
-          double out_angle = 0.0;
-          if (minRect.size.height > minRect.size.width)
-            out_angle = -r_angle + 90.0;
-          else
-            out_angle = -r_angle;
-
-          data.angle(i) = out_angle;
-
-          cv::Rect straightRect = cv::boundingRect(contour);
-          data.size_x(i) = (double)straightRect.width / src_width;
-          data.size_y(i) = (double)straightRect.height / src_height;
-
-          // Moments
-          double ctrdx = -1, ctrdy = -1;
-          Moments moms = moments(contour);
-
-          if (moms.m00 != 0.0)
-          {
-            ctrdx = moms.m10 / moms.m00;
-            ctrdy = moms.m01 / moms.m00;
-          }
-
-          double scaled_centroidX = ctrdx / src_width;
-          double scaled_centroidY = 1. - (ctrdy / src_height);
-
-          data.centroids[i] = cv::Point2f(scaled_centroidX, scaled_centroidY);
-          data.centroid_x(i) = scaled_centroidX;
-          data.centroid_y(i) = scaled_centroidY;
-
-          data.convex(i) = cvgl::isContourConvex(contour);
-
-          // Defect Stats
-          data.defect_count(i) = (int)data.defects_vec[i].size();
-          data.hull_count(i) = (int)data.hullI_vec[i].rows * (int)data.hullI_vec[i].cols;
-
-          double graph_centroid_x = cvgl::scale(data.centroid_x(i), 0., 1., -1., 1.);
-          double graph_centroid_y = cvgl::scale(data.centroid_y(i), 0., 1., -1., 1.);
-
-          data.centroid_dist(i) =
-              sqrt(graph_centroid_x * graph_centroid_x + graph_centroid_y * graph_centroid_y);
-          data.centroid_angle(i) = atan2(graph_centroid_y, graph_centroid_x) * 57.2957795131;
-
-          double aspect = src_width / src_height;
-          if (data.size_y(i) > 0)
-            data.elongation(i) = (data.size_x(i) * aspect) / data.size_y(i);
-          else
-            data.elongation(i) = 0;
-
-          data.verticality(i) = sin(data.angle(i) * 0.01745329252);
-
-          // Defect relative stats
-          double dist_sum = 0;
-          size_t n_defects = data.defects_vec[i].size();
-
-          Eigen::ArrayXd defect_depth(n_defects);
-          Eigen::ArrayXd defect_theta(n_defects);
-
-          for (size_t j = 0; j < n_defects; ++j)
-          {
-            Vec4i &v = data.defects_vec[i][j];
-            if (v[2] < contour.rows)
-            {
-              const cv::Point2i *ptFar = contour.ptr<const cv::Point2i>(v[2]);
-              double dx = ((double)ptFar->x / src_width) - data.centroid_x(i);
-              double dy = ((double)ptFar->y / src_height) - data.centroid_y(i);
-              defect_depth(j) = (double)v[3] / 256.;
-              defect_theta(j) = std::atan2(dy, dx);
-              dist_sum += defect_depth(j);
-            }
-            else
-            {
-              defect_depth(j) = 0;
-              defect_theta(j) = 0;
-            }
-          }
-
-          if (dist_sum > 0)
-          {
-            Eigen::ArrayXd defect_depthweight = defect_depth / dist_sum;
-            Eigen::ArrayXd defect_w_x = (defect_depthweight * defect_theta.sin());
-            Eigen::ArrayXd defect_w_y = (defect_depthweight * defect_theta.cos());
-            data.defect_rel_mean_angle(i) =
-                std::atan2(defect_w_x.sum(), defect_w_y.sum()) * 57.2957795131;
-            data.defect_rel_depthweight(i) = defect_depthweight.mean();
-            data.defect_dist_sum(i) = dist_sum;
-          }
-          else
-          {
-            data.defect_rel_mean_angle(i) = 0;
-            data.defect_rel_depthweight(i) = 0;
-            data.defect_dist_sum(i) = 0;
-          }
+          for (size_t i = begin; i < end; ++i)
+            measureContour(i);
         }));
   }
   for (auto &f : futures)

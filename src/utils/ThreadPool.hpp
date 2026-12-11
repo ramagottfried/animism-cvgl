@@ -22,6 +22,8 @@ public:
 
   ~ThreadPool();
 
+  size_t size() const { return workers.size(); }
+
   size_t queue_size()
   {
     std::unique_lock<std::mutex> lock(queue_mutex);

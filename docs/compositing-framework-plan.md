@@ -4637,7 +4637,7 @@ Against the checklist:
 
 ### C2 as built
 
-As the spec. `cvgl_tests` passes; not yet run in the app.
+As the spec. `cvgl_tests` passes; a quick test in the app looked right (2026-12-11).
 
 - **The new tests on the code before C2** (its tree plus the two tests): `test_cv_stats_layers`
   fails on Canny (the layers are `r g b edge`, `focus` 0) and on SEEDS (its `intensity` was Lab L:
