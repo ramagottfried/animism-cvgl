@@ -2,7 +2,7 @@
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
 G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10), C2 and C3 (2026-12-11); see each "as
-built". Next: W, then C4 (several analyses). Replaces stage 2 (flow smear) of
+built". Next: W, starting with the GL patch, then C4 (several analyses). Replaces stage 2 (flow smear) of
 `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
@@ -378,7 +378,8 @@ Each step is usable on its own.
   several processors". Closed there (chat, 2026-12-11): several contour sets became C4, and mask
   algebra waits for a depth camera.
 - **W.** Wiring from Lua. Next (chat, 2026-12-11): before C4, because it settles how instances are
-  named and addressed.
+  named and addressed. Starts with the GL patch, over one of each operation; several of one are
+  parked. See "W: the GL patch (in discussion)".
 - **C4** (name provisional; added 2026-12-11). Several analyses in parallel, each a camera with its
   own processors, settings, contours and tracking. See "C4 (in discussion)".
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
@@ -4938,6 +4939,86 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
   some. Running only that call on the CPU would save about 9 ms. Not done: it is not in this spec.
   **Done after it, 2026-12-11**: on the CPU by default, `/cv/denseflow/gpu` for the GPU (the user's
   choice: other hardware may differ). It saves 8 ms; timings in `CHANGELOG.md`.
+
+## W: the GL patch (in discussion, 2026-12-11)
+
+Discussed in chat. The GL half of a cue is `/gl/chain` plus a pasted settings snapshot (124 `/gl/`
+lines in each of the Tzara project's two GL cues), which is cumbersome. The patch comes first and
+alone, before GL work on that piece starts; several of one operation wait (Parked, below). Nothing
+built, no spec yet.
+
+### Agreed
+
+- A Lua library in `patch.lua`'s form that writes today's `/gl/chain` and settings. It has one of
+  each operation, as the engine does.
+- **What a patch does not mention is off or at its default**, never what the previous cue left: a
+  cue's picture must not depend on the cue before it.
+- Setting names without slashes, so that no key needs `["a/b"] =`.
+
+The sketch, agreed as a direction, with the second point's names (the GL part of `bird-in-cage.lua`):
+
+```lua
+local p = gl.patch()
+local input = p.target("_input")
+p.frame{ to = { input, "screen" } }
+p.flow{ method = 2 }
+
+local key    = p.lumakey(input, { luma = 1, tol = 0.069, fade = 0.113 })
+local moving = p.motion{ tol = 0.763, fade = 0 }
+local mask   = p.mask_combine(key, moving)
+local loop   = p.feedback(input, { fb = 1, displace_amt = 1, pregain_mask = mask })
+
+p.layer(1, loop)
+output:set(p:settings())
+```
+
+In `update` a cue still sends plain addresses (`/gl/lumakey/tol`).
+
+### Proposed (not yet agreed)
+
+- **Names:** an address's `/` becomes `_` (`pregain/mask` is `pregain_mask`, `hull/filled` is
+  `p.hull_filled`), worked out from the address list, so there is no alias table to keep. No clash
+  among the Tzara project's 131 `/gl/` addresses (checked). Two cases to settle: `filled_color` on
+  `p.hull` would reach `p.hull_filled`'s setting, and `/gl/defect/min_depth` belongs to neither
+  `defect_line` nor `defect_dot`.
+- **Defaults:** parameters hold none, but at the end of `initMainParamHandlers` no cue has been
+  applied, so `lua_core` can write the `/gl/` values to a generated file then, beside
+  `osc_types.lua` and by the same rule (only when it changed, because a rewrite reloads the cue).
+  The library reads it as `lib.sc` reads `synth_controls.lua`, so it can also refuse a misspelt
+  setting.
+- A drawable the patch does not mention gets `enable = false`, whatever its default: the hull,
+  minrect, defect and Lua drawables start enabled.
+
+### Open
+
+1. A cue with no patch still shows the previous cue's picture. Alternatives: such a cue sends an
+   empty patch, or the engine resets GL at every cue change.
+2. `/cv/` and `/video/` settings still carry over between cues. The patch covers only `/gl/`.
+3. A cue reload sends the whole patch, so values tuned in the panel and not yet copied to the cue are
+   lost. True today of a pasted snapshot too, and regenerating `synth_controls.lua` is a reload.
+
+### Parked: several of one operation
+
+Recommended in chat, not decided:
+
+- `echo=feedback` in `/gl/chain` makes a second loop with its own `/gl/echo/...`; a bare `feedback`
+  stays as it is. It appears in the panel and the saved settings, which is how cues are made. The
+  address list is fixed at startup and read by several threads without a lock, so it would need one,
+  and `/gl/chain` would have to apply before the rest of its bundle (`MapOSC` is unordered).
+  Alternatives: numbered slots (`/gl/feedback/2/decay`), fixed in number and all in the panel; one
+  message naming the instance (Open decisions 8's proposal), which reaches neither the panel nor the
+  saved settings, and of which a bundle holds only one.
+- Any input reads any tex. Today the loop's `in` takes only a target, and its masks and
+  `mask_combine`'s only a built-in mask, so a user operation or `mix` cannot feed a loop.
+- An instance taken off the chain keeps its settings until the app quits. Alternative: it starts
+  from the defaults each time.
+- No pool of targets is needed (Open decisions 8): a target is made when `/gl/chain` lists it and
+  freed when it does not, and the screen's size is fixed.
+
+### Decided against
+
+- Leaving what a patch does not mention as the previous cue set it: one cue's `fb = 1` would defeat
+  the next one's `decay = 4`. (2026-12-11)
 
 ## C4 (in discussion, 2026-12-11)
 
