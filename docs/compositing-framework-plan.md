@@ -1,8 +1,9 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
-G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10) and C2 (2026-12-11); see each "as
-built". C3 is under way (2026-12-11: its addresses, and several processors at once). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10), C2 and C3 (2026-12-11); see each "as
+built". Next: W, then C4 (several analyses). Replaces stage 2 (flow smear) of
+`docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -374,13 +375,17 @@ Each step is usable on its own.
   Starts (chat, 2026-12-11) with separate OSC addresses per processor, because `/cv/thresh` sets
   five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); built 2026-12-11, see "C3 spec,
   addresses". Then Basic's contours with DenseFlow's flow stats: built 2026-12-11, see "C3 spec,
-  several processors". Left: several contour sets, mask algebra.
-- **W.** Wiring from Lua, alongside G3 and C3.
+  several processors". Closed there (chat, 2026-12-11): several contour sets became C4, and mask
+  algebra waits for a depth camera.
+- **W.** Wiring from Lua. Next (chat, 2026-12-11): before C4, because it settles how instances are
+  named and addressed.
+- **C4** (name provisional; added 2026-12-11). Several analyses in parallel, each a camera with its
+  own processors, settings, contours and tracking. See "C4 (in discussion)".
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
   ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
   Its own doc: `docs/output-plan.md`.
 
-Later: a separate rate per stage; several cameras as stage sources (today only the `/use/camera`
+Later: a separate rate per stage; several cameras as stage sources (now C4; today only the `/use/camera`
 camera reaches `cvglCV::processFrame`: `processFrame` drops every other camera's frame; corrected
 2026-11-25, this line said they race for the submit lock); relations between contour sets.
 
@@ -4934,6 +4939,91 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
   **Done after it, 2026-12-11**: on the CPU by default, `/cv/denseflow/gpu` for the GPU (the user's
   choice: other hardware may differ). It saves 8 ms; timings in `CHANGELOG.md`.
 
+## C4 (in discussion, 2026-12-11)
+
+Discussed in chat when C3's remaining part came up (several contour sets, mask algebra). Nothing
+built, no spec yet. W comes first.
+
+### Why
+
+Not for the current piece: none of its cues needs a second set of contours. A larger research
+project is expected to have objects moving in front of screens, and depth cameras used together with
+2D cameras. So the aim is parallel analyses, each readable from a cue, and not only a second set of
+contours in one image.
+
+### Agreed: several named analyses
+
+An **analysis** is a camera with its own `/cv/process` list, settings, contours and tracking. The
+main one keeps today's addresses, and plain `analysis` in a cue still means it, so no existing cue
+changes. The spelling below is provisional: W settles how an instance is named and addressed, and
+analyses use the same scheme.
+
+```lua
+["/cv/process"]       = "basic denseflow"   -- the main analysis, as now
+["/cv/depth/process"] = "basic"             -- a second one, named "depth"
+
+local depth = analysis:from("depth")        -- the same methods as analysis
+```
+
+- `from`, not `set`: `seq:set{...}` is a setter in this library.
+- An analysis that is known but not running has no contours; an unknown name is an error.
+- Two analyses may share a camera (bodies, and gestures from motion). A processor in both lists
+  runs twice.
+- The drawn contours and the `cv_` textures stay the main analysis's.
+
+### Agreed: mask algebra waits
+
+Combining 2D masks does not reliably separate a person from a screen behind them, because the
+screen's content can be bright and moving too. A depth mask can. So mask algebra is taken up with a
+depth camera, if one is used. Without one, most of it is there already: `"basic denseflow"` gives
+bright blobs with their `moving` share, `"denseflow basic"` gives moving blobs with their
+brightness. What that misses is two things that touch, which become one blob.
+
+### Open
+
+1. **Ticks.** Proposed, not answered: one `"frame"` tick, from the main analysis. A cue reads the
+   newest result of the others, and the engine sees that no note-on or note-off is missed or
+   repeated, whatever the rates (for example by comparing ids with the open ones `CueRunner`
+   already keeps, `m_openContourIds`). It suits combining cameras; if the main camera stalls, the
+   ticks stop. Alternative: a tick per analysis, the cue checking which one it got.
+2. **Which depth camera.** Asked, not answered. One with its own color camera can usually deliver
+   the two images lined up, pixel for pixel; a separate 2D camera needs a calibration step.
+3. **Where an analysis is declared.** The parameter registry is built once at startup, so
+   `/cv/<name>/...` needs the names by then (`config.json`), unless W addresses instances
+   differently.
+
+### What the code has today (read 2026-12-11)
+
+- Every camera captures on its own thread. `LuaCoreProcess::processFrame` passes on only
+  `m_use_camera_id`'s frames, to the one `CVPipeline` (`m_cv`).
+- `CVPipeline` holds nearly all that one analysis needs: processors, contours, tracking history, locks and
+  frame buffers. One per analysis is the likely shape. In the way:
+  - About 60 addresses are written out as `"/cv/..."`, in the processors, `ContourSet` and
+    `CVPipeline`.
+  - Each `CVPipeline` makes 12 pool threads (4 for frames, 8 for contours).
+  - `LuaCoreProcess` has one of each: the results for GL, the inspector bundle, the drawn contours.
+    `CueRunner` has one cached analysis, one set of open ids, one tracking restart count.
+- Processors run on the camera's capture thread, so two cameras run in parallel as they are, but
+  two analyses of one camera run one after another. `basic denseflow` alone takes 10.4 ms of the
+  16.7 at 60 fps (1080p, M5 Max).
+- Depth does not fit anywhere yet. There is no depth camera class (`CVCamera`, `DeckLinkCamera`,
+  `VideoPlayer`), most processors convert from 8-bit BGR, and a published texture must be 8-bit
+  with one or three channels.
+
+### Decided against
+
+In chat, 2026-12-11:
+- **A comma in `/cv/process`** (`"basic denseflow, denseflow"`), each group a set of contours named
+  after its first processor; and **size and tracking settings per processor**
+  (`/cv/basic/min_size`). Both name a set after its processor, which fails once two cameras run the
+  same one with different settings.
+- **Every listed processor finding contours**: tracking is paid for even where only its layers are
+  wanted.
+- **A second address listing the processors that find contours**: the kind of second list C3
+  decided against for stats.
+- **Every analysis named in Lua, the main one included**: every cue that reads contours changes,
+  for the common case of one.
+
 ## To explore later
 
 - **GPU-to-CPU readback: recording, and GL before CV** (raised 2026-11-25, C1 item 7). Nothing reads
@@ -5064,7 +5154,8 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
 
 1. **Where the wiring lives.** Proposal above: Lua tables from cue `init`, with a `config.json`
    default.
-2. **The Lua analysis API with several contour sets.** For example, `analysis` becomes the
+2. **The Lua analysis API with several contour sets.** Proposed 2026-12-11: see "C4 (in
+   discussion)", which replaces the example here. For example, `analysis` becomes the
    bundle, with `analysis:set("motion")` for a named set. Pre-release, so one shape and no shim.
 3. ~~Field staleness~~ — decided, see Decided.
 4. ~~Stage-2 parameters~~ — decided, see Decided.
