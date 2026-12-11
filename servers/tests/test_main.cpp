@@ -4628,6 +4628,36 @@ static bool test_cv_masked_stats()
   AnalysisData h = proc.measure(ring, small_mask);
   report("7b a mask at half size: no stats", h.ncontours == 1 && h.pix_channel_stats[0].empty(),
          "stats " + std::to_string(h.pix_channel_stats.empty() ? -1 : (int)h.pix_channel_stats[0].size()));
+
+  // An island in the ring's hole: each contour is measured over its own outline, the ring's
+  // including the island's pixels, whether or not the hole is a contour too.
+  cv::Mat nested = ring.clone();
+  cv::rectangle(nested, cv::Point(90, 90), cv::Point(110, 110), cv::Scalar(255), cv::FILLED);
+  cv::Mat value = cv::Mat::zeros(N, N, CV_32F);
+  value.setTo(0.25f, ring);
+  cv::rectangle(value, cv::Point(90, 90), cv::Point(110, 110), cv::Scalar(1), cv::FILLED);
+  std::vector<StatLayer> values{{"value", value.getUMat(cv::ACCESS_READ), {}}};
+  const int island_px = 21 * 21, outline_px = 121 * 121, ring_px = outline_px - 81 * 81;
+  const double outline_mean = (island_px * 1.0 + ring_px * 0.25) / outline_px;
+  for (int parents_only = 1; parents_only >= 0; --parents_only)
+  {
+    proc.setParam("/cv/parents_only", parents_only);
+    AnalysisData n = proc.measure(nested, values);
+    std::vector<PixStats> by_size;
+    for (const auto &stats : n.pix_channel_stats)
+      by_size.push_back(stats[0]);
+    std::sort(by_size.begin(), by_size.end(),
+              [](const PixStats &x, const PixStats &y) { return x.count < y.count; });
+    const bool found = by_size.size() == (parents_only ? 2u : 3u);
+    const PixStats island = found ? by_size.front() : z, outline = found ? by_size.back() : z;
+    report(parents_only ? "8a an island in a ring" : "8b and the hole a contour too",
+           found && island.count == island_px && std::abs(island.mean - 1) < 1e-6 &&
+               outline.count == outline_px && std::abs(outline.mean - outline_mean) < 1e-6,
+           std::to_string(by_size.size()) + " contours, island mean " +
+               std::to_string(island.mean) + " (" + std::to_string(island.count) +
+               "), ring mean " + std::to_string(outline.mean) + " (" +
+               std::to_string(outline.count) + ")");
+  }
   return ok;
 }
 

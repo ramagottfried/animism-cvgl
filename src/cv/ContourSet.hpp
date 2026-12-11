@@ -24,8 +24,8 @@ public:
   // parents_only settings, with their hulls and defects. Empty data for an empty image.
   AnalysisData analyzeContours(const cv::UMat &threshold) const;
 
-  // Per-contour stats of each layer over the contour's filled area, into data.pix_channel_stats and
-  // data.layer_names. A layer skips the pixels its own mask excludes (its stats are 0 where none
+  // Per-contour stats of each layer over the contour's filled area, whatever lies inside it
+  // included, into data.pix_channel_stats and data.layer_names. A layer skips the pixels its own mask excludes (its stats are 0 where none
   // count). A layer that breaks StatLayer's rules prints an error and leaves the frame with no
   // pixel stats.
   static void measureStats(AnalysisData &data, const std::vector<StatLayer> &layers);

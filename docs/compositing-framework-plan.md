@@ -4645,11 +4645,13 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
   was seen.
 - **`test_cv_stats_layers` 2's fixture** is a dark 120x120 corner, not a half dark and half light
   frame.
-- **Found: a contour inside another has no pixel stats** (all 0, so `focus` too). `findContours`
-  lists the inner one first, and `measureStats` fills each contour into one label map in list order,
-  so the outer one's fill covers it: a probe's island of 1681 pixels counted 0 of them. A ring's hole
-  comes after the ring and keeps its own. Moved unchanged from the old code for seven processors,
-  new for SEEDS, whose spec above says only that its numbers shift a little. Open.
+- **Found and fixed: a contour inside another had no pixel stats** (all 0, so `focus` too).
+  `findContours` lists the inner one first, and `measureStats` filled each contour into one label map
+  in list order, so the outer one's fill covered it. Old for seven processors (since `8100380`,
+  2026-02-22), new for SEEDS, whose spec above says only that its numbers shift a little. Each
+  contour now has a mask of its own (chat, 2026-12-11), as before that commit, so a contour's
+  numbers do not depend on what else is found. Decided against: one label map filled largest first,
+  where a ring's numbers jump as a shape inside it comes and goes.
 
 ## To explore later
 

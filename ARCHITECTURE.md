@@ -192,7 +192,7 @@ Canny adds its edge image, DenseFlow its flow layers (masked by its motion mask,
 does not dilute them), TextureSynthesis its threshold. Everything after that is `ContourSet`
 (`src/cv/ContourSet.hpp`, `CVPipeline::m_contours`): `analyzeContours` finds the contours,
 `measureStats` measures each one filled over every layer (a layer with a mask counts only the masked
-pixels), `measureShapes` measures the shape, and `track` follows the contours from frame to frame.
+pixels; a contour inside another counts for both), `measureShapes` measures the shape, and `track` follows the contours from frame to frame.
 `focus(i)` is computed in `measureShapes` from the layers named `edge_strength` and `intensity`
 (`appendFocusLayers`), so a processor without them reads focus 0. An empty threshold returns an
 empty input and must leave the processor's other buffers untouched, so a skipped frame costs

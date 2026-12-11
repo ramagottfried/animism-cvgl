@@ -3,6 +3,7 @@
 #include "params/ParameterHelpers.hpp"
 #include "utils/HelperFunctions.hpp"
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <future>
 #include <iostream>
@@ -137,49 +138,38 @@ void ContourSet::measureStats(AnalysisData &data, const std::vector<StatLayer> &
     layer_infos_template[l].depth = layer_mats.back().depth();
   }
 
-  // 1. One-Pass Label Map (CV_32S)
+  // 1. Scan each contour's ROI through a mask of its own, filled: contours can overlap (one inside
+  // another), so a pixel may count for several.
   // ---------------------------------------------------------
-  cv::Mat labelMap = cv::Mat::zeros(imgSize, CV_32S);
-
-  // Each valid contour is drawn as index+1: O(1) lookup of which contour owns a pixel.
-  for (int i = 0; i < (int)num_contours; ++i)
-  {
-    cv::drawContours(labelMap, data.contours, data.contour_idx[i], cv::Scalar((double)(i + 1)),
-                     cv::FILLED);
-  }
-
-  // 3. Scan each contour's ROI against the label map, not the whole image (sparse contours).
-
-  // Parallelize the stats accumulation
   cv::parallel_for_(
       cv::Range(0, (int)num_contours),
       [&](const cv::Range &range)
       {
         // Each thread gets its own working copy of layer pointers
         std::vector<LayerInfo> layer_infos = layer_infos_template;
+        std::vector<cv::Mat> outline(1);
 
         for (int i = range.start; i < range.end; ++i)
         {
-          // Skip if contour was filtered or empty
-          if (data.contours[data.contour_idx[i]].empty())
+          outline[0] = data.contours[data.contour_idx[i]];
+          if (outline[0].empty())
             continue;
 
-          // Get pre-calculated ROI
-          cv::Rect roi = cv::boundingRect(data.contours[data.contour_idx[i]]);
+          cv::Rect roi = cv::boundingRect(outline[0]);
 
           // Clip ROI to image bounds
           roi &= cv::Rect(0, 0, imgSize.width, imgSize.height);
           if (roi.area() == 0)
             continue;
 
-          // Target stats for this contour
-          int target_label = (int)(i + 1);
-          int n_pixels = 0;
+          cv::Mat inside = cv::Mat::zeros(roi.size(), CV_8U);
+          cv::drawContours(inside, outline, 0, cv::Scalar(255), cv::FILLED, cv::LINE_8,
+                           cv::noArray(), INT_MAX, -roi.tl());
 
           // Iterate ROI
           for (int r = roi.y; r < roi.y + roi.height; ++r)
           {
-            const int *label_ptr = labelMap.ptr<int>(r);
+            const uchar *inside_row = inside.ptr<uchar>(r - roi.y);
 
             // Update layer pointers for this ROW (thread-local)
             for (size_t l = 0; l < layers.size(); ++l)
@@ -196,10 +186,8 @@ void ContourSet::measureStats(AnalysisData &data, const std::vector<StatLayer> &
 
             for (int c = roi.x; c < roi.x + roi.width; ++c)
             {
-              if (label_ptr[c] == target_label)
+              if (inside_row[c - roi.x])
               {
-                n_pixels++;
-
                 for (size_t l = 0; l < layers.size(); ++l)
                 {
                   const auto &info = layer_infos[l];
@@ -239,7 +227,7 @@ void ContourSet::measureStats(AnalysisData &data, const std::vector<StatLayer> &
         }
       });
 
-  // 4. Finalize stats (calculate mean/variance)
+  // 2. Finalize stats (calculate mean/variance)
   for (size_t i = 0; i < num_contours; ++i)
   {
     if (data.pix_channel_stats[i].empty())

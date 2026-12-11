@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — a contour inside another has pixel stats
+
+A contour's pixel stats (`layer_stat_mean(...)`, `focus(i)`, ...) are measured over everything inside
+its own outline. Before, each pixel counted for one contour only, so an island in a ring's hole read 0
+everywhere, `focus` included, and with `/cv/parents_only` off a ring left out its hole. Now the island
+reads its own pixels, and the ring's numbers include the hole and the island. For SEEDS, a region
+around others includes their pixels.
+
 ## 2026-12-11 — Canny's and SEEDS's pixel stats; a processor only makes images
 
 **Canny.** Its stat layers are now `b g r edge_strength intensity edge`. They were `r g b edge`,
