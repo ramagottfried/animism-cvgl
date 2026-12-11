@@ -89,7 +89,18 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
         return;
     }
 
-    m_dense_flow->calc(m_prev_frame, flow_input, m_flow);
+    // Emptied first: calc would take a flow of the right size as its starting guess.
+    m_flow.release();
+    if (m_gpu.load()) {
+        m_dense_flow->calc(m_prev_frame, flow_input, m_flow);
+    } else {
+        // calc runs on the CPU when it is given Mats.
+        cv::Mat prev, cur, flow;
+        m_prev_frame.copyTo(prev);
+        flow_input.copyTo(cur);
+        m_dense_flow->calc(prev, cur, flow);
+        flow.copyTo(m_flow);
+    }
     m_prev_frame = flow_input.clone();
 
     // Calculate Magnitude for thresholding (Motion Segmentation)

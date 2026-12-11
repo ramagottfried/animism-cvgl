@@ -5734,6 +5734,19 @@ static bool test_cv_process_list()
     const double fx3 = r.mean("flow_x", big3), mv3 = r.mean("moving", big3);
     report("4 the same frame again: flow_x and moving are 0", big3 >= 0 && fx3 == 0 && mv3 == 0,
            "flow_x " + std::to_string(fx3) + ", moving " + std::to_string(mv3));
+
+    // Switched between two frames: the flow still spans them. Without OpenCL both run on the CPU.
+    int x = 6;
+    for (const char *gpu : {"1", "0"})
+    {
+      r.set("/cv/denseflow/gpu", gpu, true);
+      x += 6;
+      const bool have4 = r.step(frameAt(x));
+      const double fx4 = r.mean("flow_x", have4 ? r.biggest() : -1);
+      report((std::string("4b /cv/denseflow/gpu ") + gpu + ": flow_x is 6/320 within 15%").c_str(),
+             std::abs(fx4 - want) < 0.15 * want,
+             "flow_x " + std::to_string(fx4) + ", expected " + std::to_string(want));
+    }
   }
 
   {

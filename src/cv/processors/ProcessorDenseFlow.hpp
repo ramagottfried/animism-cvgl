@@ -35,6 +35,10 @@ public:
                     m_preset = p;
                 },
                 0.0f, 2.0f),
+            param::Bool(
+                "/cv/denseflow/gpu",
+                "Compute the flow on the GPU (OpenCL) instead of the CPU.",
+                [this] { return m_gpu.load(); }, [this](bool on) { m_gpu = on; }),
             param::Int(
                 "/cv/denseflow/gauss/sigma", "Set Gaussian blur sigma.",
                 [this] { return m_gauss_sigma.load(); },
@@ -81,6 +85,7 @@ private:
     std::atomic<double> m_thresh{30.0}; // Flow magnitude threshold
     std::atomic<int> m_preset{0}; // 0 = Ultrafast
     int m_current_preset = -1; // Internal tracking to trigger update
+    std::atomic<bool> m_gpu{false}; // where the flow runs; off = CPU
     
     // Blur for input
     std::atomic<int> m_gauss_sigma{3};

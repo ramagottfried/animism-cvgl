@@ -6,6 +6,22 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — DenseFlow's optical flow runs on the CPU
+
+It ran on the GPU (OpenCL), which is slower on an M5 Max. `/cv/denseflow/gpu` (off by default) puts
+it back there, for hardware where that is faster. It can be switched while running.
+
+Time per 1080p frame for `basic denseflow`, M5 Max, median:
+
+| `/cv/denseflow/preset` | CPU | GPU | CPU, `/cv/resize` 0.5 | GPU, `/cv/resize` 0.5 |
+|---|---|---|---|---|
+| 0 | 10.4 ms | 18.2 ms | 4.7 ms | 14.2 ms |
+| 1 | 18.1 ms | 29.9 ms | 8.2 ms | 19.1 ms |
+| 2 | 48.5 ms | 50.1 ms | 17.2 ms | 27.0 ms |
+
+Each frame's flow also starts from nothing. Before, after a frame whose analysis was dropped, it
+started from that frame's flow.
+
 ## 2026-12-11 — several CV processors at once (breaking)
 
 `/cv/process` lists the CV processors to run. It replaces `/cv/use/preprocess`, and one name alone

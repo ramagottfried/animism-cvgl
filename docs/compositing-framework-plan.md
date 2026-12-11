@@ -4931,6 +4931,8 @@ As the spec. `cvgl_tests` passes; not yet run in the app.
   `UMat`s through OpenCL, at either size, and 4.6 ms on `Mat`s (2.3 at half size), copies to and
   from the GPU included. At 60 fps a frame has 16.7 ms, so `basic denseflow` at full size drops
   some. Running only that call on the CPU would save about 9 ms. Not done: it is not in this spec.
+  **Done after it, 2026-12-11**: on the CPU by default, `/cv/denseflow/gpu` for the GPU (the user's
+  choice: other hardware may differ). It saves 8 ms; timings in `CHANGELOG.md`.
 
 ## To explore later
 
