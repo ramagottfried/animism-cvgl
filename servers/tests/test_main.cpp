@@ -2945,6 +2945,7 @@ static bool test_cue_start()
 static bool test_gl_patch_cue()
 {
   std::cout << "\n--- Testing a GL patch as a cue ---" << std::endl;
+  using namespace cue_app;
   bool ok = true;
   auto check = [&](bool c, const std::string &what)
   {
@@ -3075,6 +3076,34 @@ static bool test_gl_patch_cue()
   check(minrect->get() == minrectStart,
         "a setting the patch does not mention is back at its start");
   check(decay->get() == decayStart, "feedback/decay, not mentioned, is back at its start");
+
+  // What Cmd+P prints, through the real Lua state: the GL as a patch, no /gl/ line in a block.
+  const std::string text = formatCueSettings(
+      reg, nullptr,
+      [&runner](const SettingValues &now, const SettingValues &start, const SettingValues *was)
+      { return runner.patchCode(now, start, was); });
+  std::cout << text;
+  check(text.find("[\"/gl/") == std::string::npos, "no /gl/ line in the block");
+  check(text.find("p.lumakey(") != std::string::npos &&
+            text.find("p.feedback(") != std::string::npos &&
+            text.find("p.motion{") != std::string::npos &&
+            text.find("p.layer(1, feedback)") != std::string::npos,
+        "the patch holds the cue's calls");
+  const std::string tail = "output:set(p:settings())\n";
+  check(text.size() >= tail.size() &&
+            text.compare(text.size() - tail.size(), tail.size(), tail) == 0,
+        "the text ends with the patch's settings call");
+
+  // A chain naming nothing patch_code can make has no patch; and a runner with no lib.gl errors.
+  SettingValues now, start;
+  now["/gl/chain"] = std::string("no_such_operation");
+  start["/gl/chain"] = std::string("");
+  const auto bad = runner.patchCode(now, start, nullptr);
+  check(bad && bad->text.empty() && bad->left.size() == 1 && bad->left[0] == "/gl/chain",
+        "an unknown chain name: no code, the address is left");
+  CueRunner bare(nullptr, {}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  check(!bare.patchCode(now, start, nullptr).has_value(),
+        "a runner with no lib.gl returns nullopt");
   return ok;
 }
 
@@ -3221,7 +3250,7 @@ static bool test_settings_dump()
   check(!contains(text, "was"), "no baseline -> no marks");
 
   // Baseline, then change two values and reveal the hidden section.
-  SettingsBaseline base = baselineOf(entries);
+  SettingValues base = valuesOf(entries);
   std::string unchanged = formatSettingsBlock(entries, &base);
   check(!contains(unchanged, "was"), "unchanged -> no marks");
 
@@ -3237,6 +3266,139 @@ static bool test_settings_dump()
   check(!contains(marked, "/brandNew\"] = 3, --"), "entry absent from baseline not marked");
 
   std::cout << (ok ? "PASSED" : "FAILED") << ": settings dump" << std::endl;
+  return ok;
+}
+
+// formatCueSettings, ParameterRegistry::startValue / isReset, formatLuaTable (no GL).
+static bool test_cue_settings()
+{
+  std::cout << "\n--- Testing cue settings (patch form) ---" << std::endl;
+  using namespace cue_app;
+  bool ok = true;
+  auto check = [&](bool c, const std::string &what)
+  {
+    std::cout << (c ? "  PASS " : "  FAIL ") << what << std::endl;
+    if (!c)
+      ok = false;
+  };
+  auto contains = [](const std::string &hay, const std::string &needle)
+  { return hay.find(needle) != std::string::npos; };
+
+  float source = 1, cvA = 5, cvB = 6, cvC = 7, cvLate = 9, glA = 1, glB = 2, glC = 3, shareA = 1,
+        shareB = 7;
+  auto fp = [](const char *addr, float &var)
+  {
+    return param::Float(
+        addr, "", [&var] { return var; }, [&var](float v) { var = v; });
+  };
+
+  ParameterRegistry reg;
+  reg.add("Video", {fp("/video/source", source)});
+  reg.add("CV Analysis", {fp("/cv/a", cvA), fp("/cv/b", cvB), fp("/cv/c", cvC)});
+  reg.add("Scene / Shaders", {fp("/gl/a", glA), fp("/gl/b", glB), fp("/gl/c", glC),
+                              fp("/gl/shared", shareA)});
+  reg.add("Other", {fp("/gl/shared", shareB)});
+  reg.addReset("Scene / Shaders", "/gl/");
+  reg.addReset("CV Analysis", "/cv/");
+  reg.rememberStartValues();
+  // Registered after the start values were taken: it has none.
+  reg.add("CV Analysis", {fp("/cv/late", cvLate)});
+
+  const ParamValue *s = reg.startValue("/cv/a");
+  check(s && std::get<float>(*s) == 5.0f, "startValue: the value at rememberStartValues");
+  s = reg.startValue("/gl/shared");
+  check(s && std::get<float>(*s) == 1.0f, "startValue: the first one registered for an address");
+  check(reg.startValue("/cv/late") == nullptr, "startValue: null for one registered later");
+  check(reg.startValue("/nothing") == nullptr, "startValue: null for an unknown address");
+  check(reg.isReset("/gl/a") && reg.isReset("/cv/late"), "isReset: under a reset prefix");
+  check(!reg.isReset("/video/source") && !reg.isReset("/anim/x"), "isReset: not under one");
+
+  SettingValues table;
+  table["/b"] = 2.5f;
+  table["/a"] = std::string("x");
+  table["/c"] = std::vector<float>{0, 1};
+  check(formatLuaTable(table) == "{ [\"/a\"] = \"x\", [\"/b\"] = 2.5, [\"/c\"] = { 0, 1 } }",
+        "formatLuaTable: sorted addresses, values as literals");
+  check(formatLuaTable({}) == "{}", "formatLuaTable: empty");
+
+  // The baseline: a cue start was applied with /cv/c at 8.
+  cvC = 8;
+  const SettingValues base = valuesOf(captureSettings(reg));
+  cvA = 5.5f;  // differs from start and baseline
+  cvC = 7;     // back at its start, but not at the baseline
+  glA = 10;    // changed, the patch sets it
+  glB = 20;    // changed, the patch leaves it
+  cvLate = 9;  // no start value: counts as differing
+
+  SettingValues gotNow, gotStart;
+  bool gotWasNull = false;
+  size_t gotWasSize = 0;
+  auto writer = [&](const SettingValues &now, const SettingValues &start,
+                    const SettingValues *was) -> std::optional<PatchCode>
+  {
+    gotNow = now;
+    gotStart = start;
+    gotWasNull = was == nullptr;
+    gotWasSize = was ? was->size() : 0;
+    return PatchCode{"p.code()\n", {"/gl/b"}};
+  };
+
+  const std::string text = formatCueSettings(reg, &base, writer);
+  std::cout << text;
+  check(!gotWasNull && gotWasSize == 4, "the writer gets the baseline's /gl/ entries");
+  check(gotNow.size() == 4 && gotNow.count("/gl/a") && gotNow.count("/gl/shared") &&
+            !gotNow.count("/cv/a"),
+        "the writer's now is the /gl/ entries");
+  check(gotStart.size() == 4 && std::get<float>(gotStart["/gl/a"]) == 1.0f,
+        "the writer's start is their start values");
+  check(contains(text, "output:set({\n"), "the block opens with output:set");
+  check(contains(text, "[\"/video/source\"] = 1,"), "an unreset entry is kept, unchanged");
+  check(!contains(text, "[\"/cv/b\"]"), "a /cv/ entry at its start is out");
+  check(contains(text, "[\"/cv/a\"] = 5.5, -- was 5"), "a changed /cv/ entry is in, marked");
+  check(contains(text, "[\"/cv/c\"] = 7, -- was 8"),
+        "an entry back at its start but off the baseline is in, marked");
+  check(contains(text, "[\"/cv/late\"] = 9,"), "an entry with no start value is in");
+  check(!contains(text, "[\"/gl/a\"]"), "a /gl/ entry the patch sets is out of the block");
+  check(contains(text, "[\"/gl/b\"] = 20, -- was 2"), "a /gl/ entry in `left` is in, marked");
+  check(!contains(text, "[\"/gl/c\"]"), "an unchanged /gl/ entry is out");
+  check(contains(text, "})\n\np.code()\n") && text.size() >= 9 &&
+            text.compare(text.size() - 9, 9, "p.code()\n") == 0,
+        "block, a blank line, then the patch");
+
+  bool wasNullNoBase = false;
+  const std::string noBase = formatCueSettings(
+      reg, nullptr,
+      [&](const SettingValues &, const SettingValues &, const SettingValues *was)
+      {
+        wasNullNoBase = was == nullptr;
+        return std::optional<PatchCode>(PatchCode{"p.code()\n", {}});
+      });
+  check(wasNullNoBase, "no baseline: the writer gets was == nullptr");
+  check(!contains(noBase, "was"), "no baseline: no marks");
+  check(contains(noBase, "[\"/cv/c\"]") == false, "no baseline: /cv/c at its start is out");
+  check(!contains(noBase, "[\"/gl/"), "no baseline: everything /gl/ is in the patch");
+
+  const std::string noPatch = formatCueSettings(
+      reg, &base, [](const SettingValues &, const SettingValues &, const SettingValues *)
+      { return std::optional<PatchCode>(); });
+  check(contains(noPatch, "[\"/gl/a\"] = 10, -- was 1") &&
+            contains(noPatch, "[\"/gl/b\"] = 20, -- was 2") && !contains(noPatch, "p.code") &&
+            !contains(noPatch, "\n\n"),
+        "a writer returning nullopt: qualifying /gl/ entries in the block, no patch");
+
+  // Nothing unreset and nothing changed in /cv/: only the patch.
+  float x = 1;
+  ParameterRegistry only;
+  only.add("Scene / Shaders", {fp("/gl/x", x)});
+  only.addReset("Scene / Shaders", "/gl/");
+  only.rememberStartValues();
+  x = 2;
+  const std::string patchOnly = formatCueSettings(
+      only, nullptr, [](const SettingValues &, const SettingValues &, const SettingValues *)
+      { return std::optional<PatchCode>(PatchCode{"p.code()\n", {}}); });
+  check(patchOnly == "p.code()\n", "an empty block: only the patch");
+
+  std::cout << (ok ? "PASSED" : "FAILED") << ": cue settings" << std::endl;
   return ok;
 }
 
@@ -9976,6 +10138,7 @@ int main()
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
   all_tests_passed &= test_osc_autocomplete();           // osc_types.lua formatting
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
+  all_tests_passed &= test_cue_settings();               // Cmd+P's block + patch, registry start/reset
   all_tests_passed &= test_parameter_registry();         // reset, settings, actions
   all_tests_passed &= test_gl_scene_defaults(); // only the frame on, parameter round trip (hidden window)
   all_tests_passed &= test_cue_start();         // the cue start: reset and clear join its tick

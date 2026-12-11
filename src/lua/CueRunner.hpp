@@ -6,6 +6,7 @@
 #include "io/MidiManager.hpp"
 #include "io/MidiParser.hpp"
 #include "cv/AnalysisData.hpp"
+#include "lua/SettingsDump.hpp"
 #include <atomic>
 #include <chrono>
 #include <efsw/efsw.hpp>
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -65,6 +67,12 @@ public:
   // globals `output` and `state` are set for the duration of the call, and whatever the call
   // wrote to `output` is sent afterwards. Returns false on a compile or runtime error.
   bool evalLua(const std::string &code);
+
+  // The lib.gl patch for the /gl/ settings `now` (lib.gl's patch_code, run under the Lua lock).
+  // Any error is one line on stderr and nullopt.
+  std::optional<cue_app::PatchCode> patchCode(const cue_app::SettingValues &now,
+                                              const cue_app::SettingValues &start,
+                                              const cue_app::SettingValues *was);
 
   int currentCue() const
   {

@@ -6,6 +6,35 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — Cmd+P prints what the cue has to send, its GL as a patch
+
+Since a cue now starts from the app's start values, most of the 150 lines Cmd+P printed did nothing
+when pasted. **Cmd+P** and **Print settings** now print only what a cue has to send, and write its
+GL as a `lib.gl` patch:
+
+```lua
+output:set({
+    -- Main
+    ["/video/source"] = 0,
+    -- CV Analysis
+    ["/cv/denseflow/thresh"] = 5.2, -- was 4.728
+})
+
+local p = require("lib.gl").patch()
+local _input = p.target("_input")
+local lumakey = p.lumakey(_input, { fade = 0.113, luma = 1, tol = 0.08 }) -- tol was 0.069
+p.layer(1, lumakey)
+output:set(p:settings())
+```
+
+- The block holds every `/video/` and `/anim/` setting (they stay from one cue to the next), and the
+  `/cv/` ones that are not at their start value or were changed since the cue started. A `/gl/`
+  setting a patch cannot say is there too.
+- It is a new patch, not an edit of the cue's own: names, comments and logic written by hand are not
+  in it. When only a number moved, copy it from the `-- was` marks.
+- It goes to the console and the clipboard. The run's log still has every setting. Both now say
+  `output:set` (it was `outputBundle:set`).
+
 ## 2026-12-11 — the GL patch, and every cue starts from the same picture (breaking)
 
 **A cue's picture no longer depends on the cue before it.** When a cue starts (its file has loaded

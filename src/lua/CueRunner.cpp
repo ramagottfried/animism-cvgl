@@ -232,6 +232,54 @@ void CueRunner::reloadCue()
   loadCue(m_currentCueNumber.load());
 }
 
+std::optional<cue_app::PatchCode> CueRunner::patchCode(const cue_app::SettingValues &now,
+                                                       const cue_app::SettingValues &start,
+                                                       const cue_app::SettingValues *was)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  lua_State *L = m_luaWrapper->ptr();
+  const int top = lua_gettop(L);
+
+  const std::string chunk =
+      "return require(\"lib.gl\").patch_code(" + cue_app::formatLuaTable(now) + ", " +
+      cue_app::formatLuaTable(start) + ", " +
+      (was ? cue_app::formatLuaTable(*was) : std::string("nil")) + ")";
+
+  std::string error;
+  std::optional<cue_app::PatchCode> result;
+  if (luaL_loadbuffer(L, chunk.data(), chunk.size(), "=patch") != 0 ||
+      lua_pcall(L, 0, 2, 0) != 0)
+  {
+    const char *msg = lua_tostring(L, -1);
+    error = msg ? msg : "unknown error";
+  }
+  else if (lua_type(L, top + 1) != LUA_TSTRING || !lua_istable(L, top + 2))
+    error = "patch_code returned something other than a string and a table";
+  else
+  {
+    cue_app::PatchCode code;
+    size_t len = 0;
+    const char *text = lua_tolstring(L, top + 1, &len);
+    code.text.assign(text, len);
+    const int n = (int)lua_objlen(L, top + 2);
+    for (int i = 1; i <= n; ++i)
+    {
+      lua_rawgeti(L, top + 2, i);
+      size_t alen = 0;
+      const char *a = lua_tolstring(L, -1, &alen);
+      if (a)
+        code.left.emplace_back(a, alen);
+      lua_pop(L, 1);
+    }
+    result = std::move(code);
+  }
+  lua_settop(L, top);
+
+  if (!result)
+    std::cerr << "[settings] no GL patch: " << error << std::endl;
+  return result;
+}
+
 bool CueRunner::evalLua(const std::string &code)
 {
   bool ok = false;

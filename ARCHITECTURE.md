@@ -669,8 +669,12 @@ available as show triggers: `Cmd+C` (capture frame), `Cmd+I` (inspector), `Cmd+A
 callback on macOS, so it cannot be a shortcut). A bare `c`, `a`, `f`, `w` or `esc` reaches the cue. (Ctrl-C in the
 terminal quits by the same path — see §2a — but is a signal, not a key event, so no cue sees it.)
 
-`Cmd+P` and the panel's "Print settings" button print every visible panel parameter as an
-`outputBundle:set({...})` block, copy it to the clipboard and rewrite the run's log,
+`Cmd+P` and the panel's "Print settings" button print what the current cue has to send to look as it
+does now, and copy it to the clipboard: an `output:set({...})` block, then the `/gl/` settings as a
+`lib.gl` patch (written by `gl.patch_code`, which `CueRunner::patchCode` calls under the Lua lock).
+The block holds every visible panel parameter that no cue start resets (`/video/`, `/anim/`), and of
+those it does reset (`/gl/`, `/cv/`) the ones that differ from their start value or the baseline and
+that the patch does not send. They also rewrite the run's log, which lists every visible parameter:
 `<project>/logs/cvgl-settings-<start time>.txt` (also autosaved every 2 s when it changed, and
 written first thing in `stop()`). A trailing `-- was X` marks a value that differs from the
 baseline, taken on the main thread once a cue's start has been applied (`sendOSCBundle` sees its

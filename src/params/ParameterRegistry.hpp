@@ -47,6 +47,13 @@ public:
   // after everything is registered.
   void rememberStartValues();
 
+  // The value the address had when rememberStartValues ran (the first parameter registered for
+  // it); null if it had none.
+  const ParamValue *startValue(const std::string &address) const;
+
+  // True if an addReset prefix covers the address: a cue's start returns it to its start value.
+  bool isReset(const std::string &address) const;
+
   // Applies a bundle: first the resets it carries, then its settings, then its actions (the
   // triggers), so an action sees the settings sent with it.
   void apply(const MapOSC &bundle);

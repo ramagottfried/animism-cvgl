@@ -46,6 +46,8 @@ Calls on p (a dot, not a colon, except for the last two):
   p:print()           the same as text, one setting per line, /gl/chain first
                       (also tostring(p)). Returns p.
 
+Cmd+P in the app (and its "Print settings") prints the current picture as a patch.
+
 An image is what a call returned, or the name of a source as a string:
 "camera", "camera_<n>" or "cv_<name>". An operation's or drawable's own image
 inputs (in, a, b, tex, a user operation's inputs) are passed as arguments, not
@@ -663,6 +665,205 @@ function M.patch()
         chain = {}, made = {}, written = {}, targets = 0,
     }
     return p
+end
+
+-- A patch's code from the settings ---------------------------------------
+
+-- Words that cannot be a local's name in the code: Lua's own, and the code's two.
+local RESERVED = {}
+for word in ([[and break do else elseif end false for function goto if in local nil not or
+    repeat return then true until while p output]]):gmatch("%a+") do
+    RESERVED[word] = true
+end
+
+local function is_name(s)
+    return s:match("^[%a_][%w_]*$") ~= nil and not RESERVED[s]
+end
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    if #a ~= #b then return false end
+    for i = 1, #a do
+        if a[i] ~= b[i] then return false end
+    end
+    return true
+end
+
+local function value_code(v)
+    if is_image(v) then return v.name end
+    if type(v) ~= "table" then return format_value(v) end
+    local parts = {}
+    for i, item in ipairs(v) do parts[i] = value_code(item) end
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+local function settings_code(settings)
+    local parts = {}
+    for i, key in ipairs(sorted_keys(settings)) do
+        parts[i] = (is_name(key) and "%s = %s" or '["%s"] = %s'):format(key, value_code(settings[key]))
+    end
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+--- The code of a patch that gives the settings `now`: what Cmd+P prints. `now`,
+--- `start` and `was` are tables of address -> value: every /gl/ setting as it is,
+--- at app start, and what its changes are marked against (nil: no marks). Also
+--- returns the addresses that differ from `start` or `was` and that the patch
+--- does not set. The code is "" if there is nothing to write or it cannot be
+--- written as a patch.
+---@return string code, string[] left
+function M.patch_code(now, start, was)
+    local changed, marked = {}, {}
+    for addr, v in pairs(now) do
+        if was and was[addr] ~= nil and not same(v, was[addr]) then marked[addr] = true end
+        if marked[addr] or not same(v, start[addr]) then changed[addr] = v end
+    end
+
+    local p = M.patch()
+    local names = states[p].names
+    if not names then return "", sorted_keys(changed) end
+
+    -- Each call is made on p and written down. What a patch refuses is left to its calls.
+    local images = {} -- name -> the image of p
+    local lines = {}  -- { code = , settings = the owner's: name -> address }
+    local make
+
+    local function image(name)
+        if name == "motion" and not images.motion then make(names.owners.motion) end
+        return images[name] or (is_source(name) and name) or nil
+    end
+
+    -- A drawable's `to`; nil if it is nowhere, or somewhere the patch has no image for.
+    local function places(text)
+        local list = {}
+        for word in text:gmatch("%S+") do
+            local place = word == "screen" and word or images[word]
+            if not place then return nil end
+            list[#list + 1] = place
+        end
+        if #list > 1 then return list end
+        return list[1]
+    end
+
+    local function changed_settings(owner)
+        local out = {}
+        for key, addr in pairs(owner.settings) do
+            local v = changed[addr]
+            if v ~= nil and not owner.input_set[key] then
+                if setting_rule(owner, key) then
+                    out[key] = image(v)
+                elseif owner.kind == "drawable" and key == "to" then
+                    out[key] = places(v)
+                else
+                    out[key] = v
+                end
+            end
+        end
+        if owner.kind == "drawable" then
+            -- the call itself switches it on
+            out.enable = nil
+            if now[owner.settings.enable] == false then out.enable = false end
+        end
+        return out
+    end
+
+    function make(owner)
+        local name, args, code = owner.name, {}, {}
+        local layer = owner.kind == "drawable" and name:match("^layer_(%d+)$")
+        if layer then
+            name, args[1], code[1] = "layer", tonumber(layer), layer
+        end
+        for _, input in ipairs(owner.inputs) do
+            local img = image(now["/gl/" .. owner.prefix .. "/" .. input])
+            if img then
+                args[#args + 1], code[#code + 1] = img, value_code(img)
+            end
+        end
+        local settings = changed_settings(owner)
+        local text = "p." .. name
+        if next(settings) == nil then
+            text = text .. "(" .. table.concat(code, ", ") .. ")"
+        else
+            args[#args + 1] = settings
+            local set = settings_code(settings)
+            text = text .. (#code == 0 and set or ("(" .. table.concat(code, ", ") .. ", " .. set .. ")"))
+        end
+        local ok, img = pcall(function() return p[name](unpack(args)) end)
+        if not ok then return false end
+        if is_image(img) then
+            images[img.name] = img
+            text = ("local %s = %s"):format(img.name, text)
+        end
+        lines[#lines + 1] = { code = text, settings = owner.settings }
+        return true
+    end
+
+    local ok = true
+    for word in (now["/gl/chain"] or ""):gmatch("%S+") do
+        local owner = names.owners[word]
+        if word:sub(1, 1) == "_" then
+            local made, img = pcall(function() return p.target(word) end)
+            ok = ok and made
+            images[word] = made and img or nil
+            lines[#lines + 1] = { code = ('local %s = p.target("%s")'):format(word, word), settings = {} }
+        elseif not (owner and owner.kind == "operation" and is_name(word) and make(owner)) then
+            ok = false
+        end
+    end
+
+    -- then motion if nothing read it, the settings-only owners, the drawables as they are drawn
+    local rank = { operation = 1, settings = 2, drawable = 3 }
+    local others = {}
+    for name, owner in pairs(names.owners) do
+        local any = false
+        for _, addr in pairs(owner.settings) do any = any or changed[addr] ~= nil end
+        if any and (owner.kind ~= "operation" or (name == "motion" and not images.motion)) then
+            others[#others + 1] = owner
+        end
+    end
+    local function order(owner)
+        return owner.kind == "drawable" and now[owner.settings.order] or 0
+    end
+    table.sort(others, function(a, b)
+        if a.kind ~= b.kind then return rank[a.kind] < rank[b.kind] end
+        if order(a) ~= order(b) then return order(a) < order(b) end
+        return a.name < b.name
+    end)
+    for _, owner in ipairs(others) do make(owner) end
+
+    -- The patch must send what `now` holds, and nothing else.
+    local sent = settings_of(p)
+    for addr, v in pairs(sent) do
+        if addr ~= "/gl/reset" and not same(v, now[addr]) then ok = false end
+    end
+    if not ok or #lines == 0 then return "", sorted_keys(changed) end
+
+    local left = {}
+    for _, addr in ipairs(sorted_keys(changed)) do
+        if sent[addr] == nil then left[#left + 1] = addr end
+    end
+
+    local function marks(settings)
+        local list = {}
+        for _, key in ipairs(sorted_keys(settings)) do
+            local addr = settings[key]
+            if marked[addr] and sent[addr] ~= nil then
+                list[#list + 1] = ("%s was %s"):format(key, format_value(was[addr]))
+            end
+        end
+        return #list > 0 and " -- " .. table.concat(list, ", ") or ""
+    end
+
+    local out = { 'local p = require("lib.gl").patch()' }
+    if marked["/gl/chain"] then -- no call holds the chain, so its mark has lines of its own
+        local function listed(chain) return chain ~= "" and chain or "(empty)" end
+        out[2] = "-- the chain changed since the cue started:"
+        out[3] = "--   was: " .. listed(was["/gl/chain"])
+        out[4] = "--   now: " .. listed(now["/gl/chain"])
+    end
+    for _, line in ipairs(lines) do out[#out + 1] = line.code .. marks(line.settings) end
+    out[#out + 1] = "output:set(p:settings())"
+    return table.concat(out, "\n") .. "\n", left
 end
 
 return M

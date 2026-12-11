@@ -126,7 +126,7 @@ private:
   // A cue's start has been applied (sendOSCBundle sets it, updateSettingsBaseline clears it).
   std::atomic<bool> m_cueStartApplied{false};
   bool m_hasBaseline = false;
-  cue_app::SettingsBaseline m_baseline;
+  cue_app::SettingValues m_baseline;
   std::string m_baselineLabel; // "cue 3 (name), taken 12:34:56"
   std::string m_settingsLogPath;
   std::string m_lastLogText;
@@ -135,7 +135,9 @@ private:
 
   void updateSettingsBaseline();
   void autosaveSettingsLog();
-  // Header comment + block: what the console and the log file carry.
+  // The "-- changes marked against: ..." or "-- no baseline yet" line.
+  std::string baselineLine() const;
+  // The log file: the baseline line, then every visible setting.
   std::string settingsReport();
   bool writeSettingsLog(const std::string &text, std::string *error = nullptr);
   void printSettings();

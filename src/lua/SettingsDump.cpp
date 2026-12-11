@@ -102,12 +102,12 @@ std::vector<SettingEntry> captureSettings(const ParameterRegistry &registry)
   return entries;
 }
 
-SettingsBaseline baselineOf(const std::vector<SettingEntry> &entries)
+SettingValues valuesOf(const std::vector<SettingEntry> &entries)
 {
-  SettingsBaseline baseline;
+  SettingValues values;
   for (const auto &e : entries)
-    baseline[e.address] = e.value;
-  return baseline;
+    values[e.address] = e.value;
+  return values;
 }
 
 std::string formatSettingValue(const ParamValue &value)
@@ -147,9 +147,9 @@ std::string formatSettingValue(const ParamValue &value)
 }
 
 std::string formatSettingsBlock(const std::vector<SettingEntry> &entries,
-                                const SettingsBaseline *baseline)
+                                const SettingValues *baseline)
 {
-  std::string out = "outputBundle:set({\n";
+  std::string out = "output:set({\n";
   const std::string *lastSection = nullptr;
 
   for (const auto &e : entries)
@@ -169,6 +169,88 @@ std::string formatSettingsBlock(const std::vector<SettingEntry> &entries,
     out += "\n";
   }
   out += "})\n";
+  return out;
+}
+
+std::string formatLuaTable(const SettingValues &values)
+{
+  std::vector<const std::string *> addresses;
+  for (const auto &kv : values)
+    addresses.push_back(&kv.first);
+  std::sort(addresses.begin(), addresses.end(),
+            [](const std::string *a, const std::string *b) { return *a < *b; });
+
+  if (addresses.empty())
+    return "{}";
+  std::string out = "{ ";
+  for (size_t i = 0; i < addresses.size(); ++i)
+  {
+    if (i)
+      out += ", ";
+    const std::string &address = *addresses[i];
+    out += "[" + formatString(address) + "] = " + formatSettingValue(values.at(address));
+  }
+  out += " }";
+  return out;
+}
+
+std::string formatCueSettings(const ParameterRegistry &registry, const SettingValues *baseline,
+                              const PatchWriter &writePatch)
+{
+  const std::vector<SettingEntry> entries = captureSettings(registry);
+
+  auto isGl = [](const std::string &address) { return address.compare(0, 4, "/gl/") == 0; };
+
+  SettingValues now, start, was;
+  for (const auto &e : entries)
+  {
+    if (!isGl(e.address))
+      continue;
+    now[e.address] = e.value;
+    if (const ParamValue *s = registry.startValue(e.address))
+      start[e.address] = *s;
+  }
+  if (baseline)
+    for (const auto &[address, value] : *baseline)
+      if (isGl(address))
+        was[address] = value;
+
+  const std::optional<PatchCode> patch = writePatch(now, start, baseline ? &was : nullptr);
+
+  std::unordered_set<std::string> left;
+  if (patch)
+    left.insert(patch->left.begin(), patch->left.end());
+
+  std::vector<SettingEntry> kept;
+  for (const auto &e : entries)
+  {
+    bool keep = !registry.isReset(e.address);
+    if (!keep)
+    {
+      // The same test as `changed` in lib.gl's patch_code.
+      const ParamValue *s = registry.startValue(e.address);
+      bool qualifies = !s || !(*s == e.value);
+      if (!qualifies && baseline)
+      {
+        auto it = baseline->find(e.address);
+        qualifies = it != baseline->end() && !(it->second == e.value);
+      }
+      const bool expressed = patch && isGl(e.address) && !left.count(e.address);
+      keep = qualifies && !expressed;
+    }
+    if (keep)
+      kept.push_back(e);
+  }
+
+  std::string out;
+  if (!kept.empty())
+    out = formatSettingsBlock(kept, baseline);
+  if (patch && !patch->text.empty())
+  {
+    if (!out.empty())
+      out += "\n";
+    out += patch->text;
+  }
   return out;
 }
 

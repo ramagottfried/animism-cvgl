@@ -1050,7 +1050,7 @@ void LuaCoreProcess::updateSettingsBaseline()
   if (!m_cueStartApplied.exchange(false, std::memory_order_acquire))
     return;
 
-  m_baseline = cue_app::baselineOf(cue_app::captureSettings(m_params));
+  m_baseline = cue_app::valuesOf(cue_app::captureSettings(m_params));
   m_hasBaseline = true;
 
   const int cue = m_show_runner->currentCue();
@@ -1060,11 +1060,16 @@ void LuaCoreProcess::updateSettingsBaseline()
                     ", taken " + localClock();
 }
 
+std::string LuaCoreProcess::baselineLine() const
+{
+  return m_hasBaseline ? "-- changes marked against: " + m_baselineLabel + "\n"
+                       : std::string("-- no baseline yet\n");
+}
+
 std::string LuaCoreProcess::settingsReport()
 {
   std::string out = "-- vim: ft=lua\n";
-  out += m_hasBaseline ? "-- changes marked against: " + m_baselineLabel + "\n"
-                       : std::string("-- no baseline yet\n");
+  out += baselineLine();
   out += cue_app::formatSettingsBlock(cue_app::captureSettings(m_params),
                                       m_hasBaseline ? &m_baseline : nullptr);
   return out;
@@ -1125,15 +1130,18 @@ void LuaCoreProcess::printSettings()
   if (!m_paramsReady)
     return;
 
-  const std::string report = settingsReport();
-  std::cout << report << std::flush;
+  // What a cue has to send: the console shows it under the baseline line, the clipboard alone.
+  const std::string text = cue_app::formatCueSettings(
+      m_params, m_hasBaseline ? &m_baseline : nullptr,
+      [this](const cue_app::SettingValues &now, const cue_app::SettingValues &start,
+             const cue_app::SettingValues *was)
+      { return m_show_runner->patchCode(now, start, was); });
+  std::cout << baselineLine() << text << std::flush;
+  glfwSetClipboardString(context.getWindow(), text.c_str());
 
-  // The clipboard carries the block alone, ready to paste into an init.
-  const auto blockStart = report.find("outputBundle:set(");
-  glfwSetClipboardString(context.getWindow(), report.c_str() + blockStart);
-
+  // The log keeps the full list.
   std::string error;
-  if (writeSettingsLog(report, &error))
+  if (writeSettingsLog(settingsReport(), &error))
     std::cout << "[settings] copied to clipboard, logged to " << m_settingsLogPath << std::endl;
   else
     std::cerr << "\033[1;31m[settings] log write failed: " << error << "\033[0m" << std::endl;

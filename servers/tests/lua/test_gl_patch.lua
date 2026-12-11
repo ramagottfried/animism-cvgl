@@ -367,6 +367,164 @@ do
     check("and back", again:settings()["/gl/frame/enable"], true)
 end
 
+-- 7. patch_code ---------------------------------------------------------------
+
+do
+    -- every /gl/ address at a default of its kind (what the app starts with, for this test)
+    local function defaults()
+        local t = { ["/gl/chain"] = "" }
+        for _, addr in ipairs(addresses) do
+            local kind = addr:match("([^/]+)$")
+            local text = kind == "to" or kind == "tex" or kind == "in" or kind == "a" or kind == "b"
+                or kind == "mask" or kind == "inputImage" or kind == "op"
+            local flag = kind == "enable" or kind == "invert" or addr:match("/invert$") ~= nil
+            t[addr] = text and "" or (flag and false or 0)
+        end
+        return t
+    end
+    local start = defaults()
+    start["/gl/motion/fade"] = 0.5 -- so that a motion fade of 0 is a change
+    local function with(changes, base)
+        local t = {}
+        for k, v in pairs(base or start) do t[k] = v end
+        for k, v in pairs(changes) do t[k] = v end
+        return t
+    end
+
+    -- Runs the code as a cue's init would; returns what it sends.
+    local function run(code)
+        local got
+        local env = { require = require, output = { set = function(_, t) got = t end } }
+        local f, err = load(code, "c", "t", env)
+        if not f then error(err) end
+        f()
+        return got
+    end
+
+    -- the settings that `sent` holds must be `now`'s, and every change from start is sent or left
+    local function agrees(name, now, code, left)
+        local sent = run(code)
+        local bad, in_left = {}, {}
+        for _, a in ipairs(left) do in_left[a] = true end
+        for addr, v in pairs(sent) do
+            local a, b = v, now[addr]
+            if type(a) == "table" then a, b = table.concat(a, ","), type(b) == "table" and table.concat(b, ",") or b end
+            if addr ~= "/gl/reset" and tostring(a) ~= tostring(b) then bad[#bad + 1] = addr end
+        end
+        for addr, v in pairs(now) do
+            if tostring(v) ~= tostring(start[addr]) and sent[addr] == nil and not in_left[addr] then
+                bad[#bad + 1] = addr .. "(lost)"
+            end
+        end
+        table.sort(bad)
+        check(name .. ": the code sends what now holds", table.concat(bad, " "), "")
+    end
+
+    local picture = {
+        ["/gl/chain"] = "_input lumakey mask_combine feedback",
+        ["/gl/lumakey/in"] = "_input", ["/gl/lumakey/fade"] = 0.113, ["/gl/lumakey/luma"] = 1,
+        ["/gl/lumakey/tol"] = 0.08,
+        ["/gl/motion/fade"] = 0, ["/gl/motion/tol"] = 0.763,
+        ["/gl/mask_combine/a"] = "lumakey", ["/gl/mask_combine/b"] = "motion",
+        ["/gl/feedback/in"] = "_input", ["/gl/feedback/displace/amt"] = 1, ["/gl/feedback/fb"] = 1,
+        ["/gl/feedback/pregain/mask"] = "mask_combine",
+        ["/gl/flow/method"] = 2,
+        ["/gl/frame/enable"] = true, ["/gl/frame/to"] = "_input screen",
+        ["/gl/layer/1/enable"] = true, ["/gl/layer/1/tex"] = "feedback",
+    }
+    local now = with(picture)
+    local was = with({ ["/gl/lumakey/tol"] = 0.069 }, now)
+    local code, left = gl.patch_code(now, start, was)
+    check("picture: nothing left", table.concat(left, " "), "")
+    agrees("picture", now, code, left)
+    check("picture: exact text", code, [[
+local p = require("lib.gl").patch()
+local _input = p.target("_input")
+local lumakey = p.lumakey(_input, { fade = 0.113, luma = 1, tol = 0.08 }) -- tol was 0.069
+local motion = p.motion{ fade = 0, tol = 0.763 }
+local mask_combine = p.mask_combine(lumakey, motion)
+local feedback = p.feedback(_input, { displace_amt = 1, fb = 1, pregain_mask = mask_combine })
+p.flow{ method = 2 }
+p.frame{ to = { _input, "screen" } }
+p.layer(1, feedback)
+output:set(p:settings())
+]])
+    check("picture: motion is written before mask_combine",
+        tostring(code:find("local motion", 1, true) < code:find("local mask_combine", 1, true)), "true")
+
+    local nocode = gl.patch_code(now, start, nil)
+    check("no was: no marks", tostring(nocode:find("was", 1, true)), "nil")
+
+    -- equal to start, different from was: written and marked
+    local now2 = with({ ["/gl/lumakey/in"] = "_input", ["/gl/chain"] = "_input lumakey",
+                        ["/gl/lumakey/tol"] = 0 })
+    local was2 = with({ ["/gl/lumakey/tol"] = 0.5 }, now2)
+    local code2, left2 = gl.patch_code(now2, start, was2)
+    check("back at start but off was: tol written", tostring(code2:find("tol = 0", 1, true) ~= nil), "true")
+    check("back at start but off was: marked", tostring(code2:find("-- tol was 0.5", 1, true) ~= nil), "true")
+    check("back at start but off was: nothing left", table.concat(left2, " "), "")
+
+    -- the chain changed: both chains, under the patch's first line
+    local function head(chain, was_chain)
+        local n = with({ ["/gl/lumakey/in"] = "_input", ["/gl/chain"] = chain, ["/gl/flow/method"] = 2 })
+        local c = gl.patch_code(n, start, with({ ["/gl/chain"] = was_chain }, n))
+        local comments = {}
+        for line in c:match("^local p = [^\n]*\n(.*)$"):gmatch("([^\n]*)\n") do
+            if line:sub(1, 2) ~= "--" then break end
+            comments[#comments + 1] = line .. "\n"
+        end
+        return table.concat(comments)
+    end
+    check("the chain changed: was and now", head("_input lumakey", "_input feedback"),
+        "-- the chain changed since the cue started:\n--   was: _input feedback\n--   now: _input lumakey\n")
+    check("the chain changed: from empty", head("_input lumakey", ""),
+        "-- the chain changed since the cue started:\n--   was: (empty)\n--   now: _input lumakey\n")
+    check("the chain changed: to empty", head("", "_input lumakey"),
+        "-- the chain changed since the cue started:\n--   was: _input lumakey\n--   now: (empty)\n")
+    check("the chain is the same: no lines", head("_input lumakey", "_input lumakey"), "")
+
+    -- nothing changed
+    local c0, l0 = gl.patch_code(start, start, start)
+    check("nothing changed: no code", c0, "")
+    check("nothing changed: nothing left", #l0, 0)
+
+    -- a changed setting of an operation not in the chain
+    local now3 = with({ ["/gl/chain"] = "_input lumakey", ["/gl/lumakey/in"] = "_input",
+                        ["/gl/rgb_split/amount"] = 0.4 })
+    local code3, left3 = gl.patch_code(now3, start, nil)
+    check("operation not in the chain: left", table.concat(left3, " "), "/gl/rgb_split/amount")
+    check("operation not in the chain: not in the code", tostring(code3:find("rgb_split", 1, true)), "nil")
+    agrees("operation not in the chain", now3, code3, left3)
+
+    -- a mask that is not an image of this patch
+    local now4 = with({ ["/gl/chain"] = "_input feedback", ["/gl/feedback/in"] = "_input",
+                        ["/gl/feedback/fb"] = 1, ["/gl/feedback/pregain/mask"] = "nothing_here" })
+    local code4, left4 = gl.patch_code(now4, start, nil)
+    check("a mask that is no image: left", table.concat(left4, " "), "/gl/feedback/pregain/mask")
+    check("a mask that is no image: not in the call", tostring(code4:find("pregain_mask", 1, true)), "nil")
+    agrees("a mask that is no image", now4, code4, left4)
+
+    -- a frame `to` naming an unknown target
+    local now5 = with({ ["/gl/frame/enable"] = true, ["/gl/frame/to"] = "_nowhere" })
+    local code5, left5 = gl.patch_code(now5, start, nil)
+    check("an unknown frame target: left", table.concat(left5, " "), "/gl/frame/to")
+    agrees("an unknown frame target", now5, code5, left5)
+
+    -- a tuned layer with no tex
+    local now6 = with({ ["/gl/layer/1/enable"] = true, ["/gl/layer/1/color"] = 0.5 })
+    local code6, left6 = gl.patch_code(now6, start, nil)
+    check("a layer with no tex: left whole", table.concat(left6, " "),
+        "/gl/layer/1/color /gl/layer/1/enable")
+    check("a layer with no tex: not in the code", tostring(code6:find("layer", 1, true)), "nil")
+
+    -- an unknown name in the chain
+    local now7 = with({ ["/gl/chain"] = "_input nonsense", ["/gl/lumakey/tol"] = 0.3 })
+    local code7, left7 = gl.patch_code(now7, start, nil)
+    check("an unknown chain name: no code", code7, "")
+    check("an unknown chain name: every changed address left", table.concat(left7, " "),
+        "/gl/chain /gl/lumakey/tol")
+end
+
 if fails > 0 then
     print(("\n%d FAILED"):format(fails))
     os.exit(1)

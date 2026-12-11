@@ -145,3 +145,102 @@ printed reserved-keys line).
 - **Hold or pause for live cameras, and a pause control.** Not now. Every camera already has
   `pause()`, but a paused source sends no frames, so CV stops and cue `init` settings wait. Camera
   hold would be the frame-handler version above, a separate change if wanted.
+
+## The patch form (agreed 2026-12-11)
+
+Status: built 2026-12-11, tests pass; not yet tried in the running app.
+
+Since the GL patch (`compositing-framework-plan.md`), a cue starts from the app's start values, so
+most of the block above does nothing when it is pasted. **Cmd+P and "Print settings" now print what
+the cue has to send, with its GL as a `lib.gl` patch**; the log keeps the full list.
+
+### Agreed
+
+- The patch form goes to the console and the clipboard **instead of** the full block. Rejected:
+  printing both (the patch would be buried under 150 lines).
+- All `/video/` and `/anim/` lines, as before: they do not reset between cues, so a line left out
+  takes whatever the previous cue set. Rejected: only the changed ones.
+- It is a fresh patch: the names, comments and logic of a patch written by hand are not known. The
+  `was` marks show which numbers to copy over.
+- Any `/gl/` setting the patch form cannot express is a plain line in the block above it, so nothing
+  is lost.
+
+### What it prints
+
+```lua
+output:set({
+    -- Main
+    ["/video/source"] = 0,
+    -- CV Analysis
+    ["/cv/denseflow/thresh"] = 5.2, -- was 4.728
+})
+
+local p = require("lib.gl").patch()
+local _input = p.target("_input")
+local lumakey = p.lumakey(_input, { fade = 0.113, luma = 1, tol = 0.08 }) -- tol was 0.069
+local motion = p.motion{ fade = 0, tol = 0.763 }
+local mask_combine = p.mask_combine(lumakey, motion)
+local feedback = p.feedback(_input, { displace_amt = 1, fb = 1, pregain_mask = mask_combine })
+p.flow{ method = 2 }
+p.frame{ to = { _input, "screen" } }
+p.layer(1, feedback)
+output:set(p:settings())
+```
+
+- **The block** holds every captured entry (what the full list holds) that no cue start resets, and
+  of those it does reset (`/gl/`, `/cv/`) the ones that differ from their start value *or* from the
+  baseline. The second, so that a setting the cue sent and the panel put back at its start value
+  still shows its mark. Of the `/gl/` ones, only those the patch leaves out. No block if it is empty.
+- A changed `/gl/chain` is three comment lines under the patch's first line, the old chain and the new (no call
+  holds the chain, so there is no line to mark; a removed operation shows nowhere else):
+
+  ```lua
+  local p = require("lib.gl").patch()
+  -- the chain changed since the cue started:
+  --   was: _input lumakey mask_combine feedback
+  --   now: _input lumakey mask_combine rgb_split
+  ```
+- **The patch**: no patch if no `/gl/` setting qualifies, or if it could not be written (then all of
+  them are in the block).
+- `formatSettingsBlock` opens with `output:set({` (it was `outputBundle:set({`), in the log too.
+- Clipboard: block and patch. Console: the same, under the baseline line. Log: as before.
+
+### Lua: `gl.patch_code(now, start, was)`
+
+In `lib.gl`, where the names and the rules are. `now`, `start` and `was` are tables of address ->
+value: the `/gl/` settings as they are, at app start, and (or nil) at the baseline. Returns the
+patch's code ("" for none) and the list of changed addresses it left out.
+
+It makes the patch for real on a `gl.patch()`, writing each call down as it is made: the chain's
+entries in order (`motion` just before the first call that reads it), then settings-only owners,
+then drawables in draw order. Then it checks: every setting the patch sends must be the value in
+`now`. If one is not, or a chain entry could not be made, there is no patch and every changed
+address is left out. What a patch accepts is thus decided in one place, the patch's own calls.
+
+A changed setting that a call cannot say (a mask that is not an image of this patch, `to` nowhere)
+is left out of the call; a drawable whose call fails is left out whole (a tuned layer with no tex).
+
+### C++
+
+- `ParameterRegistry`: `const ParamValue *startValue(address) const` (null if none; the first one
+  registered for the address) and `bool isReset(address) const` (some `addReset` prefix covers it).
+- `SettingsDump`: `SettingsBaseline` becomes `SettingValues` and `baselineOf` `valuesOf`, as the
+  same map now also holds start values. New:
+  - `std::string formatLuaTable(const SettingValues &)`: `{ ["<address>"] = <value>, ... }`.
+  - `struct PatchCode { std::string text; std::vector<std::string> left; };`
+  - `using PatchWriter = std::function<std::optional<PatchCode>(const SettingValues &now, const
+    SettingValues &start, const SettingValues *was)>;`
+  - `std::string formatCueSettings(const ParameterRegistry &, const SettingValues *baseline, const
+    PatchWriter &)`: the text above. `nullopt` from the writer: every `/gl/` entry stays in the block.
+- `CueRunner::patchCode(now, start, was)`: under the Lua lock, runs `return
+  require("lib.gl").patch_code(<now>, <start>, <was or nil>)`. An error is one line on stderr and
+  `nullopt`. Values cross as text (`formatLuaTable`), so a float arrives as its shortest decimal and
+  prints as the panel shows it.
+- `LuaCoreProcess::printSettings`: `formatCueSettings` to the console (after the baseline line) and
+  the clipboard; `settingsReport()` to the log, unchanged.
+
+### Tests
+
+- `test_gl_patch.lua`: `patch_code`'s text is *run* and its settings compared with `now`.
+- `cvgl_tests`: the new registry and `SettingsDump` functions, and `CueRunner::patchCode` through a
+  real Lua state.

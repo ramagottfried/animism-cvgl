@@ -70,6 +70,22 @@ void ParameterRegistry::rememberStartValues()
   }
 }
 
+const ParamValue *ParameterRegistry::startValue(const std::string &address) const
+{
+  for (const auto &start : m_starts)
+    if (m_sections[start.where.section].params[start.where.param].address == address)
+      return &start.value;
+  return nullptr;
+}
+
+bool ParameterRegistry::isReset(const std::string &address) const
+{
+  for (const auto &prefix : m_reset_prefixes)
+    if (startsWith(address, prefix))
+      return true;
+  return false;
+}
+
 void ParameterRegistry::apply(const MapOSC &bundle)
 {
   const auto &map = bundle.getMap();
